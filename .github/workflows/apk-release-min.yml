@@ -1,0 +1,116 @@
+name: 精简发布包（R8）
+
+# 只有一个目的：手动编一个装了就能用的瘦包（R8 压缩 + 资源压缩，轻量版），
+# 不用仓库里任何签名 secret。适合自测：debug 包体积大、跑起来慢，正式包才接近真实体验。
+# 签名用一次生成的临时密钥，存进 Actions 缓存，之后每次复用同一把，所以后续版本能覆盖安装。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Cache native deps
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/src/main/jni/onnxruntime
+            app/src/main/jniLibs/**/libonnxruntime.so
+          key: native-${{ runner.os }}-${{ hashFiles('app/build-logic/tasks-native.gradle.kts') }}
+          restore-keys: |
+            native-${{ runner.os }}-
+
+      - name: Download native deps (ONNX Runtime)
+        run: ./gradlew downloadOnnx --no-daemon
+
+      - name: Cache CMake build
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/.cxx
+            app/src/main/jni/boost
+            app/src/main/jni/boost-*.tar.xz
+          key: cmake-${{ runner.os }}-${{ hashFiles('app/src/main/jni/CMakeLists.txt') }}
+          restore-keys: |
+            cmake-${{ runner.os }}-
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Release APKs (R8)
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      # 只要一把固定的临时密钥，后续构建签出来的是同一个身份，可以直接覆盖安装。
+      - name: Restore throwaway signing key
+        uses: actions/cache@v6
+        with:
+          path: ci-signing.jks
+          key: ci-throwaway-keystore-v1
+
+      - name: Create throwaway signing key if absent
+        run: |
+          if [ ! -f ci-signing.jks ]; then
+            keytool -genkeypair -noprompt -keystore ci-signing.jks \
+              -storepass cyimeci -keypass cyimeci -alias ci \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CyIME CI, OU=Self Build, O=CyIME, C=CN"
+          fi
+          echo "BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)" >> $GITHUB_ENV
+
+      - name: Sign and verify
+        run: |
+          ls -lh app/build/outputs/apk/release/
+          for f in app/build/outputs/apk/release/*.apk; do
+            echo "signing $f"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks ci-signing.jks --ks-pass pass:cyimeci --key-pass pass:cyimeci \
+              --ks-key-alias ci \
+              --v1-signing-enabled true --v2-signing-enabled true \
+              "$f"
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$f" | head -4
+          done
+
+      - name: Build Plugin XIPKs
+        run: bash scripts/build-plugins.sh
+
+      - name: Upload Release APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-apks
+          path: |
+            app/build/outputs/apk/release/*.apk
+            build/plugin-release/*.xipk
+          retention-days: 7

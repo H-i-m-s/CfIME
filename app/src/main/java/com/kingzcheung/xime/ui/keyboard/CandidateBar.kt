@@ -343,6 +343,23 @@ fun CandidateBar(
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val showCompositionCancel = showCancelButton && state !is CandidateBarState.Idle && callbacks.onCancelInput != null
+    // 开了「候选滑到头回弹展开」又选了「关闭键位置：右边」（11-22 他）：取消／关联想画成「×」放在右边收起键盘那一格，
+    // 左边不放；打字时点它取消、出联想时点它关联想、回到空闲后同一个位置是收起键盘。开关关着时和 1.15.101 一样。
+    val closeAtRight = swipeExpand && closeOnRight && showCompositionCancel
+    val cancelAtLeft = showCompositionCancel && !closeAtRight
+    // 取消按钮关掉以后（11-23 他）：上屏出联想时最右那一格从 ▾ 换成 ⊗，点一下只关掉联想，键盘留着；
+    // 关掉后这一格是收起键盘，再点一下才收。这一格跟左边的「联想关闭键用叉号」同一个开关，关掉它就是原来的 ▾。
+    // 手写候选、英文联想在界面上同样是纯联想态，一起换；滑行预览和展开页不动（展开页仍是 ▴ 返回）。
+    val associationCloseAtRight = !showCancelButton && associationCancelCross &&
+        state is CandidateBarState.AssociationOnly && !candidatePageExpanded && !isGlidePreview &&
+        callbacks.onClearAssociation != null
+    // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
+    val associationCloseLabel =
+        if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
+    // 「<」右边那 4dp：开了「候选滑到头回弹展开」、后面是候选行时算拉动区的一部分（11-21 平板上按在空白处拉不动）；
+    // 开关关着时和 1.15.101 一样画在拉动区外面。
+    val pullLeadingGap = if (swipeExpand && cancelAtLeft && inlineSuggestions.isEmpty()) 4.dp else 0.dp
     // 候选栏两端最多两个按钮（用户 11-03）：左边取消，最右展开候选，位置固定。左边打字和联想都是「<」，
     // 设置「关联想用 ⊗」打开后联想时才是 ⊗（用户 11-03：两种状态图标不一样）；
     // 收起键盘只在空闲（没有候选）时有。手写候选也是纯联想态，但那里的取消是撤销当前字，仍用「<」。
@@ -977,6 +994,11 @@ fun CandidateBar(
                         Icon(Icons.Default.Close, contentDescription = if (closesAssociation) "关闭联想" else "取消输入",
                             tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                     }
+                } else if (associationCloseAtRight) {
+                    callbacks.onClearAssociation?.let {
+                        AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
+                            edgeButtonFill, edgeSlot, edgeCorner)
+                    }
                 } else if (state !is CandidateBarState.Idle && !rightClearShown && callbacks.onHideKeyboard != null) {
                     KeyboardToolbarButton(callbacks.onHideKeyboard, edgePressedFill,
                         modifier = Modifier.testTag("candidate-hide"), restingFill = edgeButtonFill,
@@ -985,6 +1007,11 @@ fun CandidateBar(
                             contentDescription = if (isVoiceSticky) "收起成悬浮条" else "收起键盘",
                             tint = protectedVisuals.textColor, modifier = Modifier.size(24.dp * LocalCandidateSizeFactor.current))
                     }
+                }
+            } else if (associationCloseAtRight) {
+                callbacks.onClearAssociation?.let {
+                    AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
+                        edgeButtonFill, edgeSlot, edgeCorner)
                 }
             } else if (state !is CandidateBarState.Idle && (candidatePageExpanded || hasAnyMore || isGlidePreview)) {
                 val action = if (candidatePageExpanded) callbacks.onBack else callbacks.onShowMoreCandidates
@@ -1001,6 +1028,28 @@ fun CandidateBar(
         }
         }
     }
+    }
+}
+
+/**
+ * 联想态的关闭键（取消按钮关着时的最右一格）：只关掉联想词，键盘留在原地，和左边那个「联想关闭键用叉号」同形。
+ * 点完回到空闲工具栏，同一格换成收起键盘。
+ */
+@Composable
+private fun AssociationCloseButton(
+    onClearAssociation: () -> Unit,
+    label: String,
+    pressedFill: Color,
+    tint: Color,
+    restingFill: Color,
+    slotWidth: androidx.compose.ui.unit.Dp?,
+    cornerRadius: androidx.compose.ui.unit.Dp?,
+) {
+    KeyboardToolbarButton(onClearAssociation, pressedFill,
+        modifier = Modifier.testTag("association-close-right"), restingFill = restingFill,
+        slotWidth = slotWidth, cornerRadius = cornerRadius, continuousPill = true) {
+        Icon(Icons.Outlined.HighlightOff, contentDescription = label,
+            tint = tint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
     }
 }
 

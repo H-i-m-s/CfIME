@@ -734,7 +734,8 @@ object SettingsPreferences {
 
     /**
      * 联想关闭键用叉号（用户 11-03，默认关）：默认上屏后的联想和打字时一样，最左边是「<」；
-     * 打开后联想时换成 ⊗。只在取消按钮开着时有用，动作不变。
+     * 打开后联想时换成 ⊗。取消按钮关着时（11-23 他）这一格放到最右边，点一下只关掉联想、
+     * 键盘留着，关掉后同一格是收起键盘；这个开关关掉时那里照旧是 ▾。
      */
     fun isAssociationCancelCross(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_ASSOCIATION_CANCEL_CROSS, false)

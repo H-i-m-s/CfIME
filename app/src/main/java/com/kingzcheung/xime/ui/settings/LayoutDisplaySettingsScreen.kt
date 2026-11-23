@@ -697,17 +697,44 @@ private fun LayoutDisplayPage(
                         var showCandidateCancel by remember {
                             mutableStateOf(SettingsPreferences.shouldShowCandidateCancelButton(context))
                         }
-                        var associationCancelCross by remember {
-                            mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
+                        Spacer(Modifier.height(10.dp))
+                        CandidateCancelIllustration(showCandidateCancel)
+                    }
+                    // 联想关闭键用叉号（用户 11-03，默认关）：取消按钮开着时换掉左边的「<」；
+                    // 取消按钮关着时（11-23 他）它就是最右那一格：上屏出联想后点一下只关掉联想，
+                    // 关掉后这一格是收起键盘。两处都归这个开关，关掉它就是原来的 ▾。
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    var associationCancelCross by remember {
+                        mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
+                    }
+                    Row(
+                        modifier = Modifier.settingsSearchAnchor("联想关闭键用叉号")
+                            .fillMaxWidth()
+                            .testTag("association-cancel-cross-setting")
+                            .toggleable(
+                                value = associationCancelCross,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    associationCancelCross = it
+                                    SettingsPreferences.setAssociationCancelCross(context, it)
+                                },
+                            )
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("联想关闭键用叉号", style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium)
+                            Text("联想词的关闭按钮显示为 ⊗；没开取消按钮时它就在最右边",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        CandidateSwitchRow("显示 ‹ 取消键", "", showCandidateCancel, {
-                            showCandidateCancel = it
-                            SettingsPreferences.setShowCandidateCancelButton(context, it)
-                        }, tag = "candidate-cancel-setting")
-                        CandidateSwitchRow("关联想用 ⊗", "联想时左边放 ⊗，点它关掉联想；取消键关着也有", associationCancelCross, {
-                            associationCancelCross = it
-                            SettingsPreferences.setAssociationCancelCross(context, it)
-                        }, tag = "association-cancel-cross-setting")
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = associationCancelCross, onCheckedChange = null)
                     }
                     Spacer(Modifier.height(4.dp))
                     // 「候选栏按钮按压高亮」去掉（11-24 他：关着按下去也亮，有没有都一样）。按下时照旧有默认的高亮。

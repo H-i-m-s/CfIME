@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.clipboard.ClipboardFilter
+import com.kingzcheung.xime.clipboard.db.ClipboardDatabase
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import com.kingzcheung.xime.clipboard.ClipboardGroup
 import com.kingzcheung.xime.clipboard.ClipboardGroupState
 import com.kingzcheung.xime.clipboard.ClipboardItem
@@ -75,14 +78,22 @@ class ClipboardGroupRenderTest {
 
     @Test fun dragGroupAheadOfTextThenRenameAndDeleteByButton() {
         val store = ClipboardGroupStore.getInstance(rule.activity)
-        store.add("收藏", listOf("text:7"))
+        // 分组成员必须是剪贴板里真有的记录：页面一出现，ClipboardManager 的 syncGroupedRecords 会把
+        // 「记录已经不在了」的成员移出分组。这里用的假键 text:7 在库里不存在，所以一进页面就被清掉了
+        // （11-23 云端定位：进页面后 members 已经是空的）。先放一条真记录，用它真正的 id。
+        val recordKey = "text:" + runBlocking {
+            val dao = ClipboardDatabase.getInstance(rule.activity).clipboardDao()
+            dao.upsert("放进分组的记录", System.currentTimeMillis())
+            dao.observeAll().first().first { it.text == "放进分组的记录" }.id
+        }
+        store.add("收藏", listOf(recordKey))
         val id = store.state.value.groups.single().id
         // 11-23 云端定位：这一行先确定「分组建好时成员就进去了」，下面的失败就只可能是后面变的。
-        assertEquals("新建分组要把记录放进去", id, store.state.value.members["text:7"])
+        assertEquals("新建分组要把记录放进去", id, store.state.value.members[recordKey])
         rule.setContent { XimeTheme(darkTheme = true) { ClipboardGroupSettingsContent(onBack = {}) } }
         rule.waitForIdle()
         // 11-23 云端定位：进页面、组合一次之后成员还在不在。
-        assertEquals("进页面不该动成员：${store.state.value.members}", id, store.state.value.members["text:7"])
+        assertEquals("进页面不该动成员：${store.state.value.members}", id, store.state.value.members[recordKey])
         val from = rule.onNodeWithTag("clipboard-order:group:$id").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithTag("clipboard-order:TEXT").fetchSemanticsNode().boundsInRoot.center
         rule.onRoot().performTouchInput {
@@ -94,12 +105,12 @@ class ClipboardGroupRenderTest {
         rule.waitForIdle()
         assertEquals(listOf("ALL", "group:$id", "TEXT"), clipboardTabs(store.state.value).take(3).map { it.key })
         // 11-23 云端定位：拖完之后成员还在不在。
-        assertEquals("拖动只改标签顺序，不该动成员：${store.state.value.members}", id, store.state.value.members["text:7"])
+        assertEquals("拖动只改标签顺序，不该动成员：${store.state.value.members}", id, store.state.value.members[recordKey])
         rule.onNodeWithContentDescription("改名").performClick()
         rule.onNodeWithTag("clipboard-group-name").performTextReplacement("常用")
         rule.onNodeWithTag("clipboard-group-name-save").performClick()
         assertEquals("常用", clipboardTabs(store.state.value)[1].label)
-        assertEquals(id, store.state.value.members["text:7"])
+        assertEquals(id, store.state.value.members[recordKey])
         rule.onNodeWithContentDescription("删除").performClick()
         rule.onNodeWithText("取消").performClick()
         assertEquals(id, store.state.value.groups.single().id)

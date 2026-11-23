@@ -77,6 +77,8 @@ class ClipboardGroupRenderTest {
         val store = ClipboardGroupStore.getInstance(rule.activity)
         store.add("收藏", listOf("text:7"))
         val id = store.state.value.groups.single().id
+        // 11-23 云端定位：这一行先确定「分组建好时成员就进去了」，下面的失败就只可能是后面变的。
+        assertEquals("新建分组要把记录放进去", id, store.state.value.members["text:7"])
         rule.setContent { XimeTheme(darkTheme = true) { ClipboardGroupSettingsContent(onBack = {}) } }
         val from = rule.onNodeWithTag("clipboard-order:group:$id").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithTag("clipboard-order:TEXT").fetchSemanticsNode().boundsInRoot.center
@@ -88,6 +90,8 @@ class ClipboardGroupRenderTest {
         }
         rule.waitForIdle()
         assertEquals(listOf("ALL", "group:$id", "TEXT"), clipboardTabs(store.state.value).take(3).map { it.key })
+        // 11-23 云端定位：拖完之后成员还在不在。
+        assertEquals("拖动只改标签顺序，不该动成员", id, store.state.value.members["text:7"])
         rule.onNodeWithContentDescription("改名").performClick()
         rule.onNodeWithTag("clipboard-group-name").performTextReplacement("常用")
         rule.onNodeWithTag("clipboard-group-name-save").performClick()

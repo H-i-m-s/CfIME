@@ -10,8 +10,10 @@ import android.widget.Toast
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.speech.AsrBackendFactory
 import com.kingzcheung.xime.speech.RecognitionState
+import com.kingzcheung.xime.speech.SpeechBackend
 import com.kingzcheung.xime.speech.SpeechRecognitionManager
 import com.kingzcheung.xime.speech.SpeechSegment
+import com.kingzcheung.xime.speech.resolveSpeechBackend
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.util.FileLogger
@@ -206,25 +208,22 @@ class VoiceRecognitionHandler(
 
     fun isInitialized(): Boolean = ::speechRecognitionManager.isInitialized
 
+    /** 键盘上那句「语音提供者」：和真正建后端用同一个判断（见 [resolveSpeechBackend]），不会说一个用一个。 */
     private fun resolveProviderName(): String {
-        // 用户开启"本地识别"且当前构建支持离线语音时，优先显示本地引擎名
-        if (SettingsPreferences.isSttUseLocal(context)) {
-            val localName = AsrBackendFactory.getLocalName()
-            if (localName != null) return localName
-        }
-        if (com.kingzcheung.xime.speech.OnlineSpeechApi.isSelected(context) &&
-            com.kingzcheung.xime.speech.OnlineSpeechApi.isConfigured(context)) return "在线语音"
         val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
-        if (enabledPlugins.isNotEmpty()) {
-            val selectedId = SettingsPreferences.getSttOnlinePluginId(context)
-            val selected = enabledPlugins.firstOrNull { it.first == selectedId }
-                ?: enabledPlugins.firstOrNull()
-            if (selected != null) {
-                return ExtensionManager.getAllInstalledPlugins()
-                    .firstOrNull { it.id == selected.first }?.name ?: selected.first
-            }
+        val selectedId = SettingsPreferences.getSttOnlinePluginId(context)
+        return when (resolveSpeechBackend(
+            useLocal = SettingsPreferences.isSttUseLocal(context),
+            selectedId = selectedId,
+            builtinConfigured = com.kingzcheung.xime.speech.OnlineSpeechApi.isConfigured(context),
+            enabledPluginIds = enabledPlugins.map { it.first },
+        )) {
+            // 本地：当前构建支持离线语音时显示本地引擎名，否则照旧写「未配置」。
+            SpeechBackend.LOCAL -> AsrBackendFactory.getLocalName() ?: "未配置"
+            SpeechBackend.BUILTIN_ONLINE -> "在线语音"
+            SpeechBackend.PLUGIN -> ExtensionManager.getAllInstalledPlugins()
+                .firstOrNull { it.id == selectedId }?.name ?: selectedId
         }
-        return "未配置"
     }
 
     private var inputSession: Long? = null

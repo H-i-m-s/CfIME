@@ -422,3 +422,8 @@ dependencies {
         }
     }
 }
+
+// 单元测试 JVM 堆：app 的测试有 4800+ 项、230 多个类跑 Robolectric 渲染，默认堆在 CI 上会
+// OutOfMemoryError（11-23 第一次云端构建：instrument 报 can't create byte array，随后渲染测试 OOM）。
+// 用 Gradle 原生写法，不依赖 AGP 的 unitTests.all DSL。
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach { maxHeapSize = "4g" }

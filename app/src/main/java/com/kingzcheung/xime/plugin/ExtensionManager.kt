@@ -235,6 +235,9 @@ object ExtensionManager {
     }
 
     fun getAsrPlugins(): List<AsrPlugin> {
+        // 插件框架还没初始化时（单元测试、启动早期）当没有插件：语音提供者那句话、语言判断都会问到这里，
+        // 不该因为取不到插件就抛 IllegalStateException（11-23 云端构建里七十多个语音测试就是这么挂的）。
+        if (!PluginManager.isInitialized) return emptyList()
         val all = PluginManager.getAllPluginInstances()
         return all.values.mapNotNull { instance ->
             if (instance is AsrPlugin) instance else null

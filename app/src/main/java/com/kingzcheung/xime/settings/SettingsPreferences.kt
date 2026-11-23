@@ -1064,6 +1064,9 @@ object SettingsPreferences {
 
     fun setPluginEnabled(context: Context, pluginId: String, enabled: Boolean) {
         com.kingzcheung.xime.plugin.core.config.PluginEnablementStore.setEnabled(context, pluginId, enabled)
+        // 关掉的正是「语音后端」选着的那个语音插件：选择跟着清掉，语音退回本地模型，
+        // 不留一条指向停用插件的选择（11-23：不然界面说用插件、实际建的是本地模型）。
+        if (!enabled && getSttOnlinePluginId(context) == pluginId) setSttOnlinePluginId(context, "")
         // 字幕插件：开关一拨，键盘菜单、下拉快捷开关、桌面图标、设置里的字幕跟着出现或收起。
         if (pluginId == com.kingzcheung.xime.ui.caption.CaptionPlugin.ID) com.kingzcheung.xime.ui.caption.CaptionPlugin.sync(context)
         // 日语插件：开关一拨，日语跟着打开（缺的词库开始下载）或从语言切换里拿掉。

@@ -39,6 +39,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ import com.kingzcheung.xime.plugin.core.model.PluginCategory
 import com.kingzcheung.xime.plugin.core.api.AsrPlugin
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.speech.AsrBackendFactory
+import com.kingzcheung.xime.speech.SpeechBackend
+import com.kingzcheung.xime.speech.resolveSpeechBackend
 import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,6 +103,121 @@ private fun VoiceOtherAudioItem() {
         },
         confirmButton = { TextButton(onClick = { picking = false }) { Text("关闭") } },
     )
+}
+
+/**
+ * 语音后端（11-23 用户要的）：本地模型、内置在线语音、已装的语音插件三选一。
+ * 选的是哪一路就走哪一路；选的那一路现在用不了（内置没填密钥、插件被停用）就先走本地模型，
+ * 右边直接写出现在实际走的那个，判断与建后端用的是同一个函数。
+ */
+@Composable
+private fun SpeechBackendSection(onNavigateToPluginSettings: (String) -> Unit) {
+    val context = LocalContext.current
+    var picking by remember { mutableStateOf(false) }
+    // 下面填密钥、插件页拨开关、卸载插件都会换后端：设置一变就重读，右边那句不会停在旧值。
+    // 插件 id 和本地/在线开关在语音设置里，接口密钥在内置在线语音自己那份设置文件里，两份都看着。
+    var revision by remember { mutableStateOf(0) }
+    val watchedPrefs = remember(context) {
+        listOfNotNull(SettingsPreferences.getPrefsPublic(context),
+            com.kingzcheung.xime.speech.OnlineSpeechApi.prefsForListening(context))
+    }
+    DisposableEffect(watchedPrefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        watchedPrefs.forEach { it.registerOnSharedPreferenceChangeListener(listener) }
+        onDispose { watchedPrefs.forEach { it.unregisterOnSharedPreferenceChangeListener(listener) } }
+    }
+    val installed = remember(revision) { ExtensionManager.getPluginsByCategory(PluginCategory.ASR) }
+    val useLocal = SettingsPreferences.isSttUseLocal(context)
+    val selectedId = SettingsPreferences.getSttOnlinePluginId(context)
+    val builtinConfigured = com.kingzcheung.xime.speech.OnlineSpeechApi.isConfigured(context)
+    val enabledIds = installed.filter { SettingsPreferences.isPluginEnabled(context, it.id) }.map { it.id }
+    val backend = resolveSpeechBackend(useLocal, selectedId, builtinConfigured, enabledIds)
+    val pluginName = installed.firstOrNull { it.id == selectedId }?.name ?: selectedId
+    val status = when (backend) {
+        SpeechBackend.LOCAL -> if (selectedId.isNotBlank() && !useLocal) "本地模型（所选那路暂不可用）" else "本地模型"
+        SpeechBackend.BUILTIN_ONLINE -> "内置在线语音"
+        SpeechBackend.PLUGIN -> pluginName
+    }
+    SettingsSection(title = "语音后端") {
+        SettingsItem(icon = Icons.TwoTone.GraphicEq, title = "语音后端",
+            subtitle = "说话时用本地模型、内置在线语音，还是装了某个语音插件",
+            status = status, onClick = { picking = true })
+    }
+    if (!picking) return
+    AlertDialog(
+        onDismissRequest = { picking = false },
+        title = { Text("语音后端") },
+        text = {
+            Column {
+                SpeechBackendOption("本地模型", "离线，不联网；装好的模型在本机跑",
+                    selected = useLocal, tag = "speech-backend:local") {
+                    SettingsPreferences.setSttUseLocal(context, true)
+                    picking = false
+                }
+                SpeechBackendOption("内置在线语音",
+                    if (builtinConfigured) "在下面「在线语音」填接口地址和密钥" else "还没填接口密钥，选了先走本地模型",
+                    selected = !useLocal && selectedId == com.kingzcheung.xime.speech.OnlineSpeechApi.BUILTIN_ID,
+                    tag = "speech-backend:builtin") {
+                    SettingsPreferences.setSttOnlinePluginId(context, com.kingzcheung.xime.speech.OnlineSpeechApi.BUILTIN_ID)
+                    SettingsPreferences.setSttUseLocal(context, false)
+                    picking = false
+                }
+                installed.forEach { info ->
+                    val on = SettingsPreferences.isPluginEnabled(context, info.id)
+                    SpeechBackendOption(info.name, if (on) "语音插件" else "已在插件页停用，启用后才能用",
+                        selected = !useLocal && selectedId == info.id, enabled = on,
+                        tag = "speech-backend:${info.id}") {
+                        SettingsPreferences.setSttOnlinePluginId(context, info.id)
+                        SettingsPreferences.setSttUseLocal(context, false)
+                        picking = false
+                    }
+                }
+                if (installed.isEmpty()) Text("还没装语音插件。在插件市场装上语音插件并启用后，会出现在这里。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp))
+                if (!useLocal && selectedId.isNotBlank() && backend == SpeechBackend.LOCAL) Text(
+                    "所选的那一路现在用不了，说话先用本地模型；填好密钥或在插件页启用后自动换回去。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp))
+                Text("语音插件走它自己的协议，联网要在插件页单独授权。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            Row {
+                val target = installed.firstOrNull { it.id == selectedId } ?: installed.firstOrNull()
+                if (target != null) TextButton(onClick = { picking = false; onNavigateToPluginSettings(target.id) }) {
+                    Text("插件页")
+                }
+                TextButton(onClick = { picking = false }) { Text("关闭") }
+            }
+        },
+    )
+}
+
+/** 语音后端单选框的一行：样式同「屏蔽外放音」；用不了的那一项点不动，但仍能看见。 */
+@Composable
+private fun SpeechBackendOption(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    tag: String,
+    enabled: Boolean = true,
+    onChoose: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        .clickable(enabled = enabled, onClick = onChoose).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = if (enabled) onChoose else null)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -179,6 +297,9 @@ fun SpeechToTextSettingsContent(
                 }
             }
 
+            // 语音后端（11-23 用户要的）：本地模型 / 内置在线语音 / 语音插件三选一，以前装好的插件没地方选。
+            if (sttEnabled) SpeechBackendSection(onNavigateToPluginSettings)
+
             // 模型名（Paraformer、SenseVoice…）多数人看不懂：先给一个按手机和用法自动选好的入口。
             SettingsSection(title = "不知道怎么选") {
                 SettingsItem(icon = Icons.TwoTone.Tune, title = "按设备推荐配置",
@@ -238,7 +359,7 @@ fun SpeechToTextSettingsContent(
 
 /**
  * 内置在线语音：接口地址、密钥、模型直接填在这里，一个测试按钮和接口状态，不用装插件。
- * 密钥只存本机、不进备份。打开「优先使用在线语音」后说话先走在线，失败时这段改用本地模型。
+ * 密钥只存本机、不进备份。上面「语音后端」选的是内置在线语音时说话走这里，失败时这段改用本地模型。
  */
 @Composable
 internal fun OnlineSpeechApiSection() {
@@ -258,40 +379,11 @@ internal fun OnlineSpeechApiSection() {
     var status by remember { mutableStateOf(api.status(context)) }
     var testing by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(api.isConfigured(context)) }
-    // 自己装的语音插件（市场以外导入的也算）走哪一路：11-03 在线语音改回内置（1.15.51）时，选插件的那几行跟着删了，
-    // 装了语音插件也选不上，一直用本地模型（11-24 群友「插件的语音接口被封死了」）。识别那边一直认选中的插件，这里补回选择。
-    var tick by remember { mutableStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
-    val plugins = remember(tick) { ExtensionManager.getEnabledAsrPlugins(context) }
-    val pluginNames = remember(tick) { ExtensionManager.getAllInstalledPlugins().associate { it.id to it.name } }
-    var route by remember(tick) {
-        mutableStateOf(SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> plugins.any { it.first == id } }
-            ?: api.BUILTIN_ID)
-    }
-    fun routeReady(id: String): Boolean = plugins.firstOrNull { it.first == id }?.second
-        ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) } ?: configured
-    // 内置接口：同原来的 api.isActive；选的是插件：选了它且没在用本地。
-    var preferOnline by remember(tick) {
-        mutableStateOf(if (route == api.BUILTIN_ID) api.isActive(context)
-            else !SettingsPreferences.isSttUseLocal(context) && routeReady(route))
-    }
     fun save() {
         api.save(context, com.kingzcheung.xime.speech.OnlineSpeechApi.Config(baseUrl, apiKey, model, appId, bodyTemplate, textPath))
         status = api.status(context)
+        // 密钥清掉也不用把「语音后端」改成本地：选着内置的只是暂时走不了，填回去自动恢复（见 resolveSpeechBackend）。
         configured = api.isConfigured(context)
-        if (route == api.BUILTIN_ID && !configured && preferOnline) {
-            preferOnline = false
-            SettingsPreferences.setSttUseLocal(context, true)
-        }
-    }
-    fun choose(id: String) {
-        route = id
-        SettingsPreferences.setSttOnlinePluginId(context, id)
-        // 换到还没填好的那一路：先关掉优先在线，免得说话时落到别的插件上。
-        if (!routeReady(id) && preferOnline) {
-            preferOnline = false
-            SettingsPreferences.setSttUseLocal(context, true)
-        }
     }
     // 火山引擎(豆包)：密钥一栏是 API Key 或 Access Token，模型一栏是资源 ID，旧版鉴权多一栏 App ID。
     val volcengine = com.kingzcheung.xime.speech.VolcengineSpeechApi.isVolcengine(baseUrl)
@@ -348,28 +440,6 @@ internal fun OnlineSpeechApiSection() {
             Text(if (volcengine) "新版填 API Key。旧版在接口配置里填写 App ID 和 Access Token。" else "密钥保存在本机。检测连接会向所选服务发送一秒测试静音。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // 装了语音插件才出现：上面的内置接口和每个插件各一行，点哪行用哪一路；插件的接口在它自己的插件页里填。
-        if (plugins.isNotEmpty()) {
-            SettingsItem(icon = Icons.TwoTone.GraphicEq, title = "上面填的接口",
-                subtitle = if (route == api.BUILTIN_ID) "在线语音用这一路" else "点一下改用这一路",
-                status = if (route == api.BUILTIN_ID) "正在用" else null,
-                onClick = { choose(api.BUILTIN_ID) })
-            plugins.forEach { (id, _) ->
-                val chosen = id == route
-                SettingsItem(icon = Icons.TwoTone.GraphicEq, title = pluginNames[id] ?: id,
-                    subtitle = if (!chosen) "点一下改用这个插件"
-                        else if (routeReady(id)) "在线语音用这个插件"
-                        else "先在「扩展 › 插件」里这个插件的页面填好接口",
-                    status = if (chosen) "正在用" else null,
-                    onClick = { choose(id) })
-            }
-        }
-        if (routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
-            subtitle = "在线识别失败时改用本地模型",
-            checked = preferOnline, onCheckedChange = {
-                preferOnline = it
-                if (it) SettingsPreferences.setSttOnlinePluginId(context, route)
-                SettingsPreferences.setSttUseLocal(context, !it)
-            })
+        // 「优先使用在线语音」开关 11-23 拿掉了：启用哪一路改在上面「语音后端」里选，一处决定，不两处各说各的。
     }
 }

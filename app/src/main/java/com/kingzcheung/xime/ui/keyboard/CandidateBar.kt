@@ -343,6 +343,15 @@ fun CandidateBar(
     // 左边不放；打字时点它取消、出联想时点它关联想、回到空闲后同一个位置是收起键盘。开关关着时和 1.15.101 一样。
     val closeAtRight = swipeExpand && closeOnRight && showCompositionCancel
     val cancelAtLeft = showCompositionCancel && !closeAtRight
+    // 取消按钮关掉以后（11-23 他）：上屏出联想时最右那一格从 ▾ 换成 ⊗，点一下只关掉联想，键盘留着；
+    // 关掉后这一格是收起键盘，再点一下才收。这一格跟左边的「联想关闭键用叉号」同一个开关，关掉它就是原来的 ▾。
+    // 手写候选、英文联想在界面上同样是纯联想态，一起换；滑行预览和展开页不动（展开页仍是 ▴ 返回）。
+    val associationCloseAtRight = !showCancelButton && associationCancelCross &&
+        state is CandidateBarState.AssociationOnly && !candidatePageExpanded && !isGlidePreview &&
+        callbacks.onClearAssociation != null
+    // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
+    val associationCloseLabel =
+        if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
     // 「<」右边那 4dp：开了「候选滑到头回弹展开」、后面是候选行时算拉动区的一部分（11-21 平板上按在空白处拉不动）；
     // 开关关着时和 1.15.101 一样画在拉动区外面。
     val pullLeadingGap = if (swipeExpand && cancelAtLeft && inlineSuggestions.isEmpty()) 4.dp else 0.dp
@@ -938,6 +947,11 @@ fun CandidateBar(
                         Icon(Icons.Default.Close, contentDescription = if (closesAssociation) "关闭联想" else "取消输入",
                             tint = protectedVisuals.textColor, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
                     }
+                } else if (associationCloseAtRight) {
+                    callbacks.onClearAssociation?.let {
+                        AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
+                            edgeButtonFill, edgeSlot, edgeCorner)
+                    }
                 } else if (state !is CandidateBarState.Idle && !rightClearShown && callbacks.onHideKeyboard != null) {
                     KeyboardToolbarButton(callbacks.onHideKeyboard, edgePressedFill,
                         modifier = Modifier.testTag("candidate-hide"), restingFill = edgeButtonFill,
@@ -946,6 +960,11 @@ fun CandidateBar(
                             contentDescription = if (isVoiceSticky) "收起成悬浮条" else "收起键盘",
                             tint = protectedVisuals.textColor, modifier = Modifier.size(24.dp * LocalCandidateSizeFactor.current))
                     }
+                }
+            } else if (associationCloseAtRight) {
+                callbacks.onClearAssociation?.let {
+                    AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
+                        edgeButtonFill, edgeSlot, edgeCorner)
                 }
             } else if (state !is CandidateBarState.Idle && (candidatePageExpanded || hasAnyMore || isGlidePreview)) {
                 val action = if (candidatePageExpanded) callbacks.onBack else callbacks.onShowMoreCandidates
@@ -961,6 +980,28 @@ fun CandidateBar(
             }
         }
         }
+    }
+}
+
+/**
+ * 联想态的关闭键（取消按钮关着时的最右一格）：只关掉联想词，键盘留在原地，和左边那个「联想关闭键用叉号」同形。
+ * 点完回到空闲工具栏，同一格换成收起键盘。
+ */
+@Composable
+private fun AssociationCloseButton(
+    onClearAssociation: () -> Unit,
+    label: String,
+    pressedFill: Color,
+    tint: Color,
+    restingFill: Color,
+    slotWidth: androidx.compose.ui.unit.Dp?,
+    cornerRadius: androidx.compose.ui.unit.Dp?,
+) {
+    KeyboardToolbarButton(onClearAssociation, pressedFill,
+        modifier = Modifier.testTag("association-close-right"), restingFill = restingFill,
+        slotWidth = slotWidth, cornerRadius = cornerRadius, continuousPill = true) {
+        Icon(Icons.Outlined.HighlightOff, contentDescription = label,
+            tint = tint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
     }
 }
 

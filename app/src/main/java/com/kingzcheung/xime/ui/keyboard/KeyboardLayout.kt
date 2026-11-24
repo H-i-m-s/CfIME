@@ -52,7 +52,14 @@ import androidx.compose.runtime.setValue
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.DisplayMode
 import com.kingzcheung.xime.settings.ButtonLayout
+import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.LayoutKind
+import com.kingzcheung.xime.handwriting.HandwritingLanguages
+import com.kingzcheung.xime.handwriting.HandwritingRegion
+import com.kingzcheung.xime.handwriting.KeyboardHandwritingRecognizer
+import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
+import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.settings.swipeHandlerFor
 import com.kingzcheung.xime.keyboard.GestureAction
 
@@ -71,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.boundsInWindow
@@ -118,6 +126,11 @@ fun KeyboardLayout(
     modifier: Modifier = Modifier,
     /** 打字中的状态；只给 Shift 键读（Shift 键分词、「ing 放在 Shift 键上」），整块键盘不读它，免得每按一键整块重组。 */
     candidateState: androidx.compose.runtime.State<com.kingzcheung.xime.service.CandidateState>? = null,
+    /**
+     * 键盘手写（见 [keyboardHandwriting]）：一笔（或几笔）写完停顿后交出按时间序切好的各段候选，
+     * 显示候选栏是上层的事。为 null 时键盘手写一律不开启。
+     */
+    onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -438,7 +451,82 @@ fun KeyboardLayout(
     val swipeBubble = rememberSwipeBubbleController()
     var keyboardBounds by remember { mutableStateOf(Rect(0f, 0f, 0f, 0f)) }
     val liveKeyboardBounds = remember { LiveBounds() }
+    // 键盘手写要的三个区域（键盘根节点、控制行、删除键）的布局坐标。
+    // 不用 mutableStateOf 存 LayoutCoordinates：每次布局都是新对象，写进 state 会让整块键盘每次布局都重组一轮。
+    // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
+    val handwritingAreas = remember { KeyboardHandwritingAreas() }
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
+    // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
+    // 判定看 KeyboardHandwritingTracker，识别看 KeyboardHandwritingRecognizer，挂载看 [keyboardHandwriting]。
+    val handwritingPrefs = LocalKeyboardInputPreferences.current
+    // 能用手写模型的语言；中文、英文、日语都能，下面再把日语排除（这一版的识别入口不含假名模板）。
+    val handwritingRecognitionLanguage =
+        HandwritingLanguages.recognitionLanguageForKeyboard(uiState.inputProfile.language)
+    // 书写区就是全部按键：26 键及其变体都在 LayoutKind.ALPHABETIC 里。
+    // 14 键、17/18 键、乱序 17 键等合并键布局是 MERGED，九键是 T9，注音是 ZHUYIN，假名九键是 KANA_KEYPAD，
+    // 数字键盘是 NUMBER，笔画是 STROKE_KEYPAD，都不等于 ALPHABETIC，所以键盘手写在这些布局上一律不开。
+    // 另外还要：开关开着、上层真给了回调（否则认出来也没地方送）、语言能识别且不是日语。
+    val keyboardHandwritingOn = handwritingPrefs.keyboardHandwriting &&
+        onKeyboardHandwriting != null &&
+        handwritingRecognitionLanguage != null &&
+        handwritingRecognitionLanguage != InputLanguage.JAPANESE &&
+        uiState.inputProfile.layout.kind == LayoutKind.ALPHABETIC
+    val handwritingScope = rememberCoroutineScope()
+    val handwritingPauseMs = handwritingPrefs.handwritingPauseSeconds
+    val handwritingContext = LocalContext.current.applicationContext
+    val handwritingRecognizer = remember(handwritingRecognitionLanguage, handwritingContext) {
+        handwritingRecognitionLanguage?.let { KeyboardHandwritingRecognizer(handwritingContext, it) }
+    }
+    // 回调每次重组都可能是新的 lambda，会话却活得比一次重组长：用 rememberUpdatedState 包一道，免得把旧回调封存进去。
+    val currentOnKeyboardHandwriting by rememberUpdatedState(onKeyboardHandwriting)
+    val currentOnKeyPress by rememberUpdatedState(onKeyPress)
+    val keyboardHandwritingSession = remember(handwritingScope, keyboardHandwritingOn, handwritingRecognizer, handwritingPauseMs) {
+        val recognizer = handwritingRecognizer
+        if (!keyboardHandwritingOn || recognizer == null) null else HandwritingInputSession(
+            handwritingScope,
+            { (handwritingPauseMs * 1000).toLong() },
+            recognize = { strokes ->
+                recognizer.recognize(strokes, (handwritingPauseMs * 1000).toLong())
+            },
+            onNewCharacter = {
+                // 落笔就先把模型加载上（已加载时只是两次判断），照手写页的做法（见 HandwritingKeyboardLayout）：
+                // 键盘收起后模型会卸载，等停顿到了再在识别里现加载要等几秒。
+                val language = handwritingRecognitionLanguage
+                if (language != null) handwritingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.kingzcheung.xime.handwriting.HandwritingEngine.warmUp(handwritingContext, language)
+                }
+            },
+            onRecognition = { segments -> currentOnKeyboardHandwriting?.invoke(segments) },
+            onKey = { key -> currentOnKeyPress(key) },
+        )
+    }
+    val handwritingDensity = LocalDensity.current
+    // 触摸抖动容差取 Compose 自己的那个（与按键手势同一份），不另拍一个数。
+    val handwritingTouchSlop = LocalView.current.viewConfiguration.scaledTouchSlop.toFloat()
+    val keyboardHandwritingTracker = remember(keyboardHandwritingOn, handwritingDensity, handwritingTouchSlop) {
+        if (!keyboardHandwritingOn) null else KeyboardHandwritingTracker(
+            config = KeyboardHandwritingTracker.Config(
+                touchSlopPx = handwritingTouchSlop,
+                holdMs = 300L,
+                letterThresholdDp = 32f,
+                controlRowThresholdDp = 80f,
+            ),
+            density = handwritingDensity,
+            writingArea = { _, _ -> true },
+            // 每次 down 现读一遍矩形：矩形对象换新（布局、旋转、换布局）后不必重建 tracker。
+            regionAt = { x, y -> keyboardHandwritingRegionAt(handwritingAreas, x, y) },
+        )
+    }
+    // 换输入框：旧框里的笔迹不该留在新框上，判定状态也要回到 Idle，
+    // 否则新框第一次点按会被当成会话中的笔画吞掉。
+    val handwritingInputGeneration = uiState.inputSessionId
+    LaunchedEffect(handwritingInputGeneration) {
+        keyboardHandwritingSession?.clear()
+        keyboardHandwritingTracker?.endSession()
+    }
+    // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
+    // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。
+    KeyboardHandwritingSessionEnd(keyboardHandwritingSession, keyboardHandwritingTracker, handwritingInputGeneration)
     // 滑行：英文 26 键出整词（「滑行输入」）；中文全拼、双拼 26 键（含分体、自定义字母排列）出一个词的编码交给 Rime
     // （「中文滑行输入」，单独的开关，默认关）。整键盘滑动移动光标与其冲突时让位。
     // 角标照常按两个角标提示开关显示，滑行不改它（用户 10-31：不能改他的习惯）。
@@ -449,7 +537,9 @@ fun KeyboardLayout(
         com.kingzcheung.xime.glide.chineseGlideEncoding(glideProfile, uiState.currentSchemaId, glidePrefs.externalGlideEncodings)
     val chineseGlide = chineseGlideEncoding != null
     val glideEnabled = (isAsciiMode && glidePrefs.glideTyping && callbacks.onGlideWord != null || chineseGlide && callbacks.onGlideCode != null) &&
-        glidePrefs.cursorGesture != CursorGestureMode.KEYBOARD && !(isVoiceMode && !isVoiceSticky)
+        glidePrefs.cursorGesture != CursorGestureMode.KEYBOARD && !(isVoiceMode && !isVoiceSticky) &&
+        // 与键盘手写互斥：两者都读字母区的整条轨迹，同时开着会抢同一笔。
+        !keyboardHandwritingOn
     val glideTrail = remember { GlideTrail() }
     val glideScope = rememberCoroutineScope()
     val glideContext = LocalContext.current.applicationContext
@@ -636,10 +726,23 @@ fun KeyboardLayout(
                 keyboardBounds = coordinates.boundsInRoot()
                 liveKeyboardBounds.coordinates = coordinates
                 shiftSlideTargets.keyboardBounds = dragSpace.bounds(coordinates)
+                // 手写的区域判定用这个节点自己的本地坐标系，与 pointerInput 给的 down/move 同一个空间。
+                handwritingAreas.keyboard = coordinates
             }
             // 轨迹原点与键位同用键盘卡片坐标（未旋转时与 boundsInRoot 相同），旋转的悬浮键盘滑行落在手指下的键。
             .glideTyping(glideEnabled, geometry, { shiftSlideTargets.keyboardBounds.topLeft }, glideTrail, onGlideTrace, onGlideProgress,
                 onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() })
+            // 键盘手写与滑行同层：两者都先看后挡，判定接管后才 consume（见 [keyboardHandwriting]）。
+            // 关着或对象缺失时不挂；这里先判空再传，免得靠 `!!`。
+            .then(
+                if (keyboardHandwritingTracker != null && keyboardHandwritingSession != null)
+                    Modifier.keyboardHandwriting(
+                        enabled = keyboardHandwritingOn,
+                        tracker = keyboardHandwritingTracker,
+                        session = keyboardHandwritingSession,
+                    )
+                else Modifier
+            )
 
     ) {
         // 最先画 = 在所有键帽底下，只从键缝里露出来。
@@ -648,6 +751,14 @@ fun KeyboardLayout(
         if (glideEnabled) GlideTrailOverlay(glideTrail,
             KeyboardThemes.getAccentColor(uiState.themeId, uiState.isDarkTheme),
             Modifier.matchParentSize().zIndex(1f))
+        // 手写笔迹：颜色跟键帽文字一致，写在按键之上（zIndex 与笔迹层同层）。
+        if (keyboardHandwritingOn && keyboardHandwritingSession != null) {
+            KeyboardHandwritingOverlay(
+                session = keyboardHandwritingSession,
+                color = keyTextColor,
+                modifier = Modifier.matchParentSize().zIndex(1f),
+            )
+        }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -667,7 +778,9 @@ fun KeyboardLayout(
                         backgroundColor = specialKeyBackgroundColor,
                         iconColor = specialKeyTextColor,
                         modifier = keyModifier
-                            .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" },
+                            .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" }
+                            // 删除键上禁止起笔：链尾追加，矩形按实际落位算（26 键在第三行，注音在字母行末尾）。
+                            .onGloballyPositioned { handwritingAreas.deleteKey = it },
                         swipeText = "清空",
                         onSwipe = { onKeyPress("clear_composition") },
                         onLongClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
@@ -1173,7 +1286,9 @@ fun KeyboardLayout(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            // 控制行按键优先：判定要按这一行的矩形把阈值抬到 80dp。
+                            .onGloballyPositioned { handwritingAreas.controlRow = it },
                     ) {
                         if (isVoiceMode && !isVoiceSticky) {
                             DummyKeyButton(
@@ -2328,3 +2443,58 @@ internal fun letterLongPressMenuAllowed(key: String, enabled: Boolean): Boolean 
 
 /** 注音第四行末尾删除键的宽度（按一个注音键算）。 */
 internal const val ZHUYIN_DELETE_KEY_WEIGHT = 1.5f
+
+/** 键盘手写：识别完之后再等多久结束会话（毫秒）。这段时间里接着算写字，过了就重新按首笔判定。 */
+private const val KEYBOARD_HANDWRITING_END_DELAY_MS = 1500L
+
+/**
+ * 键盘手写区域判定用到的三个节点坐标：键盘根节点、控制行、删除键。
+ * 普通持有类而不是 Compose state：只在布局回调里赋值、在触摸回调里读，赋值不需要引发重组。
+ * 布局重建后字段可能指向已拆下的节点，[keyboardHandwritingRegionAt] 拿不到根节点时退回字母区。
+ */
+private class KeyboardHandwritingAreas {
+    var keyboard: LayoutCoordinates? = null
+    var controlRow: LayoutCoordinates? = null
+    var deleteKey: LayoutCoordinates? = null
+}
+
+/**
+ * 起手点落在哪个区域（坐标：键盘根节点本地坐标，与 tracker 的 down/move/up 一致）。
+ *
+ * 删除键先判：它可能落在控制行之外（26 键在第三行末尾），先判不会误伤；顺序只是防御。
+ */
+private fun keyboardHandwritingRegionAt(
+    areas: KeyboardHandwritingAreas, x: Float, y: Float,
+): HandwritingRegion {
+    val kc = areas.keyboard?.takeIf { it.isAttached } ?: return HandwritingRegion.LETTER
+    val point = Offset(x, y)
+    areas.deleteKey?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.DELETE_KEY }
+    areas.controlRow?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.CONTROL_ROW }
+    return HandwritingRegion.LETTER
+}
+
+/**
+ * 键盘手写会话的收尾：识别完（CANDIDATES / NO_RESULT）或笔迹被清掉（IDLE）之后等一小会儿，
+ * 再结束 tracker 的会话——这段时间里接着写仍算同一次手写（笔迹叠在一起重新认），
+ * 过了时限再落笔就回到“首笔判定”，不用等用户点什么。
+ *
+ * 单独写成一个 composable 是为了只在这一小段里读 [HandwritingInputSession.phase]：
+ * 它是个 mutableState，在 KeyboardLayout 函体里读会让整块键盘（几百个键）跟着重组。
+ *
+ * [generation] 是输入框那一代：换框时让正在跑的延迟作废重来，不会在新框已经落笔后拿旧计时结束会话。
+ */
+@Composable
+private fun KeyboardHandwritingSessionEnd(
+    session: HandwritingInputSession?,
+    tracker: KeyboardHandwritingTracker?,
+    generation: Any?,
+) {
+    if (session == null || tracker == null) return
+    val phase = session.phase
+    LaunchedEffect(phase, generation) {
+        if (phase != HandwritingPhase.WRITING && phase != HandwritingPhase.WAITING && phase != HandwritingPhase.RECOGNIZING) {
+            delay(KEYBOARD_HANDWRITING_END_DELAY_MS)
+            tracker.endSession()
+        }
+    }
+}

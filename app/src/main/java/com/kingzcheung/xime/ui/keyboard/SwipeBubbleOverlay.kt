@@ -54,9 +54,11 @@ internal fun KeyboardSwipeBubbleOverlay(controller: SwipeBubbleController, backg
 }
 
 /** 一次长按（或一次滑动出符号）里气泡的动画状态；换了键或换了选项就是新的一次。 */
-private class ChoiceBubbleMotion(initialIndex: Int, longPress: Boolean, visibleAtOnce: Boolean) {
-    /** 高亮停在第几项，动画中可在两项之间。 */
-    val highlight = Animatable(initialIndex.toFloat())
+private class ChoiceBubbleMotion(initialIndex: Int, val columns: Int, longPress: Boolean, visibleAtOnce: Boolean) {
+    private val cols = columns.coerceAtLeast(1)
+    /** 高亮停在哪一格（列、行），动画中可在两格之间。 */
+    val highlightX = Animatable((initialIndex % cols).toFloat())
+    val highlightY = Animatable((initialIndex / cols).toFloat())
     /** 长按选项从按键气泡展开；滑动符号气泡本来就是按键气泡的样子，不用展开。 */
     val reveal = Animatable(if (longPress) 0f else 1f)
     /** 按键气泡开着时它本来就在那儿，直接接着长；关着时淡入，免得凭空冒出来。 */
@@ -64,8 +66,8 @@ private class ChoiceBubbleMotion(initialIndex: Int, longPress: Boolean, visibleA
     /** 松手淡出。 */
     val exit = Animatable(1f)
 
-    fun frame(data: BubbleDrawData): BubbleDrawData = data.copy(selectedPosition = highlight.value,
-        reveal = reveal.value, alpha = appear.value * exit.value)
+    fun frame(data: BubbleDrawData): BubbleDrawData = data.copy(selectedCellX = highlightX.value,
+        selectedCellY = highlightY.value, reveal = reveal.value, alpha = appear.value * exit.value)
 }
 
 /**
@@ -82,7 +84,7 @@ private fun ChoiceBubbleHost(data: BubbleDrawData?, grownFromPressBubble: Boolea
     // 同一次长按：同一个键、同一组选项。
     val sessionKey = data?.let { listOf(it.isLongPressMode, it.longPressItems, it.boxLeft, it.boxTop) }
     val motion = if (data != null) remember(sessionKey) {
-        ChoiceBubbleMotion(data.selectedLongPressIndex, longPress != null, grownFromPressBubble)
+        ChoiceBubbleMotion(data.selectedLongPressIndex, data.columns, longPress != null, grownFromPressBubble)
     } else null
     // 松手后还要画最后一帧淡出，留着最后的样子和它的动画状态。
     val retained = remember { arrayOfNulls<Any>(2) }
@@ -99,8 +101,13 @@ private fun ChoiceBubbleHost(data: BubbleDrawData?, grownFromPressBubble: Boolea
         val target by rememberUpdatedState(longPress?.selectedLongPressIndex)
         LaunchedEffect(motion) {
             // 每换一项就从当前位置、当前速度接着走（新的 animateTo 打断旧的，速度不清零）。
+            // 列、行分两个动画：网格里换行时高亮是斜着走的。
+            val cols = motion.columns.coerceAtLeast(1)
             snapshotFlow { target }.collect { index ->
-                if (index != null) launch { motion.highlight.animateTo(index.toFloat(), CyMotion.move()) }
+                if (index != null) {
+                    launch { motion.highlightX.animateTo((index % cols).toFloat(), CyMotion.move()) }
+                    launch { motion.highlightY.animateTo((index / cols).toFloat(), CyMotion.move()) }
+                }
             }
         }
     }

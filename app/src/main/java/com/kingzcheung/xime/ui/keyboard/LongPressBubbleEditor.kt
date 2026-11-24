@@ -72,7 +72,7 @@ import kotlinx.coroutines.withContext
 /**
  * 长按气泡最右那格「编辑」打开的面板：改这一键长按气泡里的候选，一行一个上屏文本。
  *
- * 打开方式：字母键长按出气泡后，手指从按下点往上再推 [KEY_LONG_PRESS_EDIT_DRAG_DP] （见 [KeyGestureActions.onLongPressEdit]）。
+ * 打开方式：字母键长按出气泡后，手指从按下点往上走完「气泡本身 + 上方两个气泡」的高度（见 [KeyGestureActions.onLongPressEdit]）。
  *
  * 面板是键盘窗口里的一个 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
  * 没有遮罩，也不抢焦点（`focusable = false`）——键盘不会被压暗，输入法窗口的焦点还在，
@@ -123,7 +123,14 @@ internal object LongPressBubbleEditorHost {
 internal fun rememberLongPressEditAction(key: String, english: Boolean): (() -> Unit)? {
     if (LocalFourteenKeyLayout.current) return null
     if (key.isEmpty() || !key.all { it in 'a'..'z' }) return null
-    return remember(key, english) { { LongPressBubbleEditorHost.open(key, english) } }
+    val actions = LocalKeyboardInputActions.current
+    return remember(key, english, actions) {
+        {
+            // 和按一下这个键一样响一下（音效、触感都在 FeedbackManager 里，尊重用户设置）。
+            actions.onKeyFeedbackEffect?.invoke(key)
+            LongPressBubbleEditorHost.open(key, english)
+        }
+    }
 }
 
 /** 一次待确认的操作（同一个浮层里的确认条，不用第二个窗口）。 */
@@ -349,9 +356,9 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
             )
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (count > LongPressBubbleSymbols.MAX_ITEMS) "共 $count 项，超过 ${LongPressBubbleSymbols.MAX_ITEMS} 项"
-                    else "共 $count 项",
-                    color = card.text.copy(alpha = if (count > LongPressBubbleSymbols.MAX_ITEMS) .85f else .5f),
+                    // 项数不再截断：多了就分成多行显示（见 KeyboardKeyMetrics.longPressGridShape）。
+                    "共 $count 项，项数多时会分成多行显示",
+                    color = card.text.copy(alpha = .5f),
                     fontSize = 11.sp, modifier = Modifier.weight(1f),
                 )
                 if (message.isNotEmpty()) Text(message, color = card.text.copy(alpha = .7f), fontSize = 11.sp)

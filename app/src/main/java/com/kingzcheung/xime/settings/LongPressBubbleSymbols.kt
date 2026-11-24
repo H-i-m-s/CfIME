@@ -21,9 +21,6 @@ internal object LongPressBubbleSymbols {
     /** 一项之间的分隔（候选里不会有这个控制字符），同 [QwertySwipeSymbols] 存布局版本时的做法。 */
     private const val SEP = '\u001E'
 
-    /** 一个键最多几项；保存时多的只提示、不拦。 */
-    const val MAX_ITEMS = 12
-
     fun prefix(english: Boolean) = if (english) PREFIX_EN else PREFIX_ZH
 
     /** 这个键上的键名不允许带分隔符、换行（存进去就取不回来）。 */

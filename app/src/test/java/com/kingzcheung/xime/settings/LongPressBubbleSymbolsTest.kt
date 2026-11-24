@@ -144,9 +144,8 @@ class LongPressBubbleSymbolsTest {
     @Test fun `lines are trimmed, blank lines dropped and duplicates removed`() {
         assertEquals(listOf("a", "b"), LongPressBubbleSymbols.clean(listOf("  a ", "", "   ", "b", "a")))
         assertEquals(emptyList<String>(), LongPressBubbleSymbols.clean(listOf("", " ")))
-        // 12 项是提示，不是硬拦：存得下多少就存多少。
+        // 项数不拦：多少项都存，长按气泡多了就分多行显示（不在保存时截断）。
         assertEquals(13, LongPressBubbleSymbols.clean((1..13).map { "s$it" }).size)
-        assertTrue(LongPressBubbleSymbols.MAX_ITEMS == 12)
     }
 
     @Test fun `stored values survive in an order and keep symbols with spaces`() {

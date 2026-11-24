@@ -516,6 +516,7 @@ fun KeyboardView(
             fieldNativeModeId = state.currentSchemaId.takeIf { state.isAddressField },
             onSwitchSchema = callbacks.onSwitchSchema,
             onCommitText = callbacks.onCommitText,
+            onKeyFeedbackEffect = callbacks.onKeyFeedbackEffect,
             onCommitExactText = callbacks.onCommitExactText,
             isVoiceMode = state.isVoiceMode,
             voiceSticky = state.voiceSticky,

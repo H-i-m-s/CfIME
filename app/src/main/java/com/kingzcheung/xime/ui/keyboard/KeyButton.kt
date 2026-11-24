@@ -341,7 +341,7 @@ fun SwipeableKeyButton(
     longPressCenterItems: List<String> = emptyList(),
     longPressDrawableIds: List<Int>? = null,
     /**
-     * 气泡出来后手指往上推 [KEY_LONG_PRESS_EDIT_DRAG_DP] 就调它（打开这一键的长按气泡符号编辑面板），
+     * 气泡出来后手指往上推 [KeyGestureActions.longPressEditDragPx]（三个气泡主体高）就调它（打开这一键的长按气泡符号编辑面板），
      * 这一次手势不再上屏候选。只在长按气泡本身有候选时生效（[longPressItems] 非空）。
      */
     onLongPressEdit: (() -> Unit)? = null,
@@ -464,17 +464,24 @@ fun SwipeableKeyButton(
     // 这个键在键盘坐标里的左上角（和 Shift 拖动用的 dragBounds 同一坐标），手指在键里的位置加上它就是键盘坐标。
     val slideOrigin = remember { floatArrayOf(0f, 0f) }
     val menuKeyboard = LocalLongPressMenuKeyboard.current
-    // 长按选项条在本键坐标里的位置，和气泡按同样的键、键盘位置算（见 processSwipeState 换成键盘坐标那一步）。
-    val longPressMenuCells: (Int, Boolean) -> LongPressMenuCells = { count, iconMenu ->
+    // 气泡主体（一行）的高度和底边离按键顶边的空：和 measureSwipeBubble 算的同一份，随键帽放大。
+    // 一个给网格每格的高度，一个给「往上推多高算编辑」（气泡本身 + 上方两个气泡高）。
+    val bubbleReferenceHeight = bubbleReferenceHeightDp()
+    fun bubbleBodyHeight(keyHeightPx: Float) = bubbleBodyHeightPx(density, keyHeightPx, bubbleReferenceHeight)
+    fun bubbleGap(keyHeightPx: Float) = bubbleGapPx(density, keyHeightPx, bubbleReferenceHeight)
+    // 长按菜单的格子在键本地坐标里的位置，和气泡按同样的键、键盘位置算（见 processSwipeState 换成键盘坐标那一步）。
+    val longPressMenuGrid: (Int, Boolean) -> LongPressMenuGrid = { count, iconMenu ->
         val key = liveBounds.current(buttonBounds, "key $text")
         val keyboard = menuKeyboard?.invoke()
         val keyLeft = if (keyboard != null) key.left - keyboard.left else 0f
-        val cells = KeyboardKeyMetrics.longPressMenuCells(keyLeft, key.width, count, iconMenu,
-            keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() })
-        cells.copy(left = cells.left - keyLeft)
+        val grid = KeyboardKeyMetrics.longPressMenuGrid(keyLeft, key.width, count, iconMenu,
+            keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() },
+            cellHeightPx = bubbleBodyHeight(key.height), gapPx = bubbleGap(key.height))
+        grid.copy(left = grid.left - keyLeft)
     }
     // 「编辑」只在长按气泡本身有候选时接：气泡出来了往上推才用得上（见 [KeyGestureActions.onLongPressEdit]）。
     val longPressEdit = onLongPressEdit?.takeIf { !longPressItems.isNullOrEmpty() }
+    val longPressEditDragPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f)) * LONG_PRESS_EDIT_DRAG_BUBBLES
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -535,8 +542,9 @@ fun SwipeableKeyButton(
         inlineHorizontalPreview = true,
         longPressDrawableIds = longPressDrawableIds.orEmpty(),
         onLongPressEdit = longPressEdit,
+        longPressEditDragPx = longPressEditDragPx,
         keyWidth = buttonBounds.width,
-        longPressMenuCells = longPressMenuCells,
+        longPressMenuGrid = longPressMenuGrid,
         onLongPressSelect = onLongPressSelect,
         longPressTimeoutMillis = longPressTimeoutMillis,
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },

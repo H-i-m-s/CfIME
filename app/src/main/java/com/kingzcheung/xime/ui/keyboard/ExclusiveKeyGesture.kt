@@ -69,6 +69,15 @@ internal data class KeyGestureActions(
     /** 长按气泡里语义是 [LongPressItemKind.TEXT] 的那项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
     val onLongPressCommitText: ((String) -> Unit)? = null,
     /**
+     * 长按气泡出来后往下拉够 [longPressDownThresholdPx] 就是「动作态」：气泡收起、标签滑进键面中央，
+     * 松手执行它（九键拖着长按执行上滑动作）；拉回来就退回选格。null / 阈值为 0 = 不支持。
+     */
+    val onLongPressDownAction: (() -> Unit)? = null,
+    /** 动作态滑进键面中央的那个标签（默认是数字，或用户配的「复制」这类上滑标签）。 */
+    val longPressDownActionLabel: String? = null,
+    /** 下拉多远算进动作态（像素）；0 = 不支持。 */
+    val longPressDownThresholdPx: Float = 0f,
+    /**
      * 长按到点时要排在手指底下、默认选中的项，按先后（26 键字母键：先大写、再小写，见 [letterMenuCenterItems]）。
      * 第一项放在手指那一列的最下面一行（长按到点时选中的那格）并选中，后面的挨着放，其余项按原顺序从左往右填剩下的格
      * （[arrangeLongPressMenu]）。空的照旧。
@@ -159,6 +168,12 @@ internal fun KeyGestureActions.longPressDelayMillis(systemTimeoutMillis: Long): 
 internal const val LONG_PRESS_EDIT_DRAG_BUBBLES = 3f
 
 /**
+ * 长按气泡出来后**往下**拉多远进「动作态」：一个气泡主体高（按键帽放大时跟着放大），
+ * 松手执行这个键的上滑动作（九键拖长按，用户 11-24）。往上推的距离另算，见 [KeyboardKeyMetrics.longPressEditThresholdPx]。
+ */
+internal const val LONG_PRESS_DOWN_ACTION_BUBBLES = 1f
+
+/**
  * [reserveDragForGlide]：这个键上的拖动留给滑行（九键滑行、26 键英文/中文滑行），键自己不做上下滑、拂动。
  * 拖动后滑行没接管（没有消费这根手指）时，抬手仍按点按结算（见 [glideDriftIsTap]）。
  */
@@ -196,6 +211,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var items = actions.longPressItems
         // 气泡出来后往上推到位、已经叫过编辑面板：这一次手势不再上屏任何东西。
         var editOpened = false
+        // 长按后下拉进了「动作态」：气泡收起、标签在键面中央，松手执行上滑动作（不再选格）。
+        var downAction = false
         // 往上推多远算编辑：没有气泡高度/网格时就是三个气泡高，拿到网格后按行数推远
         // （[KeyboardKeyMetrics.longPressEditThresholdPx]）。
         var editDragThreshold = actions.longPressEditDragPx
@@ -315,7 +332,17 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         // 气泡收掉，接下来是面板出来；不再报长按状态，免得手指还按着时气泡跟着手指跳。
                         actions.onPreview(SwipeState())
                         actions.onLongPressEdit.invoke()
+                    } else if (actions.onLongPressDownAction != null && actions.longPressDownThresholdPx > 0f &&
+                        dy >= actions.longPressDownThresholdPx) {
+                        // 往下拉够了：气泡收起，动作标签滑到键面中央（走键内滑入预览那条路），松手执行。
+                        if (!downAction) {
+                            downAction = true
+                            actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
+                                keyFlick = KeyFlickPreview(actions.longPressDownActionLabel.orEmpty(), 1f,
+                                    KeyFlickOrigin.TOP_END)))
+                        }
                     } else {
+                        downAction = false
                         selectedIndex = menuGrid?.let { grid -> indexInGrid(grid, dx, dy) }
                             ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
@@ -349,12 +376,18 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     when {
                         // 往上推打开了编辑面板：这一次抬手什么都不做（面板那边已经开了）。
                         editOpened -> Unit
+                        // 下拉进了动作态：执行这个键的上滑动作，不选格也不上屏字符。
+                        downAction -> actions.onLongPressDownAction?.invoke()
                         longPressed -> items.getOrNull(selectedIndex)?.let { item ->
-                            // 九键：自定义字符直接上屏，字母走原来进拼音那条路；没给 kinds 时全走老路。
+                            // 九键：自定义字符直接上屏，字母走原来进拼音那条路；
+                            // 动作格（自定义为空时唯一那一格）执行上滑动作；没给 kinds 时全走老路。
                             val commit = actions.onLongPressCommitText
-                            if (actions.longPressItemKinds.getOrNull(selectedIndex) == LongPressItemKind.TEXT && commit != null)
-                                commit.invoke(item)
-                            else actions.onLongPressSelect?.invoke(item)
+                            when (actions.longPressItemKinds.getOrNull(selectedIndex)) {
+                                LongPressItemKind.ACTION -> actions.onLongPressDownAction?.invoke()
+                                LongPressItemKind.TEXT -> if (commit != null) commit.invoke(item)
+                                    else actions.onLongPressSelect?.invoke(item)
+                                else -> actions.onLongPressSelect?.invoke(item)
+                            }
                         }
                         slid -> actions.slideRelease?.invoke()
                         up -> actions.onUp?.invoke(actions.upText.orEmpty())

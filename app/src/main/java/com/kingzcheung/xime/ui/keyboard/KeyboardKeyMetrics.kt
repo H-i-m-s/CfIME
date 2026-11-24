@@ -306,8 +306,11 @@ internal data class LongPressMenuGrid(
     val cellWidth: Float, val cellHeight: Float, val columns: Int, val rows: Int,
 )
 
-/** 长按气泡里一项的语义：字母进拼音，文字直接上屏（九键那套；26 键不传时全按老路径走）。 */
-enum class LongPressItemKind { TEXT, LETTER }
+/**
+ * 长按气泡里一项的语义：字母进拼音，文字直接上屏，动作执行这个键的上滑动作（九键拖长按）。
+ * 26 键不传时全按老路径走。
+ */
+enum class LongPressItemKind { TEXT, LETTER, ACTION }
 
 /** 九键长按气泡的格子：与格子一一对应的 [items]（空位是空串）、每项语义 [kinds]、列数行数。 */
 internal data class T9BubbleGrid(

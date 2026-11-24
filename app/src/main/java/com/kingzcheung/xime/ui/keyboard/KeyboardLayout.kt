@@ -2429,7 +2429,7 @@ internal fun letterLongPressMenuAllowed(key: String, enabled: Boolean): Boolean 
 internal const val ZHUYIN_DELETE_KEY_WEIGHT = 1.5f
 
 /** 键盘手写：识别完之后再等多久结束会话（毫秒）。这段时间里接着算写字，过了就重新按首笔判定。 */
-private const val KEYBOARD_HANDWRITING_END_DELAY_MS = 1500L
+private const val KEYBOARD_HANDWRITING_END_DELAY_MS = 600L
 
 /**
  * 键盘手写区域判定用到的三个节点坐标：键盘根节点、控制行、删除键。

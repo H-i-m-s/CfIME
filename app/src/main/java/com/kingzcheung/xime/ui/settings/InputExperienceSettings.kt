@@ -488,6 +488,16 @@ internal fun InputExperienceSettings(
                         settings = settings.copy(handwritingRecognizeWhileWriting = it); settings.save(context)
                     })
             }
+            Row(Modifier.settingsSearchAnchor("手写笔迹随时间变淡", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("手写笔迹随时间变淡", style = MaterialTheme.typography.titleSmall)
+                    Text("停笔后笔迹慢慢变淡，落笔时停住", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = settings.handwritingInkFade, colors = settingsSwitchColors(),
+                    modifier = Modifier.testTag("handwriting-ink-fade"), onCheckedChange = {
+                        settings = settings.copy(handwritingInkFade = it); settings.save(context)
+                    })
+            }
             Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("手写公式两边的标记", style = MaterialTheme.typography.titleSmall)
                 Text("公式上屏时两边加的标记", style = MaterialTheme.typography.bodySmall)

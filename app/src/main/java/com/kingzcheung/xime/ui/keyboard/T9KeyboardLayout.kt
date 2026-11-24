@@ -1003,8 +1003,8 @@ internal fun T9DigitKey(
     val currentOnClick by rememberUpdatedState(onClick)
     val shownItems = remember(longPressItems, uppercaseLetters) { t9LetterLabels(longPressItems, uppercaseLetters) }
     val itemValue = remember(longPressItems, shownItems) { { shown: String -> longPressItems.getOrNull(shownItems.indexOf(shown)) ?: shown } }
-    // 长按气泡里的字母一律小写：选了是进拼音（编码条里是小写 k、出 k 开头的词），不跟键帽大写。
-    // 26 键的长按气泡里大写是直接上屏大写字母，九键这里写大写 K 却出「看/快/开」，对不上（用户 11-23）。
+    // 旧路径（拂动／「长按弹出字母气泡」开关）那份列表仍用小写：11-23 定的是「选了进拼音」，显示小写避免误解成上屏大写字母。
+    // 11-24 起真正的气泡（下面那套格子）改成显示大写、选中后换回原值送拼音，这条只管旧分支。
     val menuItems = remember(longPressItems) { t9LongPressMenuLetters(longPressItems) }
     val menuValue = remember(longPressItems, menuItems) { { shown: String -> longPressItems.getOrNull(menuItems.indexOf(shown)) ?: shown } }
     // 长按气泡：上面若干行自定义字符（直接上屏）+ 最下面一行本键字母（进拼音）。

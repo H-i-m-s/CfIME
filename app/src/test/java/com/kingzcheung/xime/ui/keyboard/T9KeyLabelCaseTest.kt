@@ -109,10 +109,10 @@ class T9KeyLabelCaseTest {
     }
 
     /**
-     * 用户 11-23：键帽大写 JKL 时长按弹出 J K L，选 K 进的却是拼音 k（出「看/快/开」）。
-     * 长按气泡一律写小写 j k l；送出的仍是原值，进拼音的结果不变。
+     * 用户 11-24：气泡里字母显示跟随键帽（键帽大写就显示 J K L），选中送进拼音的仍是布局原值（小写 j/k/l）。
+     * 11-23 那版是「气泡一律小写」，11-24 改成显示的归显示、送出的归送出。
      */
-    @Test fun longPressMenuShowsLowercaseEvenWithUppercaseFaces() {
+    @Test fun longPressMenuShowsUppercaseLikeKeyFace() {
         // 气泡是画在画布上的（SwipeBubble 用 drawText），语义树里找不到字：直接看按键交给气泡的那份列表（同 NumberRowLongPressTest）。
         val menus = mutableListOf<List<String>>()
         val picked = mutableListOf<String>()
@@ -136,7 +136,7 @@ class T9KeyLabelCaseTest {
         rule.onNodeWithText("JKL", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 900L) }
         rule.waitForIdle()
         assertTrue("弹出了气泡：$menus", menus.isNotEmpty())
-        assertTrue("气泡里是小写 j k l：$menus", menus.all { it == listOf("j", "k", "l") })
+        assertTrue("气泡里是大写 J K L：$menus", menus.all { it == listOf("J", "K", "L") })
         rule.runOnIdle { assertTrue("长按选中后送出原值：$picked", picked.single() in setOf("J", "K", "L")) }
     }
 

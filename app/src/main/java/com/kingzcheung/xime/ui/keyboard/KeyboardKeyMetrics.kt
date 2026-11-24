@@ -74,7 +74,7 @@ internal object KeyboardKeyMetrics {
      */
     fun longPressMenuGrid(keyLeft: Float, keyWidth: Float, count: Int, iconMenu: Boolean,
         keyboardWidth: Float?, margin: Float, cellHeightPx: Float, gapPx: Float,
-        shape: Pair<Int, Int>? = null): LongPressMenuGrid {
+        shape: Pair<Int, Int>? = null, cellWidthPx: Float? = null): LongPressMenuGrid {
         val n = count.coerceAtLeast(1)
         val (columns, rows) = shape ?: longPressGridShape(n)
         if (shape == null && n <= 4) {
@@ -85,7 +85,8 @@ internal object KeyboardKeyMetrics {
                 cellHeightPx, columns, 1)
         }
         val maxWidth = ((keyboardWidth ?: Float.MAX_VALUE) - 2f * margin).coerceAtLeast(1f)
-        val width = (columns * keyWidth.coerceAtLeast(1f)).coerceAtMost(maxWidth)
+        // [cellWidthPx] 给了就按它（九键格宽按内容实测），封顶仍是键盘宽。
+        val width = ((cellWidthPx ?: keyWidth).coerceAtLeast(1f) * columns).coerceAtMost(maxWidth)
         val height = rows * cellHeightPx
         val centered = keyLeft + keyWidth / 2f - width / 2f
         val left = if (keyboardWidth == null) centered
@@ -147,8 +148,9 @@ internal object KeyboardKeyMetrics {
             kinds.add(LongPressItemKind.TEXT)
         }
         if (letters.isNotEmpty()) {
-            // 字母行在最后一行居中：两边都有空时左右各一半；差一格时留在右边（字母从左边那列起跨）。
-            val target = (rows - 1) * columns + (columns - letters.size) / 2
+            // 字母行单独放最后一行、从第 0 格开始摆；居中靠 [t9LetterRowInfo] 给的半格偏移在绘制时算，
+            // 这行里不塞空串（否则每个字母前都会多出一格）。
+            val target = (rows - 1) * columns
             while (items.size < target) {
                 items.add("")
                 kinds.add(LongPressItemKind.TEXT)
@@ -159,6 +161,46 @@ internal object KeyboardKeyMetrics {
             }
         }
         return T9BubbleGrid(items, kinds, columns, rows)
+    }
+
+    /**
+     * 九键字母行的行号和居中偏移（单位：格宽，可以是半格）：字母一共有几个就居几个，
+     * 4 列 3 字母 → 偏移 0.5（不取整，否则看上去偏左）；没有字母时行号 -1、偏移 0。
+     */
+    fun t9LetterRowInfo(kinds: List<LongPressItemKind>, columns: Int): Pair<Int, Float> {
+        val letters = kinds.count { it == LongPressItemKind.LETTER }
+        if (letters <= 0) return -1 to 0f
+        val cols = columns.coerceAtLeast(1)
+        val first = kinds.indexOfFirst { it == LongPressItemKind.LETTER }.coerceAtLeast(0)
+        return (first / cols) to (cols - letters) / 2f
+    }
+
+    /**
+     * 九键气泡的命中：行按位移算（和 [longPressMenuIndex] 一样），列分两种——
+     * 字母行取「手指 x 离哪个字母中心最近」（字母行是半格居中摆的，按格索引算会和字对不上），
+     * 其他行仍按格算（锚列用按下时的连续列位置 [anchorColumnF]）。
+     */
+    fun t9LongPressMenuIndex(items: List<String>, dx: Float, dy: Float, anchorColumnF: Float,
+        grid: LongPressMenuGrid, kinds: List<LongPressItemKind>): Int {
+        if (items.size <= 1) return 0
+        val columns = grid.columns.coerceAtLeast(1)
+        val rows = grid.rows.coerceAtLeast(1)
+        val row = if (grid.cellHeight > 0f)
+            (rows - 1 + (dy / grid.cellHeight).roundToInt()).coerceIn(0, rows - 1)
+        else rows - 1
+        val (letterRow, offset) = t9LetterRowInfo(kinds, columns)
+        if (row == letterRow && letterRow >= 0) {
+            val letters = kinds.count { it == LongPressItemKind.LETTER }
+            if (grid.cellWidth <= 0f || letters <= 0) return (letterRow * columns).coerceIn(0, items.size - 1)
+            val continuous = anchorColumnF + dx / grid.cellWidth
+            val letter = kotlin.math.round(continuous - offset - 0.5f).toInt().coerceIn(0, letters - 1)
+            return (letterRow * columns + letter).coerceIn(0, items.size - 1)
+        }
+        val column = if (grid.cellWidth > 0f)
+            (kotlin.math.floor(anchorColumnF) + (dx / grid.cellWidth).roundToInt()).coerceIn(0, columns - 1)
+        else 0
+        val raw = (row * columns + column).coerceIn(0, items.size - 1)
+        return nearestFilledIndex(items, raw, columns)
     }
 
     /**

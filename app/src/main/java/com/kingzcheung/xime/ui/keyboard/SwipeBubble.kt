@@ -89,6 +89,17 @@ data class BubbleDrawData(
     val alpha: Float = 1f,
 )
 
+/**
+ * 第 [index] 项中心的 x（单位：格宽，0 是网格左边）。
+ * 字母行（[letterRow]）按 [letterRowOffset] 居中，可以落在半格上；其他行就是本格的中间。
+ */
+internal fun longPressItemCenterX(index: Int, columns: Int, letterRow: Int, letterRowOffset: Float): Float {
+    val cols = columns.coerceAtLeast(1)
+    val column = index % cols
+    val row = index / cols
+    return if (letterRow >= 0 && row == letterRow) letterRowOffset + column + 0.5f else column + 0.5f
+}
+
 /** 按压气泡抬起后的滞留时长：随抬起瞬间消失看不清键位提示（主流输入法约 50~80ms），取中值。 */
 private const val PRESS_BUBBLE_RELEASE_DELAY_MS = 60L
 
@@ -285,7 +296,10 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     // 长按菜单的格子（四项以内单行，五项起网格），和手指选中用同一份（[KeyboardKeyMetrics.longPressMenuGrid]）。
     val grid = KeyboardKeyMetrics.longPressMenuGrid(keyBounds.left, keyWidthPx, swipeState.longPressItems.size,
         swipeState.longPressDrawableIds.isNotEmpty(), keyboardWidth, screenMarginPx, bodyHeightPx, gapPx,
-        shape = swipeState.longPressGridShape)
+        shape = swipeState.longPressGridShape, cellWidthPx = swipeState.longPressCellWidth)
+    // 九键的字母行（有 LETTER 项时）：行号和半格居中偏移。
+    val (letterRow, letterRowOffset) = KeyboardKeyMetrics.t9LetterRowInfo(
+        swipeState.longPressItemKinds, grid.columns)
     val bodyHeight = if (isLongPressMode) grid.height else bodyHeightPx
     // A single long-press choice (the digit of a nine-key flick key) is the round bubble too.
     val bodyWidth = if (isLongPressMode && swipeState.longPressItems.size == 1 && swipeState.longPressDrawableIds.isEmpty()) {
@@ -352,6 +366,9 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         longPressIconBitmaps = longPressIconBitmaps,
         accentArgb = accentArgb,
         gapPx = gapPx,
+        // 九键：字母行居中（可以落在半格上），绘制和高亮都按这个偏移算。
+        letterRow = letterRow,
+        letterRowOffset = letterRowOffset,
     )
 }
 
@@ -419,12 +436,14 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
             data.longPressItems.forEachIndexed { index, item ->
                 // 空串是格子里的空位（九键字母行两边的留空）：不画字，也不占高亮。
                 if (item.isEmpty()) return@forEachIndexed
-                val column = index % columns
                 val row = index / columns
-                val itemLeft = fullLeft + column * cellWidth
+                // 字母行可能按半格居中（九键）：字、图标都画在项的中心上；其他行就是本格中间。
+                val itemCenter = longPressItemCenterX(index, columns, data.letterRow, data.letterRowOffset)
+                val centerX = fullLeft + itemCenter * cellWidth
+                val itemLeft = centerX - cellWidth / 2f
                 val cellCenterY = (row + 0.5f) * cellHeight
                 // 1 = 高亮正停在这一项，0 = 离开一格以上；字号、深浅跟着高亮渐变。
-                val emphasis = (1f - kotlin.math.hypot(cellX - column, cellY - row)).coerceIn(0f, 1f)
+                val emphasis = (1f - kotlin.math.hypot(cellX - (itemCenter - 0.5f), cellY - row)).coerceIn(0f, 1f)
                 if (data.longPressIconBitmaps.isNotEmpty() && index < data.longPressIconBitmaps.size) {
                     val icon = data.longPressIconBitmaps[index]
                     val iconSize = cellHeight * 0.45f
@@ -445,7 +464,7 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
                     bubbleLabelPaint.isFakeBoldText = emphasis >= 0.5f
                     bubbleLabelPaint.typeface = data.keyLabelTypeface
                     val textY = cellCenterY - (bubbleLabelPaint.fontMetrics.ascent + bubbleLabelPaint.fontMetrics.descent) / 2f
-                    canvas.drawText(item, itemLeft + cellWidth / 2f, textY, bubbleLabelPaint)
+                    canvas.drawText(item, centerX, textY, bubbleLabelPaint)
                 }
             }
             canvas.restore()

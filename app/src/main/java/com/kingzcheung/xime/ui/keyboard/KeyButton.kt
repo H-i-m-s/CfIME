@@ -114,6 +114,8 @@ data class SwipeState(
     val longPressItemKinds: List<LongPressItemKind> = emptyList(),
     /** 气泡的列×行；null = 按项数自动算（九键有列数下限时由按键给）。 */
     val longPressGridShape: Pair<Int, Int>? = null,
+    /** 格宽（像素）；null = 一个键宽（九键按内容实测后给）。 */
+    val longPressCellWidth: Float? = null,
     val keyFlick: KeyFlickPreview? = null,
     /** 文字长按菜单的默认项在第几格：气泡把这一格对准按键（[KeyboardKeyMetrics.longPressTextMenuCells]）。 */
     val longPressAnchorIndex: Int = 0,
@@ -496,7 +498,7 @@ fun SwipeableKeyButton(
         val grid = KeyboardKeyMetrics.longPressMenuGrid(keyLeft, key.width, count, iconMenu,
             keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() },
             cellHeightPx = bubbleBodyHeight(key.height), gapPx = bubbleGap(key.height),
-            shape = longPressGridShape)
+            shape = longPressGridShape, cellWidthPx = longPressCellWidth)
         grid.copy(left = grid.left - keyLeft)
     }
     // 「编辑」只在长按气泡本身有候选时接：气泡出来了往上推才用得上（见 [KeyGestureActions.onLongPressEdit]）。
@@ -504,6 +506,23 @@ fun SwipeableKeyButton(
     // 「往上推多高算编辑」的基础距离（三个气泡高）；气泡本身的高度也一并给出去，行数多时手势那边按行数把它推远。
     val longPressBubbleHeightPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f))
     val longPressEditDragPx = longPressBubbleHeightPx * LONG_PRESS_EDIT_DRAG_BUBBLES
+    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
+    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
+    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
+        val items = longPressItems.orEmpty()
+        if (items.isEmpty()) null else {
+            val keyHeight = buttonBounds.height.coerceAtLeast(1f)
+            val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = with(density) { 16.sp.toPx() } * scale
+                typeface = AppFonts.keyLabelTypeface
+            }
+            val widest = items.maxOf { paint.measureText(it) }
+            val padding = with(density) { 12.dp.toPx() } * scale
+            (widest + 2f * padding).coerceIn(with(density) { 40.dp.toPx() } * scale,
+                buttonBounds.width.coerceAtLeast(1f))
+        }
+    }
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -574,6 +593,7 @@ fun SwipeableKeyButton(
         onLongPressSelect = onLongPressSelect,
         longPressItemKinds = longPressItemKinds.orEmpty(),
         longPressGridShape = longPressGridShape,
+        longPressCellWidth = longPressCellWidth,
         onLongPressCommitText = onLongPressCommitText,
         longPressTimeoutMillis = longPressTimeoutMillis,
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },

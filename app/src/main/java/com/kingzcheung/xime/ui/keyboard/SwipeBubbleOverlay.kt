@@ -54,10 +54,13 @@ internal fun KeyboardSwipeBubbleOverlay(controller: SwipeBubbleController, backg
 }
 
 /** 一次长按（或一次滑动出符号）里气泡的动画状态；换了键或换了选项就是新的一次。 */
-private class ChoiceBubbleMotion(initialIndex: Int, val columns: Int, longPress: Boolean, visibleAtOnce: Boolean) {
+private class ChoiceBubbleMotion(initialIndex: Int, val columns: Int, val letterRow: Int = -1,
+    val letterRowOffset: Float = 0f, longPress: Boolean, visibleAtOnce: Boolean) {
     private val cols = columns.coerceAtLeast(1)
+    /** 高亮动画用的列坐标（格）：字母行是半格居中摆的，减 0.5 换成「本格左边」的坐标。 */
+    fun cellX(index: Int): Float = longPressItemCenterX(index, cols, letterRow, letterRowOffset) - 0.5f
     /** 高亮停在哪一格（列、行），动画中可在两格之间。 */
-    val highlightX = Animatable((initialIndex % cols).toFloat())
+    val highlightX = Animatable(cellX(initialIndex))
     val highlightY = Animatable((initialIndex / cols).toFloat())
     /** 长按选项从按键气泡展开；滑动符号气泡本来就是按键气泡的样子，不用展开。 */
     val reveal = Animatable(if (longPress) 0f else 1f)
@@ -84,7 +87,8 @@ private fun ChoiceBubbleHost(data: BubbleDrawData?, grownFromPressBubble: Boolea
     // 同一次长按：同一个键、同一组选项。
     val sessionKey = data?.let { listOf(it.isLongPressMode, it.longPressItems, it.boxLeft, it.boxTop) }
     val motion = if (data != null) remember(sessionKey) {
-        ChoiceBubbleMotion(data.selectedLongPressIndex, data.columns, longPress != null, grownFromPressBubble)
+        ChoiceBubbleMotion(data.selectedLongPressIndex, data.columns, data.letterRow, data.letterRowOffset,
+            longPress != null, grownFromPressBubble)
     } else null
     // 松手后还要画最后一帧淡出，留着最后的样子和它的动画状态。
     val retained = remember { arrayOfNulls<Any>(2) }
@@ -105,7 +109,7 @@ private fun ChoiceBubbleHost(data: BubbleDrawData?, grownFromPressBubble: Boolea
             val cols = motion.columns.coerceAtLeast(1)
             snapshotFlow { target }.collect { index ->
                 if (index != null) {
-                    launch { motion.highlightX.animateTo((index % cols).toFloat(), CyMotion.move()) }
+                    launch { motion.highlightX.animateTo(motion.cellX(index), CyMotion.move()) }
                     launch { motion.highlightY.animateTo((index / cols).toFloat(), CyMotion.move()) }
                 }
             }

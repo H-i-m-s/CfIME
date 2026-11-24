@@ -70,12 +70,14 @@ internal object KeyboardKeyMetrics {
      * 四项以内还是原来那条单行（文字项至少按三格宽排、图标项一项一格）；五项起一格一个键宽，
      * 一格高 = [cellHeightPx]（气泡主体一行的高度，已按缩放算好）。整体以按键为中心，碰键盘边就往里挪。
      * [gapPx] 是气泡底边离按键顶边的空（和 [measureSwipeBubble] 画的一致）。[keyboardWidth] 不知道时（null）不往里挪。
+     * [shape] 是列×行：九键的格子有列数下限（字母行要放得下），不按项数自动算时由调用方给（[t9LongPressGridShape]）。
      */
     fun longPressMenuGrid(keyLeft: Float, keyWidth: Float, count: Int, iconMenu: Boolean,
-        keyboardWidth: Float?, margin: Float, cellHeightPx: Float, gapPx: Float): LongPressMenuGrid {
+        keyboardWidth: Float?, margin: Float, cellHeightPx: Float, gapPx: Float,
+        shape: Pair<Int, Int>? = null): LongPressMenuGrid {
         val n = count.coerceAtLeast(1)
-        val (columns, rows) = longPressGridShape(n)
-        if (n <= 4) {
+        val (columns, rows) = shape ?: longPressGridShape(n)
+        if (shape == null && n <= 4) {
             // 单行：位置和每格宽还是原来那一份（[longPressMenuCells]），只是多带了行高和高度。
             val cells = longPressMenuCells(keyLeft, keyWidth, n, iconMenu, keyboardWidth, margin)
             val height = cellHeightPx
@@ -118,6 +120,63 @@ internal object KeyboardKeyMetrics {
             (rows - 1 + (dy / grid.cellHeight).roundToInt()).coerceIn(0, rows - 1)
         else rows - 1
         return (row * columns + column).coerceIn(0, count - 1)
+    }
+
+    /**
+     * 九键长按气泡的列×行：自定义字符和字母一起算总数、走 √2 规则，但列数不能少于字母数
+     * （字母那一行必须放得下）；行数 = 自定义占的行 + 字母那 1 行。字母删空时不占行，只剩自定义。
+     * 2 键 0 自定义 → 3×1；2 键 8 自定义 → 4×3；7 键 4 字母 + 8 自定义 → 4×3；字母删空 + 8 自定义 → 3×3。
+     */
+    fun t9LongPressGridShape(extras: Int, letters: Int): Pair<Int, Int> {
+        val (baseColumns, _) = longPressGridShape(extras + letters)
+        val columns = maxOf(baseColumns, letters, 1)
+        val extraRows = (extras + columns - 1) / columns
+        return columns to (extraRows + if (letters > 0) 1 else 0)
+    }
+
+    /**
+     * 九键气泡里的格子：自定义字符行优先铺前面几行，字母行居中放在最后一行，中间的空位用空串占住
+     * （画的时候跳过空串，命中落在空位上就近取同行的有效项，见 [nearestFilledIndex]）。
+     */
+    fun t9LongPressBubbleGrid(extras: List<String>, letters: List<String>): T9BubbleGrid {
+        val (columns, rows) = t9LongPressGridShape(extras.size, letters.size)
+        val items = ArrayList<String>(extras.size + letters.size + 4)
+        val kinds = ArrayList<LongPressItemKind>(extras.size + letters.size + 4)
+        for (extra in extras) {
+            items.add(extra)
+            kinds.add(LongPressItemKind.TEXT)
+        }
+        if (letters.isNotEmpty()) {
+            // 字母行在最后一行居中：两边都有空时左右各一半；差一格时留在右边（字母从左边那列起跨）。
+            val target = (rows - 1) * columns + (columns - letters.size) / 2
+            while (items.size < target) {
+                items.add("")
+                kinds.add(LongPressItemKind.TEXT)
+            }
+            for (letter in letters) {
+                items.add(letter)
+                kinds.add(LongPressItemKind.LETTER)
+            }
+        }
+        return T9BubbleGrid(items, kinds, columns, rows)
+    }
+
+    /**
+     * 选中的格子是空位（字母行左右留空、自定义行末尾）时，取同一行里最近的有效项；
+     * 整行都空就取最后一个有效项。没有空位时原样返回。
+     */
+    fun nearestFilledIndex(items: List<String>, index: Int, columns: Int): Int {
+        if (index in items.indices && items[index].isNotEmpty()) return index
+        val cols = columns.coerceAtLeast(1)
+        val row = index / cols
+        val column = index % cols
+        for (step in 1 until cols) {
+            val left = row * cols + column - step
+            if (column - step >= 0 && left in items.indices && items[left].isNotEmpty()) return left
+            val right = row * cols + column + step
+            if (column + step < cols && right in items.indices && items[right].isNotEmpty()) return right
+        }
+        return items.indexOfLast { it.isNotEmpty() }.takeIf { it >= 0 } ?: 0
     }
 
     /**
@@ -202,6 +261,17 @@ internal data class LongPressMenuCells(val left: Float, val width: Float, val ce
 internal data class LongPressMenuGrid(
     val left: Float, val top: Float, val width: Float, val height: Float,
     val cellWidth: Float, val cellHeight: Float, val columns: Int, val rows: Int,
+)
+
+/** 长按气泡里一项的语义：字母进拼音，文字直接上屏（九键那套；26 键不传时全按老路径走）。 */
+internal enum class LongPressItemKind { TEXT, LETTER }
+
+/** 九键长按气泡的格子：与格子一一对应的 [items]（空位是空串）、每项语义 [kinds]、列数行数。 */
+internal data class T9BubbleGrid(
+    val items: List<String>,
+    val kinds: List<LongPressItemKind>,
+    val columns: Int,
+    val rows: Int,
 )
 
 /**

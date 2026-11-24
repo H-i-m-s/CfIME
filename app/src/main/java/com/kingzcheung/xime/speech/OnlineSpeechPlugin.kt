@@ -11,14 +11,11 @@ import com.kingzcheung.xime.settings.SettingsPreferences
  * 自己装了其他语音插件并选中它时走插件。这里只回答：认哪些语言、是不是整段上传。
  */
 object OnlineSpeechPlugin {
-    /**
-     * 用户选中的那一个语音插件（「语音后端」里挑的）；选的是内置在线语音、没选过或选的那个被停用了就是 null。
-     * 以前没选时会退到第一个启用的插件，等于用户没选也能被另一个插件接管；11-23 改成只认选中的那一个。
-     */
+    /** 选中并启用的语音插件；选的是内置在线语音、没选过或选的被停用了就取第一个启用的插件。 */
     fun selected(context: Context): Pair<String, AsrPlugin>? {
+        val enabled = ExtensionManager.getEnabledAsrPlugins(context)
         val id = SettingsPreferences.getSttOnlinePluginId(context)
-        if (id.isBlank() || id == OnlineSpeechApi.BUILTIN_ID) return null
-        return ExtensionManager.getEnabledAsrPlugins(context).firstOrNull { it.first == id }
+        return enabled.firstOrNull { it.first == id } ?: enabled.firstOrNull()
     }
 
     /** 能不能识别这种语言：中文都能；内置在线语音交给接口自己认；插件要声明 `languages: any`。 */

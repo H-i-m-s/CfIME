@@ -69,9 +69,6 @@ object OnlineSpeechApi {
     private fun prefs(context: Context): android.content.SharedPreferences? =
         (context.applicationContext ?: context).getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** 接口配置单独一个设置文件；设置页的「语音后端」挂着它看密钥填没填（密钥仍只在本机这份文件里）。 */
-    internal fun prefsForListening(context: Context): android.content.SharedPreferences? = prefs(context)
-
     fun config(context: Context): Config = prefs(context).let {
         Config(it?.getString(KEY_BASE_URL, null)?.let(::cleanUrl)?.takeIf { url -> url.isNotBlank() } ?: DEFAULT_BASE_URL,
             cleanToken(it?.getString(KEY_API_KEY, "").orEmpty()),

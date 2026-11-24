@@ -10,6 +10,7 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,6 +101,8 @@ internal data class LongPressBubbleEditRequest(
     /** 九键：要编辑的数字键（"2".."9"）和它的内置字母；null = 26 键字母键那一套。 */
     val t9Digit: String? = null,
     val t9BuiltinLetters: List<String> = emptyList(),
+    /** 九键 + 拂动 + 圆盘关着时不显示字母区（字母走四向拂动，气泡里只放自定义字符）。 */
+    val t9HideLetters: Boolean = false,
 )
 
 /**
@@ -117,9 +120,10 @@ internal object LongPressBubbleEditorHost {
         request = LongPressBubbleEditRequest(key = key, english = english)
     }
 
-    /** 九键：编辑这个数字键长按气泡里的内容（自定义字符 + 字母）。 */
-    fun openT9(digit: String, builtinLetters: List<String>) {
-        request = LongPressBubbleEditRequest(key = digit, t9Digit = digit, t9BuiltinLetters = builtinLetters)
+    /** 九键：编辑这个数字键长按气泡里的内容（自定义字符 + 字母）。[hideLetters] = 拂动开着，字母区不显示。 */
+    fun openT9(digit: String, builtinLetters: List<String>, hideLetters: Boolean = false) {
+        request = LongPressBubbleEditRequest(key = digit, t9Digit = digit, t9BuiltinLetters = builtinLetters,
+            t9HideLetters = hideLetters)
     }
 
     /** 直接关（不写盘）。 */
@@ -142,15 +146,15 @@ internal object LongPressBubbleEditorHost {
  */
 @Composable
 internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Boolean = false,
-    builtinLetters: List<String> = emptyList()): (() -> Unit)? {
+    builtinLetters: List<String> = emptyList(), t9HideLetters: Boolean = false): (() -> Unit)? {
     val actions = LocalKeyboardInputActions.current
     if (t9) {
         // 九键：只有 "2".."9" 有长按气泡（1 键是分词、0 键是下一步）。
         if (key.length != 1 || key[0] !in '2'..'9') return null
-        return remember(key, builtinLetters, actions) {
+        return remember(key, builtinLetters, t9HideLetters, actions) {
             {
                 actions.onKeyFeedbackEffect?.invoke(key)
-                LongPressBubbleEditorHost.openT9(key, builtinLetters)
+                LongPressBubbleEditorHost.openT9(key, builtinLetters, t9HideLetters)
             }
         }
     }
@@ -564,6 +568,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
 @Composable
 private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors, heightCap: Dp) {
     val digit = request.t9Digit ?: return
+    // 拂动开着、圆盘关着时不显示字母区（见 [LongPressBubbleEditRequest.t9HideLetters]）。
+    val hideLetters = request.t9HideLetters
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -586,6 +592,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
     var busy by remember(request) { mutableStateOf(false) }
     var confirm by remember(request) { mutableStateOf<PendingConfirm?>(null) }
     var closePrompt by remember(request) { mutableStateOf(false) }
+    // 按键打进哪个框：0 = 本键字母，1 = 自定义字符（默认）。点一下那个框就切过去，框上加一圈浅边框看得出来。
+    var activeField by remember(request) { mutableIntStateOf(1) }
     val dirty = lettersText != baselineLetters || extrasText != baselineExtras
     val letterCount = T9LongPressBubble.cleanLetters(lettersText.split('\n')).size
     val extras = T9LongPressBubble.cleanExtras(extrasText.split('\n'))
@@ -643,12 +651,17 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
 
     fun save() {
         if (busy) return
-        val letters = T9LongPressBubble.cleanLetters(lettersText.split('\n'))
         val values = T9LongPressBubble.cleanExtras(extrasText.split('\n'))
         busy = true
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { T9LongPressBubble.save(context, digit, letters, values) } }
-                .onSuccess { LongPressBubbleEditorHost.close() }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    // 没用字母区（拂动开着）时不动字母：原样写回（没覆盖过就保持不写）。
+                    val letters = if (hideLetters) T9LongPressBubble.letters(context, digit)
+                        else T9LongPressBubble.cleanLetters(lettersText.split('\n'))
+                    T9LongPressBubble.save(context, digit, letters, values)
+                }
+            }.onSuccess { LongPressBubbleEditorHost.close() }
                 .onFailure { message = "保存失败：${it.message}" }
             busy = false
         }
@@ -710,45 +723,57 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("本键字母（进拼音，A–Z）", color = card.text.copy(alpha = .7f), fontSize = 12.sp)
-            AndroidView(
-                factory = { ctx ->
-                    val d = ctx.resources.displayMetrics.density
-                    fun px(dp: Int) = (dp * d).toInt()
-                    BubbleEditorField(ctx).apply {
-                        setText(initialLetters)
-                        setSelection(text.length)
-                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                        isSingleLine = false
-                        gravity = Gravity.TOP or Gravity.START
-                        showSoftInputOnFocus = false
-                        includeFontPadding = false
-                        textSize = 16f
-                        setPadding(px(10), px(8), px(10), px(8))
-                        setTextColor(card.text.toArgb())
-                        setHintTextColor(card.text.copy(alpha = .4f).toArgb())
-                        hint = builtinLetters.joinToString("\n").ifEmpty { "a\nb\nc…" }
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        minimumHeight = px(64)
-                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
-                        addTextChangedListener(object : TextWatcher {
-                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                            override fun afterTextChanged(s: Editable?) { lettersText = s?.toString().orEmpty() }
-                        })
-                        lettersRef[0] = this
-                    }
-                },
-                update = { edit ->
-                    edit.setTextColor(card.text.toArgb())
-                    edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
-                    edit.onCaretChanged = { revealCaret(lettersRef[0], lettersTop) }
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 64.dp)
-                    .onGloballyPositioned { lettersTop[0] = it.positionInRoot().y }
-                    .testTag("long-press-bubble-t9-letters"),
-            )
+            if (hideLetters) {
+                // 拂动开着、圆盘关着：字母走四向拂动，气泡里只放自定义字符，字母区不显示。
+                Text("拂动开着时字母走四向拂动，气泡里只放自定义字符",
+                    color = card.text.copy(alpha = .55f), fontSize = 11.sp,
+                    modifier = Modifier.padding(bottom = 6.dp))
+            } else {
+                Text("本键字母（进拼音，A–Z）", color = card.text.copy(alpha = .7f), fontSize = 12.sp)
+                AndroidView(
+                    factory = { ctx ->
+                        val d = ctx.resources.displayMetrics.density
+                        fun px(dp: Int) = (dp * d).toInt()
+                        BubbleEditorField(ctx).apply {
+                            setText(initialLetters)
+                            setSelection(text.length)
+                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                            isSingleLine = false
+                            gravity = Gravity.TOP or Gravity.START
+                            showSoftInputOnFocus = false
+                            includeFontPadding = false
+                            textSize = 16f
+                            setPadding(px(10), px(8), px(10), px(8))
+                            setTextColor(card.text.toArgb())
+                            setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                            hint = builtinLetters.joinToString("\n").ifEmpty { "a\nb\nc…" }
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            minimumHeight = px(64)
+                            onPressed = {
+                                activeField = 0
+                                LongPressBubbleEditTextHolder.editText = this
+                            }
+                            addTextChangedListener(object : TextWatcher {
+                                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                                override fun afterTextChanged(s: Editable?) { lettersText = s?.toString().orEmpty() }
+                            })
+                            lettersRef[0] = this
+                        }
+                    },
+                    update = { edit ->
+                        edit.setTextColor(card.text.toArgb())
+                        edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                        edit.onCaretChanged = { revealCaret(lettersRef[0], lettersTop) }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 64.dp)
+                        .then(if (activeField == 0) Modifier.border(1.dp, card.text.copy(alpha = .35f),
+                            RoundedCornerShape(8.dp)) else Modifier)
+                        .onGloballyPositioned { lettersTop[0] = it.positionInRoot().y }
+                        .testTag("long-press-bubble-t9-letters"),
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Text("自定义字符（直接上屏）", color = card.text.copy(alpha = .7f), fontSize = 12.sp)
             AndroidView(
@@ -771,7 +796,10 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         hint = "①\n②\n…"
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         minimumHeight = px(132)
-                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
+                        onPressed = {
+                            activeField = 1
+                            LongPressBubbleEditTextHolder.editText = this
+                        }
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -788,6 +816,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     edit.onCaretChanged = { revealCaret(extrasRef[0], extrasTop) }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 132.dp)
+                    .then(if (activeField == 1) Modifier.border(1.dp, card.text.copy(alpha = .35f),
+                        RoundedCornerShape(8.dp)) else Modifier)
                     .onGloballyPositioned { extrasTop[0] = it.positionInRoot().y }
                     .testTag("long-press-bubble-t9-extras"),
             )

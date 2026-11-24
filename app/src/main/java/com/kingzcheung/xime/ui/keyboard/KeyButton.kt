@@ -352,6 +352,14 @@ fun SwipeableKeyButton(
     longPressGridShape: Pair<Int, Int>? = null,
     /** 长按气泡里「自定义字符」那一项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
     onLongPressCommitText: ((String) -> Unit)? = null,
+    /**
+     * 长按气泡出来后往下拉够 [longPressDownBubbles] 个气泡高就进动作态（气泡收起、标签在键面中央），
+     * 松手执行它；拉回来退回选格。null / 0 = 不支持（九键拂动开着、圆盘关着时才传）。
+     */
+    onLongPressDownAction: (() -> Unit)? = null,
+    longPressDownActionLabel: String? = null,
+    /** 下拉多远算进动作态，单位是「气泡主体高」（和上推编辑那个阈值同一个尺度）。 */
+    longPressDownBubbles: Float = 0f,
     /** 长按到点时排在手指下、默认选中的项（见 [KeyGestureActions.longPressCenterItems]）。 */
     longPressCenterItems: List<String> = emptyList(),
     longPressDrawableIds: List<Int>? = null,
@@ -484,6 +492,25 @@ fun SwipeableKeyButton(
     val bubbleReferenceHeight = bubbleReferenceHeightDp()
     fun bubbleBodyHeight(keyHeightPx: Float) = bubbleBodyHeightPx(density, keyHeightPx, bubbleReferenceHeight)
     fun bubbleGap(keyHeightPx: Float) = bubbleGapPx(density, keyHeightPx, bubbleReferenceHeight)
+    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
+    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
+    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
+        val items = longPressItems.orEmpty()
+        if (items.isEmpty()) null else {
+            val keyHeight = buttonBounds.height.coerceAtLeast(1f)
+            val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = with(density) { 16.sp.toPx() } * scale
+                typeface = AppFonts.keyLabelTypeface
+            }
+            val widest = items.maxOf { paint.measureText(it) }
+            val padding = with(density) { 12.dp.toPx() } * scale
+            // 键比 40dp 还窄时不能让下限超过上限（coerceIn 会抛），直接把上限当下限。
+            val maxWidth = buttonBounds.width.coerceAtLeast(1f)
+            val minWidth = minOf(with(density) { 40.dp.toPx() } * scale, maxWidth)
+            (widest + 2f * padding).coerceIn(minWidth, maxWidth)
+        }
+    }
     // 长按菜单的格子在键本地坐标里的位置，和气泡按同样的键、键盘位置算（见 processSwipeState 换成键盘坐标那一步）。
     val longPressMenuGrid: (Int, Boolean) -> LongPressMenuGrid = { count, iconMenu ->
         val key = liveBounds.current(buttonBounds, "key $text")
@@ -500,23 +527,11 @@ fun SwipeableKeyButton(
     // 「往上推多高算编辑」的基础距离（三个气泡高）；气泡本身的高度也一并给出去，行数多时手势那边按行数把它推远。
     val longPressBubbleHeightPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f))
     val longPressEditDragPx = longPressBubbleHeightPx * LONG_PRESS_EDIT_DRAG_BUBBLES
-    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
-    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
-    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
-        val items = longPressItems.orEmpty()
-        if (items.isEmpty()) null else {
-            val keyHeight = buttonBounds.height.coerceAtLeast(1f)
-            val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = with(density) { 16.sp.toPx() } * scale
-                typeface = AppFonts.keyLabelTypeface
-            }
-            val widest = items.maxOf { paint.measureText(it) }
-            val padding = with(density) { 12.dp.toPx() } * scale
-            (widest + 2f * padding).coerceIn(with(density) { 40.dp.toPx() } * scale,
-                buttonBounds.width.coerceAtLeast(1f))
-        }
-    }
+    // 长按后往下拉进动作态的距离（九键拂动 + 长按气泡共存）：气泡高 × 给定倍数。
+    val longPressDownThresholdPx = longPressDownBubbles * longPressBubbleHeightPx
+    // 拂动 + 真气泡（九键新模式）：长按走网格那套，而不是拂动分支原来的「一格数字」。
+    // 圆盘开着时调用方不会传 shape，所以这里自然还是老路。
+    val flickBubbleMenu = flick != null && longPressGridShape != null
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -537,11 +552,28 @@ fun SwipeableKeyButton(
         reserveHorizontalSwipe = true,
         freeDirection = true,
         keyWidth = buttonBounds.width,
-        longPressItems = if (flickLongPressNow) emptyList() else listOfNotNull(flickLongPressLabel),
-        onLongPressSelect = if (flickLongPressNow) null else { _ -> onFlickLongPress?.invoke() },
-        onLongPress = if (flickLongPressNow) { { onFlickLongPress?.invoke() } } else null,
-        longPressBubbleText = flickLongPressLabel?.takeIf { flickLongPressNow },
-        longPressTimeoutMillis = if (flickLongPressNow) inputPreferences.symbolLongPressMs else 300L,
+        longPressItems = when {
+            flickBubbleMenu -> longPressItems.orEmpty()
+            flickLongPressNow -> emptyList()
+            else -> listOfNotNull(flickLongPressLabel)
+        },
+        longPressItemKinds = if (flickBubbleMenu) longPressItemKinds.orEmpty() else emptyList(),
+        longPressGridShape = if (flickBubbleMenu) longPressGridShape else null,
+        longPressCellWidth = if (flickBubbleMenu) longPressCellWidth else null,
+        longPressMenuGrid = if (flickBubbleMenu) longPressMenuGrid else null,
+        longPressBubbleHeightPx = if (flickBubbleMenu) longPressBubbleHeightPx else 0f,
+        longPressEditDragPx = if (flickBubbleMenu) longPressEditDragPx else 0f,
+        onLongPressEdit = if (flickBubbleMenu) longPressEdit else null,
+        onLongPressCommitText = if (flickBubbleMenu) onLongPressCommitText else null,
+        onLongPressDownAction = onLongPressDownAction,
+        longPressDownActionLabel = longPressDownActionLabel,
+        longPressDownThresholdPx = if (flickBubbleMenu) longPressDownThresholdPx else 0f,
+        onLongPressSelect = if (flickBubbleMenu) onLongPressSelect
+            else if (flickLongPressNow) null else { _ -> onFlickLongPress?.invoke() },
+        onLongPress = if (!flickBubbleMenu && flickLongPressNow) { { onFlickLongPress?.invoke() } } else null,
+        longPressBubbleText = if (flickBubbleMenu) null else flickLongPressLabel?.takeIf { flickLongPressNow },
+        longPressTimeoutMillis = if (flickBubbleMenu) (longPressTimeoutMillis ?: 400L)
+            else if (flickLongPressNow) inputPreferences.symbolLongPressMs else 300L,
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ) else KeyGestureActions(
         text = text,

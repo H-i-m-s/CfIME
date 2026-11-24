@@ -50,6 +50,7 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.handwriting.HandwritingStrokeFx
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.renderStrokes
+import com.kingzcheung.xime.handwriting.inkFadeAlpha
 import com.kingzcheung.xime.handwriting.rememberHandwritingInk
 import com.kingzcheung.xime.handwriting.rememberSPenInk
 import com.kingzcheung.xime.model.ModelDownloadState
@@ -83,6 +84,11 @@ internal fun formulaPreviewBand(canvasHeight: Dp): FormulaPreviewBand =
 
 /** 并排书写（日语、英文）一次最多切出的字数：一个单词、一小句。 */
 private const val SIDE_BY_SIDE_MAX_CHARS = 12
+
+/** 笔迹淡出：抬手时整片先掉 [INK_FADE_STEP]（讯飞抬手那一下），之后每帧按 [INK_FADE_MS] 匀速走，到 [INK_FADE_FLOOR] 停。 */
+private const val INK_FADE_STEP = 0.19f
+private const val INK_FADE_MS = 1050f
+private const val INK_FADE_FLOOR = 0.25f
 
 /**
  * 手写板左上角的当前语言提示：平时只写语言名（「日语」「中文」），胶囊小、不占画板（用户 11-02：
@@ -195,6 +201,7 @@ fun HandwritingKeyboardLayout(
     val functionRowBackground = Color.Transparent
     val pauseMs by rememberUpdatedState((LocalKeyboardInputPreferences.current.handwritingPauseSeconds * 1000).toLong())
     val recognizeWhileWriting by rememberUpdatedState(LocalKeyboardInputPreferences.current.handwritingRecognizeWhileWriting)
+    val inkFadeEnabled by rememberUpdatedState(LocalKeyboardInputPreferences.current.handwritingInkFade)
     val recognitionMutex = remember { Mutex() }
     val stylusPresence = remember { StylusPresence() }
     val eraserRadiusPx = with(LocalDensity.current) { com.kingzcheung.xime.handwriting.PenEraser.Radius.toPx() }
@@ -329,6 +336,36 @@ fun HandwritingKeyboardLayout(
     LaunchedEffect(clearSignal, session) { session.clear() }
     DisposableEffect(session) { onDispose { session.clear() } }
 
+    // 笔迹淡出：一个全局进度加每笔的落笔进度，当前笔看 phase 冻结（见 inkFadeAlpha）。
+    val inkFadeProgress = remember { mutableFloatStateOf(0f) }
+    val inkBorn = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(session.strokes.size) {
+        while (inkBorn.size > session.strokes.size) inkBorn.removeAt(inkBorn.lastIndex)
+        if (inkBorn.size < session.strokes.size) {
+            // 新笔抬手：先记下它落笔时的进度，再让整片立刻掉一层（对应讯飞 v() 里那次 drawPaint）
+            while (inkBorn.size < session.strokes.size) inkBorn.add(inkFadeProgress.floatValue)
+            if (inkFadeEnabled && !formulaActive) inkFadeProgress.floatValue += INK_FADE_STEP
+        }
+        if (session.strokes.isEmpty()) inkFadeProgress.floatValue = 0f
+    }
+    LaunchedEffect(inkFadeEnabled, formulaActive, session.phase, session.strokes.size) {
+        // 手指按着书写时整个进度冻结；落笔/抬手的 phase 变化会重启这个 effect
+        // 公式模式笔迹要整段留着继续写，不参与淡出
+        if (!inkFadeEnabled || formulaActive || session.phase == HandwritingPhase.WRITING) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (session.strokes.isNotEmpty()) {
+            val oldest = inkBorn.minOrNull() ?: break
+            if (inkFadeProgress.floatValue - oldest >= 1f - INK_FADE_FLOOR) break
+            withFrameNanos { now ->
+                // 按实际帧间隔推进，高刷屏上也保持同一速率
+                if (lastFrameNanos != 0L) {
+                    inkFadeProgress.floatValue += ((now - lastFrameNanos) / 1_000_000f) / INK_FADE_MS
+                }
+                lastFrameNanos = now
+            }
+        }
+    }
+
     fun press(action: String) {
         feedback?.invoke(action)
         session.press(action)
@@ -374,7 +411,20 @@ fun HandwritingKeyboardLayout(
                     onErased = { if (!penSounds.active) feedback?.invoke("handwriting_erase") },
                     onPenMotion = { erasing, speed -> penSounds.onMotion(erasing, speed, penSoundFullSpeed) },
                     onPenLifted = { penSounds.stop() })) {
-                renderStrokes(session.strokes + listOfNotNull(session.currentStroke.takeIf { it.isNotEmpty() }), emptyList(), inkColor, transparentPaper = expanded, penColor = penInkColor)
+                val fadeActive = inkFadeEnabled && !formulaActive
+                renderStrokes(
+                    strokes = session.strokes,
+                    currentStroke = session.currentStroke,
+                    color = inkColor,
+                    transparentPaper = expanded,
+                    penColor = penInkColor,
+                    strokeAlphas = if (fadeActive) {
+                        val progress = inkFadeProgress.floatValue
+                        session.strokes.indices.map { i ->
+                            inkFadeAlpha(progress, inkBorn.getOrElse(i) { progress }, INK_FADE_FLOOR)
+                        }
+                    } else null,
+                )
             }
             // 正在写的语言平时写在空格键上，和其他键盘一样（用户 11-03，#107：胶囊挡住画板和公式预览）。
             // 画板上只在正在准备、假名模板没读到这种要人知道的时候才浮出提示。

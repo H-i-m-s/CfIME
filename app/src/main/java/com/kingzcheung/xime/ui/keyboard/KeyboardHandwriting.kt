@@ -4,6 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -13,9 +18,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.handwriting.INK_FADE_FLOOR
+import com.kingzcheung.xime.handwriting.INK_FADE_MS
+import com.kingzcheung.xime.handwriting.INK_FADE_STEP
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker.Decision
 import com.kingzcheung.xime.handwriting.StrokePoint
+import com.kingzcheung.xime.handwriting.inkFadeAlpha
 
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
@@ -144,6 +153,9 @@ internal fun Modifier.keyboardHandwriting(
 /**
  * 键盘上的笔迹层：把手写会话里已完成的笔画和正在写的一笔按相邻点连线画出来。
  * 只读会话状态，不做任何会话操作；笔迹变了只重画，不重组。
+ *
+ * 笔迹淡出与手写页共用同一套参数和算法（见 [inkFadeAlpha]），开关也是同一个「笔迹随时间变淡」，
+ * 键盘手写不另设开关。当前这一笔始终满浓度，抬手后才开始变淡。
  */
 @Composable
 internal fun KeyboardHandwritingOverlay(
@@ -152,21 +164,59 @@ internal fun KeyboardHandwritingOverlay(
     modifier: Modifier = Modifier,
 ) {
     val widthPx = with(LocalDensity.current) { KEYBOARD_INK_WIDTH.toPx() }
+    val fadeEnabled = LocalKeyboardInputPreferences.current.handwritingInkFade
+    val fadeProgress = remember { mutableFloatStateOf(0f) }
+    val born = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(session.strokes.size) {
+        while (born.size > session.strokes.size) born.removeAt(born.lastIndex)
+        if (born.size < session.strokes.size) {
+            // 新笔抬手：先记下它落笔时的进度，再让整片立刻掉一层（与手写页同一手法）
+            while (born.size < session.strokes.size) born.add(fadeProgress.floatValue)
+            if (fadeEnabled) fadeProgress.floatValue += INK_FADE_STEP
+        }
+        if (session.strokes.isEmpty()) fadeProgress.floatValue = 0f
+    }
+    LaunchedEffect(fadeEnabled, session.phase, session.strokes.size) {
+        // 手指按着书写时整个进度冻结；落笔/抬手的 phase 变化会重启这个 effect
+        if (!fadeEnabled || session.phase == HandwritingPhase.WRITING) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (session.strokes.isNotEmpty()) {
+            val oldest = born.minOrNull() ?: break
+            if (fadeProgress.floatValue - oldest >= 1f - INK_FADE_FLOOR) break
+            withFrameNanos { now ->
+                // 按实际帧间隔推进，高刷屏上也保持同一速率
+                if (lastFrameNanos != 0L) {
+                    fadeProgress.floatValue += ((now - lastFrameNanos) / 1_000_000f) / INK_FADE_MS
+                }
+                lastFrameNanos = now
+            }
+        }
+    }
     Canvas(modifier) {
         val current = session.currentStroke
-        for (stroke in session.strokes) drawKeyboardStroke(stroke, widthPx, color)
-        drawKeyboardStroke(current, widthPx, color)
+        val progress = fadeProgress.floatValue
+        session.strokes.forEachIndexed { index, stroke ->
+            val alpha = if (fadeEnabled) inkFadeAlpha(progress, born.getOrElse(index) { progress }, INK_FADE_FLOOR) else 1f
+            drawKeyboardStroke(stroke, widthPx, color, alpha)
+        }
+        drawKeyboardStroke(current, widthPx, color, 1f)
     }
 }
 
-/** 相邻点之间一段一段画，圆头；只有一个点的一笔没有线段，不画。 */
-private fun DrawScope.drawKeyboardStroke(stroke: List<StrokePoint>, widthPx: Float, color: Color) {
+/** 相邻点之间一段一段画，圆头；只有一个点的一笔没有线段，不画。[alpha] 为 1 时不构造新颜色。 */
+private fun DrawScope.drawKeyboardStroke(
+    stroke: List<StrokePoint>,
+    widthPx: Float,
+    color: Color,
+    alpha: Float = 1f,
+) {
     if (stroke.size < 2) return
+    val ink = if (alpha >= 1f) color else color.copy(alpha = color.alpha * alpha)
     for (index in 1 until stroke.size) {
         val from = stroke[index - 1]
         val to = stroke[index]
         drawLine(
-            color = color,
+            color = ink,
             start = Offset(from.x, from.y),
             end = Offset(to.x, to.y),
             strokeWidth = widthPx,

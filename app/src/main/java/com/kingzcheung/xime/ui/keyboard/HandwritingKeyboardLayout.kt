@@ -50,6 +50,9 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.handwriting.HandwritingStrokeFx
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.renderStrokes
+import com.kingzcheung.xime.handwriting.INK_FADE_FLOOR
+import com.kingzcheung.xime.handwriting.INK_FADE_MS
+import com.kingzcheung.xime.handwriting.INK_FADE_STEP
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
 import com.kingzcheung.xime.handwriting.rememberHandwritingInk
 import com.kingzcheung.xime.handwriting.rememberSPenInk
@@ -85,10 +88,6 @@ internal fun formulaPreviewBand(canvasHeight: Dp): FormulaPreviewBand =
 /** 并排书写（日语、英文）一次最多切出的字数：一个单词、一小句。 */
 private const val SIDE_BY_SIDE_MAX_CHARS = 12
 
-/** 笔迹淡出：抬手时整片先掉 [INK_FADE_STEP]（讯飞抬手那一下），之后每帧按 [INK_FADE_MS] 匀速走，到 [INK_FADE_FLOOR] 停。 */
-private const val INK_FADE_STEP = 0.19f
-private const val INK_FADE_MS = 1050f
-private const val INK_FADE_FLOOR = 0.25f
 
 /**
  * 手写板左上角的当前语言提示：平时只写语言名（「日语」「中文」），胶囊小、不占画板（用户 11-02：

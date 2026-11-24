@@ -35,10 +35,12 @@ internal data class KeyGestureActions(
     val longPressItems: List<String> = emptyList(),
     val longPressDrawableIds: List<Int> = emptyList(),
     /**
-     * 气泡条最右多一格「编辑」（铅笔图标，id 已加在 [longPressDrawableIds] 末尾）：选中下标等于 [longPressItems].size
+     * 气泡条最右多一格「编辑」（铅笔图标，见 [longPressEditDrawableId]）：选中下标等于 [longPressItems].size
      * 时高亮这一格，松手调 [onLongPressEdit]，不上屏任何候选。只在「长按气泡」的字母键、合并键上有。
      */
     val longPressEditCell: Boolean = false,
+    /** 「编辑」格的铅笔图标（和 [longPressDrawableIds] 分开：那一份只给候选格用，长度要对得上）。 */
+    val longPressEditDrawableId: Int? = null,
     val onLongPressEdit: (() -> Unit)? = null,
     val keyWidth: Float = 1f,
     /**
@@ -208,7 +210,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                     longPressItems = items, selectedLongPressIndex = selectedIndex,
                     longPressDrawableIds = actions.longPressDrawableIds,
-                    longPressEditCell = actions.longPressEditCell))
+                    longPressEditCell = actions.longPressEditCell,
+                    longPressEditDrawableId = actions.longPressEditDrawableId))
             } else {
                 outcome = Outcome.LONG
                 actions.onLongPress?.invoke()
@@ -308,7 +311,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                         longPressItems = items, selectedLongPressIndex = selectedIndex,
                         longPressDrawableIds = actions.longPressDrawableIds,
-                        longPressEditCell = actions.longPressEditCell))
+                        longPressEditCell = actions.longPressEditCell,
+                        longPressEditDrawableId = actions.longPressEditDrawableId))
                 } else if (!longPressed) {
                     val hint = if (up) actions.upText else if (downSwipe) actions.downText else if (left) actions.leftText else if (right) actions.rightText else null
                     actions.onPreview(SwipeState(isSwiping = hint != null, swipeText = hint,

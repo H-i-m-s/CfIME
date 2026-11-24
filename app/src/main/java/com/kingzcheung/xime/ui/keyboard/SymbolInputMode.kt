@@ -54,6 +54,7 @@ internal fun KeyGestureActions.withSymbolInput(
         // The timeout callback commits once; no release-time menu may commit a second value.
         longPressItems = emptyList(),
         longPressEditCell = false,
+        longPressEditDrawableId = null,
         onLongPressEdit = null,
         onLongPressSelect = null,
         onLongPress = { commitSymbol(symbol) },
@@ -88,6 +89,7 @@ internal fun KeyGestureActions.withGlideCornerMenu(
         longPressItems = if (items.size > 1) items else emptyList(),
         // 换成上下角标的两格：字母键的「编辑」格不再跟过来。
         longPressEditCell = false,
+        longPressEditDrawableId = null,
         onLongPressEdit = null,
         onLongPressSelect = if (items.size > 1) pick else null,
         onLongPress = if (items.size > 1) null else ({ pick(items.single()) }),

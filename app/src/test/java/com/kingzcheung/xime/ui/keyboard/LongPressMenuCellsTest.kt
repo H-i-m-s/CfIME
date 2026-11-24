@@ -4,7 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 长按出七八个变音字母时，每格按画出来的格宽选，起点是手指下那格（用户 11-15：挪一点就到头了）。 */
+/**
+ * 长按出七八个变音字母时的格子：每格多宽多高、按位移选第几项（用户 11-15：挪一点就到头了；11-24：改成 1:1 位移）。
+ */
 class LongPressMenuCellsTest {
     // 手机竖屏 26 键：一行十个键，每键 100 px，键盘 1000 px，选项条离边 10 px。
     private val key = 100f
@@ -15,61 +17,43 @@ class LongPressMenuCellsTest {
         KeyboardKeyMetrics.longPressMenuCells(keyLeft, key, count, icons, width, margin)
 
     @Test
-    fun eightAccentsOnUStepOneKeyWidePerItem() {
-        // 拼音 26 键的 u（第 7 个键）长按：u U ū ú ǔ ù û ü 八项。
-        val u = cells(keyLeft = 600f, count = 8)
-        // 整条八个键宽，碰右边往里挪。
-        assertEquals(800f, u.width, 0.01f)
-        assertEquals(keyboard - 800f - margin, u.left, 0.01f)
-        assertEquals(key, u.cellWidth, 0.01f)
-        // 长按到点时手指在键中间：选的是它正上方那格，不是第一项。
-        val start = KeyboardKeyMetrics.longPressMenuIndex(650f, u, 8)
-        assertEquals(4, start)
-        // 往右挪三分之一个键还在原来那格；以前八项挤在一个键宽里，这一下就跳两三格。
-        assertEquals(start, KeyboardKeyMetrics.longPressMenuIndex(683f, u, 8))
-        assertTrue(longPressIndexByKeyWidth(33f, key, 8) >= 2)
-        // 挪一个键宽正好换一格。
-        assertEquals(start + 1, KeyboardKeyMetrics.longPressMenuIndex(750f, u, 8))
-        assertEquals(start - 1, KeyboardKeyMetrics.longPressMenuIndex(550f, u, 8))
-        // 往左挪四个键才到第一项。
-        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(650f - 4 * key, u, 8))
-        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(650f - 3 * key, u, 8))
+    fun eightAccentsBecomeThreeByThreeOneKeyPerCell() {
+        // 拼音 26 键的 u（第 7 个键）长按：u U ū ú ǔ ù û ü 八项 → 3×3，一格一个键宽（11-15：以前八项挤在一个键宽里）。
+        val g = grid(count = 8)
+        assertEquals(3, g.columns)
+        assertEquals(3, g.rows)
+        assertEquals(key, g.cellWidth, 0.01f)
+        assertEquals(300f, g.width, 0.01f)
+        // 按键在 600..700，网格宽三个键、以它为中心：500..800。
+        assertEquals(500f, g.left, 0.01f)
+        // 手指在按键中间按下：锚在中间一列，不动时选最后一行中间那格。
+        val anchor = KeyboardKeyMetrics.longPressAnchorColumn(650f, g)
+        assertEquals(1, anchor)
+        assertEquals(7, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchor, g, 8))
+        // 往上一格高换到中间一行，再一格高到最上面一行；往右一格宽换到最后一列。
+        assertEquals(4, KeyboardKeyMetrics.longPressMenuIndex(0f, -g.cellHeight, anchor, g, 8))
+        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(0f, -2 * g.cellHeight, anchor, g, 8))
+        assertEquals(2, KeyboardKeyMetrics.longPressMenuIndex(g.cellWidth, -2 * g.cellHeight, anchor, g, 8))
     }
 
     @Test
-    fun everyDrawnCellIsChosenUnderItsCentre() {
-        for (count in 3..11) for (keyIndex in 0..9) {
-            val c = cells(keyLeft = keyIndex * key, count = count)
-            for (i in 0 until count) {
-                val centre = c.left + (i + 0.5f) * c.cellWidth
-                assertEquals("count=$count key=$keyIndex item=$i", i, KeyboardKeyMetrics.longPressMenuIndex(centre, c, count))
-            }
-            // 条一直在键盘里。
-            assertTrue(c.left >= margin - 0.01f && c.left + c.width <= keyboard - margin + 0.01f)
-        }
-    }
-
-    @Test
-    fun widestMenuShrinksToKeyboardButNotToOneKey() {
-        // 拼音 a 有十一项，比一行还宽：压到键盘宽，每格仍接近一个键宽。
-        val a = cells(keyLeft = 50f, count = 11)
-        assertEquals(keyboard - 2 * margin, a.width, 0.01f)
-        assertTrue(a.cellWidth > key * 0.85f)
-        assertEquals(margin, a.left, 0.01f)
-    }
-
-    @Test
-    fun fingerPastTheEndsStaysOnTheLastItem() {
-        val u = cells(keyLeft = 600f, count = 8)
-        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(-500f, u, 8))
-        assertEquals(7, KeyboardKeyMetrics.longPressMenuIndex(5000f, u, 8))
+    fun aVeryWideGridShrinksToTheKeyboardButKeepsCellsEven() {
+        // 项特别多、键盘又不宽：网格压到键盘宽，格宽等比缩，不会画到键盘外面。
+        val narrow = 500f
+        val g = KeyboardKeyMetrics.longPressMenuGrid(100f, key, 40, false, narrow, margin, 60f, 6f)
+        assertEquals(narrow - 2 * margin, g.width, 0.01f)
+        assertEquals(g.width / g.columns, g.cellWidth, 0.01f)
+        assertTrue(g.left >= margin - 0.01f && g.left + g.width <= narrow - margin + 0.01f)
     }
 
     @Test
     fun withoutKeyboardWidthTheMenuIsCentredOnTheKey() {
         val c = cells(keyLeft = 0f, count = 3, width = null)
         assertEquals(-100f, c.left, 0.01f)
-        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(50f, c, 3))
+        // 不知道键盘宽时不往里挪；锚列照样按格子算。
+        val g = KeyboardKeyMetrics.longPressMenuGrid(0f, key, 3, false, null, margin, 60f, 6f)
+        assertEquals(-100f, g.left, 0.01f)
+        assertEquals(1, KeyboardKeyMetrics.longPressAnchorColumn(50f, g))
     }
 
     @Test
@@ -136,34 +120,97 @@ class LongPressMenuCellsTest {
     }
 
     @Test
-    fun gridCellsAreHitUnderTheirCentres() {
-        val g = grid(count = 10)
-        for (index in 0 until 10) {
-            val column = index % 4
-            val row = index / 4
-            val x = g.left + (column + 0.5f) * g.cellWidth
-            val y = g.top + (row + 0.5f) * g.cellHeight
-            assertEquals("第 $index 项", index, KeyboardKeyMetrics.longPressMenuIndex(x, y, g, 10))
+    fun everyCellIsReachedByWalkingUpFromTheAnchor() {
+        // 3..12 项：按下点落在某格中间 → 锚列就是那一列；从最下面一行往上走 (行数-1-行) 个格高就选到那一格。
+        for (count in 3..12) {
+            val g = grid(count = count)
+            for (column in 0 until g.columns) {
+                val anchor = KeyboardKeyMetrics.longPressAnchorColumn(g.left + (column + 0.5f) * g.cellWidth, g)
+                assertEquals("count=$count column=$column", column, anchor)
+                for (row in 0 until g.rows) {
+                    val up = -(g.rows - 1 - row) * g.cellHeight
+                    // 越过项数的空格取最后一个有效项。
+                    val expected = (row * g.columns + column).coerceAtMost(count - 1)
+                    assertEquals("count=$count cell=($column,$row)",
+                        expected, KeyboardKeyMetrics.longPressMenuIndex(0f, up, anchor, g, count))
+                }
+            }
+            // 网格一直在键盘里。
+            assertTrue("count=$count", g.left >= margin - 0.01f && g.left + g.width <= keyboard - margin + 0.01f)
         }
     }
 
     @Test
-    fun emptyCellsInTheLastRowFallBackToTheLastItem() {
-        // 10 项装 4×3：第二行最后两格是空的，落在上面取最后一个有效项。
-        val g = grid(count = 10)
-        val lastRow = g.top + 2.5f * g.cellHeight
-        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(g.left + 2.5f * g.cellWidth, lastRow, g, 10))
-        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(g.left + 3.5f * g.cellWidth, lastRow, g, 10))
+    fun eachStepIsOneCellWhateverTheGridSize() {
+        // 1:1：换一行就是一个格高、换一列就是一个格宽；行数不同的两个网格，往上换一行的步长一样。
+        val three = grid(count = 10)   // 4×3
+        val two = grid(count = 6)      // 3×2
+        assertEquals(3, three.rows)
+        assertEquals(2, two.rows)
+        assertEquals(60f, three.cellHeight, 0.01f)
+        assertEquals(60f, two.cellHeight, 0.01f)
+        // 三行：不动是最后一行，一个格高换到中间一行，再一个到第一行。
+        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, 0, three, 10))
+        assertEquals(4, KeyboardKeyMetrics.longPressMenuIndex(0f, -three.cellHeight, 0, three, 10))
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(0f, -2 * three.cellHeight, 0, three, 10))
+        // 两行：同样一个格高（60）换一行。
+        assertEquals(3, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, 0, two, 6))
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(0f, -two.cellHeight, 0, two, 6))
+        // 不到半格不动，过半格才换。
+        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(0f, -0.4f * three.cellHeight, 0, three, 10))
+        assertEquals(4, KeyboardKeyMetrics.longPressMenuIndex(0f, -0.6f * three.cellHeight, 0, three, 10))
+        // 横向同理：一格宽换一列。最后一行只有两格，再往右落到空格上取最后一个有效项。
+        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(three.cellWidth, 0f, 0, three, 10))
+        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(2 * three.cellWidth, 0f, 0, three, 10))
     }
 
     @Test
-    fun aFingerBelowTheGridTakesTheLastRow() {
-        // 刚长按、气泡刚出来时手指还在按键上（网格下方）：列按 x 算，行取最后一行，和以前横向滑选连着。
+    fun emptyCellsInTheLastRowFallBackToTheLastItem() {
+        // 10 项装 4×3：最后一行后两格是空的，站在那两列往上走也取最后一个有效项。
         val g = grid(count = 10)
-        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(g.left + 0.5f * g.cellWidth, 400f, g, 10))
-        // 第三列落在那行的空格上：取最后一个有效项（9）。
-        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(g.left + 2.5f * g.cellWidth, 400f, g, 10))
-        // 手指在网格上方也一样夹在行内。
-        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(g.left + 0.5f * g.cellWidth, -5000f, g, 10))
+        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, 2, g, 10))
+        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, 3, g, 10))
+    }
+
+    @Test
+    fun goingPastTheEdgesIsClamped() {
+        val g = grid(count = 10)
+        // 往上、往左过头夹在第一行 / 第一列；往下、往右过头夹在最后一行 / 最后一列。
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(-5000f, -5000f, 0, g, 10))
+        assertEquals(8, KeyboardKeyMetrics.longPressMenuIndex(-5000f, 5000f, 0, g, 10))
+        assertEquals(9, KeyboardKeyMetrics.longPressMenuIndex(5000f, 0f, 3, g, 10))
+        // 锚列本身越界时也夹住（气泡被屏幕边挪开了，按下点可能在网格外）。
+        assertEquals(0, KeyboardKeyMetrics.longPressAnchorColumn(g.left - 500f, g))
+        assertEquals(g.columns - 1, KeyboardKeyMetrics.longPressAnchorColumn(g.left + g.width + 500f, g))
+    }
+
+    @Test
+    fun aSingleRowMenuKeepsSteppingOneCellPerWidth() {
+        // 四项以内还是一条单行：往上推不换行（那条留给编辑），横向走一格宽换一列。
+        val single = grid(count = 4)
+        assertEquals(1, single.rows)
+        assertEquals(4, single.columns)
+        val anchor = KeyboardKeyMetrics.longPressAnchorColumn(single.left + 1.5f * single.cellWidth, single)
+        assertEquals(1, anchor)
+        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchor, single, 4))
+        assertEquals(2, KeyboardKeyMetrics.longPressMenuIndex(single.cellWidth, 0f, anchor, single, 4))
+        assertEquals(0, KeyboardKeyMetrics.longPressMenuIndex(-single.cellWidth, 0f, anchor, single, 4))
+        // 纵向没有行可换：推多高都还是那一行，选中项不变。
+        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(0f, -500f, anchor, single, 4))
+        assertEquals(1, KeyboardKeyMetrics.longPressMenuIndex(0f, 500f, anchor, single, 4))
+    }
+
+    @Test
+    fun theEditThresholdBacksOffOneAndAHalfBubblesAboveTheTopRow() {
+        // 这个网格的格高就是一个气泡高（60）。
+        val bubble = 60f
+        // 单行：就是三个气泡高。
+        assertEquals(180f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 4)), 0.01f)
+        // 三行：2×60 + 1.5×60 = 210，比 180 远，隔着一格半。
+        assertEquals(210f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 10)), 0.01f)
+        // 四行继续推远：3×60 + 90 = 270。
+        assertEquals(270f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 20)), 0.01f)
+        // 没有网格（两项角标那种）：就是三个气泡高。
+        assertEquals(180f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, null), 0.01f)
     }
 }

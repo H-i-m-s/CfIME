@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -148,20 +149,37 @@ internal fun LongPressBubbleEditor() {
     DisposableEffect(Unit) { onDispose { LongPressBubbleEditorHost.close() } }
     val request = LongPressBubbleEditorHost.request ?: return
     val card = keyboardCardColors()
-    // 面板浮在键盘上方：底边贴在键盘顶边，放不下就贴屏幕顶。
+    // 面板浮在键盘上方：底边贴在键盘顶边。
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
+    val view = LocalView.current
+    // 卡片高度上限：屏幕上真的看得见的「键盘上方」那块。输入框跟着内容长高，没这个上限的话，
+    // 22 项候选就能把卡片撑到满屏、把键盘顶出屏幕（真机 11-24）。
+    // 输入法窗口只有键盘那么高：它的顶边在屏幕上到哪儿，上面就只剩多少地方。
+    val keyboardOnScreen = remember(view) { IntArray(2) }
+    view.getLocationOnScreen(keyboardOnScreen)
+    val screenHeightPx = view.resources.displayMetrics.heightPixels
+    val topSafePx = topSafeInsetPx(view) + gap
+    // 再和屏幕高的 0.6 取小，避免小屏或横屏时还是一大块；上下两边各留一个 gap。
+    val minPanelPx = with(density) { 160.dp.roundToPx() }
+    val heightCap = with(density) {
+        val usable = (keyboardOnScreen[1] - topSafePx - gap).coerceAtLeast(0)
+        // 位置还没算出来（视图尚未布局）时别把卡片做成 0 高，退回最小高度至少点得着。
+        val capPx = if (usable <= 0) minPanelPx
+            else minOf(usable, maxOf((screenHeightPx * 0.6f).toInt(), minPanelPx))
+        capPx.toDp()
+    }
     val position = remember(gap) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
             layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset(
             (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
                 .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-            (anchorBounds.top - popupContentSize.height - gap)
-                .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+            // 只往上夹到屏幕顶，绝不往下压：卡片太高时宁可贴着屏幕顶，也不能盖住键盘。
+            // 高度已经被 [heightCap] 限住，正常情况下算出来本来就 ≥ 0。
+            (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0),
         )
     } }
     // 返回键第一层：API 33+ 在输入法窗口自己的 decorView 上注册（API 33 以下没有这套机制，靠服务侧 onKeyDown 兜底）。
-    val view = LocalView.current
     DisposableEffect(request) {
         val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             view.rootView.registerImeBackCallback { LongPressBubbleEditorHost.requestClose() } else null
@@ -176,8 +194,23 @@ internal fun LongPressBubbleEditor() {
         // 第三层（View 体系的 BackHandler）：有就挂上，不靠它。
         if (androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current != null)
             androidx.activity.compose.BackHandler { LongPressBubbleEditorHost.requestClose() }
-        EditorCard(request, card)
+        EditorCard(request, card, heightCap)
     }
+}
+
+/**
+ * 顶部安全区（状态栏、挖孔）的高度，px。
+ * 输入法窗口本身不含状态栏，边衬区经常报 0，那就退回系统资源里的状态栏高度（再不行按 24dp 算）。
+ */
+private fun topSafeInsetPx(view: View): Int {
+    val insets = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+    val reported = insets?.getInsets(
+        androidx.core.view.WindowInsetsCompat.Type.statusBars() or
+            androidx.core.view.WindowInsetsCompat.Type.displayCutout())?.top ?: 0
+    if (reported > 0) return reported
+    val id = view.resources.getIdentifier("status_bar_height", "dimen", "android")
+    val fromResource = if (id > 0) runCatching { view.resources.getDimensionPixelSize(id) }.getOrDefault(0) else 0
+    return if (fromResource > 0) fromResource else (view.resources.displayMetrics.density * 24f).toInt()
 }
 
 /** 输入法窗口上的返回回调（API 33+）；窗口还没挂上或不支持时返回 null。 */
@@ -194,7 +227,7 @@ private fun View.unregisterImeBackCallback(callback: OnBackInvokedCallback) {
 }
 
 @Composable
-private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors) {
+private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors, heightCap: Dp) {
     val context = LocalContext.current
     val english = request.english
     val key = request.key
@@ -340,9 +373,11 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
 
     BoxWithConstraints {
         val panelWidth = (maxWidth - 24.dp).coerceAtMost(400.dp).coerceAtLeast(220.dp)
-        // 横屏、悬浮键盘时键盘上方没那么多地方：面板不超出可用高度，多出来的部分滑动看。
+        // 卡片高度上限：键盘上方那块（heightCap）；heightCap 再兜一层 Popup 窗口自己的约束。
+        // 内容超出就在卡片里滚（外层这一份 verticalScroll），底边始终贴着键盘上方。
         Column(
-            Modifier.width(panelWidth).heightIn(max = (maxHeight - 16.dp).coerceAtLeast(200.dp))
+            Modifier.width(panelWidth)
+                .heightIn(max = minOf(heightCap, (maxHeight - 16.dp).coerceAtLeast(120.dp)))
                 // 可视区在窗口里的上下边：判断光标有没有被滚出面板（用数组存，滚动时不重组）。
                 .onGloballyPositioned { coordinates ->
                     val top = coordinates.positionInRoot().y

@@ -67,6 +67,7 @@ import android.window.OnBackInvokedDispatcher
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
+import com.kingzcheung.xime.settings.T9LongPressBubble
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,8 +92,14 @@ import kotlin.math.roundToInt
  * 返回键 / ×：× 直接关（不写盘）；返回在没改过时直接关，改过时先问「保存 / 不保存 / 继续编辑」。
  */
 
-/** 要编辑哪一键的哪一套（中文 / 英文）。 */
-internal data class LongPressBubbleEditRequest(val key: String, val english: Boolean)
+/** 要编辑哪一键的哪一套（中文 / 英文）；九键用 [t9Digit] 那一套，不分中英文。 */
+internal data class LongPressBubbleEditRequest(
+    val key: String,
+    val english: Boolean = false,
+    /** 九键：要编辑的数字键（"2".."9"）和它的内置字母；null = 26 键字母键那一套。 */
+    val t9Digit: String? = null,
+    val t9BuiltinLetters: List<String> = emptyList(),
+)
 
 /**
  * 面板当前开着的是哪一键。放在键盘这一层，键盘根上画面板（[LongPressBubbleEditor]），
@@ -106,7 +113,12 @@ internal object LongPressBubbleEditorHost {
     internal var closeRequest: (() -> Unit)? = null
 
     fun open(key: String, english: Boolean) {
-        request = LongPressBubbleEditRequest(key, english)
+        request = LongPressBubbleEditRequest(key = key, english = english)
+    }
+
+    /** 九键：编辑这个数字键长按气泡里的内容（自定义字符 + 字母）。 */
+    fun openT9(digit: String, builtinLetters: List<String>) {
+        request = LongPressBubbleEditRequest(key = digit, t9Digit = digit, t9BuiltinLetters = builtinLetters)
     }
 
     /** 直接关（不写盘）。 */
@@ -123,14 +135,26 @@ internal object LongPressBubbleEditorHost {
 }
 
 /**
- * 字母键（含合并键 we）上「编辑」那个动作：只给 26 键字母键，14 键、九键、日语假名圆盘没有。
+ * 长按气泡最右那格「编辑」那个动作：26 键字母键（含合并键 we）走 [english] 那一套；
+ * 九键（[t9] = true）是数字键 "2".."9"，只存一套。
  * 气泡只有「长按气泡」模式才有候选，按键那边（[KeyButton]）也只在有候选时才接。
  */
 @Composable
-internal fun rememberLongPressEditAction(key: String, english: Boolean): (() -> Unit)? {
+internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Boolean = false,
+    builtinLetters: List<String> = emptyList()): (() -> Unit)? {
+    val actions = LocalKeyboardInputActions.current
+    if (t9) {
+        // 九键：只有 "2".."9" 有长按气泡（1 键是分词、0 键是下一步）。
+        if (key.length != 1 || key[0] !in '2'..'9') return null
+        return remember(key, builtinLetters, actions) {
+            {
+                actions.onKeyFeedbackEffect?.invoke(key)
+                LongPressBubbleEditorHost.openT9(key, builtinLetters)
+            }
+        }
+    }
     if (LocalFourteenKeyLayout.current) return null
     if (key.isEmpty() || !key.all { it in 'a'..'z' }) return null
-    val actions = LocalKeyboardInputActions.current
     return remember(key, english, actions) {
         {
             // 和按一下这个键一样响一下（音效、触感都在 FeedbackManager 里，尊重用户设置）。
@@ -194,7 +218,8 @@ internal fun LongPressBubbleEditor() {
         // 第三层（View 体系的 BackHandler）：有就挂上，不靠它。
         if (androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current != null)
             androidx.activity.compose.BackHandler { LongPressBubbleEditorHost.requestClose() }
-        EditorCard(request, card, heightCap)
+        if (request.t9Digit != null) T9EditorCard(request, card, heightCap)
+        else EditorCard(request, card, heightCap)
     }
 }
 
@@ -523,6 +548,298 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 EditorButton("保存", "save", card, filled = true, modifier = Modifier.weight(1f), onClick = { save() })
             }
             Text("长按「默认」恢复所有键；长按「同步」把所有键同步过去",
+                color = card.text.copy(alpha = .45f), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+/**
+ * 九键数字键的长按气泡编辑面板：上面几行自定义字符（直接上屏）+ 最下面一行本键字母（进拼音）。
+ *
+ * 和 [EditorCard] 同一套做法：Popup 里不压暗、不抢焦点，纵向滚动只有外层一份（[BubbleEditorField]），
+ * 卡片高度上限 [heightCap]、返回三层拦截、× 关闭、脏状态确认都沿用；区别是两个输入框
+ * （按键打进最后点过的那个，默认「自定义字符」）和没有「同步」（只有一套存储，不分中英文）。
+ */
+@Composable
+private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors, heightCap: Dp) {
+    val digit = request.t9Digit ?: return
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    val lettersRef = remember(request) { arrayOfNulls<BubbleEditorField>(1) }
+    val extrasRef = remember(request) { arrayOfNulls<BubbleEditorField>(1) }
+    // 没覆盖过字母就用布局内置的（大写显示），自定义是存过的那份。
+    val builtinLetters = remember(request) { request.t9BuiltinLetters.map { it.uppercase() } }
+    val initialLetters = remember(request) {
+        (T9LongPressBubble.letters(context, digit) ?: builtinLetters).joinToString("\n")
+    }
+    val initialExtras = remember(request) {
+        (T9LongPressBubble.extras(context, digit) ?: emptyList()).joinToString("\n")
+    }
+    var baselineLetters by remember(request) { mutableStateOf(initialLetters) }
+    var baselineExtras by remember(request) { mutableStateOf(initialExtras) }
+    var lettersText by remember(request) { mutableStateOf(initialLetters) }
+    var extrasText by remember(request) { mutableStateOf(initialExtras) }
+    var message by remember(request) { mutableStateOf("") }
+    var busy by remember(request) { mutableStateOf(false) }
+    var confirm by remember(request) { mutableStateOf<PendingConfirm?>(null) }
+    var closePrompt by remember(request) { mutableStateOf(false) }
+    val dirty = lettersText != baselineLetters || extrasText != baselineExtras
+    val letterCount = T9LongPressBubble.cleanLetters(lettersText.split('\n')).size
+    val extras = T9LongPressBubble.cleanExtras(extrasText.split('\n'))
+    val invalidLetters = lettersText.split('\n').any { line ->
+        val value = line.trim()
+        value.isNotEmpty() && !(value.length == 1 && (value[0] in 'a'..'z' || value[0] in 'A'..'Z'))
+    }
+
+    // 可视区和两个框在窗口里的位置：随滚动变，用数组存，不进状态。
+    val viewportTop = remember(request) { floatArrayOf(0f) }
+    val viewportBottom = remember(request) { floatArrayOf(0f) }
+    val lettersTop = remember(request) { floatArrayOf(0f) }
+    val extrasTop = remember(request) { floatArrayOf(0f) }
+    val skipFirstCaret = remember(request) { booleanArrayOf(true) }
+
+    fun revealCaret(field: BubbleEditorField?, top: FloatArray) {
+        val layout = field?.layout ?: return
+        if (scrollState.isScrollInProgress) return
+        if (skipFirstCaret[0]) {
+            skipFirstCaret[0] = false
+            return
+        }
+        val offset = field.selectionEnd.coerceIn(0, field.text.length)
+        val line = layout.getLineForOffset(offset)
+        val textTop = top[0] + field.extendedPaddingTop - field.scrollY
+        val caretTop = textTop + layout.getLineTop(line)
+        val caretBottom = textTop + layout.getLineBottom(line)
+        val margin = with(density) { 6.dp.toPx() }
+        val visibleTop = viewportTop[0] + margin
+        val visibleBottom = viewportBottom[0] - margin
+        val delta = when {
+            caretTop < visibleTop -> caretTop - visibleTop
+            caretBottom > visibleBottom -> caretBottom - visibleBottom
+            else -> 0f
+        }
+        if (delta != 0f) scope.launch { scrollState.scrollTo((scrollState.value + delta).roundToInt()) }
+    }
+
+    fun applyTexts(joinedLetters: String, joinedExtras: String, newBaseline: Boolean = false) {
+        lettersRef[0]?.let {
+            it.setText(joinedLetters)
+            it.setSelection(it.text.length)
+        }
+        extrasRef[0]?.let {
+            it.setText(joinedExtras)
+            it.setSelection(it.text.length)
+        }
+        lettersText = joinedLetters
+        extrasText = joinedExtras
+        if (newBaseline) {
+            baselineLetters = joinedLetters
+            baselineExtras = joinedExtras
+        }
+    }
+
+    fun save() {
+        if (busy) return
+        val letters = T9LongPressBubble.cleanLetters(lettersText.split('\n'))
+        val values = T9LongPressBubble.cleanExtras(extrasText.split('\n'))
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { T9LongPressBubble.save(context, digit, letters, values) } }
+                .onSuccess { LongPressBubbleEditorHost.close() }
+                .onFailure { message = "保存失败：${it.message}" }
+            busy = false
+        }
+    }
+
+    fun defaults() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { T9LongPressBubble.remove(context, digit) } }
+                .onSuccess {
+                    applyTexts(builtinLetters.joinToString("\n"), "", newBaseline = true)
+                    message = "已恢复这一键的默认"
+                }
+                .onFailure { message = "恢复失败：${it.message}" }
+            busy = false
+        }
+    }
+
+    // 服务层随时可能叫关（返回键、收起键盘）：脏了先问，干净直接关。
+    val closeRef = remember(request) { arrayOfNulls<() -> Unit>(1) }
+    closeRef[0] = { if (!busy) (if (dirty) closePrompt = true else LongPressBubbleEditorHost.close()) }
+    DisposableEffect(request) {
+        val bridge: () -> Unit = { closeRef[0]?.invoke() }
+        LongPressBubbleEditorHost.closeRequest = bridge
+        onDispose {
+            if (LongPressBubbleEditorHost.closeRequest === bridge) LongPressBubbleEditorHost.closeRequest = null
+            if (LongPressBubbleEditTextHolder.editText === lettersRef[0] ||
+                LongPressBubbleEditTextHolder.editText === extrasRef[0]) LongPressBubbleEditTextHolder.editText = null
+        }
+    }
+
+    BoxWithConstraints {
+        val panelWidth = (maxWidth - 24.dp).coerceAtMost(400.dp).coerceAtLeast(220.dp)
+        Column(
+            Modifier.width(panelWidth)
+                .heightIn(max = minOf(heightCap, (maxHeight - 16.dp).coerceAtLeast(120.dp)))
+                .onGloballyPositioned { coordinates ->
+                    val top = coordinates.positionInRoot().y
+                    viewportTop[0] = top
+                    viewportBottom[0] = top + coordinates.size.height
+                }
+                .clip(RoundedCornerShape(16.dp)).background(card.card)
+                .verticalScroll(scrollState)
+                .padding(14.dp).testTag("long-press-bubble-t9-editor"),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text("九键长按气泡", color = card.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("字母行进拼音，自定义字符直接上屏", color = card.text.copy(alpha = .6f), fontSize = 12.sp)
+                }
+                Text("键 $digit", color = card.text.copy(alpha = .6f), fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 8.dp))
+                Box(Modifier.padding(start = 4.dp).size(28.dp).clip(RoundedCornerShape(14.dp))
+                    .clickable { LongPressBubbleEditorHost.close() }
+                    .testTag("long-press-bubble-t9-close"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Close, "关闭", tint = card.text.copy(alpha = .6f),
+                        modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("本键字母（进拼音，A–Z）", color = card.text.copy(alpha = .7f), fontSize = 12.sp)
+            AndroidView(
+                factory = { ctx ->
+                    val d = ctx.resources.displayMetrics.density
+                    fun px(dp: Int) = (dp * d).toInt()
+                    BubbleEditorField(ctx).apply {
+                        setText(initialLetters)
+                        setSelection(text.length)
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        isSingleLine = false
+                        gravity = Gravity.TOP or Gravity.START
+                        showSoftInputOnFocus = false
+                        includeFontPadding = false
+                        textSize = 16f
+                        setPadding(px(10), px(8), px(10), px(8))
+                        setTextColor(card.text.toArgb())
+                        setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                        hint = builtinLetters.joinToString("\n").ifEmpty { "a\nb\nc…" }
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        minimumHeight = px(64)
+                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                            override fun afterTextChanged(s: Editable?) { lettersText = s?.toString().orEmpty() }
+                        })
+                        lettersRef[0] = this
+                    }
+                },
+                update = { edit ->
+                    edit.setTextColor(card.text.toArgb())
+                    edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                    edit.onCaretChanged = { revealCaret(lettersRef[0], lettersTop) }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 64.dp)
+                    .onGloballyPositioned { lettersTop[0] = it.positionInRoot().y }
+                    .testTag("long-press-bubble-t9-letters"),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("自定义字符（直接上屏）", color = card.text.copy(alpha = .7f), fontSize = 12.sp)
+            AndroidView(
+                factory = { ctx ->
+                    val d = ctx.resources.displayMetrics.density
+                    fun px(dp: Int) = (dp * d).toInt()
+                    BubbleEditorField(ctx).apply {
+                        setText(initialExtras)
+                        setSelection(text.length)
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        isSingleLine = false
+                        gravity = Gravity.TOP or Gravity.START
+                        showSoftInputOnFocus = false
+                        includeFontPadding = false
+                        textSize = 16f
+                        setPadding(px(10), px(8), px(10), px(8))
+                        setTextColor(card.text.toArgb())
+                        setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                        hint = "①\n②\n…"
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        minimumHeight = px(132)
+                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                            override fun afterTextChanged(s: Editable?) { extrasText = s?.toString().orEmpty() }
+                        })
+                        extrasRef[0] = this
+                        // 默认按键打进自定义字符这一框（面板里最主要的那块）。
+                        LongPressBubbleEditTextHolder.editText = this
+                    }
+                },
+                update = { edit ->
+                    edit.setTextColor(card.text.toArgb())
+                    edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                    edit.onCaretChanged = { revealCaret(extrasRef[0], extrasTop) }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 132.dp)
+                    .onGloballyPositioned { extrasTop[0] = it.positionInRoot().y }
+                    .testTag("long-press-bubble-t9-extras"),
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("字母 $letterCount 个 · 自定义 ${extras.size}/${T9LongPressBubble.MAX_EXTRAS} 项",
+                    color = card.text.copy(alpha = .5f), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                if (message.isNotEmpty()) Text(message, color = card.text.copy(alpha = .7f), fontSize = 11.sp)
+            }
+            if (invalidLetters) {
+                Text("字母只认 a–z / A–Z，其他字符不会保存",
+                    color = card.text.copy(alpha = .6f), fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (extras.size > T9LongPressBubble.MAX_EXTRAS ||
+                extrasText.split('\n').count { it.trim().isNotEmpty() } > T9LongPressBubble.MAX_EXTRAS) {
+                Text("自定义最多 ${T9LongPressBubble.MAX_EXTRAS} 项，多出来的不会保存",
+                    color = card.text.copy(alpha = .6f), fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            confirm?.let { pending ->
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(pending.prompt, color = card.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    EditorButton("取消", "t9-cancel", card, filled = false, width = 56.dp, onClick = { confirm = null })
+                    EditorButton("确定", "t9-confirm", card, filled = true, width = 56.dp,
+                        modifier = Modifier.padding(start = 8.dp), onClick = {
+                            confirm = null
+                            pending.run()
+                        })
+                }
+            }
+            if (closePrompt) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("有未保存的修改", color = card.text, fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditorButton("继续编辑", "t9-keep-editing", card, filled = false, modifier = Modifier.weight(1f),
+                            onClick = { closePrompt = false })
+                        EditorButton("不保存", "t9-discard", card, filled = false, modifier = Modifier.weight(1f),
+                            onClick = { LongPressBubbleEditorHost.close() })
+                        EditorButton("保存", "t9-save-and-close", card, filled = true, modifier = Modifier.weight(1f),
+                            onClick = { save() })
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorButton("默认", "t9-default", card, filled = false, modifier = Modifier.weight(1f),
+                    onClick = { confirm = PendingConfirm("字母回到布局内置、自定义字符清空？") { defaults() } })
+                EditorButton("还原修改", "t9-revert", card, filled = false, modifier = Modifier.weight(1f), onClick = {
+                    confirm = null
+                    message = ""
+                    applyTexts(baselineLetters, baselineExtras)
+                })
+                EditorButton("保存", "t9-save", card, filled = true, modifier = Modifier.weight(1f), onClick = { save() })
+            }
+            Text("每行一个；字母行始终在气泡最下面、居中，选中进拼音",
                 color = card.text.copy(alpha = .45f), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }

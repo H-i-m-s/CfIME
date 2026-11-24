@@ -131,6 +131,8 @@ fun KeyboardLayout(
      * 显示候选栏是上层的事。为 null 时键盘手写一律不开启。
      */
     onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
+    /** 拼音组合中（候选区是拼音）时手写一律不接管：一开始打字，手写就不能抢走触摸。 */
+    handwritingBlocked: androidx.compose.runtime.State<Boolean>? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -502,7 +504,7 @@ fun KeyboardLayout(
     }
     val handwritingDensity = LocalDensity.current
     // 触摸抖动容差取 Compose 自己的那个（与按键手势同一份），不另拍一个数。
-    val handwritingTouchSlop = LocalView.current.viewConfiguration.scaledTouchSlop.toFloat()
+    val handwritingTouchSlop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val keyboardHandwritingTracker = remember(keyboardHandwritingOn, handwritingDensity, handwritingTouchSlop) {
         if (!keyboardHandwritingOn) null else KeyboardHandwritingTracker(
             config = KeyboardHandwritingTracker.Config(
@@ -514,7 +516,11 @@ fun KeyboardLayout(
             density = handwritingDensity,
             writingArea = { _, _ -> true },
             // 每次 down 现读一遍矩形：矩形对象换新（布局、旋转、换布局）后不必重建 tracker。
-            regionAt = { x, y -> keyboardHandwritingRegionAt(handwritingAreas, x, y) },
+            // 拼音组合中一律按“删除键”处理：不接管、整笔归按键，与删除键同一条“永不起笔”通路。
+            regionAt = { x, y ->
+                if (handwritingBlocked?.value == true) HandwritingRegion.DELETE_KEY
+                else keyboardHandwritingRegionAt(handwritingAreas, x, y)
+            },
         )
     }
     // 换输入框：旧框里的笔迹不该留在新框上，判定状态也要回到 Idle，
@@ -523,6 +529,13 @@ fun KeyboardLayout(
     LaunchedEffect(handwritingInputGeneration) {
         keyboardHandwritingSession?.clear()
         keyboardHandwritingTracker?.endSession()
+    }
+    // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
+    LaunchedEffect(handwritingBlocked?.value) {
+        if (handwritingBlocked?.value == true) {
+            keyboardHandwritingSession?.clear()
+            keyboardHandwritingTracker?.endSession()
+        }
     }
     // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
     // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。
@@ -711,7 +724,12 @@ fun KeyboardLayout(
         LocalCustomAccent provides KeyboardThemes.getPrimaryColor(uiState.themeId, uiState.isDarkTheme),
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
-        LocalLetterGlide provides glideEnabled,
+        // 滑行或键盘手写开着：字母键的拖动交给它们，键自己不认上下滑方向。
+        // 手写共用这条通路不是为了写字，是为了“别弹符号气泡”：判定接管前按键不认方向，就不会闪出上下滑的预览，
+        // 抬手没被接管时仍有 glideDriftIsTap 这一层按点按结算（字母键照常点按，见 ExclusiveKeyGesture）。
+        // 代价与滑行一致：角标改成“长按弹出、挪过去松手选”（withGlideCornerMenu），不再上下滑直接出。
+        // 已经在打拼音时手写不收触摸，字母键要回到正常行为，角标接着上下滑。
+        LocalLetterGlide provides (glideEnabled || (keyboardHandwritingOn && handwritingBlocked?.value != true)),
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),

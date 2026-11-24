@@ -117,6 +117,17 @@ abstract class ClipboardDatabase : RoomDatabase() {
         @Volatile
         private var instance: ClipboardDatabase? = null
 
+        /**
+         * 测试用：把当前实例丢掉。Robolectric 每个用例的环境会重建，进程级单例上的连接指针带不过来，
+         * 再写库就会报 Illegal connection pointer。
+         */
+        internal fun resetForTest() {
+            synchronized(this) {
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
+
         fun getInstance(context: Context): ClipboardDatabase {
             return instance ?: synchronized(this) {
                 val app = context.applicationContext

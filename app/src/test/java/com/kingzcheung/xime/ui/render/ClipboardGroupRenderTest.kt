@@ -48,6 +48,7 @@ import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.menubar.ClipboardBoardView
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +66,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ClipboardGroupRenderTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    // 同一 sandbox 里前面的用例可能建过库单例，Robolectric 换环境后旧的连接指针不能用（11-24 全量）。
+    @Before fun resetClipboardDatabase() { ClipboardDatabase.resetForTest() }
 
     private val phrases = listOf("好的，收到", "我在路上，十分钟到", "麻烦发一下发票抬头", "上海市南京东路100号 3楼")
     private val text = phrases.mapIndexed { i, t -> ClipboardItem(i + 1L, t, timestamp = 100L - i, isPinned = true) } +

@@ -1037,7 +1037,9 @@ internal fun T9DigitKey(
     // 拂动开着、方向圆盘关着（新模式）：长按气泡和拂动共存——气泡里只放自定义字符，字母走四向拂动。
     // 圆盘开着时不进这条，长按还是原版那一格数字。
     val flickBubble = flick && !inputPreferences.flickDirectionDisc
-    val flickBubbleAction = currentSwipes.swipeUpKeyLabel ?: currentSwipes.swipeText
+    // 键面提示为空串是「显式不印」（bubble 模式 / 提示关着），这时用滑动气泡文本兜底。
+    val flickBubbleAction = currentSwipes.swipeUpKeyLabel?.takeIf { it.isNotEmpty() }
+        ?: currentSwipes.swipeUpText
     // 新模式的气泡格子：有自定义字符就用它排（没有字母行）；一个都没有时放一格「动作」，
     // 内容是上滑标签（默认数字），选中它执行上滑动作——否则这个键长按不出东西。
     val flickBubbleGrid = remember(bubbleCells, flickBubble, flickBubbleAction) {

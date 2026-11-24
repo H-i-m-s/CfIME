@@ -284,7 +284,8 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     val gapPx = bubbleGapPx(density, keyBounds.height, referenceHeightDp)
     // 长按菜单的格子（四项以内单行，五项起网格），和手指选中用同一份（[KeyboardKeyMetrics.longPressMenuGrid]）。
     val grid = KeyboardKeyMetrics.longPressMenuGrid(keyBounds.left, keyWidthPx, swipeState.longPressItems.size,
-        swipeState.longPressDrawableIds.isNotEmpty(), keyboardWidth, screenMarginPx, bodyHeightPx, gapPx)
+        swipeState.longPressDrawableIds.isNotEmpty(), keyboardWidth, screenMarginPx, bodyHeightPx, gapPx,
+        shape = swipeState.longPressGridShape)
     val bodyHeight = if (isLongPressMode) grid.height else bodyHeightPx
     // A single long-press choice (the digit of a nine-key flick key) is the round bubble too.
     val bodyWidth = if (isLongPressMode && swipeState.longPressItems.size == 1 && swipeState.longPressDrawableIds.isEmpty()) {
@@ -416,6 +417,8 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
                 minOf(cellWidth, cellHeight) * 0.42f, bubbleBgPaint)
 
             data.longPressItems.forEachIndexed { index, item ->
+                // 空串是格子里的空位（九键字母行两边的留空）：不画字，也不占高亮。
+                if (item.isEmpty()) return@forEachIndexed
                 val column = index % columns
                 val row = index / columns
                 val itemLeft = fullLeft + column * cellWidth

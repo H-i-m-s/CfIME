@@ -47,8 +47,10 @@ class LongPressEditCellGestureTest {
                     onRelease = {},
                     onPreview = { previews += it },
                     longPressItems = items,
-                    longPressDrawableIds = if (editCell) listOf(android.R.drawable.ic_menu_edit) else emptyList(),
+                    // 字母键：候选那份图标本来就是空的，铅笔走自己那条通道。
+                    longPressDrawableIds = emptyList(),
                     longPressEditCell = editCell,
+                    longPressEditDrawableId = if (editCell) android.R.drawable.ic_menu_edit else null,
                     onLongPressSelect = { selected = it },
                     onLongPressEdit = { edits++ },
                     // 九项（八项候选 + 铅笔）按这个键宽均分，手指在哪一格就选哪一格。
@@ -98,6 +100,16 @@ class LongPressEditCellGestureTest {
         assertEquals(0, taps)
     }
 
+    @Test fun `the pencil does not take a place in the item icons`() {
+        selected = null; edits = 0; taps = 0; previews.clear()
+        rule.setContent { key(editCell = true) }
+        holdThenMove(0.95f)
+        val shown = previews.last { it.isLongPress && it.longPressItems.isNotEmpty() }
+        assertTrue("铅笔不能混进候选图标那份", shown.longPressDrawableIds.isEmpty())
+        assertEquals(android.R.drawable.ic_menu_edit, shown.longPressEditDrawableId)
+        assertEquals(1, edits)
+    }
+
     @Test fun `without the edit cell the far right is the last item`() {
         selected = null; edits = 0; taps = 0; previews.clear()
         rule.setContent { key(editCell = false) }
@@ -105,5 +117,6 @@ class LongPressEditCellGestureTest {
         assertEquals(0, edits)
         assertEquals(items.last(), selected)
         assertTrue(previews.none { it.longPressEditCell })
+        assertNull(previews.last { it.isLongPress && it.longPressItems.isNotEmpty() }.longPressEditDrawableId)
     }
 }

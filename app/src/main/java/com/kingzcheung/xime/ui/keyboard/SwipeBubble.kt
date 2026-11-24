@@ -72,6 +72,8 @@ data class BubbleDrawData(
     val normalFontSizePx: Float,
     val selectedBgRadiusPx: Float,
     val longPressIconBitmaps: List<Bitmap> = emptyList(),
+    /** 「编辑」那一格的铅笔（和 [longPressIconBitmaps] 分开：那一份只给候选格用，长度要对得上）。 */
+    val longPressEditBitmap: Bitmap? = null,
     /** 最后多一格铅笔（见 [SwipeState.longPressEditCell]）：格数是 [longPressItems].size + 1。 */
     val longPressEditCell: Boolean = false,
     val accentArgb: Int = 0xFF8F73E2.toInt(),
@@ -202,21 +204,29 @@ fun rememberSwipeBubbleDrawData(
 
     val textColor = (if (swipeState.isDanger) Color.White else keyTextColor).toArgb()
     val longPressIconBitmaps = remember(swipeState.longPressDrawableIds, textColor) {
-        swipeState.longPressDrawableIds.mapNotNull { id ->
-            val drawable = context.resources.getDrawable(id, context.theme)?.mutate() ?: return@mapNotNull null
-            drawable.setTint(textColor)
-            val w = drawable.intrinsicWidth.coerceAtLeast(1)
-            val h = drawable.intrinsicHeight.coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val bmpCanvas = android.graphics.Canvas(bitmap)
-            drawable.setBounds(0, 0, w, h)
-            drawable.draw(bmpCanvas)
-            bitmap
-        }
+        swipeState.longPressDrawableIds.mapNotNull { id -> iconBitmap(context, id, textColor) }
+    }
+    // 「编辑」格的铅笔单独一份：它不占候选格的位置（见 [SwipeState.longPressEditDrawableId]）。
+    val longPressEditBitmap = remember(swipeState.longPressEditDrawableId, swipeState.longPressEditCell, textColor) {
+        swipeState.longPressEditDrawableId?.takeIf { swipeState.longPressEditCell }?.let { iconBitmap(context, it, textColor) }
     }
 
     return measureSwipeBubble(swipeState, keyBounds, keyBackgroundColor, keyTextColor, accentColor,
-        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps)
+        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps,
+        longPressEditBitmap)
+}
+
+/** 图标资源按文字色画成位图（气泡里候选逐格画的就是它）。 */
+private fun iconBitmap(context: android.content.Context, id: Int, tint: Int): Bitmap? {
+    val drawable = context.resources.getDrawable(id, context.theme)?.mutate() ?: return null
+    drawable.setTint(tint)
+    val w = drawable.intrinsicWidth.coerceAtLeast(1)
+    val h = drawable.intrinsicHeight.coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    drawable.setBounds(0, 0, w, h)
+    drawable.draw(canvas)
+    return bitmap
 }
 
 @Composable
@@ -226,6 +236,7 @@ internal fun bubbleReferenceHeightDp() =
 internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBackgroundColor: Color,
     keyTextColor: Color, accentColor: Color, keyWidth: Float, keyboardWidth: Float, density: Density,
     referenceHeightDp: Float, longPressIconBitmaps: List<Bitmap> = emptyList(),
+    longPressEditBitmap: Bitmap? = null,
     keyLabelTypeface: Typeface = AppFonts.keyLabelTypeface): BubbleDrawData? {
     val isLongPressMode = swipeState.isLongPress && swipeState.longPressItems.isNotEmpty()
     val displayText = if (isLongPressMode) null
@@ -322,6 +333,7 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         normalFontSizePx = normalFontSizePx,
         selectedBgRadiusPx = selectedBgRadiusPx,
         longPressIconBitmaps = longPressIconBitmaps,
+        longPressEditBitmap = longPressEditBitmap,
         longPressEditCell = swipeState.longPressEditCell,
         accentArgb = accentArgb,
         gapPx = gapPx,
@@ -410,7 +422,7 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
             // 最右那格铅笔：和图标格画法一样（0.45 个条高、居中），选中时更实一点。
             if (data.longPressEditCell) {
                 val index = data.longPressItems.size
-                val icon = data.longPressIconBitmaps.getOrNull(index)
+                val icon = data.longPressEditBitmap
                 if (icon != null) {
                     val emphasis = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
                     val iconSize = data.bodyHeightPx * 0.45f

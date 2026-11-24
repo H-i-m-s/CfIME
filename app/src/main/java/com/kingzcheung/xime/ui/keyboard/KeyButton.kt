@@ -112,6 +112,8 @@ data class SwipeState(
     val longPressDrawableIds: List<Int> = emptyList(),
     /** 气泡条最右多一格「编辑」（字母键、合并键）：下标等于 [longPressItems].size 时算这一格。 */
     val longPressEditCell: Boolean = false,
+    /** 这一格的铅笔图标；和 [longPressDrawableIds] 分开，免得占掉第一个候选的位置。 */
+    val longPressEditDrawableId: Int? = null,
     val keyFlick: KeyFlickPreview? = null,
 )
 
@@ -535,9 +537,9 @@ fun SwipeableKeyButton(
         freeDirection = letters != null,
         // 横滑动作（如九键 0 键左滑「上一项」）和上下滑一样在键内渐变，不再弹旧的滑动浮窗（用户 10-24）。
         inlineHorizontalPreview = true,
-        longPressDrawableIds = longPressDrawableIds.orEmpty() +
-            (if (longPressEdit != null) listOf(com.kingzcheung.xime.R.drawable.ic_long_press_edit) else emptyList()),
+        longPressDrawableIds = longPressDrawableIds.orEmpty(),
         longPressEditCell = longPressEdit != null,
+        longPressEditDrawableId = longPressEdit?.let { com.kingzcheung.xime.R.drawable.ic_long_press_edit },
         onLongPressEdit = longPressEdit,
         keyWidth = buttonBounds.width,
         longPressMenuCells = longPressMenuCells,

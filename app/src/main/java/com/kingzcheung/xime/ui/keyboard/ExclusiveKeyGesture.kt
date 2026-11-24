@@ -58,6 +58,15 @@ internal data class KeyGestureActions(
      */
     val longPressMenuGrid: ((Int, Boolean) -> LongPressMenuGrid)? = null,
     /**
+     * 与 [longPressItems] 平行的语义（九键）：[LongPressItemKind.LETTER] 进拼音、[LongPressItemKind.TEXT] 直接上屏。
+     * 不给（空）时完全走老路：松手一律当 [onLongPressSelect]。
+     */
+    val longPressItemKinds: List<LongPressItemKind> = emptyList(),
+    /** 气泡的列×行；null = 按项数自动算（九键要列数下限时由按键给，见 [KeyboardKeyMetrics.t9LongPressGridShape]）。 */
+    val longPressGridShape: Pair<Int, Int>? = null,
+    /** 长按气泡里语义是 [LongPressItemKind.TEXT] 的那项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
+    val onLongPressCommitText: ((String) -> Unit)? = null,
+    /**
      * 长按到点时要排在手指底下、默认选中的项，按先后（26 键字母键：先大写、再小写，见 [letterMenuCenterItems]）。
      * 第一项放在手指那一列的最下面一行（长按到点时选中的那格）并选中，后面的挨着放，其余项按原顺序从左往右填剩下的格
      * （[arrangeLongPressMenu]）。空的照旧。
@@ -206,7 +215,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 menuGrid?.let { grid ->
                     anchorColumn = KeyboardKeyMetrics.longPressAnchorColumn(down.position.x, grid)
                     // 位移是 0：锚在最下面一行、按下那一列，和改之前「手指下方那格」看到的一样。
-                    selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchorColumn, grid, items.size)
+                    // 九键的字母行两边可能留空：落在空位上取同一行最近的有效项。
+                    selectedIndex = KeyboardKeyMetrics.nearestFilledIndex(items,
+                        KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchorColumn, grid, items.size), grid.columns)
                     if (actions.longPressBubbleHeightPx > 0f) {
                         editDragThreshold = KeyboardKeyMetrics.longPressEditThresholdPx(
                             actions.longPressBubbleHeightPx, grid)
@@ -219,7 +230,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 }
                 actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                     longPressItems = items, selectedLongPressIndex = selectedIndex,
-                    longPressDrawableIds = actions.longPressDrawableIds))
+                    longPressDrawableIds = actions.longPressDrawableIds,
+                    longPressItemKinds = actions.longPressItemKinds,
+                    longPressGridShape = actions.longPressGridShape))
             } else {
                 actions.onLongPress?.invoke()
                 actions.longPressBubbleText?.takeIf { it.isNotEmpty() }?.let { shown ->
@@ -293,11 +306,15 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         actions.onLongPressEdit.invoke()
                     } else {
                         selectedIndex = menuGrid?.let { grid ->
-                            KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size)
+                            KeyboardKeyMetrics.nearestFilledIndex(items,
+                                KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size),
+                                grid.columns)
                         } ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                             longPressItems = items, selectedLongPressIndex = selectedIndex,
-                            longPressDrawableIds = actions.longPressDrawableIds))
+                            longPressDrawableIds = actions.longPressDrawableIds,
+                            longPressItemKinds = actions.longPressItemKinds,
+                            longPressGridShape = actions.longPressGridShape))
                     }
                 } else if (!longPressed) {
                     val hint = if (up) actions.upText else if (downSwipe) actions.downText else if (left) actions.leftText else if (right) actions.rightText else null
@@ -323,7 +340,13 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     when {
                         // 往上推打开了编辑面板：这一次抬手什么都不做（面板那边已经开了）。
                         editOpened -> Unit
-                        longPressed -> items.getOrNull(selectedIndex)?.let { actions.onLongPressSelect?.invoke(it) }
+                        longPressed -> items.getOrNull(selectedIndex)?.let { item ->
+                            // 九键：自定义字符直接上屏，字母走原来进拼音那条路；没给 kinds 时全走老路。
+                            val commit = actions.onLongPressCommitText
+                            if (actions.longPressItemKinds.getOrNull(selectedIndex) == LongPressItemKind.TEXT && commit != null)
+                                commit.invoke(item)
+                            else actions.onLongPressSelect?.invoke(item)
+                        }
                         slid -> actions.slideRelease?.invoke()
                         up -> actions.onUp?.invoke(actions.upText.orEmpty())
                         downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())

@@ -110,6 +110,10 @@ data class SwipeState(
     val longPressItems: List<String> = emptyList(),
     val selectedLongPressIndex: Int = 0,
     val longPressDrawableIds: List<Int> = emptyList(),
+    /** 与 [longPressItems] 平行的语义（九键：字母 / 自定义字符）；空 = 老路径。 */
+    val longPressItemKinds: List<LongPressItemKind> = emptyList(),
+    /** 气泡的列×行；null = 按项数自动算（九键有列数下限时由按键给）。 */
+    val longPressGridShape: Pair<Int, Int>? = null,
     val keyFlick: KeyFlickPreview? = null,
 )
 
@@ -337,6 +341,15 @@ fun SwipeableKeyButton(
     onRelease: (() -> Unit)? = null,
     onLongPressSelect: ((String) -> Unit)? = null,
     longPressItems: List<String>? = null,
+    /**
+     * 与 [longPressItems] 平行的语义（九键：字母进拼音、自定义字符直接上屏）。
+     * 不给（null / 空）时完全走老路：松手一律当 [onLongPressSelect]。
+     */
+    longPressItemKinds: List<LongPressItemKind>? = null,
+    /** 气泡的列×行；null 时按项数自动算（[KeyboardKeyMetrics.longPressGridShape]）。九键要列数下限时自己给。 */
+    longPressGridShape: Pair<Int, Int>? = null,
+    /** 长按气泡里「自定义字符」那一项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
+    onLongPressCommitText: ((String) -> Unit)? = null,
     /** 长按到点时排在手指下、默认选中的项（见 [KeyGestureActions.longPressCenterItems]）。 */
     longPressCenterItems: List<String> = emptyList(),
     longPressDrawableIds: List<Int>? = null,
@@ -476,7 +489,8 @@ fun SwipeableKeyButton(
         val keyLeft = if (keyboard != null) key.left - keyboard.left else 0f
         val grid = KeyboardKeyMetrics.longPressMenuGrid(keyLeft, key.width, count, iconMenu,
             keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() },
-            cellHeightPx = bubbleBodyHeight(key.height), gapPx = bubbleGap(key.height))
+            cellHeightPx = bubbleBodyHeight(key.height), gapPx = bubbleGap(key.height),
+            shape = longPressGridShape)
         grid.copy(left = grid.left - keyLeft)
     }
     // 「编辑」只在长按气泡本身有候选时接：气泡出来了往上推才用得上（见 [KeyGestureActions.onLongPressEdit]）。
@@ -549,6 +563,9 @@ fun SwipeableKeyButton(
         keyWidth = buttonBounds.width,
         longPressMenuGrid = longPressMenuGrid,
         onLongPressSelect = onLongPressSelect,
+        longPressItemKinds = longPressItemKinds.orEmpty(),
+        longPressGridShape = longPressGridShape,
+        onLongPressCommitText = onLongPressCommitText,
         longPressTimeoutMillis = longPressTimeoutMillis,
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ).let { actions ->

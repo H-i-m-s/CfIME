@@ -1219,9 +1219,15 @@ fun KeyboardView(
             LaunchedEffect(isHandwritingPage, state.inputSessionId, state.inputProfile.language) {
                 clearHandwriting()
             }
-            val showHandwritingCandidates = isHandwritingPage && handwritingCandidates.isNotEmpty()
+            // 键盘手写：26 键（及其变体）在中文、英文下可以整块键盘写字，候选同样走这条队列。
+            // 假名九键不出（KeyboardLayout 里也只给中文、英文两个分支接回调）。
+            val keyboardHandwritingActive = inputPreferences.keyboardHandwriting &&
+                state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
+                (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
+                    state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+            val showHandwritingCandidates = (isHandwritingPage || keyboardHandwritingActive) && handwritingCandidates.isNotEmpty()
             // 中文手写候选的注释是读音（带声调），忘了读音的字写出来对一下；释义模式下也显示读音。
-            val handwritingChinese = isHandwritingPage && state.inputProfile.language == InputLanguage.CHINESE
+            val handwritingChinese = (isHandwritingPage || keyboardHandwritingActive) && state.inputProfile.language == InputLanguage.CHINESE
             val wubiHints = handwritingChinese && inputPreferences.handwritingWubiHints &&
                 state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.WUBI,
                     com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN)
@@ -2203,9 +2209,35 @@ fun KeyboardView(
                                 viewModel = viewModel,
                                 callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                     else callbacks,
-                                onKeyPress = currentOnKeyPress,
+                                onKeyPress = { key ->
+                                    // 键盘手写攒着候选时，按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
+                                    // 或者空格、回车、删除对候选无效。
+                                    if (keyboardHandwritingActive && handwritingPending.size > 0 &&
+                                        (keyboardState is KeyboardLayoutState.Chinese || keyboardState is KeyboardLayoutState.English)) {
+                                        when (key) {
+                                            "delete" -> { handwritingPending.deleteLast(); refreshHandwritingCandidates() }
+                                            "clear_all", "clear_composition" -> clearHandwriting()
+                                            // 有候选时空格只确认，不再多打一个空格；英文照手写页补一个词间空格
+                                            "space" -> {
+                                                confirmHandwriting()
+                                                if (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH) {
+                                                    callbacks.onCommitText?.invoke(" ")
+                                                }
+                                            }
+                                            // 其余键（字母、数字、标点、回车）先确认候选，再照常按键
+                                            else -> { confirmHandwriting(); currentOnKeyPress(key) }
+                                        }
+                                    } else {
+                                        currentOnKeyPress(key)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f).then(cursorMod),
                                 t9Controller = t9Controller,
+                                // 键盘手写：字母键上写出来的字和手写页一样进这条候选队列（同一个 handwritingPending）。
+                                onKeyboardHandwriting = { segments ->
+                                    handwritingPending.append(segments)
+                                    refreshHandwritingCandidates()
+                                },
                             )
                             BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)
                         }

@@ -247,7 +247,8 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                         checked = settings.glideTyping, onCheckedChange = {
                             settings = settings.copy(glideTyping = it); settings.save(context)
                         },
-                        lockMessage = glideLock?.takeIf { !settings.glideTyping }?.message,
+                        lockMessage = glideLock?.takeIf { !settings.glideTyping }?.message
+                            ?: "需先关闭「手写 › 键盘手写」".takeIf { !settings.glideTyping && settings.keyboardHandwriting },
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.GLIDE_TYPING)
                     HorizontalDivider()
                     SettingsToggleItem(Icons.TwoTone.Gesture, "中文滑行",
@@ -255,7 +256,8 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                         checked = settings.chineseGlideTyping, onCheckedChange = {
                             settings = settings.copy(chineseGlideTyping = it); settings.save(context)
                         },
-                        lockMessage = glideLock?.takeIf { !settings.chineseGlideTyping }?.message,
+                        lockMessage = glideLock?.takeIf { !settings.chineseGlideTyping }?.message
+                            ?: "需先关闭「手写 › 键盘手写」".takeIf { !settings.chineseGlideTyping && settings.keyboardHandwriting },
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.CHINESE_GLIDE)
                     ExternalGlideSchemeItems(settings) { settings = it; it.save(context) }
                     HorizontalDivider()
@@ -264,7 +266,8 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                         checked = settings.t9GlideTyping, onCheckedChange = {
                             settings = settings.copy(t9GlideTyping = it); settings.save(context)
                         },
-                        lockMessage = glideLock?.takeIf { !settings.t9GlideTyping }?.message,
+                        lockMessage = glideLock?.takeIf { !settings.t9GlideTyping }?.message
+                            ?: "需先关闭「手写 › 键盘手写」".takeIf { !settings.t9GlideTyping && settings.keyboardHandwriting },
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.T9_GLIDE)
                 })
                 SettingsSection(title = "选项", content = {

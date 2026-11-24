@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kingzcheung.xime.keyboard.GestureAction
 import com.kingzcheung.xime.keyboard.OverlayRoute
+import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.settings.KeysConfigHelper
@@ -34,6 +35,8 @@ fun KeyboardLayoutScreen(
     modifier: Modifier = Modifier,
     t9Controller: T9InputController? = null,
     candidateState: State<CandidateState> = remember { mutableStateOf(CandidateState()) },
+    /** 键盘手写识别结果（见 KeyboardLayout）：只给中文、英文两个分支，假名分支不接。 */
+    onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
 ) {
     var lastLoggedKb by remember { mutableStateOf<KeyboardLayoutState?>(null) }
     if (keyboardState != lastLoggedKb) {
@@ -147,6 +150,7 @@ fun KeyboardLayoutScreen(
                         isAsciiMode = false,
                         modifier = modifier,
                         candidateState = candidateState,
+                        onKeyboardHandwriting = onKeyboardHandwriting,
                     )
                 }
             }
@@ -159,6 +163,7 @@ fun KeyboardLayoutScreen(
                     uiState = uiState,
                     isAsciiMode = true,
                     modifier = modifier,
+                    onKeyboardHandwriting = onKeyboardHandwriting,
                 )
             }
 

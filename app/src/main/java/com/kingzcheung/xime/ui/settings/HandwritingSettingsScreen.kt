@@ -11,6 +11,7 @@ import androidx.compose.material.icons.twotone.Inventory
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.twotone.VolunteerActivism
+import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,9 +21,15 @@ import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 
 /**
  * 手写的设置都放在这一页（用户 10-21 要求和语音分开）：停顿识别、公式标记、手写模型。
@@ -38,6 +45,8 @@ fun HandwritingSettingsContent(
     onOpenContribute: () -> Unit = {},
     devTools: Boolean = com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG,
 ) {
+    val context = LocalContext.current
+    var keyboardPrefs by remember { mutableStateOf(KeyboardInputPreferences.read(context)) }
     Scaffold(modifier = Modifier.testTag("handwriting-settings"), containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(title = { Text("手写") }, navigationIcon = {
@@ -47,6 +56,15 @@ fun HandwritingSettingsContent(
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             HandwritingSettings()
+            SettingsSection(title = "键盘手写", content = {
+                SettingsToggleItem(Icons.TwoTone.Gesture, "键盘手写",
+                    "在整个字母键盘上手写，字母键照常点按。与滑行输入二选一",
+                    checked = keyboardPrefs.keyboardHandwriting,
+                    onCheckedChange = { keyboardPrefs = keyboardPrefs.copy(keyboardHandwriting = it); keyboardPrefs.save(context) },
+                    lockMessage = "需先关闭「英文滑行」「中文滑行」和「九键滑行」"
+                        .takeIf { !keyboardPrefs.keyboardHandwriting &&
+                            (keyboardPrefs.glideTyping || keyboardPrefs.chineseGlideTyping || keyboardPrefs.t9GlideTyping) })
+            })
             SettingsSection(title = "手写模型", content = {
                 SettingsItem(Icons.TwoTone.Inventory, "已安装的手写模型",
                     "切换或删除手写模型", onClick = onOpenModels, showArrow = true)

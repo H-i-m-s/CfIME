@@ -33,25 +33,34 @@ internal data class KeyGestureActions(
     val longPressItems: List<String> = emptyList(),
     val longPressDrawableIds: List<Int> = emptyList(),
     /**
-     * 气泡已经出来后，手指从按下点往上走 [longPressEditDragPx] 像素就调它（打开这一键的长按气泡符号编辑面板）。
+     * 气泡已经出来后，手指从按下点往上推够 [KeyboardKeyMetrics.longPressEditThresholdPx] 像素就调它
+     * （打开这一键的长按气泡符号编辑面板）。
      * 调过之后这一次手势就结束了：抬手不上屏候选、也不走上滑动作。只在「长按气泡」的字母键、合并键上有。
      */
     val onLongPressEdit: (() -> Unit)? = null,
     /**
-     * 往上推多少算「要编辑」（像素）。来源：气泡本身高度 + 上方再两个气泡高，共三个气泡主体高度，
+     * 往上推多少算「要编辑」（像素）。就是「气泡本身 + 上方再两个气泡高」= [LONG_PRESS_EDIT_DRAG_BUBBLES] 个气泡主体高，
      * 按键帽放大时跟着放大（见 [bubbleBodyHeightPx]）；0 时不触发（没有编辑的键）。
+     * 有网格时真正的阈值还会随行数推远，见 [longPressBubbleHeightPx] 和 [KeyboardKeyMetrics.longPressEditThresholdPx]。
      */
     val longPressEditDragPx: Float = 0f,
+    /**
+     * 一个气泡主体的高度（像素，已按键帽缩放），和画气泡用的是同一份 [bubbleBodyHeightPx]。
+     * 行数多时往上推的触发距离要跟着推远（保证选到顶行和编辑之间隔着一格半），算不出来时用 0，退回 [longPressEditDragPx]。
+     */
+    val longPressBubbleHeightPx: Float = 0f,
     val keyWidth: Float = 1f,
     /**
      * 长按菜单的格子在键自己坐标里的位置（[KeyboardKeyMetrics.longPressMenuGrid]）。
-     * 三项以上时手指在哪一格上就选哪一格，长按到点时就选手指下面那格；
+     * 三项以上时按「相对按下点的位移」选（[KeyboardKeyMetrics.longPressMenuIndex]）：行锚在最下面一行、列锚在按下的列，
+     * 往上、往左右各走一格换一行/一列，1:1，不按手指落点算。
      * 没给时按键宽均分（旧算法）。参数是项数、是不是图标项。四项以内是一条单行，五项起是网格。
      */
     val longPressMenuGrid: ((Int, Boolean) -> LongPressMenuGrid)? = null,
     /**
      * 长按到点时要排在手指底下、默认选中的项，按先后（26 键字母键：先大写、再小写，见 [letterMenuCenterItems]）。
-     * 第一项放在手指下那格并选中，后面的挨着放，其余项按原顺序从左往右填剩下的格（[arrangeLongPressMenu]）。空的照旧。
+     * 第一项放在手指那一列的最下面一行（长按到点时选中的那格）并选中，后面的挨着放，其余项按原顺序从左往右填剩下的格
+     * （[arrangeLongPressMenu]）。空的照旧。
      */
     val longPressCenterItems: List<String> = emptyList(),
     val onLongPress: (() -> Unit)? = null,
@@ -132,9 +141,9 @@ internal fun KeyGestureActions.longPressDelayMillis(systemTimeoutMillis: Long): 
     else longPressTimeoutMillis ?: if (longPressItems.isNotEmpty()) 400L else systemTimeoutMillis
 
 /**
- * 长按气泡出来后，手指从按下点往上走完「气泡本身 + 上方两个气泡」就算「要编辑这一键的长按候选」。
- * 三个气泡主体高（[com.kingzcheung.xime.keyboard.KeyboardDimensions.BubbleHeightDown]），
- * 按键帽放大时跟着放大，所以按像素算：见 [KeyGestureActions.longPressEditDragPx] 和 [bubbleBodyHeightPx]。
+ * 长按气泡出来后往上推的**基础**距离：三个气泡主体高（[com.kingzcheung.xime.keyboard.KeyboardDimensions.BubbleHeightDown]），
+ * 按键帽放大时跟着放大，所以按像素算（见 [KeyGestureActions.longPressEditDragPx] 和 [bubbleBodyHeightPx]）。
+ * 网格行数多时真正的触发距离还会推远，保证选到顶行和编辑之间隔着一格半，见 [KeyboardKeyMetrics.longPressEditThresholdPx]。
  */
 internal const val LONG_PRESS_EDIT_DRAG_BUBBLES = 3f
 
@@ -176,14 +185,17 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var items = actions.longPressItems
         // 气泡出来后往上推到位、已经叫过编辑面板：这一次手势不再上屏任何东西。
         var editOpened = false
-        val editDragThreshold = actions.longPressEditDragPx
-        // 三项以上的长按菜单（西欧字母、拼音声调，七八个变音）：每格按画出来的格子算，起点是手指下那格。
-        // 以前整条挤在一个键宽里，八项时手指挪八分之一个键就换一格（用户 11-15）。两项（上下角标）照旧。
-        // 五项起画成网格（[KeyboardKeyMetrics.longPressGridShape]）。
+        // 往上推多远算编辑：没有气泡高度/网格时就是三个气泡高，拿到网格后按行数推远
+        // （[KeyboardKeyMetrics.longPressEditThresholdPx]）。
+        var editDragThreshold = actions.longPressEditDragPx
+        // 三项以上的长按菜单（西欧字母、拼音声调，七八个变音）：格子按画出来的算，选哪一格看位移不看落点。
+        // 以前整条挤在一个键宽里，八项时手指挪八分之一个键就换一格（用户 11-15）；再后来按落点算，
+        // 选上面几行得把手指滑进气泡，和往上推编辑撞车（用户 11-24）。两项（上下角标）照旧。
+        // 四项以内是一条单行，五项起是网格（[KeyboardKeyMetrics.longPressGridShape]）。
         val gridFor = actions.longPressMenuGrid?.takeIf { items.size > 2 }
         var menuGrid: LongPressMenuGrid? = null
-        var lastX = down.position.x
-        var lastY = down.position.y
+        // 列的锚点：长按到点那一刻手指所在的列，之后不再重算（否则位移会带着锚一起漂）。
+        var anchorColumn = 0
         val longPressDelay = actions.longPressDelayMillis(viewConfiguration.longPressTimeoutMillis)
         val longPressJob = if (longPressDelay != null) gestureScope.launch {
             delay(longPressDelay)
@@ -191,7 +203,15 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             actions.onLongPressFeedback()
             if (items.isNotEmpty()) {
                 menuGrid = gridFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
-                menuGrid?.let { selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(lastX, lastY, it, items.size) }
+                menuGrid?.let { grid ->
+                    anchorColumn = KeyboardKeyMetrics.longPressAnchorColumn(down.position.x, grid)
+                    // 位移是 0：锚在最下面一行、按下那一列，和改之前「手指下方那格」看到的一样。
+                    selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchorColumn, grid, items.size)
+                    if (actions.longPressBubbleHeightPx > 0f) {
+                        editDragThreshold = KeyboardKeyMetrics.longPressEditThresholdPx(
+                            actions.longPressBubbleHeightPx, grid)
+                    }
+                }
                 if (actions.longPressCenterItems.isNotEmpty()) {
                     // 两项（[k, K]）没有分格、从第一项起选：大写排第一就是默认选中，往右滑选小写。
                     items = arrangeLongPressMenu(items, actions.longPressCenterItems, selectedIndex)
@@ -213,8 +233,6 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (change.isConsumed) break
                 val dx = change.position.x - down.position.x
-                lastX = change.position.x
-                lastY = change.position.y
                 val dy = change.position.y - down.position.y
                 if (!longPressed && (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop)) {
                     moved = true
@@ -264,18 +282,18 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 crossedSwipeThreshold = if (actions.freeDirection) outsideCentre
                     else crossedSwipeThreshold || up || downSwipe || left || right || blockedUp || blockedDown
                 if (longPressed && items.isNotEmpty()) {
-                    // 气泡已经出来了：往上推到位就是去编辑（不是选候选），推不到位照旧横向选。
+                    // 气泡已经出来了：往上推到位就是去编辑（不是选候选），推不到位照旧按位移选。
                     if (editOpened) {
                         // 已经叫过面板：这一根手指剩下的事都不算（不换选中、不上屏）。
-                    } else if (actions.onLongPressEdit != null && actions.longPressEditDragPx > 0f &&
+                    } else if (actions.onLongPressEdit != null && editDragThreshold > 0f &&
                         -dy >= editDragThreshold) {
                         editOpened = true
                         // 气泡收掉，接下来是面板出来；不再报长按状态，免得手指还按着时气泡跟着手指跳。
                         actions.onPreview(SwipeState())
                         actions.onLongPressEdit.invoke()
                     } else {
-                        selectedIndex = menuGrid?.let {
-                            KeyboardKeyMetrics.longPressMenuIndex(change.position.x, change.position.y, it, items.size)
+                        selectedIndex = menuGrid?.let { grid ->
+                            KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size)
                         } ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                             longPressItems = items, selectedLongPressIndex = selectedIndex,

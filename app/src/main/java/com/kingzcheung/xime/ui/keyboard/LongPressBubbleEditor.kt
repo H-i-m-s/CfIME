@@ -72,7 +72,8 @@ import kotlinx.coroutines.withContext
 /**
  * 长按气泡最右那格「编辑」打开的面板：改这一键长按气泡里的候选，一行一个上屏文本。
  *
- * 打开方式：字母键长按出气泡后，手指从按下点往上走完「气泡本身 + 上方两个气泡」的高度（见 [KeyGestureActions.onLongPressEdit]）。
+ * 打开方式：字母键长按出气泡后，手指从按下点往上走够触发距离（至少三个气泡高，网格行数多时更远，
+ * 见 [KeyboardKeyMetrics.longPressEditThresholdPx] 和 [KeyGestureActions.onLongPressEdit]）。
  *
  * 面板是键盘窗口里的一个 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
  * 没有遮罩，也不抢焦点（`focusable = false`）——键盘不会被压暗，输入法窗口的焦点还在，

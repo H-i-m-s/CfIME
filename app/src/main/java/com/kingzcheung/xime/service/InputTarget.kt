@@ -44,17 +44,12 @@ internal fun EditText.insertAtCursor(value: String) {
     try { setSelection(start + value.length) } catch (_: Exception) {}
 }
 
-/** 同上面：有选中就删选中，否则删光标前一个字。 */
+/** 同上面：有选中就删选中，否则删光标前一个字（整字：表情、国旗、带变体的字不拆成半个）。 */
 internal fun EditText.deleteAtCursor() {
-    val start = selectionStart.coerceAtLeast(0)
-    val end = selectionEnd.coerceAtLeast(start)
     val content = text ?: return
-    when {
-        end > start -> content.replace(start, end, "")
-        start > 0 -> content.delete(start - 1, start)
-        else -> return
-    }
-    try { setSelection((start - 1).coerceAtLeast(0)) } catch (_: Exception) {}
+    val selection = internalBackspaceRange(content, selectionStart, selectionEnd) ?: return
+    content.delete(selection.first, selection.last + 1)
+    try { setSelection(selection.first) } catch (_: Exception) {}
 }
 
 /**

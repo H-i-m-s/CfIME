@@ -26,8 +26,8 @@ import org.robolectric.annotation.Config
  * 这一次手势什么都不上屏；推不到阈值松手照旧提交当前选中的那一项；没有编辑动作的键往上推也一样只是提交。
  *
  * 触发距离是动态的（[KeyboardKeyMetrics.longPressEditThresholdPx]）：至少三个气泡高，网格行数多时按
- * 「顶行 + 一个半气泡高」推远。气泡高 40dp 时单行 120dp、三行 140dp；所以三行的用例推 150dp 触发、
- * 推 100dp 还只是选到最上面一行。
+ * 「顶行 + 两个气泡高」推远。气泡高 40dp 时单行 120dp、三行 160dp；所以三行的用例推 170dp 触发、
+ * 推 110dp 还只是选到最上面一行。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -90,11 +90,11 @@ class LongPressEditDragTest {
         rule.waitForIdle()
     }
 
-    @Test fun `three rows need one and a half bubbles above the top row to edit`() {
+    @Test fun `three rows need two bubbles above the top row to edit`() {
         selected = null; edits = 0; taps = 0
         rule.setContent { key(edit = true, rows = 3) }
-        // 阈值 140dp（2×40 + 1.5×40）：推 150dp 过了。
-        holdThenDragUp(150f)
+        // 阈值 160dp（2×40 + 2×40）：推 170dp 过了。
+        holdThenDragUp(170f)
         assertEquals(1, edits)
         assertNull("往上推打开了面板就不该再上屏候选", selected)
         assertEquals("也不算点按", 0, taps)
@@ -103,8 +103,8 @@ class LongPressEditDragTest {
     @Test fun `stopping at the top row still commits instead of opening the editor`() {
         selected = null; edits = 0; taps = 0
         rule.setContent { key(edit = true, rows = 3) }
-        // 100dp 走完最后一行到最上面一行（两格高），但没到 140dp 的编辑线。
-        holdThenDragUp(100f)
+        // 110dp 走完最后一行到最上面一行（两格高 80dp），但没到 160dp 的编辑线。
+        holdThenDragUp(110f)
         assertEquals("不该打开面板", 0, edits)
         // 按下点在键中间 → 锚在中间一列；最上面一行中间那格是 U。
         assertEquals(accents[1], selected)

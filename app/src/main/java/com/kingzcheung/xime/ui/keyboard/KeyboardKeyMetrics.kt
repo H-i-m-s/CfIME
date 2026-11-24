@@ -121,15 +121,24 @@ internal object KeyboardKeyMetrics {
     }
 
     /**
-     * 气泡出来后往上推多远算「去编辑」（像素）：至少三个气泡高；网格行数多时按「顶行 + 一个半气泡高」推远，
-     * 保证「选到最上面一行」和「打开面板」之间永远隔着一格半，选符号不会误触到编辑（用户 11-24）。
-     * 三行、气泡高 40dp：2×40 + 1.5×40 = 140dp（此时三个气泡高才 120dp，取 140）；单行只取 120dp。
+     * 选到最上面一行之后，还要再多推几个气泡高才算「要编辑」：跨到顶行是一格一个气泡高，
+     * 上面这两个气泡高的余量就是「选符号」和「开面板」之间那条安全带（用户 11-24）。
+     */
+    const val LONG_PRESS_EDIT_MARGIN_BUBBLES = 2f
+
+    /**
+     * 气泡出来后往上推多远算「去编辑」（像素）：至少三个气泡高；网格行数多时按
+     * 「顶行 + [LONG_PRESS_EDIT_MARGIN_BUBBLES] 个气泡高」推远，
+     * 保证「选到最上面一行」和「打开面板」之间永远隔着两个气泡高，选符号不会误触到编辑（用户 11-24）。
+     * 三行、气泡高 40dp：2×40 + 2×40 = 160dp（此时三个气泡高才 120dp，取 160）；
+     * 四行：3×40 + 2×40 = 200dp；单行只取 120dp。
      * 没有网格（两项角标那些老路径）时就是三个气泡高。
      */
     fun longPressEditThresholdPx(bubbleHeightPx: Float, grid: LongPressMenuGrid?): Float {
         val threeBubbles = LONG_PRESS_EDIT_DRAG_BUBBLES * bubbleHeightPx
         if (grid == null || grid.cellHeight <= 0f || grid.rows <= 1) return threeBubbles
-        return maxOf(threeBubbles, (grid.rows - 1) * grid.cellHeight + 1.5f * bubbleHeightPx)
+        return maxOf(threeBubbles,
+            (grid.rows - 1) * grid.cellHeight + LONG_PRESS_EDIT_MARGIN_BUBBLES * bubbleHeightPx)
     }
 
     fun contentScale(widthDp: Float, heightDp: Float): Float {

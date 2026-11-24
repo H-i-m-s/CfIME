@@ -347,7 +347,7 @@ fun SwipeableKeyButton(
     longPressFixedOrder: Boolean = false,
     longPressDrawableIds: List<Int>? = null,
     /**
-     * 气泡出来后手指往上推 [KeyGestureActions.longPressEditDragPx]（三个气泡主体高）就调它（打开这一键的长按气泡符号编辑面板），
+     * 气泡出来后手指往上推 [KeyGestureActions.onLongPressEdit] 那个距离（至少三个气泡主体高，网格行多时更远）就调它（打开这一键的长按气泡符号编辑面板），
      * 这一次手势不再上屏候选。只在长按气泡本身有候选时生效（[longPressItems] 非空）。
      */
     onLongPressEdit: (() -> Unit)? = null,
@@ -487,7 +487,9 @@ fun SwipeableKeyButton(
     }
     // 「编辑」只在长按气泡本身有候选时接：气泡出来了往上推才用得上（见 [KeyGestureActions.onLongPressEdit]）。
     val longPressEdit = onLongPressEdit?.takeIf { !longPressItems.isNullOrEmpty() }
-    val longPressEditDragPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f)) * LONG_PRESS_EDIT_DRAG_BUBBLES
+    // 「往上推多高算编辑」的基础距离（三个气泡高）；气泡本身的高度也一并给出去，行数多时手势那边按行数把它推远。
+    val longPressBubbleHeightPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f))
+    val longPressEditDragPx = longPressBubbleHeightPx * LONG_PRESS_EDIT_DRAG_BUBBLES
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -552,6 +554,7 @@ fun SwipeableKeyButton(
         longPressDrawableIds = longPressDrawableIds.orEmpty(),
         onLongPressEdit = longPressEdit,
         longPressEditDragPx = longPressEditDragPx,
+        longPressBubbleHeightPx = longPressBubbleHeightPx,
         keyWidth = buttonBounds.width,
         longPressMenuGrid = longPressMenuGrid,
         onLongPressSelect = onLongPressSelect,

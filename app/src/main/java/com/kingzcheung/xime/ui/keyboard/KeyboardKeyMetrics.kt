@@ -20,8 +20,8 @@ internal object KeyboardKeyMetrics {
     val LongPressMenuMargin = 4.dp
 
     /**
-     * 长按选项条的左边和每格宽（和 [keyLeft] 同一坐标）。画气泡（[measureSwipeBubble]）和手指选哪一格
-     * （[longPressMenuIndex]）都用它，选中的就是手指上方画着的那一格。
+     * 长按选项条的左边和每格宽（和 [keyLeft] 同一坐标）。画气泡（[measureSwipeBubble]）和算格子（[longPressMenuGrid]）
+     * 都用它；手指选哪一列看相对按下点的位移（[longPressMenuIndex]）。
      * 文字项至少按三格宽排，图标项一项一格；条以按键为中心，碰到键盘边就往里挪。
      * [keyboardWidth] 不知道时（null）不往里挪。
      */
@@ -34,68 +34,6 @@ internal object KeyboardKeyMetrics {
         val left = if (keyboardWidth == null) centered
             else centered.coerceIn(margin, maxOf(margin, keyboardWidth - bodyWidth - margin))
         return LongPressMenuCells(left, bodyWidth, bodyWidth / n)
-    }
-
-    /**
-     * 文字长按菜单一格的宽：贴着最宽的那一项（单个字母约 34dp），不再按键宽撑开（11-24 他：长按 H 气泡中间一大块空）。
-     * [dpPx] 是 1dp 的像素数。画气泡和手指选格都用它。
-     */
-    fun longPressTextCellWidthPx(items: List<String>, dpPx: Float): Float {
-        val units = items.maxOfOrNull { s -> s.sumOf { if (it.code < 0x2E80) 1.0 else 1.6 } }?.toFloat() ?: 1f
-        return maxOf(34f * dpPx, units * 11f * dpPx + 14f * dpPx)
-    }
-
-    /**
-     * 文字长按菜单的位置：第 [anchor] 格（默认项）正对按键中心，格宽见 [longPressTextCellWidthPx]；
-     * 整排放不下时先把格子收窄，碰到键盘边就整排往里挪（这时默认项照样选中，手指按挪了几格选，见 [longPressMenuStep]）。
-     */
-    fun longPressTextMenuCells(keyLeft: Float, keyWidth: Float, items: List<String>, anchor: Int,
-        keyboardWidth: Float?, margin: Float, dpPx: Float): LongPressMenuCells {
-        val n = items.size.coerceAtLeast(1)
-        val a = anchor.coerceIn(0, n - 1)
-        val center = keyLeft + keyWidth / 2f
-        val room = keyboardWidth?.let { (it - 2f * margin).coerceAtLeast(1f) }
-        var cell = longPressTextCellWidthPx(items, dpPx)
-        if (room != null && cell * n > room) cell = room / n
-        if (keyboardWidth != null) {
-            // 默认项对准按键时两头都要在键盘里：放不下先收窄格子（不窄过 22dp），每一格都画在手指够得着的地方。
-            val leftFit = (center - margin) / (a + 0.5f)
-            val rightFit = (keyboardWidth - margin - center) / (n - a - 0.5f)
-            val fit = minOf(leftFit, rightFit)
-            if (fit < cell) cell = maxOf(fit, minOf(cell, 22f * dpPx))
-        }
-        val width = cell * n
-        val wanted = center - (a + 0.5f) * cell
-        val left = if (keyboardWidth == null) wanted else wanted.coerceIn(margin, maxOf(margin, keyboardWidth - width - margin))
-        return LongPressMenuCells(left, width, cell)
-    }
-
-    /** 从默认项 [anchor] 起手指横着挪了 [dx]，现在选第几格：每挪一格宽换一格，挪到头停在最后一项。 */
-    fun longPressMenuStep(anchor: Int, dx: Float, cellWidth: Float, count: Int): Int {
-        if (count <= 1 || cellWidth <= 0f) return 0
-        return (anchor + kotlin.math.round(dx / cellWidth).toInt()).coerceIn(0, count - 1)
-    }
-
-    /**
-     * 文字长按菜单从左到右怎么排、默认项在第几格。
-     * [nearFirst] 是离手指从近到远的顺序（第一项是默认项）。键在键盘左半边时其余项往右排，右半边往左排：
-     * 都往键盘中间那侧展开，边上的键不用往屏幕外挪（11-24 他：右边缘 P 选不到另一个）。
-     * [fixedOrder] 时原样排、默认项是 [nearFirst] 的第一项所在格（九键「J K L 5 j k l」照参照图数字居中）。
-     */
-    fun longPressMenuOrder(items: List<String>, nearFirst: List<String>, fixedOrder: Boolean,
-        keyCenterX: Float, keyboardWidth: Float?): Pair<List<String>, Int> {
-        if (items.isEmpty()) return items to 0
-        val lead = nearFirst.filter { it in items }.distinct()
-        if (fixedOrder) return items to (lead.firstOrNull()?.let { items.indexOf(it) } ?: 0).coerceAtLeast(0)
-        val outward = lead + items.filter { it !in lead }
-        val rightHalf = keyboardWidth != null && keyCenterX > keyboardWidth / 2f + 0.5f
-        return if (rightHalf) outward.reversed() to outward.size - 1 else outward to 0
-    }
-
-    /** 手指在 [x]（和 [cells] 同一坐标）时落在第几格。 */
-    fun longPressMenuIndex(x: Float, cells: LongPressMenuCells, count: Int): Int {
-        if (count <= 1 || cells.cellWidth <= 0f) return 0
-        return kotlin.math.floor((x - cells.left) / cells.cellWidth).toInt().coerceIn(0, count - 1)
     }
 
     /**
@@ -154,15 +92,44 @@ internal object KeyboardKeyMetrics {
     }
 
     /**
-     * 手指在（[x], [y]，和网格同一坐标）时落在第几项（左到右、上到下）。
-     * 手指还在网格下方（刚长按、气泡刚出来，手指在按键上）时列按 x、行取最后一行，
-     * 和以前「横向滑动选候选」的手感连得上；落在最后一行的空格上取最后一个有效项。
+     * 手指按下时在网格里的那一列：长按到点算一次、记成锚点，之后只按位移换列，
+     * 手指移动不会带着锚一起漂（否则越滑越偏）。
      */
-    fun longPressMenuIndex(x: Float, y: Float, grid: LongPressMenuGrid, count: Int): Int {
-        if (count <= 1 || grid.cellWidth <= 0f || grid.cellHeight <= 0f) return 0
-        val column = kotlin.math.floor((x - grid.left) / grid.cellWidth).toInt().coerceIn(0, grid.columns - 1)
-        val row = kotlin.math.floor((y - grid.top) / grid.cellHeight).toInt().coerceIn(0, grid.rows - 1)
-        return (row * grid.columns + column).coerceIn(0, count - 1)
+    fun longPressAnchorColumn(x: Float, grid: LongPressMenuGrid): Int {
+        if (grid.columns <= 1 || grid.cellWidth <= 0f) return 0
+        return kotlin.math.floor((x - grid.left) / grid.cellWidth).toInt().coerceIn(0, grid.columns - 1)
+    }
+
+    /**
+     * 手指相对按下点走了（[dx], [dy]，向上为负）时选第几项（左到右、上到下）。
+     * 行锚在最下面一行（气泡画在按键上方、手指比选中的那行低一行，不遮字），往上每走一格高换一行；
+     * 列锚在按下时的列 [anchorColumn]，每走一格宽换一列；两头夹在网格里。
+     * 位移和格子 1:1：走多远换一格是常数，和项数、行数无关（用户 11-24：以前要按落点算，选上面几行得把手指滑进气泡）。
+     * 落在最后一行的空格上取最后一个有效项。
+     */
+    fun longPressMenuIndex(dx: Float, dy: Float, anchorColumn: Int, grid: LongPressMenuGrid, count: Int): Int {
+        if (count <= 1) return 0
+        val columns = grid.columns.coerceAtLeast(1)
+        val rows = grid.rows.coerceAtLeast(1)
+        val column = if (grid.cellWidth > 0f)
+            (anchorColumn + (dx / grid.cellWidth).roundToInt()).coerceIn(0, columns - 1)
+        else anchorColumn.coerceIn(0, columns - 1)
+        val row = if (grid.cellHeight > 0f)
+            (rows - 1 + (dy / grid.cellHeight).roundToInt()).coerceIn(0, rows - 1)
+        else rows - 1
+        return (row * columns + column).coerceIn(0, count - 1)
+    }
+
+    /**
+     * 气泡出来后往上推多远算「去编辑」（像素）：至少三个气泡高；网格行数多时按「顶行 + 一个半气泡高」推远，
+     * 保证「选到最上面一行」和「打开面板」之间永远隔着一格半，选符号不会误触到编辑（用户 11-24）。
+     * 三行、气泡高 40dp：2×40 + 1.5×40 = 140dp（此时三个气泡高才 120dp，取 140）；单行只取 120dp。
+     * 没有网格（两项角标那些老路径）时就是三个气泡高。
+     */
+    fun longPressEditThresholdPx(bubbleHeightPx: Float, grid: LongPressMenuGrid?): Float {
+        val threeBubbles = LONG_PRESS_EDIT_DRAG_BUBBLES * bubbleHeightPx
+        if (grid == null || grid.cellHeight <= 0f || grid.rows <= 1) return threeBubbles
+        return maxOf(threeBubbles, (grid.rows - 1) * grid.cellHeight + 1.5f * bubbleHeightPx)
     }
 
     fun contentScale(widthDp: Float, heightDp: Float): Float {

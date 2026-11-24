@@ -198,6 +198,26 @@ object ToolPanelEditTextHolder {
  */
 object LongPressBubbleEditTextHolder {
     @Volatile var editText: android.widget.EditText? = null
+
+    /**
+     * 面板开着时把按键打进面板的输入框：删一个字符、换行、空格、插入单字符（shift 时大写）。
+     * 返回 true = 这一下已经给面板了，调用方别再进 rime / [com.kingzcheung.xime.ui.keyboard.KeyGestureActions.onTap]；
+     * false = 面板没开或这个键面板不管（照旧往下走）。
+     * 框里已经删到头，删也不报假（否则面板开着时这一下会落到 rime 去改编码）。
+     */
+    fun dispatch(key: String, isShifted: Boolean = false): Boolean {
+        val field = editText ?: return false
+        when (key) {
+            "delete" -> field.deleteAtCursor()
+            "enter" -> field.insertAtCursor("\n")
+            "space" -> field.insertAtCursor(" ")
+            else -> {
+                if (key.length != 1 || key[0].isISOControl()) return false
+                field.insertAtCursor(if (isShifted) key.uppercase() else key)
+            }
+        }
+        return true
+    }
 }
 
 /**

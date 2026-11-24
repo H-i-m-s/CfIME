@@ -1246,16 +1246,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (key.isEmpty()) return
         // 长按气泡符号的编辑面板开着：键盘只服务于面板的输入框（面板浮在键盘上方，遮罩不吃触摸，按键还会走到这里）。
         // 面板里编的是一行一个候选的纯文本，不进 Rime：字母、数字、符号直接插到光标处，回车换行，空格照打。
-        LongPressBubbleEditTextHolder.editText?.let { field ->
-            when (key) {
-                "delete" -> field.deleteAtCursor()
-                "enter" -> field.insertAtCursor("\n")
-                "space" -> field.insertAtCursor(" ")
-                else -> if (key.length == 1 && !key[0].isISOControl())
-                    field.insertAtCursor(if (isShifted) key.uppercase() else key) else return
-            }
-            return
-        }
+        // 长按气泡编辑面板开着：按键打在面板的输入框里（删、换行、空格、单字符）；面板没开时不进这段。
+        if (LongPressBubbleEditTextHolder.dispatch(key, isShifted)) return
         val admission = service.inputReadiness.ticket() ?: return
         // Capture what Space meant at touch time; a later Next tap must not change this queued commit.
         val spaceSnapshot = service.candidateState.value.takeIf {

@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -235,9 +237,11 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
 
     BoxWithConstraints {
         val panelWidth = (maxWidth - 24.dp).coerceAtMost(400.dp).coerceAtLeast(220.dp)
+        // 横屏、悬浮键盘时键盘上方没那么多地方：面板不超出可用高度，多出来的部分滑动看。
         Column(
             Modifier.width(panelWidth).heightIn(max = (maxHeight - 16.dp).coerceAtLeast(200.dp))
                 .clip(RoundedCornerShape(16.dp)).background(card.card)
+                .verticalScroll(rememberScrollState())
                 .padding(14.dp).testTag("long-press-bubble-editor"),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {

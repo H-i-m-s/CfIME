@@ -264,7 +264,7 @@ internal data class LongPressMenuGrid(
 )
 
 /** 长按气泡里一项的语义：字母进拼音，文字直接上屏（九键那套；26 键不传时全按老路径走）。 */
-internal enum class LongPressItemKind { TEXT, LETTER }
+enum class LongPressItemKind { TEXT, LETTER }
 
 /** 九键长按气泡的格子：与格子一一对应的 [items]（空位是空串）、每项语义 [kinds]、列数行数。 */
 internal data class T9BubbleGrid(

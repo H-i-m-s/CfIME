@@ -18,25 +18,43 @@ fun DrawScope.renderStrokes(
     color: Color,
     transparentPaper: Boolean = false,
     penColor: Color = color,
+    /** 与 [strokes] 下标对齐的不透明度；null 表示全部 1。正在写的 [currentStroke] 始终是 1。 */
+    strokeAlphas: List<Float>? = null,
 ) {
     val width = 3.5.dp.toPx()
     // 手写笔的笔画用 S Pen 蓝色，手指书写保持主题墨色。
     fun inkOf(stroke: List<StrokePoint>) = if (stroke.firstOrNull()?.pen == true) penColor else color
-    fun draw(stroke: List<StrokePoint>) =
-        if (stroke.firstOrNull()?.pen == true) drawSPenStroke(stroke, penColor, transparentPaper)
-        else drawPenStroke(stroke, inkOf(stroke), width, transparentPaper)
-    strokes.forEach(::draw)
-    draw(currentStroke)
+    fun draw(stroke: List<StrokePoint>, fade: Float) =
+        if (stroke.firstOrNull()?.pen == true) drawSPenStroke(stroke, penColor, transparentPaper, fade)
+        else drawPenStroke(stroke, inkOf(stroke).scaledAlpha(fade), width, transparentPaper)
+    strokes.forEachIndexed { i, stroke -> draw(stroke, strokeAlphas?.getOrNull(i) ?: 1f) }
+    draw(currentStroke, 1f)
 }
+
+/**
+ * 笔迹淡出：停笔后所有笔迹按同一速率变淡，落笔时进度冻结。
+ * [born] 是这一笔落笔时的进度，所以新笔总是满浓度，老笔保持它当时的浓度。
+ */
+internal fun inkFadeAlpha(progress: Float, born: Float, minAlpha: Float = 0.25f): Float =
+    (1f - (progress - born)).coerceIn(minAlpha, 1f)
+
+/** 只缩放不透明度，颜色本身不动；[scale] 为 1 时不构造新对象。 */
+private fun Color.scaledAlpha(scale: Float): Color =
+    if (scale >= 1f) this else copy(alpha = alpha * scale)
 
 /** 压感宽度：轻触细、重压粗，与三星键盘的 S Pen 笔迹一致。 */
 internal fun sPenWidthFactor(pressure: Float): Float = .45f + .85f * pressure.coerceIn(0f, 1f)
 
 /** S Pen 笔迹：实心不透明，按压感逐段变粗细，不加渐变、外沿或内高光。 */
-private fun DrawScope.drawSPenStroke(points: List<StrokePoint>, color: Color, transparentPaper: Boolean) {
+private fun DrawScope.drawSPenStroke(
+    points: List<StrokePoint>,
+    color: Color,
+    transparentPaper: Boolean,
+    fade: Float = 1f,
+) {
     if (points.isEmpty()) return
     val base = 2.8.dp.toPx()
-    val solid = color.copy(alpha = 1f)
+    val solid = color.copy(alpha = color.alpha * fade)
     if (points.size == 1) {
         drawCircle(solid, radius = base * sPenWidthFactor(points[0].pressure) / 2, center = Offset(points[0].x, points[0].y))
         return
@@ -46,7 +64,7 @@ private fun DrawScope.drawSPenStroke(points: List<StrokePoint>, color: Color, tr
         val a = points[i - 1]
         val b = points[i]
         val w = base * sPenWidthFactor((a.pressure + b.pressure) / 2)
-        drawLine(if (pass == 0) separation.copy(alpha = .55f) else solid, Offset(a.x, a.y), Offset(b.x, b.y),
+        drawLine(if (pass == 0) separation.copy(alpha = .55f * fade) else solid, Offset(a.x, a.y), Offset(b.x, b.y),
             strokeWidth = if (pass == 0) w + 1.dp.toPx() else w, cap = StrokeCap.Round)
     }
 }

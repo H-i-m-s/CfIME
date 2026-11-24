@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import com.kingzcheung.xime.keyboard.GestureAction
 import com.kingzcheung.xime.settings.DisplayMode
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.T9LongPressBubble
 import com.kingzcheung.xime.settings.swipeHandlerFor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
@@ -1037,6 +1038,29 @@ internal fun T9DigitKey(
     val currentOnClick by rememberUpdatedState(onClick)
     val shownItems = remember(longPressItems, uppercaseLetters) { t9LetterLabels(longPressItems, uppercaseLetters) }
     val itemValue = remember(longPressItems, shownItems) { { shown: String -> longPressItems.getOrNull(shownItems.indexOf(shown)) ?: shown } }
+    // 长按气泡里的字母一律小写：选了是进拼音（编码条里是小写 k、出 k 开头的词），不跟键帽大写。
+    // 26 键的长按气泡里大写是直接上屏大写字母，九键这里写大写 K 却出「看/快/开」，对不上（用户 11-23）。
+    val menuItems = remember(longPressItems) { t9LongPressMenuLetters(longPressItems) }
+    val menuValue = remember(longPressItems, menuItems) { { shown: String -> longPressItems.getOrNull(menuItems.indexOf(shown)) ?: shown } }
+    // 长按气泡：上面若干行自定义字符（直接上屏）+ 最下面一行本键字母（进拼音）。
+    // 用户在面板里改过的那份优先；九键中英文共用一个键位，只存一套。借面板的 request 状态当失效标记，
+    // 关掉面板（可能刚改过）后重新读一遍。
+    val context = LocalContext.current
+    val editRequest = LongPressBubbleEditorHost.request
+    val bubbleCells = remember(digit, longPressItems, editRequest) {
+        T9LongPressBubble.cells(context, digit, longPressItems)
+    }
+    val bubbleGrid = remember(bubbleCells) {
+        // 气泡里字母一律小写显示（11-23），送出去的仍回到上面那份原值。
+        KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, bubbleCells.letters.map { it.lowercase() })
+    }
+    val bubbleLetterValue: (String) -> String = { shown ->
+        bubbleCells.letters.firstOrNull { it.lowercase() == shown } ?: shown
+    }
+    val inputActions = LocalKeyboardInputActions.current
+    // 自定义字符直接上屏（和候选栏里的符号同一条路）；走不了就不出字，不能当拼音送。
+    val commitLiteral: (String) -> Unit = { text -> inputActions.onCommitText?.invoke(text) }
+    val editAction = rememberLongPressEditAction(digit, english = false, t9 = true, builtinLetters = longPressItems)
     val currentOnLongPressSelect by rememberUpdatedState(onLongPressSelect)
     // 长按弹出一排「J K L 5 j k l」（11-24 他给的参照图）：数字在中间、默认选中，松手上屏数字；
     // 大写直接上屏大写字母（同 26 键长按气泡）；小写只把这个字母加进拼音（编码条里是小写 k，出 k 开头的词）。
@@ -1069,13 +1093,18 @@ internal fun T9DigitKey(
             glideKeys[digit.single()] = dragSpace.bounds(it)
         },
         onPress = { currentOnPress?.invoke() },
-        // 九键长按跟设置里三张卡走（11-24 长按方案）：「滑动＋字母气泡」才弹「大写 数字 小写」这一排，
-        // 「长按输入」长按出数字（withSymbolInput），「滑动输入」长按没反应。拂动模式长按出数字，不受影响。
-        longPressItems = if (flick) shownItems else if (inputPreferences.letterLongPressMenu) menuItems else emptyList(),
-        longPressCenterItems = if (flick) emptyList() else listOf(digit),
-        // 照参照图数字居中、大写在左、小写在右，不按左右半边翻转。
-        longPressFixedOrder = !flick,
-        onLongPressSelect = { item -> if (flick) currentOnLongPressSelect?.invoke(itemValue(item)) else pickMenuItem(item) },
+        // 长按弹字母气泡和 26/14 键共用“长按弹出字母气泡”开关，默认关（用户 10-21）；拂动模式长按出数字，不受影响。
+        // 拂动模式下长按出的是数字，这里的列表用不上；只有「长按弹出字母气泡」走这份小写列表。
+        longPressItems = if (flick) shownItems
+            else if (inputPreferences.letterLongPressMenu || bubbleCells.extras.isNotEmpty()) bubbleGrid.items
+            else emptyList(),
+        longPressItemKinds = if (flick) emptyList() else bubbleGrid.kinds,
+        longPressGridShape = if (flick) null else bubbleGrid.columns to bubbleGrid.rows,
+        onLongPressCommitText = commitLiteral,
+        onLongPressEdit = editAction,
+        onLongPressSelect = { letter ->
+            currentOnLongPressSelect?.invoke(if (flick) itemValue(letter) else bubbleLetterValue(letter))
+        },
         // Four-letter keys: P/S on the left/right, Q/R up/down (user layout, 2026-10-18); three letters go left/up/right.
         flickLetters = if (!flick) null else if (shownItems.size == 4)
             listOf(shownItems[0], shownItems[1], shownItems[3], shownItems[2]) else shownItems,

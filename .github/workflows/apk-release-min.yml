@@ -70,8 +70,13 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APKs (R8)
-        run: ./gradlew :app:assembleRelease --no-daemon
+      # 不含离线翻译引擎：上游没有发布预编译的 libcytranslate.so（Release models 里已经没有这个资产，
+      # GitHub 和 ModelScope 都 404），而 release 变体会因为这个库缺席直接失败。
+      # 代价：翻译栏的离线中英互译会报不支持，其余功能不受影响。要拿回这个功能，
+      # 需按 tools/offline_translate/build-android.sh 自行编出 .so 并把 SHA-256 写进
+      # app/build-logic/tasks-offline-translate.gradle.kts。
+      - name: Build Release APKs (R8, without offline translate engine)
+        run: ./gradlew :app:assembleRelease -x prepareOfflineTranslateLibraries --no-daemon
 
       # 只要一把固定的临时密钥，后续构建签出来的是同一个身份，可以直接覆盖安装。
       - name: Restore throwaway signing key

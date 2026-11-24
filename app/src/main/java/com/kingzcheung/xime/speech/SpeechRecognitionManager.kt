@@ -25,6 +25,8 @@ class SpeechRecognitionManager(
     private val context: Context,
     private val backendFactory: ((Context) -> AsrBackend?)? = null,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    /** 有网可用。默认问系统；测试里换成固定值。放在 [audioRecordFactory] 之前，尾随 lambda 仍归录音工厂。 */
+    private val onlineAvailable: () -> Boolean = { NetworkReachability.isOnline(context) },
     private val audioRecordFactory: (() -> AudioRecord?)? = null,
 ) {
 
@@ -53,9 +55,20 @@ class SpeechRecognitionManager(
 
     @Volatile private var backend: AsrBackend? = null
     @Volatile private var backendConfiguration: String? = null
-    private fun selectedBackendConfiguration(): String =
-        if (SettingsPreferences.isSttUseLocal(context)) "local:${AsrSupport.generation}"
-        else "online:${SettingsPreferences.getSttOnlinePluginId(context)}"
+
+    /** 「优先在线」但当前没网：这次直接用本地模型，不去撞在线连接。 */
+    private fun onlinePreferredButOffline(): Boolean =
+        !SettingsPreferences.isSttUseLocal(context) && !onlineAvailable()
+
+    /**
+     * 后端配置指纹。断网走本地时单独算一个值：网络回来指纹就变了，下次说话自动重建在线后端，
+     * 不会因为「已经加载过本地后端」一直停在本地。
+     */
+    private fun selectedBackendConfiguration(): String = when {
+        SettingsPreferences.isSttUseLocal(context) -> "local:${AsrSupport.generation}"
+        onlineAvailable() -> "online:${SettingsPreferences.getSttOnlinePluginId(context)}"
+        else -> "offline-local:${AsrSupport.generation}"
+    }
     @Volatile private var recordingThread: RecordingThread? = null
     // 屏蔽外放音：开麦时压低或暂停别的应用的声音，关麦恢复（本地和在线语音都从这里的录音线程取音）
     private val audioFocus by lazy { VoiceAudioFocus(context) }
@@ -132,6 +145,9 @@ class SpeechRecognitionManager(
         }
         recognitionLanguage = language
 
+        // 断网时用户读不到任何解释就成了「本地识别」，说一句，免得以为是模型认错了。
+        if (onlinePreferredButOffline()) mainHandler.post { noticeCallback?.invoke("当前没有网络，这次改用本地模型") }
+
         loadingCancelled = false
         stopAfterLoad = false
         // A pending gesture may already have opened the mic. Quiet media as soon as voice is confirmed.
@@ -163,7 +179,10 @@ class SpeechRecognitionManager(
                             loadPending = false
                             stopAfterLoad = false
                             releasePreStart()
-                            errorCallback?.invoke("语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音转文本 检查模型", true)
+                            val reason = if (onlinePreferredButOffline())
+                                "当前没有网络，本地语音模型也没准备就绪：请到 设置 → 语音转文本 下载本地模型"
+                            else "语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音转文本 检查模型"
+                            errorCallback?.invoke(reason, true)
                             setState(RecognitionState.ERROR)
                         }
                         return@Thread
@@ -457,11 +476,13 @@ class SpeechRecognitionManager(
         backendFactory?.let { return it(context) }
         // 用户开启"本地识别"时才使用离线后端，否则走在线插件
         // 默认一律本地模型；只有选了「优先使用在线接口」（测试通过才有这个选项）才先走在线，失败时这段改用本地。
-        val useLocal = SettingsPreferences.isSttUseLocal(context)
+        // 当前没有网络时不去撞在线连接，直接走本地（配置指纹一并算成 offline-local，网络回来会重建在线后端）。
+        val useLocal = SettingsPreferences.isSttUseLocal(context) || !onlineAvailable()
         return if (useLocal) {
             AsrBackendFactory.create(context) ?: createOnlineAsrBackend()
         } else {
-            // 优先在线：内置在线语音或选中的语音插件。整段上传失败时，这段录音改用本地模型并提示。
+            // 优先在线：内置在线语音或选中的语音插件。失败时这段录音改用本地模型并提示（
+            // 半路断线由 PluginAsrBackendAdapter / OnlineApiAsrBackend 自己接管）。
             createOnlineAsrBackend() ?: AsrBackendFactory.create(context)
         }
     }

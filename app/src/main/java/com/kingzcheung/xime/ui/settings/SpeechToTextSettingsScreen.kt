@@ -233,7 +233,7 @@ fun SpeechToTextSettingsContent(
 
 /**
  * 内置在线语音：接口地址、密钥、模型直接填在这里，一个测试按钮和接口状态，不用装插件。
- * 密钥只存本机、不进备份。打开「优先使用在线语音」后说话先走在线，失败时这段改用本地模型。
+ * 密钥只存本机、不进备份。打开「优先使用在线语音」后说话先走在线，失败或没网时这段改用本地模型。
  */
 @Composable
 internal fun OnlineSpeechApiSection() {
@@ -360,7 +360,7 @@ internal fun OnlineSpeechApiSection() {
             }
         }
         if (routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
-            subtitle = "在线识别失败时改用本地模型",
+            subtitle = "在线识别失败或没有网络时改用本地模型",
             checked = preferOnline, onCheckedChange = {
                 preferOnline = it
                 if (it) SettingsPreferences.setSttOnlinePluginId(context, route)

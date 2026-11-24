@@ -13,6 +13,8 @@ import java.io.ByteArrayOutputStream
  * - `keepsPunctuation: true`：插件给的最终结果自带标点（跟随「自动加标点」和逐项开关）；
  * - `inputMode: batch`（录完整段上传）：收尾等 30 秒；停止时插件报错，就把这段录音交给本地模型
  *   识别，并用 [onNotice] 在键盘上说明，不会无声无息地结束。本地也不行才报错。
+ * - 流式插件说话途中报错（连不上、半路断线）：宿主不取消这次输入，整段录音照收，
+ *   松手时交给本地模型。
  */
 class PluginAsrBackendAdapter(
     private val pluginName: String,
@@ -25,7 +27,7 @@ class PluginAsrBackendAdapter(
     override val name: String = pluginName
 
     override val finishTimeoutMs: Long
-        get() = if (capabilities.isBatch) BATCH_FINISH_TIMEOUT_MS else super.finishTimeoutMs
+        get() = if (capabilities.isBatch || degraded) BATCH_FINISH_TIMEOUT_MS else super.finishTimeoutMs
 
     /** 只有插件自己的结果带标点；本地模型补识别的那段没有。 */
     @Volatile private var keepsPunctuation = false
@@ -36,26 +38,49 @@ class PluginAsrBackendAdapter(
     private var stateCallback: ((RecognitionState) -> Unit)? = null
     private var errorCallback: ((String) -> Unit)? = null
 
-    /** batch 插件这段的录音，留给失败时本地补识别。 */
+    /** batch 插件这段的录音，留给失败时本地补识别；流式插件也留，中途断线时用同一份。 */
     private val audio = ByteArrayOutputStream()
     private var language = InputLanguage.CHINESE
     @Volatile private var stopping = false
     @Volatile private var stopFailure: String? = null
+    /** 说话途中收到的失败：插件已废，但这次输入还在继续，松手后交给本地模型。 */
+    @Volatile private var sessionFailure: String? = null
+    @Volatile private var canceled = false
+    @Volatile private var released = false
+
+    /**
+     * 这次会话已经转成本地补齐。用它而不是 sessionFailure 判断收尾窗口：
+     * stop() 里会把 sessionFailure 清掉，而宿主读 finishTimeoutMs 可能晚于那一刻，
+     * 本地模型冷加载需要的时间不能被 8 秒的默认窗口提前打断。
+     */
+    @Volatile private var degraded = false
 
     private val listener = object : AsrPluginListener {
         override fun onFinal(text: String) {
+            // 用户已经取消了这次输入（或后端已释放）：插件迟到的结果不能再上屏。
+            if (canceled || released) return
             keepsPunctuation = capabilities.keepsPunctuation
             resultCallback?.invoke(text)
         }
 
         override fun onPartial(text: String) {
+            if (canceled || released) return
             partialResultCallback?.invoke(text)
         }
 
         override fun onError(message: String) {
-            // 整段上传在停止时失败：先记下，stop() 里改用本地模型。
-            if (capabilities.isBatch && stopping) {
+            // 用户已经取消了这次输入，插件迟到的错误不用再报。
+            if (canceled || released) return
+            // 停止（收尾）期间报错：不马上报给宿主，stop() 里改用本地模型。
+            if (stopping) {
                 stopFailure = message
+                return
+            }
+            // 说话途中失败（一开口就连不上、半路断线）：插件已经废了，但用户还在说，
+            // 这里不能把错误交给宿主去取消这次输入。记下来，录音继续留，松手时本地补识别。
+            if (sessionFailure == null && message.isNotBlank()) {
+                sessionFailure = message
+                degraded = true
                 return
             }
             errorCallback?.invoke(message)
@@ -83,34 +108,50 @@ class PluginAsrBackendAdapter(
 
     override fun start(): Boolean {
         language = InputLanguage.CHINESE
-        resetAudio()
-        return pluginBackend.start()
+        beginSession()
+        val ok = pluginBackend.start()
+        // 一开口就连不上：插件已报过原因，这次不当失败处理，录音留给本地模型。
+        return ok || degraded
     }
 
     override fun start(language: InputLanguage): Boolean {
         if (!capabilities.anyLanguage) return super.start(language)
         this.language = language
+        beginSession()
+        val ok = pluginBackend.start(language.id)
+        return ok || degraded
+    }
+
+    private fun beginSession() {
+        canceled = false
+        sessionFailure = null
+        degraded = false
         resetAudio()
-        return pluginBackend.start(language.id)
     }
 
     override fun processAudioChunk(buffer: ByteArray) {
-        if (capabilities.isBatch) synchronized(audio) { audio.write(buffer) }
-        pluginBackend.processAudioChunk(buffer)
+        // 不论 batch 还是流式都留一份：流式中途断线时，这段录音要交给本地模型。
+        synchronized(audio) { audio.write(buffer) }
+        if (!degraded) pluginBackend.processAudioChunk(buffer)
     }
 
     override fun stop() {
         stopFailure = null
+        val midSession = sessionFailure
+        sessionFailure = null
         stopping = true
         try {
-            pluginBackend.stop()
+            // 中途已经失败的插件不再 stop（它会再报一次错）；直接丢弃它的连接。
+            if (midSession == null) pluginBackend.stop() else runCatching { pluginBackend.cancel() }
         } finally {
             stopping = false
         }
-        val failure = stopFailure
+        val failure = stopFailure ?: midSession
         stopFailure = null
         val pcm = synchronized(audio) { audio.toByteArray().also { audio.reset() } }
         if (failure == null) return
+        // 流式插件失败前可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
+        if (midSession != null) partialResultCallback?.invoke("")
         if (recognizeLocally(pcm)) {
             onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
         } else {
@@ -142,11 +183,18 @@ class PluginAsrBackendAdapter(
     }
 
     override fun cancel() {
+        canceled = true
+        sessionFailure = null
+        degraded = false
         resetAudio()
         pluginBackend.cancel()
     }
 
     override fun release() {
+        released = true
+        canceled = true
+        sessionFailure = null
+        degraded = false
         resetAudio()
         pluginBackend.release()
     }

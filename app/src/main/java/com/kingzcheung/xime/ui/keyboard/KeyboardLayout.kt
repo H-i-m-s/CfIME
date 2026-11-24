@@ -724,12 +724,11 @@ fun KeyboardLayout(
         LocalCustomAccent provides KeyboardThemes.getPrimaryColor(uiState.themeId, uiState.isDarkTheme),
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
-        // 滑行或键盘手写开着：字母键的拖动交给它们，键自己不认上下滑方向。
-        // 手写共用这条通路不是为了写字，是为了“别弹符号气泡”：判定接管前按键不认方向，就不会闪出上下滑的预览，
-        // 抬手没被接管时仍有 glideDriftIsTap 这一层按点按结算（字母键照常点按，见 ExclusiveKeyGesture）。
-        // 代价与滑行一致：角标改成“长按弹出、挪过去松手选”（withGlideCornerMenu），不再上下滑直接出。
-        // 已经在打拼音时手写不收触摸，字母键要回到正常行为，角标接着上下滑。
-        LocalLetterGlide provides (glideEnabled || (keyboardHandwritingOn && handwritingBlocked?.value != true)),
+        // 滑行开着：字母键的拖动交给滑行，但竖直推仍归上下滑（见 ExclusiveKeyGesture 的锥形判据）。
+        LocalLetterGlide provides glideEnabled,
+        // 键盘手写开着：字母键的拖动全部让出，不把竖直推还给上下滑（写字的第一笔就是竖）。
+        // 拼音组合中手写不接，字母键回到正常行为。
+        LocalHandwritingOwnsDrag provides (keyboardHandwritingOn && handwritingBlocked?.value != true),
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),

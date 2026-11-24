@@ -2072,7 +2072,7 @@ fun SwipeableKeyButtonLandscape(
     onLongPressSelect: ((String) -> Unit)? = null,
     longPressItems: List<String>? = null,
     longPressCenterItems: List<String> = emptyList(),
-    /** 气泡最右那格「编辑」（长按气泡符号），见 [KeyButton] 的 onLongPressEdit。 */
+    /** 气泡出来后往上推打开的「编辑」（长按气泡符号），见 [KeyButton] 的 onLongPressEdit。 */
     onLongPressEdit: (() -> Unit)? = null,
     fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
     swipeFontSize: androidx.compose.ui.unit.TextUnit = 10.sp,

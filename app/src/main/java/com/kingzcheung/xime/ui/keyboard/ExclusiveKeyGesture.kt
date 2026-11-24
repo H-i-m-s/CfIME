@@ -64,6 +64,8 @@ internal data class KeyGestureActions(
     val longPressItemKinds: List<LongPressItemKind> = emptyList(),
     /** 气泡的列×行；null = 按项数自动算（九键要列数下限时由按键给，见 [KeyboardKeyMetrics.t9LongPressGridShape]）。 */
     val longPressGridShape: Pair<Int, Int>? = null,
+    /** 格宽（像素）；null = 一个键宽。九键按内容实测后给，气泡绘制和拾取用同一份。 */
+    val longPressCellWidth: Float? = null,
     /** 长按气泡里语义是 [LongPressItemKind.TEXT] 的那项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
     val onLongPressCommitText: ((String) -> Unit)? = null,
     /**
@@ -205,6 +207,13 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var menuGrid: LongPressMenuGrid? = null
         // 列的锚点：长按到点那一刻手指所在的列，之后不再重算（否则位移会带着锚一起漂）。
         var anchorColumn = 0
+        // 九键字母行按「离哪个字母中心最近」算，需要按下点的连续列位置（可以带小数）。
+        var anchorColumnF = 0f
+        fun indexInGrid(grid: LongPressMenuGrid, dx: Float, dy: Float): Int =
+            if (actions.longPressItemKinds.isNotEmpty())
+                KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid, actions.longPressItemKinds)
+            else KeyboardKeyMetrics.nearestFilledIndex(items,
+                KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size), grid.columns)
         val longPressDelay = actions.longPressDelayMillis(viewConfiguration.longPressTimeoutMillis)
         val longPressJob = if (longPressDelay != null) gestureScope.launch {
             delay(longPressDelay)
@@ -214,10 +223,11 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 menuGrid = gridFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
                 menuGrid?.let { grid ->
                     anchorColumn = KeyboardKeyMetrics.longPressAnchorColumn(down.position.x, grid)
+                    anchorColumnF = if (grid.cellWidth > 0f)
+                        (down.position.x - grid.left) / grid.cellWidth else 0f
                     // 位移是 0：锚在最下面一行、按下那一列，和改之前「手指下方那格」看到的一样。
-                    // 九键的字母行两边可能留空：落在空位上取同一行最近的有效项。
-                    selectedIndex = KeyboardKeyMetrics.nearestFilledIndex(items,
-                        KeyboardKeyMetrics.longPressMenuIndex(0f, 0f, anchorColumn, grid, items.size), grid.columns)
+                    // 空位（字母行两边、自定义行末尾）就近取有效项。
+                    selectedIndex = indexInGrid(grid, 0f, 0f)
                     if (actions.longPressBubbleHeightPx > 0f) {
                         editDragThreshold = KeyboardKeyMetrics.longPressEditThresholdPx(
                             actions.longPressBubbleHeightPx, grid)
@@ -232,7 +242,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     longPressItems = items, selectedLongPressIndex = selectedIndex,
                     longPressDrawableIds = actions.longPressDrawableIds,
                     longPressItemKinds = actions.longPressItemKinds,
-                    longPressGridShape = actions.longPressGridShape))
+                    longPressGridShape = actions.longPressGridShape,
+                    longPressCellWidth = actions.longPressCellWidth))
             } else {
                 actions.onLongPress?.invoke()
                 actions.longPressBubbleText?.takeIf { it.isNotEmpty() }?.let { shown ->
@@ -305,16 +316,14 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         actions.onPreview(SwipeState())
                         actions.onLongPressEdit.invoke()
                     } else {
-                        selectedIndex = menuGrid?.let { grid ->
-                            KeyboardKeyMetrics.nearestFilledIndex(items,
-                                KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size),
-                                grid.columns)
-                        } ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
+                        selectedIndex = menuGrid?.let { grid -> indexInGrid(grid, dx, dy) }
+                            ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                             longPressItems = items, selectedLongPressIndex = selectedIndex,
                             longPressDrawableIds = actions.longPressDrawableIds,
                             longPressItemKinds = actions.longPressItemKinds,
-                            longPressGridShape = actions.longPressGridShape))
+                            longPressGridShape = actions.longPressGridShape,
+                            longPressCellWidth = actions.longPressCellWidth))
                     }
                 } else if (!longPressed) {
                     val hint = if (up) actions.upText else if (downSwipe) actions.downText else if (left) actions.leftText else if (right) actions.rightText else null

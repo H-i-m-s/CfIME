@@ -1016,11 +1016,11 @@ internal fun T9DigitKey(
         T9LongPressBubble.cells(context, digit, longPressItems)
     }
     val bubbleGrid = remember(bubbleCells) {
-        // 气泡里字母一律小写显示（11-23），送出去的仍回到上面那份原值。
-        KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, bubbleCells.letters.map { it.lowercase() })
+        // 气泡里字母显示大写（和键帽一致）；选中送给拼音的仍是布局原本那个值（见 bubbleLetterValue）。
+        KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, bubbleCells.letters.map { it.uppercase() })
     }
     val bubbleLetterValue: (String) -> String = { shown ->
-        bubbleCells.letters.firstOrNull { it.lowercase() == shown } ?: shown
+        bubbleCells.letters.firstOrNull { it.equals(shown, ignoreCase = true) } ?: shown
     }
     val inputActions = LocalKeyboardInputActions.current
     // 自定义字符直接上屏（和候选栏里的符号同一条路）；走不了就不出字，不能当拼音送。

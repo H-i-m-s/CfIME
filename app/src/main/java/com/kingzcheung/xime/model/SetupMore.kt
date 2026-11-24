@@ -77,8 +77,8 @@ object SetupMore {
     fun glideChoices(current: GlideChoice): List<GlideChoice> =
         GlideChoice.entries.filter { it != GlideChoice.CHINESE || current == GlideChoice.CHINESE }
 
-    /** 开着 26 键滑行时字母键的滑动都给了滑行，角标只能长按（同 [com.kingzcheung.xime.ui.keyboard.InputGestureLocks.glideCornerLock]）。 */
-    fun cornerLockedByGlide(glide: GlideChoice): Boolean = glide != GlideChoice.OFF
+    /** 26 键滑行的字母键竖直推仍归上下滑，角标不再锁成长按；九键滑行的锁定见 [com.kingzcheung.xime.ui.keyboard.InputGestureLocks]。 */
+    fun cornerLockedByGlide(glide: GlideChoice): Boolean = false
 
     /** 实际生效的角标方式：开了滑行就是长按，写设置时也照这个算，不另写一个和键盘行为对不上的值。 */
     fun effectiveCorner(choices: SetupMoreChoices): CornerInputChoice =

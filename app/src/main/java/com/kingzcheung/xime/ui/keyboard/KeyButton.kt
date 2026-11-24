@@ -465,8 +465,11 @@ fun SwipeableKeyButton(
             letters[if (ctrlTapFraction[0] < 0.5f) 0 else 1].toString() else letters
         if (ctrlTargets?.ctrlTap(pick) != true) onClick()
     }
-    val letterGlideOwnsDrag = LocalLetterGlide.current && letterGroup?.singleOrNull()?.lowercaseChar()?.let { it in 'a'..'z' } == true
-    val reserveDragForGlide = letterGlideOwnsDrag || t9GlideOwnsDrag
+    val isLetterKey = letterGroup?.singleOrNull()?.lowercaseChar()?.let { it in 'a'..'z' } == true
+    val letterGlideOwnsDrag = LocalLetterGlide.current && isLetterKey
+    // 手写占着拖动：字母键完全让出，不把竖直推还给上下滑。
+    val handwritingOwnsDrag = LocalHandwritingOwnsDrag.current && isLetterKey
+    val reserveDragForGlide = letterGlideOwnsDrag || t9GlideOwnsDrag || handwritingOwnsDrag
     // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
     // 「上下滑输入符号」关着时（用户 11-14：关了提示还能滑出符号，要能真关）：直接上屏的角标不接上下滑、也不接长按。
@@ -632,9 +635,9 @@ fun SwipeableKeyButton(
     ).let { actions ->
         // 「上下滑输入符号」关着：长按也不出角标（「长按输入」、滑行时的两格角标、底排标点长按都不加）。
         if (!cornerSymbols) actions
-        else if (longPressMenuFirst && !longPressItems.isNullOrEmpty()) actions
-        // 26 键滑行开着时字母键的滑动给了滑行：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
-        else if (letterGlideOwnsDrag) actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
+        // 手写开着时字母键的滑动全给了手写：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
+        // 滑行开着时不同：竖直推仍归按键，角标照旧由上下滑直接出。
+        else if (handwritingOwnsDrag) actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
         // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。
         else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
             symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)

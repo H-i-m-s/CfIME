@@ -13,6 +13,20 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.tan
+
+/**
+ * 滑行开着时字母键的竖直推：竖直位移不到一个键高时，允许偏离竖直 15°（tan 15° ≈ 0.268）。
+ * 锥体关于竖直轴对称，不分左右手，单边 15°、总夹角 30°。
+ */
+private val LEAF_NEAR_TAN = tan(Math.toRadians(15.0)).toFloat()
+
+/** 竖直位移达到一个键高后放宽到 25°（tan 25° ≈ 0.466），总夹角 50°。 */
+private val LEAF_FAR_TAN = tan(Math.toRadians(25.0)).toFloat()
+
+/** 锥形判据要先把位移走出这么多倍触摸阈值再算角度，起点几个像素的抖动会把偏角放大。 */
+private const val LEAF_START_SLOP_FACTOR = 2f
 
 /** 一次按下只触发一个输入分支；长按动作到时执行，滑动与菜单松手确认。 */
 internal data class KeyGestureActions(
@@ -202,7 +216,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         val down = handover ?: awaitNewDown()
         handover = null
         val actions = currentActions()
-        val swipeThreshold = actions.verticalThresholdDp.dp.toPx()
+        var swipeThreshold = actions.verticalThresholdDp.dp.toPx()
         val horizontalThreshold = actions.horizontalThresholdDp.dp.toPx()
         down.consume()
         // 按键落点统计（只有自用包在记，见 [TouchStats]）：落点在按下回调之前给，回调里报了键名才有这一下的号。
@@ -342,7 +356,24 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 val atKeyCentre = actions.freeDirection && moved &&
                     abs(change.position.x - size.width / 2f) <= slop && abs(change.position.y - size.height / 2f) <= slop
                 if (reserveDragForGlide) {
-                    // 留给滑行的拖动不认方向：不上下滑、不拂动，只等滑行接管或抬手。
+                    // 手写（以及九键滑行）占着拖动：不认方向，不上下滑、不拂动，只等拖动归属方接管或抬手。
+                    // 26 键字母滑行不同：竖直推仍然是上下滑，零延迟靠一个随竖直距离张开的锥形认领。
+                    // 位移先过两倍触摸阈值再算角度；锥内直接消费，滑行看到已消费就让位，
+                    // 同时把触发距离降到 0.7 个键高，滑到上面那颗键的中点就够。
+                    if (letterGlide && !longPressed && verticalDrag == null) {
+                        val dist = hypot(dx, dy)
+                        if (dist > slop * LEAF_START_SLOP_FACTOR && abs(dy) > 0f) {
+                            val allowTan = if (abs(dy) >= size.height) LEAF_FAR_TAN else LEAF_NEAR_TAN
+                            if (abs(dx) <= abs(dy) * allowTan) {
+                                verticalDrag = true
+                                flickClaimed = true
+                                // 触发距离降到 0.7 个键高：比“漂移 0.75 键仍算点按”的底线更近，
+                                // 中间不会留出一段“既不算上下滑、也不算点按”的吞字区。
+                                swipeThreshold = minOf(swipeThreshold, size.height * 0.7f)
+                                change.consume()
+                            }
+                        }
+                    }
                 } else if (actions.freeDirection) {
                     if (!longPressed) verticalDrag = when {
                         maxOf(abs(dx), abs(dy)) <= slop || atKeyCentre -> null

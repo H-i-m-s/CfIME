@@ -1,11 +1,14 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
 import android.widget.EditText
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,10 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -58,6 +60,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
@@ -68,14 +72,16 @@ import kotlinx.coroutines.withContext
 /**
  * 长按气泡最右那格「编辑」打开的面板：改这一键长按气泡里的候选，一行一个上屏文本。
  *
- * 面板是键盘窗口里的 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
- * 一层不吃触摸的半透明遮罩（键盘照样看得见、按得到），上面是面板本身。
- * 面板开着时键盘的按键打到面板的输入框（见 ImeKeyRouter 与 [LongPressBubbleEditTextHolder]），
- * 候选不进 Rime，回车换行、退格删除，都是纯文本。
+ * 打开方式：字母键长按出气泡后，手指从按下点往上再推 [KEY_LONG_PRESS_EDIT_DRAG_DP] （见 [KeyGestureActions.onLongPressEdit]）。
+ *
+ * 面板是键盘窗口里的一个 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
+ * 没有遮罩，也不抢焦点（`focusable = false`）——键盘不会被压暗，输入法窗口的焦点还在，
+ * 按键照旧走 ImeKeyRouter，那时候它们被打进面板的输入框（[LongPressBubbleEditTextHolder]，程序化插入，不靠 EditText 有焦点）。
  *
  * 默认：短按恢复这一键（删掉覆盖，回到 xime.yaml 的值）；长按恢复所有键。都要二次确认，不做撤销。
  * 同步：短按把这一键的候选写到另一种语言（中文 ↔ 英文的 qwerty / qwerty_en）；长按把所有键同步过去。
  * 还原修改：丢掉没保存的改动，回到打开面板时的样子。保存：写入并关闭。
+ * 返回键 / ×：× 直接关（不写盘）；返回在没改过时直接关，改过时先问「保存 / 不保存 / 继续编辑」。
  */
 
 /** 要编辑哪一键的哪一套（中文 / 英文）。 */
@@ -89,18 +95,29 @@ internal object LongPressBubbleEditorHost {
     var request by mutableStateOf<LongPressBubbleEditRequest?>(null)
         private set
 
+    /** 面板自己挂上来的「要关掉」：脏了就先问，干净就直接关（返回键、系统收起都走它）。 */
+    internal var closeRequest: (() -> Unit)? = null
+
     fun open(key: String, english: Boolean) {
         request = LongPressBubbleEditRequest(key, english)
     }
 
+    /** 直接关（不写盘）。 */
     fun close() {
         request = null
+    }
+
+    /** 面板开着时叫它：改过先确认，没改过直接关；面板没开就什么都不做。 */
+    fun requestClose() {
+        if (request == null) return
+        val pending = closeRequest
+        if (pending != null) pending() else close()
     }
 }
 
 /**
- * 字母键（含合并键 we）上「编辑」那格：只给 26 键字母键，14 键、九键、日语假名圆盘没有。
- * 气泡只有「长按气泡」模式才有候选，按键那边（[KeyButton]）也只在有候选时才加这一格。
+ * 字母键（含合并键 we）上「编辑」那个动作：只给 26 键字母键，14 键、九键、日语假名圆盘没有。
+ * 气泡只有「长按气泡」模式才有候选，按键那边（[KeyButton]）也只在有候选时才接。
  */
 @Composable
 internal fun rememberLongPressEditAction(key: String, english: Boolean): (() -> Unit)? {
@@ -118,7 +135,6 @@ internal fun LongPressBubbleEditor() {
     DisposableEffect(Unit) { onDispose { LongPressBubbleEditorHost.close() } }
     val request = LongPressBubbleEditorHost.request ?: return
     val card = keyboardCardColors()
-    EditorScrim(card.scrim)
     // 面板浮在键盘上方：底边贴在键盘顶边，放不下就贴屏幕顶。
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
@@ -131,25 +147,37 @@ internal fun LongPressBubbleEditor() {
                 .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
         )
     } }
+    // 返回键第一层：API 33+ 在输入法窗口自己的 decorView 上注册（API 33 以下没有这套机制，靠服务侧 onKeyDown 兜底）。
+    val view = LocalView.current
+    DisposableEffect(request) {
+        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            view.rootView.registerImeBackCallback { LongPressBubbleEditorHost.requestClose() } else null
+        onDispose {
+            if (callback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                view.rootView.unregisterImeBackCallback(callback)
+        }
+    }
     Popup(popupPositionProvider = position,
-        properties = PopupProperties(focusable = true, dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        // 返回键：不保存直接关掉（改过的都没了，和「还原修改」同一个目的）。
+        // 不抢焦点：抢了输入法窗口就收不到按键，键盘会卡住（真机 11-24）。没遮罩，键盘保持原样。
+        properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        // 第三层（View 体系的 BackHandler）：有就挂上，不靠它。
         if (androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current != null)
-            androidx.activity.compose.BackHandler { LongPressBubbleEditorHost.close() }
+            androidx.activity.compose.BackHandler { LongPressBubbleEditorHost.requestClose() }
         EditorCard(request, card)
     }
 }
 
-/** 不吃触摸的遮罩：按键还要打得进来（面板开着时按键打到面板的输入框）。 */
-@Composable
-private fun EditorScrim(color: Color) {
-    val position = remember { object : PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-            layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset(0, 0)
-    } }
-    Popup(popupPositionProvider = position, properties = DisplayOnlyPopupProperties) {
-        Box(Modifier.fillMaxSize().background(color))
-    }
+/** 输入法窗口上的返回回调（API 33+）；窗口还没挂上或不支持时返回 null。 */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun View.registerImeBackCallback(onBack: () -> Unit): OnBackInvokedCallback? = runCatching {
+    val callback = OnBackInvokedCallback { onBack() }
+    findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+    callback
+}.getOrNull()
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun View.unregisterImeBackCallback(callback: OnBackInvokedCallback) {
+    runCatching { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(callback) }
 }
 
 @Composable
@@ -160,30 +188,42 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
     val fieldRef = remember(request) { arrayOfNulls<EditText>(1) }
     val initialTexts = remember(request) { KeysConfigHelper.longPressBubbleTexts(key, english) }
     val initialActions = remember(request) { KeysConfigHelper.longPressBubbleActionItems(key, english) }
-    // 「还原修改」回到打开面板时的样子。
-    var baseline by remember(request) { mutableStateOf(initialTexts) }
+    // 打开面板时（或上一次恢复默认/同步之后）的样子：「有没有改过」拿它比。
+    var baseline by remember(request) { mutableStateOf(initialTexts.joinToString("\n")) }
+    // 输入框里的原文；EditText 自己不是 Compose 状态，改动由 TextWatcher 抄进来。
+    var text by remember(request) { mutableStateOf(baseline) }
     var actions by remember(request) { mutableStateOf(initialActions) }
     var count by remember(request) { mutableIntStateOf(initialTexts.size) }
     var confirm by remember(request) { mutableStateOf<PendingConfirm?>(null) }
+    var closePrompt by remember(request) { mutableStateOf(false) }
     var message by remember(request) { mutableStateOf("") }
     var busy by remember(request) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // 改过没有：输入框里的字变了，或者动作项的删除变了。
+    val dirty = text != baseline || actions != initialActions
 
     fun lines(): List<String> =
         LongPressBubbleSymbols.clean(fieldRef[0]?.text?.toString().orEmpty().split('\n'))
 
-    fun show(values: List<String>) {
+    fun show(joined: String) {
         val field = fieldRef[0] ?: return
-        field.setText(values.joinToString("\n"))
+        field.setText(joined)
         field.setSelection(field.text.length)
-        count = values.size
+        text = joined
+        count = LongPressBubbleSymbols.clean(joined.split('\n')).size
     }
 
     fun reloadField() {
         val values = KeysConfigHelper.longPressBubbleTexts(key, english)
-        baseline = values
+        baseline = values.joinToString("\n")
         actions = KeysConfigHelper.longPressBubbleActionItems(key, english)
-        show(values)
+        show(baseline)
+    }
+
+    /** 返回键 / 系统要收起面板：没改过直接关，改过先问。 */
+    fun requestClose() {
+        if (busy) return
+        if (dirty) closePrompt = true else LongPressBubbleEditorHost.close()
     }
 
     // 写盘、重新读配置（要解析 xime.yaml）不放在主线程上，和「按键符号」设置页一样。
@@ -230,8 +270,16 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         }
     }
 
+    // 服务层随时可能叫关（返回键、收起键盘）：每次重组把最新的闭包放进去，注册只注册一个桥。
+    val closeRef = remember(request) { arrayOfNulls<() -> Unit>(1) }
+    closeRef[0] = { requestClose() }
+
     DisposableEffect(request) {
+        // 服务层（onKeyDown、收起输入法）用这个 lambda 让面板自己决定关不关；每帧刷新到最新的闭包。
+        val bridge: () -> Unit = { closeRef[0]?.invoke() }
+        LongPressBubbleEditorHost.closeRequest = bridge
         onDispose {
+            if (LongPressBubbleEditorHost.closeRequest === bridge) LongPressBubbleEditorHost.closeRequest = null
             if (LongPressBubbleEditTextHolder.editText === fieldRef[0]) LongPressBubbleEditTextHolder.editText = null
         }
     }
@@ -285,7 +333,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                             override fun afterTextChanged(s: Editable?) {
-                                count = LongPressBubbleSymbols.clean(s?.toString().orEmpty().split('\n')).size
+                                text = s?.toString().orEmpty()
+                                count = LongPressBubbleSymbols.clean(text.split('\n')).size
                             }
                         })
                         fieldRef[0] = this
@@ -332,6 +381,21 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                             confirm = null
                             pending.run()
                         })
+                }
+            }
+            // 改过再按返回：先问（同一浮层，不另开窗口）。
+            if (closePrompt) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("有未保存的修改", color = card.text, fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditorButton("继续编辑", "keep-editing", card, filled = false, modifier = Modifier.weight(1f),
+                            onClick = { closePrompt = false })
+                        EditorButton("不保存", "discard", card, filled = false, modifier = Modifier.weight(1f),
+                            onClick = { LongPressBubbleEditorHost.close() })
+                        EditorButton("保存", "save-and-close", card, filled = true, modifier = Modifier.weight(1f),
+                            onClick = { save() })
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))

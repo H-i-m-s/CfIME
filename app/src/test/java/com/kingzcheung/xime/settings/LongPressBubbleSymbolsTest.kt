@@ -91,6 +91,17 @@ class LongPressBubbleSymbolsTest {
         assertEquals(listOf("x"), KeysConfigHelper.longPressBubbleTexts("u", false))
     }
 
+    @Test fun `english overrides are stored under the english prefix`() {
+        // 前缀写反了运行时也自洽（读写同一个函数），但存进去的键名就是反的，以后迁移会互换用户数据。
+        LongPressBubbleSymbols.save(app, english = true, key = "u", values = listOf("en"))
+        assertEquals("en", prefs.getString("long_press_bubble_en:u", null))
+        assertFalse("英文那套不该存在中文前缀下：${prefs.all.keys}",
+            prefs.all.keys.any { it == "long_press_bubble_zh:u" })
+        LongPressBubbleSymbols.save(app, english = false, key = "u", values = listOf("中"))
+        assertEquals("中", prefs.getString("long_press_bubble_zh:u", null))
+        assertEquals("en", prefs.getString("long_press_bubble_en:u", null))
+    }
+
     @Test fun `default goes back to the values in the assets`() {
         KeysConfigHelper.saveLongPressBubbleTexts(app, "u", false, listOf("z"))
         KeysConfigHelper.resetLongPressBubbleTexts(app, "u", false)

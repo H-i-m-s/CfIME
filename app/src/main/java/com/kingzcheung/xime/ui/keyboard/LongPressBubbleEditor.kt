@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.widget.EditText
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -251,6 +252,13 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 }
                 Text("键 $key${if (english) " · 英文" else " · 中文"}", color = card.text.copy(alpha = .6f),
                     fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+                // 不写盘、不确认，直接关掉（没保存的改动本来就不生效，和「还原修改」同一个结果）。
+                Box(Modifier.padding(start = 4.dp).size(28.dp).clip(RoundedCornerShape(14.dp))
+                    .clickable { LongPressBubbleEditorHost.close() }
+                    .testTag("long-press-bubble-close"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Close, "关闭", tint = card.text.copy(alpha = .6f),
+                        modifier = Modifier.size(16.dp))
+                }
             }
             Spacer(Modifier.height(10.dp))
             AndroidView(

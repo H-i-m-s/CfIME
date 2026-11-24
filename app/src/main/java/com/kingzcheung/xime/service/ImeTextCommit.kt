@@ -204,6 +204,12 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
     }
 
     internal fun commitLiteralText(text: String, preserveWidth: Boolean = false, hardware: Boolean = false) {
+        // 长按气泡符号的编辑面板开着：上屏的字进面板的输入框，不落到应用里（长按选出的带声调字母走这条路，
+        // 面板自己按键的那些字符由 keyRouter 直接插进去）。
+        LongPressBubbleEditTextHolder.editText?.let { field ->
+            field.insertAtCursor(text)
+            return
+        }
         val submit = literalSubmission(text, preserveWidth, hardware) ?: return
         val t9Queue = if (isT9Schema(service.uiState.value.currentSchemaId) && !service.uiState.value.isAsciiMode) {
             service.keyboardCallbacks?.onT9RunLiteralInput

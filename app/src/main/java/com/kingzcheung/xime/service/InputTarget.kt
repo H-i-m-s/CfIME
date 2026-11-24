@@ -36,8 +36,29 @@ internal val InputUIState.inputTarget: InputTarget get() = when {
     else -> InputTarget.Host
 }
 
+/** 键盘自己的输入框里在光标处插入（有选中就替换）；光标放到插入内容后面。 */
+internal fun EditText.insertAtCursor(value: String) {
+    val start = selectionStart.coerceAtLeast(0).coerceAtMost(length())
+    val end = selectionEnd.coerceAtLeast(start).coerceAtMost(length())
+    text?.replace(start, end, value)
+    try { setSelection(start + value.length) } catch (_: Exception) {}
+}
+
+/** 同上面：有选中就删选中，否则删光标前一个字。 */
+internal fun EditText.deleteAtCursor() {
+    val start = selectionStart.coerceAtLeast(0)
+    val end = selectionEnd.coerceAtLeast(start)
+    val content = text ?: return
+    when {
+        end > start -> content.replace(start, end, "")
+        start > 0 -> content.delete(start - 1, start)
+        else -> return
+    }
+    try { setSelection((start - 1).coerceAtLeast(0)) } catch (_: Exception) {}
+}
+
 /**
- * 键盘自己的输入框（新增固定、剪贴板搜索、工具面板）里点一下删除删哪一段，和应用里的退格一样：
+ * 键盘自己的输入框（新增固定、剪贴板搜索、工具面板、长按气泡符号编辑）里点一下删除删哪一段，和应用里的退格一样：
  * 有选区删选区，否则删光标前一个完整的字（表情、国旗、带变体的字不拆成半个）。没东西可删时为 null。
  */
 internal fun internalBackspaceRange(text: CharSequence, selectionStart: Int, selectionEnd: Int): IntRange? {

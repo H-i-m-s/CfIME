@@ -34,6 +34,12 @@ internal data class KeyGestureActions(
     val reserveHorizontalSwipe: Boolean = false,
     val longPressItems: List<String> = emptyList(),
     val longPressDrawableIds: List<Int> = emptyList(),
+    /**
+     * 气泡条最右多一格「编辑」（铅笔图标，id 已加在 [longPressDrawableIds] 末尾）：选中下标等于 [longPressItems].size
+     * 时高亮这一格，松手调 [onLongPressEdit]，不上屏任何候选。只在「长按气泡」的字母键、合并键上有。
+     */
+    val longPressEditCell: Boolean = false,
+    val onLongPressEdit: (() -> Unit)? = null,
     val keyWidth: Float = 1f,
     /**
      * 长按选项条在这个键自己坐标里的位置（左边相对按键左边），和气泡画的同一份
@@ -173,9 +179,11 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var slid = false
         var selectedIndex = 0
         var items = actions.longPressItems
+        // 「编辑」格在内的话，画出来的格数比候选多一格，最后一格是铅笔。
+        val cellCount = items.size + if (actions.longPressEditCell) 1 else 0
         // 三项以上的长按菜单（西欧字母、拼音声调，七八个变音）：每格按画出来的格宽算，起点是手指下的那格。
         // 以前整条挤在一个键宽里，八项时手指挪八分之一个键就换一格（用户 11-15）。两项（上下角标）照旧。
-        val cellsFor = actions.longPressMenuCells?.takeIf { items.size > 2 }
+        val cellsFor = actions.longPressMenuCells?.takeIf { cellCount > 2 }
         var menuCells: LongPressMenuCells? = null
         // 文字长按菜单（[KeyGestureActions.longPressTextMenu]）：默认项第几格、每格多宽、长按到点时手指在哪。
         var menuAnchor = 0
@@ -189,27 +197,18 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             longPressed = true
             actions.onLongPressFeedback()
             if (items.isNotEmpty()) {
-                val textMenu = actions.longPressTextMenu?.takeIf { items.size > 1 && actions.longPressDrawableIds.isEmpty() }
-                    ?.invoke(items, actions.longPressCenterItems, actions.longPressFixedOrder)
-                if (textMenu != null) {
-                    // 默认项正对按键、先选中；之后按手指从这一刻起横着挪了几格选（11-24 长按方案）。
-                    items = textMenu.items
-                    menuAnchor = textMenu.anchor
-                    menuCellWidth = textMenu.cellWidth
-                    menuAnchorX = lastX
-                    selectedIndex = menuAnchor
-                } else {
-                menuCells = cellsFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
-                menuCells?.let { selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(lastX, it, items.size) }
-                }
-                if (textMenu == null && actions.longPressCenterItems.isNotEmpty()) {
+                menuCells = cellsFor?.invoke(cellCount, actions.longPressDrawableIds.isNotEmpty())
+                menuCells?.let { selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(lastX, it, cellCount) }
+                // 手指停在「编辑」格上时不排大小写（那一格不属于候选，排了会把选中挪走）。
+                if (actions.longPressCenterItems.isNotEmpty() && selectedIndex < items.size) {
                     // 两项（[k, K]）没有分格、从第一项起选：大写排第一就是默认选中，往右滑选小写。
                     items = arrangeLongPressMenu(items, actions.longPressCenterItems, selectedIndex)
                     selectedIndex = items.indexOf(actions.longPressCenterItems.first()).coerceAtLeast(0)
                 }
                 actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                     longPressItems = items, selectedLongPressIndex = selectedIndex,
-                    longPressDrawableIds = actions.longPressDrawableIds, longPressAnchorIndex = menuAnchor))
+                    longPressDrawableIds = actions.longPressDrawableIds,
+                    longPressEditCell = actions.longPressEditCell))
             } else {
                 outcome = Outcome.LONG
                 actions.onLongPress?.invoke()
@@ -304,13 +303,12 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 crossedSwipeThreshold = if (actions.freeDirection) outsideCentre
                     else crossedSwipeThreshold || up || downSwipe || left || right || blockedUp || blockedDown
                 if (longPressed && items.isNotEmpty()) {
-                    selectedIndex = if (menuCellWidth > 0f)
-                        KeyboardKeyMetrics.longPressMenuStep(menuAnchor, change.position.x - menuAnchorX, menuCellWidth, items.size)
-                    else menuCells?.let { KeyboardKeyMetrics.longPressMenuIndex(change.position.x, it, items.size) }
-                        ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
+                    selectedIndex = menuCells?.let { KeyboardKeyMetrics.longPressMenuIndex(change.position.x, it, cellCount) }
+                        ?: longPressIndexByKeyWidth(dx, actions.keyWidth, cellCount)
                     actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                         longPressItems = items, selectedLongPressIndex = selectedIndex,
-                        longPressDrawableIds = actions.longPressDrawableIds, longPressAnchorIndex = menuAnchor))
+                        longPressDrawableIds = actions.longPressDrawableIds,
+                        longPressEditCell = actions.longPressEditCell))
                 } else if (!longPressed) {
                     val hint = if (up) actions.upText else if (downSwipe) actions.downText else if (left) actions.leftText else if (right) actions.rightText else null
                     actions.onPreview(SwipeState(isSwiping = hint != null, swipeText = hint,
@@ -332,15 +330,16 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 if (!change.pressed || nextDown != null) {
                     change.consume()
                     handover = nextDown
-                    KeyPressOrder.settleOlderThan(press)
-                    val tap = if (nextDown != null) Outcome.TAP_HANDOVER else Outcome.TAP
-                    outcome = when {
-                        longPressed -> { items.getOrNull(selectedIndex)?.let { actions.onLongPressSelect?.invoke(it) }; Outcome.LONG }
-                        slid -> { actions.slideRelease?.invoke(); Outcome.SLIDE }
-                        up -> { actions.onUp?.invoke(actions.upText.orEmpty()); Outcome.SWIPE }
-                        downSwipe -> { actions.onDown?.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
-                        left -> { actions.onLeft?.invoke(); Outcome.SWIPE }
-                        right -> { actions.onRight?.invoke(); Outcome.SWIPE }
+                    when {
+                        // 停在铅笔格上：打开编辑面板，不上屏任何候选。
+                        longPressed && actions.longPressEditCell && selectedIndex == items.size ->
+                            actions.onLongPressEdit?.invoke()
+                        longPressed -> items.getOrNull(selectedIndex)?.let { actions.onLongPressSelect?.invoke(it) }
+                        slid -> actions.slideRelease?.invoke()
+                        up -> actions.onUp?.invoke(actions.upText.orEmpty())
+                        downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())
+                        left -> actions.onLeft?.invoke()
+                        right -> actions.onRight?.invoke()
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
                                     viewConfiguration.touchSlop, letterGlide)) { actions.onTap(); tap } else Outcome.NONE_DRIFT

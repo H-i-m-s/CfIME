@@ -72,6 +72,8 @@ data class BubbleDrawData(
     val normalFontSizePx: Float,
     val selectedBgRadiusPx: Float,
     val longPressIconBitmaps: List<Bitmap> = emptyList(),
+    /** 最后多一格铅笔（见 [SwipeState.longPressEditCell]）：格数是 [longPressItems].size + 1。 */
+    val longPressEditCell: Boolean = false,
     val accentArgb: Int = 0xFF8F73E2.toInt(),
     val gapPx: Float = 0f,
     /** 动画中的高亮位置（可在两项之间）；静止时等于 [selectedLongPressIndex]。 */
@@ -258,13 +260,10 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     bubbleMeasurePaint.textSize = with(density) { 16.sp.toPx() } * bubbleScale
 
     // A single long-press choice (the digit of a nine-key flick key) is the round bubble too.
-    // 文字菜单（两项以上、没有图标）和按键手势同一份：默认项那格对准按键，格子贴着字宽（11-24 长按方案）。
-    val textMenu = isLongPressMode && swipeState.longPressItems.size > 1 && swipeState.longPressDrawableIds.isEmpty()
-    val menuCells = if (textMenu) KeyboardKeyMetrics.longPressTextMenuCells(keyBounds.left, keyWidthPx,
-        swipeState.longPressItems, swipeState.longPressAnchorIndex, keyboardWidth, screenMarginPx, density.density)
-    else KeyboardKeyMetrics.longPressMenuCells(keyBounds.left, keyWidthPx, swipeState.longPressItems.size,
+    val cellCount = swipeState.longPressItems.size + if (swipeState.longPressEditCell) 1 else 0
+    val menuCells = KeyboardKeyMetrics.longPressMenuCells(keyBounds.left, keyWidthPx, cellCount,
         swipeState.longPressDrawableIds.isNotEmpty(), keyboardWidth, screenMarginPx)
-    val bodyWidth = if (isLongPressMode && swipeState.longPressItems.size == 1 && swipeState.longPressDrawableIds.isEmpty()) {
+    val bodyWidth = if (isLongPressMode && cellCount == 1 && swipeState.longPressDrawableIds.isEmpty()) {
         maxOf(bubbleMeasurePaint.measureText(swipeState.longPressItems.first()) + with(density) { 20.dp.toPx() } * bubbleScale, minBodyWidthPx)
     } else if (isLongPressMode) {
         menuCells.width
@@ -278,7 +277,7 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     val selectedBgRadiusPx = with(density) { 6.dp.toPx() } * bubbleScale
 
     val pointerCenterX = keyBounds.left + keyBounds.width / 2f
-    val bodyLeft = if (isLongPressMode && swipeState.longPressItems.size > 1) menuCells.left
+    val bodyLeft = if (isLongPressMode && cellCount > 1) menuCells.left
     else (pointerCenterX - bodyWidth / 2f).coerceIn(
         screenMarginPx,
         maxOf(screenMarginPx, keyboardWidth - bodyWidth - screenMarginPx)
@@ -323,6 +322,7 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         normalFontSizePx = normalFontSizePx,
         selectedBgRadiusPx = selectedBgRadiusPx,
         longPressIconBitmaps = longPressIconBitmaps,
+        longPressEditCell = swipeState.longPressEditCell,
         accentArgb = accentArgb,
         gapPx = gapPx,
     )
@@ -369,10 +369,11 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
         if (data.isLongPressMode) {
             canvas.save()
             canvas.clipRect(bodyLeft, 0f, bodyRight, data.bodyHeightPx)
-            val cellWidth = data.pathBodyWidth / data.longPressItems.size
+            val cellCount = data.longPressItems.size + if (data.longPressEditCell) 1 else 0
+            val cellWidth = data.pathBodyWidth / cellCount
             // 展开过半才显出选项，免得字挤在窄条里。
             val itemsAlpha = alpha * ((reveal - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            val position = data.selectedPosition.coerceIn(0f, (data.longPressItems.size - 1).toFloat())
+            val position = data.selectedPosition.coerceIn(0f, (cellCount - 1).toFloat())
 
             // Light disc behind the chosen item only, like the kana preview; it slides between items.
             bubbleBgPaint.color = fade(withAlpha(data.textColor, 0x33), itemsAlpha)
@@ -404,6 +405,23 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
                     bubbleLabelPaint.typeface = data.keyLabelTypeface
                     val textY = data.bodyHeightPx / 2f - (bubbleLabelPaint.fontMetrics.ascent + bubbleLabelPaint.fontMetrics.descent) / 2f
                     canvas.drawText(item, itemLeft + cellWidth / 2f, textY, bubbleLabelPaint)
+                }
+            }
+            // 最右那格铅笔：和图标格画法一样（0.45 个条高、居中），选中时更实一点。
+            if (data.longPressEditCell) {
+                val index = data.longPressItems.size
+                val icon = data.longPressIconBitmaps.getOrNull(index)
+                if (icon != null) {
+                    val emphasis = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
+                    val iconSize = data.bodyHeightPx * 0.45f
+                    val iconLeft = fullLeft + index * cellWidth + (cellWidth - iconSize) / 2f
+                    val iconTop = (data.bodyHeightPx - iconSize) / 2f
+                    bubbleIconPaint.alpha = (itemsAlpha * (0.62f + 0.38f * emphasis) * 255f).toInt().coerceIn(0, 255)
+                    canvas.drawBitmap(
+                        icon, null,
+                        android.graphics.RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize),
+                        bubbleIconPaint
+                    )
                 }
             }
             canvas.restore()

@@ -132,6 +132,7 @@ import com.kingzcheung.xime.settings.SchemaConfigHelper
 import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
+import com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditorHost
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import com.kingzcheung.xime.ui.keyboard.isHandwritingSchema
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -3651,6 +3652,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         syncPhysicalShift(keyCode, event, down = true)
+        // 长按气泡符号编辑面板开着：返回先关面板（改过先问），不收起键盘。
+        // API 33+ 一般走面板注册的 OnBackInvokedCallback；这一条是兜底（低版本、dispatcher 没接住时）。
+        if (keyCode == KeyEvent.KEYCODE_BACK && LongPressBubbleEditorHost.request != null) {
+            LongPressBubbleEditorHost.requestClose()
+            event?.startTracking()
+            return true
+        }
         if (settingsPreviewEditor) {
             if (keyCode == KeyEvent.KEYCODE_BACK) return true
             return if (event?.isSystem == true) super.onKeyDown(keyCode, event) else true
@@ -4846,6 +4854,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        // 长按气泡符号编辑面板属于这一次输入会话：收起就收掉，不写盘；下次打开不会自己浮出来。
+        LongPressBubbleEditorHost.close()
+        LongPressBubbleEditTextHolder.editText = null
         gameShowExplicit = false
         suspendCompositionForScreenOff()
         KeyboardPanelLaunch.previewVisible = false
@@ -4888,6 +4899,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        // 返回手势收起输入法时 onFinishInputView 不一定走：窗口藏起来也收掉面板和输入框。
+        LongPressBubbleEditorHost.close()
+        LongPressBubbleEditTextHolder.editText = null
         resizeInsetsFreeze.forget()
         gameShowExplicit = false
         com.kingzcheung.xime.runtime.adaptation.CpuBenchmarkRunner.keyboardShown = false

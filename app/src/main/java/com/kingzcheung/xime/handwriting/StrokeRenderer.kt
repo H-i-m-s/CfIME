@@ -31,6 +31,11 @@ fun DrawScope.renderStrokes(
     draw(currentStroke, 1f)
 }
 
+/** 笔迹淡出：抬手时整片先掉 [INK_FADE_STEP]（讯飞抬手那一下），之后每帧按 [INK_FADE_MS] 匀速走，到 [INK_FADE_FLOOR] 停。 */
+internal const val INK_FADE_STEP = 0.19f
+internal const val INK_FADE_MS = 1050f
+internal const val INK_FADE_FLOOR = 0.25f
+
 /**
  * 笔迹淡出：停笔后所有笔迹按同一速率变淡，落笔时进度冻结。
  * [born] 是这一笔落笔时的进度，所以新笔总是满浓度，老笔保持它当时的浓度。

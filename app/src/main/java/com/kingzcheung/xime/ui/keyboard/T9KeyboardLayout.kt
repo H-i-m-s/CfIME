@@ -1028,13 +1028,29 @@ internal fun T9DigitKey(
     val inputActions = LocalKeyboardInputActions.current
     // 自定义字符直接上屏（和候选栏里的符号同一条路）；走不了就不出字，不能当拼音送。
     val commitLiteral: (String) -> Unit = { text -> inputActions.onCommitText?.invoke(text) }
-    val editAction = rememberLongPressEditAction(digit, english = false, t9 = true, builtinLetters = longPressItems)
     val currentOnLongPressSelect by rememberUpdatedState(onLongPressSelect)
     val currentOnPress by rememberUpdatedState(onPress)
     val currentSwipes by rememberUpdatedState(swipes)
     val inputPreferences = LocalKeyboardInputPreferences.current
     // 九键拂动：左上右下依次为各字母，点按仍是九键输入，数字（原上滑动作）改为长按。
     val flick = inputPreferences.t9FlickLetters && currentOnLongPressSelect != null
+    // 拂动开着、方向圆盘关着（新模式）：长按气泡和拂动共存——气泡里只放自定义字符，字母走四向拂动。
+    // 圆盘开着时不进这条，长按还是原版那一格数字。
+    val flickBubble = flick && !inputPreferences.flickDirectionDisc
+    val flickBubbleAction = currentSwipes.swipeUpKeyLabel ?: currentSwipes.swipeText
+    // 新模式的气泡格子：有自定义字符就用它排（没有字母行）；一个都没有时放一格「动作」，
+    // 内容是上滑标签（默认数字），选中它执行上滑动作——否则这个键长按不出东西。
+    val flickBubbleGrid = remember(bubbleCells, flickBubble, flickBubbleAction) {
+        if (!flickBubble) null
+        else if (bubbleCells.extras.isNotEmpty()) KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, emptyList())
+        else if (!flickBubbleAction.isNullOrEmpty()) {
+            // 只有一格：列行都给 1（t9LongPressGridShape(1, 0) 算出来是 0 行，这里用不了）。
+            T9BubbleGrid(listOf(flickBubbleAction), listOf(LongPressItemKind.ACTION), 1, 1)
+        } else null
+    }
+    // 编辑入口：新模式下面板不给字母区（字母走拂动），其余跟以前一样。
+    val editAction = rememberLongPressEditAction(digit, english = false, t9 = true,
+        builtinLetters = longPressItems, t9HideLetters = flickBubble)
     val glideKeys = LocalT9GlideKeys.current
     val dragSpace = LocalKeyDragSpace.current
 
@@ -1050,13 +1066,28 @@ internal fun T9DigitKey(
         onPress = { currentOnPress?.invoke() },
         // 长按弹字母气泡和 26/14 键共用“长按弹出字母气泡”开关，默认关（用户 10-21）；拂动模式长按出数字，不受影响。
         // 拂动模式下长按出的是数字，这里的列表用不上；只有「长按弹出字母气泡」走这份小写列表。
-        longPressItems = if (flick) shownItems
-            else if (inputPreferences.letterLongPressMenu || bubbleCells.extras.isNotEmpty()) bubbleGrid.items
-            else emptyList(),
-        longPressItemKinds = if (flick) emptyList() else bubbleGrid.kinds,
-        longPressGridShape = if (flick) null else bubbleGrid.columns to bubbleGrid.rows,
+        longPressItems = when {
+            flickBubble -> flickBubbleGrid?.items ?: emptyList()
+            flick -> shownItems
+            inputPreferences.letterLongPressMenu || bubbleCells.extras.isNotEmpty() -> bubbleGrid.items
+            else -> emptyList()
+        },
+        longPressItemKinds = when {
+            flickBubble -> flickBubbleGrid?.kinds ?: emptyList()
+            flick -> emptyList()
+            else -> bubbleGrid.kinds
+        },
+        longPressGridShape = when {
+            flickBubble -> flickBubbleGrid?.let { it.columns to it.rows }
+            flick -> null
+            else -> bubbleGrid.columns to bubbleGrid.rows
+        },
         onLongPressCommitText = commitLiteral,
         onLongPressEdit = editAction,
+        // 新版式的「长按后下拉执行上滑动作」：只在拂动 + 长按气泡共存时接。
+        onLongPressDownAction = if (flickBubble) currentSwipes.onSwipeUp else null,
+        longPressDownActionLabel = if (flickBubble) flickBubbleAction else null,
+        longPressDownBubbles = if (flickBubble && currentSwipes.onSwipeUp != null) LONG_PRESS_DOWN_ACTION_BUBBLES else 0f,
         onLongPressSelect = { letter ->
             val value = if (flick) itemValue(letter) else bubbleLetterValue(letter)
             // 编辑面板开着：这一下当普通字符写进面板，不进 rime（真机 11-24）。

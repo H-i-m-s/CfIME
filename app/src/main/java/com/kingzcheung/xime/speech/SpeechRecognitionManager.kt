@@ -459,34 +459,15 @@ class SpeechRecognitionManager(
         }
     }
 
-    /** 现在该走哪一路：语音页「语音后端」显示的也是这个（见 [resolveSpeechBackend]）。 */
-    private fun resolvedBackend(): SpeechBackend = resolveSpeechBackend(
-        useLocal = SettingsPreferences.isSttUseLocal(context),
-        selectedId = SettingsPreferences.getSttOnlinePluginId(context),
-        builtinConfigured = OnlineSpeechApi.isConfigured(context),
-        enabledPluginIds = enabledPluginIds(),
-    )
-
-    private fun enabledPluginIds(): List<String> = ExtensionManager.getEnabledAsrPlugins(context).map { it.first }
-
-    /** 把选中的那个语音插件包成后端；没装或停用了返回 null。 */
-    private fun pluginBackend(pluginId: String): AsrBackend? {
-        val plugin = ExtensionManager.getEnabledAsrPlugins(context).firstOrNull { it.first == pluginId } ?: return null
-        val pluginName = ExtensionManager.getAllInstalledPlugins()
-            .firstOrNull { it.id == pluginId }?.name ?: pluginId
-        return PluginAsrBackendAdapter(pluginName, plugin.second.createBackend(context.applicationContext),
-            plugin.second.getCapabilities(),
-            localFallback = { AsrBackendFactory.create(context) },
-            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
-    }
-
     private fun createBackend(): AsrBackend? {
         backendFactory?.let { return it(context) }
-        // 语音页「语音后端」选的是哪一路就先走哪一路：选本地先建本地模型，选在线先建在线。
-        // 走不成时退到另一路：在线失败时这段录音改用本地模型并提示，本地不可用才试在线。
-        return if (resolvedBackend() == SpeechBackend.LOCAL) {
+        // 用户开启"本地识别"时才使用离线后端，否则走在线插件
+        // 默认一律本地模型；只有选了「优先使用在线接口」（测试通过才有这个选项）才先走在线，失败时这段改用本地。
+        val useLocal = SettingsPreferences.isSttUseLocal(context)
+        return if (useLocal) {
             AsrBackendFactory.create(context) ?: createOnlineAsrBackend()
         } else {
+            // 优先在线：内置在线语音或选中的语音插件。整段上传失败时，这段录音改用本地模型并提示。
             createOnlineAsrBackend() ?: AsrBackendFactory.create(context)
         }
     }
@@ -494,16 +475,24 @@ class SpeechRecognitionManager(
     private fun createOnlineAsrBackend(): AsrBackend? {
         // 1.15.40～1.15.50 装过「在线语音」插件的人：设置搬回内置（只搬一次）。
         OnlineSpeechApi.migrateFromPlugin(context)
-        return when (resolvedBackend()) {
-            // 选的是本地、本地模型又建不起来（模型没装好）：最后再试一个启用的语音插件，别让语音整个不能用。
-            SpeechBackend.LOCAL -> enabledPluginIds().firstOrNull()?.let { pluginBackend(it) }
-            // 内置在线语音：整段上传失败时，这段录音改用本地模型并提示。
-            SpeechBackend.BUILTIN_ONLINE -> OnlineApiAsrBackend(context,
-                localFallback = { AsrBackendFactory.create(context) },
+        if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
+            return OnlineApiAsrBackend(context, localFallback = { AsrBackendFactory.create(context) },
                 onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
-            // 选中的语音插件（11-23）：只认用户选的那一个，被停用就当没选，不悄悄换成另一个插件。
-            SpeechBackend.PLUGIN -> pluginBackend(SettingsPreferences.getSttOnlinePluginId(context))
         }
+        val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
+        if (enabledPlugins.isEmpty()) return null
+
+        val selectedId = SettingsPreferences.getSttOnlinePluginId(context)
+        val selected = enabledPlugins.firstOrNull { it.first == selectedId }
+            ?: enabledPlugins.firstOrNull()
+        val (_, plugin) = selected ?: return null
+
+        val backend = plugin.createBackend(context.applicationContext)
+        val pluginName = ExtensionManager.getAllInstalledPlugins()
+            .firstOrNull { it.id == selected?.first }?.name ?: selected?.first ?: "语音识别"
+        return PluginAsrBackendAdapter(pluginName, backend, plugin.getCapabilities(),
+            localFallback = { AsrBackendFactory.create(context) },
+            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
     }
 
     /** 录音实际走的麦和格式（不含声音）：来源、采样率、声道、路由到的输入设备、正在用的麦克风位置。 */

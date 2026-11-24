@@ -258,7 +258,7 @@ internal fun InstalledPluginsList(
                             else -> false
                         },
                         onActivate = when (extension.category) {
-                            // 语音插件（11-23）：在哪一路用它在「语音转文本 › 语音后端」里选，这里不直接接管。
+                            // 语音页已改为内置在线接口，不再挑语音插件。
                             PluginCategory.CLIPBOARD_SYNC -> onNavigateToClipboardSync
                             else -> null
                         }

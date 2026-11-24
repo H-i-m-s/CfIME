@@ -64,6 +64,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
@@ -205,10 +206,10 @@ internal fun LongPressBubbleEditor() {
     } }
     // 返回键第一层：API 33+ 在输入法窗口自己的 decorView 上注册（API 33 以下没有这套机制，靠服务侧 onKeyDown 兜底）。
     DisposableEffect(request) {
-        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        val callback = if (AndroidPlatform.imeBackCallback)
             view.rootView.registerImeBackCallback { LongPressBubbleEditorHost.requestClose() } else null
         onDispose {
-            if (callback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            if (callback != null)
                 view.rootView.unregisterImeBackCallback(callback)
         }
     }

@@ -490,6 +490,25 @@ fun SwipeableKeyButton(
     val bubbleReferenceHeight = bubbleReferenceHeightDp()
     fun bubbleBodyHeight(keyHeightPx: Float) = bubbleBodyHeightPx(density, keyHeightPx, bubbleReferenceHeight)
     fun bubbleGap(keyHeightPx: Float) = bubbleGapPx(density, keyHeightPx, bubbleReferenceHeight)
+    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
+    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
+    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
+        val items = longPressItems.orEmpty()
+        if (items.isEmpty()) null else {
+            val keyHeight = buttonBounds.height.coerceAtLeast(1f)
+            val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = with(density) { 16.sp.toPx() } * scale
+                typeface = AppFonts.keyLabelTypeface
+            }
+            val widest = items.maxOf { paint.measureText(it) }
+            val padding = with(density) { 12.dp.toPx() } * scale
+            // 键比 40dp 还窄时不能让下限超过上限（coerceIn 会抛），直接把上限当下限。
+            val maxWidth = buttonBounds.width.coerceAtLeast(1f)
+            val minWidth = minOf(with(density) { 40.dp.toPx() } * scale, maxWidth)
+            (widest + 2f * padding).coerceIn(minWidth, maxWidth)
+        }
+    }
     // 长按菜单的格子在键本地坐标里的位置，和气泡按同样的键、键盘位置算（见 processSwipeState 换成键盘坐标那一步）。
     val longPressMenuGrid: (Int, Boolean) -> LongPressMenuGrid = { count, iconMenu ->
         val key = liveBounds.current(buttonBounds, "key $text")
@@ -506,23 +525,6 @@ fun SwipeableKeyButton(
     // 「往上推多高算编辑」的基础距离（三个气泡高）；气泡本身的高度也一并给出去，行数多时手势那边按行数把它推远。
     val longPressBubbleHeightPx = bubbleBodyHeight(buttonBounds.height.coerceAtLeast(1f))
     val longPressEditDragPx = longPressBubbleHeightPx * LONG_PRESS_EDIT_DRAG_BUBBLES
-    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
-    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
-    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
-        val items = longPressItems.orEmpty()
-        if (items.isEmpty()) null else {
-            val keyHeight = buttonBounds.height.coerceAtLeast(1f)
-            val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = with(density) { 16.sp.toPx() } * scale
-                typeface = AppFonts.keyLabelTypeface
-            }
-            val widest = items.maxOf { paint.measureText(it) }
-            val padding = with(density) { 12.dp.toPx() } * scale
-            (widest + 2f * padding).coerceIn(with(density) { 40.dp.toPx() } * scale,
-                buttonBounds.width.coerceAtLeast(1f))
-        }
-    }
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,

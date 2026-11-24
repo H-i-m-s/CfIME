@@ -83,6 +83,9 @@ data class BubbleDrawData(
     val selectedCellY: Float = (selectedLongPressIndex / columns.coerceAtLeast(1)).toFloat(),
     val accentArgb: Int = 0xFF8F73E2.toInt(),
     val gapPx: Float = 0f,
+    /** 字母行行号（-1 = 没有字母行）和它在格里居中的浮点偏移；见 [longPressItemCenterX]。 */
+    val letterRow: Int = -1,
+    val letterRowOffset: Float = 0f,
     /** 长按选项从按键气泡展开的进度：0 是按键上方的圆气泡，1 是完整的长按菜单。 */
     val reveal: Float = 1f,
     /** 整个气泡的透明度，出现和松手淡出用。 */

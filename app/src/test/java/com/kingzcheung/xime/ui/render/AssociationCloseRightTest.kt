@@ -28,9 +28,9 @@ import org.robolectric.annotation.Config
 import kotlin.math.abs
 
 /**
- * 取消按钮关着时的联想关闭键（11-23 他）：上屏出联想后最右那一格从 ▾ 换成 ⊗，点一下只关掉联想，
- * 键盘留着；关掉后同一格是收起键盘，再点一下才收。开关「联想关闭键用叉号」管这一格，关掉它就是原来的 ▾。
- * 手写候选、英文联想一起换；滑行预览和展开页不动。
+ * 「经典」布局里联想态的关闭键（11-23 他写的功能，11-24 挪进经典卡）：上屏出联想后最右那一格从 ▾ 换成 ⊗，
+ * 点一下只关掉联想，键盘留着；关掉后同一格是收起键盘，再点一下才收。开关「联想关闭键用叉号」管这一格，
+ * 关掉它就是原来的 ▾。手写候选、英文联想一起换；滑行预览和展开页不动。打字时候选词右边照旧 ▾。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -44,15 +44,15 @@ class AssociationCloseRightTest {
         prefs.edit().remove(SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON)
             .remove(SettingsPreferences.KEY_ASSOCIATION_CANCEL_CROSS)
             .remove(SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND)
-            .commit()
+            .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT).commit()
     }
 
     private val typing = CandidateBarState.ChineseCandidates(listOf("这样就很好", "这样就"), inputText = "zheyangjiuhenhao", hasMore = true)
     private val association = CandidateBarState.AssociationOnly(listOf("，", "啊", "了"), hasMore = true)
 
-    /** 取消按钮关着、叉号开着：上屏后的联想最右是 ⊗，点一下关联想，同一格再点才收起键盘。 */
-    @Test fun cancelOffWithCrossClosesThePredictionAtTheRightEdge() {
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+    /** 经典 + 叉号开着：上屏后的联想最右是 ⊗，点一下关联想，同一格再点才收起键盘。 */
+    @Test fun classicWithCrossClosesThePredictionAtTheRightEdge() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, true)
         val state = mutableStateOf<CandidateBarState>(association)
         var clears = 0
@@ -81,9 +81,9 @@ class AssociationCloseRightTest {
         assertTrue("联想 $closeX 和空闲 $idleX 的关闭键应在同一处", abs(closeX - idleX) < 4f * dp)
     }
 
-    /** 叉号开关关着：取消按钮也没开时照旧是 ▾。 */
-    @Test fun crossSwitchOffKeepsTheExpandArrow() {
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+    /** 经典但叉号开关关着：联想时照旧是 ▾。 */
+    @Test fun classicCrossOffKeepsTheExpandArrow() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, false)
         rule.setContent {
             CandidateBar(state = association, visuals = visuals,
@@ -95,25 +95,9 @@ class AssociationCloseRightTest {
         rule.onNodeWithTag("association-close-right").assertDoesNotExist()
     }
 
-    /** 取消按钮开着时和以前一样：左边 ⊗，右边 ▾，最右不放那两个关闭键。 */
-    @Test fun cancelOnKeepsTheLeftCrossAndTheRightArrow() {
-        SettingsPreferences.setShowCandidateCancelButton(context, true)
-        SettingsPreferences.setAssociationCancelCross(context, true)
-        rule.setContent {
-            CandidateBar(state = association, visuals = visuals,
-                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
-                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
-                showPreeditPreview = false, modifier = Modifier.width(400.dp))
-        }
-        rule.onNodeWithTag("association-cancel-cross").assertExists()
-        rule.onNodeWithTag("candidate-expansion").assertExists()
-        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
-        rule.onNodeWithTag("candidate-close-right").assertDoesNotExist()
-    }
-
-    /** 打字时候选栏最右仍是 ▾，不跟着换。 */
-    @Test fun typingKeepsTheExpandArrow() {
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+    /** 经典下打字的候选词：最右照旧是 ▾，不跟着换。 */
+    @Test fun classicTypingKeepsTheExpandArrow() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, true)
         rule.setContent {
             CandidateBar(state = typing, visuals = visuals,
@@ -125,9 +109,24 @@ class AssociationCloseRightTest {
         rule.onNodeWithTag("association-close-right").assertDoesNotExist()
     }
 
-    /** 手写候选也是纯联想态，一起换成 ⊗。 */
+    /** 默认布局：左边 ⊗、右边 ▾，最右不放关闭键（11-24 他定：这套行为只在经典下）。 */
+    @Test fun defaultKeepsTheLeftCrossAndTheRightArrow() {
+        SettingsPreferences.setShowCandidateCancelButton(context, true)
+        SettingsPreferences.setAssociationCancelCross(context, true)
+        rule.setContent {
+            CandidateBar(state = association, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
+                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
+                showPreeditPreview = false, modifier = Modifier.width(400.dp))
+        }
+        rule.onNodeWithTag("association-cancel-cross").assertExists()
+        rule.onNodeWithTag("candidate-expansion").assertExists()
+        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
+    }
+
+    /** 手写候选也是纯联想态，经典下一起换成 ⊗。 */
     @Test fun handwritingCandidatesAlsoGetTheCloseCross() {
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+        SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, true)
         rule.setContent {
             CandidateBar(state = association, page = KeyboardPage.Main(MainType.HANDWRITING), visuals = visuals,
@@ -141,7 +140,7 @@ class AssociationCloseRightTest {
 
     /** 滑行预览只是划键时先看看，不换 ⊗。 */
     @Test fun glidePreviewKeepsNoCloseCross() {
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+        SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, true)
         rule.setContent {
             CandidateBar(state = association, isGlidePreview = true, visuals = visuals,

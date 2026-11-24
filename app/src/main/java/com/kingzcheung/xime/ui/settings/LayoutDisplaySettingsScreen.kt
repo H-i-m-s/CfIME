@@ -105,9 +105,9 @@ private fun LayoutDisplayPage(
     val pageTitle = LayoutDisplayPages.firstOrNull { it.first == page }?.second
     // 「左右滑展开候选」放在这一层：「候选栏按钮」里开关它，「候选样式」里的「每页候选词数」跟着改说法（11-22 他：两个要配套）。
     var swipeExpand by remember { mutableStateOf(SettingsPreferences.isCandidateSwipeExpand(context)) }
-    // 候选栏两种用法：默认（1.15.101）／经典（右边一格关）。存的还是两个旧开关，名字不改：经典 = 左右滑展开 + 关闭键放右边。
-    var closeOnRight by remember { mutableStateOf(SettingsPreferences.isCandidateCloseOnRight(context)) }
-    val rightKeyCloses = swipeExpand && closeOnRight
+    // 候选栏两种用法（11-24 他定）：默认 = 上游 1.15.106 的样子；经典 = 左边不放「‹」、上屏出联想时右边那格换成 ⊗。
+    // 两张卡和「左右滑展开候选」互不影响（选经典不再锁滑）。
+    var classic by remember { mutableStateOf(SettingsPreferences.isCandidateClassicLayout(context)) }
 
     KeyboardSettingsScaffold(pageTitle ?: "键盘布局", { if (page != null) closePage() else onBack() },
         preview = true, example = if (page == "candidates") com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Example.Candidates
@@ -635,21 +635,21 @@ private fun LayoutDisplayPage(
             // 候选栏左右的按钮（11-02 整理：原来 11 行挤在一张「候选词」卡片里，按用途拆成四组，各行原样不变）。
             if (page == "candidates") item {
                 SettingsSection(title = "候选栏按钮", content = {
-                    // 11-23 他：两套候选栏不能藏在一个「回弹」开关后面，做成两张图卡，名字对称：右边那个键是「展开」还是「关闭」。
-                    // 展开 = 1.15.101（右 ▾ 展开、▴ 收回，左「‹」取消）；关闭 = 右边同一格先关候选／联想、再点收起键盘（全面屏手势）。
+                    // 11-23 他：两套候选栏不能藏在一个「回弹」开关后面，做成两张图卡，名字对称。
+                    // 11-24 他定：「默认」= 上游 1.15.106（左「‹」取消、右 ▾/▴）；「经典」= 左边不放「‹」，
+                    // 打字时候选词右边照旧 ▾/▴，只有上屏完的联想词换成 ⊗（点一下只关联想、键盘留着，同一格接着是收起键盘）。
                     // 11-24 他在截图上改名：去掉小标题「候选栏右边的键」（上面已有组名），两张卡叫「默认」「经典」。
-                    // 锚点名留着不显示，给搜索和「左右滑展开候选」锁定说明里的跳转用。
+                    // 锚点名留着不显示，给搜索里的跳转用。
                     Column(Modifier.settingsSearchAnchor("候选栏右边的键").padding(top = 8.dp)) {
                         // 上下两张整宽卡片：小候选栏照真的一样横着画满，字和图标看得清。
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (closes in listOf(false, true)) {
-                                IllustratedChoiceCard(if (closes) "经典" else "默认", rightKeyCloses == closes,
+                                IllustratedChoiceCard(if (closes) "经典" else "默认", classic == closes,
                                     onClick = {
-                                        // 「经典」右边不放 ▾/▴，展开只能靠滑，所以一并打开左右滑；选回「默认」时恢复成选「经典」前的样子。
-                                        SettingsPreferences.setCandidateRightKeyCloses(context, closes)
-                                        closeOnRight = SettingsPreferences.isCandidateCloseOnRight(context)
-                                        swipeExpand = SettingsPreferences.isCandidateSwipeExpand(context)
+                                        // 只换卡片，不动「左右滑展开候选」（11-24 他：不锁）。
+                                        SettingsPreferences.setCandidateClassicLayout(context, closes)
+                                        classic = closes
                                     },
                                     // 高度按内容量：平板、大字号下最后一行说明不再被裁（11-23 平板截图）。
                                     modifier = Modifier.fillMaxWidth().choiceCardRowHeight(if (closes) 150.dp else 110.dp),
@@ -666,15 +666,14 @@ private fun LayoutDisplayPage(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     )
-                    // 11-23 他选：左右滑单独一个开关，「默认」也能滑（▾/▴ 照旧在）；默认关。「经典」靠它展开，锁成开着。
+                    // 11-24 他选：左右滑单独一个开关，两张卡都能滑（▾/▴ 照旧在），默认关；选经典也不锁它。
                     SettingsToggleItem(Icons.TwoTone.SwipeLeft, "左右滑展开候选",
                         "候选滑到头再往左拉展开，往右划收起", swipeExpand, {
                             swipeExpand = it
                             SettingsPreferences.setCandidateSwipeExpand(context, it)
-                        // 锁住时说清是谁锁的，「」里点一下跳到上面那两张卡并高亮（11-24 他：找不着在哪改、也跳不过去）。
-                        }, lockMessage = if (rightKeyCloses) "选了「经典」时只能靠滑展开候选，所以一直开着；点「经典」去改回「默认」就能关" else null)
-                    // 取消按钮和联想叉号只管「默认」时左右两端那两格；「经典」时取消在右边，不显示这两项。
-                    if (!rightKeyCloses) {
+                        })
+                    // 取消按钮只管「默认」：经典布局左边没有「‹」，也就不给这个开关（11-24 他定）。
+                    if (!classic) {
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 16.dp),
                             thickness = 0.5.dp,
@@ -712,42 +711,43 @@ private fun LayoutDisplayPage(
                             Spacer(Modifier.height(10.dp))
                             CandidateCancelIllustration(showCandidateCancel)
                         }
-                        // 联想关闭键用叉号（用户 11-03，默认关）：取消按钮开着时换掉左边的「<」；
-                        // 取消按钮关着时（11-23 他）它就是最右那一格：上屏出联想后点一下只关掉联想，
-                        // 关掉后这一格是收起键盘。两处都归这个开关，关掉它就是原来的 ▾。
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        )
-                        var associationCancelCross by remember {
-                            mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
+                    }
+                    // 联想关闭键用叉号（用户 11-03，默认关）：两张卡都显示（11-24 他定）。
+                    // 默认下管左边那格（取消按钮开着时联想词换成 ⊗）；经典下管最右那格——上屏出联想后点一下只关掉联想、
+                    // 键盘留着，同一格接着是收起键盘。关掉它，联想时就是原来的样子。
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    var associationCancelCross by remember {
+                        mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
+                    }
+                    Row(
+                        modifier = Modifier.settingsSearchAnchor("联想关闭键用叉号")
+                            .fillMaxWidth()
+                            .testTag("association-cancel-cross-setting")
+                            .toggleable(
+                                value = associationCancelCross,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    associationCancelCross = it
+                                    SettingsPreferences.setAssociationCancelCross(context, it)
+                                },
+                            )
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("联想关闭键用叉号", style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium)
+                            Text(if (classic) "上屏后联想词最右边是 ⊗，点一下只关掉联想"
+                                else "开着取消按钮时，联想词左边换成 ⊗",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Row(
-                            modifier = Modifier.settingsSearchAnchor("联想关闭键用叉号")
-                                .fillMaxWidth()
-                                .testTag("association-cancel-cross-setting")
-                                .toggleable(
-                                    value = associationCancelCross,
-                                    role = Role.Switch,
-                                    onValueChange = {
-                                        associationCancelCross = it
-                                        SettingsPreferences.setAssociationCancelCross(context, it)
-                                    },
-                                )
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("联想关闭键用叉号", style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium)
-                                Text("联想词的关闭按钮显示为 ⊗；没开取消按钮时它就在最右边",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Switch(checked = associationCancelCross, onCheckedChange = null)
-                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = associationCancelCross, onCheckedChange = null)
                     }
                     // 「候选栏按钮按压高亮」去掉（11-24 他：关着按下去也亮，有没有都一样）。按下时照旧有默认的高亮。
                 })

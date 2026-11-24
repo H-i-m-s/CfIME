@@ -500,10 +500,8 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     /** 候选滑到头回弹展开（11-21 他：默认关，关着时候选栏和 1.15.101 完全一样）。 */
     const val KEY_CANDIDATE_SWIPE_EXPAND = "candidate_swipe_expand"
-    /** 开了「候选滑到头回弹展开」时，取消／关联想键放右边画成「×」（11-22 他：和收起键盘同一个位置）；默认左边。 */
+    /** 选了「经典」布局（11-24 他定）。键名沿用以前「关闭键放右边」的那个，含义改成「经典」，与左右滑展开无关。 */
     const val KEY_CANDIDATE_CLOSE_ON_RIGHT = "candidate_close_on_right"
-    /** 「候选栏右边的键」选「关闭」前「左右滑展开」开没开；选回「展开」时恢复成它（11-23 平板实测：切回后不该还开着）。 */
-    const val KEY_CANDIDATE_SWIPE_BEFORE_CLOSE = "candidate_swipe_expand_before_close"
     const val KEY_INPUT_TEXT_LOCATION = "input_text_location"
     const val KEY_SHOW_PREEDIT_PREVIEW = "show_preedit_preview"
     const val KEY_INLINE_PREEDIT_PREVIEW = "inline_preedit_preview"
@@ -650,40 +648,22 @@ object SettingsPreferences {
     }
 
     /**
-     * 关闭键放右边（11-22 他：全面屏手势的人要「不管什么时候点右边同一个位置都能收起键盘」）：只在
-     * [isCandidateSwipeExpand] 打开时起作用。打开后打字时右边是「×」取消输入、出联想时是「×」关联想、空闲时是收起键盘，
-     * 上屏后同一个位置点两下就收起；左边不放按钮。默认关（左边「<」，右边永远收起键盘，同 1.15.104）。
+     * 候选栏两种用法（11-24 他定）：默认 = 1.15.106 的样子（左边「‹」取消、右边 ▾/▴ 展开）；
+     * 经典 = 左边不放「‹」、设置里也不给取消按钮开关，右边平时照样 ▾/▴，只有上屏完的联想词换成 ⊗（见
+     * [isAssociationCancelCross]），同一格接着是收起键盘。存的键名从「关闭键放右边」沿用下来，含义改成了「选了经典」，
+     * 与左右滑展开（[isCandidateSwipeExpand]）彻底独立，默认关 = 默认布局。
      */
-    fun isCandidateCloseOnRight(context: Context): Boolean =
+    fun isCandidateClassicLayout(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false)
 
-    fun setCandidateCloseOnRight(context: Context, right: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, right).apply()
+    fun setCandidateClassicLayout(context: Context, classic: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, classic).apply()
     }
 
     /**
-     * 设置「候选栏右边的键」：[closes] 为真是「关闭」（右边 × 先关候选、同一处再点收键盘），存成关闭键放右边 + 左右滑展开开着；
-     * 「关闭」只能靠滑展开，所以选它时把「左右滑展开」打开，并记下原来开没开，选回「展开」时恢复。
-     */
-    fun setCandidateRightKeyCloses(context: Context, closes: Boolean) {
-        val prefs = getPrefs(context)
-        val swipe = prefs.getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, false)
-        val closing = swipe && prefs.getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false)
-        val edit = prefs.edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, closes)
-        if (closes) {
-            if (!closing) edit.putBoolean(KEY_CANDIDATE_SWIPE_BEFORE_CLOSE, swipe)
-            edit.putBoolean(KEY_CANDIDATE_SWIPE_EXPAND, true)
-        } else if (prefs.contains(KEY_CANDIDATE_SWIPE_BEFORE_CLOSE)) {
-            edit.putBoolean(KEY_CANDIDATE_SWIPE_EXPAND, prefs.getBoolean(KEY_CANDIDATE_SWIPE_BEFORE_CLOSE, swipe))
-                .remove(KEY_CANDIDATE_SWIPE_BEFORE_CLOSE)
-        }
-        edit.apply()
-    }
-
-    /**
-     * 联想关闭键用叉号（用户 11-03，默认关）：默认上屏后的联想和打字时一样，最左边是「<」；
-     * 打开后联想时换成 ⊗。取消按钮关着时（11-23 他）这一格放到最右边，点一下只关掉联想、
-     * 键盘留着，关掉后同一格是收起键盘；这个开关关掉时那里照旧是 ▾。
+     * 联想关闭键用叉号（用户 11-03，默认关）：默认布局里它只管左边那格——取消按钮开着时联想词换成 ⊗；
+     * 经典布局里它管最右那格（11-23 他）：上屏出联想后点一下只关掉联想、键盘留着，同一格接着是收起键盘。
+     * 关掉它，联想时两边都是原来的样子。
      */
     fun isAssociationCancelCross(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_ASSOCIATION_CANCEL_CROSS, false)

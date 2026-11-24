@@ -32,6 +32,9 @@ internal class BubbleEditorField @JvmOverloads constructor(
     /** 光标或选区变了（点按放光标、程序化插入、删字）：面板据此把光标滚回可视区。 */
     var onCaretChanged: (() -> Unit)? = null
 
+    /** 这一下按到了这个框（面板里有两个框时，按键接着往这个框里打）。 */
+    var onPressed: (() -> Unit)? = null
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -53,6 +56,7 @@ internal class BubbleEditorField @JvmOverloads constructor(
                 downX = event.x
                 downY = event.y
                 yieldedToParent = false
+                onPressed?.invoke()
                 // 不拦外层：需要时让 Compose 的滚动把这一根手指拿走。
                 parent?.requestDisallowInterceptTouchEvent(false)
             }

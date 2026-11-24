@@ -708,6 +708,8 @@ data class KeyboardInputActions(
     val fieldNativeModeId: String? = null,
     val onSwitchSchema: ((String) -> Unit)? = null,
     val onCommitText: ((String) -> Unit)? = null,
+    /** 按一下键的反馈（音效 + 触感，尊重设置）：键盘自己的动作（如长按气泡打开编辑）要像按键一样响一下时用。 */
+    val onKeyFeedbackEffect: ((String) -> Unit)? = null,
     val isVoiceMode: Boolean = false,
     val voiceSticky: Boolean = false,
     val onCommitExactText: ((String) -> Unit)? = null,

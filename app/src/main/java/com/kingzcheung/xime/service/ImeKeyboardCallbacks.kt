@@ -172,6 +172,8 @@ internal fun rememberImeKeyboardCallbacks(
                 else service.predictionManager.invalidatePendingPredictions()
                 service.feedbackManager.performKeyPressDownEffect(key, view)
             },
+            // 键盘自己的动作（长按气泡往上推打开编辑）要像按那个键一样响一下：音效、触感都走按键那条路。
+            onKeyFeedbackEffect = { key -> service.feedbackManager.performKeyPressEffect(keyType = key, view = view) },
             onKeyRelease = { key ->
                 service.feedbackManager.hapticFeedback(view, keyUp = true, type = KeyFeedbackType.fromKey(key))
             },

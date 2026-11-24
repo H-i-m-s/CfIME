@@ -118,7 +118,7 @@ class BubbleMotionTest {
     @Test fun highlightSlidesBetweenChoices() {
         val first = highlightCenter(paint(longPressData(0)))
         val second = highlightCenter(paint(longPressData(1)))
-        val between = highlightCenter(paint(longPressData(0).copy(selectedPosition = 0.5f)))
+        val between = highlightCenter(paint(longPressData(0).copy(selectedCellX = 0.5f)))
         assertTrue(second > first + 10)
         // 动画中途的高亮在两项正中间，不是一下跳过去。
         assertEquals((first + second) / 2, between, 2.0)
@@ -126,7 +126,7 @@ class BubbleMotionTest {
 
     @Test fun restingFrameIsTheSelectedItemAndFullyTransparentDrawsNothing() {
         // 静止时高亮就在所选项上：动画值缺省等于选中项，静止画面与原来一致。
-        assertEquals(1f, longPressData(1).selectedPosition)
+        assertEquals(1f, longPressData(1).selectedCellX)
         assertEquals(1f, longPressData(1).reveal)
         assertEquals(1f, longPressData(1).alpha)
         val blank = paint(longPressData(1).copy(alpha = 0f))

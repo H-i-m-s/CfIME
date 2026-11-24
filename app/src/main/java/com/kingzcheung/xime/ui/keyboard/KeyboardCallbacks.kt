@@ -112,6 +112,11 @@ data class KeyboardCallbacks(
     val onExpandClipboardImages: (() -> Unit)? = null,
     val onCollapseClipboardImages: (() -> Unit)? = null,
     val onCommitText: ((String) -> Unit)? = null,
+    /**
+     * 按一下键的反馈（音效 + 触感，走 FeedbackManager，尊重用户的音效/振动设置）：
+     * 键盘自己的动作（如长按气泡往上推打开编辑）要像按那个键一样响一下时用，[String] 是键名。
+     */
+    val onKeyFeedbackEffect: ((String) -> Unit)? = null,
     val onDeleteText: ((Int) -> Unit)? = null,
     val onKeyboardResize: (() -> Unit)? = null,
     val onReloadConfig: (() -> Unit)? = null,

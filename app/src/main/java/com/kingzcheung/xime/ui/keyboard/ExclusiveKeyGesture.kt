@@ -35,17 +35,22 @@ internal data class KeyGestureActions(
     val longPressItems: List<String> = emptyList(),
     val longPressDrawableIds: List<Int> = emptyList(),
     /**
-     * 气泡已经出来后，手指从按下点往上再推 [KEY_LONG_PRESS_EDIT_DRAG_DP] 时调它（打开这一键的长按气泡符号编辑面板）。
+     * 气泡已经出来后，手指从按下点往上走 [longPressEditDragPx] 像素就调它（打开这一键的长按气泡符号编辑面板）。
      * 调过之后这一次手势就结束了：抬手不上屏候选、也不走上滑动作。只在「长按气泡」的字母键、合并键上有。
      */
     val onLongPressEdit: (() -> Unit)? = null,
+    /**
+     * 往上推多少算「要编辑」（像素）。来源：气泡本身高度 + 上方再两个气泡高，共三个气泡主体高度，
+     * 按键帽放大时跟着放大（见 [bubbleBodyHeightPx]）；0 时不触发（没有编辑的键）。
+     */
+    val longPressEditDragPx: Float = 0f,
     val keyWidth: Float = 1f,
     /**
-     * 长按选项条在这个键自己坐标里的位置（左边相对按键左边），和气泡画的同一份
-     * （[KeyboardKeyMetrics.longPressMenuCells]）。三项以上时手指在哪一格上就选哪一格，长按到点时就选手指下面那格；
-     * 没给时按键宽均分（旧算法）。参数是项数、是不是图标项。
+     * 长按菜单的格子在键自己坐标里的位置（[KeyboardKeyMetrics.longPressMenuGrid]）。
+     * 三项以上时手指在哪一格上就选哪一格，长按到点时就选手指下面那格；
+     * 没给时按键宽均分（旧算法）。参数是项数、是不是图标项。四项以内是一条单行，五项起是网格。
      */
-    val longPressMenuCells: ((Int, Boolean) -> LongPressMenuCells)? = null,
+    val longPressMenuGrid: ((Int, Boolean) -> LongPressMenuGrid)? = null,
     /**
      * 长按到点时要排在手指底下、默认选中的项，按先后（26 键字母键：先大写、再小写，见 [letterMenuCenterItems]）。
      * 第一项放在手指下那格并选中，后面的挨着放，其余项按原顺序从左往右填剩下的格（[arrangeLongPressMenu]）。空的照旧。
@@ -137,12 +142,11 @@ internal fun KeyGestureActions.longPressDelayMillis(systemTimeoutMillis: Long): 
     else longPressTimeoutMillis ?: if (longPressItems.isNotEmpty()) 400L else systemTimeoutMillis
 
 /**
- * 长按气泡出来后，手指从按下点往上推多少（dp）算「要编辑这一键的长按候选」：
- * 手机上差不多一个键高，比手指在气泡条里横向划一格（一个键宽）明显大、往右滑选候选时往上抖一下碰不到；
- * 又不用抬很高，拇指刚按住就能往上带一点。只在长按到点、气泡已经出来之后才看这个位移，
- * 不碰长按之前的拂动、上下滑（那些走 verticalDrag）。
+ * 长按气泡出来后，手指从按下点往上走完「气泡本身 + 上方两个气泡」就算「要编辑这一键的长按候选」。
+ * 三个气泡主体高（[com.kingzcheung.xime.keyboard.KeyboardDimensions.BubbleHeightDown]），
+ * 按键帽放大时跟着放大，所以按像素算：见 [KeyGestureActions.longPressEditDragPx] 和 [bubbleBodyHeightPx]。
  */
-internal const val KEY_LONG_PRESS_EDIT_DRAG_DP = 56f
+internal const val LONG_PRESS_EDIT_DRAG_BUBBLES = 3f
 
 /**
  * [reserveDragForGlide]：这个键上的拖动留给滑行（九键滑行、26 键英文/中文滑行），键自己不做上下滑、拂动。
@@ -188,15 +192,12 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var items = actions.longPressItems
         // 气泡出来后往上推到位、已经叫过编辑面板：这一次手势不再上屏任何东西。
         var editOpened = false
-        val editDragThreshold = KEY_LONG_PRESS_EDIT_DRAG_DP.dp.toPx()
-        // 三项以上的长按菜单（西欧字母、拼音声调，七八个变音）：每格按画出来的格宽算，起点是手指下的那格。
+        val editDragThreshold = actions.longPressEditDragPx
+        // 三项以上的长按菜单（西欧字母、拼音声调，七八个变音）：每格按画出来的格子算，起点是手指下那格。
         // 以前整条挤在一个键宽里，八项时手指挪八分之一个键就换一格（用户 11-15）。两项（上下角标）照旧。
-        val cellsFor = actions.longPressMenuCells?.takeIf { items.size > 2 }
-        var menuCells: LongPressMenuCells? = null
-        // 文字长按菜单（[KeyGestureActions.longPressTextMenu]）：默认项第几格、每格多宽、长按到点时手指在哪。
-        var menuAnchor = 0
-        var menuCellWidth = 0f
-        var menuAnchorX = 0f
+        // 五项起画成网格（[KeyboardKeyMetrics.longPressGridShape]）。
+        val gridFor = actions.longPressMenuGrid?.takeIf { items.size > 2 }
+        var menuGrid: LongPressMenuGrid? = null
         var lastX = down.position.x
         var lastY = down.position.y
         val longPressDelay = actions.longPressDelayMillis(viewConfiguration.longPressTimeoutMillis)
@@ -205,8 +206,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             longPressed = true
             actions.onLongPressFeedback()
             if (items.isNotEmpty()) {
-                menuCells = cellsFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
-                menuCells?.let { selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(lastX, it, items.size) }
+                menuGrid = gridFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
+                menuGrid?.let { selectedIndex = KeyboardKeyMetrics.longPressMenuIndex(lastX, lastY, it, items.size) }
                 if (actions.longPressCenterItems.isNotEmpty()) {
                     // 两项（[k, K]）没有分格、从第一项起选：大写排第一就是默认选中，往右滑选小写。
                     items = arrangeLongPressMenu(items, actions.longPressCenterItems, selectedIndex)
@@ -312,14 +313,16 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     // 气泡已经出来了：往上推到位就是去编辑（不是选候选），推不到位照旧横向选。
                     if (editOpened) {
                         // 已经叫过面板：这一根手指剩下的事都不算（不换选中、不上屏）。
-                    } else if (actions.onLongPressEdit != null && -dy >= editDragThreshold) {
+                    } else if (actions.onLongPressEdit != null && actions.longPressEditDragPx > 0f &&
+                        -dy >= editDragThreshold) {
                         editOpened = true
-                        // 气泡收掉，接下来是面板出来；不再报长按状态，免得手指还按着时气泡跟着手指横向跳。
+                        // 气泡收掉，接下来是面板出来；不再报长按状态，免得手指还按着时气泡跟着手指跳。
                         actions.onPreview(SwipeState())
                         actions.onLongPressEdit.invoke()
                     } else {
-                        selectedIndex = menuCells?.let { KeyboardKeyMetrics.longPressMenuIndex(change.position.x, it, items.size) }
-                            ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
+                        selectedIndex = menuGrid?.let {
+                            KeyboardKeyMetrics.longPressMenuIndex(change.position.x, change.position.y, it, items.size)
+                        } ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
                             longPressItems = items, selectedLongPressIndex = selectedIndex,
                             longPressDrawableIds = actions.longPressDrawableIds))

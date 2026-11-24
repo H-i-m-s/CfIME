@@ -1,22 +1,29 @@
 [submodule "librime"]
 	path = app/src/main/jni/librime
 	url = https://github.com/ximeiorg/librime.git
+	ignore = dirty
 [submodule "app/src/main/jni/snappy"]
 	path = app/src/main/jni/snappy
 	url = https://github.com/google/snappy.git
+	ignore = dirty
 [submodule "app/src/main/jni/librime-lua"]
 	path = app/src/main/jni/librime-lua
 	url = https://github.com/hchunhui/librime-lua.git
+	ignore = dirty
 [submodule "app/src/main/jni/librime-lua-deps"]
 	path = app/src/main/jni/librime-lua-deps
 	url = https://github.com/hchunhui/librime-lua.git
 	branch = thirdparty
+	ignore = dirty
 [submodule "app/src/main/jni/librime-octagram"]
 	path = app/src/main/jni/librime-octagram
 	url = https://github.com/lotem/librime-octagram.git
+	ignore = dirty
 [submodule "app/src/main/jni/librime-predict"]
 	path = app/src/main/jni/librime-predict
 	url = https://github.com/rime/librime-predict.git
+	ignore = dirty
 [submodule "app/src/main/assets/rime"]
 	path = app/src/main/assets/rime
 	url = https://github.com/kingzcheung/rime-wubi.git
+	ignore = dirty

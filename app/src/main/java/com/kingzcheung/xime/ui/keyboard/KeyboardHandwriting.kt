@@ -106,8 +106,14 @@ internal fun Modifier.keyboardHandwriting(
                 }
             }
 
-            tracker.down(down.position.x, down.position.y, down.uptimeMillis)
+            val downDecision = tracker.down(down.position.x, down.position.y, down.uptimeMillis)
             cachePoint(StrokePoint(down.position.x, down.position.y, down.uptimeMillis, false, 1f))
+            // 会话中这一笔落在字母区（tracker 直接 Claim）：down 就消费掉，按键连按下高亮都不该有。
+            if (downDecision == Decision.Claim) {
+                claimed = true
+                openStroke()
+                down.consume()
+            }
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)

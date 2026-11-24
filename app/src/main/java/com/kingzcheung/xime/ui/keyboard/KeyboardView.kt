@@ -1221,10 +1221,17 @@ fun KeyboardView(
             }
             // 键盘手写：26 键（及其变体）在中文、英文下可以整块键盘写字，候选同样走这条队列。
             // 假名九键不出（KeyboardLayout 里也只给中文、英文两个分支接回调）。
+            // 拼音组合中（候选区是拼音）一律不手写：开始打字之后，手写既不能接管触摸，也不能把候选摆上去。
+            val handwritingBlocked = remember { derivedStateOf { candidateState.value.isComposing } }
             val keyboardHandwritingActive = inputPreferences.keyboardHandwriting &&
+                !handwritingBlocked.value &&
                 state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
                 (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
                     state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+            // 一开始拼音就把还没确认的手写候选丢掉：否则拼音上屏后它们会再冒出来。
+            LaunchedEffect(handwritingBlocked.value) {
+                if (handwritingBlocked.value) clearHandwriting()
+            }
             val showHandwritingCandidates = (isHandwritingPage || keyboardHandwritingActive) && handwritingCandidates.isNotEmpty()
             // 中文手写候选的注释是读音（带声调），忘了读音的字写出来对一下；释义模式下也显示读音。
             val handwritingChinese = (isHandwritingPage || keyboardHandwritingActive) && state.inputProfile.language == InputLanguage.CHINESE
@@ -2206,6 +2213,7 @@ fun KeyboardView(
                                 keyboardState = keyboardState,
                                 uiState = stableUnderlayState,
                                 candidateState = candidateState,
+                                handwritingBlocked = handwritingBlocked,
                                 viewModel = viewModel,
                                 callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                     else callbacks,
@@ -2234,9 +2242,12 @@ fun KeyboardView(
                                 modifier = Modifier.weight(1f).then(cursorMod),
                                 t9Controller = t9Controller,
                                 // 键盘手写：字母键上写出来的字和手写页一样进这条候选队列（同一个 handwritingPending）。
+                                // 拼音组合中不接：已经开始打拼音，手写结果不能盖掉拼音候选。
                                 onKeyboardHandwriting = { segments ->
-                                    handwritingPending.append(segments)
-                                    refreshHandwritingCandidates()
+                                    if (!handwritingBlocked.value) {
+                                        handwritingPending.append(segments)
+                                        refreshHandwritingCandidates()
+                                    }
                                 },
                             )
                             BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)

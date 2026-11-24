@@ -85,8 +85,9 @@ internal fun formulaPreviewBand(canvasHeight: Dp): FormulaPreviewBand =
 /** 并排书写（日语、英文）一次最多切出的字数：一个单词、一小句。 */
 private const val SIDE_BY_SIDE_MAX_CHARS = 12
 
-/** 笔迹淡出：停笔后进度按这个速率走，走满 0.75（即到 [INK_FADE_FLOOR]）约 1.2 秒。 */
-private const val INK_FADE_MS = 1600f
+/** 笔迹淡出：抬手时整片先掉 [INK_FADE_STEP]（讯飞抬手那一下），之后每帧按 [INK_FADE_MS] 匀速走，到 [INK_FADE_FLOOR] 停。 */
+private const val INK_FADE_STEP = 0.19f
+private const val INK_FADE_MS = 1050f
 private const val INK_FADE_FLOOR = 0.25f
 
 /**
@@ -340,7 +341,11 @@ fun HandwritingKeyboardLayout(
     val inkBorn = remember { mutableStateListOf<Float>() }
     LaunchedEffect(session.strokes.size) {
         while (inkBorn.size > session.strokes.size) inkBorn.removeAt(inkBorn.lastIndex)
-        while (inkBorn.size < session.strokes.size) inkBorn.add(inkFadeProgress.floatValue)
+        if (inkBorn.size < session.strokes.size) {
+            // 新笔抬手：先记下它落笔时的进度，再让整片立刻掉一层（对应讯飞 v() 里那次 drawPaint）
+            while (inkBorn.size < session.strokes.size) inkBorn.add(inkFadeProgress.floatValue)
+            if (inkFadeEnabled && !formulaActive) inkFadeProgress.floatValue += INK_FADE_STEP
+        }
         if (session.strokes.isEmpty()) inkFadeProgress.floatValue = 0f
     }
     LaunchedEffect(inkFadeEnabled, formulaActive, session.phase, session.strokes.size) {

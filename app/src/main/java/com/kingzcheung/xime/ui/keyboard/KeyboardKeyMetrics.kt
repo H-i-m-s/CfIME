@@ -197,7 +197,8 @@ internal object KeyboardKeyMetrics {
             return (letterRow * columns + letter).coerceIn(0, items.size - 1)
         }
         val column = if (grid.cellWidth > 0f)
-            (kotlin.math.floor(anchorColumnF) + (dx / grid.cellWidth).roundToInt()).coerceIn(0, columns - 1)
+            (kotlin.math.floor(anchorColumnF) + (dx / grid.cellWidth).roundToInt()).toInt()
+                .coerceIn(0, columns - 1)
         else 0
         val raw = (row * columns + column).coerceIn(0, items.size - 1)
         return nearestFilledIndex(items, raw, columns)

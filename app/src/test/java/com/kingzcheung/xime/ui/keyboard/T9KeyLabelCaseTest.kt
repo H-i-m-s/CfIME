@@ -109,10 +109,10 @@ class T9KeyLabelCaseTest {
     }
 
     /**
-     * 11-24 参照图：长按 5 弹出「J K L 5 j k l」，数字默认选中，不挪手松开上屏数字（不进拼音）。
-     * 用户 11-23 的问题（写大写 K 却进拼音 k）也不再有：大写直接上屏大写，小写才进拼音。
+     * 用户 11-24：气泡里字母显示跟随键帽（键帽大写就显示 J K L），选中送进拼音的仍是布局原值（小写 j/k/l）。
+     * 11-23 那版是「气泡一律小写」，11-24 改成显示的归显示、送出的归送出。
      */
-    @Test fun longPressMenuShowsUpperDigitLowerAndDefaultsToDigit() {
+    @Test fun longPressMenuShowsUppercaseLikeKeyFace() {
         // 气泡是画在画布上的（SwipeBubble 用 drawText），语义树里找不到字：直接看按键交给气泡的那份列表（同 NumberRowLongPressTest）。
         val menus = mutableListOf<List<String>>()
         val picked = mutableListOf<String>()
@@ -139,16 +139,8 @@ class T9KeyLabelCaseTest {
         rule.onNodeWithText("JKL", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 900L) }
         rule.waitForIdle()
         assertTrue("弹出了气泡：$menus", menus.isNotEmpty())
-        assertTrue("气泡照参照图排：$menus", menus.all { it == listOf("J", "K", "L", "5", "j", "k", "l") })
-        rule.runOnIdle {
-            assertEquals("不挪手松开上屏数字", listOf("5"), committed.toList())
-            assertTrue("没进拼音：$picked", picked.isEmpty())
-        }
-    }
-
-    @Test fun longPressMenuRowIsUpperDigitLower() {
-        assertEquals(listOf("J", "K", "L", "5", "j", "k", "l"), t9LongPressMenu(listOf("J", "K", "L"), "5"))
-        assertEquals(listOf("P", "Q", "R", "S", "7", "p", "q", "r", "s"), t9LongPressMenu(listOf("P", "Q", "R", "S"), "7"))
+        assertTrue("气泡里是大写 J K L：$menus", menus.all { it == listOf("J", "K", "L") })
+        rule.runOnIdle { assertTrue("长按选中后送出原值：$picked", picked.single() in setOf("J", "K", "L")) }
     }
 
     @Test fun longPressMenuHelperIsAlwaysLowercase() {

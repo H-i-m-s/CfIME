@@ -1389,6 +1389,9 @@ fun KeyboardView(
             // 气泡和「紧贴候选上方」的小签点开后，都是同一个原来的编辑条，浮在键盘上方（11-21 他要求小签点开也恢复原样，不缩小）。
             drawPreeditEditor?.invoke()
 
+            // 长按气泡最右那格「编辑」打开的面板：同样是键盘窗口里的浮层，浮在键盘上方。
+            LongPressBubbleEditor()
+
             // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。
             var visibleBarAssociations by remember(singleCharFilter) { mutableStateOf(emptyList<String>()) }
             var visibleBarCandidates by remember(singleCharFilter) { mutableStateOf(emptyList<String>()) }

@@ -192,6 +192,14 @@ object ToolPanelEditTextHolder {
 }
 
 /**
+ * 长按气泡符号编辑面板的输入框 holder：面板开着时键盘的按键打到它上面（和 [ToolPanelEditTextHolder] 一样），
+ * 面板关掉就清空（见 [com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditor]）。
+ */
+object LongPressBubbleEditTextHolder {
+    @Volatile var editText: android.widget.EditText? = null
+}
+
+/**
  * T9 九键 partial commit 段：右选部分提交时累积的（文本, 拼音）对。
  * 文本用于 preedit 拼接与上屏，拼音用于用户词典调频/回滚，两者同源同步维护。
  */

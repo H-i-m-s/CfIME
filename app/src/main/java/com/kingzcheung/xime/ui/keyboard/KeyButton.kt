@@ -110,6 +110,8 @@ data class SwipeState(
     val longPressItems: List<String> = emptyList(),
     val selectedLongPressIndex: Int = 0,
     val longPressDrawableIds: List<Int> = emptyList(),
+    /** 气泡条最右多一格「编辑」（字母键、合并键）：下标等于 [longPressItems].size 时算这一格。 */
+    val longPressEditCell: Boolean = false,
     val keyFlick: KeyFlickPreview? = null,
 )
 
@@ -340,6 +342,11 @@ fun SwipeableKeyButton(
     /** 长按到点时排在手指下、默认选中的项（见 [KeyGestureActions.longPressCenterItems]）。 */
     longPressCenterItems: List<String> = emptyList(),
     longPressDrawableIds: List<Int>? = null,
+    /**
+     * 气泡最右多一格铅笔（「编辑」长按气泡符号），松手停在那格时调它，不上屏候选。
+     * 只在长按气泡本身有候选时出现（[longPressItems] 非空）。
+     */
+    onLongPressEdit: (() -> Unit)? = null,
     /** 拂动选字母：依次为左、上、右、下（缺的方向保留原手势），长按执行 [onFlickLongPress]。 */
     flickLetters: List<String>? = null,
     onFlickLetter: ((String) -> Unit)? = null,
@@ -468,6 +475,8 @@ fun SwipeableKeyButton(
             keyboard?.width, with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() })
         cells.copy(left = cells.left - keyLeft)
     }
+    // 「编辑」格只在长按气泡本身有候选时有：它在渲染和选中里多占一格，不写进配置（见 [KeyGestureActions.longPressEditCell]）。
+    val longPressEdit = onLongPressEdit?.takeIf { !longPressItems.isNullOrEmpty() }
     val gestureActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
@@ -526,7 +535,10 @@ fun SwipeableKeyButton(
         freeDirection = letters != null,
         // 横滑动作（如九键 0 键左滑「上一项」）和上下滑一样在键内渐变，不再弹旧的滑动浮窗（用户 10-24）。
         inlineHorizontalPreview = true,
-        longPressDrawableIds = longPressDrawableIds.orEmpty(),
+        longPressDrawableIds = longPressDrawableIds.orEmpty() +
+            (if (longPressEdit != null) listOf(com.kingzcheung.xime.R.drawable.ic_long_press_edit) else emptyList()),
+        longPressEditCell = longPressEdit != null,
+        onLongPressEdit = longPressEdit,
         keyWidth = buttonBounds.width,
         longPressMenuCells = longPressMenuCells,
         onLongPressSelect = onLongPressSelect,

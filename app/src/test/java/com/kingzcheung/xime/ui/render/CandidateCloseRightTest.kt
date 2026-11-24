@@ -26,9 +26,10 @@ import org.robolectric.annotation.Config
 import kotlin.math.abs
 
 /**
- * 设置「候选栏右边的键」选「关闭」（11-22 他定功能，11-23 改名）：全面屏手势的人要「不管什么时候点右边同一个位置都能收起键盘」。
- * 存的还是 candidate_swipe_expand + candidate_close_on_right 两个开关都开：打字时右边「×」取消输入，出联想时「×」关联想，回到空闲同一个位置是收起键盘；左边不放「<」。
- * 没选右边（默认）或开关关着时照旧。
+ * 候选栏两种用法（11-24 他定）：「默认」= 上游 1.15.106（左「‹」取消、右 ▾/▴），
+ * 「经典」= 左边不放「‹」，打字时候选词右边照旧 ▾/▴，只有上屏完的联想词换成 ⊗
+ * （点一下只关掉联想、键盘留着，同一格接着是收起键盘）。
+ * 「经典」存成 candidate_close_on_right，和「左右滑展开候选」互不影响（不再锁滑）。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -41,108 +42,97 @@ class CandidateCloseRightTest {
     @After fun reset() {
         prefs.edit().remove(SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND)
             .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT)
-            .remove(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES)
+            .remove(SettingsPreferences.KEY_ASSOCIATION_CANCEL_CROSS)
             .remove(SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON).commit()
     }
 
     private val typing = CandidateBarState.ChineseCandidates(listOf("这样就很好", "这样就"), inputText = "zheyangjiuhenhao", hasMore = true)
     private val association = CandidateBarState.AssociationOnly(listOf("，", "啊", "了"), hasMore = true)
 
-    @Test fun samePlaceClosesPredictionThenHidesKeyboard() {
-        SettingsPreferences.setCandidateSwipeExpand(context, true)
-        SettingsPreferences.setCandidateCloseOnRight(context, true)
+    /** 经典：打字时右边是 ▾，左边没有「‹」；上屏出联想后同一处换成 ⊗，点一下只关联想，空闲后同一处是收起键盘。 */
+    @Test fun classicTurnsTheRightCellIntoCrossOnlyForPredictions() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        SettingsPreferences.setAssociationCancelCross(context, true)
         val state = mutableStateOf<CandidateBarState>(typing)
-        var cancels = 0
+        var clears = 0
         var hides = 0
+        var cancels = 0
         rule.setContent {
             CandidateBar(state = state.value, visuals = visuals,
                 callbacks = CandidateBarCallbacks(onCandidateSelect = { state.value = association },
-                    onCancelInput = { cancels++; state.value = CandidateBarState.Idle },
-                    onShowMoreCandidates = {}, onHideKeyboard = { hides++ }),
+                    onCancelInput = { cancels++ },
+                    onShowMoreCandidates = {}, onClearAssociation = { clears++; state.value = CandidateBarState.Idle },
+                    onHideKeyboard = { hides++ }),
                 showPreeditPreview = false, modifier = Modifier.width(400.dp))
         }
-        // 打字：右边「×」取消输入，左边没有「<」，右边也没有单独的收起键。
-        rule.onNodeWithTag("candidate-close-right").assertExistsWithDescription("取消输入")
-        rule.onNodeWithTag("candidate-hide").assertDoesNotExist()
-        val typingX = centerX("candidate-close-right")
-        // 上屏出联想：同一处是「×」关联想。
+        // 打字：右边照旧 ▾ 展开，左边没有取消键。
+        rule.onNodeWithTag("candidate-expansion").assertExists()
+        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
+        rule.onNodeWithContentDescription("取消输入", useUnmergedTree = true).assertDoesNotExist()
+        // 上屏出联想：同一格换成 ⊗，展开箭头让位。
         rule.onNodeWithTag("bar-candidate:0", useUnmergedTree = true).performClick()
-        rule.onNodeWithTag("candidate-close-right").assertExistsWithDescription("关闭联想")
-        rule.onNodeWithTag("association-cancel").assertDoesNotExist()
-        val predictionX = centerX("candidate-close-right")
-        rule.onNodeWithTag("candidate-close-right").performClick()
-        rule.runOnIdle { assertEquals(1, cancels); assertEquals(0, hides) }
+        rule.onNodeWithTag("association-close-right").assertExistsWithDescription("关闭联想")
+        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
+        val crossX = centerX("association-close-right")
+        rule.onNodeWithTag("association-close-right").performClick()
+        rule.runOnIdle { assertEquals(1, clears); assertEquals(0, cancels); assertEquals(0, hides) }
         // 回到空闲：同一处是收起键盘。
         val idleX = centerX("toolbar-hide")
         rule.onNodeWithTag("toolbar-hide").performClick()
         rule.runOnIdle { assertEquals(1, hides) }
         val dp = rule.density.density
-        assertTrue("打字 $typingX / 联想 $predictionX / 空闲 $idleX 应在同一处",
-            abs(typingX - predictionX) < 1f && abs(typingX - idleX) < 4f * dp)
+        assertTrue("联想 $crossX / 空闲 $idleX 的键应在同一处", abs(crossX - idleX) < 4f * dp)
     }
 
-    /** 「经典」开了左右滑（11-23 他选：滑单独做开关，经典也能滑）：右边照旧是 ▾，左边照旧是「‹」。 */
-    @Test fun classicWithSwipeKeepsTheArrow() {
-        SettingsPreferences.setCandidateSwipeExpand(context, true)
-        assertEquals(false, SettingsPreferences.isCandidateCloseOnRight(context))
+    /** 经典：叉号开关关着，联想时右边照旧是 ▾，没有 ⊗。 */
+    @Test fun classicWithCrossOffKeepsTheArrow() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        SettingsPreferences.setAssociationCancelCross(context, false)
         rule.setContent {
-            CandidateBar(state = typing, visuals = visuals,
-                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {}, onShowMoreCandidates = {}, onHideKeyboard = {}),
+            CandidateBar(state = association, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
+                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
                 showPreeditPreview = false, modifier = Modifier.width(400.dp))
         }
-        rule.onNodeWithTag("candidate-close-right").assertDoesNotExist()
-        rule.onNodeWithTag("candidate-hide").assertDoesNotExist()
+        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
         rule.onNodeWithTag("candidate-expansion").assertExists()
-        rule.onNodeWithContentDescription("取消输入", useUnmergedTree = true).assertExists()
     }
 
-    /** 「关闭」不看「候选栏取消按钮」：那个开关只管「展开」时左边的「‹」，「关闭」下设置里也不显示它。 */
-    @Test fun closeModeIgnoresTheCancelSwitch() {
-        SettingsPreferences.setCandidateSwipeExpand(context, true)
-        SettingsPreferences.setCandidateCloseOnRight(context, true)
-        SettingsPreferences.setShowCandidateCancelButton(context, false)
+    /** 经典不看「候选栏取消按钮」：那个开关只管「默认」时左边的「‹」，经典下设置里也不显示它。 */
+    @Test fun classicIgnoresTheCancelSwitch() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        SettingsPreferences.setShowCandidateCancelButton(context, true)
         rule.setContent {
             CandidateBar(state = typing, visuals = visuals,
-                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {}, onShowMoreCandidates = {}, onHideKeyboard = {}),
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
+                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
                 showPreeditPreview = false, modifier = Modifier.width(400.dp))
         }
-        rule.onNodeWithTag("candidate-close-right").assertExistsWithDescription("取消输入")
-        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
-    }
-
-    /** 「收键盘」（= 1.15.103，11-24）：打字、联想时右边都是收起键盘，左边「‹」取消，没有 ▾。 */
-    @Test fun hideModeRightAlwaysHidesTheKeyboard() {
-        SettingsPreferences.setCandidateRightKey(context, com.kingzcheung.xime.settings.CandidateRightKey.HIDE)
-        assertEquals(true, SettingsPreferences.isCandidateSwipeExpand(context))
-        val state = mutableStateOf<CandidateBarState>(typing)
-        var cancels = 0
-        var hides = 0
-        rule.setContent {
-            CandidateBar(state = state.value, visuals = visuals,
-                callbacks = CandidateBarCallbacks(onCandidateSelect = { state.value = association },
-                    onCancelInput = { cancels++ }, onShowMoreCandidates = {}, onHideKeyboard = { hides++ }),
-                showPreeditPreview = false, modifier = Modifier.width(400.dp))
-        }
-        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
-        rule.onNodeWithTag("candidate-close-right").assertDoesNotExist()
-        rule.onNodeWithContentDescription("取消输入", useUnmergedTree = true).assertExists()
-        rule.onNodeWithTag("candidate-hide").performClick()
-        rule.runOnIdle { assertEquals(1, hides); assertEquals(0, cancels) }
-        rule.onNodeWithTag("bar-candidate:0", useUnmergedTree = true).performClick()
-        rule.onNodeWithTag("candidate-hide").performClick()
-        rule.runOnIdle { assertEquals(2, hides); assertEquals(0, cancels) }
-    }
-
-    @Test fun rightChoiceDoesNothingWhileSwipeExpandIsOff() {
-        SettingsPreferences.setCandidateCloseOnRight(context, true)
-        rule.setContent {
-            CandidateBar(state = typing, visuals = visuals,
-                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {}, onShowMoreCandidates = {}, onHideKeyboard = {}),
-                showPreeditPreview = false, modifier = Modifier.width(400.dp))
-        }
-        rule.onNodeWithTag("candidate-close-right").assertDoesNotExist()
-        rule.onNodeWithTag("candidate-hide").assertDoesNotExist()
+        rule.onNodeWithContentDescription("取消输入", useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithTag("candidate-expansion").assertExists()
+    }
+
+    /** 默认：左边照旧「‹」，右边照旧 ▾，联想态最右不放 ⊗。 */
+    @Test fun defaultKeepsTheLeftCancelAndTheRightArrow() {
+        SettingsPreferences.setAssociationCancelCross(context, true)
+        rule.setContent {
+            CandidateBar(state = association, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
+                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
+                showPreeditPreview = false, modifier = Modifier.width(400.dp))
+        }
+        rule.onNodeWithTag("association-cancel-cross").assertExists()
+        rule.onNodeWithTag("candidate-expansion").assertExists()
+        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
+    }
+
+    /** 「经典」和「左右滑展开候选」互不影响：选经典不改左右滑。 */
+    @Test fun classicDoesNotTouchTheSwipeSwitch() {
+        SettingsPreferences.setCandidateSwipeExpand(context, false)
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        assertEquals(false, SettingsPreferences.isCandidateSwipeExpand(context))
+        SettingsPreferences.setCandidateSwipeExpand(context, true)
+        assertEquals(true, SettingsPreferences.isCandidateClassicLayout(context))
     }
 
     private fun centerX(tag: String): Float = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center.x

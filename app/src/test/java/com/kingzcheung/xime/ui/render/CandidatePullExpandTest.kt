@@ -97,31 +97,27 @@ class CandidatePullExpandTest {
         rule.runOnIdle { assertEquals(1, backs); assertEquals(false, expanded.value) }
     }
 
-    /** 「右边一处关」：右边不放 ▾/▴，打字、展开着右边都是关（这里没有取消键，就是收起键盘），展开收起靠滑。 */
-    @Test fun rightCloseModeHasNoArrow() {
-        SettingsPreferences.setCandidateCloseOnRight(ApplicationProvider.getApplicationContext(), true)
+    /** 「经典」（11-24 他定）：打字时候选词右边照旧 ▾/▴，往左拉照样展开，左边没有取消键。 */
+    @Test fun classicLayoutKeepsTheArrowWhileTyping() {
+        SettingsPreferences.setCandidateClassicLayout(ApplicationProvider.getApplicationContext(), true)
         val expanded = mutableStateOf(false)
-        var hides = 0
         rule.setContent {
             CandidateBar(state = CandidateBarState.ChineseCandidates(listOf("你好", "你"), inputText = "nihao", hasMore = true),
                 candidatePageExpanded = expanded.value, visuals = visuals,
-                // 没有取消回调的宿主：右边那一格直接是收起键盘。
-                callbacks = CandidateBarCallbacks(onCandidateSelect = {},
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
                     onShowMoreCandidates = { expanded.value = true },
                     onCollapseCandidates = { expanded.value = false },
-                    onBack = { expanded.value = false }, onHideKeyboard = { hides++ }),
+                    onBack = { expanded.value = false }, onHideKeyboard = {}),
                 showPreeditPreview = false, modifier = Modifier.width(360.dp))
         }
-        rule.onNodeWithTag("candidate-expansion", useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithTag("candidate-hide").performClick()
-        rule.runOnIdle { assertEquals(1, hides); assertEquals(false, expanded.value) }
+        rule.onNodeWithTag("candidate-expansion").performClick()
+        rule.runOnIdle { assertEquals(true, expanded.value) }
+        rule.onNodeWithTag("candidate-expansion").performClick()
+        rule.runOnIdle { assertEquals(false, expanded.value) }
+        // 选经典不锁左右滑（11-24），这个测例前面已经把滑开着，往左拉照样展开。
         rule.onNodeWithTag("candidate-pull-expand", useUnmergedTree = true).pullAcross()
         rule.runOnIdle { assertEquals(true, expanded.value) }
-        rule.onNodeWithTag("candidate-expansion", useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithTag("candidate-hide").performClick()
-        rule.runOnIdle { assertEquals(2, hides) }
-        rule.onNodeWithTag("candidate-pull-expand", useUnmergedTree = true).pullAcross(leftward = false)
-        rule.runOnIdle { assertEquals(false, expanded.value) }
+        rule.onNodeWithContentDescription("取消输入", useUnmergedTree = true).assertDoesNotExist()
     }
 
     /** 11-24 他：「改成两边滑都可以展开收起」：往左、往右拉过门槛都展开；展开着往左、往右拉都收回。 */

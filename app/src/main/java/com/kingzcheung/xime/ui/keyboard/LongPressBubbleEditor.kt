@@ -7,7 +7,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.widget.EditText
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -45,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -68,6 +68,7 @@ import com.kingzcheung.xime.settings.LongPressBubbleSymbols
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * 长按气泡最右那格「编辑」打开的面板：改这一键长按气泡里的候选，一行一个上屏文本。
@@ -78,6 +79,9 @@ import kotlinx.coroutines.withContext
  * 面板是键盘窗口里的一个 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
  * 没有遮罩，也不抢焦点（`focusable = false`）——键盘不会被压暗，输入法窗口的焦点还在，
  * 按键照旧走 ImeKeyRouter，那时候它们被打进面板的输入框（[LongPressBubbleEditTextHolder]，程序化插入，不靠 EditText 有焦点）。
+ *
+ * 纵向滚动只有外层 [androidx.compose.foundation.verticalScroll] 一份：输入框（[BubbleEditorField]）跟着内容长高，
+ * 自己不滚也不吃纵向拖动；光标被滚出可视区时由 [revealCaret] 带回来。
  *
  * 默认：短按恢复这一键（删掉覆盖，回到 xime.yaml 的值）；长按恢复所有键。都要二次确认，不做撤销。
  * 同步：短按把这一键的候选写到另一种语言（中文 ↔ 英文的 qwerty / qwerty_en）；长按把所有键同步过去。
@@ -193,7 +197,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
     val context = LocalContext.current
     val english = request.english
     val key = request.key
-    val fieldRef = remember(request) { arrayOfNulls<EditText>(1) }
+    val fieldRef = remember(request) { arrayOfNulls<BubbleEditorField>(1) }
     val initialTexts = remember(request) { KeysConfigHelper.longPressBubbleTexts(key, english) }
     val initialActions = remember(request) { KeysConfigHelper.longPressBubbleActionItems(key, english) }
     // 打开面板时（或上一次恢复默认/同步之后）的样子：「有没有改过」拿它比。
@@ -207,6 +211,15 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
     var message by remember(request) { mutableStateOf("") }
     var busy by remember(request) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    // 纵向滚动只有外层一份（[BubbleEditorField] 自己不再滚）：滚动条状态提出来，光标看不见时由它去滚。
+    val scrollState = rememberScrollState()
+    // 可视区和输入框在窗口里的位置：随滚动变，用数组存，不进状态（否则每帧重组）。
+    val viewportTop = remember(request) { floatArrayOf(0f) }
+    val viewportBottom = remember(request) { floatArrayOf(0f) }
+    val fieldTop = remember(request) { floatArrayOf(0f) }
+    // 打开面板时那段 setText 也会报一次光标变化（光标在末尾）：那一下不滚，面板从顶上开始看。
+    val skipInitialCaretReport = remember(request) { booleanArrayOf(true) }
     // 改过没有：输入框里的字变了，或者动作项的删除变了。
     val dirty = text != baseline || actions != initialActions
 
@@ -226,6 +239,38 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         baseline = values.joinToString("\n")
         actions = KeysConfigHelper.longPressBubbleActionItems(key, english)
         show(baseline)
+    }
+
+    /**
+     * 把光标带进可视区：插入、删字、点按定位之后调。
+     * 只在光标真的出界时滚（滚到能看见那一行就停），本来就在可视区里一动不动——
+     * 否则每敲一个字都把面板弹到底，用户想往上翻查就翻不了。
+     */
+    fun revealCaret() {
+        val field = fieldRef[0] ?: return
+        val layout = field.layout ?: return
+        if (scrollState.isScrollInProgress) return
+        // 只吞「刚打开、还没动过」的那一下：字没改、也还没滚过，那只能是打开时的 setText；
+        // 用户真的插字/删字（字变了）或已经在翻看的，照常把光标带回来。
+        if (skipInitialCaretReport[0]) {
+            if (scrollState.value == 0 && text == baseline) return
+            skipInitialCaretReport[0] = false
+        }
+        val offset = field.selectionEnd.coerceIn(0, field.text.length)
+        val line = layout.getLineForOffset(offset)
+        // 行位置是相对文字的（不算内边距）；输入框自己不再滚，scrollY 正常是 0，减一下只是防以后又给它范围。
+        val textTop = fieldTop[0] + field.extendedPaddingTop - field.scrollY
+        val caretTop = textTop + layout.getLineTop(line)
+        val caretBottom = textTop + layout.getLineBottom(line)
+        val margin = with(density) { 6.dp.toPx() }
+        val visibleTop = viewportTop[0] + margin
+        val visibleBottom = viewportBottom[0] - margin
+        val delta = when {
+            caretTop < visibleTop -> caretTop - visibleTop
+            caretBottom > visibleBottom -> caretBottom - visibleBottom
+            else -> 0f
+        }
+        if (delta != 0f) scope.launch { scrollState.scrollTo((scrollState.value + delta).roundToInt()) }
     }
 
     /** 返回键 / 系统要收起面板：没改过直接关，改过先问。 */
@@ -297,8 +342,15 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         // 横屏、悬浮键盘时键盘上方没那么多地方：面板不超出可用高度，多出来的部分滑动看。
         Column(
             Modifier.width(panelWidth).heightIn(max = (maxHeight - 16.dp).coerceAtLeast(200.dp))
+                // 可视区在窗口里的上下边：判断光标有没有被滚出面板（用数组存，滚动时不重组）。
+                .onGloballyPositioned { coordinates ->
+                    val top = coordinates.positionInRoot().y
+                    viewportTop[0] = top
+                    viewportBottom[0] = top + coordinates.size.height
+                }
                 .clip(RoundedCornerShape(16.dp)).background(card.card)
-                .verticalScroll(rememberScrollState())
+                // 纵向滚动只此一份：输入框自己不再滚（[BubbleEditorField]）。
+                .verticalScroll(scrollState)
                 .padding(14.dp).testTag("long-press-bubble-editor"),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -321,7 +373,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 factory = { ctx ->
                     val density = ctx.resources.displayMetrics.density
                     fun px(dp: Int) = (dp * density).toInt()
-                    EditText(ctx).apply {
+                    BubbleEditorField(ctx).apply {
                         setText(initialTexts.joinToString("\n"))
                         setSelection(text.length)
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -337,6 +389,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                         setHintTextColor(card.text.copy(alpha = .4f).toArgb())
                         hint = "u\nU\nū…"
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        // 高度跟着内容走；空的时候仍占原来那么大（点击也能落到框里）。
+                        minimumHeight = px(132)
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -352,8 +406,12 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 update = { edit ->
                     edit.setTextColor(card.text.toArgb())
                     edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                    // 光标变了（程序化插入、点按定位）就把光标带回可视区。
+                    edit.onCaretChanged = { revealCaret() }
                 },
-                modifier = Modifier.fillMaxWidth().height(132.dp).testTag("long-press-bubble-field"),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp)
+                    .onGloballyPositioned { fieldTop[0] = it.positionInRoot().y }
+                    .testTag("long-press-bubble-field"),
             )
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(

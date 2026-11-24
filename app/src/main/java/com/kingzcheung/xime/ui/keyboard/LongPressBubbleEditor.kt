@@ -10,6 +10,7 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -586,6 +587,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
     var busy by remember(request) { mutableStateOf(false) }
     var confirm by remember(request) { mutableStateOf<PendingConfirm?>(null) }
     var closePrompt by remember(request) { mutableStateOf(false) }
+    // 按键打进哪个框：0 = 本键字母，1 = 自定义字符（默认）。点一下那个框就切过去，框上加一圈浅边框看得出来。
+    var activeField by remember(request) { mutableIntStateOf(1) }
     val dirty = lettersText != baselineLetters || extrasText != baselineExtras
     val letterCount = T9LongPressBubble.cleanLetters(lettersText.split('\n')).size
     val extras = T9LongPressBubble.cleanExtras(extrasText.split('\n'))
@@ -731,7 +734,10 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         hint = builtinLetters.joinToString("\n").ifEmpty { "a\nb\nc…" }
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         minimumHeight = px(64)
-                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
+                        onPressed = {
+                            activeField = 0
+                            LongPressBubbleEditTextHolder.editText = this
+                        }
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -746,6 +752,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     edit.onCaretChanged = { revealCaret(lettersRef[0], lettersTop) }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 64.dp)
+                    .then(if (activeField == 0) Modifier.border(1.dp, card.text.copy(alpha = .35f),
+                        RoundedCornerShape(8.dp)) else Modifier)
                     .onGloballyPositioned { lettersTop[0] = it.positionInRoot().y }
                     .testTag("long-press-bubble-t9-letters"),
             )
@@ -771,7 +779,10 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         hint = "①\n②\n…"
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         minimumHeight = px(132)
-                        onPressed = { LongPressBubbleEditTextHolder.editText = this }
+                        onPressed = {
+                            activeField = 1
+                            LongPressBubbleEditTextHolder.editText = this
+                        }
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -788,6 +799,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     edit.onCaretChanged = { revealCaret(extrasRef[0], extrasTop) }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 132.dp)
+                    .then(if (activeField == 1) Modifier.border(1.dp, card.text.copy(alpha = .35f),
+                        RoundedCornerShape(8.dp)) else Modifier)
                     .onGloballyPositioned { extrasTop[0] = it.positionInRoot().y }
                     .testTag("long-press-bubble-t9-extras"),
             )

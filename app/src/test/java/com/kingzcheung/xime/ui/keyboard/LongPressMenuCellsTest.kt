@@ -201,15 +201,15 @@ class LongPressMenuCellsTest {
     }
 
     @Test
-    fun theEditThresholdBacksOffOneAndAHalfBubblesAboveTheTopRow() {
+    fun theEditThresholdBacksOffTwoBubblesAboveTheTopRow() {
         // 这个网格的格高就是一个气泡高（60）。
         val bubble = 60f
         // 单行：就是三个气泡高。
         assertEquals(180f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 4)), 0.01f)
-        // 三行：2×60 + 1.5×60 = 210，比 180 远，隔着一格半。
-        assertEquals(210f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 10)), 0.01f)
-        // 四行继续推远：3×60 + 90 = 270。
-        assertEquals(270f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 20)), 0.01f)
+        // 三行：2×60 + 2×60 = 240，比 180 远，隔着两个气泡高。
+        assertEquals(240f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 10)), 0.01f)
+        // 四行继续推远：3×60 + 120 = 300。
+        assertEquals(300f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, grid(count = 20)), 0.01f)
         // 没有网格（两项角标那种）：就是三个气泡高。
         assertEquals(180f, KeyboardKeyMetrics.longPressEditThresholdPx(bubble, null), 0.01f)
     }

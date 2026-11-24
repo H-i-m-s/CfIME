@@ -46,7 +46,7 @@ internal data class KeyGestureActions(
     val longPressEditDragPx: Float = 0f,
     /**
      * 一个气泡主体的高度（像素，已按键帽缩放），和画气泡用的是同一份 [bubbleBodyHeightPx]。
-     * 行数多时往上推的触发距离要跟着推远（保证选到顶行和编辑之间隔着一格半），算不出来时用 0，退回 [longPressEditDragPx]。
+     * 行数多时往上推的触发距离要跟着推远（保证选到顶行和编辑之间隔着两个气泡高），算不出来时用 0，退回 [longPressEditDragPx]。
      */
     val longPressBubbleHeightPx: Float = 0f,
     val keyWidth: Float = 1f,
@@ -143,7 +143,7 @@ internal fun KeyGestureActions.longPressDelayMillis(systemTimeoutMillis: Long): 
 /**
  * 长按气泡出来后往上推的**基础**距离：三个气泡主体高（[com.kingzcheung.xime.keyboard.KeyboardDimensions.BubbleHeightDown]），
  * 按键帽放大时跟着放大，所以按像素算（见 [KeyGestureActions.longPressEditDragPx] 和 [bubbleBodyHeightPx]）。
- * 网格行数多时真正的触发距离还会推远，保证选到顶行和编辑之间隔着一格半，见 [KeyboardKeyMetrics.longPressEditThresholdPx]。
+ * 网格行数多时真正的触发距离还会推远，保证选到顶行和编辑之间隔着两个气泡高，见 [KeyboardKeyMetrics.longPressEditThresholdPx]。
  */
 internal const val LONG_PRESS_EDIT_DRAG_BUBBLES = 3f
 

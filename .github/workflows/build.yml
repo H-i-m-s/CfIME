@@ -1,10 +1,9 @@
 ﻿name: Build and Test APK
 
+# 只手动触发（和 PR）。推送到 main / dev* 不再自动跑：整套单元测试加 debug 包要三十分钟左右，
+# 而且 fork 上的 Actions 用量一大就会被 GitHub 限流（已发生过一次，页面提示规模过大需维护者手动恢复）。
+# 要跑就在 Actions 页选这个 workflow 点 Run workflow，或者 gh workflow run "Build and Test APK"。
 on:
-  push:
-    branches:
-      - main
-      - dev*
   pull_request:
   workflow_dispatch:
 

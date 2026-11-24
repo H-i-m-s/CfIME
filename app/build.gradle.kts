@@ -65,6 +65,16 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
 
+// 本地自测可以只编一个架构：-Pcyime.abi=arm64-v8a（多个用逗号分隔）。不传就四个全编，和以往一致。
+// 原生库按架构各编一遍，只编一个能省掉四分之三的编译时间和中间文件；出正式包时不要带这个参数。
+val allAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+val selectedAbis: List<String>? = providers.gradleProperty("cyime.abi").orNull
+    ?.split(',', ' ', ';')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+val targetAbis: List<String> = selectedAbis ?: allAbis
+
 android {
     namespace = "com.kingzcheung.xime"
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/plugin-market-assets").get().asFile)
@@ -115,7 +125,7 @@ android {
 
         // NDK 配置
         ndk {
-            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            abiFilters += targetAbis
         }
 
         // 构建信息
@@ -282,9 +292,11 @@ android {
     // 分架构打包
     splits {
         abi {
-            isEnable = true
+            // 指定了 -Pcyime.abi 时关掉分架构打包：AGP 不允许 ndk.abiFilters 和 splits 同时限定同一批架构，
+            // 那种情况由 abiFilters 决定只编哪一个，只出一份包。不指定时与以往一致：四个架构各一份，外加 universal。
+            isEnable = selectedAbis == null
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            include(*allAbis.toTypedArray())
             isUniversalApk = true
         }
     }
@@ -293,7 +305,8 @@ android {
 android.applicationVariants.all {
     val appName = "CyIME"
     outputs.all {
-        val abi = filters.find { it.filterType.toString() == "ABI" }?.identifier ?: "universal"
+        val abi = filters.find { it.filterType.toString() == "ABI" }?.identifier
+            ?: selectedAbis?.singleOrNull() ?: "universal"
         val buildLabel = if (buildType.name == "debug") "-debug" else ""
         val edition = if (providers.gradleProperty("bundleModels").orNull == "true") "-full" else ""
         (this as BaseVariantOutputImpl).outputFileName = "$appName-$versionName$edition$buildLabel-$abi.apk"

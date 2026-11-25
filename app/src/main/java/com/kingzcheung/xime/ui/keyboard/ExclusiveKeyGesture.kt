@@ -17,16 +17,17 @@ import kotlin.math.hypot
 import kotlin.math.tan
 
 /**
- * 滑行开着时字母键的竖直推：竖直位移不到一个键高时，允许偏离竖直 15°（tan 15° ≈ 0.268）。
- * 锥体关于竖直轴对称，不分左右手，单边 15°、总夹角 30°。
+ * 滑行开着时字母键的竖直推：竖直位移不到一个键高时，允许偏离竖直 18°（tan 18° ≈ 0.325）。
+ * 锥体关于竖直轴对称，不分左右手，单边 18°、总夹角 36°。
+ * 键盘手写判定首笔是不是上下滑时用同一组数（见 [keyboardHandwriting]），两边必须是同一条锥体。
  */
-private val LEAF_NEAR_TAN = tan(Math.toRadians(15.0)).toFloat()
+internal val LEAF_NEAR_TAN = tan(Math.toRadians(18.0)).toFloat()
 
-/** 竖直位移达到一个键高后放宽到 25°（tan 25° ≈ 0.466），总夹角 50°。 */
-private val LEAF_FAR_TAN = tan(Math.toRadians(25.0)).toFloat()
+/** 竖直位移达到一个键高后放宽到 30°（tan 30° ≈ 0.577），总夹角 60°。 */
+internal val LEAF_FAR_TAN = tan(Math.toRadians(30.0)).toFloat()
 
 /** 锥形判据要先把位移走出这么多倍触摸阈值再算角度，起点几个像素的抖动会把偏角放大。 */
-private const val LEAF_START_SLOP_FACTOR = 2f
+internal const val LEAF_START_SLOP_FACTOR = 2f
 
 /** 一次按下只触发一个输入分支；长按动作到时执行，滑动与菜单松手确认。 */
 internal data class KeyGestureActions(

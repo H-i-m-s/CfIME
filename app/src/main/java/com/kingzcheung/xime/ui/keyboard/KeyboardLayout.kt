@@ -1040,6 +1040,7 @@ fun KeyboardLayout(
                         ) {
                             if (shiftKeyShown) CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.START else null) {
                             val shiftSlot = Modifier.weight(letterSideKeyWeight)
+                                .onGloballyPositioned { handwritingAreas.functionKeys["shift"] = it }
                             SemicolonShiftKey(
                                 ingActive = ingOnShift,
                                 auxActive = auxOnShift,
@@ -1293,7 +1294,8 @@ fun KeyboardLayout(
                             onClick = { commitPunctuation(key.primary) },
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(bottom.punctuation).testTag(tag),
+                            modifier = Modifier.weight(bottom.punctuation).testTag(tag)
+                                .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it },
                             swipeText = key.alternate.ifEmpty { null },
                             symbolInputText = key.alternate.ifEmpty { null },
                             onSwipe = if (key.alternate.isEmpty()) null else { _ -> commitPunctuation(key.alternate) },
@@ -1337,7 +1339,8 @@ fun KeyboardLayout(
                                     slot = slot, onKeyPress = onKeyPress,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.mode),
+                                    modifier = Modifier.weight(bottom.mode)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["mode$slot"] = it },
                                     onKeyPressDown = onKeyPressDown,
                                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1480,7 +1483,8 @@ fun KeyboardLayout(
                                 shadowEnabled = shadowEnabled,
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
-                                modifier = Modifier.weight(spaceWeight),
+                                modifier = Modifier.weight(spaceWeight)
+                                    .onGloballyPositioned { handwritingAreas.writableKeys["space$part"] = it },
                                 onKeyPress = onKeyPress,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
@@ -1586,7 +1590,8 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     iconColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language),
+                                    modifier = Modifier.weight(bottom.language)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                     onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k4TapValue) },
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
@@ -1606,7 +1611,8 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language),
+                                    modifier = Modifier.weight(bottom.language)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                     icon = k4Icon,
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
                                     swipeDownText = k4SwipeDownBubbleText,
@@ -1654,7 +1660,10 @@ fun KeyboardLayout(
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
                                 modifier = Modifier.weight(bottom.enter).testTag("qwerty-enter-key")
-                                    .onGloballyPositioned { enterBounds = dragSpace.bounds(it) },
+                                    .onGloballyPositioned {
+                                        enterBounds = dragSpace.bounds(it)
+                                        handwritingAreas.functionKeys["enter"] = it
+                                    },
                                 onPress = { onKeyPressDown?.invoke("enter") },
                                 onRelease = { onKeyRelease?.invoke("enter") },
                                 shadowEnabled = shadowEnabled,
@@ -2488,20 +2497,32 @@ private class KeyboardHandwritingAreas {
     var keyboard: LayoutCoordinates? = null
     var controlRow: LayoutCoordinates? = null
     var deleteKey: LayoutCoordinates? = null
+    /** 第一笔不能起笔的功能键（Shift、!@#、123、地球、回车），按 id 记位置。 */
+    val functionKeys = mutableMapOf<String, LayoutCoordinates>()
+    /** 底排能起笔的键（空格、逗号、句号），剩下的底排键都算功能键。 */
+    val writableKeys = mutableMapOf<String, LayoutCoordinates>()
 }
 
 /**
  * 起手点落在哪个区域（坐标：键盘根节点本地坐标，与 tracker 的 down/move/up 一致）。
  *
  * 删除键先判：它可能落在控制行之外（26 键在第三行末尾），先判不会误伤；顺序只是防御。
+ * 功能键先于控制行：Shift 在字母区，不属于控制行。
+ * 底排里只有空格和逗号句号能起笔，其余（!@#、123、地球、回车）归功能键。
  */
 private fun keyboardHandwritingRegionAt(
     areas: KeyboardHandwritingAreas, x: Float, y: Float,
 ): HandwritingRegion {
     val kc = areas.keyboard?.takeIf { it.isAttached } ?: return HandwritingRegion.LETTER
     val point = Offset(x, y)
-    areas.deleteKey?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.DELETE_KEY }
-    areas.controlRow?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.CONTROL_ROW }
+    areas.deleteKey?.takeIf { it.isAttached }?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.DELETE_KEY }
+    if (areas.functionKeys.values.any { it.isAttached && kc.localBoundingBoxOf(it).contains(point) }) return HandwritingRegion.FUNCTION_KEY
+    areas.controlRow?.takeIf { it.isAttached }?.let {
+        if (kc.localBoundingBoxOf(it).contains(point)) {
+            val writable = areas.writableKeys.values.any { key -> key.isAttached && kc.localBoundingBoxOf(key).contains(point) }
+            return if (writable) HandwritingRegion.LETTER else HandwritingRegion.FUNCTION_KEY
+        }
+    }
     return HandwritingRegion.LETTER
 }
 

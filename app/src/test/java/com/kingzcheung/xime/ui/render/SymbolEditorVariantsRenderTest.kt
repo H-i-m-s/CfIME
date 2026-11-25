@@ -49,7 +49,10 @@ class SymbolEditorVariantsRenderTest {
         crop.recycle(); bitmap.recycle()
     }
 
-    private fun waitForVariant(variant: CornerVariant) = rule.waitUntil(10_000) {
+    // 30 秒而不是 10 秒：全量开四个测试 JVM 并行后，Robolectric NATIVE 渲染要四家抢 CPU，
+    // 10 秒会假超时（11-25 全量里这条与 SpeechModelPicker 交替报超时，单独跑都过）。
+    // 只放宽等待时间，不放松任何断言。
+    private fun waitForVariant(variant: CornerVariant) = rule.waitUntil(30_000) {
         rule.onAllNodesWithText(variant.label, substring = true).fetchSemanticsNodes().isNotEmpty() &&
             rule.onAllNodesWithTag("symbol-row-input").fetchSemanticsNodes().isNotEmpty() &&
             runCatching { rule.onNodeWithTag("symbol-row-input").assertIsEnabled() }.isSuccess

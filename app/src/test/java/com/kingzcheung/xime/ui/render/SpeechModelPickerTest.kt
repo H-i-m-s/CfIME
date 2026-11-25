@@ -8,11 +8,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.model.ModelDownloadState
+import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.speech.SpeechModelCatalog
 import com.kingzcheung.xime.ui.settings.SpeechModelPicker
 import com.kingzcheung.xime.ui.theme.XimeTheme
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +29,13 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SpeechModelPickerTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    // 设置页那片「在线语音」会问 ExtensionManager 取了哪些语音插件，框架没初始化就抛 IllegalStateException。
+    // 真机上 Application.onCreate 会先初始化，这里补上同一个前提；同目录其他渲染测试也都这么写。
+    // 以前它能过，是因为同一个测试 JVM 里前面的类顺手初始化过（单进程顺序跑）；开四进程并行后就不再有这个巧合。
+    @Before fun setup() {
+        PluginManager.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+    }
 
     @Test fun providerPresetIsEditableAndDoesNotTransferAnotherProvidersKey() {
         val api = com.kingzcheung.xime.speech.OnlineSpeechApi

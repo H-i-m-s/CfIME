@@ -731,10 +731,10 @@ fun KeyboardLayout(
         LocalCustomAccent provides KeyboardThemes.getPrimaryColor(uiState.themeId, uiState.isDarkTheme),
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
-        // 滑行开着：字母键的拖动交给滑行，但竖直推仍归上下滑（见 ExclusiveKeyGesture 的锥形判据）。
+        // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
+        // 手写的上下滑是另一回事：由它自己的 120ms 待定判定负责（见 [keyboardHandwriting]）。
         LocalLetterGlide provides glideEnabled,
-        // 键盘手写开着：字母键的拖动全部让出，不把竖直推还给上下滑（写字的第一笔就是竖）。
-        // 拼音组合中手写不接，字母键回到正常行为。
+        // 键盘手写开着：字母键的拖动全部让出（写字的第一笔就是竖）。拼音组合中手写不接。
         LocalHandwritingOwnsDrag provides (keyboardHandwritingOn && handwritingBlocked?.value != true),
         LocalLetterSwipeTargets provides letterSwipeTargets,
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
@@ -784,7 +784,6 @@ fun KeyboardLayout(
         if (keyboardHandwritingOn && keyboardHandwritingSession != null) {
             KeyboardHandwritingOverlay(
                 session = keyboardHandwritingSession,
-                pendingInk = handwritingPendingInk,
                 color = keyTextColor,
                 modifier = Modifier.matchParentSize().zIndex(1f),
             )

@@ -5,12 +5,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,21 +41,15 @@ private const val KEYBOARD_HANDWRITING_SWIPE_HOLD_MS = 120L
 /** 笔迹线宽（固定值，落在 4.dp 到 6.dp 之间），只按密度换算，不随手速变化。 */
 private val KEYBOARD_INK_WIDTH = 5.dp
 
-/** 待定判定的那一笔（还没写入会话），笔画层要照常画出来。 */
+/** 待定判定的计时任务。待定那一笔不画出来（输符号时不能先闪一道笔迹），所以这里只留任务句柄。 */
 internal class HandwritingPendingInk {
-    var points by mutableStateOf<List<StrokePoint>>(emptyList())
-        private set
-
     /** 等 120ms 的那个任务；外部（换输入框、开始拼音）要能把它一起取消。 */
     var job: Job? = null
-    fun set(newPoints: List<StrokePoint>) { points = newPoints }
-    fun clear() { if (points.isNotEmpty()) points = emptyList() }
 
     /** 丢掉待定：连定时任务一起取消，否则符号会打到新输入框或拼音组合里。 */
     fun cancel() {
         job?.cancel()
         job = null
-        clear()
     }
 }
 
@@ -79,7 +70,7 @@ private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Bool
  * 键盘上的手写触摸：在 Initial 阶段观察字母区的触摸（先于按键），
  * 判定（[KeyboardHandwritingTracker]）没说要接管时一律放行，确认接管后才 consume 并写进 [session]。
  *
- * 字母区的首笔有一小段待定：接管的那一刻不立刻写会话，先攒在 [pendingInk] 里照常画出来。
+ * 字母区的首笔有一小段待定：接管的那一刻不立刻写会话，点先攒着但不画（输符号时不能先闪一道笔迹）。
  * 抬手时看这一笔的形状——像某个字母键的上下滑就等 [KEYBOARD_HANDWRITING_SWIPE_HOLD_MS]：
  * 这期间落了下一笔就是接着写字（这一笔并入会话），一直没落就发那个键自己的符号，这一笔作废。
  * 不像上下滑的抬手即确认手写。会话确定之后的笔画不再待定，直接归手写。
@@ -96,7 +87,7 @@ private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Bool
  * @param enabled 关掉时整个 modifier 直接返回，不装 pointerInput。
  * @param tracker 判定核心，跨手势持有会话状态；本 modifier 只在判成上下滑时调用它的 [KeyboardHandwritingTracker.endSession]。
  * @param session 手写会话，笔迹与识别流程都在里面。
- * @param pendingInk 待定那一笔的笔迹（还没写进 [session]），笔画层照常画。
+ * @param pendingInk 待定判定的计时任务（那一笔不画，只在取消或超时时用）。
  * @param swipeTargets 字母键自己登记的上下滑目标表，抬手时按按下点查表。
  * @param rootOrigin 键盘体本地坐标到 [swipeTargets]/letterGeometry 坐标的平移（与 glideTyping 的 rootOrigin 同一个来源）。
  * @param onSessionEnd 本次手势确曾接管过手写、且这一次接管收尾时调用一次（正常抬手、中断、待定超时都算）。
@@ -186,9 +177,8 @@ internal fun Modifier.keyboardHandwriting(
                         if (points.isEmpty()) return
                         val pending = pendingPoints
                         if (pending != null) {
-                            // 待定中：只收集，不写会话
+                            // 待定中：只收集，不写会话，也不画（输符号时不能先闪一道笔迹）
                             pending.addAll(points)
-                            pendingInk.set(pending.toList())
                             return
                         }
                         if (claimed) {
@@ -206,7 +196,6 @@ internal fun Modifier.keyboardHandwriting(
                             if (index + 1 < points.size) turned.addAll(points.subList(index + 1, points.size))
                             pendingPoints = turned
                             pendingDown = Offset(down.position.x, down.position.y)
-                            pendingInk.set(turned)
                             return
                         }
                     }
@@ -254,7 +243,6 @@ internal fun Modifier.keyboardHandwriting(
                                     // 上下滑候选：等满 120ms，没有下一笔就发这个键自己的符号。
                                     // 收尾交给定时任务（settled），中断与丢弃由 dropPending 兜底。
                                     pendingPoints = null
-                                    pendingInk.clear()
                                     pendingTarget = target
                                     pendingDown = downAt
                                     pendingInk.job = gestureScope.launch {
@@ -266,7 +254,6 @@ internal fun Modifier.keyboardHandwriting(
                                         pendingTarget = null
                                         pendingDown = null
                                         pendingInk.job = null
-                                        pendingInk.clear()
                                         swipe.invoke()
                                         tracker.endSession()
                                         onSessionEnd()
@@ -303,7 +290,6 @@ internal fun Modifier.keyboardHandwriting(
                             if (pendingPoints != null) dropPending() else session.end(token, cancelled = true)
                             onSessionEnd()
                         }
-                        if (pendingPoints == null) pendingInk.clear()
                         cache.clear()
                     }
                 }
@@ -316,16 +302,18 @@ internal fun Modifier.keyboardHandwriting(
 }
 
 /**
- * 键盘上的笔迹层：把手写会话里已完成的笔画、正在写的一笔、以及还没定归属的那一笔（[pendingInk]）按相邻点连线画出来。
+ * 键盘上的笔迹层：把手写会话里已完成的笔画、正在写的一笔按相邻点连线画出来。
  * 只读会话状态，不做任何会话操作；笔迹变了只重画，不重组。
  *
+ * 待定判定的那一笔刻意不画：手指竖直推一下到底是输入符号还是写字的竖笔，判定前分不出来，
+ * 先画一道再抹掉会闪（用户 11-25）。宁可让以竖开头的第一笔在确认手写后才出现。
+ *
  * 笔迹淡出与手写页共用同一套参数和算法（见 [inkFadeAlpha]），开关也是同一个「笔迹随时间变淡」，
- * 键盘手写不另设开关。当前这一笔和待定的那一笔始终满浓度：抬手（归属还没定）时墨迹不能先淡下去。
+ * 键盘手写不另设开关。当前这一笔始终满浓度。
  */
 @Composable
 internal fun KeyboardHandwritingOverlay(
     session: HandwritingInputSession,
-    pendingInk: HandwritingPendingInk,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -365,8 +353,7 @@ internal fun KeyboardHandwritingOverlay(
             val alpha = if (fadeEnabled) inkFadeAlpha(progress, born.getOrElse(index) { progress }, INK_FADE_FLOOR) else 1f
             drawKeyboardStroke(stroke, widthPx, color, alpha)
         }
-        // 待定的那一笔与会话里正在写的一笔同等对待：满浓度，不进淡出序列。
-        drawKeyboardStroke(pendingInk.points, widthPx, color, 1f)
+        // 待定那一笔不画（见上）：输符号时不能先闪一道笔迹。
         drawKeyboardStroke(current, widthPx, color, 1f)
     }
 }

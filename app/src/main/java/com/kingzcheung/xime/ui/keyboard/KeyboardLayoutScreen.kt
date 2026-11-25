@@ -37,6 +37,8 @@ fun KeyboardLayoutScreen(
     candidateState: State<CandidateState> = remember { mutableStateOf(CandidateState()) },
     /** 键盘手写识别结果（见 KeyboardLayout）：只给中文、英文两个分支，假名分支不接。 */
     onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
+    /** 边写边识别的预览（见 KeyboardLayout）：只给中文。 */
+    onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
     /** 拼音组合中（候选区是拼音）时手写一律不接管。null 当作不锁定。 */
     handwritingBlocked: State<Boolean>? = null,
 ) {
@@ -153,6 +155,7 @@ fun KeyboardLayoutScreen(
                         modifier = modifier,
                         candidateState = candidateState,
                         onKeyboardHandwriting = onKeyboardHandwriting,
+                        onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                         handwritingBlocked = handwritingBlocked,
                     )
                 }
@@ -167,6 +170,7 @@ fun KeyboardLayoutScreen(
                     isAsciiMode = true,
                     modifier = modifier,
                     onKeyboardHandwriting = onKeyboardHandwriting,
+                    onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                     handwritingBlocked = handwritingBlocked,
                 )
             }

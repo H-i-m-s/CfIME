@@ -536,7 +536,7 @@ fun SwipeableKeyButton(
     // 拂动 + 真气泡（九键新模式）：长按走网格那套，而不是拂动分支原来的「一格数字」。
     // 圆盘开着时调用方不会传 shape，所以这里自然还是老路。
     val flickBubbleMenu = flick != null && longPressGridShape != null
-    val gestureActions = if (flick != null) KeyGestureActions(
+    val baseActions = if (flick != null) KeyGestureActions(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
         onTap = tapOrCtrl,
@@ -624,7 +624,8 @@ fun SwipeableKeyButton(
         onLongPressCommitText = onLongPressCommitText,
         longPressTimeoutMillis = longPressTimeoutMillis,
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
-    ).let { actions ->
+    )
+    val gestureActions = baseActions.let { actions ->
         // 「上下滑输入符号」关着：长按也不出角标（「长按输入」、滑行时的两格角标、底排标点长按都不加）。
         if (!cornerSymbols) actions
         // 滑行或手写占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
@@ -641,6 +642,19 @@ fun SwipeableKeyButton(
     val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
         flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
         else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
+    // 手写 120ms 待定判定要调“这一键正常上下滑会做什么”。它不能取 gestureActions：
+    // 滑行/手写占着拖动时 gestureActions 已经过了 withGlideCornerMenu，onUp/onDown 被置空。
+    // 这里从 baseActions 重算一份，只差“角标菜单”那一步：正常角标、反向、自定义上下滑动作都算上。
+    val normalSymbolActions = baseActions.let { actions ->
+        if (!cornerSymbols) actions
+        else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
+            symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)
+    }.let { if (followSymbolSwipeDirection) it.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else it }
+        .let { actions ->
+            if (bindings.isEmpty() || letterSwipeLayout || flick != null || letterGroup?.length != 1 ||
+                inputActions.onLetterSwipeAction == null) actions
+            else actions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
+        }
     val currentActions by rememberUpdatedState(effectiveActions.let { actions ->
         // 没有任何方向手势的键：滑出去以后交给键盘找手指下的键，松手按那个键。
         if (!slideTaps || ctrlTargets == null || actions.onUp != null || actions.onDown != null || actions.onLeft != null ||
@@ -729,20 +743,19 @@ fun SwipeableKeyButton(
     }
     // 键盘手写延迟判定后按按下点查这张表，直接调这个键自己的上下滑闭包：角标开关、反向、自定义动作
     // 都还是按键这一份，不复制符号逻辑。
-    // 用手势刚构造出来的 gestureActions，而不是 effectiveActions：滑行/手写占着拖动时
-    // effectiveActions 已经是 withGlideCornerMenu 后的副本（onUp/onDown 被置空，改成靠长按菜单选），
-    // 手写要的是原来那条上下滑路径。
+    // 用 normalSymbolActions（baseActions 重算、不经过 withGlideCornerMenu）：滑行/手写占着拖动时
+    // gestureActions 的 onUp/onDown 已经被置空，拿它登记会得到一个永远发不出符号的表。
     val swipeTargets = LocalLetterSwipeTargets.current
-    LaunchedEffect(dragBounds, gestureActions, swipeTargets, cornerSymbols) {
+    LaunchedEffect(dragBounds, normalSymbolActions, swipeTargets) {
         if (swipeTargets != null && letterGroup?.length == 1 && dragBounds != Rect.Zero) {
             swipeTargets.register(slideToken, LetterSwipeTarget(
                 bounds = dragBounds,
-                onUp = if (cornerSymbols) gestureActions.onUp?.let { commit ->
-                    { commit(symbolInputText.orEmpty()) }
-                } else null,
-                onDown = if (cornerSymbols) gestureActions.onDown?.let { commit ->
-                    { commit(symbolInputDownText.orEmpty()) }
-                } else null,
+                onUp = normalSymbolActions.onUp?.let { commit ->
+                    { commit(normalSymbolActions.upText.orEmpty()) }
+                },
+                onDown = normalSymbolActions.onDown?.let { commit ->
+                    { commit(normalSymbolActions.downText.orEmpty()) }
+                },
             ))
         } else {
             // 槽位换角色（拆并键、换布局）时把旧条目清掉，免得留一条过期矩形。

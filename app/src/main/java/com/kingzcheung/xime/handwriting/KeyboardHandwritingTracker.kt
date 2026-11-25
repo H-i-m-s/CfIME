@@ -33,15 +33,16 @@ enum class HandwritingRegion {
  *
  * | 状态 | 区域 | down | move | up |
  * | --- | --- | --- | --- | --- |
- * | Idle（无笔画、无会话） | LETTER / CONTROL_ROW | 进 Judging，Pass | Pass（此时还不判定） | Pass |
- * | Idle | DELETE_KEY | 留在 Idle，整笔归按键，Pass | Pass | Pass |
- * | Judging（首笔判定中） | LETTER / CONTROL_ROW | 按新起笔重新判定，Pass | 累计路径长度，达该区域阈值 → Claim 进 Writing；首次离开 slop 时已按住超过 [Config.holdMs] → 放弃回 Idle，Pass；否则 Pass | 从未 Claim → 回 Idle，Pass（按键按点按处理） |
- * | Judging | DELETE_KEY | 放弃本次判定，整笔归按键，回 Idle，Pass | Pass | Pass |
- * | Writing（会话中） | LETTER | Claim，记入笔画 | Claim | Claim（提交这一笔） |
- * | Writing | CONTROL_ROW / DELETE_KEY | Pass，整笔归按键，不记入笔画 | Pass | Pass（这一笔不提交） |
+ * | Idle（无笔画、无会话） | LETTER | 进 Judging，Pass | Pass（此时还不判定） | Pass |
+ * | Idle | CONTROL_ROW / DELETE_KEY | 整笔归按键，Pass | Pass | Pass |
+ * | Judging（首笔判定中） | LETTER | 按新起笔重新判定，Pass | 累计路径长度，达阈值 → Claim 进 Writing；首次离开 slop 时已按住超过 [Config.holdMs] → 放弃回 Idle，Pass；否则 Pass | 从未 Claim → 回 Idle，Pass（按键按点按处理） |
+ * | Judging | CONTROL_ROW / DELETE_KEY | 放弃本次判定，整笔归按键，回 Idle，Pass | Pass | Pass |
+ * | Writing（会话中） | LETTER / CONTROL_ROW | Claim，记入笔画 | Claim | Claim（提交这一笔） |
+ * | Writing | DELETE_KEY | Pass，整笔归按键，不记入笔画 | Pass | Pass（这一笔不提交） |
  *
- * Writing 里控制行整段放行是刻意的取舍：手指在控制行上滑出去也不接管，
- * 代价是"在控制行上写字"会被当成手势走按键。
+ * 控制行在会话之前一律归按键（用户 11-25：空格旁标点的上下滑被手写抢了）；
+ * 会话开始后控制行也算笔画（用户 11-25：“盘”最下面那一横要从空格起笔）。
+ * 删除键在任何时候都放行，否则连“滑动删字”都做不了。
  *
  * 会话的开始是"首笔接管"（Judging 里达到阈值的那一刻），会话的结束只能由外部调用 [endSession]
  * （识别完成、清空笔迹、切换页面等时机）。
@@ -68,7 +69,8 @@ internal class KeyboardHandwritingTracker(
      * @param touchSlopPx 触摸抖动容差：距按下点不超过该值视为没移动，用于"首次离开 slop"与长按判定。
      * @param holdMs 长按阈值：Judging 里首次离开 slop 时按住时长已超过该值，视为长按后拖拽手势而不是写字。
      * @param letterThresholdDp 字母区接管阈值：累计路径长度达到该值即接管。
-     * @param controlRowThresholdDp 控制行接管阈值：按键优先，抬高一截，短手势一律留给自己。
+     * @param controlRowThresholdDp 控制行接管阈值。控制行在会话开始前一律归按键（见类注释），
+     *   这个值目前已不会被读到，保留给以后放宽“控制行也能起笔”时用。
      */
     data class Config(
         val touchSlopPx: Float,
@@ -145,7 +147,8 @@ internal class KeyboardHandwritingTracker(
         strokeRegion = region
         return when (state) {
             State.Idle -> {
-                if (region == HandwritingRegion.DELETE_KEY || !writingArea(x, y)) {
+                // 控制行与删除键整笔归按键：空格、标点的上下滑、长按、滑动删字都先给按键（用户 11-25）。
+                if (region != HandwritingRegion.LETTER || !writingArea(x, y)) {
                     strokeToKeys = true
                 } else {
                     state = State.Judging
@@ -153,20 +156,21 @@ internal class KeyboardHandwritingTracker(
                 Decision.Pass
             }
             State.Judging -> {
-                if (region == HandwritingRegion.DELETE_KEY || !writingArea(x, y)) {
+                if (region != HandwritingRegion.LETTER || !writingArea(x, y)) {
                     strokeToKeys = true
                     state = State.Idle
                 }
                 Decision.Pass
             }
             State.Writing -> {
-                if (region == HandwritingRegion.LETTER) {
-                    strokeClaimed = true
-                    Decision.Claim
-                } else {
-                    // 控制行与删除键：整段放行给按键，滑出这一键也不改判。
+                if (region == HandwritingRegion.DELETE_KEY) {
+                    // 删除键整段放行，写作途中不抢“滑动删字”。
                     strokeToKeys = true
                     Decision.Pass
+                } else {
+                    // 写法途中落到空格、标点、回车也算这一笔（用户 11-25）。
+                    strokeClaimed = true
+                    Decision.Claim
                 }
             }
         }

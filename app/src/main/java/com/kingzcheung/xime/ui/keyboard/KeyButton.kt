@@ -660,8 +660,10 @@ fun SwipeableKeyButton(
     // 滑行/手写占着拖动时 gestureActions 已经过了 withGlideCornerMenu，onUp/onDown 被置空。
     // 这里从 baseActions 走 raw：不加角标菜单、也不套「长按输入」，只保留反向，
     // 再叠上用户给单字母设的自定义上下滑动作——正好是手写要代发的那一份（用户 11-25）。
-    // 只有手写占着拖动时，这张表才有人查（见下面的登记处）；其余情况不白算一份动作。
-    val normalSymbolActions = if (flick != null || !handwritingOwnsDrag) null
+    // 手写开着时每个键都要算这一份：字母键、空格、逗号句号都可能作为手写的第一笔起笔点，
+    // 手写判定为上下滑后要按按下点查表、调这个键自己的动作（用户 11-25）。
+    val handwritingLayerOn = LocalHandwritingOwnsDrag.current
+    val normalSymbolActions = if (flick != null || !handwritingLayerOn) null
         else symbolActionsFor(baseActions, raw = true).let { actions ->
             if (bindings.isEmpty() || letterSwipeLayout || letterGroup?.length != 1 ||
                 inputActions.onLetterSwipeAction == null) actions
@@ -757,11 +759,11 @@ fun SwipeableKeyButton(
     // 都还是按键这一份，不复制符号逻辑。
     // 用 normalSymbolActions（baseActions 重算、不经过 withGlideCornerMenu）：滑行/手写占着拖动时
     // gestureActions 的 onUp/onDown 已经被置空，拿它登记会得到一个永远发不出符号的表。
-    // 手写没占着拖动时整张表不登记，免得白占条目。
+    // 手写没开着时整张表不登记，免得白占条目。
     val swipeTargets = LocalLetterSwipeTargets.current
     LaunchedEffect(dragBounds, normalSymbolActions, swipeTargets) {
         val actions = normalSymbolActions
-        if (swipeTargets != null && actions != null && letterGroup?.length == 1 && dragBounds != Rect.Zero) {
+        if (swipeTargets != null && actions != null && dragBounds != Rect.Zero) {
             swipeTargets.register(slideToken, LetterSwipeTarget(
                 bounds = dragBounds,
                 onUp = actions.onUp?.let { commit ->

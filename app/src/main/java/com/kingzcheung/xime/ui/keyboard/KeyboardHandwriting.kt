@@ -113,12 +113,15 @@ internal fun Modifier.keyboardHandwriting(
             var pendingPoints: MutableList<StrokePoint>? = null
             var pendingTarget: LetterSwipeTarget? = null
             var pendingDown: Offset? = null
+            /** 按下点所在键的矩形（只用高度）：待定期间判“是不是已经滑出银杏叶”。 */
+            var pendingBounds: Rect? = null
 
             /** 丢掉待定的一笔：没写进会话，笔迹也一起收掉。 */
             fun dropPending() {
                 pendingPoints = null
                 pendingTarget = null
                 pendingDown = null
+                pendingBounds = null
                 pending.cancel()
             }
 
@@ -185,6 +188,19 @@ internal fun Modifier.keyboardHandwriting(
                         if (pending != null) {
                             // 待定中：只收集，不写会话，也不画（输符号时不能先闪一道笔迹）
                             pending.addAll(points)
+                            // 轨迹已经明显不是上下滑：立刻确认手写，笔迹跟着手指出来，不等抬手（用户 11-25）。
+                            val downAt = pendingDown
+                            val bounds = pendingBounds
+                            if (downAt != null && bounds != null) {
+                                val last = points[points.lastIndex]
+                                if (!looksLikeVerticalSwipe(downAt, Offset(last.x, last.y), bounds)) {
+                                    val confirmed = confirmPending()
+                                    if (confirmed != null) {
+                                        token = confirmed
+                                        claimed = true
+                                    }
+                                }
+                            }
                             return
                         }
                         if (claimed) {
@@ -213,6 +229,9 @@ internal fun Modifier.keyboardHandwriting(
                                 if (index + 1 < points.size) turned.addAll(points.subList(index + 1, points.size))
                                 pendingPoints = turned
                                 pendingDown = Offset(down.position.x, down.position.y)
+                                pendingBounds = swipeTargets?.at(
+                                    Offset(down.position.x + rootOrigin().x, down.position.y + rootOrigin().y)
+                                )?.bounds
                             } else {
                                 openStroke()
                                 if (index + 1 < points.size) session.moveAll(token, points.subList(index + 1, points.size))

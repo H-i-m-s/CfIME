@@ -2275,6 +2275,14 @@ fun KeyboardView(
                                         refreshHandwritingCandidates()
                                     }
                                 },
+                                // 边写边识别的预览：每笔抬手先认一遍，结果暂放到候选栏。
+                                // 停顿到了走上面的 append，append 会把预览撤掉再追加（不会重复）。
+                                onKeyboardHandwritingPreview = { segments ->
+                                    if (!handwritingBlocked.value) {
+                                        handwritingPending.preview(segments)
+                                        refreshHandwritingCandidates()
+                                    }
+                                },
                             )
                             BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)
                         }

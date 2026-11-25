@@ -131,6 +131,8 @@ fun KeyboardLayout(
      * 显示候选栏是上层的事。为 null 时键盘手写一律不开启。
      */
     onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
+    /** 边写边识别的预览：每一笔抬手先认一遍，结果先放候选栏，停顿到了再用正式结果覆盖。为 null 时不预览。 */
+    onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
     /** 拼音组合中（候选区是拼音）时手写一律不接管：一开始打字，手写就不能抢走触摸。 */
     handwritingBlocked: androidx.compose.runtime.State<Boolean>? = null,
 ) {
@@ -485,7 +487,10 @@ fun KeyboardLayout(
     }
     // 回调每次重组都可能是新的 lambda，会话却活得比一次重组长：用 rememberUpdatedState 包一道，免得把旧回调封存进去。
     val currentOnKeyboardHandwriting by rememberUpdatedState(onKeyboardHandwriting)
+    val currentOnKeyboardHandwritingPreview by rememberUpdatedState(onKeyboardHandwritingPreview)
     val currentOnKeyPress by rememberUpdatedState(onKeyPress)
+    // 边写边识别的开关也现读：会话比一次重组长，remember 块里捕到的是旧值。
+    val recognizeWhileWriting by rememberUpdatedState(handwritingPrefs.handwritingRecognizeWhileWriting)
     val keyboardHandwritingSession = remember(handwritingScope, keyboardHandwritingOn, handwritingRecognizer, handwritingPauseMs) {
         val recognizer = handwritingRecognizer
         if (!keyboardHandwritingOn || recognizer == null) null else HandwritingInputSession(
@@ -504,6 +509,11 @@ fun KeyboardLayout(
             },
             onRecognition = { segments -> currentOnKeyboardHandwriting?.invoke(segments) },
             onKey = { key -> currentOnKeyPress(key) },
+            // 边写边识别只给中文：英文要按停顿分词（有状态），不能提前认。
+            recognizeEarly = {
+                recognizeWhileWriting && handwritingRecognitionLanguage == InputLanguage.CHINESE
+            },
+            onPreview = { segments -> currentOnKeyboardHandwritingPreview?.invoke(segments) },
         )
     }
     val handwritingDensity = LocalDensity.current

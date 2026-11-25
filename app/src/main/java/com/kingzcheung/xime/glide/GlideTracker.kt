@@ -4,12 +4,6 @@ import com.kingzcheung.xime.keyboard.LetterKeyRect
 import kotlin.math.abs
 
 /**
- * 纵向偏角不超过这个值（30°）的轨迹留给上下滑：按键那边有一条同上限的锥形判据
- * （见 `ExclusiveKeyGesture` 的 LEAF_FAR_TAN），滑行只在横向也走够时才接管。
- */
-private val VERTICAL_DOMINANT_TAN = kotlin.math.tan(Math.toRadians(30.0)).toFloat()
-
-/**
  * 判断一次触摸是不是滑行。只有确认是滑行后才接管手势，静止时仍可点按、长按。
  *
  * - 必须从字母键起手；按住超过 [HOLD_MS] 才移动的留给长按，不再接管。
@@ -60,10 +54,7 @@ class GlideTracker(
         if (claimed) return false
         val spanX = (maxX - minX) / keyWidth
         val spanY = (maxY - minY) / keyHeight
-        // 纵向主导的轨迹不接管：从一颗字母键竖直推到上面/下面那颗的中点，跨度早过 0.75 键、也进了第二颗键，
-        // 但这是上下滑（用户 11-25：中间几行竖直推不出角标，最上面一行出得了，因为上面没有键可进）。
-        val verticalDominant = spanY > 0.0001f && spanX / spanY <= VERTICAL_DOMINANT_TAN
-        claimed = moved && visited.size >= 2 && kotlin.math.hypot(spanX, spanY) >= MIN_SPAN_KEYS && !verticalDominant
+        claimed = moved && visited.size >= 2 && kotlin.math.hypot(spanX, spanY) >= MIN_SPAN_KEYS
         return claimed
     }
 

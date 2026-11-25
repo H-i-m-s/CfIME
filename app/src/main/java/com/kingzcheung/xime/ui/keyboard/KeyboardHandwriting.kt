@@ -190,12 +190,21 @@ internal fun Modifier.keyboardHandwriting(
                             cachePoint(point)
                             if (tracker.move(point.x, point.y, point.timeMs) != Decision.Claim) continue
                             claimed = true
-                            // 先不 openStroke：这一笔先待定，抬手时看形状再定归属
-                            val turned = ArrayList(cache)
-                            cache.clear()
-                            if (index + 1 < points.size) turned.addAll(points.subList(index + 1, points.size))
-                            pendingPoints = turned
-                            pendingDown = Offset(down.position.x, down.position.y)
+                            // 接管那一刻先看方向：竖直笔才进待定（不画，等抬手定归属），
+                            // 横、撇、点立即开笔，书写过程中照常跟手（用户 11-25）。
+                            val dx = point.x - down.position.x
+                            val dy = point.y - down.position.y
+                            val verticalCandidate = abs(dy) > 0f && abs(dx) <= abs(dy) * LEAF_FAR_TAN
+                            if (verticalCandidate) {
+                                val turned = ArrayList(cache)
+                                cache.clear()
+                                if (index + 1 < points.size) turned.addAll(points.subList(index + 1, points.size))
+                                pendingPoints = turned
+                                pendingDown = Offset(down.position.x, down.position.y)
+                            } else {
+                                openStroke()
+                                if (index + 1 < points.size) session.moveAll(token, points.subList(index + 1, points.size))
+                            }
                             return
                         }
                     }

@@ -68,8 +68,11 @@ private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Bool
 
 /**
  * 键盘上的手写触摸：在 Initial 阶段观察字母区的触摸（先于按键），
- * 判定（[KeyboardHandwritingTracker]）没说要接管时一律放行，确认接管后才 consume 并写进 [session]。
+ * 判定（[KeyboardHandwritingTracker]）没说要接管时一律放行。
  *
+ * 首笔接管后也不马上消费：按键要照旧判方向、照旧弹上下滑预览（用户 11-25，和没开手写时一样）。
+ * 手写只在抬手那一刻决缝：这一下算字就消费抬手（按键看到已消费直接退出，预览跟着清），算符号就不挡，
+ * 让按键自己执行上下滑。会话开始之后的笔画例外，down 就消费，按键完全收不到。
  * 字母区的首笔有一小段待定：接管的那一刻不立刻写会话，点先攒着但不画（输符号时不能先闪一道笔迹）。
  * 抬手时看这一笔的形状——像某个字母键的上下滑就等 [KEYBOARD_HANDWRITING_SWIPE_HOLD_MS]：
  * 这期间落了下一笔就是接着写字（这一笔并入会话），一直没落就发那个键自己的符号，这一笔作废。
@@ -147,6 +150,9 @@ internal fun Modifier.keyboardHandwriting(
                     val cache = ArrayDeque<StrokePoint>(64)
                     var token = -1
                     var claimed = false
+                    // 这一笔从一开始就属于已有会话（tracker 在 down 就 Claim）：这类笔画全程消费，按键收不到。
+                    // 首笔不消费：按键要判方向、弹预览，手写到抬手才接手（见文件头说明）。
+                    var ownsEvents = false
                     // 这一笔的手写收尾有没有着落（会话已 end，或已交给待定的定时任务）。
                     // 没着落就说明事件流在中间被系统截断了。
                     var settled = false
@@ -220,6 +226,7 @@ internal fun Modifier.keyboardHandwriting(
                     // 会话中这一笔落在字母区（tracker 直接 Claim）：down 就消费掉，按键连按下高亮都不该有。
                     if (downDecision == Decision.Claim) {
                         claimed = true
+                        ownsEvents = true
                         openStroke()
                         down.consume()
                     }
@@ -235,8 +242,12 @@ internal fun Modifier.keyboardHandwriting(
                             }
                             batch += StrokePoint(change.position.x, change.position.y, change.uptimeMillis, false, 1f)
                             feed(batch)
-                            if (claimed) change.consume()
+                            // 只有已经在会话里的笔画才逐批消费；首笔让按键继续判方向、弹预览。
+                            if (ownsEvents) change.consume()
                             if (change.pressed) continue
+                            // 首笔：这一下归手写（已攒成一笔或进了待定）就收下抬手，
+                            // 按键看到已消费直接退出，顺手把预览清掉。
+                            if (claimed) change.consume()
                             // 抬手：先把这一组点喂进去（短笔画可能这时才越过阈值），再问 tracker。
                             val upClaim = tracker.up(change.uptimeMillis) == Decision.Claim
                             if (pendingPoints != null) {

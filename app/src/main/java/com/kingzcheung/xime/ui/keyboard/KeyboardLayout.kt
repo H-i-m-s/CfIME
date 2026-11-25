@@ -457,8 +457,8 @@ fun KeyboardLayout(
     // 不用 mutableStateOf 存 LayoutCoordinates：每次布局都是新对象，写进 state 会让整块键盘每次布局都重组一轮。
     // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
     val handwritingAreas = remember { KeyboardHandwritingAreas() }
-    // 待定判定的那一笔（抬手后 120ms 内还没定归属）：笔迹层照常画，判定一落地就清。
-    val handwritingPendingInk = remember { HandwritingPendingInk() }
+    // 待定判定的计时任务（抬手后 120ms 内还没定归属）：那一笔不画，判定一落地就清。
+    val handwritingPending = remember { KeyboardHandwritingPending() }
     // 字母键自己登记的上下滑目标（矩形 + 已算好的闭包），键盘手写延迟判定后按按下点查这张表。
     val letterSwipeTargets = remember { LetterSwipeTargets() }
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
@@ -533,14 +533,14 @@ fun KeyboardLayout(
     LaunchedEffect(handwritingInputGeneration) {
         keyboardHandwritingSession?.clear()
         // cancel 而不是 clear：待定的 120ms 任务也得取消，否则符号会打到一个输入框里。
-        handwritingPendingInk.cancel()
+        handwritingPending.cancel()
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
     LaunchedEffect(handwritingBlocked?.value) {
         if (handwritingBlocked?.value == true) {
             keyboardHandwritingSession?.clear()
-            handwritingPendingInk.cancel()
+            handwritingPending.cancel()
             keyboardHandwritingTracker?.endSession()
         }
     }
@@ -765,7 +765,7 @@ fun KeyboardLayout(
                         enabled = keyboardHandwritingOn,
                         tracker = keyboardHandwritingTracker,
                         session = keyboardHandwritingSession,
-                        pendingInk = handwritingPendingInk,
+                        pending = handwritingPending,
                         swipeTargets = letterSwipeTargets,
                         // 与 .glideTyping(...) 同一个来源：手势坐标 + 它才是按键登记的键盘坐标。
                         rootOrigin = { shiftSlideTargets.keyboardBounds.topLeft },

@@ -64,6 +64,8 @@ fun HandwritingSettingsContent(
                     lockMessage = "需先关闭「英文滑行」「中文滑行」和「九键滑行」"
                         .takeIf { !keyboardPrefs.keyboardHandwriting &&
                             (keyboardPrefs.glideTyping || keyboardPrefs.chineseGlideTyping || keyboardPrefs.t9GlideTyping) })
+                // 手写只占“写字”：字母键长按回到原生气泡，不再按「长按输入」上屏角标（用户 11-25）。
+                SettingsNote("开着时，字母键长按弹出长按气泡，不受「长按输入」角标设置影响；上下角标靠快速上下滑动输入。")
             })
             SettingsSection(title = "手写模型", content = {
                 SettingsItem(Icons.TwoTone.Inventory, "已安装的手写模型",

@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -725,6 +726,28 @@ fun SwipeableKeyButton(
             currentActions.onPress()
             try { currentActions.onTap() } finally { currentActions.onRelease() }
         } else shiftTargets?.removeSlideTap(slideToken)
+    }
+    // 键盘手写延迟判定后按按下点查这张表，直接调这个键自己的上下滑闭包：角标开关、反向、自定义动作
+    // 都还是按键这一份，不复制符号逻辑。没有上滑动作的键照实登记 null，手写层据此知道这个方向没东西。
+    val swipeTargets = LocalLetterSwipeTargets.current
+    LaunchedEffect(dragBounds, effectiveActions, swipeTargets) {
+        if (swipeTargets != null && letterGroup?.length == 1 && dragBounds != Rect.Zero) {
+            swipeTargets.register(slideToken, LetterSwipeTarget(
+                bounds = dragBounds,
+                onUp = effectiveActions.onUp?.let { commit ->
+                    { commit(effectiveActions.upText.orEmpty()) }
+                },
+                onDown = effectiveActions.onDown?.let { commit ->
+                    { commit(effectiveActions.downText.orEmpty()) }
+                },
+            ))
+        } else {
+            // 槽位换角色（拆并键、换布局）时把旧条目清掉，免得留一条过期矩形。
+            swipeTargets?.unregister(slideToken)
+        }
+    }
+    DisposableEffect(slideToken, swipeTargets) {
+        onDispose { swipeTargets?.unregister(slideToken) }
     }
     val slideHovered = shiftTargets?.slideHovered === slideToken
     val pressedLook = (isPressed && !(shiftTargets?.sliding == true && !slideHovered)) || shiftHovered || slideHovered

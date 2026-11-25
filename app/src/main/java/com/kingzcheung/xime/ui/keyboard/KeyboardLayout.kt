@@ -457,6 +457,10 @@ fun KeyboardLayout(
     // 不用 mutableStateOf 存 LayoutCoordinates：每次布局都是新对象，写进 state 会让整块键盘每次布局都重组一轮。
     // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
     val handwritingAreas = remember { KeyboardHandwritingAreas() }
+    // 待定判定的那一笔（抬手后 120ms 内还没定归属）：笔迹层照常画，判定一落地就清。
+    val handwritingPendingInk = remember { HandwritingPendingInk() }
+    // 字母键自己登记的上下滑目标（矩形 + 已算好的闭包），键盘手写延迟判定后按按下点查这张表。
+    val letterSwipeTargets = remember { LetterSwipeTargets() }
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
     // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
     // 判定看 KeyboardHandwritingTracker，识别看 KeyboardHandwritingRecognizer，挂载看 [keyboardHandwriting]。
@@ -528,12 +532,15 @@ fun KeyboardLayout(
     val handwritingInputGeneration = uiState.inputSessionId
     LaunchedEffect(handwritingInputGeneration) {
         keyboardHandwritingSession?.clear()
+        // cancel 而不是 clear：待定的 120ms 任务也得取消，否则符号会打到一个输入框里。
+        handwritingPendingInk.cancel()
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
     LaunchedEffect(handwritingBlocked?.value) {
         if (handwritingBlocked?.value == true) {
             keyboardHandwritingSession?.clear()
+            handwritingPendingInk.cancel()
             keyboardHandwritingTracker?.endSession()
         }
     }
@@ -729,6 +736,7 @@ fun KeyboardLayout(
         // 键盘手写开着：字母键的拖动全部让出，不把竖直推还给上下滑（写字的第一笔就是竖）。
         // 拼音组合中手写不接，字母键回到正常行为。
         LocalHandwritingOwnsDrag provides (keyboardHandwritingOn && handwritingBlocked?.value != true),
+        LocalLetterSwipeTargets provides letterSwipeTargets,
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),
@@ -757,6 +765,10 @@ fun KeyboardLayout(
                         enabled = keyboardHandwritingOn,
                         tracker = keyboardHandwritingTracker,
                         session = keyboardHandwritingSession,
+                        pendingInk = handwritingPendingInk,
+                        swipeTargets = letterSwipeTargets,
+                        // 与 .glideTyping(...) 同一个来源：手势坐标 + 它才是按键登记的键盘坐标。
+                        rootOrigin = { shiftSlideTargets.keyboardBounds.topLeft },
                     )
                 else Modifier
             )
@@ -772,6 +784,7 @@ fun KeyboardLayout(
         if (keyboardHandwritingOn && keyboardHandwritingSession != null) {
             KeyboardHandwritingOverlay(
                 session = keyboardHandwritingSession,
+                pendingInk = handwritingPendingInk,
                 color = keyTextColor,
                 modifier = Modifier.matchParentSize().zIndex(1f),
             )

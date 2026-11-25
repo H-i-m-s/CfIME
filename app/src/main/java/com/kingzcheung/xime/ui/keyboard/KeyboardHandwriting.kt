@@ -5,12 +5,16 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -25,16 +29,60 @@ import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker.Decision
 import com.kingzcheung.xime.handwriting.StrokePoint
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
 
+/** 字母区首笔被判成上下滑候选后等这么久，没有下一笔就发符号。 */
+private const val KEYBOARD_HANDWRITING_SWIPE_HOLD_MS = 120L
+
 /** 笔迹线宽（固定值，落在 4.dp 到 6.dp 之间），只按密度换算，不随手速变化。 */
 private val KEYBOARD_INK_WIDTH = 5.dp
+
+/** 待定判定的那一笔（还没写入会话），笔画层要照常画出来。 */
+internal class HandwritingPendingInk {
+    var points by mutableStateOf<List<StrokePoint>>(emptyList())
+        private set
+
+    /** 等 120ms 的那个任务；外部（换输入框、开始拼音）要能把它一起取消。 */
+    var job: Job? = null
+    fun set(newPoints: List<StrokePoint>) { points = newPoints }
+    fun clear() { if (points.isNotEmpty()) points = emptyList() }
+
+    /** 丢掉待定：连定时任务一起取消，否则符号会打到新输入框或拼音组合里。 */
+    fun cancel() {
+        job?.cancel()
+        job = null
+        clear()
+    }
+}
+
+/**
+ * 这一笔像不像某个字母键的上下滑。锥体与 [detectExclusiveKeyGestures] 里竖直推用的是同一组数
+ * （[LEAF_NEAR_TAN]、[LEAF_FAR_TAN]）：竖直位移不到一个键高时只认 18°，够一个键高才放宽到 30°。
+ * [bounds] 只用它的高度（一个键的高度），宽高比不参与。
+ */
+private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Boolean {
+    val dy = up.y - down.y
+    val dx = up.x - down.x
+    if (abs(dy) <= 0f) return false
+    val allowTan = if (abs(dy) >= bounds.height) LEAF_FAR_TAN else LEAF_NEAR_TAN
+    return abs(dx) <= abs(dy) * allowTan
+}
 
 /**
  * 键盘上的手写触摸：在 Initial 阶段观察字母区的触摸（先于按键），
  * 判定（[KeyboardHandwritingTracker]）没说要接管时一律放行，确认接管后才 consume 并写进 [session]。
+ *
+ * 字母区的首笔有一小段待定：接管的那一刻不立刻写会话，先攒在 [pendingInk] 里照常画出来。
+ * 抬手时看这一笔的形状——像某个字母键的上下滑就等 [KEYBOARD_HANDWRITING_SWIPE_HOLD_MS]：
+ * 这期间落了下一笔就是接着写字（这一笔并入会话），一直没落就发那个键自己的符号，这一笔作废。
+ * 不像上下滑的抬手即确认手写。会话确定之后的笔画不再待定，直接归手写。
  *
  * 与 [glideTyping] 同层：两者都只看不挡，谁先判定成立谁消费这一批事件。同一区域同时挂两份时，
  * 先消费的一方会让另一方看到 isConsumed，但本 modifier 不据此放弃判定（tracker 也不看消费状态），
@@ -46,126 +94,238 @@ private val KEYBOARD_INK_WIDTH = 5.dp
  * 坐标不做任何换算，直接用这一节点内的本地坐标；书写区/保留键的判定 lambda 必须与这一节点同一坐标系。
  *
  * @param enabled 关掉时整个 modifier 直接返回，不装 pointerInput。
- * @param tracker 判定核心，跨手势持有会话状态；本 modifier 不调用它的 [KeyboardHandwritingTracker.endSession]。
+ * @param tracker 判定核心，跨手势持有会话状态；本 modifier 只在判成上下滑时调用它的 [KeyboardHandwritingTracker.endSession]。
  * @param session 手写会话，笔迹与识别流程都在里面。
- * @param onSessionEnd 本次手势确曾接管过手写、且手势结束时调用一次（正常抬手或事件流中断都算）。
+ * @param pendingInk 待定那一笔的笔迹（还没写进 [session]），笔画层照常画。
+ * @param swipeTargets 字母键自己登记的上下滑目标表，抬手时按按下点查表。
+ * @param rootOrigin 键盘体本地坐标到 [swipeTargets]/letterGeometry 坐标的平移（与 glideTyping 的 rootOrigin 同一个来源）。
+ * @param onSessionEnd 本次手势确曾接管过手写、且这一次接管收尾时调用一次（正常抬手、中断、待定超时都算）。
  */
 internal fun Modifier.keyboardHandwriting(
     enabled: Boolean,
     tracker: KeyboardHandwritingTracker,
     session: HandwritingInputSession,
-    /** 这一笔的触摸是否应归手写（Writing 中功能键放行由 tracker 返回 Pass 决定，这里不用管）。 */
+    pendingInk: HandwritingPendingInk,
+    swipeTargets: LetterSwipeTargets?,
+    rootOrigin: () -> Offset,
     onSessionEnd: () -> Unit = {},
 ): Modifier {
     if (!enabled) return this
-    return pointerInput(tracker, session) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val id = down.id
-            // down 之前没有历史，先记下按下点：首笔接管时这一笔要连起笔一起补进会话。
-            val cache = ArrayDeque<StrokePoint>(64)
-            var token = -1
-            var claimed = false
-            var closed = false
+    return pointerInput(tracker, session, pendingInk, swipeTargets) {
+        // 待定的那一笔必须活在「两次手势之间」：下一笔的 down 进来时才谈得上把它并进会话。
+        // 所以这几个变量和那个定时任务放在 awaitEachGesture 外面；coroutineScope 让它们与 pointerInput 同生共死。
+        coroutineScope {
+            val gestureScope = this
+            var pendingPoints: MutableList<StrokePoint>? = null
+            var pendingTarget: LetterSwipeTarget? = null
+            var pendingDown: Offset? = null
 
-            fun cachePoint(point: StrokePoint) {
-                cache.addLast(point)
-                while (cache.size > MAX_CACHED_POINTS) cache.removeFirst()
+            /** 丢掉待定的一笔：没写进会话，笔迹也一起收掉。 */
+            fun dropPending() {
+                pendingPoints = null
+                pendingTarget = null
+                pendingDown = null
+                pendingInk.cancel()
             }
 
             /**
-             * 首笔接管：把从 down 起寄放的点整批补进会话。第一个点开新的一笔（拿到 token），其余一次追加。
-             * 补完清空寄放区，此后这一段不再缓存。
+             * 待定的一笔确认为手写：整批写进会话，返回这一笔的 token，由调用方决定何时 end
+             * （确认之后立刻提交，所以这里不 end）。
              */
-            fun openStroke() {
-                if (cache.isEmpty()) return
-                token = session.begin(cache.first())
-                val rest = cache.drop(1)
-                cache.clear()
-                if (rest.isNotEmpty()) session.moveAll(token, rest)
+            fun confirmPending(): Int? {
+                val points = pendingPoints ?: return null
+                dropPending()
+                if (points.isEmpty()) return null
+                val token = session.begin(points.first())
+                if (points.size > 1) session.moveAll(token, points.drop(1))
+                return token
             }
 
-            /**
-             * 按顺序喂一批采样点。这条轨迹还没被接管时逐点判：某个点判定为 Claim 就整批补进会话，
-             * 这一批剩下的点直接追加。已经接管过的，整批一次追加。
-             */
-            fun feed(points: List<StrokePoint>) {
-                if (points.isEmpty()) return
-                if (claimed) {
-                    session.moveAll(token, points)
-                    return
-                }
-                for (index in points.indices) {
-                    val point = points[index]
-                    cachePoint(point)
-                    if (tracker.move(point.x, point.y, point.timeMs) != Decision.Claim) continue
-                    claimed = true
-                    openStroke()
-                    if (index + 1 < points.size) session.moveAll(token, points.subList(index + 1, points.size))
-                    return
-                }
-            }
-
-            val downDecision = tracker.down(down.position.x, down.position.y, down.uptimeMillis)
-            cachePoint(StrokePoint(down.position.x, down.position.y, down.uptimeMillis, false, 1f))
-            // 会话中这一笔落在字母区（tracker 直接 Claim）：down 就消费掉，按键连按下高亮都不该有。
-            if (downDecision == Decision.Claim) {
-                claimed = true
-                openStroke()
-                down.consume()
-            }
             try {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    // 只认按下时记住的那根手指；它不在这一批里就等下一批。
-                    val change = event.changes.firstOrNull { it.id == id } ?: continue
-                    // 一帧内的中间点各自带时刻：串成整批都用最后一个时刻会抹平速度，慢写时判定阈值也会失真。
-                    val batch = ArrayList<StrokePoint>(change.historical.size + 1)
-                    change.historical.forEach { sample ->
-                        batch += StrokePoint(sample.position.x, sample.position.y, sample.uptimeMillis, false, 1f)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // 上一笔还在待定：这一笔落下来了，说明刚才那笔是手写（120ms 内接着写）。
+                    // 走一次和正常手势结束一样的收尾，再按会话中的笔画处理这一笔。
+                    if (pendingPoints != null) {
+                        val confirmed = confirmPending()
+                        if (confirmed != null) session.end(confirmed, cancelled = false)
+                        onSessionEnd()
                     }
-                    batch += StrokePoint(change.position.x, change.position.y, change.uptimeMillis, false, 1f)
-                    feed(batch)
-                    if (claimed) change.consume()
-                    if (!change.pressed) {
-                        // 抬手也是一种采样：短笔画可能直到抬手才越过阈值，所以先喂点再问 up。
-                        val upClaim = tracker.up(change.uptimeMillis) == Decision.Claim
-                        if (upClaim) {
-                            change.consume()
-                            // 会话早在前面几笔就开着、这一笔又落在保留键上再滑出去：token 还没拿到，补一次接管。
-                            if (!claimed) {
-                                claimed = true
-                                openStroke()
-                            }
-                            session.end(token, cancelled = false)
-                        } else if (claimed) {
-                            // 判成点按：这一笔作废，按键照常收到 up 执行点按。
-                            session.end(token, cancelled = true)
+                    val id = down.id
+                    // down 之前没有历史，先记下按下点：首笔接管时这一笔要连起笔一起补进会话。
+                    val cache = ArrayDeque<StrokePoint>(64)
+                    var token = -1
+                    var claimed = false
+                    // 这一笔的手写收尾有没有着落（会话已 end，或已交给待定的定时任务）。
+                    // 没着落就说明事件流在中间被系统截断了。
+                    var settled = false
+
+                    fun cachePoint(point: StrokePoint) {
+                        cache.addLast(point)
+                        while (cache.size > MAX_CACHED_POINTS) cache.removeFirst()
+                    }
+
+                    /**
+                     * 首笔接管：把从 down 起寄放的点整批补进会话。第一个点开新的一笔（拿到 token），其余一次追加。
+                     * 补完清空寄放区，此后这一段不再缓存。
+                     */
+                    fun openStroke() {
+                        if (cache.isEmpty()) return
+                        token = session.begin(cache.first())
+                        val rest = cache.drop(1)
+                        cache.clear()
+                        if (rest.isNotEmpty()) session.moveAll(token, rest)
+                    }
+
+                    /**
+                     * 按顺序喂一批采样点。这条轨迹还没被接管时逐点判：某个点判定为 Claim 就把攒下的点转成待定
+                     * （先不写会话，抬手时看形状再定归属），这一批剩下的点也一并收进待定。
+                     * 已经在待定里的，整批只收不写；已经接管过的，整批一次追加。
+                     */
+                    fun feed(points: List<StrokePoint>) {
+                        if (points.isEmpty()) return
+                        val pending = pendingPoints
+                        if (pending != null) {
+                            // 待定中：只收集，不写会话
+                            pending.addAll(points)
+                            pendingInk.set(pending.toList())
+                            return
                         }
-                        closed = true
-                        break
+                        if (claimed) {
+                            session.moveAll(token, points)
+                            return
+                        }
+                        for (index in points.indices) {
+                            val point = points[index]
+                            cachePoint(point)
+                            if (tracker.move(point.x, point.y, point.timeMs) != Decision.Claim) continue
+                            claimed = true
+                            // 先不 openStroke：这一笔先待定，抬手时看形状再定归属
+                            val turned = ArrayList(cache)
+                            cache.clear()
+                            if (index + 1 < points.size) turned.addAll(points.subList(index + 1, points.size))
+                            pendingPoints = turned
+                            pendingDown = Offset(down.position.x, down.position.y)
+                            pendingInk.set(turned)
+                            return
+                        }
+                    }
+
+                    val downDecision = tracker.down(down.position.x, down.position.y, down.uptimeMillis)
+                    cachePoint(StrokePoint(down.position.x, down.position.y, down.uptimeMillis, false, 1f))
+                    // 会话中这一笔落在字母区（tracker 直接 Claim）：down 就消费掉，按键连按下高亮都不该有。
+                    if (downDecision == Decision.Claim) {
+                        claimed = true
+                        openStroke()
+                        down.consume()
+                    }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            // 只认按下时记住的那根手指；它不在这一批里就等下一批。
+                            val change = event.changes.firstOrNull { it.id == id } ?: continue
+                            // 一帧内的中间点各自带时刻：串成整批都用最后一个时刻会抹平速度，慢写时判定阈值也会失真。
+                            val batch = ArrayList<StrokePoint>(change.historical.size + 1)
+                            change.historical.forEach { sample ->
+                                batch += StrokePoint(sample.position.x, sample.position.y, sample.uptimeMillis, false, 1f)
+                            }
+                            batch += StrokePoint(change.position.x, change.position.y, change.uptimeMillis, false, 1f)
+                            feed(batch)
+                            if (claimed) change.consume()
+                            if (change.pressed) continue
+                            // 抬手：先把这一组点喂进去（短笔画可能这时才越过阈值），再问 tracker。
+                            val upClaim = tracker.up(change.uptimeMillis) == Decision.Claim
+                            if (pendingPoints != null) {
+                                // 这一笔还在待定：抬手定归属。
+                                val up = change.position
+                                val downAt = pendingDown ?: Offset(down.position.x, down.position.y)
+                                val root = Offset(downAt.x + rootOrigin().x, downAt.y + rootOrigin().y)
+                                val target = swipeTargets?.at(root)
+                                // 方向按抬手点与按下点比；这个方向没有闭包就当不成上下滑，宁可当手写。
+                                var action: (() -> Unit)? = null
+                                if (target != null) {
+                                    val bounds = Rect(0f, 0f, target.bounds.width, target.bounds.height)
+                                    if (looksLikeVerticalSwipe(downAt, up, bounds)) {
+                                        action = if (up.y < downAt.y) target.onUp else target.onDown
+                                    }
+                                }
+                                val swipe = action
+                                if (swipe != null) {
+                                    // 上下滑候选：等满 120ms，没有下一笔就发这个键自己的符号。
+                                    // 收尾交给定时任务（settled），中断与丢弃由 dropPending 兜底。
+                                    pendingPoints = null
+                                    pendingInk.clear()
+                                    pendingTarget = target
+                                    pendingDown = downAt
+                                    pendingInk.job = gestureScope.launch {
+                                        delay(KEYBOARD_HANDWRITING_SWIPE_HOLD_MS)
+                                        // 到点了下一笔还没落：这一笔不算手写，符号上屏，会话不写这一笔。
+                                        // 状态已经被人清过（dropPending 会先 cancel 这个任务，这里只是兜底）就不发。
+                                        if (pendingTarget == null) return@launch
+                                        pendingPoints = null
+                                        pendingTarget = null
+                                        pendingDown = null
+                                        pendingInk.job = null
+                                        pendingInk.clear()
+                                        swipe.invoke()
+                                        tracker.endSession()
+                                        onSessionEnd()
+                                    }
+                                } else {
+                                    // 不像上下滑：立刻确认手写并提交这一笔
+                                    val confirmed = confirmPending()
+                                    if (confirmed != null) session.end(confirmed, cancelled = false)
+                                    onSessionEnd()
+                                }
+                                settled = true
+                                break
+                            }
+                            if (upClaim) {
+                                change.consume()
+                                // 会话早在前面几笔就开着、这一笔又落在保留键上再滑出去：token 还没拿到，补一次接管。
+                                if (!claimed) {
+                                    claimed = true
+                                    openStroke()
+                                }
+                                session.end(token, cancelled = false)
+                            } else if (claimed) {
+                                // 判成点按：这一笔作废，按键照常收到 up 执行点按。
+                                session.end(token, cancelled = true)
+                            }
+                            if (claimed) onSessionEnd()
+                            settled = true
+                            break
+                        }
+                    } finally {
+                        // 事件流被系统截断（输入法窗口失去焦点之类）：已经开笔的不能留在会话里，按取消收尾；
+                        // 还在待定的那一笔没写进会话，直接丢掉（笔迹跟着清）。
+                        if (!settled && claimed) {
+                            if (pendingPoints != null) dropPending() else session.end(token, cancelled = true)
+                            onSessionEnd()
+                        }
+                        if (pendingPoints == null) pendingInk.clear()
+                        cache.clear()
                     }
                 }
             } finally {
-                // 事件流被系统截断（输入法窗口失去焦点之类）：已经开笔的不能留在会话里，按取消收尾。
-                if (claimed && !closed) session.end(token, cancelled = true)
-                if (claimed) onSessionEnd()
-                cache.clear()
+                // pointerInput 被重启或摘掉：待定的那一笔不会有下文了，笔迹不能留在键盘上。
+                dropPending()
             }
         }
     }
 }
 
 /**
- * 键盘上的笔迹层：把手写会话里已完成的笔画和正在写的一笔按相邻点连线画出来。
+ * 键盘上的笔迹层：把手写会话里已完成的笔画、正在写的一笔、以及还没定归属的那一笔（[pendingInk]）按相邻点连线画出来。
  * 只读会话状态，不做任何会话操作；笔迹变了只重画，不重组。
  *
  * 笔迹淡出与手写页共用同一套参数和算法（见 [inkFadeAlpha]），开关也是同一个「笔迹随时间变淡」，
- * 键盘手写不另设开关。当前这一笔始终满浓度，抬手后才开始变淡。
+ * 键盘手写不另设开关。当前这一笔和待定的那一笔始终满浓度：抬手（归属还没定）时墨迹不能先淡下去。
  */
 @Composable
 internal fun KeyboardHandwritingOverlay(
     session: HandwritingInputSession,
+    pendingInk: HandwritingPendingInk,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -205,6 +365,8 @@ internal fun KeyboardHandwritingOverlay(
             val alpha = if (fadeEnabled) inkFadeAlpha(progress, born.getOrElse(index) { progress }, INK_FADE_FLOOR) else 1f
             drawKeyboardStroke(stroke, widthPx, color, alpha)
         }
+        // 待定的那一笔与会话里正在写的一笔同等对待：满浓度，不进淡出序列。
+        drawKeyboardStroke(pendingInk.points, widthPx, color, 1f)
         drawKeyboardStroke(current, widthPx, color, 1f)
     }
 }

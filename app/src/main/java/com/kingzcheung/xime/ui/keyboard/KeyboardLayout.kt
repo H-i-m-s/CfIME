@@ -734,8 +734,11 @@ fun KeyboardLayout(
         // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
         // 手写的上下滑是另一回事：由它自己的 120ms 待定判定负责（见 [keyboardHandwriting]）。
         LocalLetterGlide provides glideEnabled,
-        // 键盘手写开着：字母键的拖动全部让出（写字的第一笔就是竖）。拼音组合中手写不接。
-        LocalHandwritingOwnsDrag provides (keyboardHandwritingOn && handwritingBlocked?.value != true),
+        // 键盘手写开着：字母键的拖动全部让出（写字的第一笔就是竖）。
+        // 这里只跟开关走，不掺拼音状态：它参与 [reserveDragForGlide]，一旦随拼音变，每个键的
+        // pointerInput 会在一拼音的开始/结束时被整盘重启，正在按下的那一下就丢了（用户 11-25：快打丢字）。
+        // 拼音中不接笔这件事由 tracker 的 regionAt 负责（那里把整块当删除键区）。
+        LocalHandwritingOwnsDrag provides keyboardHandwritingOn,
         LocalLetterSwipeTargets provides letterSwipeTargets,
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),

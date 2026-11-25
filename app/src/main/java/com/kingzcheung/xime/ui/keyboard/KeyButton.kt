@@ -467,6 +467,7 @@ fun SwipeableKeyButton(
     val reserveDragForGlide = letterGlideOwnsDrag || t9GlideOwnsDrag || handwritingOwnsDrag
     // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
+    // 手写的上下滑由它自己的 120ms 待定代发（raw 保留了 onUp/onDown），同样打得出来，也要照旧画（用户 11-25）。
     // 「上下滑输入符号」关着时（用户 11-14：关了提示还能滑出符号，要能真关）：直接上屏的角标不接上下滑、也不接长按。
     // 用户给字母设的上下滑动作（撤销、复制这类）和功能键的滑动不是角标，照旧。
     val cornerSymbols = inputPreferences.cornerSymbolInput
@@ -479,7 +480,9 @@ fun SwipeableKeyButton(
     val upCornerOff = !cornerSymbols && upSymbol != null && boundCorners.first == null
     val downCornerOff = !cornerSymbols && downSymbol != null && boundCorners.second == null
     val upCornerLabel = (swipeUpKeyLabel ?: swipeText).takeUnless { upCornerOff }
-    val downCornerLabel = swipeDownKeyLabel.takeUnless { reserveDragForGlide && !letterGlideOwnsDrag || downCornerOff }
+    val downCornerLabel = swipeDownKeyLabel.takeUnless {
+        (reserveDragForGlide && !letterGlideOwnsDrag && !handwritingOwnsDrag) || downCornerOff
+    }
     val keyOnSwipe = onSwipe.takeUnless { !cornerSymbols && upSymbol != null }
     val keyOnSwipeDown = onSwipeDown.takeUnless { !cornerSymbols && downSymbol != null }
     // 角标提示关着时键上不画角标，滑动时照样提示要输入的符号（用户 11-14：长按有提示，上下滑没有）。

@@ -42,7 +42,7 @@ private const val KEYBOARD_HANDWRITING_SWIPE_HOLD_MS = 120L
 private val KEYBOARD_INK_WIDTH = 5.dp
 
 /** 待定判定的计时任务。待定那一笔不画出来（输符号时不能先闪一道笔迹），所以这里只留任务句柄。 */
-internal class HandwritingPendingInk {
+internal class KeyboardHandwritingPending {
     /** 等 120ms 的那个任务；外部（换输入框、开始拼音）要能把它一起取消。 */
     var job: Job? = null
 
@@ -87,7 +87,7 @@ private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Bool
  * @param enabled 关掉时整个 modifier 直接返回，不装 pointerInput。
  * @param tracker 判定核心，跨手势持有会话状态；本 modifier 只在判成上下滑时调用它的 [KeyboardHandwritingTracker.endSession]。
  * @param session 手写会话，笔迹与识别流程都在里面。
- * @param pendingInk 待定判定的计时任务（那一笔不画，只在取消或超时时用）。
+ * @param pending 待定判定的计时任务（那一笔不画，只在取消或超时时用）。
  * @param swipeTargets 字母键自己登记的上下滑目标表，抬手时按按下点查表。
  * @param rootOrigin 键盘体本地坐标到 [swipeTargets]/letterGeometry 坐标的平移（与 glideTyping 的 rootOrigin 同一个来源）。
  * @param onSessionEnd 本次手势确曾接管过手写、且这一次接管收尾时调用一次（正常抬手、中断、待定超时都算）。
@@ -96,13 +96,13 @@ internal fun Modifier.keyboardHandwriting(
     enabled: Boolean,
     tracker: KeyboardHandwritingTracker,
     session: HandwritingInputSession,
-    pendingInk: HandwritingPendingInk,
+    pending: KeyboardHandwritingPending,
     swipeTargets: LetterSwipeTargets?,
     rootOrigin: () -> Offset,
     onSessionEnd: () -> Unit = {},
 ): Modifier {
     if (!enabled) return this
-    return pointerInput(tracker, session, pendingInk, swipeTargets) {
+    return pointerInput(tracker, session, pending, swipeTargets) {
         // 待定的那一笔必须活在「两次手势之间」：下一笔的 down 进来时才谈得上把它并进会话。
         // 所以这几个变量和那个定时任务放在 awaitEachGesture 外面；coroutineScope 让它们与 pointerInput 同生共死。
         coroutineScope {
@@ -116,7 +116,7 @@ internal fun Modifier.keyboardHandwriting(
                 pendingPoints = null
                 pendingTarget = null
                 pendingDown = null
-                pendingInk.cancel()
+                pending.cancel()
             }
 
             /**
@@ -260,7 +260,7 @@ internal fun Modifier.keyboardHandwriting(
                                     pendingPoints = null
                                     pendingTarget = target
                                     pendingDown = downAt
-                                    pendingInk.job = gestureScope.launch {
+                                    pending.job = gestureScope.launch {
                                         delay(KEYBOARD_HANDWRITING_SWIPE_HOLD_MS)
                                         // 到点了下一笔还没落：这一笔不算手写，符号上屏，会话不写这一笔。
                                         // 状态已经被人清过（dropPending 会先 cancel 这个任务，这里只是兜底）就不发。
@@ -268,7 +268,7 @@ internal fun Modifier.keyboardHandwriting(
                                         pendingPoints = null
                                         pendingTarget = null
                                         pendingDown = null
-                                        pendingInk.job = null
+                                        pending.job = null
                                         swipe.invoke()
                                         tracker.endSession()
                                         onSessionEnd()

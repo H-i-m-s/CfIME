@@ -63,8 +63,8 @@ internal class HandwritingPendingInk {
 }
 
 /**
- * 这一笔像不像某个字母键的上下滑。锥体与 [detectExclusiveKeyGestures] 里竖直推用的是同一组数
- * （[LEAF_NEAR_TAN]、[LEAF_FAR_TAN]）：竖直位移不到一个键高时只认 18°，够一个键高才放宽到 30°。
+ * 这一笔像不像某个字母键的上下滑。锥体只给手写用（滑行是纯滑行）：
+ * 竖直位移不到一个键高时只认 18°，够一个键高才放宽到 30°。
  * [bounds] 只用它的高度（一个键的高度），宽高比不参与。
  */
 private fun looksLikeVerticalSwipe(down: Offset, up: Offset, bounds: Rect): Boolean {

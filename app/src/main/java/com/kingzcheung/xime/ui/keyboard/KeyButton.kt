@@ -627,9 +627,9 @@ fun SwipeableKeyButton(
     ).let { actions ->
         // 「上下滑输入符号」关着：长按也不出角标（「长按输入」、滑行时的两格角标、底排标点长按都不加）。
         if (!cornerSymbols) actions
-        // 手写开着时字母键的滑动全给了手写：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
-        // 滑行开着时不同：竖直推仍归按键，角标照旧由上下滑直接出。
-        else if (handwritingOwnsDrag) actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
+        // 滑行或手写占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
+        // 滑行纯滑行，手写只管写字，两边都不再吃竖直推。
+        else if (letterGlideOwnsDrag || handwritingOwnsDrag) actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
         // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。
         else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
             symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)
@@ -728,18 +728,21 @@ fun SwipeableKeyButton(
         } else shiftTargets?.removeSlideTap(slideToken)
     }
     // 键盘手写延迟判定后按按下点查这张表，直接调这个键自己的上下滑闭包：角标开关、反向、自定义动作
-    // 都还是按键这一份，不复制符号逻辑。没有上滑动作的键照实登记 null，手写层据此知道这个方向没东西。
+    // 都还是按键这一份，不复制符号逻辑。
+    // 用手势刚构造出来的 gestureActions，而不是 effectiveActions：滑行/手写占着拖动时
+    // effectiveActions 已经是 withGlideCornerMenu 后的副本（onUp/onDown 被置空，改成靠长按菜单选），
+    // 手写要的是原来那条上下滑路径。
     val swipeTargets = LocalLetterSwipeTargets.current
-    LaunchedEffect(dragBounds, effectiveActions, swipeTargets) {
+    LaunchedEffect(dragBounds, gestureActions, swipeTargets, cornerSymbols) {
         if (swipeTargets != null && letterGroup?.length == 1 && dragBounds != Rect.Zero) {
             swipeTargets.register(slideToken, LetterSwipeTarget(
                 bounds = dragBounds,
-                onUp = effectiveActions.onUp?.let { commit ->
-                    { commit(effectiveActions.upText.orEmpty()) }
-                },
-                onDown = effectiveActions.onDown?.let { commit ->
-                    { commit(effectiveActions.downText.orEmpty()) }
-                },
+                onUp = if (cornerSymbols) gestureActions.onUp?.let { commit ->
+                    { commit(symbolInputText.orEmpty()) }
+                } else null,
+                onDown = if (cornerSymbols) gestureActions.onDown?.let { commit ->
+                    { commit(symbolInputDownText.orEmpty()) }
+                } else null,
             ))
         } else {
             // 槽位换角色（拆并键、换布局）时把旧条目清掉，免得留一条过期矩形。

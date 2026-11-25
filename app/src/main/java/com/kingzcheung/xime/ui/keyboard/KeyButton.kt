@@ -662,7 +662,8 @@ fun SwipeableKeyButton(
         else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
     // 手写 120ms 待定判定要调“这一键正常上下滑会做什么”。它不能取 gestureActions：
     // 滑行/手写占着拖动时 gestureActions 已经过了 withGlideCornerMenu，onUp/onDown 被置空。
-    // 这里从 baseActions 重算一份，只差“角标菜单”那一步：正常角标、反向、自定义上下滑动作都算上。
+    // 这里从 baseActions 走 raw：不加角标菜单、也不套「长按输入」，只保留反向，
+    // 再叠上用户给单字母设的自定义上下滑动作——正好是手写要代发的那一份（用户 11-25）。
     val normalSymbolActions = if (flick != null) baseActions
         else symbolActionsFor(baseActions, raw = true).let { actions ->
             if (bindings.isEmpty() || letterSwipeLayout || letterGroup?.length != 1 ||

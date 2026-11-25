@@ -192,9 +192,15 @@ internal fun Modifier.keyboardHandwriting(
                             claimed = true
                             // 接管那一刻先看方向：竖直笔才进待定（不画，等抬手定归属），
                             // 横、撇、点立即开笔，书写过程中照常跟手（用户 11-25）。
+                            // 阈值必须和抬手的 looksLikeVerticalSwipe 一致：竖向不到一个键高只认 18°，
+                            // 否则偏角 18°~30° 的笔画会“待定不画、抬手又判成手写”，凭空闪一笔。
                             val dx = point.x - down.position.x
                             val dy = point.y - down.position.y
-                            val verticalCandidate = abs(dy) > 0f && abs(dx) <= abs(dy) * LEAF_FAR_TAN
+                            val keyHeight = swipeTargets?.at(
+                                Offset(down.position.x + rootOrigin().x, down.position.y + rootOrigin().y)
+                            )?.bounds?.height
+                            val allowTan = if (keyHeight != null && abs(dy) >= keyHeight) LEAF_FAR_TAN else LEAF_NEAR_TAN
+                            val verticalCandidate = abs(dy) > 0f && abs(dx) <= abs(dy) * allowTan
                             if (verticalCandidate) {
                                 val turned = ArrayList(cache)
                                 cache.clear()

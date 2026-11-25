@@ -635,21 +635,26 @@ fun SwipeableKeyButton(
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     )
     // 角标那层变换只对非拂动键生效：拂动方向固定对应字母，不随角标方向反转（九键上拂动靠这条）。
-    // 手写要的也是这一层，只是不走“长按角标菜单”那一步，所以用参数区分，只写一份。
-    fun symbolActionsFor(actions: KeyGestureActions, cornerMenu: Boolean): KeyGestureActions {
+    // 三种形态：滑行走长按两格菜单；手写原样（上下滑留给手写层代发、长按留气泡）；其余按设置。只写一份。
+    fun symbolActionsFor(actions: KeyGestureActions, cornerMenu: Boolean = false, raw: Boolean = false): KeyGestureActions {
         val symbolActions = when {
-            // 「上下滑输入符号」关着：长按也不出角标（「长按输入」、滑行时的两格角标、底排标点长按都不加）。
-            !cornerSymbols -> actions
-            // 滑行或手写占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
-            cornerMenu && (letterGlideOwnsDrag || handwritingOwnsDrag) ->
-                actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
+            // 「上下滑输入符号」关着，或手写要的就是原始的上下滑和长按气泡：一个都不加。
+            !cornerSymbols || raw -> actions
+            // 滑行占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
+            cornerMenu -> actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
             // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。
             else -> actions.withSymbolInput(if (keepSymbolSwipeOnLongPress) SymbolInputMode.LONG_PRESS else symbolInputMode,
                 symbolInputText, keepSymbolSwipeOnLongPress, inputPreferences.symbolLongPressMs)
         }
         return if (followSymbolSwipeDirection) symbolActions.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else symbolActions
     }
-    val gestureActions = if (flick != null) baseActions else symbolActionsFor(baseActions, cornerMenu = true)
+    val gestureActions = when {
+        flick != null -> baseActions
+        letterGlideOwnsDrag -> symbolActionsFor(baseActions, cornerMenu = true)
+        // 手写只占“写字”：上下滑交给它自己的 120ms 待定去代发角标，长按仍是原生气泡（用户 11-25）。
+        handwritingOwnsDrag -> symbolActionsFor(baseActions, raw = true)
+        else -> symbolActionsFor(baseActions)
+    }
     val inputActions = LocalKeyboardInputActions.current
     val bindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
     val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
@@ -659,7 +664,7 @@ fun SwipeableKeyButton(
     // 滑行/手写占着拖动时 gestureActions 已经过了 withGlideCornerMenu，onUp/onDown 被置空。
     // 这里从 baseActions 重算一份，只差“角标菜单”那一步：正常角标、反向、自定义上下滑动作都算上。
     val normalSymbolActions = if (flick != null) baseActions
-        else symbolActionsFor(baseActions, cornerMenu = false).let { actions ->
+        else symbolActionsFor(baseActions, raw = true).let { actions ->
             if (bindings.isEmpty() || letterSwipeLayout || letterGroup?.length != 1 ||
                 inputActions.onLetterSwipeAction == null) actions
             else actions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)

@@ -19,6 +19,9 @@ enum class HandwritingRegion {
 
     /** 删除键：禁止起笔，永不接管。 */
     DELETE_KEY,
+
+    /** 第一笔不能起笔的功能键（Shift、!@#、123、地球、回车）：会话开始前归按键，写字途中算笔画。 */
+    FUNCTION_KEY,
 }
 
 /**
@@ -34,15 +37,14 @@ enum class HandwritingRegion {
  * | 状态 | 区域 | down | move | up |
  * | --- | --- | --- | --- | --- |
  * | Idle（无笔画、无会话） | LETTER | 进 Judging，Pass | Pass（此时还不判定） | Pass |
- * | Idle | CONTROL_ROW / DELETE_KEY | 整笔归按键，Pass | Pass | Pass |
+ * | Idle | CONTROL_ROW / DELETE_KEY / FUNCTION_KEY | 整笔归按键，Pass | Pass | Pass |
  * | Judging（首笔判定中） | LETTER | 按新起笔重新判定，Pass | 累计路径长度，达阈值 → Claim 进 Writing；首次离开 slop 时已按住超过 [Config.holdMs] → 放弃回 Idle，Pass；否则 Pass | 从未 Claim → 回 Idle，Pass（按键按点按处理） |
- * | Judging | CONTROL_ROW / DELETE_KEY | 放弃本次判定，整笔归按键，回 Idle，Pass | Pass | Pass |
- * | Writing（会话中） | LETTER / CONTROL_ROW | Claim，记入笔画 | Claim | Claim（提交这一笔） |
+ * | Judging | CONTROL_ROW / DELETE_KEY / FUNCTION_KEY | 放弃本次判定，整笔归按键，回 Idle，Pass | Pass | Pass |
+ * | Writing（会话中） | LETTER / CONTROL_ROW / FUNCTION_KEY | Claim，记入笔画 | Claim | Claim（提交这一笔） |
  * | Writing | DELETE_KEY | Pass，整笔归按键，不记入笔画 | Pass | Pass（这一笔不提交） |
  *
- * 控制行在会话之前一律归按键（用户 11-25：空格旁标点的上下滑被手写抢了）；
- * 会话开始后控制行也算笔画（用户 11-25：“盘”最下面那一横要从空格起笔）。
- * 删除键在任何时候都放行，否则连“滑动删字”都做不了。
+ * 会话开始前，底排只有空格、逗号句号能起笔；Shift、!@#、123、地球、回车归按键（用户 11-25）。
+ * 会话开始后，除了删除键，其余都能作为下一笔的起笔点（用户 11-25：“盘”最下面那一横要从空格起笔）。
  *
  * 会话的开始是"首笔接管"（Judging 里达到阈值的那一刻），会话的结束只能由外部调用 [endSession]
  * （识别完成、清空笔迹、切换页面等时机）。
@@ -277,6 +279,7 @@ internal class KeyboardHandwritingTracker(
         HandwritingRegion.LETTER -> letterThresholdPx
         HandwritingRegion.CONTROL_ROW -> controlRowThresholdPx
         HandwritingRegion.DELETE_KEY -> letterThresholdPx
+        HandwritingRegion.FUNCTION_KEY -> letterThresholdPx
     }
 
     private fun resetStroke() {

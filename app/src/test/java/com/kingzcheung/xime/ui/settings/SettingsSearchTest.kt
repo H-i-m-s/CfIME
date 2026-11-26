@@ -23,6 +23,19 @@ class SettingsSearchTest {
         assertTrue("按键效果" in titles("振动"))
     }
 
+    @Test fun everySettingSwitchIsFoundByItsOwnName() {
+        // 11-25 他搜「键盘手写」搜不到：索引是一张手写的清单，加开关时要记得补条目，漏了就搜不到。
+        // 这里把新补上来的一批逐个查一遍：名字本身要能搜到本项。
+        for (name in listOf(
+            "键盘手写", "本地滑行自学习", "数字行和字母一样高", "手写候选显示五笔编码",
+            "全拼长句备选", "粘贴后移到最前", "键盘开着时一直拉取", "包含固定内容",
+            "包含剪贴板历史", "记录打字统计", "用蓝牙耳机的麦克风", "优先使用在线语音",
+            "分类词库英文候选", "在菜单里直接编辑", "自动贡献",
+        )) {
+            assertTrue(name, name in titles(name))
+        }
+    }
+
     @Test fun englishWordsFindTheGlossSetting() {
         // 用户 10-30：想在中文键盘里选英文单词，搜“单词”“英文”找不到要选「释义」的那一项。
         for (q in listOf("单词", "英文单词", "选英文", "下一项")) assertEquals(q, "候选注释内容", titles(q).first())

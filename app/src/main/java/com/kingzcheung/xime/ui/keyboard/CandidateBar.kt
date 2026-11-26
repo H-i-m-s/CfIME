@@ -256,6 +256,8 @@ fun CandidateBar(
     showPreeditPreview: Boolean = true,
     showNumberLabels: Boolean = false,
     inlinePreeditEditor: (@Composable () -> Unit)? = null,
+    /** 浮在应用上的拼音编辑条：复用拼音气泡同一个 Popup 与模糊窗口，不拆窗、不闪白、无展开动画。 */
+    floatingPreeditEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null,
     commentsAreGlosses: Boolean = false,
     glidePreviewText: String = "",
     isGlidePreview: Boolean = false,
@@ -571,9 +573,12 @@ fun CandidateBar(
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalPreeditToneText provides toneText) {
             // 气泡：默认；选了小签但悬浮键盘转了角度时也用气泡（「候选栏左侧」11-20 他要求去掉）。
-            PreeditBubbleHost(showPreedit && (!previewPrefs.preeditOnTopLine || tabRotated)) { hidden ->
+            // 点开编辑时气泡不拆：就在这个 Popup 里换内容（宽度、底色、模糊都是气泡那一块）。
+            val floatingEditorActive = floatingPreeditEditor != null
+            PreeditBubbleHost(showPreedit && (!previewPrefs.preeditOnTopLine || tabRotated) || floatingEditorActive) { hidden ->
                 PreeditPreview(preeditText, protectedVisuals, onEditPreedit,
-                    floatingPreeditColor(themeSurface, visuals.preeditBackgroundColor), hidden, previewPrefs.preeditAlign)
+                    floatingPreeditColor(themeSurface, visuals.preeditBackgroundColor), hidden, previewPrefs.preeditAlign,
+                    floatingEditor = if (floatingEditorActive) floatingPreeditEditor else null)
             }
             // 整行排进了上面那一行时不再另弹小窗。
             PreeditBubbleHost(pinyinTabMode && !stripInRow) { hidden ->
@@ -1720,7 +1725,9 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     /** 编码刚清空、窗口还没拆：气泡画成全透明，不能点，模糊也同时调成全透明（见 [PreeditBubbleHost]）。 */
     hidden: Boolean = false,
     /** 靠左（默认，和原来一样）、居中、靠右（用户 11-21：四种样式都能选左中右）。 */
-    align: String = SettingsPreferences.PREEDIT_ALIGN_LEFT) {
+    align: String = SettingsPreferences.PREEDIT_ALIGN_LEFT,
+    /** 浮在应用上的拼音编辑条：给了就换掉气泡里的内容，不另开窗口（同一个 Popup、同一块模糊）。 */
+    floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null) {
     val density = LocalDensity.current
     // 放大后的候选栏里 dp 变大了，按屏宽限宽要换回同样的像素宽度。
     val screenWidth = (LocalConfiguration.current.screenWidthDp / LocalCandidateBarScale.current).dp
@@ -1729,7 +1736,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     val rotation = LocalFloatingKeyboardRotation.current
     if (isFloatingRotated(rotation)) {
         RotatedPreeditPreview(text, visuals, onEdit.takeUnless { hidden }, rotation, gap, screenWidth, bubbleColor,
-            if (hidden) HiddenPreeditBubble else Modifier)
+            if (hidden) HiddenPreeditBubble else Modifier, floatingEditor = if (hidden) null else floatingEditor)
         return
     }
     // 气泡在键盘外面（上方），键盘的玻璃模糊盖不到它：开玻璃时给气泡单独垫一块同样的实时模糊（用户反馈 10-31
@@ -1777,9 +1784,14 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     Popup(popupPositionProvider = positionProvider,
         properties = PopupProperties(focusable = false, dismissOnBackPress = false,
             dismissOnClickOutside = false, clippingEnabled = true)) {
-        PreeditLabel(text, visuals, edit.takeUnless { hidden }, Modifier.widthIn(max = screenWidth - 16.dp)
-            .heightIn(min = 44.dp).padding(vertical = 6.dp).then(if (hidden) HiddenPreeditBubble else Modifier),
-            solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES)
+        if (floatingEditor != null && !hidden) {
+            // 同一个窗口里换内容：宽度用气泡的宽（屏宽去掉两边 8dp），底色、模糊都还是气泡那一块。
+            floatingEditor(screenWidth - 16.dp, bubbleColor, visuals.textShadow)
+        } else {
+            PreeditLabel(text, visuals, edit.takeUnless { hidden }, Modifier.widthIn(max = screenWidth - 16.dp)
+                .heightIn(min = 44.dp).padding(vertical = 6.dp).then(if (hidden) HiddenPreeditBubble else Modifier),
+                solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES)
+        }
     }
 }
 
@@ -2066,7 +2078,9 @@ internal fun PreeditBubbleBlur(region: IntRect?, blurRadiusDp: Float, cornerRadi
 @Composable
 private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: ((Int?) -> Unit)?,
     rotation: Float, gap: Int, screenWidth: androidx.compose.ui.unit.Dp, bubbleColor: Color,
-    labelModifier: Modifier = Modifier) {
+    labelModifier: Modifier = Modifier,
+    /** 浮在应用上的拼音编辑条：给了就换掉气泡里的内容，不另开窗口。 */
+    floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null) {
     val labelSize = remember { IntArray(2) }
     val positionProvider = remember(rotation, gap) {
         object : PopupPositionProvider {
@@ -2095,9 +2109,13 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
                 }
             }
         }) {
-            PreeditLabel(text, visuals, onEdit, Modifier.widthIn(max = screenWidth - 16.dp)
-                .heightIn(min = 44.dp).padding(vertical = 6.dp).then(labelModifier),
-                solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES)
+            if (floatingEditor != null) {
+                floatingEditor(screenWidth - 16.dp, bubbleColor, visuals.textShadow)
+            } else {
+                PreeditLabel(text, visuals, onEdit, Modifier.widthIn(max = screenWidth - 16.dp)
+                    .heightIn(min = 44.dp).padding(vertical = 6.dp).then(labelModifier),
+                    solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES)
+            }
         }
     }
 }

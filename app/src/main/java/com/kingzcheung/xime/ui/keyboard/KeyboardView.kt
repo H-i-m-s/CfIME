@@ -1391,6 +1391,7 @@ fun KeyboardView(
             val editFrame = preeditFrame.takeIf { inputPreferences.showCodeInCandidateBar && preeditEditSession != null }
             // 点小签、气泡时记下拼音原来在哪，编辑条从那里渐渐长成原样（11-21）；编辑条关掉就清掉。
             val preeditOrigin = remember { mutableStateOf<PreeditOrigin?>(null) }
+            // 拼音在键盘里（候选上方一行或候选栏左侧）时，点开的编辑条放在候选栏里，走这条。
             val drawPreeditEditor: (@Composable () -> Unit)? = if (editFrame == null) null else ({
                 DisposableEffect(Unit) { onDispose { preeditOrigin.value = null } }
                 PreeditEditorBar(editFrame, keyBgColor, candidateTextColor, accentColor,
@@ -1400,8 +1401,18 @@ fun KeyboardView(
                     preedit = candidateState.value.preeditText,
                     openFrom = preeditOrigin.value)
             })
-            // 气泡和「紧贴候选上方」的小签点开后，都是同一个原来的编辑条，浮在键盘上方（11-21 他要求小签点开也恢复原样，不缩小）。
-            drawPreeditEditor?.invoke()
+            // 浮在应用上的编辑条：不另开窗口，直接换掉拼音气泡里的内容（同一个 Popup、同一块模糊，切换时不闪、不变大小）。
+            val drawFloatingPreeditEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? =
+                if (editFrame == null) null else ({ editorWidth, floatingColor, textShadow ->
+                    PreeditEditorContent(editFrame, keyBgColor, candidateTextColor, accentColor,
+                        onClose = { closePreeditEditor() },
+                        onCaret = { editPreedit(caret = it) },
+                        onReplace = { editPreedit(text = it) },
+                        preedit = candidateState.value.preeditText,
+                        floatingColor = floatingColor,
+                        textShadow = textShadow,
+                        modifier = Modifier.width(editorWidth))
+                })
 
             // 长按气泡最右那格「编辑」打开的面板：同样是键盘窗口里的浮层，浮在键盘上方。
             LongPressBubbleEditor()
@@ -1806,6 +1817,7 @@ fun KeyboardView(
                 inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
                 showPreeditPreview = preeditEditSession == null,
                 inlinePreeditEditor = drawPreeditEditor,
+                floatingPreeditEditor = drawFloatingPreeditEditor,
                 onEditPreedit = if (liveGlide == null && englishGlide == null && glideCandidatePreview.value.isEmpty() && !state.isAsciiMode && !isHandwritingPage &&
                     com.kingzcheung.xime.rime.PinyinEditBuffer.supports(state.currentSchemaId) &&
                     callbacks.onOpenPreeditEditor != null) ({ letters: Int? ->

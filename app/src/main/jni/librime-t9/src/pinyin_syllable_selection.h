@@ -544,6 +544,31 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
               }), properties.type == rime::kFuzzySpelling});
     }
   }
+  bool completion_enabled = true;
+  schema->config()->GetBool("translator/enable_completion", &completion_enabled);
+  if (result.empty() && completion_enabled && code_start < caret) {
+    // 双拼单字母或长输入末尾未打完的半个音节在 prism 里走 ExpandSearch 补全（kCompletion）。
+    std::vector<rime::Prism::Match> keys;
+    const size_t end = caret;
+    dictionary->prism()->ExpandSearch(
+        context->input().substr(code_start, caret - code_start), &keys, 512);
+    for (const auto& match : keys) {
+      for (auto spelling = dictionary->prism()->QuerySpelling(match.value);
+           !spelling.exhausted(); spelling.Next()) {
+        const auto properties = spelling.properties();
+        if (properties.is_correction || properties.type >= rime::kAbbreviation) continue;
+        const auto syllable = spelling.syllable_id();
+        if (!seen.emplace(end, syllable).second) continue;
+        const auto pinyin = dictionary->primary_table()->GetSyllableById(syllable);
+        if (pinyin.empty()) continue;
+        result.push_back({syllable, pinyin, start, end,
+            selected && std::any_of(selected->spans.begin(), selected->spans.end(),
+                [&](const Span& span) {
+                  return span.start == start && span.end == end && span.syllable == syllable;
+                })});
+      }
+    }
+  }
   // Use the same schema and live keyboard geometry as the script translator.
   // Corrections are graph edges, not necessarily entries in the prism itself.
   // The schemas always enable correction; the keyboard switch only decides whether
@@ -555,7 +580,7 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
     std::unique_ptr<rime::Corrector> corrector(component
         ? component->Create(rime::Ticket(engine, "translator", "script_translator")) : nullptr);
     if (corrector) {
-      bool completion = false;
+      bool completion = true;
       schema->config()->GetBool("translator/enable_completion", &completion);
       rime::Syllabifier builder(delimiters, completion, strict);
       bool preserve_final_ne = false;

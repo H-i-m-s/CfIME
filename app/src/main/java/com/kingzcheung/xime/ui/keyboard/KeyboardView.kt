@@ -1941,7 +1941,10 @@ fun KeyboardView(
                     listOf(cs.pendingEnglishText) + cs.associationCandidates else cs.associationCandidates
                 CandidatePage(
                     state = CandidatePageState(
-                        candidates = sentenceEdit?.let { sentenceWords.mapIndexed { index, word -> CandidateEntry(word.text, globalIndex = index) } }
+                        candidates = sentenceEdit?.let {
+                            val entries = sentenceWords.mapIndexed { index, word -> CandidateEntry(word.text, globalIndex = index) }
+                            remainingCandidates(entries, visibleBarCandidates.drop(1))
+                        }
                             ?: expandedEntries,
                         engineRevision = displayedExpandedRevision,
                         associationCandidates = if (sentenceEdit != null) emptyList() else barAssociationWords.drop(barAssociationCount),

@@ -837,11 +837,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         ExpandedCandidateLoader(serviceScope, keyProcessingDispatcher, rimeEngine::readCandidateBatch)
     }
 
+    private var rawExpandedCandidates: List<com.kingzcheung.xime.rime.RimeCandidate> = emptyList()
+
     /** Expanded candidates belong to an engine revision and editor session, never display text. */
     internal fun refreshExpandedCandidates() {
         expandedCandidateLoader.cancel()
+        rawExpandedCandidates = emptyList()
         keyboardViewModel.setCandidateStripExtended(false)
-        candidateState.value = candidateState.value.copy(expandedCandidates = emptyList(), expandedCandidatesLoaded = false)
+        candidateState.value = candidateState.value.copy(
+            expandedCandidates = emptyList(),
+            expandedCandidateActions = emptyList(),
+            expandedCandidatesLoaded = false,
+        )
         if (!keyboardViewModel.candidatePageExpanded.value) return
         loadExpandedCandidates()
     }
@@ -857,8 +864,43 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     internal fun loadSingleCharacterCandidates() {
         val snapshot = candidateState.value
         if (!keyboardViewModel.singleCharFilter.value || !snapshot.expandedCandidatesLoaded) return
-        if (snapshot.expandedCandidates.size >= ExpandedCandidateLoader.readLimit(snapshot.expandedCandidates, true)) return
-        loadExpandedCandidates(initial = snapshot.expandedCandidates)
+        val base = rawExpandedCandidates.ifEmpty { snapshot.expandedCandidates }
+        if (base.size >= ExpandedCandidateLoader.readLimit(base, true)) return
+        loadExpandedCandidates(initial = base)
+    }
+
+    private fun mergeExpandedWithFirstPageTransform(
+        snapshot: CandidateState,
+        rawCandidates: List<com.kingzcheung.xime.rime.RimeCandidate>,
+    ): Pair<List<com.kingzcheung.xime.rime.RimeCandidate>, List<CandidateAction>> {
+        if (snapshot.candidateActions.isEmpty() || snapshot.candidateActions.size != snapshot.candidates.size) {
+            return rawCandidates to emptyList()
+        }
+        val mergedCandidates = ArrayList<com.kingzcheung.xime.rime.RimeCandidate>(rawCandidates.size + snapshot.candidates.size)
+        val mergedActions = ArrayList<CandidateAction>(rawCandidates.size + snapshot.candidates.size)
+        val usedEngineIndices = HashSet<Int>()
+        for (i in snapshot.candidates.indices) {
+            val action = snapshot.candidateActions[i]
+            val comment = snapshot.candidateComments.getOrNull(i).orEmpty()
+            if (!action.isPluginCandidate && action.engineIndex in rawCandidates.indices) {
+                usedEngineIndices.add(action.engineIndex)
+                val raw = rawCandidates[action.engineIndex]
+                mergedCandidates.add(
+                    if (raw.text == snapshot.candidates[i]) raw
+                    else com.kingzcheung.xime.rime.RimeCandidate(snapshot.candidates[i], comment)
+                )
+            } else {
+                mergedCandidates.add(com.kingzcheung.xime.rime.RimeCandidate(snapshot.candidates[i], comment))
+            }
+            mergedActions.add(action)
+        }
+        for (i in rawCandidates.indices) {
+            if (usedEngineIndices.add(i)) {
+                mergedCandidates.add(rawCandidates[i])
+                mergedActions.add(CandidateAction.engine(i))
+            }
+        }
+        return mergedCandidates to mergedActions
     }
 
     private fun loadExpandedCandidates(initial: List<com.kingzcheung.xime.rime.RimeCandidate> = emptyList()) {
@@ -866,7 +908,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val session = uiState.value.inputSessionId
         val admission = inputReadiness.ticket() ?: return
         japaneseInputController.displayCandidates(snapshot.inputText)?.let {
-            candidateState.value = snapshot.copy(expandedCandidates = it, expandedCandidatesLoaded = true)
+            candidateState.value = snapshot.copy(
+                expandedCandidates = it,
+                expandedCandidateActions = emptyList(),
+                expandedCandidatesLoaded = true,
+            )
             return
         }
         expandedCandidateLoader.load(snapshot.engineRevision, isCurrent = {
@@ -874,7 +920,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 (keyboardViewModel.candidatePageExpanded.value || keyboardViewModel.candidateStripExtended.value) &&
                 candidateState.value.engineRevision == snapshot.engineRevision
         }, singleCharacters = { keyboardViewModel.singleCharFilter.value }, initial = initial) { candidates ->
-            candidateState.value = candidateState.value.copy(expandedCandidates = candidates, expandedCandidatesLoaded = true)
+            rawExpandedCandidates = candidates
+            val current = candidateState.value
+            val (mergedCandidates, mergedActions) = mergeExpandedWithFirstPageTransform(current, candidates)
+            candidateState.value = current.copy(
+                expandedCandidates = mergedCandidates,
+                expandedCandidateActions = mergedActions,
+                expandedCandidatesLoaded = true,
+            )
         }
     }
 

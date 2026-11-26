@@ -112,9 +112,13 @@ class GlideCornerHintTest {
         show()
         for ((id, english) in listOf("rime_ice" to false, "double_pinyin_flypy" to false, "rime_ice" to true)) {
             use(id, english)
-            for (key in listOf("q", "f", "m")) {
+            // 真滑行要跨三颗键（单键内快速下拉是“快速拂动出角标”，不算滑行）。
+            for ((key, path) in listOf("q" to "qwe", "f" to "fgh", "m" to "mnb")) {
                 assertTrue("$id english=$english $key 角标照常", hints(key).isNotEmpty())
-                assertTrue("$id english=$english $key 滑行时不提交角标", pullDown(key).isEmpty())
+                typed.clear()
+                glide(path)
+                rule.waitForIdle()
+                assertEquals("$id english=$english $key 滑行时不提交角标", emptyList<String>(), typed.toList())
             }
         }
     }

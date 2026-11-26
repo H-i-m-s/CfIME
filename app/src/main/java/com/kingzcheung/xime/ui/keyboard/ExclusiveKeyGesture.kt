@@ -407,10 +407,11 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         left -> actions.onLeft?.invoke()
                         right -> actions.onRight?.invoke()
                         // 26 键滑行开着时，快速竖向拂动不必推到 50dp 的滑动阈值：短时 + 基本竖直 + 过半键高就出角标。
-                        letterGlide && actions.onUp != null &&
+                        // 多指时（下一根手指已按下）不认，避免换指、跨行切键的惯性尾巴误出角标。
+                        letterGlide && nextDown == null && actions.onUp != null &&
                             isUnclaimedFastFlickUp(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
                             actions.onUp.invoke(actions.upText.orEmpty())
-                        letterGlide && actions.onDown != null &&
+                        letterGlide && nextDown == null && actions.onDown != null &&
                             isUnclaimedFastFlickDown(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
                             actions.onDown.invoke(actions.downText.orEmpty())
                         reserveDragForGlide && moved ->

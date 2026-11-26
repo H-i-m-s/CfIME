@@ -13,17 +13,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.tan
-
-/**
- * 键盘手写判定首笔是不是上下滑用的锥体：竖直位移不到一个键高时允许偏离竖直 18°（tan 18° ≈ 0.325），
- * 够一个键高才放宽到 30°。锥体关于竖直轴对称，不分左右手，单边 18°/30°。
- * 只有手写用这条锥体（滑行是纯滑行，竖直推不再归按键）。
- */
-internal val LEAF_NEAR_TAN = tan(Math.toRadians(18.0)).toFloat()
-
-/** 竖直位移达到一个键高后放宽到 30°（tan 30° ≈ 0.577）。 */
-internal val LEAF_FAR_TAN = tan(Math.toRadians(30.0)).toFloat()
 
 /** 一次按下只触发一个输入分支；长按动作到时执行，滑动与菜单松手确认。 */
 internal data class KeyGestureActions(
@@ -354,7 +343,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     abs(change.position.x - size.width / 2f) <= slop && abs(change.position.y - size.height / 2f) <= slop
                 if (reserveDragForGlide) {
                     // 留给滑行/手写的拖动不认方向：不上下滑、不拂动，只等接管或抬手。
-                    // 滑行已经纯滑行（角标走长按菜单），手写的上下滑由它自己的 120ms 待定判定负责。
+                    // 滑行已经纯滑行（角标走长按菜单）；手写不是一回事：它只在自己判定成立后遮断，按键的上下滑照旧。
                 } else if (actions.freeDirection) {
                     if (!longPressed) verticalDrag = when {
                         maxOf(abs(dx), abs(dy)) <= slop || atKeyCentre -> null

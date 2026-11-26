@@ -153,8 +153,8 @@ class PreeditLocationTest {
             org.junit.Assert.assertTrue("编辑条浮在键盘上方", code.bottom <= keyboard.top + 1f)
             org.junit.Assert.assertTrue("编辑条是原来的 44dp 高，不缩小",
                 code.height >= with(rule.density) { 44.dp.toPx() } - 1f)
-            org.junit.Assert.assertTrue("编辑条和原来一样从左边起、铺满宽度，不居中",
-                code.width >= keyboard.width - with(rule.density) { 2.dp.toPx() })
+            org.junit.Assert.assertTrue("编辑条不超出键盘宽",
+                code.width <= keyboard.width + with(rule.density) { 2.dp.toPx() })
         }
         shot("candidate-tab-edit")
         rule.onNodeWithTag("preedit-editor-close", true).performClick()

@@ -318,6 +318,9 @@ fun CandidateBar(
     var classic by remember(preferences) {
         mutableStateOf(SettingsPreferences.isCandidateClassicLayout(context))
     }
+    var hidesOnRight by remember(preferences) {
+        mutableStateOf(preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false))
+    }
     // 两端按钮按下时的底色。原来「候选栏按钮按压高亮」开着时更深一档；那个开关 11-24 去掉了（关着也亮，他说有没有都一样），
     // 存着的旧值不再读，大家都是原来的默认样子。
     val edgePressedFill = iconButtonContainer
@@ -334,6 +337,9 @@ fun CandidateBar(
             }
             if (key == SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT || key == null) {
                 classic = SettingsPreferences.isCandidateClassicLayout(context)
+            }
+            if (key == SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES || key == null) {
+                hidesOnRight = preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false)
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
@@ -352,14 +358,12 @@ fun CandidateBar(
     // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
     val associationCloseLabel =
         if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
+    // 纯联想态（手写候选不算：那里关掉的是手写候选，不是联想）。
+    val closesAssociation = state is CandidateBarState.AssociationOnly &&
+        !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
     // 「<」右边那 4dp：开了「候选滑到头回弹展开」、后面是候选行时算拉动区的一部分（11-21 平板上按在空白处拉不动）；
     // 开关关着时和 1.15.101 一样画在拉动区外面。
     val pullLeadingGap = if (swipeExpand && cancelAtLeft && inlineSuggestions.isEmpty()) 4.dp else 0.dp
-    // 候选栏两端最多两个按钮（用户 11-03）：左边取消，最右展开候选，位置固定。左边打字和联想都是「<」，
-    // 设置「联想关闭键用叉号」打开后联想时才是 ⊗（用户 11-03：两种状态图标不一样）；
-    // 收起键盘只在空闲（没有候选）时有。手写候选也是纯联想态，但那里的取消是撤销当前字，仍用「<」。
-    val closesAssociation = state is CandidateBarState.AssociationOnly &&
-        !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
     // 手写候选的注释是读音，单字也放得下：「自动」在手写里照样显示，只有「隐藏」才不显示
     // （用户 10-31：手机竖屏「自动」把手写读音藏掉了，忘了读音的字正要靠它）。
     val commentsAllowed = rememberCandidateCommentsAllowed().let {
@@ -1397,6 +1401,13 @@ internal fun correctionAnnotatedString(marks: String, plain: Color,
         }
     }
 
+/**
+ * 首选上按住后松手：拖到了别的字上（选区至少两个字）才改局部，返回选中的字；否则是长按，返回 null，出调词频、固定、
+ * 删除的卡片。按住时手指抖出一点、还停在同一个字上也算长按（11-24 他：长按点不了固定，长按全是改单字的候选）。
+ */
+internal fun sentenceDragRange(dragged: Boolean, first: Int, last: Int): IntRange? =
+    if (dragged && last != first) minOf(first, last)..maxOf(first, last) else null
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CandidateItem(
@@ -1485,8 +1496,7 @@ fun CandidateItem(
                     val first = characterAt(down.position)
                     var last = first
                     var dragged = false
-                    dragSelection = first..first
-                    currentSentenceSelectionChange?.invoke(first, first + 1)
+                    // 只按住不拖时不标出一个字：那是长按（出卡片），拖到别的字上才开始标选区。
                     magnifierPosition = held.position
                     try { do {
                         val event = awaitPointerEvent()
@@ -1494,7 +1504,8 @@ fun CandidateItem(
                         if ((change.position - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
                         if (dragged) {
                             val next = characterAt(change.position)
-                            if (next != last) {
+                            // 回到按下的那个字时保留上一个选区（预览着的就是它），不退回成单字。
+                            if (next != last && next != first) {
                                 last = next
                                 dragSelection = minOf(first, last)..maxOf(first, last)
                                 currentSentenceSelectionChange?.invoke(minOf(first, last), maxOf(first, last) + 1)
@@ -1507,7 +1518,8 @@ fun CandidateItem(
                         currentSentenceSelectionEnd?.invoke()
                         magnifierPosition = androidx.compose.ui.geometry.Offset.Unspecified
                     }
-                    if (dragged) currentSentenceSelection?.invoke(minOf(first, last), maxOf(first, last) + 1)
+                    val range = sentenceDragRange(dragged, first, last)
+                    if (range != null) currentSentenceSelection?.invoke(range.first, range.last + 1)
                     else currentLongClick?.invoke()
                 }
             } else Modifier),
@@ -1522,10 +1534,8 @@ fun CandidateItem(
         )
         if (learned) {
             // 不占宽度：画在字的右上角外面、候选自己的留白里，候选之间的距离和没有角标时一样（用户 11-19：编辑按钮太宽）。
-            androidx.compose.material3.Icon(
-                imageVector = androidx.compose.material.icons.Icons.Filled.Edit,
-                contentDescription = null,
-                tint = accentColor,
+            // 11-25 他：小铅笔缩到字高 0.3 看不出是铅笔，像一道斜线，难看；改成一个实心小圆点（同 Windows）。
+            androidx.compose.foundation.layout.Box(
                 modifier = Modifier.align(Alignment.Top)
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
@@ -1536,6 +1546,8 @@ fun CandidateItem(
                         layout(0, placeable.height) { placeable.place(shift, -lift) }
                     }
                     .size(with(LocalDensity.current) { learnedMarkSize(fontSize).toDp() })
+                    .padding(with(LocalDensity.current) { (learnedMarkSize(fontSize) * 0.2f).toDp() })
+                    .background(accentColor, androidx.compose.foundation.shape.CircleShape)
                     .testTag("candidate-learned:$index"),
             )
         }
@@ -1560,7 +1572,7 @@ fun CandidateItem(
 }
 
 /**
- * 「打过的词」小图标的边长（字高的 0.3：四分之一看不清，0.4 挡住字的右上角，用户 11-23）。
+ * 「打过的词」小圆点所在方块的边长（点的直径是它的 0.6）（字高的 0.3：四分之一看不清，0.4 挡住字的右上角，用户 11-23）。
  * 图标不占宽度，只在后面有注释时让出 [learnedCommentGap]。
  */
 internal fun learnedMarkSize(fontSize: androidx.compose.ui.unit.TextUnit): androidx.compose.ui.unit.TextUnit =

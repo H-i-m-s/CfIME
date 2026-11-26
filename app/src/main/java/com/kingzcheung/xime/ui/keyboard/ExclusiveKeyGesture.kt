@@ -7,6 +7,8 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.stats.TouchStats
+import com.kingzcheung.xime.stats.TouchStatsData.Outcome
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,6 +96,14 @@ internal data class KeyGestureActions(
      * （[arrangeLongPressMenu]）。空的照旧。
      */
     val longPressCenterItems: List<String> = emptyList(),
+    /** 文字长按菜单原样排、不按左右半边翻转（九键「J K L 5 j k l」数字居中），默认项是 [longPressCenterItems] 第一项。 */
+    val longPressFixedOrder: Boolean = false,
+    /**
+     * 文字长按菜单怎么排、每格多宽（[KeyboardKeyMetrics.longPressMenuOrder]、[KeyboardKeyMetrics.longPressTextMenuCells]），
+     * 和气泡画的同一份。参数：原始项、离手指从近到远的项、是否原样排。给了就按「默认项正对按键、手指挪一格换一格」选；
+     * 图标菜单和没给时照旧（[longPressMenuCells]）。
+     */
+    val longPressTextMenu: ((List<String>, List<String>, Boolean) -> LongPressTextMenu)? = null,
     val onLongPress: (() -> Unit)? = null,
     val onLongPressSelect: ((String) -> Unit)? = null,
     val onLongPressFeedback: () -> Unit = {},
@@ -206,7 +216,13 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         val swipeThreshold = actions.verticalThresholdDp.dp.toPx()
         val horizontalThreshold = actions.horizontalThresholdDp.dp.toPx()
         down.consume()
+        // 按键落点统计（只有自用包在记，见 [TouchStats]）：落点在按下回调之前给，回调里报了键名才有这一下的号。
+        TouchStats.landing(down.position.x, down.position.y, size.width, size.height, density, down.uptimeMillis)
         actions.onPress()
+        val touch = TouchStats.landed()
+        // 这一下最后的结果，只给统计用。长按动作已经执行、已经提前出字的，手指之后被上层拿走也不改。
+        var outcome = Outcome.NONE_LOST
+        var lastAt = down.uptimeMillis
         actions.onPreview(SwipeState(isPressed = true, pressedText = actions.text))
         var longPressed = false
         var moved = false
@@ -242,6 +258,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid, actions.longPressItemKinds)
             else KeyboardKeyMetrics.nearestFilledIndex(items,
                 KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size), grid.columns)
+        // 最近一次手指位置：提前出字、抬手结算、落点统计都要用（上游 11-24 多指顺序）。
+        var lastX = down.position.x
+        var lastY = down.position.y
         val longPressDelay = actions.longPressDelayMillis(viewConfiguration.longPressTimeoutMillis)
         val longPressJob = if (longPressDelay != null) gestureScope.launch {
             delay(longPressDelay)
@@ -273,18 +292,50 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     longPressGridShape = actions.longPressGridShape,
                     longPressCellWidth = actions.longPressCellWidth))
             } else {
+                outcome = Outcome.LONG
                 actions.onLongPress?.invoke()
                 actions.longPressBubbleText?.takeIf { it.isNotEmpty() }?.let { shown ->
                     actions.onPreview(SwipeState(isPressed = true, isLongPress = true, longPressItems = listOf(shown)))
                 }
             }
         } else null
+        // 后按下的键先抬手出字时，这一下已经提前按点按出过了：之后这根手指只等抬起，不再出字。
+        var settled = false
+        val press = KeyPressOrder.begin {
+            // 这一下还是点按（没到长按、没滑出方向、没滑到别的键）才提前出；别的照旧等它自己抬手。
+            // 留给滑行的键挪过了触摸阈值时，按手指现在的位置照抬手的算法判（[glideDriftIsTap]）：后一根手指按下时
+            // 滑行已经改跟后一根，这一根不会再变成滑行。
+            if (!settled && !longPressed && !slid && !crossedSwipeThreshold && verticalDrag == null && !flickClaimed &&
+                if (reserveDragForGlide && moved) glideDriftIsTap(down.position, Offset(lastX, lastY), size.width.toFloat(),
+                    size.height.toFloat(), viewConfiguration.touchSlop, letterGlide)
+                else actions.freeDirection || abs(lastX - down.position.x) < horizontalCancelThreshold) {
+                settled = true
+                outcome = Outcome.TAP_EARLY
+                longPressJob?.cancel()
+                TouchStats.early(touch)
+                actions.onTap()
+                actions.onPreview(SwipeState())
+            }
+        }
         try {
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (change.isConsumed) break
+                lastAt = change.uptimeMillis
+                if (settled) {
+                    // 字已经出过。同一个键上又按下一根手指时照旧换手，否则等这根手指抬起。
+                    change.consume()
+                    handover = event.changes.firstOrNull { it.id != down.id && it.changedToDown() && !it.isConsumed }
+                    if (!change.pressed || handover != null) break
+                    continue
+                }
+                if (change.isConsumed) {
+                    if (outcome != Outcome.LONG) outcome = Outcome.NONE_TAKEN
+                    break
+                }
                 val dx = change.position.x - down.position.x
+                lastX = change.position.x
+                lastY = change.position.y
                 val dy = change.position.y - down.position.y
                 if (!longPressed && (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop)) {
                     moved = true
@@ -385,39 +436,47 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 if (!change.pressed || nextDown != null) {
                     change.consume()
                     handover = nextDown
-                    when {
+                    KeyPressOrder.settleOlderThan(press)
+                    val tap = if (nextDown != null) Outcome.TAP_HANDOVER else Outcome.TAP
+                    outcome = when {
                         // 往上推打开了编辑面板：这一次抬手什么都不做（面板那边已经开了）。
-                        editOpened -> Unit
+                        editOpened -> Outcome.LONG
                         // 下拉进了动作态：执行这个键的上滑动作，不选格也不上屏字符。
-                        downAction -> actions.onLongPressDownAction?.invoke()
-                        longPressed -> items.getOrNull(selectedIndex)?.let { item ->
+                        downAction -> { actions.onLongPressDownAction?.invoke(); Outcome.LONG }
+                        longPressed -> {
                             // 九键：自定义字符直接上屏，字母走原来进拼音那条路；
                             // 动作格（自定义为空时唯一那一格）执行上滑动作；没给 kinds 时全走老路。
                             val commit = actions.onLongPressCommitText
-                            when (actions.longPressItemKinds.getOrNull(selectedIndex)) {
-                                LongPressItemKind.ACTION -> actions.onLongPressDownAction?.invoke()
-                                LongPressItemKind.TEXT -> if (commit != null) commit.invoke(item)
-                                    else actions.onLongPressSelect?.invoke(item)
-                                else -> actions.onLongPressSelect?.invoke(item)
+                            items.getOrNull(selectedIndex)?.let { item ->
+                                when (actions.longPressItemKinds.getOrNull(selectedIndex)) {
+                                    LongPressItemKind.ACTION -> actions.onLongPressDownAction?.invoke()
+                                    LongPressItemKind.TEXT -> if (commit != null) commit.invoke(item)
+                                        else actions.onLongPressSelect?.invoke(item)
+                                    else -> actions.onLongPressSelect?.invoke(item)
+                                }
                             }
+                            Outcome.LONG
                         }
-                        slid -> actions.slideRelease?.invoke()
-                        up -> actions.onUp?.invoke(actions.upText.orEmpty())
-                        downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())
-                        left -> actions.onLeft?.invoke()
-                        right -> actions.onRight?.invoke()
+                        slid -> { actions.slideRelease?.invoke(); Outcome.SLIDE }
+                        up -> { actions.onUp?.invoke(actions.upText.orEmpty()); Outcome.SWIPE }
+                        downSwipe -> { actions.onDown?.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
+                        left -> { actions.onLeft?.invoke(); Outcome.SWIPE }
+                        right -> { actions.onRight?.invoke(); Outcome.SWIPE }
                         // 26 键滑行开着时，快速竖向拂动不必推到 50dp 的滑动阈值：短时 + 基本竖直 + 过半键高就出角标。
                         // 多指时（下一根手指已按下）不认，避免换指、跨行切键的惯性尾巴误出角标。
                         letterGlide && nextDown == null && actions.onUp != null &&
                             isUnclaimedFastFlickUp(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
-                            actions.onUp.invoke(actions.upText.orEmpty())
+                            { actions.onUp.invoke(actions.upText.orEmpty()); Outcome.SWIPE }
                         letterGlide && nextDown == null && actions.onDown != null &&
                             isUnclaimedFastFlickDown(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
-                            actions.onDown.invoke(actions.downText.orEmpty())
+                            { actions.onDown.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
-                                    viewConfiguration.touchSlop, letterGlide)) actions.onTap()
-                        !crossedSwipeThreshold && (actions.freeDirection || abs(dx) < horizontalCancelThreshold) -> actions.onTap()
+                                    viewConfiguration.touchSlop, letterGlide)) { actions.onTap(); tap } else Outcome.NONE_DRIFT
+                        !crossedSwipeThreshold && (actions.freeDirection || abs(dx) < horizontalCancelThreshold) -> { actions.onTap(); tap }
+                        // 没出字：滑过了阈值（那个方向没有动作），或者横着拖出了取消的距离。
+                        crossedSwipeThreshold -> Outcome.NONE_BLOCKED
+                        else -> Outcome.NONE_FAR
                     }
                     break
                 }
@@ -429,12 +488,17 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     // 父层光标/滚动手势可能在 Main 后半段消费；取消后不得补出普通字符。
                     val finalChange = awaitPointerEvent(PointerEventPass.Final)
                         .changes.firstOrNull { it.id == down.id }
-                    if (finalChange == null || finalChange.isConsumed) break
+                    if (finalChange == null || finalChange.isConsumed) {
+                        if (finalChange != null) outcome = Outcome.NONE_TAKEN
+                        break
+                    }
                 }
             }
         } finally {
+            KeyPressOrder.end(press)
             longPressJob?.cancel()
             if (slid) actions.slideCancel()
+            TouchStats.finish(touch, outcome, lastX - down.position.x, lastY - down.position.y, density, lastAt)
             actions.onRelease()
             actions.onPreview(SwipeState())
         }
@@ -463,6 +527,9 @@ internal fun arrangeLongPressMenu(items: List<String>, center: List<String>, fin
     for (i in 0 until n) if (slots[i] == null) slots[i] = rest.next()
     return slots.map { it!! }
 }
+
+/** 文字长按菜单排好的样子：从左到右的项、默认项第几格、每格多宽（像素）。 */
+internal data class LongPressTextMenu(val items: List<String>, val anchor: Int, val cellWidth: Float)
 
 /** 旧算法：整条按键宽均分，从第一项起（两项的上下角标还用它，手感不变）。 */
 internal fun longPressIndexByKeyWidth(dx: Float, keyWidth: Float, count: Int): Int {

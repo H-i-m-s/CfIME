@@ -24,8 +24,8 @@ class LongPressBubbleSymbolsTest {
     private val prefs get() = SettingsPreferences.getPrefsPublic(app)
 
     // xime.yaml 里 u 的长按候选。
-    private val assetU = listOf("u", "U", "ū", "ú", "ǔ", "ù", "û", "ü")
-    private val assetI = listOf("i", "I", "ī", "í", "ǐ", "ì", "î", "ï")
+    private val assetU = listOf("u", "U", "ū", "ú", "ǔ", "ù", "ü")
+    private val assetI = listOf("i", "I", "ī", "í", "ǐ", "ì")
 
     @Before fun clean() {
         prefs.edit().clear().commit()

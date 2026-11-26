@@ -118,6 +118,8 @@ data class SwipeState(
     /** 格宽（像素）；null = 一个键宽（九键按内容实测后给）。 */
     val longPressCellWidth: Float? = null,
     val keyFlick: KeyFlickPreview? = null,
+    /** 文字长按菜单的默认项在第几格：气泡把这一格对准按键（[KeyboardKeyMetrics.longPressTextMenuCells]）。 */
+    val longPressAnchorIndex: Int = 0,
 )
 
 private val shadowColorCache = HashMap<Color, Color>()
@@ -363,6 +365,8 @@ fun SwipeableKeyButton(
     longPressDownBubbles: Float = 0f,
     /** 长按到点时排在手指下、默认选中的项（见 [KeyGestureActions.longPressCenterItems]）。 */
     longPressCenterItems: List<String> = emptyList(),
+    /** 长按菜单原样排、不按左右半边翻转（见 [KeyGestureActions.longPressFixedOrder]）。 */
+    longPressFixedOrder: Boolean = false,
     longPressDrawableIds: List<Int>? = null,
     /**
      * 气泡出来后手指往上推 [KeyGestureActions.onLongPressEdit] 那个距离（至少三个气泡主体高，网格行多时更远）就调它（打开这一键的长按气泡符号编辑面板），
@@ -606,6 +610,7 @@ fun SwipeableKeyButton(
         onDown = keyOnSwipeDown,
         longPressItems = longPressItems.orEmpty(),
         longPressCenterItems = longPressCenterItems,
+        longPressFixedOrder = longPressFixedOrder,
         onLeft = letters?.let { { onLetterSelection?.invoke(it.first); Unit } } ?: onSwipeLeft,
         // 「字母键显示大写」只改显示：方向提示跟键帽一样大写，送出的仍是 letters 原样。
         leftText = letters?.first?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeLeftText,
@@ -1171,11 +1176,15 @@ fun IconKeyButton(
     contentDescription: String? = null,
     /** 键缝动效里这个键画什么（回车：点一下整排往上扫；删除：往里收）。 */
     gapLight: GapLightKind = GapLightKind.PRESS,
+    /** 长按做的事；为空时长按松手照旧算点一下（和以前一样）。 */
+    onLongClick: (() -> Unit)? = null,
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(onRelease, onPress != null))
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val hasLongClick = onLongClick != null
     // 键缝动效：这个键点了一下并且生效时告诉光层（回车整排往上扫）。
     val gapLightTrigger = remember { KeyGapLightTrigger() }
     val density = LocalDensity.current
@@ -1213,7 +1222,7 @@ fun IconKeyButton(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
-            .pointerInput(Unit) {
+            .pointerInput(hasLongClick) {
                 detectTapGestures(
                     onPress = {
                         isPressed = true
@@ -1222,7 +1231,10 @@ fun IconKeyButton(
                         isPressed = false
                         currentOnRelease?.invoke()
                     },
+                    onLongPress = if (hasLongClick) ({ currentOnLongClick?.invoke() }) else null,
                     onTap = {
+                        // 比这个键早按下、还没抬的键先出字（按着最后一个字母就点了回车），见 KeyPressOrder。
+                        KeyPressOrder.settleAll()
                         gapLightTrigger.tap()
                         currentOnClick()
                     }

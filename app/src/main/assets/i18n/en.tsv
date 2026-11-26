@@ -4025,3 +4025,5 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 没有候选时点「→」	Tap “→” with no candidates
 光标右移一格，左滑左移、右滑右移。	moves the cursor right one character; swipe left or right to move it.
 超过 22 候选栏会整条变高	Above 22 the whole candidate bar gets taller
+上下滑输入符号的距离：{0} dp	Swipe distance for symbols: {0} dp
+上下滑输入符号的距离	Swipe distance for symbols

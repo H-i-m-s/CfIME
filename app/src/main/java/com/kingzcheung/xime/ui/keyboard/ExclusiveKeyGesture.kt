@@ -554,7 +554,7 @@ internal fun isUnclaimedFastFlickUp(
     if (upTime - downTime > timeoutMs) return false
     val dx = up.x - down.x
     val dy = up.y - down.y
-    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    val minDistance = minOf(maxOf(slop * 2.2f, minOf(keyHeight * 0.48f, maxThresholdPx * 0.6f)), maxThresholdPx)
     return dy < 0f && -dy >= minDistance && abs(dx) <= -dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
 }
 
@@ -568,7 +568,7 @@ internal fun isUnclaimedFastFlickDown(
     if (upTime - downTime > timeoutMs) return false
     val dx = up.x - down.x
     val dy = up.y - down.y
-    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    val minDistance = minOf(maxOf(slop * 2.2f, minOf(keyHeight * 0.48f, maxThresholdPx * 0.6f)), maxThresholdPx)
     return dy > 0f && dy >= minDistance && abs(dx) <= dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
 }
 

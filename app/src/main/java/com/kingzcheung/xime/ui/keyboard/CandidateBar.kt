@@ -2170,7 +2170,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
     val halo = remember(textColor, solidBackground) { floatingPreeditHalo(textColor, solidBackground) }
     val tap = remember { PreeditTapPoint() }
     val slop = with(LocalDensity.current) { PreeditTapSlop.toPx() }
-    Box(modifier.then(surface).glassTextHalo(halo)
+    BoxWithConstraints(modifier.then(surface).glassTextHalo(halo)
         .testTag("candidate-preedit")
         .then(if (onEdit != null) tap.record().clickable(role = Role.Button,
             onClickLabel = "编辑拼音", onClick = { onEdit(tap.lettersBefore(slop)) }) else Modifier),
@@ -2182,14 +2182,31 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
         var caretOn by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(530); caretOn = !caretOn } }
         val caretAlpha = if (caretOn) 1f else 0f
-        // 折行时在隔音符后面垫零宽空格：tou'ming'du 整串没有空格，不垫就只能从音节中间断开。
-        val displayText = if (maxLines > 1) shownText.replace("'", "'\u200B") else shownText
+        val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val textStyle = LocalTextStyle.current.copy(shadow = visuals.textShadow)
+        val fontSize = PreeditStyle.FontSize
+        val lineHeight = fontSize * 1.35f
+        // 量宽时去掉预览光标字符，它不占排版宽度。
+        val measuredText = shownText.replace(com.kingzcheung.xime.service.PREEDIT_CARET.toString(), "")
+        // 只有实际排版宽度超过单行上限时，才在隔音符后垫零宽空格以便按音节折行；
+        // 单行放得下就不插 \u200B，保证与编辑条的字偶距一致、点开编辑条时不回缩。
+        val needsWrap = if (maxLines > 1 && measuredText.contains('\'') && constraints.hasBoundedWidth) {
+            val singleLineWidth = remember(measuredText, fontSize, textStyle) {
+                textMeasurer.measure(
+                    text = measuredText,
+                    style = textStyle.copy(fontSize = fontSize, lineHeight = lineHeight),
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width
+            }
+            singleLineWidth > constraints.maxWidth
+        } else false
+        val displayText = if (needsWrap) shownText.replace("'", "'\u200B") else shownText
         val plainAnnotated = sentenceSelectionText(displayText, LocalSentenceSelection.current.value, visuals.accentColor,
             preeditWithCaret(displayText, visuals.accentColor, textColor, visuals.selectedTextColor, caretAlpha))
         val annotated = (LocalPreeditToneText.current?.let { plainAnnotated.withSameLengthText(it) } ?: plainAnnotated)
             .withDrawnStrokes(LocalStrokeGlyphDrawing.current)
         val strokeContent = strokeInlineContent(textColor)
-        val textStyle = LocalTextStyle.current.copy(shadow = visuals.textShadow)
         if (maxLines <= 1) {
             Text(annotated, color = textColor, fontSize = PreeditStyle.FontSize, maxLines = 1,
                 softWrap = false, style = textStyle, inlineContent = strokeContent, onTextLayout = tap::layout,
@@ -2197,7 +2214,6 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
         } else {
             // 长拼音折成几行，不再一行横穿整个应用、后半截被切掉（用户 10-31 截图）。
             val density = LocalDensity.current
-            val lineHeight = PreeditStyle.FontSize * 1.35f
             val viewportPx = with(density) { (lineHeight * maxLines).roundToPx() }
             val lines = rememberScrollState()
             var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }

@@ -474,6 +474,9 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
   dictionary->prism()->CommonPrefixSearch(
       std::string_view(context->input().data() + code_start, caret - code_start), &matches);
   std::set<std::pair<size_t, rime::SyllableId>> seen;
+  std::set<std::pair<size_t, rime::SyllableId>> seen_abbreviations;
+  std::vector<Option> abbreviations;
+  const bool allow_abbreviation = context->get_property(kAllowAbbreviationProperty) == "1";
   // Query the authoritative prism before whole-input pruning: choosing ni from
   // nin is legitimate and locks ni+n rather than making ni disappear from UI.
   for (const auto& match : matches) {
@@ -483,10 +486,22 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
     for (auto spelling = dictionary->prism()->QuerySpelling(match.value);
          !spelling.exhausted(); spelling.Next()) {
       const auto properties = spelling.properties();
-      const bool abbreviation = properties.type == rime::kAbbreviation &&
-          context->get_property(kAllowAbbreviationProperty) == "1";
-      if ((properties.type >= rime::kAbbreviation && !abbreviation) || properties.is_correction ||
-          (strict && end == caret && properties.type != rime::kNormalSpelling && !abbreviation)) continue;
+      if (properties.is_correction || properties.type > rime::kAbbreviation) continue;
+      const bool is_abbr = properties.type == rime::kAbbreviation;
+      if (is_abbr && !allow_abbreviation) {
+        const auto syllable = spelling.syllable_id();
+        if (!seen_abbreviations.emplace(end, syllable).second) continue;
+        const auto pinyin = dictionary->primary_table()->GetSyllableById(syllable);
+        if (pinyin.empty()) continue;
+        abbreviations.push_back({syllable, pinyin, start, end,
+            selected && std::any_of(selected->spans.begin(), selected->spans.end(),
+                [&](const Span& span) {
+                  return span.start == start && span.end >= code_start + match.length &&
+                         span.end <= end && span.syllable == syllable;
+                })});
+        continue;
+      }
+      if (strict && end == caret && properties.type != rime::kNormalSpelling && !is_abbr) continue;
       const auto syllable = spelling.syllable_id();
       if (!seen.emplace(end, syllable).second) continue;
       const auto pinyin = dictionary->primary_table()->GetSyllableById(syllable);
@@ -523,6 +538,9 @@ inline std::vector<Option> OptionsAt(rime::Context* context, rime::Schema* schem
                 })});
       }
     }
+  }
+  if (result.empty() && !abbreviations.empty()) {
+    result = std::move(abbreviations);
   }
   // Use the same schema and live keyboard geometry as the script translator.
   // Corrections are graph edges, not necessarily entries in the prism itself.

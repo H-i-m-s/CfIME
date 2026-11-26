@@ -50,8 +50,10 @@ class GlideDecoder(
     syllables: List<String>? = null,
     /** 轨迹至少多长（键宽）才认；九键另给（[T9Glide.MIN_PATH]）。 */
     private val minPath: Float = MIN_PATH_KEYS,
+    /** 中文音节逐键识别的权重：默认取内置基线，本地自学习可传调优后的那一份。 */
+    private val syllableParams: SyllableGlideParams = SyllableGlideParams(),
 ) {
-    private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it) }
+    private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, syllableParams) }
     /** [shape] 是合并相邻重复字母后的写法，形状相同的词只比一次。 */
     private class Template(val word: String, val shape: String, val prior: Float, val xs: FloatArray, val ys: FloatArray)
 

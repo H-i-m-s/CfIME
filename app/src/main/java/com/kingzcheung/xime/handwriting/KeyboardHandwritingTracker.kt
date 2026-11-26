@@ -98,6 +98,15 @@ internal class KeyboardHandwritingTracker(
     val inSession: Boolean
         get() = state == State.Writing
 
+    /**
+     * 这一笔到阈值接管时是够竖直向下的一笔：调用方可以在抬手后挂起，看有没有下一笔。
+     *
+     * 竖直向下和「写一竖」形状完全重合，光看轨迹分不出来，只能交给调用方按时间分：抬手后很快落下下一笔
+     * 就是字，没有下一笔就是按键的下滑符号。其余方向不会置位——它们抬手就确认。
+     */
+    var verticalDownCandidate: Boolean = false
+        private set
+
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
     private val letterThresholdPx: Float = with(density) { config.letterThresholdDp.dp.toPx() }
 
@@ -155,6 +164,8 @@ internal class KeyboardHandwritingTracker(
                     strokeToKeys = true
                     Decision.Pass
                 } else {
+                    // 会话中的笔画不按首笔判方向：连续的竖笔不挂起，抬手就确认。
+                    verticalDownCandidate = false
                     // 写法途中落到空格、标点、回车也算这一笔（用户 11-25）。
                     Decision.Claim
                 }
@@ -228,7 +239,7 @@ internal class KeyboardHandwritingTracker(
      *    上滑符号是既有手势，写字里没有"只往上"的一笔。
      * 3. 按下已超过判定窗口：按住太久才开始移动，算长按或拖拽，整笔归按键，Pass。
      * 4. 累加路程。
-     * 5. 路程达到阈值：接管。
+     * 5. 路程达到阈值：接管，并按移交时相对按下点的位移记下「够不够竖直向下」（见 [verticalDownCandidate]）。
      */
     private fun judgeMove(x: Float, y: Float, time: Long): Decision {
         if (strokeToKeys) {
@@ -253,6 +264,7 @@ internal class KeyboardHandwritingTracker(
         lastY = y
         if (pathPx >= letterThresholdPx) {
             state = State.Writing
+            verticalDownCandidate = dy > 0f && abs(dy) > 2f * abs(dx)
             return Decision.Claim
         }
         return Decision.Pass
@@ -266,6 +278,7 @@ internal class KeyboardHandwritingTracker(
     }
 
     private fun resetStroke() {
+        verticalDownCandidate = false
         downX = 0f
         downY = 0f
         downTime = 0L

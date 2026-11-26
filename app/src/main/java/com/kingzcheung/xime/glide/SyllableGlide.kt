@@ -19,6 +19,8 @@ data class SyllableGlideParams(
     val straightTolerance: Float = SyllableGlide.STRAIGHT_TOLERANCE,
 )
 
+data class ScoredCode(val code: String, val cost: Float)
+
 /**
  * 中文滑行按音节逐键识别（#294：小鹤双拼划「yb du yi」印度一，词表里没有这个词，整词比对把它挤成别的词，看起来吞字）。
  *
@@ -59,7 +61,15 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
     private val keyY = FloatArray(keys.size) { keyboard.centers.getValue(keys[it]).second / keyboard.keyUnit }
 
     /** 最多 [limit] 串编码，按代价从小到大；轨迹太短或切不成音节时为空。 */
-    fun decode(xs: FloatArray, ys: FloatArray, limit: Int = 3): List<String> {
+    fun decode(xs: FloatArray, ys: FloatArray, limit: Int = 3): List<String> =
+        decodeScored(xs, ys, limit = limit).map { it.code }
+
+    /**
+     * 同 [decode]，但带回每串编码的总代价，供离线回放调参比较。
+     * [ts] 是每个轨迹点的时间戳：CyIME 这一版解码器没有速度停顿特征，**这个参数接收但不参与任何计算**，
+     * 保留它是为了和调用方（[PersonalGlideCalibration]）的接口对齐。
+     */
+    fun decodeScored(xs: FloatArray, ys: FloatArray, ts: LongArray? = null, limit: Int = 3): List<ScoredCode> {
         if (xs.size < 2 || xs.size != ys.size) return emptyList()
         val unit = keyboard.keyUnit
         val (px, py) = resampleByStep(FloatArray(xs.size) { xs[it] / unit }, FloatArray(ys.size) { ys[it] / unit })
@@ -109,12 +119,15 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
         val last = n - 1
         val ends = (0 until nodes).filter { !syllableCost[it].isNaN() && cost[last][it].isFinite() }
             .sortedBy { cost[last][it] + syllableCost[it] }
-        val codes = LinkedHashSet<String>()
+        val scored = ArrayList<ScoredCode>()
+        val seen = LinkedHashSet<String>()
         for (end in ends) {
-            codes += backtrack(fromI, fromNode, last, end)
-            if (codes.size >= limit) break
+            val code = backtrack(fromI, fromNode, last, end)
+            if (!seen.add(code)) continue
+            scored += ScoredCode(code, cost[last][end] + syllableCost[end])
+            if (scored.size >= limit) break
         }
-        return codes.toList()
+        return scored
     }
 
     /** 从 (i, node) 认到 j 处的 [next] 键：接着当前音节，或当前音节已完整时另起一个音节。 */

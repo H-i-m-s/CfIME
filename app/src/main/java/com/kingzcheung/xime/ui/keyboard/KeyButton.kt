@@ -472,7 +472,10 @@ fun SwipeableKeyButton(
     val handwritingOwnsDrag = LocalHandwritingOwnsDrag.current && isLetterKey
     // 滑行占着拖动：按键不认方向、不做上下滑，角标走长按菜单。
     // 手写不占拖动（用户 11-25）：上下滑、预览还归按键，手写只在抬手时决定这一下算谁的。
-    val reserveDragForGlide = letterGlideOwnsDrag || t9GlideOwnsDrag
+    // 滑行占着拖动：按键不认方向、不做上下滑，角标走长按菜单。
+    // 只有角标模式是「长按输入」时才这样：选「滑动输入」时按键照旧判方向，
+    // 26 键滑行的快速竖向拂动靠 GlideTracker 的 260ms 时限让路（CJIME 的方案）。
+    val reserveDragForGlide = (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS) || t9GlideOwnsDrag
     // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
     // 手写的上下滑由它自己的 120ms 待定代发（raw 保留了 onUp/onDown），同样打得出来，也要照旧画（用户 11-25）。

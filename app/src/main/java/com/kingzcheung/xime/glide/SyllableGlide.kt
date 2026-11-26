@@ -5,6 +5,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** 可微调的音节连续滑行解码参数（默认值与原始基线一致，可由本机历史回放调优更新）。 */
+data class SyllableGlideParams(
+    val hitWeight: Float = SyllableGlide.HIT_WEIGHT,
+    val segmentWeight: Float = SyllableGlide.SEGMENT_WEIGHT,
+    val keyCost: Float = SyllableGlide.KEY_COST,
+    val repeatCost: Float = SyllableGlide.REPEAT_COST,
+    val detourWeight: Float = SyllableGlide.DETOUR_WEIGHT,
+    val syllableCost: Float = SyllableGlide.SYLLABLE_COST,
+    val syllablePrior: Float = SyllableGlide.SYLLABLE_PRIOR,
+    val pauseBonus: Float = SyllableGlide.PAUSE_BONUS,
+    val hitRadius: Float = SyllableGlide.HIT_RADIUS,
+    val straightTolerance: Float = SyllableGlide.STRAIGHT_TOLERANCE,
+)
+
 /**
  * 中文滑行按音节逐键识别（#294：小鹤双拼划「yb du yi」印度一，词表里没有这个词，整词比对把它挤成别的词，看起来吞字）。
  *
@@ -16,7 +30,8 @@ import kotlin.math.sqrt
  *
  * 坐标单位与 [GlideDecoder] 一样是键宽。
  */
-class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>) {
+class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>,
+    private val params: SyllableGlideParams = SyllableGlideParams()) {
     /** 音节前缀树：0 号是根；[char] 为该节点的键，[syllableCost] 非空表示到这里是一个完整音节。 */
     private val char = ArrayList<Char>()
     private val children = ArrayList<HashMap<Char, Int>>()
@@ -35,7 +50,7 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
                     char.size - 1
                 }
             }
-            if (syllableCost[node].isNaN()) syllableCost[node] = SYLLABLE_COST + SYLLABLE_PRIOR * ln(rank + 2.0).toFloat() / logMax
+            if (syllableCost[node].isNaN()) syllableCost[node] = params.syllableCost + params.syllablePrior * ln(rank + 2.0).toFloat() / logMax
         }
     }
 
@@ -53,13 +68,13 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
         if (n < 2) return emptyList()
         // 每个轨迹点附近的键（键号）与命中代价。
         val nearKeys = Array(n) { i ->
-            keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= HIT_RADIUS }.toIntArray()
+            keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= params.hitRadius }.toIntArray()
         }
         // 从 i 出发轨迹大致还是直线的最远位置：两命中点之间只能是一段直线，拐弯处要另起一键。
         val straightUntil = IntArray(n) { i ->
             var j = i + 1
-            while (j < n && maxDeviation(px, py, i, j) <= STRAIGHT_TOLERANCE &&
-                (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= STRAIGHT_TOLERANCE) j++
+            while (j < n && maxDeviation(px, py, i, j) <= params.straightTolerance &&
+                (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= params.straightTolerance) j++
             j - 1
         }
         val nodes = char.size
@@ -69,13 +84,13 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
         val fromNode = Array(n) { IntArray(nodes) { -1 } }
         for (k in nearKeys[0]) {
             val node = children[0][keys[k]] ?: continue
-            cost[0][node] = min(cost[0][node], HIT_WEIGHT * dist(px[0], py[0], keyX[k], keyY[k]))
+            cost[0][node] = min(cost[0][node], params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k]))
         }
         for (i in 0 until n) {
             // 连按同一个键：位置不动，再认一次。另起音节时目标是根下的节点（编号更小），先单独做完。
             for (node in 1 until nodes) {
                 val here = cost[i][node]
-                if (here.isFinite()) relax(cost, fromI, fromNode, i, node, i, keyIndex(char[node]), here + KEY_COST + REPEAT_COST)
+                if (here.isFinite()) relax(cost, fromI, fromNode, i, node, i, keyIndex(char[node]), here + params.keyCost + params.repeatCost)
             }
             for (node in 1 until nodes) {
                 val here = cost[i][node]
@@ -84,8 +99,8 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
                 for (j in i + 1..straightUntil[i]) {
                     for (next in nearKeys[j]) {
                         if (next == k) continue
-                        val value = here + segmentCost(px, py, i, j, k, next, step) + KEY_COST +
-                            HIT_WEIGHT * dist(px[j], py[j], keyX[next], keyY[next])
+                        val value = here + segmentCost(px, py, i, j, k, next, step) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next])
                         relax(cost, fromI, fromNode, i, node, j, next, value)
                     }
                 }
@@ -145,7 +160,7 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
         var sum = 0f
         for (m in i + 1 until j) sum += pointToSegment(px[m], py[m], keyX[a], keyY[a], keyX[b], keyY[b])
         val detour = ((j - i) * step - dist(px[i], py[i], px[j], py[j])).coerceAtLeast(0f)
-        return SEGMENT_WEIGHT * sum * step + DETOUR_WEIGHT * detour
+        return params.segmentWeight * sum * step + params.detourWeight * detour
     }
 
     companion object {
@@ -164,6 +179,8 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
         const val SYLLABLE_PRIOR = 0.6f
         /** 两命中点之间轨迹离弦的最大距离（键宽），超过就是拐了弯。 */
         const val STRAIGHT_TOLERANCE = 0.5f
+        /** CyIME 这一版解码器不用速度停顿特征，这个值目前不参与计算，只为与自学习参数结构对齐而保留。 */
+        const val PAUSE_BONUS = 0.22f
 
         private fun dist(ax: Float, ay: Float, bx: Float, by: Float): Float {
             val dx = ax - bx; val dy = ay - by

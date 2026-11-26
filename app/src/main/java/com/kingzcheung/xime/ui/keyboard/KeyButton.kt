@@ -466,17 +466,13 @@ fun SwipeableKeyButton(
     }
     val isLetterKey = letterGroup?.singleOrNull()?.lowercaseChar()?.let { it in 'a'..'z' } == true
     val letterGlideOwnsDrag = LocalLetterGlide.current && isLetterKey
-    // 手写占着拖动：字母键完全让出，不把竖直推还给上下滑。
-    val handwritingOwnsDrag = LocalHandwritingOwnsDrag.current && isLetterKey
-    // 滑行占着拖动：按键不认方向、不做上下滑，角标走长按菜单。
-    // 手写不占拖动（用户 11-25）：上下滑、预览还归按键，手写只在抬手时决定这一下算谁的。
     // 滑行占着拖动：按键不认方向、不做上下滑，角标走长按菜单。
     // 只有角标模式是「长按输入」时才这样：选「滑动输入」时按键照旧判方向，
     // 26 键滑行的快速竖向拂动靠 GlideTracker 的 260ms 时限让路（CJIME 的方案）。
     val reserveDragForGlide = (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS) || t9GlideOwnsDrag
     // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
-    // 手写的上下滑由它自己的 120ms 待定代发（raw 保留了 onUp/onDown），同样打得出来，也要照旧画（用户 11-25）。
+    // 手写不占拖动（用户 11-25）：上下滑、预览都归按键，手写只在判定成立后才遮断，角标照旧画。
     // 「上下滑输入符号」关着时（用户 11-14：关了提示还能滑出符号，要能真关）：直接上屏的角标不接上下滑、也不接长按。
     // 用户给字母设的上下滑动作（撤销、复制这类）和功能键的滑动不是角标，照旧。
     val cornerSymbols = inputPreferences.cornerSymbolInput
@@ -490,7 +486,7 @@ fun SwipeableKeyButton(
     val downCornerOff = !cornerSymbols && downSymbol != null && boundCorners.second == null
     val upCornerLabel = (swipeUpKeyLabel ?: swipeText).takeUnless { upCornerOff }
     val downCornerLabel = swipeDownKeyLabel.takeUnless {
-        (reserveDragForGlide && !letterGlideOwnsDrag && !handwritingOwnsDrag) || downCornerOff
+        (reserveDragForGlide && !letterGlideOwnsDrag) || downCornerOff
     }
     val keyOnSwipe = onSwipe.takeUnless { !cornerSymbols && upSymbol != null }
     val keyOnSwipeDown = onSwipeDown.takeUnless { !cornerSymbols && downSymbol != null }
@@ -641,11 +637,11 @@ fun SwipeableKeyButton(
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     )
     // 角标那层变换只对非拂动键生效：拂动方向固定对应字母，不随角标方向反转（九键上拂动靠这条）。
-    // 三种形态：滑行在长按模式下走两格菜单；手写原样（上下滑留给手写层代发、长按留气泡）；其余按设置。只写一份。
-    fun symbolActionsFor(actions: KeyGestureActions, cornerMenu: Boolean = false, raw: Boolean = false): KeyGestureActions {
+    // 两种形态：滑行在长按模式下走两格菜单；其余按设置。只写一份。
+    fun symbolActionsFor(actions: KeyGestureActions, cornerMenu: Boolean = false): KeyGestureActions {
         val symbolActions = when {
-            // 「上下滑输入符号」关着，或手写要的就是原始的上下滑和长按气泡：一个都不加。
-            !cornerSymbols || raw -> actions
+            // 「上下滑输入符号」关着：一个都不加。
+            !cornerSymbols -> actions
             // 滑行占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
             cornerMenu -> actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
             // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。
@@ -660,8 +656,6 @@ fun SwipeableKeyButton(
         // 选「滑动输入」时动作原样保留，快速拂动和预览才能走通（CJIME）。
         letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS ->
             symbolActionsFor(baseActions, cornerMenu = true)
-        // 手写只占“写字”：上下滑交给它自己的 120ms 待定去代发角标，长按仍是原生气泡（用户 11-25）。
-        handwritingOwnsDrag -> symbolActionsFor(baseActions, raw = true)
         else -> symbolActionsFor(baseActions)
     }
     val inputActions = LocalKeyboardInputActions.current
@@ -669,19 +663,6 @@ fun SwipeableKeyButton(
     val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
         flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
         else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
-    // 手写 120ms 待定判定要调“这一键正常上下滑会做什么”。它不能取 gestureActions：
-    // 滑行/手写占着拖动时 gestureActions 已经过了 withGlideCornerMenu，onUp/onDown 被置空。
-    // 这里从 baseActions 走 raw：不加角标菜单、也不套「长按输入」，只保留反向，
-    // 再叠上用户给单字母设的自定义上下滑动作——正好是手写要代发的那一份（用户 11-25）。
-    // 手写开着时每个键都要算这一份：字母键、空格、逗号句号都可能作为手写的第一笔起笔点，
-    // 手写判定为上下滑后要按按下点查表、调这个键自己的动作（用户 11-25）。
-    val handwritingLayerOn = LocalHandwritingOwnsDrag.current
-    val normalSymbolActions = if (flick != null || !handwritingLayerOn) null
-        else symbolActionsFor(baseActions, raw = true).let { actions ->
-            if (bindings.isEmpty() || letterSwipeLayout || letterGroup?.length != 1 ||
-                inputActions.onLetterSwipeAction == null) actions
-            else actions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
-        }
     val currentActions by rememberUpdatedState(effectiveActions.let { actions ->
         // 没有任何方向手势的键：滑出去以后交给键盘找手指下的键，松手按那个键。
         if (!slideTaps || ctrlTargets == null || actions.onUp != null || actions.onDown != null || actions.onLeft != null ||
@@ -767,32 +748,6 @@ fun SwipeableKeyButton(
             currentActions.onPress()
             try { currentActions.onTap() } finally { currentActions.onRelease() }
         } else shiftTargets?.removeSlideTap(slideToken)
-    }
-    // 键盘手写延迟判定后按按下点查这张表，直接调这个键自己的上下滑闭包：角标开关、反向、自定义动作
-    // 都还是按键这一份，不复制符号逻辑。
-    // 用 normalSymbolActions（baseActions 重算、不经过 withGlideCornerMenu）：滑行/手写占着拖动时
-    // gestureActions 的 onUp/onDown 已经被置空，拿它登记会得到一个永远发不出符号的表。
-    // 手写没开着时整张表不登记，免得白占条目。
-    val swipeTargets = LocalLetterSwipeTargets.current
-    LaunchedEffect(dragBounds, normalSymbolActions, swipeTargets) {
-        val actions = normalSymbolActions
-        if (swipeTargets != null && actions != null && dragBounds != Rect.Zero) {
-            swipeTargets.register(slideToken, LetterSwipeTarget(
-                bounds = dragBounds,
-                onUp = actions.onUp?.let { commit ->
-                    { commit(actions.upText.orEmpty()) }
-                },
-                onDown = actions.onDown?.let { commit ->
-                    { commit(actions.downText.orEmpty()) }
-                },
-            ))
-        } else {
-            // 槽位换角色（拆并键、换布局）或手写关掉时把旧条目清掉，免得留一条过期矩形。
-            swipeTargets?.unregister(slideToken)
-        }
-    }
-    DisposableEffect(slideToken, swipeTargets) {
-        onDispose { swipeTargets?.unregister(slideToken) }
     }
     val slideHovered = shiftTargets?.slideHovered === slideToken
     val pressedLook = (isPressed && !(shiftTargets?.sliding == true && !slideHovered)) || shiftHovered || slideHovered

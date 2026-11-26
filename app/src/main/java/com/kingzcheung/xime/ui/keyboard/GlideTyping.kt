@@ -22,12 +22,6 @@ import com.kingzcheung.xime.glide.GlideTracker
 internal val LocalLetterGlide = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /**
- * 键盘手写占着字母键的拖动：与滑行不同，手写不把竖直推还给上下滑（写字的第一笔就是竖）。
- * 两者分开，滑行恢复上下滑时手写仍维持“完全让出”。
- */
-internal val LocalHandwritingOwnsDrag = androidx.compose.runtime.staticCompositionLocalOf { false }
-
-/**
  * 滑行时手指走过的轨迹（键盘本地坐标），抬手即清空。
  * [gesture] 在每次确认为滑行时加一：上一笔还没算完的预览对不上就丢掉。
  */

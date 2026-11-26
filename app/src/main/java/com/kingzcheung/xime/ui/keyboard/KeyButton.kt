@@ -634,7 +634,7 @@ fun SwipeableKeyButton(
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     )
     // 角标那层变换只对非拂动键生效：拂动方向固定对应字母，不随角标方向反转（九键上拂动靠这条）。
-    // 三种形态：滑行走长按两格菜单；手写原样（上下滑留给手写层代发、长按留气泡）；其余按设置。只写一份。
+    // 三种形态：滑行在长按模式下走两格菜单；手写原样（上下滑留给手写层代发、长按留气泡）；其余按设置。只写一份。
     fun symbolActionsFor(actions: KeyGestureActions, cornerMenu: Boolean = false, raw: Boolean = false): KeyGestureActions {
         val symbolActions = when {
             // 「上下滑输入符号」关着，或手写要的就是原始的上下滑和长按气泡：一个都不加。
@@ -649,7 +649,10 @@ fun SwipeableKeyButton(
     }
     val gestureActions = when {
         flick != null -> baseActions
-        letterGlideOwnsDrag -> symbolActionsFor(baseActions, cornerMenu = true)
+        // 滑行只在「长按输入」模式下把上下滑摸掉、改成长按两格菜单；
+        // 选「滑动输入」时动作原样保留，快速拂动和预览才能走通（CJIME）。
+        letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS ->
+            symbolActionsFor(baseActions, cornerMenu = true)
         // 手写只占“写字”：上下滑交给它自己的 120ms 待定去代发角标，长按仍是原生气泡（用户 11-25）。
         handwritingOwnsDrag -> symbolActionsFor(baseActions, raw = true)
         else -> symbolActionsFor(baseActions)

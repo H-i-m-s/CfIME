@@ -2202,27 +2202,42 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
             singleLineWidth > constraints.maxWidth
         } else false
         val displayText = if (needsWrap) shownText.replace("'", "'\u200B") else shownText
-        val plainAnnotated = sentenceSelectionText(displayText, LocalSentenceSelection.current.value, visuals.accentColor,
-            preeditWithCaret(displayText, visuals.accentColor, textColor, visuals.selectedTextColor, caretAlpha))
+        // 预览态光标改用 drawBehind 竖线（0 宽），不再把实体 '|' 字符塞进文本里顶开后半段编码，
+        // 这样点开编辑条或收起时编码间距完全不回缩，且外观与编辑条光标完全一致。
+        val rawCaret = displayText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
+        val cleanDisplayText = if (rawCaret >= 0) displayText.removeRange(rawCaret, rawCaret + 1) else displayText
+        val caretOffset = rawCaret.takeIf { it >= 0 }
+        val caretColor = (if (colorsClose(visuals.accentColor, textColor)) visuals.selectedTextColor else visuals.accentColor)
+            .let { it.copy(alpha = it.alpha * caretAlpha) }
+        val plainAnnotated = sentenceSelectionText(cleanDisplayText, LocalSentenceSelection.current.value, visuals.accentColor)
         val annotated = (LocalPreeditToneText.current?.let { plainAnnotated.withSameLengthText(it) } ?: plainAnnotated)
             .withDrawnStrokes(LocalStrokeGlyphDrawing.current)
         val strokeContent = strokeInlineContent(textColor)
+        var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+        val drawCaret = if (caretOffset == null) Modifier else Modifier.drawBehind {
+            layout?.takeIf { it.layoutInput.text.text == cleanDisplayText }
+                ?.getCursorRect(caretOffset.coerceIn(0, cleanDisplayText.length))
+                ?.let {
+                    drawLine(caretColor, androidx.compose.ui.geometry.Offset(it.left, it.top),
+                        androidx.compose.ui.geometry.Offset(it.left, it.bottom), 2.dp.toPx())
+                }
+        }
         if (maxLines <= 1) {
             Text(annotated, color = textColor, fontSize = PreeditStyle.FontSize, maxLines = 1,
-                softWrap = false, style = textStyle, inlineContent = strokeContent, onTextLayout = tap::layout,
-                modifier = Modifier.horizontalScroll(scrollState).then(tap.textModifier()).testTag("candidate-preedit-text"))
+                softWrap = false, style = textStyle, inlineContent = strokeContent,
+                onTextLayout = { layout = it; tap.layout(it) },
+                modifier = Modifier.horizontalScroll(scrollState).then(drawCaret).then(tap.textModifier())
+                    .testTag("candidate-preedit-text"))
         } else {
             // 长拼音折成几行，不再一行横穿整个应用、后半截被切掉（用户 10-31 截图）。
             val density = LocalDensity.current
             val viewportPx = with(density) { (lineHeight * maxLines).roundToPx() }
             val lines = rememberScrollState()
-            var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-            LaunchedEffect(displayText, layout, lines.maxValue) {
+            LaunchedEffect(cleanDisplayText, caretOffset, layout, lines.maxValue) {
                 val result = layout ?: return@LaunchedEffect
                 if (lines.maxValue == 0 || lines.maxValue == Int.MAX_VALUE) return@LaunchedEffect
-                val caret = displayText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
-                val target = if (caret < 0 || caret >= result.layoutInput.text.length) lines.maxValue else {
-                    val line = result.getLineForOffset(caret)
+                val target = if (caretOffset == null || caretOffset > result.layoutInput.text.length) lines.maxValue else {
+                    val line = result.getLineForOffset(caretOffset.coerceAtMost(result.layoutInput.text.length))
                     val top = result.getLineTop(line).roundToInt()
                     val bottom = result.getLineBottom(line).roundToInt()
                     when {
@@ -2237,7 +2252,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
                 softWrap = true, style = textStyle, inlineContent = strokeContent, onTextLayout = { layout = it; tap.layout(it) },
                 modifier = Modifier.padding(vertical = 4.dp)
                     .heightIn(max = with(density) { viewportPx.toDp() })
-                    .verticalScroll(lines).then(tap.textModifier()).testTag("candidate-preedit-text"))
+                    .verticalScroll(lines).then(drawCaret).then(tap.textModifier()).testTag("candidate-preedit-text"))
         }
     }
 }

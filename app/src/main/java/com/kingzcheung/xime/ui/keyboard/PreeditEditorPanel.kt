@@ -155,10 +155,6 @@ internal fun PreeditEditorBar(
     val gap = with(density) { 2.dp.roundToPx() }
     // 打开这一下从哪儿长出来：只认打开时的那个位置，之后小签、气泡再动也不跟。
     val origin = remember { openFrom.takeIf { !inline } }
-    val grow = remember { Animatable(if (origin == null) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (grow.value < 1f) grow.animateTo(1f, tween(PREEDIT_GROW_MS, easing = FastOutSlowInEasing))
-    }
     // 浮在应用上时和拼音气泡同一个底色、同一个不透明度，开玻璃时下面同样垫实时模糊（用户 11-16：
     // 气泡是实底、一点拼音编辑条就变透，不统一）。放在键盘内（inline）时仍是原来的键帽色淡底。
     val floatingColor = if (inline) null else floatingPreeditColor(
@@ -170,10 +166,8 @@ internal fun PreeditEditorBar(
     val position = remember(gap, origin) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
             layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-            // 长大途中：左边、底边从原来那块的位置挪到原样的位置（大小每帧在变，弹窗每帧都会重新算位置）。
-            val t = grow.value
-            val left = origin?.let { lerpPx(it.bounds.left, anchorBounds.left, t) } ?: anchorBounds.left
-            val bottom = origin?.let { lerpPx(it.bounds.bottom, anchorBounds.top - gap, t) } ?: (anchorBounds.top - gap)
+            val left = anchorBounds.left
+            val bottom = anchorBounds.top - gap
             return IntOffset(
             left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
             (bottom - popupContentSize.height).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
@@ -186,8 +180,7 @@ internal fun PreeditEditorBar(
     val content: @Composable (Dp) -> Unit = { width ->
             // 浮着时拼音和关闭键合成一整块底（和气泡一样一块），模糊也只垫这一块；放在键盘内时照旧两块。
             // 光晕的图层要在浮窗自己的组合里建，不能从外面带进来。
-            // 长大途中：整行从原来那块的大小长到原样，内边距从 0 长到原样，底色、字号也跟着过渡；t=0 时整行就是原来那块。
-            val t = if (origin == null) 1f else grow.value
+            val t = 1f
             val startWidth = origin?.let { with(density) { it.bounds.width.toDp() } } ?: width
             val startHeight = origin?.let { with(density) { it.bounds.height.toDp() } } ?: 44.dp
             val surfaceColor = floatingColor?.let { target ->
@@ -250,8 +243,7 @@ internal fun PreeditEditorBar(
             val glass = LocalKeyboardInputPreferences.current.frostedGlass.normalized()
             if (floatingPreeditBlurBehind(glass)) {
                 // 底色块＝整行去掉内边距（左 8、右 4、上下各 6dp），圆角 4dp，和上面 rowSurface 一致。
-                // 长大途中内边距跟着从 0 长到原样。
-                val t = if (origin == null) 1f else grow.value
+                val t = 1f
                 val start = with(density) { (8.dp * t).roundToPx() }
                 val end = with(density) { (4.dp * t).roundToPx() }
                 val vertical = with(density) { (6.dp * t).roundToPx() }

@@ -143,7 +143,6 @@ fun SymbolKeyboardLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(3f)
-                .padding(bottom = 4.dp)
         ) {
             val grid = symbolGridGeometry(maxWidth.value, maxHeight.value)
             val columns = grid.columns
@@ -151,15 +150,6 @@ fun SymbolKeyboardLayout(
             val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, maxWidth.value / columns,
                 grid.rowHeightDp, LocalDensity.current.fontScale,
                 LocalKeyboardInputPreferences.current.keyTextScale).sp
-            // 符号网格自成一格：按网格自身格宽算度量（不套主体键宽上限/gutter）
-            val gridMetrics = keyVisualMetrics(
-                policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE, minGutter = 0f),
-                availableWidthDp = maxWidth.value,
-                availableHeightDp = grid.rowHeightDp * 3f,
-                columns = columns.toFloat(),
-                rows = 3f, verticalInsetDp = 0f,
-            )
-            CompositionLocalProvider(LocalKeyboardKeyVisualMetrics provides gridMetrics) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize()
@@ -214,8 +204,6 @@ fun SymbolKeyboardLayout(
                     }
                 }
             }
-        }
-
         }
 
         // 和标准 26 键共用底栏权重；分类只占余下空间，不挤压两侧入口。

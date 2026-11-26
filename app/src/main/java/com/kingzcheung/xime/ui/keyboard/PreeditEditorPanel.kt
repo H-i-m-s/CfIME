@@ -12,22 +12,25 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -119,9 +122,13 @@ internal const val PREEDIT_GROW_MS = 180
 
 private fun lerpPx(start: Int, stop: Int, fraction: Float): Int = start + ((stop - start) * fraction).toInt()
 
-/** A non-focusable editing strip above the IME: no replacement keyboard or extra row of keys. */
+/**
+ * 拼音编辑条的内容本体：浮在应用上时直接放进拼音气泡同一个 Popup 里换掉里面的内容，不拆窗、不重建模糊、
+ * 没有展开动画，尺寸和气泡一样（宽由调用方给、最小高 44dp、上下各 6dp、字号 [PreeditStyle.FontSize]）；
+ * 放在键盘里（[floatingColor] 为 null）时仍是原来的键帽色淡底、上下两块。
+ */
 @Composable
-internal fun PreeditEditorBar(
+internal fun PreeditEditorContent(
     session: PinyinEditSession,
     keyColor: Color,
     textColor: Color,
@@ -130,9 +137,12 @@ internal fun PreeditEditorBar(
     onCaret: (Int) -> Unit,
     onReplace: (String) -> Unit,
     preedit: String = session.text,
-    inline: Boolean = false,
-    /** 从哪儿长出来（见 [PreeditOrigin]）；null 时直接是原样。 */
-    openFrom: PreeditOrigin? = null,
+    /** 浮着时的底色：和拼音气泡同一块；null 时是键盘里内嵌的编辑条，用键帽色。 */
+    floatingColor: Color? = null,
+    /** 气泡里那层字的阴影：跟着气泡画，切换时字不重新排版。 */
+    textShadow: Shadow? = null,
+    /** 宽度由调用方给（气泡的宽），内部不再按内容宽度自己算。 */
+    modifier: Modifier = Modifier,
 ) {
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onClose)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -151,55 +161,44 @@ internal fun PreeditEditorBar(
                 scroll.scrollTo((it.right - scroll.viewportSize + 16).toInt().coerceAtLeast(0))
         }
     }
-    val density = LocalDensity.current
-    val gap = with(density) { 2.dp.roundToPx() }
-    // 打开这一下从哪儿长出来：只认打开时的那个位置，之后小签、气泡再动也不跟。
-    val origin = remember { openFrom.takeIf { !inline } }
-    // 浮在应用上时和拼音气泡同一个底色、同一个不透明度，开玻璃时下面同样垫实时模糊（用户 11-16：
-    // 气泡是实底、一点拼音编辑条就变透，不统一）。放在键盘内（inline）时仍是原来的键帽色淡底。
-    val floatingColor = if (inline) null else floatingPreeditColor(
-        com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface ?: keyColor, keyColor)
+    // 浮着时拼音和关闭键合成一整块底（和气泡一样一块），模糊也只垫这一块；放在键盘里时照旧两块。
+    // 光晕的图层要在浮窗自己的组合里建，不能从外面带进来。
     val codeColor = floatingColor?.let { readableThemeText(textColor, it.copy(alpha = 1f)) } ?: textColor.copy(alpha = 0.9f)
     val iconColor = floatingColor?.let { codeColor } ?: textColor
     val halo = remember(codeColor, floatingColor) { floatingPreeditHalo(codeColor, floatingColor) }
-    val editorBounds = remember { mutableStateOf<IntRect?>(null) }
-    val position = remember(gap, origin) { object : PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-            layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-            val left = anchorBounds.left
-            val bottom = anchorBounds.top - gap
-            return IntOffset(
-            left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-            (bottom - popupContentSize.height).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
-            .also { offset ->
-                val bounds = IntRect(offset, popupContentSize)
-                if (editorBounds.value != bounds) editorBounds.value = bounds
+    val textStyle = LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
+    val lineHeight = PreeditStyle.FontSize * 1.35f
+    val rowSurface = if (floatingColor == null) Modifier
+        else Modifier.clip(RoundedCornerShape(4.dp)).background(floatingColor).glassTextHalo(halo)
+    // 浮在气泡那个弹窗里时，弹窗自己的位置在内容里拿不到：直接记这一块在窗口里的位置，
+    // 位置测试还按 preedit-editor 上的 PreeditPopupBoundsKey 读编辑条在哪（和小签同一个约定）。
+    val placed = remember { mutableStateOf<IntRect?>(null) }
+    val outer = if (floatingColor == null) {
+        // 放在键盘里：宽度由调用方给，左右 8/4dp、上下各 6dp，和原来一样。
+        modifier.height(44.dp).testTag("preedit-editor")
+            .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+    } else {
+        // 气泡的宽和高：最小高 44dp、上下各 6dp，底色块铺满整宽，字从 8dp 起，和气泡里的字在同一个位置。
+        modifier.heightIn(min = 44.dp).testTag("preedit-editor")
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInWindow()
+                val next = IntRect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+                if (placed.value != next) placed.value = next
             }
-        }
-    } }
-    val content: @Composable (Dp) -> Unit = { width ->
-            // 浮着时拼音和关闭键合成一整块底（和气泡一样一块），模糊也只垫这一块；放在键盘内时照旧两块。
-            // 光晕的图层要在浮窗自己的组合里建，不能从外面带进来。
-            val t = 1f
-            val startWidth = origin?.let { with(density) { it.bounds.width.toDp() } } ?: width
-            val startHeight = origin?.let { with(density) { it.bounds.height.toDp() } } ?: 44.dp
-            val surfaceColor = floatingColor?.let { target ->
-                origin?.let { androidx.compose.ui.graphics.lerp(it.color, target, t) } ?: target }
-            val rowSurface = if (surfaceColor == null) Modifier
-                else Modifier.clip(RoundedCornerShape(4.dp)).background(surfaceColor).glassTextHalo(halo)
-            val placed = editorBounds.value.takeIf { !inline }
-            Row(Modifier.width(lerp(startWidth, width, t)).height(lerp(startHeight, 44.dp, t)).testTag("preedit-editor")
-                .then(if (placed != null) Modifier.semantics { this[PreeditPopupBoundsKey] = placed } else Modifier)
-                .padding(start = 8.dp * t, end = 4.dp * t, top = 6.dp * t, bottom = 6.dp * t),
-                verticalAlignment = Alignment.CenterVertically) {
+            .then(placed.value?.let { bounds -> Modifier.semantics { this[PreeditPopupBoundsKey] = bounds } } ?: Modifier)
+            .padding(vertical = 6.dp)
+    }
+    Row(outer, verticalAlignment = Alignment.CenterVertically) {
               Row(Modifier.weight(1f).then(rowSurface), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).then(if (floatingColor == null) Modifier.preeditSurface(keyColor)
                         else Modifier.heightIn(min = PreeditStyle.SurfaceHeight).padding(horizontal = 8.dp))
                     .testTag("preedit-editor-surface"),
                     contentAlignment = Alignment.CenterStart) {
                     // 笔画编码自己画，粗细、大小统一（11-23）；显示的字符不变，光标、点按位置照旧。
-                    Text(code.withDrawnStrokes(stroke), color = codeColor, inlineContent = strokeInlineContent(codeColor), fontSize = origin?.let { (it.fontSp + (PreeditStyle.FontSize.value - it.fontSp) * t).sp } ?: PreeditStyle.FontSize, maxLines = 1, softWrap = false,
+                    Text(code.withDrawnStrokes(stroke), color = codeColor, inlineContent = strokeInlineContent(codeColor),
+                        fontSize = PreeditStyle.FontSize, lineHeight = lineHeight, maxLines = 1, softWrap = false, style = textStyle,
                         onTextLayout = { layout = it }, modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)
+                            .padding(vertical = if (floatingColor != null) 4.dp else 0.dp)
                             .testTag("preedit-editor-code")
                             .semantics {
                                 editableText = AnnotatedString(session.text)
@@ -228,13 +227,64 @@ internal fun PreeditEditorBar(
                                 }
                             })
                 }
-                Box(Modifier.alpha(t).padding(start = 4.dp).size(32.dp).clip(RoundedCornerShape(4.dp))
+                Box(Modifier.padding(start = 4.dp).size(32.dp).clip(RoundedCornerShape(4.dp))
                     .then(if (floatingColor == null) Modifier.background(keyColor.copy(alpha = 0.62f)) else Modifier)
-                    .clickable(onClick = onClose).testTag("preedit-editor-close"), contentAlignment = Alignment.Center) {
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClose,
+                    ).testTag("preedit-editor-close"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Close, "关闭拼音编辑", tint = iconColor, modifier = Modifier.size(24.dp))
                 }
               }
             }
+}
+
+/** A non-focusable editing strip above the IME: no replacement keyboard or extra row of keys. */
+@Composable
+internal fun PreeditEditorBar(
+    session: PinyinEditSession,
+    keyColor: Color,
+    textColor: Color,
+    accentColor: Color,
+    onClose: () -> Unit,
+    onCaret: (Int) -> Unit,
+    onReplace: (String) -> Unit,
+    preedit: String = session.text,
+    inline: Boolean = false,
+    /** 从哪儿长出来（见 [PreeditOrigin]）；null 时直接是原样。 */
+    openFrom: PreeditOrigin? = null,
+) {
+    val density = LocalDensity.current
+    val gap = with(density) { 2.dp.roundToPx() }
+    // 打开这一下从哪儿长出来：只认打开时的那个位置，之后小签、气泡再动也不跟。
+    val origin = remember { openFrom.takeIf { !inline } }
+    // 浮在应用上时和拼音气泡同一个底色、同一个不透明度，开玻璃时下面同样垫实时模糊（用户 11-16：
+    // 气泡是实底、一点拼音编辑条就变透，不统一）。放在键盘内（inline）时仍是原来的键帽色淡底。
+    val floatingColor = if (inline) null else floatingPreeditColor(
+        com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface ?: keyColor, keyColor)
+    val editorBounds = remember { mutableStateOf<IntRect?>(null) }
+    val position = remember(gap, origin) { object : PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+            layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+            val left = anchorBounds.left
+            val bottom = anchorBounds.top - gap
+            return IntOffset(
+            left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            (bottom - popupContentSize.height).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+            .also { offset ->
+                val bounds = IntRect(offset, popupContentSize)
+                if (editorBounds.value != bounds) editorBounds.value = bounds
+            }
+        }
+    } }
+    // 尺寸全在内容体里：浮着时和气泡一样上下各 6dp、底色块铺满整宽；模糊那块仍按 8/4dp 的内边距缩，
+    // 所以这里把左右 8/4dp 让在外面（和原来一样），两边对齐。
+    val content: @Composable (Dp) -> Unit = { width ->
+        PreeditEditorContent(session, keyColor, textColor, accentColor, onClose, onCaret, onReplace,
+            preedit = preedit, floatingColor = floatingColor,
+            modifier = if (floatingColor == null) Modifier.width(width)
+                else Modifier.width(width).padding(start = 8.dp, end = 4.dp))
     }
     BoxWithConstraints(if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(0.dp)) {
         val width = maxWidth

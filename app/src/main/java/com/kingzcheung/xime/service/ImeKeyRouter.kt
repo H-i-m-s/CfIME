@@ -1131,6 +1131,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             holder.entry = before
             return
         }
+        // 改选了另一个编码：记下「原来那一笔的码 → 这次选的码」，下次同样的轨迹把错的压下去。
+        if (personalChineseGlideLearningActive()) {
+            val sessionId = state.inputSessionId
+            val schemaKey = currentGlideLearningKey()
+            val filesDir = service.filesDir
+            val chosenCode = choice.input
+            val chosenText = choice.text
+            service.serviceScope.launch(Dispatchers.IO) {
+                com.kingzcheung.xime.glide.PersonalGlideCalibration.onAlternativeChosen(
+                    filesDir, sessionId, schemaKey, chosenCode, chosenText
+                )
+            }
+        }
         service.rimeEngine.readQueuedResult()?.let { sendTransformedResult(it) }
     }
 
@@ -2297,6 +2310,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                             // 空格、回车、标点把组合里的滑行编码顶上屏：先记这一笔的编码与结果。
                                             if (candState.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(candState.inputText, committed)
                                             withEditor { service.commitText(committed) }
+                                            // 上屏后仍在组合里继续手动打字母：说明刚才那一笔被否掉、改了拼音重打，标记给偏移校准用。
+                                            if (candState.isComposing && key.length == 1 && key[0].lowercaseChar() in 'a'..'z' &&
+                                                personalChineseGlideLearningActive()) {
+                                                com.kingzcheung.xime.glide.PersonalGlideCalibration.noteManualTypingAfterGlide(
+                                                    service.uiState.value.inputSessionId
+                                                )
+                                            }
                                         }
                                         sendTransformedResult(result, clearPreviousAssociation = deferAssociationClear) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
                                     }

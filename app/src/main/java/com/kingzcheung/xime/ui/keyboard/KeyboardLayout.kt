@@ -649,6 +649,13 @@ fun KeyboardLayout(
         // 这一笔开过实时预览就用预览开头那份：这时光标前已经有预览写进去的组合文字。
         val left = if (!chinese) null else com.kingzcheung.xime.glide.ChineseGlideContext.leftAtRelease(
             glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.t9LeftContext() }.getOrNull() }
+        // 这一笔的采样时刻（与 xs/ys 同一批）：中文滑行记轨迹用，对不上就当一个都不给（样本里会按等间隔补）。
+        val glideTs = glideTrail.lastTraceTs.let { if (it.size == xs.size) it else LongArray(0) }
+        val glideSession = uiState.inputSessionId
+        // 中文滑行的本机自学习（默认开）：无痕、密码框、终端里一律不记。
+        val learningGlide = chineseGlide && glidePrefs.personalChineseGlideLearning &&
+            !com.kingzcheung.xime.settings.IncognitoState.active &&
+            !com.kingzcheung.xime.service.TerminalEditor.active
         glideScope.launch {
             var handedOff = false
             try {
@@ -671,6 +678,24 @@ fun KeyboardLayout(
             }
             viewModel.onCharacterTyped()
             if (chinese) {
+                // 先记这一笔（轨迹、键位、方向桶、送给 Rime 的同一个编码），上屏或删除时再决定学什么。
+                // 键位用识别时那份原样的：个人偏移是相对它的残差。
+                if (learningGlide) {
+                    val glideKeyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
+                    val glideBucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.kingzcheung.xime.glide.PersonalGlideCalibration.noteDispatched(
+                            sessionId = glideSession,
+                            schemaKey = doublePinyin?.id ?: "pinyin",
+                            bucket = glideBucket,
+                            keyboard = glideKeyboard,
+                            xs = xs,
+                            ys = ys,
+                            ts = glideTs,
+                            code = candidates.first().word,
+                        )
+                    }
+                }
                 kotlinx.coroutines.withContext(inputContext) { callbacks.onGlideCode?.invoke(candidates.first().word,
                     com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates), heldPreview) }
                 handedOff = true

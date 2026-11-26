@@ -880,6 +880,43 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
+     * 中文滑行自学习当前用的编码方案标识（双拼是方案 id，全拼是 "pinyin"），
+     * 与 KeyboardLayout 记轨迹时算的是同一份。
+     */
+    internal fun currentGlideLearningKey(): String {
+        val state = service.uiState.value
+        val prefs = SettingsPreferences.getPrefsPublic(service)
+        val ext = com.kingzcheung.xime.glide.ExternalGlideEncodings.parse(
+            prefs.getString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, null)
+        )
+        return com.kingzcheung.xime.glide.chineseGlideEncoding(
+            state.inputProfile, state.currentSchemaId, ext
+        )?.doublePinyin?.id ?: "pinyin"
+    }
+
+    /** 中文滑行的本机自学习是否该记：无痕、密码框里一律不记；默认开。 */
+    internal fun personalChineseGlideLearningActive(): Boolean =
+        !com.kingzcheung.xime.settings.IncognitoState.active && !service.isSecretEditor() &&
+            SettingsPreferences.getPrefsPublic(service).getBoolean(
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY, true)
+
+    /**
+     * 中文候选上屏：把「输入框里那次滑行送进去的编码」和上屏文本交给本机自学习。
+     * 编码取组合里现在这串（滑行的码通常在末尾），与待校验轨迹的码对上才算这一笔的确认。
+     */
+    private fun recordPersonalChineseGlideCommit(inputCode: String, committedText: String) {
+        if (!personalChineseGlideLearningActive() || !chineseKeyboardActive()) return
+        val sessionId = service.uiState.value.inputSessionId
+        val schemaKey = currentGlideLearningKey()
+        val filesDir = service.filesDir
+        service.serviceScope.launch(Dispatchers.IO) {
+            com.kingzcheung.xime.glide.PersonalGlideCalibration.onCommitted(
+                filesDir, sessionId, schemaKey, inputCode, committedText
+            )
+        }
+    }
+
+    /**
      * 中文滑行：一个词的编码按点按同一路径逐键送进 Rime，已打的拼音、分段选词、邻键纠错和候选刷新都不变。
      * 接在未上屏的编码后面时先补音节分隔符（xi 后面划 an 是 xi'an，不会并成 xian）。
      */
@@ -2110,6 +2147,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                         sendTransformedResult(result) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
                                     } else {
                                         if (committed.isNotEmpty()) {
+                                            // 空格、回车、标点把组合里的滑行编码顶上屏：先记这一笔的编码与结果。
+                                            if (candState.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(candState.inputText, committed)
                                             withEditor { service.commitText(committed) }
                                         }
                                         sendTransformedResult(result, clearPreviousAssociation = deferAssociationClear) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
@@ -2696,6 +2735,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.rimeEngine.applyPinyinEdit(current.input, lastGlide.remainingInput, lastGlide.removeStart,
                     current.confirmed, current.confirmedText, expectedSchema = current.schema)) {
                 chineseGlideDeletes.removed(chineseGlideState())
+                // 删掉的是一笔滑行的音节：记为被否掉，重打上屏时对照原始编码记误认。
+                if (personalChineseGlideLearningActive())
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
                 service.rimeEngine.readQueuedResult()?.let { sendTransformedResult(it) }
                 return
             }
@@ -2800,6 +2842,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // Undo changes composition only; no user dictionary write.
                     }
                 }
+                // 这一笔滑行送进 Rime 的编码被删空了：先记作被否掉（与 CJIME 同一时机）。
+                if (result.inputText.isEmpty() && personalChineseGlideLearningActive())
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
                 sendTransformedResult(result) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
             }
 
@@ -2817,6 +2862,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
             // 4. 无候选也无编码：直接回删已上屏文本
             else -> {
+                // 删的若是刚上屏的那一句滑行结果（刚好 20 秒内），记为被否掉。
+                if (personalChineseGlideLearningActive())
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.noteGlideDeleted(owner)
                 service.predictionManager.deleteLastChar()
 
                 var deletedBefore: Pair<String, String>? = null
@@ -3004,6 +3052,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
+            if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))

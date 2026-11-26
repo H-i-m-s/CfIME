@@ -159,13 +159,18 @@ class GlideCornerHintTest {
         assertTrue("14 键不滑行，角标照旧", hints(first).isNotEmpty())
     }
 
-    private fun glide(word: String, lift: Boolean = true, pause: Long = 0) {
+    private fun glide(word: String, lift: Boolean = true, pause: Long = 0, stepMs: Long = 0) {
         val host = rule.onRoot().fetchSemanticsNode().boundsInRoot
         fun letter(char: Char) = rule.onNodeWithTag("qwerty-key:$char", true).fetchSemanticsNode().boundsInRoot.center - host.topLeft
         val path = word.map(::letter)
         rule.onRoot().performTouchInput {
             down(path.first())
-            path.zipWithNext().forEach { (a, b) -> for (step in 1..6) moveTo(a + (b - a) * (step / 6f)) }
+            path.zipWithNext().forEach { (a, b) ->
+                for (step in 1..6) {
+                    moveTo(a + (b - a) * (step / 6f))
+                    if (stepMs > 0) advanceEventTime(stepMs)
+                }
+            }
             if (pause > 0) advanceEventTime(pause)
             if (lift) up()
         }
@@ -275,7 +280,7 @@ class GlideCornerHintTest {
         for (width in listOf(400, 240)) {
             rule.runOnIdle { boardWidth = width; typed.clear(); codes.clear() }
             rule.waitForIdle()
-            glide("de")
+            glide("de", stepMs = 50)
             rule.waitUntil(5000) { codes.isNotEmpty() }
             assertEquals("width=$width", listOf("de"), codes.toList())
             assertEquals("短滑行不额外输入 d 或角标", emptyList<String>(), typed.toList())

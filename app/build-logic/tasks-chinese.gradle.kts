@@ -692,6 +692,38 @@ val prepareChineseDictionaries by tasks.registering {
         }
         fun taiwanForms(schema: String) = schema.replace("  opencc_config: s2t.json ", "  opencc_config: cyime_s2tw.json ")
             .also { check(it.contains("  opencc_config: cyime_s2tw.json ")) { "Upstream traditionalize config changed" } }
+        // 拆字反查的第二条前缀（11-25 用户）：拆字靠 uU 开头（u 进拆字、Shift 打出大写 U、接部件拼音），
+        // 开了「Shift 键分词」之后 Shift 打的是 '，大写 U 出不来，整条路就断了。再挂一条 u'u 前缀：
+        // 打 u、Shift（分词符）、u、部件拼音，前缀剥掉后同样进 radical_pinyin 词典。uU 那条不动，两种写法都能拆字。
+        // 前缀三个字符而不是把 U 换成 '：U 是 Shift+u 两个键合出来的，分词之后 Shift 自己出一个 '、还得再按一次 u。
+        fun withRadicalApostrophe(schema: String): String {
+            fun insertAfter(schema: String, anchor: String, line: String, what: String): String {
+                val at = schema.indexOf(anchor)
+                check(at >= 0) { "Upstream $what line changed" }
+                check(schema.indexOf(anchor, at + 1) < 0) { "Upstream $what line appears twice" }
+                val end = schema.indexOf('\n', at)
+                check(end > 0) { "Upstream $what line has no newline" }
+                return schema.substring(0, end + 1) + line + "\n" + schema.substring(end + 1)
+            }
+            val tagged = "  tags: [ radical_lookup ]"
+            check(schema.split(tagged).size == 2) { "Upstream radical_reverse_lookup tags changed" }
+            return insertAfter(
+                insertAfter(
+                    insertAfter(schema,
+                        "    radical_lookup: \"^uU[a-z]+\$\"",
+                        "    radical_lookup_apostrophe: \"^u'u[a-z]+\$\"",
+                        "radical_lookup recognizer"),
+                    "    - affix_segmentor@radical_lookup",
+                    "    - affix_segmentor@radical_lookup_apostrophe",
+                    "radical_lookup segmentor"),
+                "    - table_translator@radical_lookup",
+                "    - table_translator@radical_lookup_apostrophe",
+                "radical_lookup translator"
+            ).replace(tagged, "  tags: [ radical_lookup, radical_lookup_apostrophe ]") +
+                "\nradical_lookup_apostrophe:\n  tag: radical_lookup_apostrophe\n" +
+                "  dictionary: radical_pinyin\n  enable_user_dict: false\n" +
+                "  prefix: \"u'u\"\n  tips: \"  〔拆字〕\"\n  comment_format:\n    - erase/^.*\$//\n"
+        }
         val vuRule = "    - derive/^([jqxy])v/\$1u/\n"
         val cnEnStable = "\ncn_en:\n  dictionary: \"\"\n  user_dict: en_dicts/cn_en\n  db_class: stabledb\n"
         val baseSchema = taiwanForms(File(root, "rime_ice.schema.yaml").readText())
@@ -982,7 +1014,7 @@ val prepareChineseDictionaries by tasks.registering {
                 append("    - xform/^~//\n")
             })
         }
-        val fullPinyinSchema = baseSchema.replace("  dependencies:\n", "  dependencies:\n    - $omissionId\n    - cyime_letter_swap\n    - cyime_cn_en\n") +
+        val fullPinyinSchema = withRadicalApostrophe(baseSchema.replace("  dependencies:\n", "  dependencies:\n    - $omissionId\n    - cyime_letter_swap\n    - cyime_cn_en\n")) +
             // full_pinyin/offer_homophone_tails: a whole sentence that ends in a single character also offers the
             // same sentence with the other common characters of that last syllable (见了你吗 / 见了你妈), up to three
             // sentences; data/cyime_tail.cyt (public chat, subtitles, wiki). The first choice is never changed.
@@ -1061,7 +1093,7 @@ val prepareChineseDictionaries by tasks.registering {
             "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n  algebra:\n" + flypyAlgebra +
             listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").joinToString("") { "    - fuzz/^([a-z])([a-z])\$/$it/\n" })
         check(doublePinyin.readText().split("  dependencies:\n").size == 2) { "Upstream double_pinyin_flypy dependencies changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n") +
+        doublePinyin.writeText(withRadicalApostrophe(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n")) +
             "\ncyime_omission_schema: $pauseId\n\ncyime_pause_correction:\n  margin: 3.0\n  max_keys: 24\n")
         // 14-key full pinyin after a pause (2026-11-20, 九键14键纠错方案 A): 14 keys had no correction at all. The input
         // is merged keys (QETUOADGJZCB, l and m alone), so this prism spells every syllable with merged keys only and

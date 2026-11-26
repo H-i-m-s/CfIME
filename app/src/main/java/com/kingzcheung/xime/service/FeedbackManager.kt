@@ -19,6 +19,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.platform.DeviceVendor
+import com.kingzcheung.xime.platform.HapticChannel
+import com.kingzcheung.xime.platform.MiuiHapticHandle
+import com.kingzcheung.xime.platform.MiuiHaptics
+import com.kingzcheung.xime.platform.ProbeResult
 
 enum class HapticMode(val value: String) {
     FollowingSystem("following_system"),
@@ -61,6 +65,19 @@ class FeedbackManager(private val context: Context) {
     }
 
     private var hasAmplitudeControl = false
+
+    /**
+     * 按键触感通道。只在 [initialize] 里判定一次，之后每按一下只读这个字段：
+     * 小米机型上直连 HyperOS 的触感服务（见 [MiuiHaptics]），其余机型仍是 AOSP 公共通道，行为不变。
+     */
+    @Volatile
+    private var hapticChannel: HapticChannel = HapticChannel.SYSTEM
+
+    /** 初始化时的探测结果，只用于日志和 effectId；不可用即整条通道不走。 */
+    private var miuiProbe: ProbeResult? = null
+
+    /** 懒加载：第一次真要发振动才构造（构造可能 bind 触感服务，不能拖慢键盘首次弹出）。 */
+    private var miuiHandle: MiuiHapticHandle? = null
 
     private val samsungTuned = isSamsungTuned(AndroidPlatform.vendor)
 
@@ -233,6 +250,14 @@ class FeedbackManager(private val context: Context) {
                     "effectTick=${vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK)} amp=$hasAmplitudeControl"
             )
         }
+        // 触感通道在这里定一次。小米（HyperOS）上有私有触感类时直连，用厂商给键盘调的波形；
+        // 其余机型 hapticChannel 保持 SYSTEM，后面的按键路径与改动前完全一致。
+        miuiProbe = MiuiHaptics.probe(AndroidPlatform.vendor)
+        hapticChannel = MiuiHaptics.channelFor(AndroidPlatform.vendor, miuiProbe?.available == true)
+        android.util.Log.i(
+            "FeedbackManager",
+            "haptics channel=$hapticChannel miui=${miuiProbe?.available} effect=${miuiProbe?.effectId}"
+        )
         soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
         initSoundPool()
         loadSettings()
@@ -251,6 +276,8 @@ class FeedbackManager(private val context: Context) {
             handler.post { soundPool?.release(); soundPool = null }
             handler.looper.quitSafely()
         }
+        miuiHandle?.release()
+        miuiHandle = null
         feedbackScope.cancel()
     }
 
@@ -409,6 +436,22 @@ class FeedbackManager(private val context: Context) {
         }
 
         val light = keyUp || hfc == HapticFeedbackConstants.TEXT_HANDLE_MOVE
+
+        // 小米 HyperOS 直连触感服务：走厂商为键盘调过的波形，与讯飞在小米机型上的做法相同。
+        // 只接管「按下」这一下：长按、抬手、光标步进、手写擦除仍走后面的原链路（它们的触感语义不同，
+        // 强度直通只覆盖短促的按键点击）。duration 已经是「这一步实际要用多少毫秒」：跟随系统时是 0，
+        // 「启用」里没调过时长也是 0，用户调过按键时长或调过长按时长（长按、连删走 longPressDuration）
+        // 时它非 0，那时这段毫秒数是他明确设定的，退回 oneShot 尊重它。
+        val miuiKeyPress = hapticChannel == HapticChannel.MIUI && duration == 0L &&
+            type != KeyFeedbackType.CURSOR_STEP && type != KeyFeedbackType.HANDWRITING_ERASE &&
+            !keyUp && !longPress
+        if (miuiKeyPress) {
+            val handle = miuiHandle ?: MiuiHapticHandle(context).also { miuiHandle = it }
+            val intensity = MiuiHaptics.intensityFor(if (custom) amplitude else 0)
+            if (handle.playKey(intensity)) return
+            // 反射没走通（HyperOS 改了类名或签名）就这一下降级到原链路，不改 hapticChannel，
+            // 免得一次偶发失败把整条通道永久废掉。
+        }
         if (prefersSystemHaptic(bypassSystemKeyHaptic, custom, duration, amplitude, primitivesSupported, systemEnabled)) {
             if (view.performHapticFeedback(hfc, systemHapticFlags())) return
             // 系统没接（返回 false：厂商没映射这种触感、视图已脱离窗口等）时往下自己震，不让这一下没反馈。

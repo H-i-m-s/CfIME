@@ -88,6 +88,7 @@ internal fun InputExperienceSettings(
             Column(Modifier.settingsSearchAnchor("按键角标的符号和数字", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("按键角标的符号和数字", style = MaterialTheme.typography.titleSmall)
                 val corner = com.kingzcheung.xime.ui.keyboard.CornerInputChoice.of(settings)
+                val letterGlideOn = settings.glideTyping || settings.chineseGlideTyping
                 // 九键滑行会把角标的滑动输入锁成「长按输入」：两张「滑动」卡置灰，下面写明是哪个滑行锁的。
                 // 26 键滑行已不锁：单列竖向短时拂动能上下滑出符号（CJIME 方案）。
                 val glideLock = com.kingzcheung.xime.ui.keyboard.InputGestureLocks.glideCornerLock(settings)
@@ -104,7 +105,7 @@ internal fun InputExperienceSettings(
                                 Modifier.settingsSearchAnchor("长按弹出字母气泡") else Modifier),
                             tag = "corner-input:${choice.name}", titleMaxLines = 2, illustrationPadding = 2.dp) {
                             // 被滑行锁成长按时字母键下滑用来滑词：长按卡不画「下滑出下角标」那一行，下角标改在长按弹出的两格里选（用户 11-11）。
-                            val lowerReachable = glideLock == null || t9OnlyLock || choice != com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS
+                            val lowerReachable = (glideLock == null && !letterGlideOn) || t9OnlyLock || choice != com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS
                             CornerInputIllustration(choice, settings.reverseSymbolSwipe, hints.up, hints.down && lowerReachable)
                         }
                     }
@@ -113,11 +114,12 @@ internal fun InputExperienceSettings(
                 val hiddenNote = if (hints.up && hints.down) "" else "隐藏的角标照样能输入。"
                 Text(when (corner) {
                     // 空格两边的标点键长按也输入角标（用户 11-09），写出来，和执行一致（用户 11-14）。
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE -> "滑动输入角标，松手上屏。"
+                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE ->
+                        if (letterGlideOn) "快速上下滑动输入角标，不影响滑词。" else "滑动输入角标，松手上屏。"
                     com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE ->
-                        "长按字母弹出大小写和声调，九键弹出大写、数字、小写。"
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS -> (if (glideLock != null && !t9OnlyLock)
-                        "长按弹出上下角标，松手出上方的，右移一格出下方的。"
+                        (if (letterGlideOn) "快速上下滑动输入角标；" else "") + "长按字母弹出大小写和带声调的字母。"
+                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS -> (if (letterGlideOn || (glideLock != null && !t9OnlyLock))
+                        "长按弹出上下两个角标，松手出上角标，右移一格出下角标。"
                         else "长按输入上方角标。") +
                             "九键长按出数字。"
                 } + hiddenNote, style = MaterialTheme.typography.bodySmall)

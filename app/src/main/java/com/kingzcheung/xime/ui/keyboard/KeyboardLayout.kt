@@ -662,7 +662,11 @@ fun KeyboardLayout(
             val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 // 词表读不出来时这一笔当没认出，不闪退（用户 11-12）。
                 com.kingzcheung.xime.glide.GlideLexicon.decodeStroke(glideContext,
-                    com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys), chinese, doublePinyin, xs, ys, left)
+                    com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys), chinese, doublePinyin, xs, ys, left,
+                    ts = glideTs.takeIf { it.isNotEmpty() },
+                    schemaKey = doublePinyin?.id ?: "pinyin",
+                    bucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys),
+                    personalCalibration = learningGlide)
             }
             if (candidates.isEmpty()) {
                 // 很短又认不出词：快打时手指一抖被当成了滑行，按点了起点那个键算，不吞这一下（用户 11-11）。

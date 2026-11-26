@@ -199,9 +199,30 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
     }
 
     fun apply(owner: SentenceEditSession, segments: List<RimeEngine.SentenceEditCandidate>, commit: Boolean, reply: (Boolean) -> Unit) {
+        // 改词后的整段编码与新句子：在进 Rime 队列前就算好，避免和队列里的状态互相影响。
+        val goodCode = segments.joinToString("") { it.code }
+        val goodWord = segments.joinToString("") { it.text }
+        val sentenceAfter = owner.sentence(goodWord)
+        val learning = service.keyRouter.personalChineseGlideLearningActive()
+        val schemaKey = if (learning) service.keyRouter.currentGlideLearningKey() else ""
         service.keyRouter.postRimeJob("sentence_edit_apply") {
             val result = if (current(owner)) service.rimeEngine.applySentenceEdit(owner.snapshot,
                 owner.start, owner.end, segments) else null
+            if (result != null && learning && current(owner) &&
+                goodCode != owner.originalCode) {
+                // 与上屏那条路一致：只记「原来那一笔的码 → 改后的码」，由引擎决定记不记混淆对与样本。
+                val dir = service.filesDir
+                val sessionId = owner.inputSessionId
+                val sentenceBefore = owner.snapshot.sentence
+                val badCode = owner.originalCode
+                val fullInput = owner.snapshot.input
+                withContext(Dispatchers.IO) {
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.onSentenceEditApplied(
+                        dir, sessionId, schemaKey, sentenceBefore, badCode, goodCode, sentenceAfter,
+                        fullInputCode = fullInput,
+                    )
+                }
+            }
             if (result != null) withContext(Dispatchers.Main) {
                 if (current(owner)) service.sessionController.updateUIWithResult(result)
             }

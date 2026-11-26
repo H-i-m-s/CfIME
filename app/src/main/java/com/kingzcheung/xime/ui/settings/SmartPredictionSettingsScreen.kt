@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.twotone.AutoAwesome
+import androidx.compose.material.icons.twotone.DeleteOutline
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.twotone.Backspace
@@ -150,6 +151,81 @@ fun SmartPredictionSettingsContent(
                             )
                         }
                     }
+                })
+            }
+
+            item {
+                val context = LocalContext.current
+                val filesDir = context.filesDir
+                var learning by remember {
+                    mutableStateOf(
+                        SettingsPreferences.getPrefsPublic(context).getBoolean(
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY,
+                            true,
+                        )
+                    )
+                }
+                var stats by remember { mutableStateOf(com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(filesDir)) }
+                SettingsSection(title = "滑行自学习", content = {
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.AutoAwesome,
+                        title = "本地滑行自学习",
+                        subtitle = "记住你的指腹落点、常用词和改过的错，让中文滑行越用越准；只存本机，不上传",
+                        checked = learning,
+                        onCheckedChange = { on ->
+                            learning = on
+                            SettingsPreferences.getPrefsPublic(context).edit()
+                                .putBoolean(
+                                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY,
+                                    on,
+                                ).apply()
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    Text(
+                        text = "已学 ${stats.sampleCount} 条轨迹、${stats.phraseCount} 个短语、${stats.confusionCount} 处纠正",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    SettingsItem(
+                        icon = Icons.AutoMirrored.TwoTone.Undo,
+                        title = "还原默认滑行参数",
+                        subtitle = "只恢复解码权重，保留指腹偏移、常用词和轨迹样本",
+                        onClick = {
+                            val hadCustom = com.kingzcheung.xime.glide.PersonalGlideCalibration.resetParams(filesDir)
+                            android.widget.Toast.makeText(
+                                context,
+                                if (hadCustom) "已还原默认滑行参数" else "当前已是默认参数",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                            stats = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(filesDir)
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    SettingsItem(
+                        icon = Icons.TwoTone.DeleteOutline,
+                        title = "清空自学习数据",
+                        subtitle = "删掉本机积累的轨迹、常用词、纠正记录与调参结果",
+                        onClick = {
+                            com.kingzcheung.xime.glide.PersonalGlideCalibration.clear(filesDir)
+                            stats = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(filesDir)
+                            android.widget.Toast.makeText(context, "已清空自学习数据", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
                 })
             }
 

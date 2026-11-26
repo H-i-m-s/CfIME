@@ -4920,6 +4920,44 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         mainHandler.postDelayed(releaseHandwritingWhileHidden, HANDWRITING_RELEASE_DELAY_MS)
         // 词库在线更新：键盘收起后才查、才部署，打字时不联网也不重编词库；每天最多一次。
         com.kingzcheung.xime.settings.CellWordAutoUpdate.onKeyboardHidden(this)
+        // 滑行轨迹累计满 50 条后在键盘收起空闲时段自动后台验证调参，仅在留出验证集提升时生效。
+        if (com.kingzcheung.xime.glide.PersonalGlideCalibration.shouldAutoTune()) {
+            com.kingzcheung.xime.glide.PersonalGlideCalibration.markAutoTuned()
+            val app = applicationContext
+            val dir = filesDir
+            val schemaId = uiState.value.currentSchemaId.ifBlank { SettingsPreferences.getCurrentSchema(app) }
+            serviceScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val external = com.kingzcheung.xime.glide.ExternalGlideEncodings.parse(
+                        SettingsPreferences.getPrefsPublic(app)
+                            .getString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, null)
+                    )
+                    val encoding = com.kingzcheung.xime.glide.chineseGlideEncoding(
+                        com.kingzcheung.xime.settings.InputProfiles.describe(schemaId),
+                        schemaId,
+                        external,
+                    ) ?: return@runCatching
+                    val dp = encoding.doublePinyin
+                    val sKey = dp?.id ?: "pinyin"
+                    // 调参只关心键位的相对偏移，不关心真实尺寸：用一份标准 qwerty 三行布局即可。
+                    val defaultKeys = buildMap {
+                        listOf("qwertyuiop" to 0f, "asdfghjkl" to 0.5f, "zxcvbnm" to 1.5f)
+                            .forEachIndexed { r, (row, inset) ->
+                                row.forEachIndexed { idx, c ->
+                                    put(c, com.kingzcheung.xime.keyboard.LetterKeyRect((inset + idx) * 60f, r * 80f, 60f, 80f))
+                                }
+                            }
+                    }
+                    val kb = com.kingzcheung.xime.glide.PersonalGlideCalibration.applyOffsets(
+                        dir, "p", com.kingzcheung.xime.glide.GlideLexicon.keyboard(defaultKeys)
+                    )
+                    val syllables = com.kingzcheung.xime.glide.glideSyllables(
+                        com.kingzcheung.xime.glide.GlideLexicon.pinyin(app), dp
+                    )
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.tuneFromHistory(dir, sKey, kb, syllables)
+                }
+            }
+        }
     }
 
     /** 键盘收起一段时间仍没弹出：卸载手写模型；见 [onFinishInputView]。 */

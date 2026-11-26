@@ -406,6 +406,13 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())
                         left -> actions.onLeft?.invoke()
                         right -> actions.onRight?.invoke()
+                        // 26 键滑行开着时，快速竖向拂动不必推到 50dp 的滑动阈值：短时 + 基本竖直 + 过半键高就出角标。
+                        letterGlide && actions.onUp != null &&
+                            isUnclaimedFastFlickUp(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
+                            actions.onUp.invoke(actions.upText.orEmpty())
+                        letterGlide && actions.onDown != null &&
+                            isUnclaimedFastFlickDown(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
+                            actions.onDown.invoke(actions.downText.orEmpty())
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
                                     viewConfiguration.touchSlop, letterGlide)) actions.onTap()
@@ -471,6 +478,42 @@ internal fun longPressIndexByKeyWidth(dx: Float, keyWidth: Float, count: Int): I
  * 这一下就吞了（用户 11-11「打两个字第二个字被吞」）。现在没到字母滑行的接管距离都算点按。
  * 都不是（拖到左栏、功能键或拖远了又没成滑行）就不出字，和以前滑出键外取消一样。
  */
+/**
+ * 26 键滑行开启时，短时快速拂动（小于识别时限且位移足够）触发上下角标，识别时间做短使其不与滑行冲突。
+ * 滑词需要跨键移动接管；单键短时拂动未被滑行接管（!tracker.claimed）时在抬手时触发对应角标输入。
+ */
+internal const val FAST_FLICK_TIMEOUT_MS = 260L
+/** 快速上下拂动允许的水平偏移比例（约 ±33°），过滤快打跨行切键时的斜向惯性带尾。 */
+internal const val FAST_FLICK_MAX_HORIZONTAL_RATIO = 0.65f
+
+internal fun isUnclaimedFastFlickUp(
+    down: Offset, up: Offset,
+    downTime: Long, upTime: Long,
+    keyHeight: Float, slop: Float,
+    timeoutMs: Long = FAST_FLICK_TIMEOUT_MS,
+    maxThresholdPx: Float = Float.MAX_VALUE,
+): Boolean {
+    if (upTime - downTime > timeoutMs) return false
+    val dx = up.x - down.x
+    val dy = up.y - down.y
+    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    return dy < 0f && -dy >= minDistance && abs(dx) <= -dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
+}
+
+internal fun isUnclaimedFastFlickDown(
+    down: Offset, up: Offset,
+    downTime: Long, upTime: Long,
+    keyHeight: Float, slop: Float,
+    timeoutMs: Long = FAST_FLICK_TIMEOUT_MS,
+    maxThresholdPx: Float = Float.MAX_VALUE,
+): Boolean {
+    if (upTime - downTime > timeoutMs) return false
+    val dx = up.x - down.x
+    val dy = up.y - down.y
+    val minDistance = minOf(maxOf(slop * 2.2f, keyHeight * 0.48f), maxThresholdPx)
+    return dy > 0f && dy >= minDistance && abs(dx) <= dy * FAST_FLICK_MAX_HORIZONTAL_RATIO
+}
+
 internal fun glideDriftIsTap(down: Offset, up: Offset, keyWidth: Float, keyHeight: Float, slop: Float,
                              letterGlide: Boolean = false): Boolean {
     val inside = up.x >= -slop && up.x <= keyWidth + slop && up.y >= -slop && up.y <= keyHeight + slop

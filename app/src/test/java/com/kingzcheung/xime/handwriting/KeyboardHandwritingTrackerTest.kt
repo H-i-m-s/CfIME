@@ -131,4 +131,39 @@ class KeyboardHandwritingTrackerTest {
         assertEquals(Decision.Claim, down[7])
         assertTrue(tracker.inSession)
     }
+
+    @Test
+    fun verticalDownClaimIsSwipeCandidate() {
+        val tracker = tracker()
+        assertFalse(tracker.verticalDownCandidate)
+        tracker.writeDown()
+        // 接管那一刻相对按下点整笔竖直向下（80px 竖、0px 横），留给调用方抬手后挂起。
+        assertTrue(tracker.verticalDownCandidate)
+        // 调用方必须在 up 之前读：up 会清掉单笔观察量，连带把这个标记清掉。
+        assertEquals(Decision.Claim, tracker.up(200L))
+        assertFalse(tracker.verticalDownCandidate)
+    }
+
+    @Test
+    fun otherDirectionsAreNotSwipeCandidates() {
+        // 竖直向上整笔归按键，从来没接管。
+        val up = tracker()
+        assertTrue(up.walk(100f, 300f, 0f, -8f, steps = 10).all { it == Decision.Pass })
+        assertFalse(up.verticalDownCandidate)
+        // 水平向左照旧接管，但不是向下候选：抬手就确认，不挂起。
+        val left = tracker()
+        assertEquals(Decision.Claim, left.walk(200f, 100f, -8f, 0f, steps = 10)[7])
+        assertTrue(left.inSession)
+        assertFalse(left.verticalDownCandidate)
+    }
+
+    @Test
+    fun inSessionDownIsNotSwipeCandidate() {
+        val tracker = tracker()
+        tracker.writeDown()
+        assertTrue(tracker.verticalDownCandidate)
+        // 会话中在字母区按下直接 Claim：连续的竖笔也不当候选，抬手就确认。
+        assertEquals(Decision.Claim, tracker.down(150f, 150f, 300L))
+        assertFalse(tracker.verticalDownCandidate)
+    }
 }

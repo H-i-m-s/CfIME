@@ -335,6 +335,28 @@ data class KeyboardInputPreferences(
     /** 设置页选长按空格连续空格/语音：长按空格正在移动光标时一并把移动光标改成 [cursorGestureAfterLeavingSpace]，选了立刻生效。 */
     fun withSpaceHold(action: SpaceHoldAction): KeyboardInputPreferences = copy(spaceHold = action,
         cursorGesture = if (cursorGesture == CursorGestureMode.SPACE) cursorGestureAfterLeavingSpace else cursorGesture)
+
+    /**
+     * 键盘手写和 26 键滑行输入都要读字母区的整条轨迹，同时开着实际只有一个能用（键盘上还留着最后一道
+     * `!keyboardHandwritingOn` 判据）；偏好层从而互斥（用户 11-28）：打开一个就关掉另一个，关掉哪个都不影响另一个。
+     * 改这三个开关一律走下面四个函数：设置页（手写页、键盘布局 › 滑行输入）、工具栏与菜单的开关、引导页、
+     * 滑行练习页都是它们的调用方；[save] 里还有一道兜底，旧版本、备份恢复带进来的「两个都开」写回时按手写优先收敛。
+     */
+    fun withKeyboardHandwriting(on: Boolean): KeyboardInputPreferences =
+        if (on) copy(keyboardHandwriting = true, glideTyping = false, chineseGlideTyping = false)
+        else copy(keyboardHandwriting = false)
+
+    /** 英文 26 键滑行；打开时关掉键盘手写，关掉时不动它。 */
+    fun withGlideTyping(on: Boolean): KeyboardInputPreferences =
+        copy(glideTyping = on, keyboardHandwriting = if (on) false else keyboardHandwriting)
+
+    /** 中文全拼、双拼 26 键滑行；同英文，打开时关掉键盘手写。 */
+    fun withChineseGlideTyping(on: Boolean): KeyboardInputPreferences =
+        copy(chineseGlideTyping = on, keyboardHandwriting = if (on) false else keyboardHandwriting)
+
+    /** 九键滑行：键盘手写在九键上不生效，两者不抢同一笔，开它、关它都不动手写。 */
+    fun withT9GlideTyping(on: Boolean): KeyboardInputPreferences = copy(t9GlideTyping = on)
+
     /** 空格的所有长按行为（移动光标、连续空格、语音）共用“空格长按触发”时长，默认 0.2 秒。 */
     val spaceHoldDelayMs: Long get() = (normalizeCursorHoldSeconds(cursorHoldSeconds) * 1000).roundToInt().toLong()
     val symbolKeyHoldMs: Long get() = (normalizeSymbolKeyHoldSeconds(symbolKeyHoldSeconds) * 1000).roundToInt().toLong()
@@ -617,7 +639,25 @@ data class KeyboardInputPreferences(
         }
     }
 
+    /**
+     * 只写键盘手写和三个滑行开关的键，不拿整份偏好覆盖别的设置刚写入的值（工具栏、菜单的开关用）。
+     * 值必须来自 [withKeyboardHandwriting] 那一组，自己拼一份 copy 再调这里等于绕过了互斥。
+     */
+    fun saveHandwritingAndGlide(context: Context) {
+        SettingsPreferences.getPrefsPublic(context).edit()
+            .putBoolean(KEYBOARD_HANDWRITING_KEY, keyboardHandwriting)
+            .putBoolean("glide_typing_v2", glideTyping)
+            .putBoolean("glide_typing", glideTyping)
+            .putBoolean(CHINESE_GLIDE_KEY, chineseGlideTyping)
+            .putBoolean("t9_glide_typing", t9GlideTyping)
+            .apply()
+    }
+
     fun save(context: Context) {
+        // 手写和 26 键滑行在偏好里互斥（见 [withKeyboardHandwriting]）：两个都在时按键盘上那条 !keyboardHandwriting
+        // 判据让手写优先，旧版本、备份恢复带进来的状态写回时收敛成一个能对上的状态。
+        val glideEnglish = glideTyping && !keyboardHandwriting
+        val glideChinese = chineseGlideTyping && !keyboardHandwriting
         SettingsPreferences.getPrefsPublic(context).edit()
             .putString("space_hold_action", spaceHold.name)
             .putString("cursor_gesture_mode", cursorGesture.name)
@@ -663,14 +703,14 @@ data class KeyboardInputPreferences(
             .putBoolean("kana_direction_hints", kanaDirectionHints)
             .putBoolean("flick_direction_disc_v2", flickDirectionDisc)
             .putBoolean("flick_direction_disc", flickDirectionDisc)
-            .putBoolean("glide_typing_v2", glideTyping)
+            .putBoolean("glide_typing_v2", glideEnglish)
             .putBoolean("letter_long_press_menu", letterLongPressMenu)
             .putBoolean(CORNER_SYMBOL_INPUT_KEY, cornerSymbolInput)
-            .putBoolean("glide_typing", glideTyping)
+            .putBoolean("glide_typing", glideEnglish)
             .putBoolean(KEYBOARD_HANDWRITING_KEY, keyboardHandwriting)
             .putBoolean(PERSONAL_CHINESE_GLIDE_LEARNING_KEY, personalChineseGlideLearning)
             .putBoolean(CHINESE_GLIDE_SENTENCE_RERANK_KEY, chineseGlideSentenceRerank)
-            .putBoolean(CHINESE_GLIDE_KEY, chineseGlideTyping)
+            .putBoolean(CHINESE_GLIDE_KEY, glideChinese)
             .putBoolean(DELETE_CHINESE_GLIDE_CHARACTER_KEY, deleteChineseGlideCharacter)
             .putString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY,
                 com.kingzcheung.xime.glide.ExternalGlideEncodings.format(externalGlideEncodings))

@@ -322,8 +322,10 @@ object SetupGuide {
         // 长按空格选了「移动光标」会关掉键盘面板滑动光标、解开滑行的锁；改完还锁着就不开滑行（设置页同一把锁）。
         val to = if (wanted.glide != from.glide && wanted.glide != GlideChoice.OFF &&
             glideLock(KeyboardInputPreferences.read(app)) != null) wanted.copy(glide = from.glide) else wanted
-        if (to.glide != from.glide)
-            KeyboardInputPreferences.read(app).copy(glideTyping = to.glide.english, chineseGlideTyping = to.glide.chinese).save(app)
+        if (to.glide != from.glide) {
+            // 走设置页同一组互斥函数：英文、中文还是一次写完，开滑行时顺带关掉键盘手写。
+            KeyboardInputPreferences.read(app).withGlideTyping(to.glide.english).withChineseGlideTyping(to.glide.chinese).save(app)
+        }
         // 和设置页三张卡同一个写法（选长按顺带打开九键拂动）。
         if (to.corner != from.corner) to.corner.applyTo(KeyboardInputPreferences.read(app)).save(app)
         if (to.reverseSwipe != from.reverseSwipe)

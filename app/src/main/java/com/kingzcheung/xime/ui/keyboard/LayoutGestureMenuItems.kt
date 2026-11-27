@@ -6,13 +6,15 @@ import com.kingzcheung.xime.settings.LayoutKind
 import com.kingzcheung.xime.settings.SettingsPreferences
 
 /**
- * 布局手势开关（[ToolbarButton.LAYOUT_GESTURES]）和普通入口一样可在「排列」里隐藏、排序；
+ * 布局手势开关（[ToolbarButton.LAYOUT_GESTURE_GROUP]）和普通入口一样可在「排列」里隐藏、排序；
  * 只在适用的布局出现（排列页同样只列出当前键盘会出现的）；这里决定适用布局、开关状态和存储键。
  * 「滑行输入」按当前键盘管两个开关：英文 26 键是英文滑行，中文全拼、双拼 26 键（[chinese] 为真）是「中文滑行输入」，
  * 两个开关各自独立，开英文不会顺带开中文（用户 10-31）。九键（[nine] 为真）上它管「九键滑行」：
  * 以前九键菜单里没有滑行开关，开了九键滑行在键盘上关不掉（用户 11-09）。
+ * 「键盘手写」只在 26 键出现，和两个 26 键滑行互斥；九键滑行不互斥（键盘手写在九键上不生效）。
  */
 internal fun ToolbarButton.appliesTo(kind: LayoutKind): Boolean = when (this) {
+    ToolbarButton.KEYBOARD_HANDWRITING -> kind == LayoutKind.ALPHABETIC
     ToolbarButton.GLIDE -> kind == LayoutKind.ALPHABETIC || kind == LayoutKind.T9
     ToolbarButton.T9_FLICK -> kind == LayoutKind.T9
     ToolbarButton.FOURTEEN_SWIPE -> kind == LayoutKind.MERGED
@@ -22,6 +24,8 @@ internal fun ToolbarButton.appliesTo(kind: LayoutKind): Boolean = when (this) {
 }
 
 internal fun ToolbarButton.gestureOn(prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false): Boolean = when (this) {
+    // 手写和滑行只可能有一个开着，直接读自己的开关。
+    ToolbarButton.KEYBOARD_HANDWRITING -> prefs.keyboardHandwriting
     ToolbarButton.GLIDE -> if (nine) prefs.t9GlideTyping else if (chinese) prefs.chineseGlideTyping else prefs.glideTyping
     ToolbarButton.T9_FLICK -> prefs.t9FlickLetters &&
         InputGestureLocks.lockFor(prefs, InputGestureLock.Option.T9_FLICK_LETTERS, true) == null
@@ -33,6 +37,7 @@ internal fun ToolbarButton.gestureOn(prefs: KeyboardInputPreferences, chinese: B
 
 /** 同一含义的全部存储键（旧键随新键一起写，保持读取兼容）。 */
 internal fun ToolbarButton.gestureKeys(chinese: Boolean = false, nine: Boolean = false): List<String> = when (this) {
+    ToolbarButton.KEYBOARD_HANDWRITING -> listOf(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY)
     ToolbarButton.GLIDE -> if (nine) listOf("t9_glide_typing")
         else if (chinese) listOf(KeyboardInputPreferences.CHINESE_GLIDE_KEY) else listOf("glide_typing_v2", "glide_typing")
     ToolbarButton.T9_FLICK -> listOf("t9_flick_letters")
@@ -54,6 +59,18 @@ internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPre
     val lock = option?.let { InputGestureLocks.lockFor(prefs, it, next) }
     if (lock != null) {
         android.widget.Toast.makeText(context, "$label${lock.message}", android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
+    // 手写与 26 键滑行走偏好层那一组共享函数，开关和设置页改的是同一个规则（互斥在这里，不在按钮里）。
+    val updated = when {
+        this == ToolbarButton.KEYBOARD_HANDWRITING -> prefs.withKeyboardHandwriting(next)
+        this != ToolbarButton.GLIDE -> null
+        nine -> prefs.withT9GlideTyping(next)
+        chinese -> prefs.withChineseGlideTyping(next)
+        else -> prefs.withGlideTyping(next)
+    }
+    if (updated != null) {
+        updated.saveHandwritingAndGlide(context)
         return
     }
     val edit = SettingsPreferences.getPrefsPublic(context).edit()

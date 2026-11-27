@@ -58,12 +58,12 @@ fun HandwritingSettingsContent(
             HandwritingSettings()
             SettingsSection(title = "键盘手写", content = {
                 SettingsToggleItem(Icons.TwoTone.Gesture, "键盘手写",
-                    "在整个字母键盘上手写，字母键照常点按。与滑行输入二选一",
+                    "在整个字母键盘上手写，字母键照常点按。与滑行输入二选一，打开会关掉英文、中文滑行",
                     checked = keyboardPrefs.keyboardHandwriting,
-                    onCheckedChange = { keyboardPrefs = keyboardPrefs.copy(keyboardHandwriting = it); keyboardPrefs.save(context) },
-                    lockMessage = "需先关闭「英文滑行」「中文滑行」和「九键滑行」"
-                        .takeIf { !keyboardPrefs.keyboardHandwriting &&
-                            (keyboardPrefs.glideTyping || keyboardPrefs.chineseGlideTyping || keyboardPrefs.t9GlideTyping) })
+                    onCheckedChange = {
+                        keyboardPrefs = keyboardPrefs.withKeyboardHandwriting(it)
+                        keyboardPrefs.save(context)
+                    })
                 // 手写只占“写字”：字母键长按回到原生气泡，不再按「长按输入」上屏角标（用户 11-25）。
                 SettingsNote("开着时，字母键长按弹出长按气泡，不受「长按输入」角标设置影响；上下角标靠快速上下滑动输入。")
             })

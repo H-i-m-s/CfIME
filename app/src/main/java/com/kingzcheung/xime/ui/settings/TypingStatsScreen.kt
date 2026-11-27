@@ -299,6 +299,7 @@ private fun EfficiencyCard(stats: TypingStatsData, mode: TypingStatsMode) {
                     StatRow("首选率", stats.firstPickRate()?.let(TypingStatsText::percent) ?: "—")
                     StatRow("联想上屏", "${TypingStatsText.count(stats.total[Day.ASSOC_CHARS])} 字")
                     StatRow("粘贴", "${TypingStatsText.count(stats.total[Day.PASTED])} 字")
+                    if (stats.total[Day.BULK] > 0) StatRow("整段上屏（不算字数）", "${TypingStatsText.count(stats.total[Day.BULK])} 字")
                     if (mode == TypingStatsMode.ALL) {
                         StatRow("语音占比", stats.voiceShare()?.let(TypingStatsText::percent) ?: "—")
                     }
@@ -496,7 +497,7 @@ private fun FunCard(stats: TypingStatsData, mode: TypingStatsMode) {
                 TypingStatsMode.ALL, TypingStatsMode.TYPING -> {
                     val essays = stats.cumulativeChars(mode) / TypingStatsText.ESSAY_CHARS
                     StatRow("按键次数", TypingStatsText.count(stats.total[Day.KEYS]))
-                    StatRow("输入时长", formatDuration(stats.total[Day.ACTIVE_MS]))
+                    StatRow("输入时长", formatDuration(stats.typingMs()))
                     StatRow("折合 800 字作文", "${TypingStatsText.count(essays)} 篇")
                 }
             }

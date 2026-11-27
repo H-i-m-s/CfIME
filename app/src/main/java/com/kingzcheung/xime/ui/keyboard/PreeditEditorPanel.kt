@@ -162,14 +162,12 @@ internal fun PreeditEditorContent(
         }
     }
     // 浮着时拼音和关闭键合成一整块底（和气泡一样一块），模糊也只垫这一块；放在键盘里时照旧两块。
-    // 光晕的图层要在浮窗自己的组合里建，不能从外面带进来。
     val codeColor = floatingColor?.let { readableThemeText(textColor, it.copy(alpha = 1f)) } ?: textColor.copy(alpha = 0.9f)
     val iconColor = floatingColor?.let { codeColor } ?: textColor
-    val halo = remember(codeColor, floatingColor) { floatingPreeditHalo(codeColor, floatingColor) }
     val textStyle = LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
     val lineHeight = PreeditStyle.FontSize * 1.35f
     val rowSurface = if (floatingColor == null) Modifier
-        else Modifier.clip(RoundedCornerShape(4.dp)).background(floatingColor).glassTextHalo(halo)
+        else Modifier.clip(RoundedCornerShape(4.dp)).background(floatingColor)
     // 浮在气泡那个弹窗里时，弹窗自己的位置在内容里拿不到：直接记这一块在窗口里的位置，
     // 位置测试还按 preedit-editor 上的 PreeditPopupBoundsKey 读编辑条在哪（和小签同一个约定）。
     val placed = remember { mutableStateOf<IntRect?>(null) }

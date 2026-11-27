@@ -841,12 +841,20 @@ val prepareChineseDictionaries by tasks.registering {
             // never passes the committed text, so the first word is not scored as a sentence start.
             "\nt9:\n  sentence_rescore: true\n  joint_decoder: false\n  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
             "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n  display_sentences: 1\n" +
-            // 2026-11-23: still one whole sentence (asked 10-10: a long input recommends one sentence), then the
-            // first sentence cut at its word boundaries, longest first, so a wrong tail is fixed by picking the
-            // right head instead of character by character. 2000 real SMS clauses, ten characters and more
-            // four or more actions 22.8% -> 18.6%; the first candidate is the same at every key.
-            // menu_sentences / menu_sentence_margin (more whole sentences when unsure) wait for the user.
-            "  menu_prefixes: 3\n" +
+            // menu_sentences: how many whole sentences lead the menu (a total, not an addition: the rescoring already
+            // puts a second one there for a tail or slip correction, and the runners-up stop at the count). Two since
+            // 2026-11-27 (asked: the long input recommends one sentence, so a second one only when the model finds it
+            // nearly as likely). The runners-up are the typed sentences the rescoring left out, in the order of the
+            // computed score, taken after the first sentence and before the final-character homophones; at 1 they are
+            // not even collected. menu_sentence_margin: how far below the first a runner-up may score
+            // and still be listed (ln units of the word-model score, 0: no limit, so the worst n-best sentence comes
+            // in). 3.5, the value translator/sentence_near_homophone_margin has: same unit, same question, whether the
+            // other word of a span is one the person may mean. Past it the reading is some 33 times less likely under
+            // the model (尼上课了嘛 under 你上课了嘛); below it the two are a near tie the menu cannot decide.
+            // 2026-11-23 (menu_prefixes): the first sentence cut at its word boundaries, longest first, so a wrong
+            // tail is fixed by picking the right head instead of character by character. 2000 real SMS clauses, ten
+            // characters and more, four or more actions 22.8% -> 18.6%; the first candidate is the same at every key.
+            "  menu_sentences: 2\n  menu_sentence_margin: 3.5\n  menu_prefixes: 3\n" +
             "  spelling_penalty: 0\n  word_penalty: 8.0\n  correction_penalty: -9.2\n  whole_input_phrases: 16\n" +
             "  prefer_user_entries: true\n  ngram_model: t9_ngram\n" +
             // rescore_rime_weight: share of Rime's own sentence weight added to the word model's score (0 = model alone).

@@ -40,8 +40,9 @@ enum class HandwritingRegion {
  * 加法（接管写字）：离开候选、或者本来就不是候选的笔画，累计路程达到 [Config.letterThresholdDp] 就接管。
  * 所以绕圈、拐弯这类轨迹会在离开候选后因为路程涨得快而立刻接管，不会丢笔画。
  *
- * 候选里抬手没有下一笔可看，只能看松手前有没有减速：写字收笔会慢下来，甩手滑动松手时还带着速度。
- * 结果放在 [candidateOnUp] 与 [slowedOnUp]，调用方据此决定这一笔归手写还是归按键。
+ * 候选里抬手时，这一笔归按键的下滑。形状上和写一竖无法区分，试过用收笔减速去分，但真实下滑滑到位以后
+ * 手指都会停一下再抬，四十毫秒的停顿阈值把大部分真下滑误判成了写字，所以不再用减速判据。
+ * 结果放在 [candidateOnUp]，调用方据此决定这一笔归手写还是归按键。
  *
  * 区域（由 [regionAt] 在 down 点给出）决定优先级，状态转移（down / move / up）如下：
  *
@@ -81,15 +82,11 @@ internal class KeyboardHandwritingTracker(
      * @param judgeWindowMs 长按窗口：按下超过该时长仍未接管，整笔归按键（算长按或拖拽）。
      * @param candidateWindowMs 向下候选窗口：够竖直向下的笔画在这个时长内不进手写，留给按键的下滑。
      *   260 与滑行输入留给上下滑角标的时限同值（GlideTracker.FLICK_HOLD_MS），那个数是真机调过的。
-     * @param slowdownDwellMs 抬手前静止多久算"收笔减速"：手指停住就没有移动事件，抬手与最后一个移动之间会拉开。
-     * @param slowdownRatio 收笔减速的另一个判据：最后一段的瞬时速度低于全笔平均的这个比例也算慢下来。
      */
     data class Config(
         val letterThresholdDp: Float = 32f,
         val judgeWindowMs: Long = 300L,
         val candidateWindowMs: Long = 260L,
-        val slowdownDwellMs: Long = 40L,
-        val slowdownRatio: Float = 0.6f,
     )
 
     /**
@@ -111,13 +108,9 @@ internal class KeyboardHandwritingTracker(
     /**
      * 抬手时这一笔是否还在"向下候选"里。
      *
-     * 为真说明这一笔够竖直向下、又在候选窗口内结束，形状上无法和写一竖区分，只能看 [slowedOnUp]。
+     * 为真说明这一笔够竖直向下、又在候选窗口内结束。形状上无法和写一竖区分，归给按键的下滑。
      */
     var candidateOnUp: Boolean = false
-        private set
-
-    /** 候选里抬手时是不是明显减速了：写字收笔会慢下来，甩手滑动不会。 */
-    var slowedOnUp: Boolean = false
         private set
 
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
@@ -129,14 +122,10 @@ internal class KeyboardHandwritingTracker(
     private var downY = 0f
     /** 本笔按下时刻（与 [move]/[up] 的 time 同一时间基准，通常是 MotionEvent 的 eventTime）。 */
     private var downTime = 0L
-    /** 本笔上一个采样点，用于累加路程与算末段速度。 */
+    /** 本笔上一个采样点，用于累加路程。 */
     private var lastX = 0f
     private var lastY = 0f
     private var lastTime = 0L
-    /** 再往前一个采样点，只用于算抬手前的瞬时速度。 */
-    private var prevX = 0f
-    private var prevY = 0f
-    private var prevTime = 0L
     /** 本笔累计路程：相邻采样点的 hypot 之和，重复点 hypot 为 0 天然不计入。 */
     private var pathPx = 0f
     /** 这一笔此刻是不是"向下候选"：够竖直向下、还没超窗口、也还没被否决。 */
@@ -158,16 +147,12 @@ internal class KeyboardHandwritingTracker(
     fun down(x: Float, y: Float, time: Long): Decision {
         resetStroke()
         candidateOnUp = false
-        slowedOnUp = false
         downX = x
         downY = y
         downTime = time
         lastX = x
         lastY = y
         lastTime = time
-        prevX = x
-        prevY = y
-        prevTime = time
         val region = regionAt(x, y)
         return when (state) {
             State.Idle -> {
@@ -219,8 +204,8 @@ internal class KeyboardHandwritingTracker(
     /**
      * 抬起。time 与 down 同一时间基准。
      *
-     * Judging 里从未接管的一笔按点按处理，同时把 [candidateOnUp] / [slowedOnUp] 留给调用方：
-     * 候选里抬手的这一笔要和写一竖区分，只能靠松手前有没有减速。
+     * Judging 里从未接管的一笔按点按处理，同时把 [candidateOnUp] 留给调用方：
+     * 候选里抬手的这一笔归按键的下滑。
      */
     fun up(time: Long): Decision = when (state) {
         State.Idle -> {
@@ -229,7 +214,6 @@ internal class KeyboardHandwritingTracker(
         }
         State.Judging -> {
             candidateOnUp = candidate
-            slowedOnUp = candidate && isSlowedDown(time)
             state = State.Idle
             resetStroke()
             Decision.Pass
@@ -284,9 +268,6 @@ internal class KeyboardHandwritingTracker(
         }
         // 先累加路程：候选期间也照常累加，离开候选时路程已经是累计值。
         pathPx += hypot(x - lastX, y - lastY)
-        prevX = lastX
-        prevY = lastY
-        prevTime = lastTime
         lastX = x
         lastY = y
         lastTime = time
@@ -314,30 +295,11 @@ internal class KeyboardHandwritingTracker(
     }
 
     private fun writingMove(x: Float, y: Float, time: Long): Decision {
-        prevX = lastX
-        prevY = lastY
-        prevTime = lastTime
         lastX = x
         lastY = y
         lastTime = time
         // 整笔归按键（删除键起笔、滑出去的上下滑）就一路放行；其余都已有会话，直接 Claim。
         return if (strokeToKeys) Decision.Pass else Decision.Claim
-    }
-
-    /**
-     * 松手前有没有慢下来。两个信号任一成立就算：
-     *
-     * - 抬手与最后一个移动点之间拉开了一段空白：手指停住了，停住就不产生移动事件。
-     * - 最后一段的瞬时速度明显低于全笔平均：手指还在动，但已经在收力。
-     */
-    private fun isSlowedDown(upTime: Long): Boolean {
-        if (upTime - lastTime >= config.slowdownDwellMs) return true
-        val span = lastTime - prevTime
-        if (span <= 0L) return false
-        val instant = hypot(lastX - prevX, lastY - prevY) / span
-        val total = (lastTime - downTime).coerceAtLeast(1L)
-        val average = pathPx / total
-        return average > 0f && instant < average * config.slowdownRatio
     }
 
     private fun resetStroke() {
@@ -347,9 +309,6 @@ internal class KeyboardHandwritingTracker(
         lastX = 0f
         lastY = 0f
         lastTime = 0L
-        prevX = 0f
-        prevY = 0f
-        prevTime = 0L
         pathPx = 0f
         candidate = false
         candidateAborted = false

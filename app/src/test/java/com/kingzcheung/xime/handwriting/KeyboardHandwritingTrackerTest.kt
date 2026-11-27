@@ -67,17 +67,6 @@ class KeyboardHandwritingTrackerTest {
         // 抬手紧跟最后一个点、速度均匀：不是收笔减速，这一下算按兔的下滑。
         assertEquals(Decision.Pass, tracker.up(170L))
         assertTrue(tracker.candidateOnUp)
-        assertFalse(tracker.slowedOnUp)
-    }
-
-    @Test
-    fun candidateUpWithSlowingIsHandwriting() {
-        val tracker = tracker()
-        tracker.flickDown()
-        // 抬手比最后一个移动点晚了 60ms：手指停住过，属于收笔减速，这一下算写字。
-        assertEquals(Decision.Pass, tracker.up(220L))
-        assertTrue(tracker.candidateOnUp)
-        assertTrue(tracker.slowedOnUp)
     }
 
     @Test

@@ -277,12 +277,16 @@ internal class KeyboardHandwritingTracker(
         lastY = y
         lastTime = time
 
-        // 竖直向下：在候选窗口内一律先观察、不接管。滑动距离够了才算下滑候选，不够就是写字的一竖。
+        // 竖直向下：短的是下拉角标候选（抬手归按键），长的是写字，交给下面的路程判定接管。
         if (dy > 0f && abs(dy) > 2f * abs(dx) &&
             time - downTime <= config.candidateWindowMs && !candidateAborted
         ) {
-            if (dy >= candidateMinPx) candidate = true
-            return Decision.Pass
+            if (dy < candidateMinPx) {
+                candidate = true
+                return Decision.Pass
+            }
+            // 超过 1.8 行：笔画已经写到这个长度，不可能是下拉角标。
+            candidate = false
         }
         if (candidate) candidateAborted = true
 

@@ -58,24 +58,23 @@ class KeyboardHandwritingTrackerTest {
     }
 
     @Test
-    fun shortVerticalStrokeIsNotCandidate() {
+    fun shortVerticalStrokeIsSwipeCandidate() {
         val tracker = tracker()
-        // 10 步 × 4dp = 40dp，一竖的长度，够不到候选需要的 1.8 个键高。
+        // 10 步 × 4dp = 40dp，不到 1.8 行：下拉角标候选。
         val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 16L)
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(170L))
-        assertFalse(tracker.candidateOnUp)
+        assertTrue(tracker.candidateOnUp)
     }
 
     @Test
-    fun longVerticalFlickBecomesCandidate() {
+    fun longVerticalStrokeClaims() {
         val tracker = tracker()
-        // 30 步 × 4dp = 120dp，每步 8ms（总 240ms）：过 1.8 个键高，仍在候选窗口内。
+        // 30 步 × 4dp = 120dp，超过 1.8 行，第 21 步（84dp）之后按路程接管。
         val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 30, stepMs = 8L)
-        assertTrue(decisions.all { it == Decision.Pass })
-        assertEquals(Decision.Pass, tracker.up(248L))
-        assertTrue(tracker.candidateOnUp)
+        assertTrue(decisions.contains(Decision.Claim))
+        assertTrue(tracker.inSession)
     }
 
     @Test

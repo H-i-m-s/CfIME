@@ -150,8 +150,16 @@ internal fun Modifier.keyboardHandwriting(
                             session.end(token, cancelled = false)
                             onSessionEnd()
                         }
-                        // 候选里抬手：这一笔归按键的下滑。笔迹一笔没画，缓存丢掉，抬手留给按键执行。
+                        // 候选里抬手：滑够了下滑的距离，这一笔归按键。笔迹一笔没画，缓存丢掉，抬手留给按键执行。
                         tracker.candidateOnUp -> cache.clear()
+                        // 竖直向下但没滑够候选距离：这是写字的一竖，补画出来并抢下抬手，按键不出符号。
+                        cache.size > 3 && !claimed -> {
+                            claimed = true
+                            openStroke()
+                            change.consume()
+                            session.end(token, cancelled = false)
+                            onSessionEnd()
+                        }
                         // 判成点按：这一笔作废，按键照常收到 up 执行点按。
                         claimed -> {
                             session.end(token, cancelled = true)

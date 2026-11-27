@@ -87,6 +87,8 @@ internal class KeyboardHandwritingTracker(
         val letterThresholdDp: Float = 32f,
         val judgeWindowMs: Long = 300L,
         val candidateWindowMs: Long = 260L,
+        /** 进候选至少要滑多远：1.8 个键高（约 84dp）。写字的一竖通常只有一格高，够不到这里。 */
+        val candidateMinDistanceDp: Float = 84f,
     )
 
     /**
@@ -115,6 +117,8 @@ internal class KeyboardHandwritingTracker(
 
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
     private val letterThresholdPx: Float = with(density) { config.letterThresholdDp.dp.toPx() }
+    /** 进候选的最小纵向位移（像素）：1.8 个键高。 */
+    private val candidateMinPx: Float = with(density) { config.candidateMinDistanceDp.dp.toPx() }
 
     // ---- 当前这一笔的观察量 ----
     /** 本笔按下点。 */
@@ -213,7 +217,7 @@ internal class KeyboardHandwritingTracker(
             Decision.Pass
         }
         State.Judging -> {
-            candidateOnUp = candidate
+            candidateOnUp = candidate && !candidateAborted
             state = State.Idle
             resetStroke()
             Decision.Pass
@@ -246,8 +250,9 @@ internal class KeyboardHandwritingTracker(
      *
      * 1. 整笔已经归按键：只更新采样点，Pass。
      * 2. 够竖直向上（斜率绝对值大于 2）：整笔归按键，上滑符号照常出，Pass。
-     * 3. 够竖直向下、且按下没超过候选窗口、也还没被否决：进候选，Pass。这一笔此刻既不接管也不让路，
-     *    事件继续流给按键，笔迹不画；窗口一到或者方向偏出竖直，就落到下面按普通笔画走。
+     * 3. 够竖直向下、按下没超过候选窗口：先观察，一律 Pass。这一笔此刻既不接管也不让路，
+     *    事件继续流给按键，笔迹不画。纵向位移过 [Config.candidateMinDistanceDp] 才标成候选（抬手归按键）；
+     *    没到就始终只是观察，抬手时归手写（写字的一竖就是这个长度）。
      * 4. 按住超过长按窗口：算长按或拖拽，整笔归按键，Pass。
      * 5. 累计路程达到阈值：接管。
      */
@@ -266,17 +271,17 @@ internal class KeyboardHandwritingTracker(
             state = State.Idle
             return Decision.Pass
         }
-        // 先累加路程：候选期间也照常累加，离开候选时路程已经是累计值。
+        // 先累加路程：观察期间也照常累加，离开观察时路程已经是累计值。
         pathPx += hypot(x - lastX, y - lastY)
         lastX = x
         lastY = y
         lastTime = time
 
-        // 向下候选：够竖直、够快、没被否决过。候选里不接管、不否决，只让事件继续流给按键。
-        if (!candidateAborted && dy > 0f && abs(dy) > 2f * abs(dx) &&
-            time - downTime <= config.candidateWindowMs
+        // 竖直向下：在候选窗口内一律先观察、不接管。滑动距离够了才算下滑候选，不够就是写字的一竖。
+        if (dy > 0f && abs(dy) > 2f * abs(dx) &&
+            time - downTime <= config.candidateWindowMs && !candidateAborted
         ) {
-            candidate = true
+            if (dy >= candidateMinPx) candidate = true
             return Decision.Pass
         }
         if (candidate) candidateAborted = true

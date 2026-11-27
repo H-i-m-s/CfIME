@@ -1252,6 +1252,31 @@ internal fun T9CandidateItem(
 /** 相近读音的字色：同一字色淡一些，配下划线；选中时仍用强调色。 */
 internal fun approximateRailColor(textColor: Color): Color = textColor.copy(alpha = textColor.alpha * 0.62f)
 
+/** 最宽的常见 4 字母音节。整栏读音的参考宽以它为上限：混进 shuang/zhuang 也只按它算，不再拖累整栏。 */
+internal const val RailReferenceSyllable = "shao"
+
+/** 整栏统一字号缩放的底线：再紧也不低于基准字号的这个倍数（超宽单条自己再缩，可以更低）。 */
+internal const val RailMinFontScale = 0.78f
+
+/**
+ * 读音行的字号缩放，三步：
+ *
+ * 1. 整栏参考宽取「本栏实际最宽」和「4 字母参考宽」的较小值，缩放夹在 [RailMinFontScale]..1；
+ * 2. 再量自己这一条：封顶之后它可能仍比基准算出来的可用宽度宽（shuang），那就按自己的宽度再缩一次；
+ * 3. 两者取小。整栏同一个基准，只有超宽的那条单独小一号，且不溢出。
+ */
+internal fun railFontScale(
+    usableWidthPx: Float,
+    widestWidthPx: Float,
+    referenceWidthPx: Float,
+    ownWidthPx: Float,
+): Float {
+    val railWidth = minOf(widestWidthPx, referenceWidthPx).coerceAtLeast(1f)
+    val railScale = (usableWidthPx / railWidth).coerceIn(RailMinFontScale, 1f)
+    val ownScale = (usableWidthPx / ownWidthPx.coerceAtLeast(1f)).coerceAtMost(1f)
+    return minOf(railScale, ownScale)
+}
+
 /**
  * 左栏一行字：给了 [maxWidth] 时按实际字体量宽，放不下就缩小字号直到整行放得下（长读音 zhuang 也完整显示，
  * 用户 11-13）；相近读音加下划线。
@@ -1266,8 +1291,9 @@ internal fun FittedRailText(
     maxWidth: Dp?,
     modifier: Modifier = Modifier,
     /**
-     * 同一栏的全部读音：给了就按其中最宽的一个缩，整栏一个字号（11-24 群里反馈：展开候选里的音节忽大忽小——
+     * 同一栏的全部读音：给了就整栏共用一个基准字号（11-24 群里反馈：展开候选里的音节忽大忽小——
      * 原来每个各自缩，zhuang 比 a 小，点中一个又因为高亮框窄了一点再缩一次）。
+     * 基准按 4 字母音节封顶、缩放不低于 0.78 倍，超宽的那一条由 [railFontScale] 自己再缩一次。
      */
     fitTo: List<String> = emptyList(),
 ) {
@@ -1276,13 +1302,17 @@ internal fun FittedRailText(
         val measurer = rememberTextMeasurer()
         // 按加粗（选中时的字重）量，选中、没选中同一个字号。
         val measureStyle = style.copy(fontWeight = FontWeight.Medium)
-        val measured = remember(text, fitTo, measureStyle) {
-            fitTo.ifEmpty { listOf(text) }.maxOf {
+        // 一次量三样：本栏最宽、4 字母参考宽、自己这一条。
+        val widths = remember(text, fitTo, measureStyle) {
+            val widest = fitTo.ifEmpty { listOf(text) }.maxOf {
                 measurer.measure(it, style = measureStyle, maxLines = 1, softWrap = false).size.width
             }
+            val reference = measurer.measure(RailReferenceSyllable, style = measureStyle, maxLines = 1, softWrap = false).size.width
+            val own = measurer.measure(text, style = measureStyle, maxLines = 1, softWrap = false).size.width
+            Triple(widest.toFloat(), reference.toFloat(), own.toFloat())
         }
         val usable = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-        fontSize * minOf(1f, usable / measured.coerceAtLeast(1))
+        fontSize * railFontScale(usable, widths.first, widths.second, widths.third)
     }
     Text(
         text = text,

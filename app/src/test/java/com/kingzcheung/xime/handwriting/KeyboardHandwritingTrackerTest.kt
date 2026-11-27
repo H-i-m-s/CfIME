@@ -37,7 +37,7 @@ class KeyboardHandwritingTrackerTest {
         return (1..steps).map { i -> move(x0 + stepX * i, y0 + stepY * i, startTime + stepMs * i) }
     }
 
-    /** 慢慢写一竖：40dp（10 步 × 4dp），每步 30ms，越过 180ms 的候选窗口后接管。 */
+    /** 慢慢写一竖：40dp（10 步 × 4dp），每步 30ms，越过 260ms 的候选窗口后接管。 */
     private fun KeyboardHandwritingTracker.writeDownSlowly(): List<Decision> =
         walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 30L)
 
@@ -49,11 +49,11 @@ class KeyboardHandwritingTrackerTest {
     fun slowVerticalDownClaimsAfterCandidateWindow() {
         val tracker = tracker()
         val decisions = tracker.writeDownSlowly()
-        // 前 6 步还在 180ms 候选窗口内（t = 180），第 7 步 t = 210 离开候选，路程 56px 还不够。
-        assertEquals(Decision.Pass, decisions[6])
-        // 第 8 步路程满 64px，接管。
-        assertEquals(Decision.Claim, decisions[7])
-        assertTrue(decisions.drop(7).all { it == Decision.Claim })
+        // 前 8 步还在 260ms 候选窗口内（t = 240），第 9 步 t = 270 离开候选。
+        assertEquals(Decision.Pass, decisions[7])
+        // 第 9 步路程满 72px，越过 64px 的阈值，接管。
+        assertEquals(Decision.Claim, decisions[8])
+        assertTrue(decisions.drop(8).all { it == Decision.Claim })
         assertTrue(tracker.inSession)
     }
 
@@ -170,7 +170,7 @@ class KeyboardHandwritingTrackerTest {
         tracker.endSession()
         // 会话结束之后再慢慢写一竖，照样能接管。
         val down = tracker.writeDownSlowly()
-        assertEquals(Decision.Claim, down[7])
+        assertEquals(Decision.Claim, down[8])
         assertTrue(tracker.inSession)
     }
 }

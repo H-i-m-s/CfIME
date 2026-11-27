@@ -58,14 +58,23 @@ class KeyboardHandwritingTrackerTest {
     }
 
     @Test
-    fun fastVerticalDownStaysCandidate() {
+    fun shortVerticalStrokeIsNotCandidate() {
         val tracker = tracker()
-        val decisions = tracker.flickDown()
-        // 全程 160ms，都在候选窗口内：既不接管也不让路，事件继续流给按键。
+        // 10 步 × 4dp = 40dp，一竖的长度，够不到候选需要的 1.8 个键高。
+        val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 16L)
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
-        // 抬手紧跟最后一个点、速度均匀：不是收笔减速，这一下算按兔的下滑。
         assertEquals(Decision.Pass, tracker.up(170L))
+        assertFalse(tracker.candidateOnUp)
+    }
+
+    @Test
+    fun longVerticalFlickBecomesCandidate() {
+        val tracker = tracker()
+        // 30 步 × 4dp = 120dp，每步 8ms（总 240ms）：过 1.8 个键高，仍在候选窗口内。
+        val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 30, stepMs = 8L)
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertEquals(Decision.Pass, tracker.up(248L))
         assertTrue(tracker.candidateOnUp)
     }
 

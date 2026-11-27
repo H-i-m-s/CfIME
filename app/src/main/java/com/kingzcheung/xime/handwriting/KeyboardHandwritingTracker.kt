@@ -80,13 +80,14 @@ internal class KeyboardHandwritingTracker(
      * @param letterThresholdDp 接管阈值：累计路程达到该值即接管。
      * @param judgeWindowMs 长按窗口：按下超过该时长仍未接管，整笔归按键（算长按或拖拽）。
      * @param candidateWindowMs 向下候选窗口：够竖直向下的笔画在这个时长内不进手写，留给按键的下滑。
+     *   260 与滑行输入留给上下滑角标的时限同值（GlideTracker.FLICK_HOLD_MS），那个数是真机调过的。
      * @param slowdownDwellMs 抬手前静止多久算"收笔减速"：手指停住就没有移动事件，抬手与最后一个移动之间会拉开。
      * @param slowdownRatio 收笔减速的另一个判据：最后一段的瞬时速度低于全笔平均的这个比例也算慢下来。
      */
     data class Config(
         val letterThresholdDp: Float = 32f,
         val judgeWindowMs: Long = 300L,
-        val candidateWindowMs: Long = 180L,
+        val candidateWindowMs: Long = 260L,
         val slowdownDwellMs: Long = 40L,
         val slowdownRatio: Float = 0.6f,
     )

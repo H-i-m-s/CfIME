@@ -672,8 +672,21 @@ fun KeyboardLayout(
             }
             viewModel.onCharacterTyped()
             if (chinese) {
+                // 整句重排（「滑行整句重排」，默认开）：抬手后把前几名几何候选各送进隔离预演引擎换成真实句子，
+                // 用词模型、词组凝聚度加几何吻合度合成分，挑语义最通顺的那条编码。只适用于 26 键全拼（双拼的编码不是拼音串，
+                // 英文、九键、14 键根本走不到这里）；关掉时不调这一步，不多跑一次预览，照旧用几何第一名。
+                val reranked = if (glidePrefs.chineseGlideSentenceRerank && doublePinyin == null) {
+                    kotlinx.coroutines.withContext(inputContext) {
+                        try { callbacks.onGlideSentenceRerank?.invoke(candidates, left) }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (failed: Exception) { null }
+                    }
+                } else null
+                val dispatch = com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.dispatch(
+                    rerank = reranked != null, candidates = candidates, reranked = reranked)
                 // 先记这一笔（轨迹、键位、方向桶、送给 Rime 的同一个编码），上屏或删除时再决定学什么。
                 // 键位用识别时那份原样的：个人偏移是相对它的残差。
+                // 编码跟重排后的结果走：送进实打引擎的是 dispatch.code，记的也是它，两处不能分家。
                 if (learningGlide) {
                     val glideKeyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
                     val glideBucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys)
@@ -686,12 +699,12 @@ fun KeyboardLayout(
                             xs = xs,
                             ys = ys,
                             ts = glideTs,
-                            code = candidates.first().word,
+                            code = dispatch.code,
                         )
                     }
                 }
-                kotlinx.coroutines.withContext(inputContext) { callbacks.onGlideCode?.invoke(candidates.first().word,
-                    com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates), heldPreview) }
+                kotlinx.coroutines.withContext(inputContext) { callbacks.onGlideCode?.invoke(dispatch.code,
+                    dispatch.alternatives, heldPreview) }
                 handedOff = true
                 return@launch
             }

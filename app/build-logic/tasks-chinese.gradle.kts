@@ -855,6 +855,24 @@ val prepareChineseDictionaries by tasks.registering {
             // tail is fixed by picking the right head instead of character by character. 2000 real SMS clauses, ten
             // characters and more, four or more actions 22.8% -> 18.6%; the first candidate is the same at every key.
             "  menu_sentences: 2\n  menu_sentence_margin: 3.5\n  menu_prefixes: 3\n" +
+            // model_sentences (2026-11-27): after a pause the decoder builds whole sentences with the word model and
+            // T9RescoreSentences compares the best of them with the typed first choice; it takes the first place only
+            // when it wins, the typed choice follows it. The 14-key layout has run this since 2026-11-23, with the same
+            // model file and the same decoder budgets below; model_sentences_rime_weight is a sentence built of more and
+            // shorter words against a dictionary word the model does not know, and 26-key has the wider dictionary, so
+            // it keeps the share the 14-key layout took, the same as this schema's rescore_rime_weight. Nothing runs
+            // while keys arrive: the step lives in the pause refresh RefineOmission already does for the omission and
+            // transposition lookup, so every key's candidates and cost stay as they are.
+            // t9/display_sentences is read by the joint decoder alone, and this schema never enters it (joint_decoder
+            // false): the decoder call here passes the built list, not the menu's, so what t9/model_sentences overrides
+            // in t9_script_options.cc bounds how many sentences are built, and T9RescoreSentences still leaves the menu
+            // one sentence plus what menu_sentences adds.
+            // model_sentences_fuzzy_penalty: 26-key has fuzzy pinyin switches of its own (z/zh, n/l …) and the ü-as-u
+            // rule is always on, so without this a sentence typed with an accent is not readable in full and the pause
+            // rebuilds nothing for it (14 keys: 85.6% -> 93.7% of such sentences kept). Built sentences through fuzzy
+            // spellings keep a count of their own and pay this for each such syllable; -1 (unset) keeps them out.
+            "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+            "  model_sentences_fuzzy_penalty: 1\n" +
             "  spelling_penalty: 0\n  word_penalty: 8.0\n  correction_penalty: -9.2\n  whole_input_phrases: 16\n" +
             "  prefer_user_entries: true\n  ngram_model: t9_ngram\n" +
             // rescore_rime_weight: share of Rime's own sentence weight added to the word model's score (0 = model alone).

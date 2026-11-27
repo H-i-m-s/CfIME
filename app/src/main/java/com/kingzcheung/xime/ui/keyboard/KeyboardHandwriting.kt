@@ -42,9 +42,9 @@ private val KEYBOARD_INK_WIDTH = 5.dp
  * 候选一旦离开（方向偏出竖直、或者窗口到了），就按普通笔画算，累计路程到阈值就接管，把候选期间
  * 缓存的轨迹整段补画出来。
  *
- * 候选里抬手是最难分的一格：这一笔既可能是下滑，也可能是一个写得又快又直的竖。判定核心给出
- * [KeyboardHandwritingTracker.candidateOnUp] 与 [KeyboardHandwritingTracker.slowedOnUp]：松手前
- * 慢下来了就当写字（补画这一笔、抢下抬手事件），还带着速度就当按键的下滑（丢掉缓存，让按键自己执行）。
+ * 候选里抬手，这一笔归按键的下滑：笔迹一笔没画，缓存丢掉，抬手留给按键自己执行。
+ * 试过用收笔减速去区分写字，但真实下滑滑到位之后手指都会停一下再抬，四十毫秒的停顿阈值把大部分
+ * 真下滑误判成了写字，所以不再看减速。
  *
  * 与 [glideTyping] 同层：两者都只看不挡，谁先判定成立谁消费这一批事件。同一区域同时挂两份时，
  * 先消费的一方会让另一方看到 isConsumed，但本 modifier 不据此放弃判定（tracker 也不看消费状态）。
@@ -150,15 +150,7 @@ internal fun Modifier.keyboardHandwriting(
                             session.end(token, cancelled = false)
                             onSessionEnd()
                         }
-                        // 候选里抬手、松手前慢下来了：这是写字的竖，补画出来并抢下抬手，按键不出符号。
-                        tracker.candidateOnUp && tracker.slowedOnUp -> {
-                            claimed = true
-                            openStroke()
-                            change.consume()
-                            session.end(token, cancelled = false)
-                            onSessionEnd()
-                        }
-                        // 候选里抬手、还带着速度：这是下滑。笔迹一笔没画，缓存丢掉，抬手留给按键执行。
+                        // 候选里抬手：这一笔归按键的下滑。笔迹一笔没画，缓存丢掉，抬手留给按键执行。
                         tracker.candidateOnUp -> cache.clear()
                         // 判成点按：这一笔作废，按键照常收到 up 执行点按。
                         claimed -> {

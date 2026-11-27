@@ -119,6 +119,14 @@ internal class KeyboardHandwritingTracker(
     var candidateOnUp: Boolean = false
         private set
 
+    /**
+     * 抬手时这一笔是否已经整笔归按键（向上让路、长按否决、控制行起笔）。
+     *
+     * 为真说明手写层主动放行了这一笔，调用方不得再把它补画成笔画，否则上滑会被画成一道。
+     */
+    var strokeToKeysOnUp: Boolean = false
+        private set
+
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
     private val letterThresholdPx: Float = with(density) { config.letterThresholdDp.dp.toPx() }
     /** 键高：每次判定读一次，取不到时用 46dp 兜底。 */
@@ -155,6 +163,7 @@ internal class KeyboardHandwritingTracker(
     fun down(x: Float, y: Float, time: Long): Decision {
         resetStroke()
         candidateOnUp = false
+        strokeToKeysOnUp = false
         downX = x
         downY = y
         downTime = time
@@ -217,10 +226,12 @@ internal class KeyboardHandwritingTracker(
      */
     fun up(time: Long): Decision = when (state) {
         State.Idle -> {
+            strokeToKeysOnUp = strokeToKeys
             resetStroke()
             Decision.Pass
         }
         State.Judging -> {
+            strokeToKeysOnUp = strokeToKeys
             candidateOnUp = candidate && !candidateAborted
             state = State.Idle
             resetStroke()
@@ -228,6 +239,7 @@ internal class KeyboardHandwritingTracker(
         }
         State.Writing -> {
             val toKeys = strokeToKeys
+            strokeToKeysOnUp = toKeys
             resetStroke()
             if (toKeys) Decision.Pass else Decision.Claim
         }

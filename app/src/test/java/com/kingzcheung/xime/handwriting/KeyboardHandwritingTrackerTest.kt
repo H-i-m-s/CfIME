@@ -19,6 +19,8 @@ class KeyboardHandwritingTrackerTest {
     ) = KeyboardHandwritingTracker(
         config = KeyboardHandwritingTracker.Config(),
         density = Density(2f),
+        // 46dp 在密度 2 下是 92px，测试里的所有距离都按它换算。
+        keyHeightPx = { 92f },
         writingArea = { _, _ -> true },
         regionAt = regionAt,
     )

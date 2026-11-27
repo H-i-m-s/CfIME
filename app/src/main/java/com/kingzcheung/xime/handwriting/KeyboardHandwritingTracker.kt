@@ -72,6 +72,8 @@ enum class HandwritingRegion {
 internal class KeyboardHandwritingTracker(
     private val config: Config,
     private val density: Density,
+    /** 按键实际键高（像素）：每次判定现读，与滑行一样拿键盘上量到的键高空算倍数。取不到时退回 46dp。 */
+    private val keyHeightPx: () -> Float,
     private val writingArea: (x: Float, y: Float) -> Boolean,
     private val regionAt: (x: Float, y: Float) -> HandwritingRegion = { _, _ -> HandwritingRegion.LETTER },
 ) {
@@ -87,8 +89,10 @@ internal class KeyboardHandwritingTracker(
         val letterThresholdDp: Float = 32f,
         val judgeWindowMs: Long = 300L,
         val candidateWindowMs: Long = 260L,
-        /** 进候选至少要滑多远：1.8 个键高（约 84dp）。写字的一竖通常只有一格高，够不到这里。 */
-        val candidateMinDistanceDp: Float = 84f,
+        /** 起步跨度（几个键高）：纵向跨过这么多才轮得到计时，同滑行拿 spanY 比 MIN_SPAN_KEYS。 */
+        val spanRows: Float = 0.75f,
+        /** 下拉候选的上限（几个键高）：超过这么多行就是写字。同滑行的 MIN_ROWS。 */
+        val candidateRows: Float = 1.8f,
     )
 
     /**
@@ -117,8 +121,8 @@ internal class KeyboardHandwritingTracker(
 
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
     private val letterThresholdPx: Float = with(density) { config.letterThresholdDp.dp.toPx() }
-    /** 进候选的最小纵向位移（像素）：1.8 个键高。 */
-    private val candidateMinPx: Float = with(density) { config.candidateMinDistanceDp.dp.toPx() }
+    /** 键高：每次判定读一次，取不到时用 46dp 兜底。 */
+    private fun rowPx(): Float = keyHeightPx().takeIf { it > 0f } ?: with(density) { 46.dp.toPx() }
 
     // ---- 当前这一笔的观察量 ----
     /** 本笔按下点。 */
@@ -277,12 +281,14 @@ internal class KeyboardHandwritingTracker(
         lastY = y
         lastTime = time
 
-        // 竖直向下：先要够上下滑的跨度才轮得到计时（与滑行的 MIN_SPAN_KEYS 同理），
-        // 跨度不够的一律按普通笔画走路程。够跨度后：短的算下拉角标候选，长的算写字。
-        if (dy > 0f && abs(dy) > 2f * abs(dx) && dy >= letterThresholdPx &&
+        // 竖直向下：先要跨够 0.75 个键高才轮得到计时（与滑行拿 spanY 比 MIN_SPAN_KEYS 同理）。
+        // 没跨够的继续观察、不接管；跨够后：不到 1.8 行的算下拉候选，超过 1.8 行的算写字。
+        val row = rowPx()
+        if (dy > 0f && abs(dy) > 2f * abs(dx) &&
             time - downTime <= config.candidateWindowMs && !candidateAborted
         ) {
-            if (dy < candidateMinPx) {
+            if (dy < row * config.spanRows) return Decision.Pass
+            if (dy < row * config.candidateRows) {
                 candidate = true
                 return Decision.Pass
             }

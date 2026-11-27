@@ -98,10 +98,11 @@ internal enum class GlideContributeMode(val title: String, val layout: String, v
         Nine -> prefs.t9GlideTyping
     }
 
+    /** 在这里开滑行同样走偏好层那组互斥函数（开滑行顺带关掉键盘手写；九键不互斥）。 */
     fun with(prefs: KeyboardInputPreferences, on: Boolean): KeyboardInputPreferences = when (this) {
-        English -> prefs.copy(glideTyping = on)
-        Chinese -> prefs.copy(chineseGlideTyping = on)
-        Nine -> prefs.copy(t9GlideTyping = on)
+        English -> prefs.withGlideTyping(on)
+        Chinese -> prefs.withChineseGlideTyping(on)
+        Nine -> prefs.withT9GlideTyping(on)
     }
 
     /**

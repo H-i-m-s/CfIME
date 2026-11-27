@@ -60,4 +60,24 @@ class LayoutGestureMenuItemsTest {
         assertEquals(ToolbarButton.ARRANGE.id, menu.last())
         assertEquals(ToolbarButton.LAYOUT_GESTURES.map { it.id }, menu.dropLast(1).takeLast(5))
     }
+
+    /**
+     * 用户 11-28：「键盘手写」是布局手势组里的普通开关，与滑行输入同组；只在 26 键出现，
+     * 九键、14 键、注音、假名、数字、笔画上没有它（键盘手写在这些布局本来就不生效），默认也不进菜单。
+     */
+    @Test fun keyboardHandwritingIsAGestureToggleOnLetterLayoutsOnlyAndNotInTheDefaultMenu() {
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.LAYOUT_GESTURE_GROUP)
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.TOGGLES)
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.CUSTOMIZABLE)
+        assertEquals("keyboard_handwriting", ToolbarButton.KEYBOARD_HANDWRITING.id)
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(LayoutKind.ALPHABETIC))
+        for (kind in LayoutKind.entries - LayoutKind.ALPHABETIC)
+            assertEquals(kind.name, false, ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(kind))
+        // 存储键就是它自己的偏好键；状态取自偏好里的键盘手写开关。
+        assertEquals(listOf(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY), ToolbarButton.KEYBOARD_HANDWRITING.gestureKeys())
+        assertEquals(false, ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs.copy(glideTyping = false, keyboardHandwriting = true)))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in QuickActionLayout.defaultMenu(emptyList()))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in ToolbarButton.DEFAULT_VISIBLE.map { it.id })
+    }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.twotone.Tune
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.twotone.OpenWith
 import androidx.compose.material.icons.twotone.Mic
@@ -57,6 +58,9 @@ enum class ToolbarButton(
     // 键盘上按当前状态显示“繁体”或“简体”（见 [stateLabel]）；图标随状态换「简」或「繁」（TraditionalGlyphIcons.kt、ToolbarButtonIcon）。
     TRADITIONAL("traditional", "简繁", SimplifiedGlyphIcon),
     // 布局手势开关：只在对应布局里出现（见 LayoutGestureMenuItems.kt），其他布局自动隐藏。
+    // 键盘手写和滑行输入抢同一笔（整条字母区轨迹），偏好层互斥（见 KeyboardInputPreferences.withKeyboardHandwriting）；
+    // 只在 26 键出现，默认不放进菜单，用户在「排列」里自己加。图标是落笔的笔尖，和手写查字、滑行的「手势」分开。
+    KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", Icons.Outlined.Draw),
     GLIDE("glide", "滑行输入", Icons.Outlined.Gesture),
     T9_FLICK("t9_flick", "九键拂动", Icons.TwoTone.SwipeRight),
     FOURTEEN_SWIPE("fourteen_swipe", "14键滑选", Icons.TwoTone.SwipeRight),
@@ -73,8 +77,14 @@ enum class ToolbarButton(
         val DEFAULT_MENU = listOf(SETTINGS, FLOAT, OCR, SOUND, GLASS, INCOGNITO, FULL_SHAPE, ARRANGE)
         /** 布局手势开关：默认排在菜单的“排列”之前（见 QuickActionLayout.defaultMenu），每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, KANA_HINTS, FLICK_DISC)
+        /**
+         * 「布局手势开关」这一组的全部入口：[LAYOUT_GESTURES] 加上只在 26 键出现的「键盘手写」。
+         * 默认菜单与已保存菜单的补齐只用 [LAYOUT_GESTURES]，所以键盘手写默认不显示，要用户在「排列」里自己加；
+         * 排列页、键盘上的适用布局判断和开关状态走这一组。
+         */
+        val LAYOUT_GESTURE_GROUP = LAYOUT_GESTURES + KEYBOARD_HANDWRITING
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */
-        val TOGGLES = setOf(SOUND, FLOATING, GLASS, INCOGNITO, FULL_SHAPE, TRADITIONAL) + LAYOUT_GESTURES
+        val TOGGLES = setOf(SOUND, FLOATING, GLASS, INCOGNITO, FULL_SHAPE, TRADITIONAL) + LAYOUT_GESTURE_GROUP
 
         val CUSTOMIZABLE = entries.toList()
 

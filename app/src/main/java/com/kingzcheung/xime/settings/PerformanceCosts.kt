@@ -253,7 +253,7 @@ object PerformanceCosts {
                 SpellingPatches.setTypo(context, typo, on); SpellingPatches.apply(context)
             }
             Item.MIXED_INPUT -> input.copy(mixedInput = on).save(context)
-            Item.CHINESE_GLIDE -> input.copy(chineseGlideTyping = on).save(context)
+            Item.CHINESE_GLIDE -> input.withChineseGlideTyping(on).save(context)
             Item.TRADITIONAL -> input.copy(traditionalOutput = on).save(context)
             Item.RARE_CHARACTERS -> input.copy(rareCharacters = on).save(context)
             Item.JAPANESE_KANJI -> input.copy(japaneseKanji = on).save(context)
@@ -271,9 +271,9 @@ object PerformanceCosts {
             Item.LANGUAGE_KEY_IME_PICKER -> input.copy(languageKeyImePicker = on).save(context)
             Item.RECENT_SCREENSHOTS -> com.kingzcheung.xime.clipboard.ClipboardImages.getInstance(context).enableRecentScreenshots(on)
             Item.HIDE_FUNCTION_KEY_HINTS -> input.copy(hideFunctionKeyHints = on).save(context)
-            Item.GLIDE_TYPING -> input.copy(glideTyping = on).save(context)
+            Item.GLIDE_TYPING -> input.withGlideTyping(on).save(context)
             Item.GLIDE_PREVIEW -> input.copy(glidePreview = on).save(context)
-            Item.T9_GLIDE -> input.copy(t9GlideTyping = on).save(context)
+            Item.T9_GLIDE -> input.withT9GlideTyping(on).save(context)
             // 和主题页一样：开液态玻璃时玻璃没开就一起开；关只关液态这一层，玻璃留给 GLASS 那一项管。
             Item.LIQUID_GLASS -> {
                 if (on) FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(true))

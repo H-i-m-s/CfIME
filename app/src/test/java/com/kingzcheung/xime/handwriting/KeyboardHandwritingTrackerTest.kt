@@ -8,8 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 首笔判定：只看累计路程、纯竖直向上、按下后的时长（对齐讯飞的做法）。
- * 密度取 2，于是字母区阈值 32dp = 64px，40dp 的笔画是 80px、每 4dp 一个点是 8px。
+ * 首笔判定：先减后加。向上让路、向下先当候选，离开候选或本来就不是候选的笔画按路程接管。
+ *
+ * 密度取 2，于是接管阈值 32dp = 64px，每 4dp 一个点是 8px。
  */
 class KeyboardHandwritingTrackerTest {
 
@@ -36,20 +37,60 @@ class KeyboardHandwritingTrackerTest {
         return (1..steps).map { i -> move(x0 + stepX * i, y0 + stepY * i, startTime + stepMs * i) }
     }
 
-    /** 竖直向下 40dp（10 步 × 4dp）走到会话开始。 */
-    private fun KeyboardHandwritingTracker.writeDown(): List<Decision> =
-        walk(100f, 100f, 0f, 8f, steps = 10)
+    /** 慢慢写一竖：40dp（10 步 × 4dp），每步 30ms，越过 180ms 的候选窗口后接管。 */
+    private fun KeyboardHandwritingTracker.writeDownSlowly(): List<Decision> =
+        walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 30L)
+
+    /** 快速向下一甩：同样 40dp，每步 16ms，全程都在候选窗口内。 */
+    private fun KeyboardHandwritingTracker.flickDown(): List<Decision> =
+        walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 16L)
 
     @Test
-    fun verticalDownStrokeClaimsMidway() {
+    fun slowVerticalDownClaimsAfterCandidateWindow() {
         val tracker = tracker()
-        val decisions = tracker.writeDown()
-        // 32dp = 64px，第 8 个点刚好到 64px。
+        val decisions = tracker.writeDownSlowly()
+        // 前 6 步还在 180ms 候选窗口内（t = 180），第 7 步 t = 210 离开候选，路程 56px 还不够。
         assertEquals(Decision.Pass, decisions[6])
+        // 第 8 步路程满 64px，接管。
         assertEquals(Decision.Claim, decisions[7])
         assertTrue(decisions.drop(7).all { it == Decision.Claim })
         assertTrue(tracker.inSession)
-        assertEquals(Decision.Claim, tracker.up(200L))
+    }
+
+    @Test
+    fun fastVerticalDownStaysCandidate() {
+        val tracker = tracker()
+        val decisions = tracker.flickDown()
+        // 全程 160ms，都在候选窗口内：既不接管也不让路，事件继续流给按键。
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        // 抬手紧跟最后一个点、速度均匀：不是收笔减速，这一下算按兔的下滑。
+        assertEquals(Decision.Pass, tracker.up(170L))
+        assertTrue(tracker.candidateOnUp)
+        assertFalse(tracker.slowedOnUp)
+    }
+
+    @Test
+    fun candidateUpWithSlowingIsHandwriting() {
+        val tracker = tracker()
+        tracker.flickDown()
+        // 抬手比最后一个移动点晚了 60ms：手指停住过，属于收笔减速，这一下算写字。
+        assertEquals(Decision.Pass, tracker.up(220L))
+        assertTrue(tracker.candidateOnUp)
+        assertTrue(tracker.slowedOnUp)
+    }
+
+    @Test
+    fun turnOutOfVerticalLeavesCandidateAndClaims() {
+        val tracker = tracker()
+        tracker.down(100f, 100f, 0L)
+        // 先向下 4 步（32px），仍在竖直范围。
+        val straight = (1..4).map { i -> tracker.move(100f, 100f + 8f * i, 16L * i) }
+        assertTrue(straight.all { it == Decision.Pass })
+        // 接着往右拐：第 2 步起 |dy| 不再大于 2|dx|，离开候选，按路程接管。
+        val turn = (1..4).map { i -> tracker.move(100f + 8f * i, 132f, 64L + 16L * i) }
+        assertTrue("离开候选后应沿路程接管", turn.contains(Decision.Claim))
+        assertTrue(tracker.inSession)
     }
 
     @Test
@@ -59,13 +100,14 @@ class KeyboardHandwritingTrackerTest {
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(200L))
+        assertFalse(tracker.candidateOnUp)
         assertFalse(tracker.inSession)
     }
 
     @Test
     fun horizontalLeftStrokeClaims() {
         val tracker = tracker()
-        // 讯飞只否决纯竖直向上，水平方向不限。
+        // 横着走不进候选：方向既不够上也不够下，直接按路程接管。
         val decisions = tracker.walk(200f, 100f, -8f, 0f, steps = 10)
         assertEquals(Decision.Pass, decisions[6])
         assertEquals(Decision.Claim, decisions[7])
@@ -75,7 +117,7 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun slowStrokeBeyondJudgeWindowNeverClaims() {
         val tracker = tracker()
-        // 每点 100ms，第 4 个点时按下已过 400ms：整笔归按键。
+        // 每点 100ms：第 4 个点时按下已过 400ms，整笔归按兔。
         val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 100L)
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
@@ -84,7 +126,7 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun deleteKeyStartAlwaysPasses() {
         val tracker = tracker { _, _ -> HandwritingRegion.DELETE_KEY }
-        val decisions = tracker.writeDown()
+        val decisions = tracker.writeDownSlowly()
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
     }
@@ -92,7 +134,7 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun controlRowStartAlwaysPasses() {
         val tracker = tracker { _, _ -> HandwritingRegion.CONTROL_ROW }
-        val decisions = tracker.writeDown()
+        val decisions = tracker.writeDownSlowly()
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
     }
@@ -106,15 +148,15 @@ class KeyboardHandwritingTrackerTest {
                 else -> HandwritingRegion.LETTER
             }
         }
-        tracker.writeDown()
+        tracker.writeDownSlowly()
         assertTrue(tracker.inSession)
-        // 会话里字母区再按下：down 就 Claim。
-        assertEquals(Decision.Claim, tracker.down(150f, 150f, 300L))
+        // 会话里字母区再按下：down 就 Claim，不再进候选。
+        assertEquals(Decision.Claim, tracker.down(150f, 150f, 400L))
         // 会话里的控制行也算这一笔（现有设计）。
-        assertEquals(Decision.Claim, tracker.down(150f, 500f, 400L))
-        // 删除键整笔归按键，连笔画都不提交。
-        assertEquals(Decision.Pass, tracker.down(450f, 150f, 500L))
-        assertEquals(Decision.Pass, tracker.up(600L))
+        assertEquals(Decision.Claim, tracker.down(150f, 500f, 500L))
+        // 删除键整笔归按兔，连笔画都不提交。
+        assertEquals(Decision.Pass, tracker.down(450f, 150f, 600L))
+        assertEquals(Decision.Pass, tracker.up(700L))
         assertTrue(tracker.inSession)
     }
 
@@ -126,44 +168,9 @@ class KeyboardHandwritingTrackerTest {
         assertEquals(Decision.Pass, tracker.up(200L))
         assertFalse(tracker.inSession)
         tracker.endSession()
-        // 会话结束之后再竖直向下写，照样能接管。
-        val down = tracker.writeDown()
+        // 会话结束之后再慢慢写一竖，照样能接管。
+        val down = tracker.writeDownSlowly()
         assertEquals(Decision.Claim, down[7])
         assertTrue(tracker.inSession)
-    }
-
-    @Test
-    fun verticalDownClaimIsSwipeCandidate() {
-        val tracker = tracker()
-        assertFalse(tracker.verticalDownCandidate)
-        tracker.writeDown()
-        // 接管那一刻相对按下点整笔竖直向下（80px 竖、0px 横），留给调用方抬手后挂起。
-        assertTrue(tracker.verticalDownCandidate)
-        // 调用方必须在 up 之前读：up 会清掉单笔观察量，连带把这个标记清掉。
-        assertEquals(Decision.Claim, tracker.up(200L))
-        assertFalse(tracker.verticalDownCandidate)
-    }
-
-    @Test
-    fun otherDirectionsAreNotSwipeCandidates() {
-        // 竖直向上整笔归按键，从来没接管。
-        val up = tracker()
-        assertTrue(up.walk(100f, 300f, 0f, -8f, steps = 10).all { it == Decision.Pass })
-        assertFalse(up.verticalDownCandidate)
-        // 水平向左照旧接管，但不是向下候选：抬手就确认，不挂起。
-        val left = tracker()
-        assertEquals(Decision.Claim, left.walk(200f, 100f, -8f, 0f, steps = 10)[7])
-        assertTrue(left.inSession)
-        assertFalse(left.verticalDownCandidate)
-    }
-
-    @Test
-    fun inSessionDownIsNotSwipeCandidate() {
-        val tracker = tracker()
-        tracker.writeDown()
-        assertTrue(tracker.verticalDownCandidate)
-        // 会话中在字母区按下直接 Claim：连续的竖笔也不当候选，抬手就确认。
-        assertEquals(Decision.Claim, tracker.down(150f, 150f, 300L))
-        assertFalse(tracker.verticalDownCandidate)
     }
 }

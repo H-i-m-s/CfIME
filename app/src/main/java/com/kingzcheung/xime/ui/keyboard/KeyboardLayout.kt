@@ -460,9 +460,6 @@ fun KeyboardLayout(
     // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
     val handwritingAreas = remember { KeyboardHandwritingAreas() }
     // 字母键自己登记的上下滑目标（矩形 + 已算好的闭包），键盘手写挂起超时时按按下点查这张表代发下滑。
-    val letterSwipeTargets = remember { LetterSwipeTargets() }
-    // 挂起的那一笔（够竖直向下、抬手后等 200ms）：换输入框、开始拼音时要能把它收掉。
-    val handwritingSwipeHold = remember { KeyboardHandwritingSwipeHold() }
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
     // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
     // 判定看 KeyboardHandwritingTracker，识别看 KeyboardHandwritingRecognizer，挂载看 [keyboardHandwriting]。
@@ -537,27 +534,19 @@ fun KeyboardLayout(
     // 否则新框第一次点按会被当成会话中的笔画吞掉。
     val handwritingInputGeneration = uiState.inputSessionId
     LaunchedEffect(handwritingInputGeneration) {
-        // 先收掉挂起的那一笔，再清笔迹、结束会话：反过来的话它会悬在一个已经收尾的会话上。
-        handwritingSwipeHold.cancel()
         keyboardHandwritingSession?.clear()
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
     LaunchedEffect(handwritingBlocked?.value) {
         if (handwritingBlocked?.value == true) {
-            handwritingSwipeHold.cancel()
             keyboardHandwritingSession?.clear()
             keyboardHandwritingTracker?.endSession()
         }
     }
     // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
     // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。
-    KeyboardHandwritingSessionEnd(
-        keyboardHandwritingSession,
-        keyboardHandwritingTracker,
-        handwritingSwipeHold,
-        handwritingInputGeneration,
-    )
+    KeyboardHandwritingSessionEnd(keyboardHandwritingSession, keyboardHandwritingTracker, handwritingInputGeneration)
     // 滑行：英文 26 键出整词（「滑行输入」）；中文全拼、双拼 26 键（含分体、自定义字母排列）出一个词的编码交给 Rime
     // （「中文滑行输入」，单独的开关，默认关）。整键盘滑动移动光标与其冲突时让位。
     // 角标照常按两个角标提示开关显示，滑行不改它（用户 10-31：不能改他的习惯）。
@@ -773,9 +762,6 @@ fun KeyboardLayout(
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
         // 手写的上下滑不是一回事：判定只看路程、方向、时间（见 [keyboardHandwriting]），字母键自身的上下滑原封不动。
-        // 向下的一笔手写层要在抬手后替按键发一次下滑，所以要按按下点查这张表；手写没开着时给 null，
-        // 按键看到 null 就不登记，免得白占条目。
-        LocalLetterSwipeTargets provides letterSwipeTargets.takeIf { keyboardHandwritingOn },
         LocalLetterGlide provides glideEnabled,
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
@@ -805,10 +791,6 @@ fun KeyboardLayout(
                         enabled = keyboardHandwritingOn,
                         tracker = keyboardHandwritingTracker,
                         session = keyboardHandwritingSession,
-                        swipeTargets = letterSwipeTargets,
-                        // 与 .glideTyping(...) 同一个来源：手势坐标 + 它才是按键登记的键盘坐标。
-                        rootOrigin = { shiftSlideTargets.keyboardBounds.topLeft },
-                        swipeHold = handwritingSwipeHold,
                     )
                 else Modifier
             )
@@ -2569,7 +2551,6 @@ private fun keyboardHandwritingRegionAt(
 private fun KeyboardHandwritingSessionEnd(
     session: HandwritingInputSession?,
     tracker: KeyboardHandwritingTracker?,
-    swipeHold: KeyboardHandwritingSwipeHold?,
     generation: Any?,
 ) {
     if (session == null || tracker == null) return
@@ -2577,8 +2558,6 @@ private fun KeyboardHandwritingSessionEnd(
     LaunchedEffect(phase, generation) {
         if (phase != HandwritingPhase.WRITING && phase != HandwritingPhase.WAITING && phase != HandwritingPhase.RECOGNIZING) {
             delay(KEYBOARD_HANDWRITING_END_DELAY_MS)
-            // 挂起的那一笔也一并收掉，否则会话结束了它还在等下一笔。
-            swipeHold?.cancel()
             tracker.endSession()
         }
     }

@@ -152,6 +152,8 @@ internal fun Modifier.keyboardHandwriting(
                         }
                         // 候选里抬手：滑够了下滑的距离，这一笔归按键。笔迹一笔没画，缓存丢掉，抬手留给按键执行。
                         tracker.candidateOnUp -> cache.clear()
+                        // 这一笔已经整笔归按键（向上让路、长按否决、控制行起笔）：不能补画，否则上滑会被画成一道。
+                        tracker.strokeToKeysOnUp -> cache.clear()
                         // 竖直向下但没滑够候选距离：这是写字的一竖，补画出来并抢下抬手，按键不出符号。
                         cache.size > 3 && !claimed -> {
                             claimed = true

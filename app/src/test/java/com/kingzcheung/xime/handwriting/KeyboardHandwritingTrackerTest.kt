@@ -100,6 +100,8 @@ class KeyboardHandwritingTrackerTest {
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(200L))
         assertFalse(tracker.candidateOnUp)
+        // 向上让路的这一笔已经归按键，抬手时不能再被补画成笔画。
+        assertTrue(tracker.strokeToKeysOnUp)
         assertFalse(tracker.inSession)
     }
 

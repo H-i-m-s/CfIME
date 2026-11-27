@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.twotone.AutoAwesome
+import androidx.compose.material.icons.twotone.AutoFixHigh
 import androidx.compose.material.icons.twotone.DeleteOutline
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -166,6 +167,14 @@ fun SmartPredictionSettingsContent(
                     )
                 }
                 var stats by remember { mutableStateOf(com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(filesDir)) }
+                var sentenceRerank by remember {
+                    mutableStateOf(
+                        SettingsPreferences.getPrefsPublic(context).getBoolean(
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_GLIDE_SENTENCE_RERANK_KEY,
+                            true,
+                        )
+                    )
+                }
                 SettingsSection(title = "滑行自学习", content = {
                     SettingsToggleItem(
                         icon = Icons.TwoTone.AutoAwesome,
@@ -224,6 +233,25 @@ fun SmartPredictionSettingsContent(
                             com.kingzcheung.xime.glide.PersonalGlideCalibration.clear(filesDir)
                             stats = com.kingzcheung.xime.glide.PersonalGlideCalibration.stats(filesDir)
                             android.widget.Toast.makeText(context, "已清空自学习数据", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.AutoFixHigh,
+                        title = "滑行整句重排",
+                        subtitle = "抬手后把前几名候选各自换成整句，按词模型挑最通顺的那句当首选；首选一时变差了就关掉，回到只按轨迹排",
+                        checked = sentenceRerank,
+                        onCheckedChange = { on ->
+                            sentenceRerank = on
+                            SettingsPreferences.getPrefsPublic(context).edit()
+                                .putBoolean(
+                                    com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_GLIDE_SENTENCE_RERANK_KEY,
+                                    on,
+                                ).apply()
                         },
                     )
                 })

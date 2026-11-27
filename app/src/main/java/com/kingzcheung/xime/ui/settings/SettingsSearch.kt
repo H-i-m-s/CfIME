@@ -387,6 +387,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("显示自造词角标", prediction, SettingsRoutes.SmartPrediction, "自造词 编辑 角标 圆点 小圆点 铅笔 图标 学到的词 用户词 隐藏", section = "无痕"),
         SettingsSearchEntry("用户学习数据", prediction, SettingsRoutes.SmartPrediction, "学习 记忆 个人语料 导出 导入 保存 统计 学习文件"),
         SettingsSearchEntry("本地滑行自学习", prediction, SettingsRoutes.SmartPrediction, "滑行 自学习 本地学习 指腹 落点 常用词 热词 纠正 误认 越用越准 离线 学习"),
+        SettingsSearchEntry("滑行整句重排", prediction, SettingsRoutes.SmartPrediction, "滑行 整句 重排 句子 词模型 通顺 首选 变差 关掉 回退 26 键 全拼"),
         // 智能 › 语音转文本
         SettingsSearchEntry("用蓝牙耳机的麦克风", speech, SettingsRoutes.SpeechToText, "蓝牙 耳机 麦克风 蓝牙耳机 蓝牙麦 收音 说话 录音 语音输入 外接 设备"),
         SettingsSearchEntry("优先使用在线语音", speech, SettingsRoutes.SpeechToText, "优先 在线 在线语音 优先在线 本地 离线 识别 联网 接口 选择 语音"),

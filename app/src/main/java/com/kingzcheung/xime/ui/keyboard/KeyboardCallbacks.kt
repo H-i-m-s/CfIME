@@ -15,6 +15,12 @@ data class KeyboardCallbacks(
     val onGlideWord: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> Unit)? = null,
     /** 中文滑行：识别出的一个词的编码（全拼或双拼），按点按同一路径接进当前编码；其后几个编码作候选栏里的备选。 */
     val onGlideCode: ((String, List<String>, Long?) -> Unit)? = null,
+    /**
+     * 中文 26 键全拼滑行抬手后的整句重排（「滑行整句重排」）：拿几何候选和光标前文，
+     * 在隔离预演引擎里换成真实句子再排序，返回要送进实打引擎的编码和备选；空表示照旧用几何第一名。
+     */
+    val onGlideSentenceRerank: (suspend (List<com.kingzcheung.xime.glide.GlideCandidate>, String?) ->
+        com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.Result?)? = null,
     /** 九键滑行：这一笔要打入的数字串和同一笔的备选词，在打入之前登记；候选栏在首选之后给出（#214）。 */
     val onT9GlideAlternatives: ((String, List<String>) -> Unit)? = null,
     /** 英文滑行实时预览：每笔开头取一次，返回按上下文算“现在抬手会上屏什么”的函数（可在后台线程调用）。 */

@@ -998,6 +998,40 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY, true)
 
     /**
+     * 中文 26 键全拼滑行抬手后的整句重排（「滑行整句重排」，开关由键盘那边的偏好决定，关着时根本不会调到这里）。
+     * 把几何候选各送进隔离预演引擎换成真实汉字句子（RimeEngine.glidePreview，只读，不动正在打的组合），
+     * 用词模型和词组凝聚度合成分，返回最通顺的那条编码和它不重复句子的备选。
+     * 返回空表示照旧用几何第一名（只有一条候选、没装词组模型、预览不可用、预览期间换了输入框或方案）。
+     * 编码代价里已经含个人校准（GlideLexicon.decodeStroke），这里不再叠加，免得分重。
+     */
+    internal suspend fun rerankChineseGlide(
+        candidates: List<com.kingzcheung.xime.glide.GlideCandidate>,
+        leftContext: String?,
+    ): com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.Result? {
+        if (candidates.size < 2) return null
+        val session = service.uiState.value.inputSessionId
+        val schema = service.uiState.value.currentSchemaId
+        return service.inputCommands.execute("glide_sentence_rerank") {
+            if (service.uiState.value.inputSessionId != session || service.uiState.value.currentSchemaId != schema) null
+            else {
+                val revision = service.rimeEngine.glidePreviewRevision()
+                val reranked = com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.rerank(
+                    candidates = candidates,
+                    leftContext = leftContext,
+                    lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(service.filesDir),
+                ) { code ->
+                    runCatching { service.rimeEngine.glidePreview(code, revision) }.getOrNull()
+                        ?.candidates?.firstOrNull()?.text?.takeIf { it.isNotEmpty() }
+                }
+                // 预览期间换了输入框、方案或引擎状态（预览会因版本对不上返回空）：这一笔的句子已经不作数，照旧用几何第一名。
+                reranked.takeIf {
+                    service.uiState.value.inputSessionId == session && service.uiState.value.currentSchemaId == schema
+                }
+            }
+        }
+    }
+
+    /**
      * 中文候选上屏：把「输入框里那次滑行送进去的编码」和上屏文本交给本机自学习。
      * 编码取组合里现在这串（滑行的码通常在末尾），与待校验轨迹的码对上才算这一笔的确认。
      */

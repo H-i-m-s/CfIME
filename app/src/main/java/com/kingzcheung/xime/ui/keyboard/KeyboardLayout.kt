@@ -521,6 +521,12 @@ fun KeyboardLayout(
                 judgeWindowMs = 300L,
             ),
             density = handwritingDensity,
+            // 键高每次判定现读：取键盘上各字母键高的中位数，和滑行量键高的做法一致。
+            // 换布局、缩放、悬浮键盘时跟着实际键高走，不用固定 dp。
+            keyHeightPx = {
+                geometry.snapshot().values.map { it.height }.sorted()
+                    .let { it.getOrNull(it.size / 2) } ?: 0f
+            },
             writingArea = { _, _ -> true },
             // 每次 down 现读一遍矩形：矩形对象换新（布局、旋转、换布局）后不必重建 tracker。
             // 拼音组合中一律按“删除键”处理：不接管、整笔归按键，与删除键同一条“永不起笔”通路。

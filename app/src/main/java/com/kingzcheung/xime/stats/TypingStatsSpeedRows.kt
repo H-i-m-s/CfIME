@@ -22,11 +22,12 @@ fun speedRowsTitle(mode: TypingStatsMode): String = when (mode) {
     else -> "各输入方式速度"
 }
 
-/** 卡片底部的口径说明：速度按什么算。 */
+/** 卡片底部的口径说明：速度按什么算，字数怎么数。页面、分享文字、分享图片共用这一句。 */
 fun speedRowsCaption(mode: TypingStatsMode): String = when (mode) {
-    TypingStatsMode.ALL -> "速度按连续输入时间计算；语音按说话时长计算。"
-    TypingStatsMode.TYPING -> "速度按连续输入时间计算。"
-    TypingStatsMode.VOICE -> "语速按连续说话时长计算。"
+    TypingStatsMode.ALL -> "字数是上屏的字（含标点、语音、手写），之后删掉的不扣，粘贴不算。" +
+        "速度按连续输入时间计算；语音按说话时长计算。"
+    TypingStatsMode.TYPING -> "字数是上屏的字（含标点），之后删掉的不扣，粘贴不算。速度按连续输入时间计算。"
+    TypingStatsMode.VOICE -> "语速按连续说话时长计算；字数是语音上屏的字。"
 }
 
 /** 一行都没有时卡片上写的话，分享也写这一句。 */

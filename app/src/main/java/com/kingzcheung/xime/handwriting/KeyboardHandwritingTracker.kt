@@ -277,8 +277,9 @@ internal class KeyboardHandwritingTracker(
         lastY = y
         lastTime = time
 
-        // 竖直向下：短的是下拉角标候选（抬手归按键），长的是写字，交给下面的路程判定接管。
-        if (dy > 0f && abs(dy) > 2f * abs(dx) &&
+        // 竖直向下：先要够上下滑的跨度才轮得到计时（与滑行的 MIN_SPAN_KEYS 同理），
+        // 跨度不够的一律按普通笔画走路程。够跨度后：短的算下拉角标候选，长的算写字。
+        if (dy > 0f && abs(dy) > 2f * abs(dx) && dy >= letterThresholdPx &&
             time - downTime <= config.candidateWindowMs && !candidateAborted
         ) {
             if (dy < candidateMinPx) {

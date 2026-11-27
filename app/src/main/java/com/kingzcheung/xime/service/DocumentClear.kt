@@ -58,7 +58,8 @@ internal const val CLEAR_UNDO_LIMIT = 2_097_152
 
 /**
  * 删掉整个输入框：先删 [document] 读到的，再一轮轮删光标两边剩下的，直到两边都空。
- * [beforeOnly]（「只清空光标前的内容」，10-31）只删光标前和选中的，光标后的一个字不动。
+ * [beforeOnly]（「只清空光标前的内容」，10-31）优先只删光标前和选中的，光标后的一个字不动；
+ * 光标前和选区都空时（光标就在最前面）退回清空整段，否则这个手势看着像没反应。
  * 轮与轮之间让出主线程，长文本不卡界面；[stillCurrent] 为假（换了输入框）就停。
  * 返回清掉的全部文字（供撤回，含清完后光标两边还剩的字）；没删成或超过 [undoLimit] 时为 null。
  */
@@ -69,7 +70,9 @@ internal suspend fun InputConnection.clearDocument(
     stillCurrent: () -> Boolean = { true },
     beforeOnly: Boolean = false,
 ): ClearedDocument? {
-    @Suppress("NAME_SHADOWING") val document = if (beforeOnly) document.beforeCursorOnly() else document
+    // 光标前和选区都空时「只清光标前」什么也删不掉，退回整段清空；之后每一轮也按整段处理。
+    val effectiveBeforeOnly = beforeOnly && (document.before.isNotEmpty() || document.selected.isNotEmpty())
+    @Suppress("NAME_SHADOWING") val document = if (effectiveBeforeOnly) document.beforeCursorOnly() else document
     if (document.text.isEmpty()) return null
     beginBatchEdit()
     try {
@@ -89,7 +92,7 @@ internal suspend fun InputConnection.clearDocument(
         yield()
         if (!stillCurrent()) break
         val nextBefore = getTextBeforeCursor(limit, 0)?.toString().orEmpty()
-        val nextAfter = if (beforeOnly) "" else getTextAfterCursor(limit, 0)?.toString().orEmpty()
+        val nextAfter = if (effectiveBeforeOnly) "" else getTextAfterCursor(limit, 0)?.toString().orEmpty()
         if (nextBefore.isEmpty() && nextAfter.isEmpty()) break
         if (!deleteSurroundingText(nextBefore.length, nextAfter.length)) break
         rounds++

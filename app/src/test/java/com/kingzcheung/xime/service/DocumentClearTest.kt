@@ -125,14 +125,13 @@ class DocumentClearTest {
         field.connection.readDocumentForClear(100)?.let { field.connection.clearDocument(it, 100, beforeOnly = true) }
     }
 
-    /** 10-31「只清空光标前的内容」：光标后的留着；撤回原样放回，光标回原处。 */
+    /** 10-31「只清空光标前的内容」：光标前有字时光标后的留着；撤回原样放回，光标回原处。 */
     @Test fun beforeCursorOnlyKeepsTextAfterTheCaret() {
-        for (caret in 0..6) {
+        for (caret in 1..6) {
             val field = Field("abcdef", caret)
             val cleared = clearBefore(field)
             assertEquals("caret $caret", "abcdef".substring(caret), field.text)
             assertEquals(0, field.start)
-            if (caret == 0) { assertNull(cleared); continue }
             assertEquals("abcdef".substring(0, caret), cleared!!.text)
             assertTrue(field.connection.restoreDocument(cleared, 100))
             assertEquals("abcdef", field.text)
@@ -144,6 +143,40 @@ class DocumentClearTest {
         assertEquals("这是光标后面", field.text)
         assertTrue(field.connection.restoreDocument(cleared, 100))
         assertEquals("这是光标前面要清空的这是光标后面", field.text); assertEquals(10, field.start)
+    }
+
+    /** 光标就在最前面时「只清空光标前」没东西可清，退回清掉整段，撤回把整段连同光标一起放回。 */
+    @Test fun beforeCursorOnlyAtTheStartFallsBackToClearingEverything() {
+        val field = Field("abcdef", 0)
+        val cleared = clearBefore(field)!!
+        assertEquals("", field.text)
+        assertEquals("abcdef", cleared.text)
+        assertEquals("", cleared.remainingBefore); assertEquals("", cleared.remainingAfter)
+        assertTrue(field.connection.restoreDocument(cleared, 100))
+        assertEquals("abcdef", field.text)
+        assertEquals(0, field.start); assertEquals(0, field.end)
+    }
+
+    /** 长文字从最前面清也走整段（多次读不全的时候每轮都按整段删），撤回字数一致；再清一次同样可撤回。 */
+    @Test fun beforeCursorOnlyAtTheStartClearsLongTextInOnePressAndRestoresItAll() {
+        val long = (0 until 1234).joinToString("") { "${'a' + it % 26}" }
+        val field = Field(long, 0)
+        val cleared = clearBefore(field)!!
+        assertEquals("", field.text)
+        assertEquals(long, cleared.text)
+        assertTrue(field.connection.restoreDocument(cleared, 100))
+        assertEquals(long, field.text)
+        assertEquals(0, field.start); assertEquals(0, field.end)
+
+        val twice = Field("这是光标前面要清空的这是光标后面", 10)
+        clearBefore(twice)!!
+        assertEquals("这是光标后面", twice.text)
+        val second = clearBefore(twice)!!
+        assertEquals("", twice.text)
+        assertEquals("这是光标后面", second.text)
+        assertTrue(twice.connection.restoreDocument(second, 100))
+        assertEquals("这是光标后面", twice.text)
+        assertEquals(0, twice.start); assertEquals(0, twice.end)
     }
 
     @Test fun beforeCursorOnlyClearsTheSelectionAndLongTextBefore() {

@@ -54,8 +54,6 @@ class GlideTracker(
         if (claimed) return false
         val spanX = (maxX - minX) / keyWidth
         val spanY = (maxY - minY) / keyHeight
-        // 横竖分开判：26 键滑行（英文、中文）要和短时快速上下滑输入角标共存——
-        // 单列竖向的短拂动（不超过 260ms）留给按键的上下滑，慢一点才算滑行（CJIME 的方案）。
         val horizontal = abs(x - startX) > abs(y - startY)
         claimed = moved && (
             (visited.size >= 3 && (spanX >= MIN_SPAN_KEYS || spanY >= MIN_ROWS)) ||
@@ -81,9 +79,7 @@ class GlideTracker(
         const val HOLD_MS = 300L
         /** 快速上下滑角标识别时限（<=260ms），在此时间内的单列竖向滑动留给上下滑符号。 */
         const val FLICK_HOLD_MS = 260L
-        // 不低于解码器的最短轨迹，否则接管后会吞掉没有候选的短划。
         const val MIN_SPAN_KEYS = GlideDecoder.MIN_PATH_KEYS
-        /** 跨过这么多行才算滑行：单列竖向要跨到这个高度才接管（短时的留给上下滑）。 */
         const val MIN_ROWS = 1.8f
     }
 }

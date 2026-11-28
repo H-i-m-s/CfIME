@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.glide
 
+import java.util.PriorityQueue
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -19,156 +20,573 @@ data class SyllableGlideParams(
     val straightTolerance: Float = SyllableGlide.STRAIGHT_TOLERANCE,
 )
 
-data class ScoredCode(val code: String, val cost: Float)
+data class ScoredCode(
+    val code: String,
+    val cost: Float,
+    val geomCost: Float = cost,
+    val lmCost: Float = 0f,
+    val fromJointBeam: Boolean = false,
+)
 
 /**
- * 中文滑行按音节逐键识别（#294：小鹤双拼划「yb du yi」印度一，词表里没有这个词，整词比对把它挤成别的词，看起来吞字）。
- *
- * 不查词表，只要求划过的键能切成一串合法音节（双拼两键一音节，全拼按音节表），在轨迹上找一串「命中点」：
- * 命中点离键中心越近越好，两个命中点之间的轨迹要贴着两键中心的连线走（拐弯处必须是一个键），
- * 每多认一个键、每多一个音节都要付一点代价（直线路过的键不算），常用音节代价小。
- * 用动态规划（维特比）在 轨迹位置 × 音节前缀 上求总代价最小的几串编码，交给 [GlideDecoder] 与词表结果一起排序，
- * 最后照常交给 Rime 组句。连按同一个键（双拼 ii = chi）在同一处算两次，另付 [REPEAT_COST]。
- *
- * 坐标单位与 [GlideDecoder] 一样是键宽。
+ * 中文滑行按音节逐键识别：
+ * 在音节前缀树 × 轨迹位置 DAG 上先做反向最短剩余代价表 [rem]，再做前向精确 K-Best A* 搜索，
+ * 保留中间分叉路径，避免长句（5～12 字）在单一维特比槽位被截断；同时利用速度停顿微特征辅助音节边界。
  */
-class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>,
-    private val params: SyllableGlideParams = SyllableGlideParams()) {
-    /** 音节前缀树：0 号是根；[char] 为该节点的键，[syllableCost] 非空表示到这里是一个完整音节。 */
-    private val char = ArrayList<Char>()
-    private val children = ArrayList<HashMap<Char, Int>>()
-    private val syllableCost = ArrayList<Float>()
+class SyllableGlide(
+    private val keyboard: GlideKeyboard,
+    syllables: List<String>,
+    private val params: SyllableGlideParams = SyllableGlideParams(),
+) {
+    private val charArr: CharArray
+    private val syllableCostArr: FloatArray
+    private val syllableIdArr: IntArray
+    private val nodeKey: IntArray
+    /** 扁平化子转移表：childAt[node * keyCount + keyIdx] = 目标节点或 -1，消除热循环装箱与哈希查找。 */
+    private val childAt: IntArray
+    private val rootChild: IntArray
+    private val hasChildArr: BooleanArray
+    /** 按字母键分组的前缀树节点表：反向 DP 只遍历当前帧 nearKeys 命中的节点，并将 segmentCost 提到节点循环外。 */
+    private val nodesByKey: Array<IntArray>
 
-    init {
-        char += ' '; children += HashMap(); syllableCost += Float.NaN
-        val distinct = syllables.filter { syllable -> syllable.isNotEmpty() && syllable.all { keyboard.centers.containsKey(it) } }.distinct()
-        val logMax = ln(distinct.size + 1.0).toFloat()
-        // 越靠前越常用：代价从 SYLLABLE_COST 到 SYLLABLE_COST + SYLLABLE_PRIOR。
-        distinct.forEachIndexed { rank, syllable ->
-            var node = 0
-            for (c in syllable) {
-                node = children[node].getOrPut(c) {
-                    char += c; children += HashMap(); syllableCost += Float.NaN
-                    char.size - 1
-                }
-            }
-            if (syllableCost[node].isNaN()) syllableCost[node] = params.syllableCost + params.syllablePrior * ln(rank + 2.0).toFloat() / logMax
-        }
-    }
+    internal val syllableList: List<String>
+    internal val syllableToId: Map<String, Int>
+    /** 是否为固定两键双拼方案（如首道/小鹤/自然码）：作为双拼专用弯段次级边与同键停留抵扣开关，全拼保持原行为。 */
+    internal val isFixedTwoKey: Boolean
 
     private val keys: CharArray = keyboard.centers.keys.toCharArray()
+    private val keyCount: Int = keys.size
+    private val keyIndexMap: Map<Char, Int> = keys.withIndex().associate { (idx, ch) -> ch to idx }
     private val keyX = FloatArray(keys.size) { keyboard.centers.getValue(keys[it]).first / keyboard.keyUnit }
     private val keyY = FloatArray(keys.size) { keyboard.centers.getValue(keys[it]).second / keyboard.keyUnit }
 
-    /** 最多 [limit] 串编码，按代价从小到大；轨迹太短或切不成音节时为空。 */
+    init {
+        val chars = ArrayList<Char>()
+        val children = ArrayList<HashMap<Char, Int>>()
+        val sCosts = ArrayList<Float>()
+        val sIds = ArrayList<Int>()
+        chars += ' '; children += HashMap(); sCosts += Float.NaN; sIds += -1
+
+        val distinct = syllables.filter { syllable -> syllable.isNotEmpty() && syllable.all { keyboard.centers.containsKey(it) } }.distinct()
+        syllableList = distinct
+        isFixedTwoKey = distinct.isNotEmpty() && distinct.all { it.length == 2 }
+        val idMap = HashMap<String, Int>(distinct.size * 2)
+        val logMax = ln(distinct.size + 1.0).toFloat()
+        distinct.forEachIndexed { rank, syllable ->
+            idMap[syllable] = rank
+            var node = 0
+            for (c in syllable) {
+                node = children[node].getOrPut(c) {
+                    chars += c; children += HashMap(); sCosts += Float.NaN; sIds += -1
+                    chars.size - 1
+                }
+            }
+            if (sCosts[node].isNaN()) {
+                sCosts[node] = params.syllableCost + params.syllablePrior * ln(rank + 2.0).toFloat() / logMax
+                sIds[node] = rank
+            }
+        }
+        syllableToId = idMap
+
+        val nodeCount = chars.size
+        charArr = CharArray(nodeCount) { chars[it] }
+        syllableCostArr = FloatArray(nodeCount) { sCosts[it] }
+        syllableIdArr = IntArray(nodeCount) { sIds[it] }
+        nodeKey = IntArray(nodeCount) { idx -> if (idx == 0) -1 else (keyIndexMap[chars[idx]] ?: -1) }
+        childAt = IntArray(nodeCount * keyCount) { -1 }
+        hasChildArr = BooleanArray(nodeCount)
+        for (node in 0 until nodeCount) {
+            val map = children[node]
+            if (map.isNotEmpty()) {
+                hasChildArr[node] = true
+                val base = node * keyCount
+                for ((ch, target) in map) {
+                    val kIdx = keyIndexMap[ch]
+                    if (kIdx != null) childAt[base + kIdx] = target
+                }
+            }
+        }
+        rootChild = IntArray(keyCount) { k -> childAt[k] }
+        val groups = Array(keyCount) { ArrayList<Int>() }
+        for (node in 1 until nodeCount) {
+            val k = nodeKey[node]
+            if (k >= 0) groups[k].add(node)
+        }
+        nodesByKey = Array(keyCount) { k -> groups[k].toIntArray() }
+    }
+
+    /** 兼容旧接口：最多返回 [limit] 串编码。 */
     fun decode(xs: FloatArray, ys: FloatArray, limit: Int = 3): List<String> =
-        decodeScored(xs, ys, limit = limit).map { it.code }
+        decodeScored(xs, ys, ts = null, limit = limit).map { it.code }
 
     /**
-     * 同 [decode]，但带回每串编码的总代价，供离线回放调参比较。
-     * [ts] 是每个轨迹点的时间戳：CyIME 这一版解码器没有速度停顿特征，**这个参数接收但不参与任何计算**，
-     * 保留它是为了和调用方（[PersonalGlideCalibration]）的接口对齐。
+     * 返回最多 [limit] 串带代价的多路径音节编码；若提供时间戳 [ts]，在明显减速停顿处为完整音节边界加分。
      */
-    fun decodeScored(xs: FloatArray, ys: FloatArray, ts: LongArray? = null, limit: Int = 3): List<ScoredCode> {
-        if (xs.size < 2 || xs.size != ys.size) return emptyList()
+    fun decodeScored(xs: FloatArray, ys: FloatArray, ts: LongArray? = null, limit: Int = 12): List<ScoredCode> {
+        if (xs.size < 2 || xs.size != ys.size || limit <= 0) return emptyList()
+        val ctx = buildLatticeContext(xs, ys, ts) ?: return emptyList()
+        return decodeScoredFromContext(ctx, limit)
+    }
+
+    /** 复用已构建的 [LatticeContext] 执行经典 K-Best A* 兜底搜索，绝不重复构建反向 DP 表。 */
+    internal fun decodeScoredFromContext(
+        ctx: LatticeContext,
+        limit: Int = 12,
+        deadlineNs: Long = Long.MAX_VALUE,
+    ): List<ScoredCode> {
+        if (limit <= 0) return emptyList()
+        val px = ctx.px
+        val py = ctx.py
+        val pause = ctx.pause
+        val step = ctx.step
+        val nearKeys = ctx.nearKeys
+        val straightUntil = ctx.straightUntil
+        val relaxedStraightUntil = ctx.relaxedStraightUntil
+        val remMove = ctx.remMove
+        val rem = ctx.rem
+        val n = ctx.n
+        val last = ctx.last
+
+        val pq = PriorityQueue<AStarState>(64) { a, b -> a.f.compareTo(b.f) }
+        for (k in nearKeys[0]) {
+            val target = rootChild[k]
+            if (target < 0) continue
+            val h = rem[0][target]
+            if (!h.isFinite()) continue
+            val g = params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k])
+            pq.add(AStarState(i = 0, node = target, repeatUsed = false, g = g, f = g + h, code = keys[k].toString()))
+        }
+
+        val results = ArrayList<ScoredCode>(limit)
+        val seenCodes = HashSet<String>(limit * 2)
+        val maxQueueSize = maxOf(limit * 140, n * 24, 960).coerceAtMost(6000)
+        var expansions = 0
+        val maxExpansions = maxOf(limit * 180, n * 32, 1200).coerceAtMost(8000)
+        val repeatEdge = params.keyCost + params.repeatCost
+
+        while (pq.isNotEmpty() && results.size < limit && expansions < maxExpansions) {
+            if ((expansions and 63) == 0 && System.nanoTime() >= deadlineNs) break
+            val cur = pq.poll() ?: break
+            expansions++
+            val i = cur.i
+            val node = cur.node
+            val endWeight = syllableCostArr[node]
+            val canEnd = !endWeight.isNaN()
+
+            if (i == last) {
+                if (canEnd && seenCodes.add(cur.code)) {
+                    results += ScoredCode(cur.code, cur.g + endWeight)
+                    if (results.size >= limit) break
+                }
+            }
+
+            val k = nodeKey[node]
+            if (k >= 0) {
+                val baseRow = node * keyCount
+                val boundaryWeight = if (canEnd) endWeight - params.pauseBonus * pause[i] else 0f
+                val intraRepeatEdge = intraRepeatEdgeCost(pause[i])
+
+                if (!cur.repeatUsed) {
+                    val c = charArr[node]
+                    val target = childAt[baseRow + k]
+                    if (target >= 0) {
+                        val h = remMove[i][target]
+                        if (h.isFinite()) {
+                            val g = cur.g + intraRepeatEdge
+                            pq.add(AStarState(i, target, true, g, g + h, cur.code + c))
+                        }
+                    }
+                    if (canEnd) {
+                        val target0 = rootChild[k]
+                        if (target0 >= 0) {
+                            val h = remMove[i][target0]
+                            if (h.isFinite()) {
+                                val g = cur.g + repeatEdge + boundaryWeight
+                                pq.add(AStarState(i, target0, true, g, g + h, cur.code + c))
+                            }
+                        }
+                    }
+                }
+
+                val strictMaxJ = straightUntil[i]
+                val maxJ = relaxedStraightUntil[i]
+                for (j in i + 1..maxJ) {
+                    val candidatesAtJ = nearKeys[j]
+                    val remJ = rem[j]
+                    val secondaryPenalty = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    for (idx in candidatesAtJ.indices) {
+                        val next = candidatesAtJ[idx]
+                        if (next == k) continue
+                        val target = childAt[baseRow + next]
+                        val target0 = if (canEnd) rootChild[next] else -1
+                        if (target < 0 && target0 < 0) continue
+                        val h1 = if (target >= 0) remJ[target] else Float.POSITIVE_INFINITY
+                        val h0 = if (target0 >= 0) remJ[target0] else Float.POSITIVE_INFINITY
+                        if (!h1.isFinite() && !h0.isFinite()) continue
+                        val stepEdge = segmentCost(px, py, i, j, k, next, step) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty
+                        val c = keys[next]
+                        if (h1.isFinite()) {
+                            val g = cur.g + stepEdge
+                            pq.add(AStarState(j, target, false, g, g + h1, cur.code + c))
+                        }
+                        if (h0.isFinite()) {
+                            val g = cur.g + stepEdge + boundaryWeight
+                            pq.add(AStarState(j, target0, false, g, g + h0, cur.code + c))
+                        }
+                    }
+                }
+            }
+            if (pq.size > maxQueueSize) {
+                val kept = ArrayList<AStarState>(maxQueueSize / 2)
+                repeat(maxQueueSize / 2) { pq.poll()?.let(kept::add) }
+                pq.clear()
+                pq.addAll(kept)
+            }
+        }
+        return results
+    }
+
+    /** 单音节在轨迹上的一条晶格边：从给定起点帧出发，结束于 [endFrame]，对应音节 [sylId]。 */
+    internal data class SyllableSpan(
+        val endFrame: Int,
+        val sylId: Int,
+        val lastKey: Int,
+        val cost: Float,
+    )
+
+    /** 供 P1 联合束搜索与经典兜底共享的轨迹网格与反向精确剩余代价表。 */
+    internal inner class LatticeContext(
+        val px: FloatArray,
+        val py: FloatArray,
+        val pause: FloatArray,
+        val step: Float,
+        val nearKeys: Array<IntArray>,
+        val straightUntil: IntArray,
+        val relaxedStraightUntil: IntArray,
+        val remMove: Array<FloatArray>,
+        val rem: Array<FloatArray>,
+        val bestGlobalCost: Float,
+    ) {
+        val n: Int get() = px.size
+        val last: Int get() = px.size - 1
+        val keyCount: Int get() = this@SyllableGlide.keyCount
+        val repeatEdgeCost: Float get() = params.keyCost + params.repeatCost
+
+        private val spanCache = arrayOfNulls<List<SyllableSpan>>(px.size * keys.size)
+        private val minRemBoundaryCache = FloatArray(px.size * keys.size) { Float.NaN }
+
+        fun startHitCost(frame: Int, keyIdx: Int): Float =
+            params.hitWeight * dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx])
+
+        fun moveTransitionCost(fromFrame: Int, toFrame: Int, fromKey: Int, toKey: Int): Float {
+            val secondaryPenalty = if (toFrame > straightUntil[fromFrame]) SECONDARY_STRAIGHT_PENALTY else 0f
+            return segmentCost(px, py, fromFrame, toFrame, fromKey, toKey, step) + params.keyCost +
+                params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) + secondaryPenalty
+        }
+
+        fun minRemainingAfterBoundary(frame: Int, prevKey: Int): Float {
+            if (frame >= last) return 0f
+            val slot = frame * keyCount + prevKey
+            val cached = minRemBoundaryCache[slot]
+            if (!cached.isNaN()) return cached
+            var best = Float.POSITIVE_INFINITY
+            val strictMaxJ = straightUntil[frame]
+            val maxJ = relaxedStraightUntil[frame]
+            for (j in frame + 1..maxJ) {
+                val cands = nearKeys[j]
+                val remJ = rem[j]
+                val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                for (idx in cands.indices) {
+                    val next = cands[idx]
+                    if (next == prevKey) continue
+                    val target = rootChild[next]
+                    if (target < 0) continue
+                    val r = remJ[target]
+                    if (r.isFinite()) {
+                        val est = params.keyCost + secPen + r
+                        if (est < best) best = est
+                    }
+                }
+            }
+            val repTarget = rootChild[prevKey]
+            if (repTarget >= 0) {
+                val r = remMove[frame][repTarget]
+                if (r.isFinite()) {
+                    val est = repeatEdgeCost + r
+                    if (est < best) best = est
+                }
+            }
+            minRemBoundaryCache[slot] = best
+            return best
+        }
+
+        /** 按需提取从 ([startFrame], [firstKey]) 出发的全部可行单音节边，并按起点缓存；按「累计代价+剩余下界」筛选避免短边挤满。 */
+        fun syllablesFrom(startFrame: Int, firstKey: Int, slack: Float = 3.2f): List<SyllableSpan> {
+            val slot = startFrame * keyCount + firstKey
+            spanCache[slot]?.let { return it }
+            val startNode = rootChild[firstKey]
+            if (startNode < 0) {
+                spanCache[slot] = emptyList()
+                return emptyList()
+            }
+            val baseRem = rem[startFrame][startNode]
+            if (!baseRem.isFinite()) {
+                spanCache[slot] = emptyList()
+                return emptyList()
+            }
+            val cutoff = baseRem + slack
+            val bestByEndSyl = HashMap<Long, SyllableSpan>(24)
+
+            fun dfs(frame: Int, node: Int, accCost: Float, repeatUsed: Boolean) {
+                val endWeight = syllableCostArr[node]
+                if (!endWeight.isNaN()) {
+                    val sylId = syllableIdArr[node]
+                    if (sylId >= 0) {
+                        val boundaryWeight = if (frame < last) endWeight - params.pauseBonus * pause[frame] else endWeight
+                        val total = accCost + boundaryWeight
+                        val key = (frame.toLong() shl 16) or (sylId.toLong() and 0xFFFFL)
+                        val old = bestByEndSyl[key]
+                        if (old == null || total < old.cost) {
+                            bestByEndSyl[key] = SyllableSpan(frame, sylId, nodeKey[node], total)
+                        }
+                    }
+                }
+                if (!hasChildArr[node]) return
+                val k = nodeKey[node]
+                if (k < 0) return
+                val baseRow = node * keyCount
+
+                if (!repeatUsed) {
+                    val repTarget = childAt[baseRow + k]
+                    if (repTarget >= 0) {
+                        val r = remMove[frame][repTarget]
+                        val nextCost = accCost + intraRepeatEdgeCost(pause[frame])
+                        if (r.isFinite() && nextCost + r <= cutoff) {
+                            dfs(frame, repTarget, nextCost, true)
+                        }
+                    }
+                }
+
+                if (frame >= last) return
+                val strictMaxJ = straightUntil[frame]
+                val maxJ = relaxedStraightUntil[frame]
+                for (j in frame + 1..maxJ) {
+                    val cands = nearKeys[j]
+                    val remJ = rem[j]
+                    val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    for (idx in cands.indices) {
+                        val next = cands[idx]
+                        if (next == k) continue
+                        val target = childAt[baseRow + next]
+                        if (target < 0) continue
+                        val r = remJ[target]
+                        if (!r.isFinite()) continue
+                        val nextCost = accCost + segmentCost(px, py, frame, j, k, next, step) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen
+                        if (nextCost + r <= cutoff) {
+                            dfs(j, target, nextCost, false)
+                        }
+                    }
+                }
+            }
+
+            dfs(startFrame, startNode, 0f, false)
+            val result = if (bestByEndSyl.isEmpty()) {
+                emptyList()
+            } else {
+                bestByEndSyl.values
+                    .sortedBy { sp -> sp.cost + minRemainingAfterBoundary(sp.endFrame, sp.lastKey) }
+                    .take(28)
+            }
+            spanCache[slot] = result
+            return result
+        }
+    }
+
+    /**
+     * 构建轨迹网格与反向精确剩余代价表，供 P1 联合束搜索与经典兜底共享。
+     * 外层按 nearKeys[i] 枚举键、将 segmentCost 提到节点循环外并配合扁平子表，消除长句 40ms+ 瓶颈。
+     */
+    internal fun buildLatticeContext(
+        xs: FloatArray,
+        ys: FloatArray,
+        ts: LongArray? = null,
+        deadlineNs: Long = Long.MAX_VALUE,
+    ): LatticeContext? {
+        if (xs.size < 2 || xs.size != ys.size) return null
         val unit = keyboard.keyUnit
-        val (px, py) = resampleByStep(FloatArray(xs.size) { xs[it] / unit }, FloatArray(ys.size) { ys[it] / unit })
+        val (px, py, pause) = resampleWithPause(
+            FloatArray(xs.size) { xs[it] / unit },
+            FloatArray(ys.size) { ys[it] / unit },
+            ts,
+        )
         val n = px.size
-        val step = if (n > 1) pathLength(px, py) / (n - 1) else 0f
-        if (n < 2) return emptyList()
-        // 每个轨迹点附近的键（键号）与命中代价。
+        if (n < 2) return null
+        val step = pathLength(px, py) / (n - 1)
         val nearKeys = Array(n) { i ->
             keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= params.hitRadius }.toIntArray()
         }
-        // 从 i 出发轨迹大致还是直线的最远位置：两命中点之间只能是一段直线，拐弯处要另起一键。
         val straightUntil = IntArray(n) { i ->
             var j = i + 1
             while (j < n && maxDeviation(px, py, i, j) <= params.straightTolerance &&
                 (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= params.straightTolerance) j++
             j - 1
         }
-        val nodes = char.size
-        val cost = Array(n) { FloatArray(nodes) { Float.POSITIVE_INFINITY } }
-        // 回溯：上一个命中点的位置与节点，-1 表示起点。
-        val fromI = Array(n) { IntArray(nodes) { -1 } }
-        val fromNode = Array(n) { IntArray(nodes) { -1 } }
-        for (k in nearKeys[0]) {
-            val node = children[0][keys[k]] ?: continue
-            cost[0][node] = min(cost[0][node], params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k]))
+        val strictCtx = runBackwardDp(px, py, pause, step, nearKeys, straightUntil, straightUntil, deadlineNs)
+        val relaxedTolerance = max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE)
+        if (!isFixedTwoKey || relaxedTolerance <= params.straightTolerance) {
+            return strictCtx
         }
-        for (i in 0 until n) {
-            // 连按同一个键：位置不动，再认一次。另起音节时目标是根下的节点（编号更小），先单独做完。
-            for (node in 1 until nodes) {
-                val here = cost[i][node]
-                if (here.isFinite()) relax(cost, fromI, fromNode, i, node, i, keyIndex(char[node]), here + params.keyCost + params.repeatCost)
-            }
-            for (node in 1 until nodes) {
-                val here = cost[i][node]
-                if (!here.isFinite()) continue
-                val k = keyIndex(char[node])
-                for (j in i + 1..straightUntil[i]) {
-                    for (next in nearKeys[j]) {
-                        if (next == k) continue
-                        val value = here + segmentCost(px, py, i, j, k, next, step) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next])
-                        relax(cost, fromI, fromNode, i, node, j, next, value)
-                    }
+        // 严格 0.50 路径已连通且代价健康时直接返回，零额外分支开销、绝不拖累短句 Top-1；
+        // 仅在严格图断路（或整笔几何代价明显偏高）时，启用 0.50..0.65 带罚次级弯边救回圆角断路轨迹。
+        val needRelaxedFallback = strictCtx == null || strictCtx.bestGlobalCost > (n - 1) * RELAXED_TRIGGER_COST_PER_FRAME
+        if (!needRelaxedFallback) return strictCtx
+        val relaxedStraightUntil = IntArray(n) { i ->
+            var j = straightUntil[i] + 1
+            while (j < n && maxDeviation(px, py, i, j) <= relaxedTolerance &&
+                (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= relaxedTolerance) j++
+            j - 1
+        }
+        return runBackwardDp(px, py, pause, step, nearKeys, straightUntil, relaxedStraightUntil, deadlineNs) ?: strictCtx
+    }
+
+    private fun runBackwardDp(
+        px: FloatArray,
+        py: FloatArray,
+        pause: FloatArray,
+        step: Float,
+        nearKeys: Array<IntArray>,
+        straightUntil: IntArray,
+        relaxedStraightUntil: IntArray,
+        deadlineNs: Long,
+    ): LatticeContext? {
+        val n = px.size
+        val nodes = charArr.size
+        val last = n - 1
+        val remMove = Array(n) { FloatArray(nodes) { Float.POSITIVE_INFINITY } }
+        val rem = Array(n) { FloatArray(nodes) { Float.POSITIVE_INFINITY } }
+
+        val remMoveLast = remMove[last]
+        val remLast = rem[last]
+        for (k in nearKeys[last]) {
+            for (node in nodesByKey[k]) {
+                val endWeight = syllableCostArr[node]
+                if (!endWeight.isNaN()) {
+                    remMoveLast[node] = endWeight
+                    remLast[node] = endWeight
                 }
             }
         }
-        val last = n - 1
-        val ends = (0 until nodes).filter { !syllableCost[it].isNaN() && cost[last][it].isFinite() }
-            .sortedBy { cost[last][it] + syllableCost[it] }
-        val scored = ArrayList<ScoredCode>()
-        val seen = LinkedHashSet<String>()
-        for (end in ends) {
-            val code = backtrack(fromI, fromNode, last, end)
-            if (!seen.add(code)) continue
-            scored += ScoredCode(code, cost[last][end] + syllableCost[end])
-            if (scored.size >= limit) break
+
+        val repeatEdge = params.keyCost + params.repeatCost
+        for (i in last downTo 0) {
+            if ((i and 15) == 0 && System.nanoTime() >= deadlineNs) return null
+            val nearI = nearKeys[i]
+            if (nearI.isEmpty()) continue
+            val remMoveI = remMove[i]
+            val remI = rem[i]
+            val pauseBonusI = params.pauseBonus * pause[i]
+            val intraRepeatEdge = intraRepeatEdgeCost(pause[i])
+            val strictMaxJ = straightUntil[i]
+            val maxJ = relaxedStraightUntil[i]
+
+            for (kIdx in nearI.indices) {
+                val k = nearI[kIdx]
+                val kNodes = nodesByKey[k]
+                if (kNodes.isEmpty()) continue
+                for (j in i + 1..maxJ) {
+                    val candidatesAtJ = nearKeys[j]
+                    val remJ = rem[j]
+                    val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    for (idx in candidatesAtJ.indices) {
+                        val next = candidatesAtJ[idx]
+                        if (next == k) continue
+                        val stepEdge = segmentCost(px, py, i, j, k, next, step) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen
+                        val rootTarget = rootChild[next]
+                        val rootRem = if (rootTarget >= 0) remJ[rootTarget] else Float.POSITIVE_INFINITY
+                        val rootHasRem = rootRem.isFinite()
+                        for (nIdx in kNodes.indices) {
+                            val node = kNodes[nIdx]
+                            var best = remMoveI[node]
+                            val target = childAt[node * keyCount + next]
+                            if (target >= 0) {
+                                val r = remJ[target]
+                                if (r.isFinite()) {
+                                    val cand = stepEdge + r
+                                    if (cand < best) best = cand
+                                }
+                            }
+                            if (rootHasRem) {
+                                val endW = syllableCostArr[node]
+                                if (!endW.isNaN()) {
+                                    val cand = stepEdge + endW - pauseBonusI + rootRem
+                                    if (cand < best) best = cand
+                                }
+                            }
+                            remMoveI[node] = best
+                        }
+                    }
+                }
+
+                // 写入 remI 并做同位置至多一次重复松弛（基于 remMoveI，保证 DAG 无环）。
+                val rootSame = rootChild[k]
+                val rootSameRem = if (rootSame >= 0) remMoveI[rootSame] else Float.POSITIVE_INFINITY
+                val rootSameFinite = rootSameRem.isFinite()
+                for (nIdx in kNodes.indices) {
+                    val node = kNodes[nIdx]
+                    var best = min(remI[node], remMoveI[node])
+                    val sameTarget = childAt[node * keyCount + k]
+                    if (sameTarget >= 0) {
+                        val r = remMoveI[sameTarget]
+                        if (r.isFinite()) {
+                            val cand = intraRepeatEdge + r
+                            if (cand < best) best = cand
+                        }
+                    }
+                    if (rootSameFinite) {
+                        val endW = syllableCostArr[node]
+                        if (!endW.isNaN()) {
+                            val cand = repeatEdge + endW - pauseBonusI + rootSameRem
+                            if (cand < best) best = cand
+                        }
+                    }
+                    remI[node] = best
+                }
+            }
         }
-        return scored
+
+        var bestGlobal = Float.POSITIVE_INFINITY
+        for (k in nearKeys[0]) {
+            val target = rootChild[k]
+            if (target < 0) continue
+            val h = rem[0][target]
+            if (h.isFinite()) {
+                val total = params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k]) + h
+                if (total < bestGlobal) bestGlobal = total
+            }
+        }
+        if (!bestGlobal.isFinite()) return null
+        return LatticeContext(px, py, pause, step, nearKeys, straightUntil, relaxedStraightUntil, remMove, rem, bestGlobal)
     }
 
-    /** 从 (i, node) 认到 j 处的 [next] 键：接着当前音节，或当前音节已完整时另起一个音节。 */
-    private fun relax(cost: Array<FloatArray>, fromI: Array<IntArray>, fromNode: Array<IntArray>,
-        i: Int, node: Int, j: Int, next: Int, value: Float) {
-        val c = keys[next]
-        children[node][c]?.let { target -> update(cost, fromI, fromNode, i, node, j, target, value) }
-        if (!syllableCost[node].isNaN()) children[0][c]?.let { target ->
-            update(cost, fromI, fromNode, i, node, j, target, value + syllableCost[node])
-        }
+    /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
+    private fun intraRepeatEdgeCost(pauseVal: Float): Float {
+        val base = params.keyCost + params.repeatCost
+        return if (isFixedTwoKey && pauseVal > 0f) (base - SAME_KEY_DWELL_DISCOUNT * pauseVal).coerceAtLeast(params.keyCost)
+        else base
     }
 
-    private fun update(cost: Array<FloatArray>, fromI: Array<IntArray>, fromNode: Array<IntArray>,
-        i: Int, node: Int, j: Int, target: Int, value: Float) {
-        if (value < cost[j][target]) {
-            cost[j][target] = value
-            fromI[j][target] = i
-            fromNode[j][target] = node
-        }
-    }
+    private class AStarState(
+        val i: Int,
+        val node: Int,
+        val repeatUsed: Boolean,
+        val g: Float,
+        val f: Float,
+        val code: String,
+    )
 
-    private fun backtrack(fromI: Array<IntArray>, fromNode: Array<IntArray>, last: Int, end: Int): String {
-        val letters = StringBuilder()
-        var i = last
-        var node = end
-        while (node > 0) {
-            letters.append(char[node])
-            val previousI = fromI[i][node]
-            val previousNode = fromNode[i][node]
-            if (previousI < 0) break
-            i = previousI; node = previousNode
-        }
-        return letters.reverse().toString()
-    }
-
-    private fun keyIndex(c: Char): Int = keys.indexOf(c)
-
-    /**
-     * i..j 之间各点到两键中心连线的距离按步长累加（偏离的面积），再加上轨迹比弦长多走的路：
-     * 沿同一条线折返（y→u→y）离连线不远，只有多走的路看得出来，折返处必须认一个键。
-     */
     private fun segmentCost(px: FloatArray, py: FloatArray, i: Int, j: Int, a: Int, b: Int, step: Float): Float {
         var sum = 0f
         for (m in i + 1 until j) sum += pointToSegment(px[m], py[m], keyX[a], keyY[a], keyX[b], keyY[b])
@@ -177,23 +595,25 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
     }
 
     companion object {
-        /** 重采样步长（键宽）；轨迹很长时放大，点数不超过 [MAX_POINTS]。 */
         const val STEP = 0.25f
-        const val MAX_POINTS = 120
-        /** 命中点离键中心最远多少（键宽）。 */
+        const val MAX_POINTS = 260
         const val HIT_RADIUS = 1.0f
         const val HIT_WEIGHT = 1.5f
         const val SEGMENT_WEIGHT = 1.5f
-        /** 每认一个键的代价：直线路过的键不该算进来。 */
         const val KEY_COST = 0.45f
         const val REPEAT_COST = 0.6f
         const val DETOUR_WEIGHT = 3.0f
         const val SYLLABLE_COST = 0.2f
         const val SYLLABLE_PRIOR = 0.6f
-        /** 两命中点之间轨迹离弦的最大距离（键宽），超过就是拐了弯。 */
-        const val STRAIGHT_TOLERANCE = 0.5f
-        /** CyIME 这一版解码器不用速度停顿特征，这个值目前不参与计算，只为与自学习参数结构对齐而保留。 */
         const val PAUSE_BONUS = 0.22f
+        const val STRAIGHT_TOLERANCE = 0.5f
+        /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
+        const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f
+        const val SECONDARY_STRAIGHT_PENALTY = 0.48f
+        /** 仅当严格 0.50 路径断路或均帧代价超过该阈值时才回退启用 0.65 次级弯边。 */
+        private const val RELAXED_TRIGGER_COST_PER_FRAME = 0.42f
+        /** 双拼同键音节（如 ee/ii/vv）局部减速停留时的 repeatCost 最大抵扣量。 */
+        const val SAME_KEY_DWELL_DISCOUNT = 0.30f
 
         private fun dist(ax: Float, ay: Float, bx: Float, by: Float): Float {
             val dx = ax - bx; val dy = ay - by
@@ -219,12 +639,41 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
             return worst
         }
 
-        /** 按弧长每 [STEP] 取一点（首尾必取）。 */
         internal fun resampleByStep(xs: FloatArray, ys: FloatArray): Pair<FloatArray, FloatArray> {
             val total = pathLength(xs, ys)
             val step = max(STEP, total / (MAX_POINTS - 1))
             val count = max(2, (total / step).toInt() + 1)
             return GlideDecoder.resampleTo(xs, ys, count)
+        }
+
+        internal fun resampleWithPause(xs: FloatArray, ys: FloatArray, ts: LongArray?): Triple<FloatArray, FloatArray, FloatArray> {
+            val (px, py) = resampleByStep(xs, ys)
+            val n = px.size
+            val pause = FloatArray(n)
+            if (ts == null || ts.size != xs.size || xs.size < 3) return Triple(px, py, pause)
+
+            val segSpeed = FloatArray(xs.size - 1)
+            val cumDist = FloatArray(xs.size)
+            for (k in 0 until xs.size - 1) {
+                val d = dist(xs[k], ys[k], xs[k + 1], ys[k + 1])
+                cumDist[k + 1] = cumDist[k] + d
+                val dtMs = (ts[k + 1] - ts[k]).coerceAtLeast(1L).toFloat()
+                segSpeed[k] = d / dtMs
+            }
+            val sortedSpeeds = segSpeed.filter { it > 0f }.sorted()
+            val medianSpeed = sortedSpeeds.getOrNull(sortedSpeeds.size / 2) ?: return Triple(px, py, pause)
+            if (medianSpeed <= 0f) return Triple(px, py, pause)
+
+            val total = cumDist.last()
+            if (total <= 0f) return Triple(px, py, pause)
+            var origIdx = 0
+            for (i in 0 until n) {
+                val targetD = total * i / max(1, n - 1)
+                while (origIdx < cumDist.size - 2 && cumDist[origIdx + 1] < targetD) origIdx++
+                val v = segSpeed[origIdx]
+                pause[i] = ((medianSpeed - v) / medianSpeed).coerceIn(0f, 1f)
+            }
+            return Triple(px, py, pause)
         }
     }
 }

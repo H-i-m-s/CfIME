@@ -48,10 +48,9 @@ class GlideDecoder(
     private val maxEndpoint: Float = MAX_ENDPOINT,
     /** 中文：另按音节逐键认一遍（[SyllableGlide]），词表里没有的连划（如「印度一」）也能出整串编码。 */
     syllables: List<String>? = null,
+    syllableParams: SyllableGlideParams = SyllableGlideParams(),
     /** 轨迹至少多长（键宽）才认；九键另给（[T9Glide.MIN_PATH]）。 */
     private val minPath: Float = MIN_PATH_KEYS,
-    /** 中文音节逐键识别的权重：默认取内置基线，本地自学习可传调优后的那一份。 */
-    private val syllableParams: SyllableGlideParams = SyllableGlideParams(),
 ) {
     private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, syllableParams) }
     /** [shape] 是合并相邻重复字母后的写法，形状相同的词只比一次。 */
@@ -88,9 +87,23 @@ class GlideDecoder(
     }
 
     val size: Int get() = templates.size
+    internal fun syllableList(): List<String>? = syllableGlide?.syllableList
+    internal fun syllableToId(): Map<String, Int>? = syllableGlide?.syllableToId
 
     /** [xs]/[ys] 为与键中心同一坐标系的轨迹点；轨迹过短或没有足够接近的词时返回空表。 */
-    fun decode(xs: FloatArray, ys: FloatArray, limit: Int = 6): List<GlideCandidate> {
+    fun decode(xs: FloatArray, ys: FloatArray, limit: Int = 6, ts: LongArray? = null): List<GlideCandidate> =
+        decodeWithJointLm(xs, ys, limit, ts)
+
+    internal fun decodeWithJointLm(
+        xs: FloatArray,
+        ys: FloatArray,
+        limit: Int = 6,
+        ts: LongArray? = null,
+        wordTrie: ChineseWordTrie? = null,
+        lm: com.kingzcheung.xime.speech.WordLanguageModel? = null,
+        leftContext: String? = null,
+        isPreview: Boolean = false,
+    ): List<GlideCandidate> {
         if (xs.size < 2 || xs.size != ys.size) return emptyList()
         val unit = keyboard.keyUnit
         val qx = FloatArray(xs.size) { xs[it] / unit }
@@ -137,33 +150,159 @@ class GlideDecoder(
             results += GlideCandidate(template.word, cost, geometry)
             if (kept.size < limit) kept += cost else if (cost < kept.peek()) { kept.poll(); kept += cost }
         }
-        // 按音节认出的编码不在词表里时，与词表结果用同一把尺子（形状 + 起止点）比，词频按比词表最后一名还差算。
-        // 直线路过的键加不加，形状几乎一样，按音节识别自己的名次（[SYLLABLE_RANK_COST]）分先后。
-        syllableGlide?.decode(xs, ys)?.forEachIndexed { rank, code ->
-            if (code in known || code.length > MAX_WORD) return@forEachIndexed
+        // 联合束与经典兜底共享同一份 LatticeContext，整笔最多构建一次反向 DP 表。
+        val isFixedTwoKey = syllableGlide?.isFixedTwoKey == true
+        val syllableBudget = if (isFixedTwoKey && !isPreview) max(limit * 2 + 4, 24) else max(limit * 2, 12)
+        val latticeCtx = syllableGlide?.buildLatticeContext(xs, ys, ts)
+        val jointBeam = if (latticeCtx != null && wordTrie != null) {
+            ChineseLatticeBeam.decodeFromContext(
+                ctx = latticeCtx,
+                wordTrie = wordTrie,
+                lm = lm,
+                leftContext = leftContext,
+                limit = syllableBudget,
+                beamWidth = if (isPreview) ChineseLatticeBeam.PREVIEW_BEAM_WIDTH else ChineseLatticeBeam.RELEASE_BEAM_WIDTH,
+                budgetMs = if (isPreview) 10L else 18L,
+            )
+        } else emptyList()
+        val scoredSyllables = if (jointBeam.size >= syllableBudget || latticeCtx == null) {
+            jointBeam
+        } else {
+            val fallback = syllableGlide.decodeScoredFromContext(latticeCtx, limit = syllableBudget)
+            if (jointBeam.isEmpty()) fallback
+            else {
+                val seen = jointBeam.mapTo(HashSet(syllableBudget * 2)) { it.code }
+                val basePenalty = (jointBeam.lastOrNull()?.cost ?: 0f) + 0.35f
+                val minFb = fallback.firstOrNull()?.cost ?: 0f
+                jointBeam + fallback.filter { seen.add(it.code) }.map {
+                    ScoredCode(it.code, basePenalty + (it.cost - minFb))
+                }.take(syllableBudget - jointBeam.size)
+            }
+        }
+        val strokePathLen = pathLength(qx, qy)
+        val leadShapeLen = scoredSyllables.firstOrNull()?.code?.let { collapseRepeats(it).length } ?: 0
+        val hasLongTwoKey = isFixedTwoKey && scoredSyllables.any { it.code.length >= 12 }
+        val veryLongSentence = leadShapeLen > 24
+        // 整笔统一采样尺度与词表外先验（不再在同一笔内混用 32/64 点和 1.5/0.8 先验），
+        // 既避免错误短码领跑把长句拖进 32 点短档（由轨迹弧长或存在长码共同触发 64 点），又避免 6 字噪声码靠先验差反压 4–5 字正解。
+        val longSentence = !veryLongSentence && (leadShapeLen > 10 || (hasLongTwoKey && strokePathLen >= 6.5f))
+        val sampleCount = when {
+            veryLongSentence -> VERY_LONG_SAMPLES
+            longSentence -> LONG_SAMPLES
+            else -> SAMPLES
+        }
+        val (rx, ry) = if (sampleCount != SAMPLES) resampleTo(qx, qy, sampleCount) else (sx to sy)
+        val maxShape = when {
+            veryLongSentence -> VERY_LONG_MAX_SHAPE
+            longSentence -> LONG_MAX_SHAPE
+            else -> MAX_SHAPE
+        }
+        val unlistedPrior = if (sampleCount != SAMPLES) LONG_UNLISTED_PRIOR else UNLISTED_PRIOR
+        val shapesN = if (sampleCount != SAMPLES) HashMap<String, Float>() else shapes
+        val bestSyllableCost = scoredSyllables.firstOrNull()?.cost ?: 0f
+        var bestJointGeom = Float.POSITIVE_INFINITY
+        var bestJointLm = Float.POSITIVE_INFINITY
+        for (sc in scoredSyllables) {
+            if (sc.fromJointBeam) {
+                if (sc.geomCost < bestJointGeom) bestJointGeom = sc.geomCost
+                if (sc.lmCost < bestJointLm) bestJointLm = sc.lmCost
+            }
+        }
+        val resultIdxByWord = HashMap<String, Int>(results.size * 2)
+        val shapeCounts = HashMap<String, Int>()
+        for (i in results.indices) {
+            val existing = results[i]
+            resultIdxByWord[existing.word] = i
+            val s = collapseRepeats(existing.word)
+            shapeCounts[s] = (shapeCounts[s] ?: 0) + 1
+        }
+        var jointSameShapeReserved = 0
+        val longTwoKeyCodes = HashSet<String>()
+        scoredSyllables.forEachIndexed { rank, scored ->
+            val code = scored.code
+            if (code.length > MAX_SENTENCE_KEYS) return@forEachIndexed
+            val spreadCost = if (scored.fromJointBeam && bestJointGeom.isFinite() && bestJointLm.isFinite()) {
+                val geomSpread = ((scored.geomCost - bestJointGeom) * JOINT_GEOM_SPREAD_WEIGHT).coerceIn(0f, 0.8f)
+                val lmSpread = ((scored.lmCost - bestJointLm) * JOINT_LM_SPREAD_WEIGHT).coerceIn(0f, 0.9f)
+                geomSpread + lmSpread
+            } else {
+                ((scored.cost - bestSyllableCost) * SYLLABLE_SPREAD_WEIGHT).coerceIn(0f, 1.2f)
+            }
+
+            // 若同码已由模板路入池，合并联合束的语言证据而不是直接跳过，避免丢失 Trigram 扶正优势。
+            val existingIdx = resultIdxByWord[code]
+            if (existingIdx != null) {
+                if (scored.fromJointBeam && bestJointLm.isFinite()) {
+                    val prev = results[existingIdx]
+                    val lmBonus = (0.18f - ((scored.lmCost - bestJointLm) * JOINT_LM_SPREAD_WEIGHT).coerceIn(0f, 0.36f))
+                        .coerceIn(-0.18f, 0.18f)
+                    results[existingIdx] = prev.copy(cost = prev.cost - lmBonus)
+                }
+                return@forEachIndexed
+            }
+
             val shape = collapseRepeats(code)
-            // 末尾多按几下同一个键（naer / naerrr）划出来一模一样，只留名次靠前的那串。
-            if (results.any { collapseRepeats(it.word) == shape }) return@forEachIndexed
+            val currentShapeCount = shapeCounts[shape] ?: 0
+            // 联合束前 2 名允许突破一次模板路占满的同形配额，避免被单模板词挤出候选池。
+            val allowExtraJoint = scored.fromJointBeam && rank < 2 && jointSameShapeReserved < 2
+            if (currentShapeCount >= MAX_SAME_SHAPE_CANDIDATES && !allowExtraJoint) return@forEachIndexed
+
+            val isLongTwoKey = isFixedTwoKey && code.length >= 12
             val px = FloatArray(shape.length) { keyboard.centers.getValue(shape[it]).first / unit }
             val py = FloatArray(shape.length) { keyboard.centers.getValue(shape[it]).second / unit }
-            val (tx, ty) = resample(px, py)
-            val start = hypot(sx[0] - tx[0], sy[0] - ty[0])
-            val end = hypot(sx[last] - tx[last], sy[last] - ty[last])
+            val (tx, ty) = resampleTo(px, py, sampleCount)
+            val start = hypot(rx[0] - tx[0], ry[0] - ty[0])
+            val end = hypot(rx[sampleCount - 1] - tx[sampleCount - 1], ry[sampleCount - 1] - ty[sampleCount - 1])
             if (start > maxEndpoint || end > maxEndpoint) return@forEachIndexed
-            val dtw = shapes.getOrPut(shape) { dtw(sx, sy, tx, ty) }
-            if (dtw > MAX_SHAPE) return@forEachIndexed
-            val geometry = dtw + (start + end) / 2f * ENDPOINT_WEIGHT
-            results += GlideCandidate(code, geometry + UNLISTED_PRIOR * PRIOR_WEIGHT + rank * SYLLABLE_RANK_COST, geometry, listed = false)
+            val dtwScore = if (sampleCount != SAMPLES) {
+                shapesN.getOrPut(shape) { dtwN(rx, ry, tx, ty, sampleCount, maxShape) }
+            } else {
+                shapes.getOrPut(shape) { dtw(sx, sy, tx, ty) }
+            }
+            if (dtwScore > maxShape) return@forEachIndexed
+            val geometry = dtwScore + (start + end) / 2f * ENDPOINT_WEIGHT
+            val isKnown = code in known
+            val priorPenalty = if (isKnown) PRIOR_WEIGHT * 0.5f else unlistedPrior * PRIOR_WEIGHT
+            resultIdxByWord[code] = results.size
+            results += GlideCandidate(
+                word = code,
+                cost = geometry + priorPenalty + spreadCost + rank * SYLLABLE_TIE_COST,
+                shape = geometry,
+                listed = isKnown,
+            )
+            if (isLongTwoKey) longTwoKeyCodes.add(code)
+            shapeCounts[shape] = currentShapeCount + 1
+            if (currentShapeCount >= MAX_SAME_SHAPE_CANDIDATES) jointSameShapeReserved++
         }
-        return results.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word }).take(limit)
+        val sorted = results.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
+        if (!isFixedTwoKey || limit < 6 || longTwoKeyCodes.isEmpty() || sorted.size <= limit) {
+            return sorted.take(limit)
+        }
+        // 双拼长句（≥6 音节）在完整帧覆盖并过 DTW 门槛的前提下，于末尾最多预留 2 个竞争名额送入后级 Rime 重排，不抢占前 3 名。
+        val top = sorted.take(limit).toMutableList()
+        val missingLongs = sorted.drop(limit).filter { it.word in longTwoKeyCodes }.take(LONG_RESERVE_SLOTS)
+        if (missingLongs.isEmpty()) return top
+        var replaceAt = top.lastIndex
+        for (longCand in missingLongs) {
+            while (replaceAt >= 3 && top[replaceAt].word in longTwoKeyCodes) replaceAt--
+            if (replaceAt < 3) break
+            top[replaceAt] = longCand
+            replaceAt--
+        }
+        return top
     }
 
     companion object {
         const val SAMPLES = 32
+        const val LONG_SAMPLES = 64
+        const val VERY_LONG_SAMPLES = 96
         const val MAX_WORD = 20
+        const val MAX_SENTENCE_KEYS = 72
         const val MIN_PATH_KEYS = 0.75f
         const val MAX_ENDPOINT = 1.0f
         const val MAX_SHAPE = 1.0f
+        const val LONG_MAX_SHAPE = 1.2f
+        const val VERY_LONG_MAX_SHAPE = 1.35f
         const val ENDPOINT_WEIGHT = 0.35f
         /** 下界与 DTW 求和顺序不同，浮点误差留一点余量，保证筛掉的词 DTW 算完也一定超过 bound。 */
         private const val BOUND_SLACK = 1e-4f
@@ -171,7 +310,16 @@ class GlideDecoder(
         const val PRIOR_WEIGHT = 0.2f
         /** 词表外、按音节认出的编码的词频先验（词表内 0～1）。 */
         const val UNLISTED_PRIOR = 1.5f
+        /** 长句（>10 键）必然不在 3 万词表内，适度降低词表外先验惩罚避免被短词压制。 */
+        const val LONG_UNLISTED_PRIOR = 0.8f
         const val SYLLABLE_RANK_COST = 0.05f
+        const val SYLLABLE_SPREAD_WEIGHT = 0.08f
+        const val JOINT_GEOM_SPREAD_WEIGHT = 0.04f
+        /** 保留联合束中 Trigram LM 的相对分差（约 0.028/nat），避免被二次 0.08 缩放稀释。 */
+        const val JOINT_LM_SPREAD_WEIGHT = 0.35f
+        const val SYLLABLE_TIE_COST = 0.005f
+        const val MAX_SAME_SHAPE_CANDIDATES = 2
+        private const val LONG_RESERVE_SLOTS = 2
 
         internal fun collapseRepeats(word: String): String = buildString {
             for (char in word) if (isEmpty() || last() != char) append(char)
@@ -254,9 +402,11 @@ class GlideDecoder(
          * 一整行都超过 [bound]（不超过 [MAX_SHAPE]）时提前结束、当作筛掉：累计代价逐行只增不减，
          * 最后的结果只会更大，这个词反正进不了前几名，排出的候选与算完一样。
          */
-        private fun dtw(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, bound: Float = MAX_SHAPE): Float {
-            val n = SAMPLES
-            val band = max(1, BAND)
+        private fun dtw(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, bound: Float = MAX_SHAPE): Float =
+            dtwN(ax, ay, bx, by, SAMPLES, bound)
+
+        private fun dtwN(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, n: Int, bound: Float): Float {
+            val band = max(1, n / 4)
             var previous = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
             var current = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
             previous[0] = 0f

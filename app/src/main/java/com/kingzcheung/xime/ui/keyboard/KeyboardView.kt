@@ -2807,12 +2807,14 @@ fun KeyboardView(
                         )
                     }
                     is OverlayRoute.Emoji -> EmojiKeyboardLayout(
-                        onDeleteFace = callbacks.onDeleteKaomoji,
                         pickedKaomoji = pickedKaomoji,
+                        // 右下角浮键的删除键跟主键盘删除键共用一套：点按、连删、滑删、上下滑清空/撤回都走按键路由。
+                        onDeleteKey = { key -> callbacks.onKeyPress(key, false) },
+                        onKeyPressDown = callbacks.onKeyPressDown,
+                        onKeyRelease = callbacks.onKeyRelease,
                         onEmojiSelect = { emoji ->
                             onHapticFeedback?.invoke()
                             when (emoji) {
-                                "delete" -> callbacks.onKeyPress("delete", false)
                                 // 表情面板右下角的换行键：和按住 Shift 点回车同一条路，永远换行，不会因为「回车发送」把消息发出去。
                                 "enter" -> callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
                                 else ->

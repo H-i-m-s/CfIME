@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.ui.keyboard.EmojiKeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.expressionFloatingMetrics
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.kingzcheung.xime.data.RecentUsageStore
 import org.junit.After
@@ -99,16 +100,24 @@ class EmojiPanelNavigationTest {
 
     @Test fun minimumPanelUsesOneControlRowAndKeepsTheSameBottomInsetInBothModes() {
         show(com.kingzcheung.xime.data.EmojiData.categories, width = 380, height = 184, bottomPadding = 20)
+        // 浮键尺寸要等表情页把网格区域报上来：先等一帧再量。
+        rule.waitForIdle()
         val panel = rule.onNodeWithTag("emoji-panel").fetchSemanticsNode().boundsInRoot
         val bar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val delete = rule.onNodeWithTag("expression-delete").fetchSemanticsNode().boundsInRoot
         val enter = rule.onNodeWithTag("expression-enter").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue("Controls consume at most one compact row", bar.height <= 40f)
-        // 删除和换行都在右下角、压在表情页上，不再占顶部控制行。
+        // 删除和换行都在右下角、压在表情页上，不再占顶部控制行；各占一格表情的地方，右边缘、底边贴网格。
+        val cell = expressionFloatingMetrics(pages.width - 8f, pages.height)
         org.junit.Assert.assertTrue("Delete floats over the grid", delete.top >= bar.bottom)
-        org.junit.Assert.assertEquals("Both keys sit on the right edge", delete.right, enter.right, 1f)
-        org.junit.Assert.assertEquals("Enter is the bottom one", delete.bottom, enter.top - 4f, 2f)
+        org.junit.Assert.assertEquals("Delete is one emoji cell wide", cell.keyWidth.value, delete.width, 1f)
+        org.junit.Assert.assertEquals("Delete is one emoji row tall", cell.keyHeight.value, delete.height, 1f)
+        org.junit.Assert.assertEquals("Enter is the same size", delete.height, enter.height, 1f)
+        org.junit.Assert.assertEquals("Both keys sit on the grid's right edge", pages.right - 4f, delete.right, 1f)
+        org.junit.Assert.assertEquals("Both keys sit on the grid's right edge", pages.right - 4f, enter.right, 1f)
+        org.junit.Assert.assertEquals("Enter is the bottom one", cell.gap.value, enter.top - delete.bottom, 1f)
+        org.junit.Assert.assertEquals("Enter sits on the grid's bottom edge", pages.bottom, enter.bottom, 1f)
         org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)

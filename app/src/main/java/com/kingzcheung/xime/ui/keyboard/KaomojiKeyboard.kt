@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.data.KaomojiData
@@ -37,6 +38,8 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     leadingTabs: @Composable RowScope.() -> Unit = {},
     onCategoryFeedback: (() -> Unit)? = null,
     picked: ArrayDeque<String> = remember { ArrayDeque() },
+    /** 右下角两个浮键压住的高度：列表末尾留出这么高，最后一排颜文字不会藏在键下面。 */
+    floatingBand: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
@@ -88,7 +91,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             val padding = with(density) { 14.dp.toPx() }
             LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().testTag("kaomoji-grid"),
             // 右下角两个浮键压住的底部：末尾留出那么高，最后一排颜文字不会藏在键下面。
-            contentPadding = PaddingValues(start = 4.dp, top = 2.dp, end = 4.dp, bottom = 2.dp + ExpressionFloatingBand), verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(start = 4.dp, top = 2.dp, end = 4.dp, bottom = 2.dp + floatingBand), verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(faces, key = { it }, span = { face ->
                 val cell = (gridWidth - gap * (maxLineSpan - 1)) / maxLineSpan

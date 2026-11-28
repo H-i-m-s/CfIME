@@ -189,7 +189,7 @@ private fun EnglishInputSection() {
         AutoSpaceLegend("english-punctuation-space-legend", "打 ,", "Hello,", "|", input.englishPunctuationSpace)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.AlternateEmail, "打 @ 时给邮箱后缀",
-            "打 @ 后给出 gmail.com 等常用后缀",
+            "@ 一打完就给出 gmail.com 等常用后缀，点一下补上；接着打的字照常打字",
             checked = input.emailSuffixes, onCheckedChange = { input.copy(emailSuffixes = it).save(context) })
         EmailSuffixLegend(input.emailSuffixes)
     }

@@ -1,8 +1,10 @@
 package com.kingzcheung.xime.service
 
 /**
- * 打 @ 时给常用邮箱后缀（默认开）：光标前是「邮箱名@」时候选栏给 qq.com、163.com 这些，
- * 接着打的字母、数字和点只留开头对得上的（中文键盘下也原样上屏，不进拼音）；点一个补上没打完的那段，不加空格。
+ * 打 @ 时给常用邮箱后缀（默认开）：@ 一上屏候选栏就给 qq.com、163.com 这些，前面不用先打邮箱名。
+ * 后缀只能点选：接着打的字母照常上屏、照常进拼音和英文补全，这一组候选跟着收起来（用户 11-28）。
+ * 数字和点仍会把后缀筛掉（@ 后面顺着数字键能打 163.com），见 [ImeKeyRouter]。
+ * 点一个把光标前的「@ 已经打的」换成「@ 整个后缀」，不加空格。
  * 中文符号面板打的全角 ＠ 也认，选后缀时换成半角 @。只看光标前已有的文字，不联网，不学习。
  */
 internal object EmailSuffixes {
@@ -18,15 +20,16 @@ internal object EmailSuffixes {
         "foxmail.com", "icloud.com", "hotmail.com", "sina.com", "yahoo.com",
     )
 
-    // 邮箱名（字母、数字和 . _ % + -）+ @（中文符号面板给全角 ＠）+ 已经打了的一段后缀，都在光标前的最后。
-    private val pattern = Regex("[A-Za-z0-9._%+-]+([@＠])([A-Za-z0-9.-]*)$")
+    // 邮箱名（字母、数字和 . _ % + -，可以为空：句首、空格后、中文后面打的 @ 也算）+ @（中文符号面板给全角 ＠）
+    // + 输入框里已经打了的一段后缀，都在光标前的最后。
+    private val pattern = Regex("([A-Za-z0-9._%+-]*)([@＠])([A-Za-z0-9.-]*)$")
 
     /** 中文键盘的句号键、全角点：给着后缀时接着打的点按半角 . 上屏。 */
     val DOTS = setOf(".", "。", "．")
 
     /** 光标前正在打邮箱 @ 后面那段时，已经打了的那段（可以是空串）；不是邮箱返回 null。 */
     fun typedDomain(before: CharSequence?): String? =
-        before?.let { pattern.find(it)?.groupValues?.get(2) }
+        before?.let { pattern.find(it)?.groupValues?.get(3) }
 
     /** 开头对得上、还没打完的后缀；[typed] 为空时全部给。 */
     fun matching(typed: String): List<String> =
@@ -47,9 +50,10 @@ internal object EmailSuffixes {
      */
     fun completion(before: CharSequence?, domain: String): Pair<String, String>? {
         val match = before?.let { pattern.find(it) } ?: return null
-        val typed = match.groupValues[2]
+        val at = match.groupValues[2]
+        val typed = match.groupValues[3]
         if (domain !in matching(typed)) return null
-        return match.groupValues[1] + typed to "@" + domain
+        return at + typed to "@" + domain
     }
 
     /** 接着打 [next] 后还有对得上的后缀（[before] 是光标前的文字）。 */

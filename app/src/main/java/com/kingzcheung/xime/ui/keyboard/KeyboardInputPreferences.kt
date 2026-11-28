@@ -205,7 +205,8 @@ data class KeyboardInputPreferences(
     val englishAutoSpace: Boolean = false,
     /** 英文键盘打 , . ? ! : ; 后自动补一个空格（别人请求，默认关）；见 service/EnglishAutoSpace.kt。 */
     val englishPunctuationSpace: Boolean = false,
-    /** 打 @ 时候选栏给常用邮箱后缀（qq.com、gmail.com），默认开（用户 11-03 要求）；见 service/EmailSuffixes.kt。 */
+    /** 打 @ 时候选栏给常用邮箱后缀（qq.com、gmail.com），默认开（用户 11-03 要求）：@ 前不用先打邮箱名，
+     * 后缀只能点选，接着打的字母照常进拼音和英文（用户 11-28）；见 service/EmailSuffixes.kt。 */
     val emailSuffixes: Boolean = true,
     /** 网址、邮箱框一进去就是英文（默认开，原有行为）；关掉后沿用当前语言，密码框照旧锁英文。见 service/EditorSessionInputPolicy.kt。 */
     val addressFieldsEnglish: Boolean = true,

@@ -227,8 +227,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 打 @ 时给邮箱后缀（默认开，见 [EmailSuffixes]）：光标前是「邮箱名@…」就把对得上的后缀放到候选栏；
-     * 接着打的字对不上了就收起这一组。开关关着时不读输入框；密码框、键盘里的面板输入框、打着拼音时不给。主线程调用。
+     * 打 @ 时给邮箱后缀（默认开，见 [EmailSuffixes]）：@ 一上屏就把对得上的后缀放到候选栏，前面不用先打邮箱名；
+     * 接着打的字母归打字，这一组跟着收起来。开关关着时不读输入框；密码框、键盘里的面板输入框、打着拼音时不给。主线程调用。
      */
     private fun offerEmailSuffixes() {
         if (!SettingsPreferences.getPrefsPublic(service).getBoolean(EmailSuffixes.PREF_KEY, true)) return
@@ -383,26 +383,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 候选栏上是邮箱后缀、没在打字时，这个键是不是接着打后缀：数字都算；字母只在中文、日语以外的拼音类键盘算
-     * （英文键盘的字母另有入口）。九键数字是编码，不算。按键队列里调用，只看状态不读输入框。
+     * 候选栏上是邮箱后缀、没在打字时，这个数字键是不是接着打后缀（@163.com 能顺着数字键打出来）。
+     * 字母一律不算：@ 后面接着打的字母归打字（中文进拼音，英文进英文补全），这一组后缀跟着收起来（用户 11-28）。
+     * 九键数字是编码，不算。按键队列里调用，只看状态不读输入框。
      */
-    private fun typesEmailDomainKey(key: String): Boolean {
-        if (key.length != 1) return false
-        val c = key[0]
-        val digit = c in '0'..'9'
-        if (!digit && c !in 'a'..'z' && c !in 'A'..'Z') return false
+    private fun typesEmailDomainDigit(key: String): Boolean {
+        if (key.length != 1 || key[0] !in '0'..'9') return false
         val candidates = service.candidateState.value
         if (!EmailSuffixes.isSuggestionList(candidates.associationCandidates)) return false
         if (candidates.isComposing || candidates.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty()) return false
         val ui = service.uiState.value
         val english = ui.isAsciiMode || ui.inputProfile.typesLettersDirectly
-        if (!digit && english) return false
         if (!english && isT9Schema(ui.currentSchemaId)) return false
         if (!english && ui.inputProfile.language != com.kingzcheung.xime.settings.InputLanguage.CHINESE) return false
         return english || ui.inputProfile.scheme != com.kingzcheung.xime.settings.InputScheme.ZHUYIN
     }
 
-    /** 光标前接上 [text] 还对得上后缀就原样上屏并重新给后缀，返回 true；对不上返回 false，这个键照常处理。主线程调用。 */
+    /** 光标前接上 [text]（数字）还对得上后缀就原样上屏并重新给后缀，返回 true；对不上返回 false，这个键照常处理。主线程调用。 */
     private fun commitEmailDomainKey(text: String): Boolean {
         val ic = service.currentInputConnection ?: return false
         val before = runCatching { ic.getTextBeforeCursor(EmailSuffixes.CONTEXT_LENGTH, 0)?.toString() }.getOrNull()
@@ -1643,8 +1640,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (english && isDirectLetter(key, letterLanguage?.extraLetters.orEmpty())) {
                 val next = withEditor {
                     service.predictionManager.invalidatePendingPredictions()
-                    // 候选栏上是邮箱后缀（刚打了 @）：接着打的字母是后缀的开头，下面只留对得上的。
-                    val emailDomainTyping = EmailSuffixes.isSuggestionList(service.candidateState.value.associationCandidates)
                     val current = service.candidateState.value
                     // 滑行出词后直接点字母：光标仍紧跟那个词时自动补空格；空格、删除或标点之后不补。
                     // 连着划两个词时当前英文词是整对（I'm done），光标仍紧跟这一笔的词就算。
@@ -1682,29 +1677,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         englishCompletionPending = next.pendingEnglishText.takeIf { next.englishReplaceSupported && !service.isSecretEditor() }
                         service.candidateState.value = next.copy(
                             englishFirstCompletionPending = englishCompletionPending != null &&
-                                (current.pendingEnglishText.isEmpty() || afterGlide || current.englishFirstCompletionPending) && !emailDomainTyping,
+                                (current.pendingEnglishText.isEmpty() || afterGlide || current.englishFirstCompletionPending),
                             associationCandidates =
                             if (englishCompletionPending != null) cachedEnglishCompletions(next.pendingEnglishText)
                                 ?: next.associationCandidates else next.associationCandidates)
-                    }
-                    // 打邮箱后缀：只给开头对得上的后缀，不出英文补全；都对不上了照常出英文补全。
-                    // 按光标前的整段后缀筛（打了点以后 qq.c 的 c 才是一个新词）。
-                    val domains = if (next != null && emailDomainTyping && next.englishReplaceSupported && !service.isSecretEditor())
-                        EmailSuffixes.suggestions(runCatching {
-                            service.currentInputConnection?.getTextBeforeCursor(EmailSuffixes.CONTEXT_LENGTH, 0)
-                        }.getOrNull()) else emptyList()
-                    if (next != null && domains.isNotEmpty()) {
-                        englishCompletionPending = null
-                        service.candidateState.value = next.copy(associationCandidates = domains, englishFirstCompletionPending = false)
-                        return@withEditor null
                     }
                     next
                 }
                 if (next != null) requestEnglishCompletions(next)
                 return@command
             }
-            // 给着邮箱后缀时接着打的数字（中文键盘下还有字母）：对得上某个后缀就原样上屏、筛后缀，不进拼音。
-            if (hardwareEvent == null && schemeCode == null && !mergedKey && typesEmailDomainKey(key) &&
+            // 给着邮箱后缀时接着打的数字：对得上某个后缀就原样上屏、筛后缀（字母归打字，见 [typesEmailDomainDigit]）。
+            if (hardwareEvent == null && schemeCode == null && !mergedKey && typesEmailDomainDigit(key) &&
                 withEditor { commitEmailDomainKey(if (isShifted) key.uppercase() else key) }) return@command
             // 下面会先清掉联想（含邮箱后缀）；数字键盘走计算器那条路时要知道按键前是不是正给着后缀。
             val priorCandidates = service.candidateState.value

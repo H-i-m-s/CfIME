@@ -8,16 +8,18 @@ import org.junit.Test
 
 class EmailSuffixesTest {
     @Test
-    fun atAfterMailboxNameOffersAllSuffixes() {
+    fun atAloneOffersAllSuffixes() {
+        // 用户 11-28：@ 一打完就给后缀，前面不用先打邮箱名。
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("@"))
         assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("abc123@"))
         assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("我的邮箱是 zhang.san_01@"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("我的邮箱是@"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("hi @"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("微博@"))
     }
 
     @Test
-    fun atWithoutMailboxNameIsAMentionNotAnEmail() {
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("@"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("hi @"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("微博@"))
+    fun noAtIsNoEmail() {
         assertEquals(emptyList<String>(), EmailSuffixes.suggestions("abc"))
         assertEquals(emptyList<String>(), EmailSuffixes.suggestions(null))
     }
@@ -38,6 +40,9 @@ class EmailSuffixesTest {
         assertEquals("qq.com", EmailSuffixes.remainder("abc@", "qq.com"))
         assertEquals("mail.com", EmailSuffixes.remainder("abc@g", "gmail.com"))
         assertEquals("3.com", EmailSuffixes.remainder("abc@16", "163.com"))
+        // 邮箱名是空的：@ 后面一段都没打，整个后缀都补上。
+        assertEquals("qq.com", EmailSuffixes.remainder("@", "qq.com"))
+        assertEquals("163.com", EmailSuffixes.remainder("我的邮箱是@", "163.com"))
         // 光标前已经对不上（挪了光标、删了 @）：不补。
         assertNull(EmailSuffixes.remainder("abc@q", "gmail.com"))
         assertNull(EmailSuffixes.remainder("abc", "qq.com"))
@@ -46,8 +51,8 @@ class EmailSuffixesTest {
     @Test
     fun fullWidthAtFromChineseSymbolPanelAlsoCounts() {
         assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("abc＠"))
+        assertEquals(EmailSuffixes.DOMAINS, EmailSuffixes.suggestions("＠"))
         assertEquals(listOf("qq.com"), EmailSuffixes.suggestions("abc＠q"))
-        assertEquals(emptyList<String>(), EmailSuffixes.suggestions("微博＠"))
     }
 
     @Test
@@ -56,20 +61,21 @@ class EmailSuffixesTest {
         assertEquals("@q" to "@qq.com", EmailSuffixes.completion("abc@q", "qq.com"))
         assertEquals("@qq.c" to "@qq.com", EmailSuffixes.completion("abc@qq.c", "qq.com"))
         assertEquals("＠16" to "@163.com", EmailSuffixes.completion("abc＠16", "163.com"))
+        // 邮箱名是空的：光标前的 @ 整段换成 @后缀，名字留着后面自己打。
+        assertEquals("@" to "@qq.com", EmailSuffixes.completion("@", "qq.com"))
+        assertEquals("＠" to "@163.com", EmailSuffixes.completion("＠", "163.com"))
         assertNull(EmailSuffixes.completion("abc@q", "gmail.com"))
         assertNull(EmailSuffixes.completion("abc", "qq.com"))
         assertNull(EmailSuffixes.completion(null, "qq.com"))
     }
 
     @Test
-    fun nextKeyContinuesOnlyWhileSomeSuffixStillMatches() {
-        assertTrue(EmailSuffixes.continues("abc@", "q"))
-        assertTrue(EmailSuffixes.continues("abc@", "1"))
+    fun digitsContinueOnlyWhileSomeSuffixStillMatches() {
+        // 字母不再当后缀打（用户 11-28）：中文进拼音、英文进补全。
+        assertTrue(EmailSuffixes.continues("@", "1"))
         assertTrue(EmailSuffixes.continues("abc@qq", "."))
-        assertTrue(EmailSuffixes.continues("abc＠g", "m"))
-        // 对不上任何后缀：这个键照常进拼音。
-        assertFalse(EmailSuffixes.continues("abc@", "z"))
-        assertFalse(EmailSuffixes.continues("abc@q", "x"))
+        assertTrue(EmailSuffixes.continues("abc＠1", "6"))
+        assertFalse(EmailSuffixes.continues("@", "9"))
         assertFalse(EmailSuffixes.continues("abc@qq.com", "m"))
         assertFalse(EmailSuffixes.continues("你好", "q"))
     }

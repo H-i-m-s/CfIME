@@ -69,6 +69,8 @@ object PersonalGlideCalibration {
         val normTs: LongArray,
         val badCode: String = "",
         val source: String = "confirm",
+        val rawPoints: Int = 0,
+        val layoutMeta: String = "",
     )
 
     data class ExportSummary(
@@ -472,7 +474,8 @@ object PersonalGlideCalibration {
             val shortLen = min(cleanCode.length, pendingClean.length)
             val longLen = max(cleanCode.length, pendingClean.length)
             val compatibleLen = longLen <= shortLen * 2 + 2 && lenDiff <= maxOf(5, (cleanCode.length + 1) / 2)
-            if (now - pending.deletedAtMs <= REJECT_WINDOW_MS && pendingClean.isNotEmpty() && pendingClean != cleanCode && compatibleLen) {
+            if (now - pending.deletedAtMs <= REJECT_WINDOW_MS && pendingClean.isNotEmpty() && pendingClean != cleanCode &&
+                compatibleLen && isPlausibleDeleteRetype(pendingClean, cleanCode, pending.keyboard)) {
                 recordConfusionLocked(dir, schemaKey, pendingClean, cleanCode)
                 // 就算识别偏离很多（比如 12 键错认成 6 键），只要在删除后手动补打出了真实拼音，仍可把原始偏离轨迹对齐回去校准指腹落点。
                 if (pending.hadManualEditAfterDelete) {
@@ -834,6 +837,46 @@ object PersonalGlideCalibration {
         saveConfusions(File(dir, CONFUSIONS_FILE))
     }
 
+    /**
+     * 过滤「删掉旧词后完全改打另一句无关内容」造成的 delete_retype 噪声：
+     * 只要两段编码有一定字符重合（>= 25%），或首尾键均落在键盘邻近范围内（<= 2.2 键宽，覆盖短词整段按偏），就视为有效纠错；
+     * 否则判定为改换话题，不写入混淆表也不拿旧轨迹去校准新词落点。
+     */
+    internal fun isPlausibleDeleteRetype(badCode: String, goodCode: String, keyboard: GlideKeyboard): Boolean {
+        if (badCode.isEmpty() || goodCode.isEmpty() || badCode == goodCode) return false
+        val badCounts = IntArray(26)
+        for (c in badCode) if (c in 'a'..'z') badCounts[c - 'a']++
+        var shared = 0
+        for (c in goodCode) if (c in 'a'..'z' && badCounts[c - 'a'] > 0) {
+            badCounts[c - 'a']--
+            shared++
+        }
+        val maxLen = max(badCode.length, goodCode.length).coerceAtLeast(1)
+        if (shared.toFloat() / maxLen >= 0.25f) return true
+        val unit = keyboard.keyUnit.takeIf { it > 0f } ?: return false
+        val startA = keyboard.centers[badCode.first()]
+        val startB = keyboard.centers[goodCode.first()]
+        val endA = keyboard.centers[badCode.last()]
+        val endB = keyboard.centers[goodCode.last()]
+        if (startA == null || startB == null || endA == null || endB == null) return false
+        val startDist = hypot(startA.first - startB.first, startA.second - startB.second) / unit
+        val endDist = hypot(endA.first - endB.first, endA.second - endB.second) / unit
+        return startDist <= 2.2f && endDist <= 2.2f
+    }
+
+    /**
+     * 过滤编码长度与中文词长严重失配的脏样本（例如只重打了尾词 jkru，却把整句「下个版本加入」记成样本词）。
+     * 任何拼音/双拼方案至少需要每字 1 码；双拼上限不超过每字 2 码（留少量容错）。
+     */
+    internal fun isPlausibleSampleCodeForText(schemaKey: String, code: String, text: String): Boolean {
+        val hanCount = text.count { it in '\u4e00'..'\u9fff' }
+        if (hanCount == 0) return true
+        val codeLen = code.count { it in 'a'..'z' || it in 'A'..'Z' }
+        if (codeLen < hanCount) return false
+        if (schemaKey.startsWith("double_pinyin") && hanCount == text.length && codeLen > hanCount * 2 + 2) return false
+        return true
+    }
+
     private fun recordSampleLocked(
         dir: File,
         schemaKey: String,
@@ -848,6 +891,7 @@ object PersonalGlideCalibration {
         source: String = "confirm",
     ) {
         if (xs.size < 2 || ys.size != xs.size || '\t' in text || '\n' in text) return
+        if (!isPlausibleSampleCodeForText(schemaKey, code, text)) return
         val unit = keyboard.keyUnit
         val minCenterX = keyboard.centers.values.minOfOrNull { it.first } ?: return
         val minCenterY = keyboard.centers.values.minOfOrNull { it.second } ?: return
@@ -895,10 +939,25 @@ object PersonalGlideCalibration {
         }
         val cleanBad = badCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
         val cleanSource = source.ifBlank { "confirm" }.replace('\t', '_').replace('\n', '_')
+        val layoutMeta = summarizeKeyboardLayout(keyboard, minCenterX, minCenterY)
         if (samples.size >= MAX_SAMPLES) samples.removeAt(0)
-        samples += SampleEntry(schemaKey, bucket, code, text, normXs, normYs, normTs, cleanBad, cleanSource)
+        samples += SampleEntry(schemaKey, bucket, code, text, normXs, normYs, normTs, cleanBad, cleanSource, xs.size, layoutMeta)
         samplesSinceAutoTune++
         saveSamples(File(dir, SAMPLES_FILE))
+    }
+
+    /** 记录三行归一化行距与二三行缩进（单位：键宽），便于离线回放精确重建真机键盘布局。 */
+    private fun summarizeKeyboardLayout(keyboard: GlideKeyboard, minX: Float, minY: Float): String {
+        val unit = keyboard.keyUnit
+        val q = keyboard.centers['q'] ?: return ""
+        val a = keyboard.centers['a'] ?: return ""
+        val z = keyboard.centers['z'] ?: return ""
+        val rowPitch12 = ((a.second - q.second) / unit * 1000f).roundToInt() / 1000f
+        val rowPitch23 = ((z.second - a.second) / unit * 1000f).roundToInt() / 1000f
+        val row2Inset = ((a.first - minX) / unit * 1000f).roundToInt() / 1000f
+        val row3Inset = ((z.first - minX) / unit * 1000f).roundToInt() / 1000f
+        val topY = ((q.second - minY) / unit * 1000f).roundToInt() / 1000f
+        return "$rowPitch12,$rowPitch23,$row2Inset,$row3Inset,$topY"
     }
 
     fun shouldAutoTune(): Boolean = samplesSinceAutoTune >= 50
@@ -1004,7 +1063,9 @@ object PersonalGlideCalibration {
                 if (xs.size >= 2 && xs.size == ys.size && ts.size == xs.size) {
                     val badCode = p.getOrNull(7).orEmpty()
                     val source = p.getOrNull(8)?.takeIf { it.isNotBlank() } ?: "confirm"
-                    samples += SampleEntry(p[0], p[1], p[2], p[3], xs, ys, ts, badCode, source)
+                    val rawPoints = p.getOrNull(9)?.toIntOrNull() ?: 0
+                    val layoutMeta = p.getOrNull(10).orEmpty()
+                    samples += SampleEntry(p[0], p[1], p[2], p[3], xs, ys, ts, badCode, source, rawPoints, layoutMeta)
                 }
             }
         }
@@ -1020,7 +1081,9 @@ object PersonalGlideCalibration {
                         .append(s.normYs.joinToString(",")).append('\t')
                         .append(s.normTs.joinToString(",")).append('\t')
                         .append(s.badCode).append('\t')
-                        .append(s.source).append('\n')
+                        .append(s.source).append('\t')
+                        .append(s.rawPoints).append('\t')
+                        .append(s.layoutMeta).append('\n')
                 }
             }
         }
@@ -1167,13 +1230,26 @@ object PersonalGlideCalibration {
                 val cleanGood = s.code.replace("'", "").lowercase().filter { it in 'a'..'z' }
                 if (cleanGood.length < 2 || s.normXs.size < 4 || s.normXs.size != s.normYs.size) continue
                 val cleanBad = s.badCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
+                val isDp = s.schema.startsWith("double_pinyin")
                 val line = buildString(256) {
-                    append("{\"ver\":1,\"schema\":\"").append(escapeJson(s.schema))
+                    append("{\"ver\":2,\"schema\":\"").append(escapeJson(s.schema))
                     append("\",\"bucket\":\"").append(escapeJson(s.bucket))
                     append("\",\"good_code\":\"").append(cleanGood)
                     if (cleanBad.isNotEmpty()) append("\",\"bad_code\":\"").append(cleanBad)
                     append("\",\"source\":\"").append(escapeJson(s.source))
-                    append("\",\"xs\":[")
+                    if (isDp) append("\",\"even_dp\":").append(cleanGood.length % 2 == 0)
+                    else append("\"")
+                    if (s.rawPoints > 0) append(",\"raw_pts\":").append(s.rawPoints)
+                    if (s.layoutMeta.isNotEmpty()) {
+                        val lp = s.layoutMeta.split(',')
+                        if (lp.size >= 4) {
+                            append(",\"layout\":{\"row_pitch_12\":").append(lp[0])
+                                .append(",\"row_pitch_23\":").append(lp[1])
+                                .append(",\"row2_inset\":").append(lp[2])
+                                .append(",\"row3_inset\":").append(lp[3]).append('}')
+                        }
+                    }
+                    append(",\"xs\":[")
                     s.normXs.forEachIndexed { idx, v -> if (idx > 0) append(','); append(v) }
                     append("],\"ys\":[")
                     s.normYs.forEachIndexed { idx, v -> if (idx > 0) append(','); append(v) }

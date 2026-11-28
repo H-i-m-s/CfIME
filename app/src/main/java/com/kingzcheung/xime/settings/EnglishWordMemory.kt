@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.settings
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * English words the user typed by hand in Chinese 26-key input (letters committed with Enter, e.g. Obsidian),
@@ -16,6 +17,7 @@ object EnglishWordMemory {
      */
     const val DEMOTED_FILE_NAME = "cyime_en_demoted.txt"
     private const val MAX_WORDS = 2000
+    private val revisionCounter = AtomicLong(0L)
     private val WORD = Regex("[A-Za-z]{2,40}")
     /** What the file holds: a word, or a word with the digits typed right after it (Abc123, 2026-11-25). */
     private val STORED = Regex("[A-Za-z]{2,40}[0-9]{0,12}")
@@ -25,6 +27,19 @@ object EnglishWordMemory {
     /** A word with a capital, or of four letters and more; raw lowercase ab/abc is mostly a jianpin slip. */
     internal fun isLearnable(text: String): Boolean =
         WORD.matches(text) && (text.any { it.isUpperCase() } || text.length >= 4)
+
+    /** 个人英文词表的版本：词表内容一变就加一（滑行的额外词表按它判断要不要重建）。 */
+    fun revision(): Long = revisionCounter.get()
+
+    /** 常驻个人英文词，最近用过的在前（保留原始大小写）：滑行把不在内置词库里的这些词当额外词表。 */
+    @Synchronized
+    fun promotedWords(rimeDir: File): List<String> {
+        val file = File(rimeDir, FILE_NAME)
+        if (!file.isFile) return emptyList()
+        return runCatching {
+            file.readLines().map { it.trim() }.filter { STORED.matches(it) }.asReversed()
+        }.getOrDefault(emptyList())
+    }
 
     @Synchronized
     fun remember(rimeDir: File, text: String) {
@@ -37,7 +52,7 @@ object EnglishWordMemory {
         runCatching {
             val lines = if (file.exists()) file.readLines() else emptyList()
             if (lines.lastOrNull() == text) return
-            if (lines.size >= MAX_WORDS * 2) write(file, compact(lines + text)) else file.appendText("$text\n")
+            if (lines.size >= MAX_WORDS * 2) write(file, compact(lines + text)) else appendMemory(file, text)
         }
     }
 
@@ -68,7 +83,7 @@ object EnglishWordMemory {
                 last != null && last.length > word.length && token.startsWith(last) && last.startsWith(word) &&
                     last.drop(word.length).all { it in '0'..'9' } -> write(file, lines.dropLast(1) + token)
                 lines.size >= MAX_WORDS * 2 -> write(file, compact(lines + token))
-                else -> file.appendText("$token\n")
+                else -> appendMemory(file, token)
             }
         }
     }
@@ -149,5 +164,12 @@ object EnglishWordMemory {
             file.delete()
             tmp.renameTo(file)
         }
+        if (file.name == FILE_NAME) revisionCounter.incrementAndGet()
+    }
+
+    /** 只往后加一行（平常就记一个词，不必重写整张表）；词表版本照样加一。 */
+    private fun appendMemory(file: File, text: String) {
+        file.appendText("$text\n")
+        if (file.name == FILE_NAME) revisionCounter.incrementAndGet()
     }
 }

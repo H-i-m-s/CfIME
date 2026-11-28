@@ -998,35 +998,65 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY, true)
 
     /**
-     * 中文 26 键全拼滑行抬手后的整句重排（「滑行整句重排」，开关由键盘那边的偏好决定，关着时根本不会调到这里）。
-     * 把几何候选各送进隔离预演引擎换成真实汉字句子（RimeEngine.glidePreview，只读，不动正在打的组合），
-     * 用词模型和词组凝聚度合成分，返回最通顺的那条编码和它不重复句子的备选。
-     * 返回空表示照旧用几何第一名（只有一条候选、没装词组模型、预览不可用、预览期间换了输入框或方案）。
-     * 编码代价里已经含个人校准（GlideLexicon.decodeStroke），这里不再叠加，免得分重。
+     * 中文连续滑行入口：先用 Rime 隔离预演 + WordNgram 对候选路径做语义重排，
+     * 选出最通顺的整句编码送入实打引擎，并同步记录待校验轨迹用于自递进学习。
      */
-    internal suspend fun rerankChineseGlide(
-        candidates: List<com.kingzcheung.xime.glide.GlideCandidate>,
-        leftContext: String?,
-    ): com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.Result? {
-        if (candidates.size < 2) return null
-        val session = service.uiState.value.inputSessionId
-        val schema = service.uiState.value.currentSchemaId
-        return service.inputCommands.execute("glide_sentence_rerank") {
-            if (service.uiState.value.inputSessionId != session || service.uiState.value.currentSchemaId != schema) null
-            else {
-                val revision = service.rimeEngine.glidePreviewRevision()
-                val reranked = com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.rerank(
-                    candidates = candidates,
-                    leftContext = leftContext,
-                    lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(service.filesDir),
-                ) { code ->
-                    runCatching { service.rimeEngine.glidePreview(code, revision) }.getOrNull()
-                        ?.candidates?.firstOrNull()?.text?.takeIf { it.isNotEmpty() }
-                }
-                // 预览期间换了输入框、方案或引擎状态（预览会因版本对不上返回空）：这一笔的句子已经不作数，照旧用几何第一名。
-                reranked.takeIf {
-                    service.uiState.value.inputSessionId == session && service.uiState.value.currentSchemaId == schema
-                }
+    internal fun dispatchChineseGlide(dispatch: com.kingzcheung.xime.glide.ChineseGlideDispatch) {
+        if (dispatch.candidates.isEmpty() || hasPendingCandidateCommit) {
+            if (hasPendingCandidateCommit) service.noteInputDropped("glide_pending_commit")
+            dispatch.previewToken?.let { service.finishGlidePreview(it, false) }
+            return
+        }
+        val schemaId = service.uiState.value.currentSchemaId
+        val sessionId = service.uiState.value.inputSessionId
+        val learn = dispatch.personalLearning && personalChineseGlideLearningActive()
+        postRimeJob("glide_rerank") {
+            val revision = service.rimeEngine.glidePreviewRevision()
+            val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(service.filesDir)
+            val reranked = com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.rerank(
+                candidates = dispatch.candidates,
+                leftContext = dispatch.leftContext,
+                lm = lm,
+                // GlideLexicon.decodeStroke 已在几何阶段叠加过一次 candidateCostDelta，这里不再重复计分。
+                personalDelta = { _, _ -> 0f },
+            ) { code ->
+                runCatching {
+                    service.rimeEngine.glidePreview(code, revision)?.let { res ->
+                        val top3 = res.candidates.take(com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.MAX_RIME_CANDIDATES_PER_CODE)
+                            .map { it.text }
+                            .filter { it.isNotEmpty() }
+                        com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.SentencePreview(
+                            topCandidate = top3.firstOrNull().orEmpty(),
+                            preeditText = res.preeditText,
+                            candidates = top3,
+                            inputText = res.inputText,
+                        )
+                    }
+                }.getOrNull()
+            }
+            val winnerCode = reranked.winnerCode.ifEmpty { dispatch.candidates.first().word }
+            val inSentenceEdit = service.keyboardCallbacks?.onSentenceGlideCode != null
+            if (learn && !inSentenceEdit && service.uiState.value.currentSchemaId == schemaId &&
+                service.uiState.value.inputSessionId == sessionId) {
+                com.kingzcheung.xime.glide.PersonalGlideCalibration.noteDispatched(
+                    sessionId = sessionId,
+                    schemaKey = dispatch.schemaKey,
+                    bucket = dispatch.bucket,
+                    keyboard = dispatch.keyboard,
+                    xs = dispatch.xs,
+                    ys = dispatch.ys,
+                    ts = dispatch.ts,
+                    code = winnerCode,
+                )
+            }
+            withEditor {
+                typeGlideCode(
+                    code = winnerCode,
+                    alternatives = reranked.alternativeCodes,
+                    previewToken = dispatch.previewToken,
+                    precomputedPreviews = reranked.alternativePreviews,
+                    previewRevision = revision,
+                )
             }
         }
     }
@@ -1051,14 +1081,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 中文滑行：一个词的编码按点按同一路径逐键送进 Rime，已打的拼音、分段选词、邻键纠错和候选刷新都不变。
      * 接在未上屏的编码后面时先补音节分隔符（xi 后面划 an 是 xi'an，不会并成 xian）。
      */
-    internal fun typeGlideCode(code: String, alternatives: List<String>, previewToken: Long?) {
+    internal fun typeGlideCode(
+        code: String,
+        alternatives: List<String>,
+        previewToken: Long?,
+        precomputedPreviews: Map<String, com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.SentencePreview> = emptyMap(),
+        previewRevision: Long = -1L,
+    ) {
         if (code.isEmpty() || hasPendingCandidateCommit) {
             // 上一次点候选宿主没收、等重试时，这一笔不打；记下来，导出日志能看出是这里丢的。
             if (hasPendingCandidateCommit) service.noteInputDropped("glide_pending_commit")
             previewToken?.let { service.finishGlidePreview(it, false) }
             return
         }
-        prepareGlideAlternatives(code, alternatives)
+        prepareGlideAlternatives(code, alternatives, precomputedPreviews, previewRevision)
         // The editor's snapshot predates this glide; queued edits still finish in FIFO order.
         service.keyboardCallbacks?.onDismissPreeditEditor?.invoke()
         val trackGlide = chineseGlideDeleteEnabled()
@@ -1128,7 +1164,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 打这一笔之前，在独立会话里把其后几个编码各预览一次，记下各自的第一个候选（[GlideAlternatives]）；
      * 打完后候选栏在首选之后给出。组合里已经选过字（部分上屏）时不给，免得换编码时动到已选的部分。
      */
-    private fun prepareGlideAlternatives(code: String, alternatives: List<String>) {
+    private fun prepareGlideAlternatives(
+        code: String,
+        alternatives: List<String>,
+        precomputedPreviews: Map<String, com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.SentencePreview> = emptyMap(),
+        expectedRevision: Long = -1L,
+    ) {
         val holder = service.candidateTransform.glideAlternatives
         val codes = alternatives.filter { it.isNotEmpty() && it != code }.distinct().take(GlideAlternatives.MAX)
         if (codes.isEmpty()) { holder.clear(); return }
@@ -1141,12 +1182,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val caret = snapshot.getOrNull(1)?.toIntOrNull() ?: input.length
             if ((snapshot.getOrNull(2)?.toIntOrNull() ?: 0) > 0) return@postRimeJob
             val revision = service.rimeEngine.glidePreviewRevision()
+            val canReuse = expectedRevision >= 0L && revision == expectedRevision && precomputedPreviews.isNotEmpty()
             val choices = codes.mapNotNull { alternative ->
-                val preview = runCatching { service.rimeEngine.glidePreview(alternative, revision) }.getOrNull() ?: return@mapNotNull null
-                val text = preview.candidates.firstOrNull()?.text?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val (next, nextCaret) = GlideAlternatives.inserted(input, caret, alternative)
-                if (preview.inputText != next) return@mapNotNull null
-                GlideAlternatives.Choice(text, next, nextCaret)
+                val cached = if (canReuse) precomputedPreviews[alternative] else null
+                if (cached != null) {
+                    val text = cached.topCandidate.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    if (cached.inputText != next) return@mapNotNull null
+                    GlideAlternatives.Choice(text, next, nextCaret)
+                } else {
+                    val preview = runCatching { service.rimeEngine.glidePreview(alternative, revision) }.getOrNull() ?: return@mapNotNull null
+                    val text = preview.candidates.firstOrNull()?.text?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    if (preview.inputText != next) return@mapNotNull null
+                    GlideAlternatives.Choice(text, next, nextCaret)
+                }
             }
             if (choices.isEmpty()) return@postRimeJob
             val (typed, typedCaret) = GlideAlternatives.inserted(input, caret, code)

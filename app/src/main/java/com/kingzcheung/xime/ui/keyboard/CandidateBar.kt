@@ -356,6 +356,10 @@ fun CandidateBar(
     val associationCloseAtRight = classic && associationCancelCross &&
         state is CandidateBarState.AssociationOnly && !candidatePageExpanded && !isGlidePreview &&
         callbacks.onClearAssociation != null
+    // 「右侧收起」（上游 1.15.108 的「收键盘」）：右边打字、联想、展开着都是收起键，展开只靠左右滑。
+    // 只在左右滑开着时成立（上游同样要求），和有候选时左边「‹」并存；和「经典」互斥。
+    // 「默认」「经典」两态都不进这一支，行为保持原样。
+    val rightHides = swipeExpand && hidesOnRight && !classic
     // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
     val associationCloseLabel =
         if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
@@ -971,6 +975,19 @@ fun CandidateBar(
                 callbacks.onClearAssociation?.let {
                     AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
                         edgeButtonFill, edgeSlot, edgeCorner)
+                }
+            } else if (rightHides) {
+                // 上游这一格在「不是空闲」时画收起键，空闲时留空；清空那一格在本地是行内的，不占这里，
+                // 所以不照搬上游的 rightClearShown 排除条件。
+                if (state !is CandidateBarState.Idle && callbacks.onHideKeyboard != null) {
+                    KeyboardToolbarButton(callbacks.onHideKeyboard, edgePressedFill,
+                        modifier = Modifier.testTag("candidate-hide"), restingFill = edgeButtonFill,
+                        slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true) {
+                        Icon(if (isVoiceSticky) Icons.Default.KeyboardDoubleArrowDown else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (isVoiceSticky) "收起成悬浮条" else "收起键盘",
+                            tint = protectedVisuals.textColor,
+                            modifier = Modifier.size(24.dp * LocalCandidateSizeFactor.current))
+                    }
                 }
             } else if (state !is CandidateBarState.Idle && (candidatePageExpanded || hasAnyMore || isGlidePreview)) {
                 val action = if (candidatePageExpanded) callbacks.onBack else callbacks.onShowMoreCandidates

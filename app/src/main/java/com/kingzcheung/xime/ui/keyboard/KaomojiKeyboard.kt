@@ -36,7 +36,6 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     accentColor: Color = MaterialTheme.colorScheme.primary,
     leadingTabs: @Composable RowScope.() -> Unit = {},
     onCategoryFeedback: (() -> Unit)? = null,
-    onDeleteFace: ((String?) -> String?)? = null,
     picked: ArrayDeque<String> = remember { ArrayDeque() },
 ) {
     val context = LocalContext.current
@@ -58,12 +57,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
     }
     Column(modifier.fillMaxSize()) {
-        ExpressionPanelBar(textColor, { picked.clear(); onSelect("delete") }, leadingTabs,
-            onDeleteFace = onDeleteFace?.let { delete -> {
-                val last = picked.lastOrNull()
-                val removed = delete(last)
-                if (last != null && removed == last) picked.removeLast() else picked.clear()
-            } }) {
+        ExpressionPanelBar(textColor, leadingTabs) {
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
@@ -93,7 +87,8 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             val gap = with(density) { 4.dp.toPx() }
             val padding = with(density) { 14.dp.toPx() }
             LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().testTag("kaomoji-grid"),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            // 右下角两个浮键压住的底部：末尾留出那么高，最后一排颜文字不会藏在键下面。
+            contentPadding = PaddingValues(start = 4.dp, top = 2.dp, end = 4.dp, bottom = 2.dp + ExpressionFloatingBand), verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(faces, key = { it }, span = { face ->
                 val cell = (gridWidth - gap * (maxLineSpan - 1)) / maxLineSpan

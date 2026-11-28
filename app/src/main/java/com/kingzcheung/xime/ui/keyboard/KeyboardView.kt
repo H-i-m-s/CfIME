@@ -95,6 +95,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
+import com.kingzcheung.xime.keyboard.GestureAction
+import com.kingzcheung.xime.keyboard.CtrlShortcuts
 import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.keyboard.MainType
 import com.kingzcheung.xime.keyboard.OverlayRoute
@@ -2809,11 +2811,13 @@ fun KeyboardView(
                         pickedKaomoji = pickedKaomoji,
                         onEmojiSelect = { emoji ->
                             onHapticFeedback?.invoke()
-                            if (emoji == "delete") {
-                                callbacks.onKeyPress("delete", false)
-                            } else {
-                            // 顔文字和表情插件的成品文本须保留原字符，不受标点全半角影响。
-                            (callbacks.onCommitExactText ?: callbacks.onCommitText)?.invoke(emoji)
+                            when (emoji) {
+                                "delete" -> callbacks.onKeyPress("delete", false)
+                                // 表情面板右下角的换行键：和按住 Shift 点回车同一条路，永远换行，不会因为「回车发送」把消息发出去。
+                                "enter" -> callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
+                                else ->
+                                    // 顔文字和表情插件的成品文本须保留原字符，不受标点全半角影响。
+                                    (callbacks.onCommitExactText ?: callbacks.onCommitText)?.invoke(emoji)
                             }
                         },
                         onImageEmojiSelect = callbacks.onCommitImage,

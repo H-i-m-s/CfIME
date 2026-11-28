@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.keyboard
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,7 +45,9 @@ import com.kingzcheung.xime.data.RecentUsageStore
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.plugin.core.api.PluginResultItem
 import com.kingzcheung.xime.ui.common.CompactMenuStyle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 @Composable
@@ -72,10 +75,25 @@ fun EmojiKeyboardLayout(
     }
     Box(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor).padding(bottom = bottomPaddingDp.dp)) {
         if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
-            leadingTabs = modeTabs, onCategoryFeedback = onHapticFeedback, onDeleteFace = onDeleteFace,
+            leadingTabs = modeTabs, onCategoryFeedback = onHapticFeedback,
             picked = pickedKaomoji)
         else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
             accentColor, onHapticFeedback, modeTabs)
+        // 删除和换行都在右下角，和正常键盘的右列一致；网格末尾给它们让位（见 [EmojiGridReflow]）。
+        ExpressionFloatingKeys(
+            textColor = textColor,
+            onDelete = {
+                if (faces) pickedKaomoji.clear()
+                onEmojiSelect("delete")
+            },
+            onEnter = { onEmojiSelect("enter") },
+            onDeleteFace = if (faces) onDeleteFace?.let { delete -> {
+                val last = pickedKaomoji.lastOrNull()
+                val removed = delete(last)
+                if (last != null && removed == last) pickedKaomoji.removeLast() else pickedKaomoji.clear()
+            } } else null,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
     }
 }
 
@@ -132,7 +150,7 @@ private fun EmojiContent(
         if (pager.settledPage != 0) recentEmojis = updated
     }
     Column(Modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
-        ExpressionPanelBar(textColor, { onEmojiSelect("delete") }, leadingTabs) {
+        ExpressionPanelBar(textColor, leadingTabs) {
             LazyRow(Modifier.weight(1f).testTag("emoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 itemsIndexed(categories) { index, category ->
@@ -170,7 +188,9 @@ private fun EmojiContent(
                     val itemHeight = if (category.layoutItemHeightDp > 0) category.layoutItemHeightDp
                         else if (hasImages) 60 else 40
                     val rows = remember(pluginItems, columns) { pluginItems.chunked(columns) }
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (hasImages) 6.dp else 2.dp)) {
+                    // 插件页格子高矮由插件自己定，末尾让位算不准：改为末尾留出浮键那么高，最后一排不会藏在键下面。
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = ExpressionFloatingBand),
+                        verticalArrangement = Arrangement.spacedBy(if (hasImages) 6.dp else 2.dp)) {
                         items(rows, key = { it.firstOrNull()?.id ?: it.hashCode() }) { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { item ->
@@ -194,8 +214,47 @@ private fun EmojiContent(
                 } else if (category.emojis.isEmpty()) {
                     PanelEmptyHint("暂无表情记录", textColor, Modifier.fillMaxSize())
                 } else {
-                    val rows = remember(category.emojis, grid.columns) { category.emojis.chunked(grid.columns) }
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // 右下角两个浮键压在最后两排的最右一列：滑到末尾停稳时让位（让出来的格子接到末尾一排），
+                    // 往回滑够一排就恢复。只有能让位且内容撑过一屏时才会真的变。
+                    val pitchDp = grid.rowHeightDp + 2f
+                    val trailing = EmojiGridReflow.trailingRows(ExpressionFloatingBand.value, pitchDp)
+                    val density = LocalDensity.current
+                    val pitchPx = with(density) { pitchDp.dp.roundToPx() }
+                    val gapPx = with(density) { 2.dp.roundToPx() }
+                    val plainRowCount = remember(category.emojis, grid.columns) {
+                        if (grid.columns <= 0) 0 else (category.emojis.size + grid.columns - 1) / grid.columns
+                    }
+                    val listState = rememberLazyListState()
+                    var notch by remember(category.emojis.size, grid.columns, trailing) { mutableStateOf(false) }
+                    val rows = remember(category.emojis, grid.columns, trailing, notch) {
+                        EmojiGridReflow.rows(category.emojis, grid.columns, trailing, notch)
+                    }
+                    LaunchedEffect(listState, plainRowCount, grid.columns, trailing, pitchPx, gapPx) {
+                        if (trailing <= 0) return@LaunchedEffect
+                        snapshotFlow {
+                            Triple(
+                                listState.firstVisibleItemIndex * pitchPx + listState.firstVisibleItemScrollOffset,
+                                listState.layoutInfo.viewportSize.height,
+                                !listState.isScrollInProgress,
+                            )
+                        }.collect { (pos, viewport, settled) ->
+                            val max = EmojiGridReflow.maxScroll(plainRowCount, pitchPx, gapPx, viewport)
+                            val next = EmojiGridReflow.shouldNotch(notch, pos, max, pitchPx, settled)
+                            if (next != notch) notch = next
+                        }
+                    }
+                    // 让位以后末尾多出一排：等它真的铺出来再滚进去，看着就是网格为浮键让出位置。
+                    // 不等这一帧的话，滚动会被旧的末尾拉住，让出来的两个表情就停在屏幕外了。
+                    LaunchedEffect(notch) {
+                        if (!notch) return@LaunchedEffect
+                        val target = rows.size
+                        withTimeoutOrNull(500) {
+                            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it >= target }
+                            listState.animateScrollBy(pitchPx.toFloat())
+                        }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), state = listState,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(rows) { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 row.forEach { emoji ->

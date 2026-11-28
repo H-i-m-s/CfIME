@@ -1,37 +1,48 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val PanelCategoryHeight = 32.dp
 internal val PanelCategoryVerticalPadding = 4.dp
 
-/** One content bar, like the clipboard filters: modes, scrollable categories, delete. */
+/** 表情、颜文字页右下角的两个浮键：删除在上、换行在下，和键盘右列的位置一致。 */
+internal val ExpressionFloatingKeySize = 36.dp
+internal val ExpressionFloatingKeyGap = 4.dp
+internal val ExpressionFloatingKeyMargin = 4.dp
+
+/** 这两个键压住的底部高度（含边距）：网格末尾照着它让位，列表末尾照着它留出空白。 */
+internal val ExpressionFloatingBand = ExpressionFloatingKeySize * 2 + ExpressionFloatingKeyGap + ExpressionFloatingKeyMargin
+
+/** One content bar, like the clipboard filters: modes, scrollable categories. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ExpressionPanelBar(
-    textColor: Color, onDelete: () -> Unit,
+    textColor: Color,
     leadingTabs: @Composable RowScope.() -> Unit,
-    onDeleteFace: (() -> Unit)? = null,
     categories: @Composable RowScope.() -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().testTag("expression-controls").padding(horizontal = 4.dp, vertical = 2.dp),
@@ -40,13 +51,49 @@ internal fun ExpressionPanelBar(
         leadingTabs()
         Box(Modifier.width(1.dp).height(16.dp).background(textColor.copy(alpha = .16f)))
         categories()
-        Box(Modifier.size(PanelCategoryHeight).testTag("expression-delete").clip(RoundedCornerShape(8.dp))
-            .background(textColor.copy(alpha = .12f))
-            .combinedClickable(role = Role.Button, onClick = onDelete, onLongClick = onDeleteFace,
-                onLongClickLabel = if (onDeleteFace != null) "删除整个颜文字" else null),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Filled.Backspace, "删除", Modifier.size(20.dp), tint = textColor)
-        }
+    }
+}
+
+/**
+ * 表情、颜文字页右下角的浮键。换行走 Shift+回车那条路（永远换行，不会因为「回车发送」把消息发出去），
+ * 删除长按仍是删掉整个颜文字（[onDeleteFace]，只有颜文字页给）。
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun ExpressionFloatingKeys(
+    textColor: Color,
+    onDelete: () -> Unit,
+    onEnter: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDeleteFace: (() -> Unit)? = null,
+) {
+    val colors = keyboardCardColors()
+    Column(modifier.padding(ExpressionFloatingKeyMargin).width(ExpressionFloatingKeySize),
+        verticalArrangement = Arrangement.spacedBy(ExpressionFloatingKeyGap)) {
+        FloatingKey(Icons.AutoMirrored.Filled.Backspace, "删除", "expression-delete", colors.card, textColor,
+            onClick = onDelete, onLongClick = onDeleteFace)
+        FloatingKey(Icons.AutoMirrored.Filled.KeyboardReturn, "换行", "expression-enter", colors.card, textColor,
+            onClick = onEnter, onLongClick = null)
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FloatingKey(
+    icon: ImageVector, description: String, tag: String,
+    background: Color, tint: Color,
+    onClick: () -> Unit, onLongClick: (() -> Unit)?,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.size(ExpressionFloatingKeySize).testTag(tag)
+        .shadow(2.dp, shape).clip(shape).background(background)
+        // 压在表情格上：加一圈细边，深浅主题下都看得出这是一块按键。
+        .border(1.dp, tint.copy(alpha = .18f), shape)
+        .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick,
+            onLongClickLabel = if (onLongClick != null) "删除整个颜文字" else null)
+        .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
     }
 }
 

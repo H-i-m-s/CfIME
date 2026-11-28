@@ -102,9 +102,14 @@ class EmojiPanelNavigationTest {
         val panel = rule.onNodeWithTag("emoji-panel").fetchSemanticsNode().boundsInRoot
         val bar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val delete = rule.onNodeWithTag("expression-delete").fetchSemanticsNode().boundsInRoot
+        val enter = rule.onNodeWithTag("expression-enter").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue("Controls consume at most one compact row", bar.height <= 40f)
-        org.junit.Assert.assertTrue("Delete is in the category row", delete.top >= bar.top && delete.bottom <= bar.bottom)
+        // 删除和换行都在右下角、压在表情页上，不再占顶部控制行。
+        org.junit.Assert.assertTrue("Delete floats over the grid", delete.top >= bar.bottom)
+        org.junit.Assert.assertEquals("Both keys sit on the right edge", delete.right, enter.right, 1f)
+        org.junit.Assert.assertEquals("Enter is the bottom one", delete.bottom, enter.top - 4f, 2f)
+        org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)
         org.junit.Assert.assertTrue("Most space is content", pages.height >= 120f)

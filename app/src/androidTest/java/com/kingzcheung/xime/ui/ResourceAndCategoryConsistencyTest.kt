@@ -31,7 +31,7 @@ class ResourceAndCategoryConsistencyTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, scale.floatValue)) {
                 MaterialTheme(darkColorScheme()) {
                     Column(Modifier.requiredSize(360.dp, 260.dp).background(MaterialTheme.colorScheme.surface).testTag("category-comparison")) {
-                        ExpressionPanelBar(Color.White, {}, leadingTabs = {
+                        ExpressionPanelBar(Color.White, leadingTabs = {
                             ExpressionTab("Emoji", true, Color.White, Color.Cyan, onClick = {})
                         }, categories = { Spacer(Modifier.weight(1f)) })
                         ClipboardBoardView(textItems = emptyList(), images = emptyList(), initialImages = false,

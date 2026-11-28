@@ -268,7 +268,7 @@ data class KeyboardInputPreferences(
     /**
      * 中文 26 键全拼滑行的整句重排：抬手后把前几名几何候选各送进隔离预演引擎换成真实汉字句子，
      * 用词模型和词组凝聚度合成分，选语义最通顺的那条编码当首选。默认开；关掉完全回到只按几何排序，
-     * 一次预览都不多跑。见 [com.kingzcheung.xime.glide.ChineseGlideSentenceRerank]。
+     * 一次预览都不多跑。见 [com.kingzcheung.xime.glide.ChineseSentenceGlideScorer]。
      */
     val chineseGlideSentenceRerank: Boolean = true,
     /** Delete the last syllable of an uncommitted Chinese glide as one unit. */

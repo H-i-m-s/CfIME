@@ -647,21 +647,24 @@ fun KeyboardLayout(
             glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.t9LeftContext() }.getOrNull() }
         // 这一笔的采样时刻（与 xs/ys 同一批）：中文滑行记轨迹用，对不上就当一个都不给（样本里会按等间隔补）。
         val glideTs = glideTrail.lastTraceTs.let { if (it.size == xs.size) it else LongArray(0) }
-        val glideSession = uiState.inputSessionId
         // 中文滑行的本机自学习（默认开）：无痕、密码框、终端里一律不记。
         val learningGlide = chineseGlide && glidePrefs.personalChineseGlideLearning &&
             !com.kingzcheung.xime.settings.IncognitoState.active &&
             !com.kingzcheung.xime.service.TerminalEditor.active
+        // 方案标识与方向桶：识别时按它们取个人校准，交出去时随 dispatch 带去服务层记录。
+        val glideSchemaKey = if (chinese) (doublePinyin?.id ?: "pinyin") else ""
+        val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys) else "p"
         glideScope.launch {
             var handedOff = false
             try {
+            val baseKeyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
             val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 // 词表读不出来时这一笔当没认出，不闪退（用户 11-12）。
                 com.kingzcheung.xime.glide.GlideLexicon.decodeStroke(glideContext,
-                    com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys), chinese, doublePinyin, xs, ys, left,
+                    baseKeyboard, chinese, doublePinyin, xs, ys, left,
                     ts = glideTs.takeIf { it.isNotEmpty() },
-                    schemaKey = doublePinyin?.id ?: "pinyin",
-                    bucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys),
+                    schemaKey = glideSchemaKey,
+                    bucket = glideBucket,
                     personalCalibration = learningGlide)
             }
             if (candidates.isEmpty()) {
@@ -678,39 +681,28 @@ fun KeyboardLayout(
             }
             viewModel.onCharacterTyped()
             if (chinese) {
-                // 整句重排（「滑行整句重排」，默认开）：抬手后把前几名几何候选各送进隔离预演引擎换成真实句子，
-                // 用词模型、词组凝聚度加几何吻合度合成分，挑语义最通顺的那条编码。只适用于 26 键全拼（双拼的编码不是拼音串，
-                // 英文、九键、14 键根本走不到这里）；关掉时不调这一步，不多跑一次预览，照旧用几何第一名。
-                val reranked = if (glidePrefs.chineseGlideSentenceRerank && doublePinyin == null) {
-                    kotlinx.coroutines.withContext(inputContext) {
-                        try { callbacks.onGlideSentenceRerank?.invoke(candidates, left) }
-                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (failed: Exception) { null }
-                    }
-                } else null
-                val dispatch = com.kingzcheung.xime.glide.ChineseGlideSentenceRerank.dispatch(
-                    rerank = reranked != null, candidates = candidates, reranked = reranked)
-                // 先记这一笔（轨迹、键位、方向桶、送给 Rime 的同一个编码），上屏或删除时再决定学什么。
-                // 键位用识别时那份原样的：个人偏移是相对它的残差。
-                // 编码跟重排后的结果走：送进实打引擎的是 dispatch.code，记的也是它，两处不能分家。
-                if (learningGlide) {
-                    val glideKeyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
-                    val glideBucket = com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys)
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        com.kingzcheung.xime.glide.PersonalGlideCalibration.noteDispatched(
-                            sessionId = glideSession,
-                            schemaKey = doublePinyin?.id ?: "pinyin",
-                            bucket = glideBucket,
-                            keyboard = glideKeyboard,
-                            xs = xs,
-                            ys = ys,
-                            ts = glideTs,
-                            code = dispatch.code,
+                val dispatch = com.kingzcheung.xime.glide.ChineseGlideDispatch(
+                    candidates = candidates,
+                    keyboard = baseKeyboard,
+                    xs = xs,
+                    ys = ys,
+                    ts = glideTs,
+                    bucket = glideBucket,
+                    schemaKey = glideSchemaKey,
+                    leftContext = left,
+                    previewToken = heldPreview,
+                    personalLearning = learningGlide,
+                )
+                // 「滑行整句重排」开关（本地设置页有）关掉、或是双拼时照旧用几何第一名；重排与自学习记录全在服务层。
+                val useRerank = glidePrefs.chineseGlideSentenceRerank && doublePinyin == null
+                kotlinx.coroutines.withContext(inputContext) {
+                    (if (useRerank) callbacks.onGlideCandidates?.invoke(dispatch) else null)
+                        ?: callbacks.onGlideCode?.invoke(
+                            candidates.first().word,
+                            com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates),
+                            heldPreview,
                         )
-                    }
                 }
-                kotlinx.coroutines.withContext(inputContext) { callbacks.onGlideCode?.invoke(dispatch.code,
-                    dispatch.alternatives, heldPreview) }
                 handedOff = true
                 return@launch
             }

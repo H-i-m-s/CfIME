@@ -17,8 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -87,7 +89,8 @@ internal fun ExpressionPanelBar(
 
 /**
  * 表情、颜文字页右下角的浮键：删除在上、换行在下，贴网格区域的右下角，各占一格表情的地方。
- * 删除键的手势和主键盘那个删除键完全一致（点按、按住连删、左右拖滑删、上下滑清空/撤回，见 [detectRepeatingKeyGestures]）；
+ * 删除键跟主键盘那个删除键同源：点按、按住连删、左右拖滑删、上下滑清空/撤回都用同一套手势和同一份设置，
+ * 上下滑绑哪个动作也读同一份判定（[deleteSwipeKey]），角标文字、隐藏开关、角标不透明度照主键盘。
  * 换行走 Shift+回车那条路（永远换行，不会因为「回车发送」把消息发出去）。
  */
 @Composable
@@ -104,7 +107,7 @@ internal fun ExpressionFloatingKeys(
     }
 }
 
-/** 删除键：手势与参数全部沿用主键盘删除键（[RepeatingKeyActions]），不自己定一套。 */
+/** 删除键：手势、参数、上滑下滑的动作、角标都沿用主键盘删除键，不自己定一套。 */
 @Composable
 private fun ExpressionDeleteKey(
     metrics: ExpressionFloatingMetrics,
@@ -114,19 +117,21 @@ private fun ExpressionDeleteKey(
     val preferences = LocalKeyboardInputPreferences.current
     val startDeleteDrag = LocalDeleteDrag.current
     var pressed by remember { mutableStateOf(false) }
+    // 上滑下滑的预览位置跟着手指走（从起手那一侧往键中央移），在主键盘上就是这个动效。
+    var preview by remember { mutableStateOf<KeyFlickPreview?>(null) }
     // 手势协程活过重组，每次按下时读最新的那套动作（设置改了也跟着变）。
     val actions by rememberUpdatedState(RepeatingKeyActions(
         onTap = { delete.onKey("delete") },
         onPress = { pressed = true; delete.onPressDown?.invoke() },
         onRelease = { pressed = false; delete.onRelease?.invoke() },
-        onPreview = {},
+        onPreview = { state -> preview = state.keyFlick },
         // 按住不放：按「长按删除速度」连删。
         onRepeat = { delete.onKey("delete") },
-        // 上下滑清空、撤回，方向跟「删除键单独反向」走。
-        onUp = { delete.onKey(if (preferences.deleteSwipeReversed) "undo_clear" else "clear_all") },
-        onDown = { delete.onKey(if (preferences.deleteSwipeReversed) "clear_all" else "undo_clear") },
-        upLabel = if (preferences.deleteSwipeReversed) "上滑撤回" else "上滑清空",
-        downLabel = if (preferences.deleteSwipeReversed) "下滑清空" else "下滑撤回",
+        // 上下滑清空、撤回：和主键盘删除键同一个判定，不再自己推方向。
+        onUp = { delete.onKey(preferences.deleteSwipeUpKey) },
+        onDown = { delete.onKey(preferences.deleteSwipeDownKey) },
+        upLabel = "上滑" + deleteSwipeActionName(preferences.deleteSwipeUpKey),
+        downLabel = "下滑" + deleteSwipeActionName(preferences.deleteSwipeDownKey),
         startDeleteDrag = startDeleteDrag,
         repeatIntervalMs = preferences.deleteRepeatSpeed.intervalMs,
         actionDistanceDp = preferences.clearSwipeDistanceDp,
@@ -134,8 +139,13 @@ private fun ExpressionDeleteKey(
     ExpressionFloatingKey(metrics, Icons.AutoMirrored.Filled.Backspace, "删除", "expression-delete", textColor,
         pressed = pressed,
         onClick = { delete.onKey("delete") },
+        hint = DELETE_CLEAR_HINT,
+        preview = preview,
         modifier = Modifier.pointerInput(Unit) { detectRepeatingKeyGestures { actions } })
 }
+
+/** 角标、预览上写的动作名：清空、撤回。 */
+private fun deleteSwipeActionName(key: String): String = if (key == "clear_all") "清空" else "撤回"
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -159,9 +169,20 @@ private fun ExpressionFloatingKey(
     pressed: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 角标文字（删除键的「清空」）：位置在右上角，颜色、隐藏开关都跟主键盘功能键一致。 */
+    hint: String? = null,
+    /** 上下滑的预览：跟着手指从起手一侧往键中央移、由小变大，图标同步淡出。 */
+    preview: KeyFlickPreview? = null,
 ) {
     val colors = keyboardCardColors()
+    val preferences = LocalKeyboardInputPreferences.current
+    val density = LocalDensity.current
     val shape = RoundedCornerShape(10.dp)
+    val widthDp = metrics.keyWidth.value
+    val heightDp = metrics.keyHeight.value
+    // 角标、预览的字号跟主键盘功能键同一套算法，只是键更小，结果也更小。
+    val hintSizeSp = 10f * adaptiveHintScale(keyContentScale(widthDp, heightDp))
+    val progress = preview?.progress ?: 0f
     Box(Modifier.size(metrics.keyWidth, metrics.keyHeight).testTag(tag)
         .shadow(2.dp, shape).clip(shape)
         .background(if (pressed) colors.card.copy(alpha = .82f) else colors.card)
@@ -174,7 +195,24 @@ private fun ExpressionFloatingKey(
             onClick(label = description) { onClick(); true }
         },
         contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(metrics.iconSize), tint = tint)
+        // 和主键盘一样：滑到能触发的距离时，图标淡出，预览字移到键中间。
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress }, contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(metrics.iconSize), tint = tint)
+            // 键小，角标放右上角，不跟中间的图标抢位置。滑动预览已经写同一字时不再重画。
+            if (hint != null && preview?.text != hint && !preferences.hideFunctionKeyHints) {
+                Text(hint,
+                    color = keyHintColor(tint, preferences.frostedGlass, .5f, preferences.cornerHintOpacity),
+                    fontSize = hintSizeSp.sp,
+                    lineHeight = (hintSizeSp * 1.2f).sp,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
+                        .testTag("$tag-hint"))
+            }
+        }
+        preview?.let {
+            KeyFlickLabel(it, tint, widthDp, heightDp, hintSizeSp,
+                keyLabelSizeSp(it.text, KeyboardKeyMetrics.LabelSize.value, widthDp, heightDp, density.fontScale))
+        }
     }
 }
 

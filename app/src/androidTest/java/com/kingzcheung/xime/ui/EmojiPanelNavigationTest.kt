@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.ui.keyboard.EmojiKeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.expressionFloatingMetrics
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.kingzcheung.xime.data.RecentUsageStore
@@ -49,9 +51,11 @@ class EmojiPanelNavigationTest {
         rule.onNodeWithTag("emoji-category:1").assertIsSelected()
     }
 
-    private fun show(items: List<EmojiCategory>, width: Int = 400, height: Int = 184, bottomPadding: Int = 0) {
+    private fun show(items: List<EmojiCategory>, width: Int = 400, height: Int = 184, bottomPadding: Int = 0,
+        preferences: KeyboardInputPreferences = KeyboardInputPreferences()) {
         categories.value = items
-        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) { MaterialTheme {
+        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f),
+            LocalKeyboardInputPreferences provides preferences) { MaterialTheme {
             EmojiKeyboardLayout(onEmojiSelect = {}, onBack = {}, backgroundColor = Color(0xFF211E29),
                 textColor = Color.White, accentColor = Color(0xFFCEB7F7), bottomPaddingDp = bottomPadding,
                 modifier = Modifier.size(width.dp, height.dp).testTag("emoji-panel"))
@@ -118,6 +122,13 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertEquals("Both keys sit on the grid's right edge", pages.right - 4f, enter.right, 1f)
         org.junit.Assert.assertEquals("Enter is the bottom one", cell.gap.value, enter.top - delete.bottom, 1f)
         org.junit.Assert.assertEquals("Enter sits on the grid's bottom edge", pages.bottom, enter.bottom, 1f)
+        // 删除键的角标：写「清空」，跟在主键盘上的那个删除键一样；键小，放在右上角，不跟图标挤。
+        val hint = rule.onNodeWithTag("expression-delete-hint").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithTag("expression-delete-hint").assertTextEquals("清空")
+        org.junit.Assert.assertTrue("Hint stays inside the key", hint.left >= delete.left - 1f &&
+            hint.right <= delete.right + 1f && hint.top >= delete.top - 1f && hint.bottom <= delete.bottom + 1f)
+        org.junit.Assert.assertTrue("Hint sits in the key's top-right corner",
+            hint.left >= delete.center.x - 1f && hint.center.y <= delete.center.y)
         org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)
@@ -129,5 +140,14 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertEquals(pages.top, grid.top, 1f)
         org.junit.Assert.assertEquals(pages.bottom, grid.bottom, 1f)
         rule.onNodeWithTag("expression-delete").assertIsDisplayed()
+    }
+
+    @Test fun theDeleteHintFollowsTheSameSwitchAsTheMainKeyboard() {
+        // 设置里「功能键不显示提示字」开着：角标不画，滑动还是能用（和主键盘删除键同一个开关）。
+        show(com.kingzcheung.xime.data.EmojiData.categories, width = 380, height = 184, bottomPadding = 20,
+            preferences = KeyboardInputPreferences(hideFunctionKeyHints = true))
+        rule.waitForIdle()
+        rule.onNodeWithTag("expression-delete").assertIsDisplayed()
+        rule.onNodeWithTag("expression-delete-hint").assertDoesNotExist()
     }
 }

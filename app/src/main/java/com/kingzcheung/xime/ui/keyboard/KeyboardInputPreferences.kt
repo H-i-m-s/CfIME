@@ -54,6 +54,17 @@ internal fun normalizeClearSwipePercent(value: Float): Float =
 /** 删除键上下滑要滑过的距离（dp）；100% 就是原来所有按键共用的 80dp。 */
 internal const val CLEAR_SWIPE_BASE_DP = 80f
 
+/**
+ * 删除键上滑、下滑各上屏什么：主键盘删除键写死上滑清空、下滑撤回，再按 [deleteSwipeReversed]
+ * 决定要不要对调；[deleteSwipeReversed] 的真义就是「上滑清空」，所以它为真时上滑一定清空。
+ * 表情面板那个删除键也走这里，两处只有一个真相，不会再写反。
+ */
+internal fun deleteSwipeKey(deleteSwipeReversed: Boolean, up: Boolean): String =
+    if (up == deleteSwipeReversed) "clear_all" else "undo_clear"
+
+/** 删除键上的角标文字：主键盘和表情面板写同一个，不随上下对调换字（角标不动）。 */
+internal const val DELETE_CLEAR_HINT = "清空"
+
 internal fun normalizeCandidateDragPercent(value: Float): Float =
     ((value.takeIf { it.isFinite() } ?: 50f).coerceIn(20f, 80f) / 10f).roundToInt() * 10f
 
@@ -325,6 +336,9 @@ data class KeyboardInputPreferences(
     internal val preeditOnTopLine: Boolean get() = showCodeInCandidateBar && preeditStyle != SettingsPreferences.PREEDIT_STYLE_BUBBLE
     /** 删除键实际是否「上滑清空、下滑撤回」：跟「反转上下滑方向」走，「删除键单独反向」打开再对调一次。 */
     val deleteSwipeReversed: Boolean get() = reverseSymbolSwipe != reverseDeleteSwipe
+    /** 删除键上滑、下滑各自上屏什么（"clear_all" / "undo_clear"），见 [deleteSwipeKey]。 */
+    val deleteSwipeUpKey: String get() = deleteSwipeKey(deleteSwipeReversed, up = true)
+    val deleteSwipeDownKey: String get() = deleteSwipeKey(deleteSwipeReversed, up = false)
     /** 删除键上下滑清空、撤回的触发距离（dp）。 */
     val clearSwipeDistanceDp: Float get() = CLEAR_SWIPE_BASE_DP * normalizeClearSwipePercent(clearSwipePercent) / 100f
     val effectiveSpaceHold: SpaceHoldAction get() = if (cursorGesture == CursorGestureMode.SPACE) SpaceHoldAction.CURSOR

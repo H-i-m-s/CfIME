@@ -843,7 +843,7 @@ fun KeyboardLayout(
                             .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" }
                             // 删除键上禁止起笔：链尾追加，矩形按实际落位算（26 键在第三行，注音在字母行末尾）。
                             .onGloballyPositioned { handwritingAreas.deleteKey = it },
-                        swipeText = "清空",
+                        swipeText = DELETE_CLEAR_HINT,
                         onSwipe = { onKeyPress("clear_composition") },
                         onLongClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
                         onPress = { onKeyPressDown?.invoke("delete") },

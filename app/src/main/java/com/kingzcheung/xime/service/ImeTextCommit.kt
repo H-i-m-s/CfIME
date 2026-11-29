@@ -361,8 +361,22 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val snapshot = service.candidateState.value
         if (!snapshot.isComposing || snapshot.pendingEnglishText.isNotEmpty() || snapshot.isShowingRecentClipboard) return false
         val index = snapshot.spaceCandidateIndex(state.inputProfile)
-        if (index in snapshot.candidates.indices) service.keyRouter.selectCandidateAsync(index, snapshot = snapshot)
-        commitCompositionAndLiteral(literal, asTyped = false, caret = caret)
+        // 选词和标点必须在同一个编辑器事务里连着做完。原来两段各切一次主线程，中间会回到按键线程，
+        // 宿主趁那个空当处理了第一次插入、自己挪好光标，第二次插入再按它当时的位置落下去，
+        // 快速连打时文字对但光标停在标点前面（12-01 用户报）。
+        // 现在整段放在主线程，并且两次提交共用一个 batch edit：对宿主是一次事务，光标只在结束时更新一次。
+        withContext(Dispatchers.Main) {
+            val connection = service.currentInputConnection
+            connection?.beginBatchEdit()
+            try {
+                if (index in snapshot.candidates.indices) {
+                    service.keyRouter.selectCandidateAsync(index, snapshot = snapshot)
+                }
+                commitCompositionAndLiteral(literal, asTyped = false, caret = caret)
+            } finally {
+                connection?.endBatchEdit()
+            }
+        }
         return true
     }
 

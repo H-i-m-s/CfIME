@@ -135,6 +135,11 @@ fun KeyboardLayout(
     onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
     /** 拼音组合中（候选区是拼音）时手写一律不接管：一开始打字，手写就不能抢走触摸。 */
     handwritingBlocked: androidx.compose.runtime.State<Boolean>? = null,
+    /**
+     * 空格起笔的控制器：只有 26 键这一处往下发（见 [LocalSpaceStrokeController]），
+     * 九键、笔画、假名、数字、符号页的 SpaceKeyButton 取到 null，空格照旧。
+     */
+    spaceStroke: SpaceStrokeController? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -252,7 +257,8 @@ fun KeyboardLayout(
     }
     // 分体两半贴住左右边：不套用居中的键宽上限。
     CompositionLocalProvider(LocalKeyboardExplicitWidth provides (LocalKeyboardExplicitWidth.current || splitKeyboard),
-        LocalDoublePinyinKeyHints provides dpKeyHints, LocalKeyboardInputPreferences provides keyLabelPrefs) {
+        LocalDoublePinyinKeyHints provides dpKeyHints, LocalKeyboardInputPreferences provides keyLabelPrefs,
+        LocalSpaceStrokeController provides spaceStroke) {
     KeyboardKeySpacingScope(Modifier.fillMaxSize(),
         columns = letterKeyboardColumns(keyRows, fourteenKey),
         // 数字行和字母行共用键盘高度：多一排就按多出的份数算每排高度，键高与纵缝跟着变。

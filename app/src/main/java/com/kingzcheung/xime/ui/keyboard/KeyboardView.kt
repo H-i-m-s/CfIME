@@ -1472,17 +1472,24 @@ fun KeyboardView(
             val cs = candidateState.value
             val liveGlide = glideRimePreview.value
             val englishGlide = glideEnglishPreview.value
+            // 已经画出的笔画串：收起态候选栏和展开页都拿它筛，先读出来（为空表示没画）。
+            val strokePrefix = candidateStrokeChars.value
             androidx.compose.runtime.SideEffect { com.kingzcheung.xime.service.KeyLatencyProbe.composed() }
             // 展开态候选栏数据源：全量列表（筛选态取单字子列表，仍是同源关系）。
             // 每项携带全量原索引：筛选态过滤掉词组后位置索引 ≠ 全局索引，
             // 点选/长按必须经 first 换算回全局索引，与展开页 globalIndices 同口径
             val railExpanded = if (expandedDataMode) {
-                if (singleCharFilter) {
+                val base = if (singleCharFilter) {
                     cs.expandedCandidates.withIndex()
                         .mapNotNull { (i, c) -> if (c.text.isSingleCharacter()) i to c else null }
                 } else {
                     cs.expandedCandidates.withIndex().map { it.index to it.value }
                 }
+                // 展开态这一行就是展开页的第一行，和下面的候选走同一串笔画：不筛的话上面一排没画过的字、
+                // 下面却是筛过的，展开页「接在栏里已显示的那几个之后」也会接错。一条都不剩就退回不筛。
+                val table = candidateStrokeTable
+                if (strokePrefix.isEmpty() || table == null) base
+                else base.filter { table.matches(it.second.text, strokePrefix) }.takeIf { it.isNotEmpty() } ?: base
             } else {
                 emptyList()
             }
@@ -1496,9 +1503,8 @@ fun KeyboardView(
             // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
             // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
             // first 是同一套用法。
-            // 这一串为空表示不筛（位置就是原索引）：没画笔画、码表还没读到、展开态（数据源另有全量列表）、
+            // 这一串为空表示不筛（位置就是原索引）：没画笔画、码表还没读到、展开态（上面 railExpanded 自己筛）、
             // 计算器、最近剪贴板，以及手写、滑行预览、句内编辑这些候选不从引擎候选列表来的分支。
-            val strokePrefix = candidateStrokeChars.value
             val strokeFilterable = sentenceEdit == null && !showHandwritingCandidates && !isHandwritingPage &&
                 liveGlide == null && englishGlide == null && !cs.showsCalculator && !expandedDataMode &&
                 !cs.isShowingRecentClipboard
@@ -1970,8 +1976,18 @@ fun KeyboardView(
                 // 仅过滤并保留引擎索引；换行在候选区测得实际可用宽度后进行。
                 val glossExpanded = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
                 val expandedGlossRevision = CandidateGlossary.revision
-                val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded, expandedGlossRevision) {
-                    ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter).map { gi ->
+                // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
+                val strokePagePrefix = candidateStrokeChars.value
+                val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded,
+                    expandedGlossRevision, strokePagePrefix, candidateStrokeTable) {
+                    val base = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
+                    // 展开页再接一层笔画筛（首字前缀，和收起态同一个判定）。码表在界面层，
+                    // 不往服务层的分页器里传；筛完仍带全局原索引，点选不用改。
+                    // 一条都不剩就退回不筛，和收起态一致：画错一笔不该看到一个空页面。
+                    val table = candidateStrokeTable
+                    val indices = if (strokePagePrefix.isEmpty() || table == null) base
+                        else base.filter { table.matches(allExpanded[it].text, strokePagePrefix) }.takeIf { it.isNotEmpty() } ?: base
+                    indices.map { gi ->
                         val comment = allExpanded[gi].comment
                         CandidateEntry(allExpanded[gi].text,
                             if (glossExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
@@ -2011,6 +2027,11 @@ fun KeyboardView(
                 // 栏里的联想序号：英文打字时第一个是已打的原词（[associationWordAt] 同一规矩），展开页接着往下排。
                 val barAssociationWords = if (cs.showsTypedEnglishWord)
                     listOf(cs.pendingEnglishText) + cs.associationCandidates else cs.associationCandidates
+                // 有笔画时展开页退格键的滑动全部变成清笔画；没笔画时传 null，展开页的手势一点不变。
+                val clearStrokeFilter: (() -> Unit)? = if (strokePagePrefix.isEmpty()) null else ({
+                    candidateStrokeChars.value = ""
+                    CandidateStrokePick.clear()
+                })
                 CandidatePage(
                     state = CandidatePageState(
                         candidates = sentenceEdit?.let {
@@ -2121,7 +2142,11 @@ fun KeyboardView(
                             }
                         },
                         onDelete = {
-                            if (isT9Layout) {
+                            // 有笔画时退格先退最后一笔：画错了要能退，不能把正打着拼音的字删了。
+                            // 退到没有笔画，筛选自己就恢复完整（筛选和空格的结论都按空串处理）。
+                            if (candidateStrokeChars.value.isNotEmpty()) {
+                                candidateStrokeChars.value = candidateStrokeChars.value.dropLast(1)
+                            } else if (isT9Layout) {
                                 // 与九键键盘本体退格键（T9KeyboardLayout.handleDelete）
                                 // 完全同路径：T9 撤销模型（删未分配数字/撤销左栏选择/
                                 // 撤销上屏），buffer→rime 经 FlushRimeInput 同步；
@@ -2152,6 +2177,7 @@ fun KeyboardView(
                                 }
                             }
                         },
+                        onClearStrokeFilter = clearStrokeFilter,
                         onClear = { callbacks.onKeyPress("clear_all", false) },
                         onEnter = {
                             callbacks.onKeyPress("enter", false)
@@ -2229,10 +2255,11 @@ fun KeyboardView(
                     }
                 }
             }
-            // 候选页展开或收起：展开页不看笔画，收起来时也不该拿旧笔画接着筛。
+            // 候选页展开或收起：展开时把笔画留着（收起态画一笔、展开看更多，看到的还得是筛过的），
+            // 只把空格提交的结论作废（展开态按不到空格）；收起时才连笔画一起清，回到收起态就是新一轮。
             LaunchedEffect(candidatePageExpanded) {
-                candidateStrokeChars.value = ""
                 CandidateStrokePick.clear()
+                if (!candidatePageExpanded) candidateStrokeChars.value = ""
             }
             // 开关关掉：这一串不再有用；重新打开时也从空白开始。
             LaunchedEffect(inputPreferences.spaceStrokeFilter) {

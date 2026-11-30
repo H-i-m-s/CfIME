@@ -109,6 +109,7 @@ import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.resolveToolbarButtonItem
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.service.CandidateState
+import com.kingzcheung.xime.service.CandidateStrokePick
 import com.kingzcheung.xime.service.highlightedCandidateIndex
 import com.kingzcheung.xime.service.shownPreedit
 import com.kingzcheung.xime.service.focusedT9AssociationIndex
@@ -1456,6 +1457,11 @@ fun KeyboardView(
                     visibleBarAssociations = emptyList()
                 }
             }
+            // 空格起笔累积的笔画串：每画完一笔追加一个笔形。候选栏拿它筛（见 strokeBarFilter），
+            // 空格手势拿它累加，两边都在这一层之下，所以放在这里。
+            val candidateStrokeChars = remember { mutableStateOf("") }
+            // 候选码表四万多行：开关关着就不去读，省一次 IO 和常驻内存。
+            val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter) rememberCandidateStrokeTable() else null
             // 候选状态只在候选栏自己的组合范围里读：每次按键只重组候选栏，不再连带整块键盘
             // （Box/Column 是内联的，在外层读候选状态会让整个键盘一起重组）。
             val renderCandidateBar: @Composable (KeyboardPage) -> Unit = { barPage ->
@@ -1487,6 +1493,29 @@ fun KeyboardView(
             val shiftModeNow by viewModel.shiftMode.collectAsStateWithLifecycle()
             val glossSwap = glossChinese &&
                 CandidateGlossary.swapHeld(shiftModeNow == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
+            // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
+            // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
+            // first 是同一套用法。
+            // 这一串为空表示不筛（位置就是原索引）：没画笔画、码表还没读到、展开态（数据源另有全量列表）、
+            // 计算器、最近剪贴板，以及手写、滑行预览、句内编辑这些候选不从引擎候选列表来的分支。
+            val strokePrefix = candidateStrokeChars.value
+            val strokeFilterable = sentenceEdit == null && !showHandwritingCandidates && !isHandwritingPage &&
+                liveGlide == null && englishGlide == null && !cs.showsCalculator && !expandedDataMode &&
+                !cs.isShowingRecentClipboard
+            val strokeBarFilter = remember(cs.candidates, strokePrefix, candidateStrokeTable, strokeFilterable) {
+                val table = candidateStrokeTable
+                if (!strokeFilterable || strokePrefix.isEmpty() || table == null) null
+                else cs.candidates.indices.filter { table.matches(cs.candidates[it], strokePrefix) }
+                    // 一笔都不剩就退回原候选：可能只是画错了一笔，也可能这个方案的字根本不在笔画表里
+                    // （日文罗马名之类），空候选栏一个都点不了，比多留几个候选更糟。
+                    .takeIf { it.isNotEmpty() }
+            }
+            // 拖选改的是引擎的首选（回调只给字符位置，不带候选索引）：笔画把真正的首选筛掉时，
+            // 栏里第一个已经不是它，拖选会改到别的字上，只能等首选还在原位时再放行。
+            val strokeKeepsFirstCandidate = strokeBarFilter == null || strokeBarFilter.first() == 0
+            // 空格提交首选在服务层读这个结论（见 CandidateStrokePick）：栏里第一个显示的就是它，
+            // 所以每重组一次就重新写一次，写空就是没在筛。
+            SideEffect { CandidateStrokePick.publish(strokeBarFilter?.firstOrNull(), cs.engineRevision) }
             val candidateBarState = remember(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
                 cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
@@ -1495,6 +1524,7 @@ fun KeyboardView(
                 cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
                 hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
                 liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
+                strokeBarFilter,
             ) {
                 if (sentenceEdit != null) {
                     val owner = sentenceEdit!!
@@ -1535,10 +1565,15 @@ fun KeyboardView(
                     val expandedBar = expandedDataMode && !calculator
                     val barTexts = if (expandedBar) railExpanded.map { it.second.text } else cs.candidates
                     val barComments = if (expandedBar) railExpanded.map { it.second.comment } else cs.candidateComments
+                    // 跟着候选下标走的都要在这里一起挑：候选栏上显示的就是文本和注释两项
+                    // （自造词、纠错标记按词文本索引，不随位置走）；漏掉一项就会注释串到别的字上。
+                    val (keptTexts, keptComments) = if (strokeBarFilter == null) barTexts to barComments
+                    else strokeBarFilter.map { cs.candidates[it] } to
+                        strokeBarFilter.map { cs.candidateComments.getOrNull(it).orEmpty() }
                     val (shownTexts, shownComments) = when {
-                        glossSwap -> CandidateGlossary.swapped(barTexts, barComments)
-                        glossChinese -> barTexts to CandidateGlossary.annotate(barTexts, barComments)
-                        else -> barTexts to barComments
+                        glossSwap -> CandidateGlossary.swapped(keptTexts, keptComments)
+                        glossChinese -> keptTexts to CandidateGlossary.annotate(keptTexts, keptComments)
+                        else -> keptTexts to keptComments
                     }
                     CandidateBarState.from(
                         candidates = shownTexts,
@@ -1559,7 +1594,8 @@ fun KeyboardView(
                         clipboardExtractedCount = cs.clipboardExtractedCount,
                         highlightIndex = if (expandedDataMode || !cs.usesT9CandidateNavigation(state.inputProfile)) 0
                             else cs.highlightedCandidateIndex,
-                        hardwareHighlightIndex = hardwareCandidateHighlight,
+                        // 实体键盘的高亮是引擎索引：笔画筛过之后位置对不上，先不给高亮（那一位可能已经被筛掉）。
+                        hardwareHighlightIndex = if (strokeBarFilter == null) hardwareCandidateHighlight else null,
                         associationHighlightIndex = cs.focusedT9AssociationIndex,
                         // 英文补全不出 ▾，同 1.15.101（11-21 恢复）。
                         expandAssociations = cs.pendingEnglishText.isEmpty(),
@@ -1637,8 +1673,9 @@ fun KeyboardView(
                 page = barPage,
                 candidatePageExpanded = candidatePageExpanded,
                 commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded,
+                // 数字键在服务层按引擎索引取候选，筛过之后栏里的序号与它对不上，标出来只会点错字。
                 showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
-                    !showHandwritingCandidates && !expandedDataMode,
+                    !showHandwritingCandidates && !expandedDataMode && strokeBarFilter == null,
                 isFloatingMode = state.isFloatingMode,
                 isVoiceSticky = state.voiceSticky,
                 voiceAmplitude = voiceAmplitudeState.value,
@@ -1711,7 +1748,9 @@ fun KeyboardView(
                                 callbacks.onGlobalCandidateSelect?.invoke(globalIndex)
                             }
                         } else {
-                            callbacks.onCandidateSelect(index)
+                            // 笔画筛过之后位置≠引擎索引：和展开态 railExpanded 一样，先换算回去再走原链路，
+                            // 上面那条 isCandidateSnapshotCurrent 照旧管着这一批候选是不是还在。
+                            callbacks.onCandidateSelect(strokeBarFilter?.getOrNull(index) ?: index)
                         }
                     },
                     onCandidateStripScrolled = {
@@ -1732,21 +1771,24 @@ fun KeyboardView(
                         // 手写候选：读手写列表（不是引擎列表），长按＝忘掉这个字从手写里学到的笔迹
                         val handwritingWord = if (showHandwritingCandidates) handwritingCandidates.getOrNull(index) else null
                         val railEntry = if (expandedDataMode && !showHandwritingCandidates) railExpanded.getOrNull(index) else null
+                        // 取词、判断是不是首选、删词都用原索引：笔画筛过之后栏里的位置靠它换算，
+                        // 展开态用 railExpanded 里的全局索引，两样都没有时位置就是原索引。
+                        val barIndex = railEntry?.first ?: strokeBarFilter?.getOrNull(index) ?: index
                         val word = railEntry?.second?.text
-                            ?: cs.candidates.getOrNull(index)
+                            ?: cs.candidates.getOrNull(barIndex)
                         if (showHandwritingCandidates) {
                             if (!handwritingWord.isNullOrEmpty()) deletePending = DeletePendingWord(handwritingWord,
                                 "忘掉「$handwritingWord」从手写里学到的笔迹？内置的写法和训练样本照常能认。") {
                                 com.kingzcheung.xime.handwriting.HandwritingTemplates.forget(handwritingContext, handwritingWord)
                             }
                         } else if (!word.isNullOrEmpty()) {
-                            val parts = sentenceParts(callbacks, cs, word, first = (railEntry?.first ?: index) == 0, state.inputProfile, inputPreferences.sentenceDragEdit)
+                            val parts = sentenceParts(callbacks, cs, word, first = barIndex == 0, state.inputProfile, inputPreferences.sentenceDragEdit)
                             deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word), parts = parts) {
                                 if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
                                 if (railEntry != null) {
                                     callbacks.onGlobalCandidateDelete?.invoke(railEntry.first)
                                 } else {
-                                    callbacks.onCandidateDelete?.invoke(index)
+                                    callbacks.onCandidateDelete?.invoke(barIndex)
                                 }
                             }
                         }
@@ -1754,7 +1796,7 @@ fun KeyboardView(
                     onSentenceSelectionChange = { start, end -> updateSentenceDrag(start, end, cs.engineRevision) },
                     onSentenceSelectionEnd = ::endSentenceDrag,
                     onSentenceSelection = if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap &&
-                        !state.isAsciiMode && usesSentenceDragEdit(state.inputProfile) &&
+                        !state.isAsciiMode && usesSentenceDragEdit(state.inputProfile) && strokeKeepsFirstCandidate &&
                         !expandedDataMode && sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
                         callbacks.onOpenSentenceEdit?.invoke(start, end, cs.engineRevision) { owner ->
                             if (owner != null && callbacks.isCandidateSnapshotCurrent(cs)) {
@@ -2119,37 +2161,68 @@ fun KeyboardView(
                 if (point == null) candidateStrokeInk.clear()
                 else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
             }
-            // 这一笔画判定出来的笔形。本单只存着，不参与筛选；下一单才拿它筛候选。
-            val candidateStrokeChar = remember { mutableStateOf<Char?>(null) }
-            // 候选码表四万多行：开关关着就不去读，省一次 IO 和常驻内存。
-            val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter) rememberCandidateStrokeTable() else null
-            val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode, showHandwritingCandidates,
-                candidateStrokeTable, state.inputSessionId, state.currentSchemaId, inputPreferences.spaceStrokeFilter) {
+            // 这一笔画判定出来的笔形累加成串（见外层的 candidateStrokeChars），候选栏拿它筛。
+            val spaceStrokeController = remember(candidatePageExpanded, candidateStripExtended, state.isAsciiMode,
+                showHandwritingCandidates, candidateStrokeTable, state.inputSessionId, state.currentSchemaId,
+                inputPreferences.spaceStrokeFilter) {
                 SpaceStrokeController(
                     // 每次滑动瞬间才读：候选每按一键都变，写成入参会把整块键盘拖进重组。
+                    // 候选栏接着展开列表滑时也不接：那里的数据源不是引擎第一页，筛不了。
                     canTrigger = {
-                        inputPreferences.spaceStrokeFilter && !candidatePageExpanded && !state.isAsciiMode &&
-                            !showHandwritingCandidates && candidateStrokeTable != null &&
+                        inputPreferences.spaceStrokeFilter && !candidatePageExpanded && !candidateStripExtended &&
+                            !state.isAsciiMode && !showHandwritingCandidates && candidateStrokeTable != null &&
                             candidateState.value.let { cs ->
                                 cs.isComposing || cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()
                             }
                     },
-                    // 新起一笔就作废上一笔的结论：只留最近一次画完的那个字。
-                    onDrawingChanged = { drawing -> if (drawing) candidateStrokeChar.value = null },
+                    // 起笔不清笔画串：连着画几笔要累加成串（见 onStrokeTriggered）。
+                    onDrawingChanged = { },
                     onInkPoint = ::updateCandidateStrokeInk,
                     onStrokeTriggered = { ch ->
-                        candidateStrokeChar.value = ch
-                        // 候选栏还没撑到最大就撑开一点：笔画筛完要一屏看得到更多字。本单不筛，先只把栏撑开。
-                        if (!candidatePageExpanded && !candidateStripExtended &&
-                            candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
+                        // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
+                        candidateStrokeChars.value = (candidateStrokeChars.value + ch).takeLast(8)
                     },
                 )
             }
-            // 离开组词、换方案、进出英文：这一笔的结论跟着作废，别留给下一次组词。
-            LaunchedEffect(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) { candidateStrokeChar.value = null }
+            // 笔画串只管当前那一轮候选：下面每一条变了都是新一轮，旧笔画留着就会筛掉对的字。
+            // 空格提交的结论同样属于上一轮，和笔画串放在一起清。
+            // 换方案、换输入会话、进出英文。
+            LaunchedEffect(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) {
+                candidateStrokeChars.value = ""
+                CandidateStrokePick.clear()
+            }
+            // 拼音改了（再打一个字母、退格）。
             LaunchedEffect(Unit) {
-                snapshotFlow { candidateState.value.isComposing }
-                    .collect { composing -> if (!composing) candidateStrokeChar.value = null }
+                snapshotFlow { candidateState.value.inputText }.drop(1).collect {
+                    candidateStrokeChars.value = ""
+                    CandidateStrokePick.clear()
+                }
+            }
+            // 上屏后换了一组联想：前一组留下的笔画与这一组首选对不上。
+            LaunchedEffect(Unit) {
+                snapshotFlow { candidateState.value.associationCandidates }.drop(1).collect {
+                    candidateStrokeChars.value = ""
+                    CandidateStrokePick.clear()
+                }
+            }
+            // 离开组词（上屏、清空）：没有候选可筛了。
+            LaunchedEffect(Unit) {
+                snapshotFlow { candidateState.value.isComposing }.collect { composing ->
+                    if (!composing) {
+                        candidateStrokeChars.value = ""
+                        CandidateStrokePick.clear()
+                    }
+                }
+            }
+            // 候选页展开或收起：展开页不看笔画，收起来时也不该拿旧笔画接着筛。
+            LaunchedEffect(candidatePageExpanded) {
+                candidateStrokeChars.value = ""
+                CandidateStrokePick.clear()
+            }
+            // 开关关掉：这一串不再有用；重新打开时也从空白开始。
+            LaunchedEffect(inputPreferences.spaceStrokeFilter) {
+                candidateStrokeChars.value = ""
+                CandidateStrokePick.clear()
             }
             val clipboardPanel = LocalClipboardPanelExpansion.current
             val stableUnderlayState = if (clipboardPanel != null) {

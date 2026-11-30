@@ -3,17 +3,22 @@ package com.kingzcheung.xime.ui.settings
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.platform.DeviceVendor
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -23,12 +28,14 @@ import com.kingzcheung.xime.rime.PreparationProgress
 import com.kingzcheung.xime.rime.PreparationService
 import com.kingzcheung.xime.rime.RimeConfigHelper
 import com.kingzcheung.xime.rime.RimeEngine
+import com.kingzcheung.xime.settings.BackupManager
 import com.kingzcheung.xime.settings.ChineseSchemas
 import com.kingzcheung.xime.settings.DoublePinyinScheme
 import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class SetupStatus(
@@ -154,6 +161,10 @@ fun SetupWizardScreen(
     // 用户去过系统输入法设置（点过启用 / 选择）：回来以后还认不出，就给「直接开始使用」的出口（#508）。
     var visitedSystemSettings by remember { mutableStateOf(false) }
     var lastImeReport by remember { mutableStateOf("") }
+    // 从 CyIME 迁移：装没装原版只在进页面时查一次；有没有迁移过也只在进页面时读一次快照，
+    // 这样导入成功以后卡片能就地变成完成态（判定依旧走 showMigrationEntry）。
+    val cyimeInstalled = remember { isCyimeInstalled(context) }
+    val migratedOnEntry = rememberSaveable { CyimeMigrationMark.isMigrated(context) }
     fun refreshImeState() {
         status = status.copy(
             imeEnabled = isCyimeEnabled(context),
@@ -268,6 +279,7 @@ fun SetupWizardScreen(
             com.kingzcheung.xime.util.FileLogger.w("SetupWizard", "User skipped IME detection: ${imeStatusReport(context)}")
             finishSetup()
         },
+        showMigration = showMigrationEntry(cyimeInstalled, migratedOnEntry),
     )
 }
 
@@ -296,6 +308,7 @@ internal fun SetupWizardContent(
     onRestart: () -> Unit = {},
     showSkipDetection: Boolean = false,
     onSkipDetection: () -> Unit = {},
+    showMigration: Boolean = false,
 ) {
     Scaffold(topBar = { TopAppBar(title = { Text("设置向导") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).settingsVerticalScroll()
@@ -358,6 +371,8 @@ internal fun SetupWizardContent(
                     }
                 }
             }
+            // 迁移不是准备步骤，不占第 4 号：同一套卡片视觉，无序号徽标，放在三张步骤卡后面。
+            if (showMigration) CyimeMigrationCard()
             if (status.complete) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
                     Text("✓ 设置成功，可以开始输入了", Modifier.fillMaxWidth().padding(16.dp),
@@ -420,4 +435,111 @@ private fun SetupCard(number: Int, title: String, complete: Boolean, state: Stri
             content()
         }
     }
+}
+
+/**
+ * 纯函数，可单测：向导里要不要摆出「从 CyIME 迁移」——装了原版（包名 com.cyletix.cyime）且还没迁移过。
+ * 没装就完全不占版面；迁移过的用完成态（见 [CyimeMigrationCard]）。
+ */
+internal fun showMigrationEntry(cyimeInstalled: Boolean, migrated: Boolean): Boolean = cyimeInstalled && !migrated
+
+/** 设备上有没有装原版 CyIME（包名不同，两个应用可以同时装）。Android 11+ 靠 AndroidManifest 的 queries 声明可见性。 */
+private fun isCyimeInstalled(context: Context): Boolean = runCatching {
+    context.packageManager.getPackageInfo("com.cyletix.cyime", 0)
+}.isSuccess
+
+/**
+ * 「从 CyIME 迁移」卡片：装在设备上、向导里就能选 CyIME 导出的备份 zip，不用先去设置页。
+ * 导入走 [BackupManager.importBackup]，和「设置 › 备份与恢复 › 从备份恢复」同一条路径（先校验再覆盖、
+ * 重建自定义双拼、重新部署），这里不再另调 redeploy；部署可能要几分钟，期间按钮禁用、只留转圈圈。
+ * 备份包按 zip 内部条目标识（_xime_backup/settings.json），不看包名，所以 CyIME 导出的包直接能用。
+ */
+@Composable
+private fun CyimeMigrationCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var done by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<ByteArray?>(null) }
+    fun fail(e: Throwable) { failed = true; message = "无法导入：${e.message ?: "未知错误"}" }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        message = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { BackupManager.readBackup(context, uri) }
+            busy = false
+            result.fold(onSuccess = { pendingImport = it }, onFailure = { fail(it) })
+        }
+    }
+
+    // 和备份页同义：先让用户知道会覆盖什么，再真的导。
+    pendingImport?.let { bytes ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("从备份恢复") },
+            text = { Text("备份里的设置和词库会覆盖现在的，剪贴板记录会合并。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    busy = true
+                    message = null
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { BackupManager.importBackup(context, bytes) }
+                        busy = false
+                        result.fold(
+                            onSuccess = { done = true; CyimeMigrationMark.setMigrated(context) },
+                            onFailure = { fail(it) },
+                        )
+                    }
+                }) { Text("覆盖并恢复") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("取消") } },
+        )
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = if (done)
+        MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (done) Text("✓", fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
+                Text("从 CyIME 迁移", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (done) Text("已迁移", style = MaterialTheme.typography.labelLarge)
+            }
+            if (done) {
+                Text("已迁移，设置已生效，词库正在准备", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("在 CyIME 里打开 设置 › 备份与恢复 › 导出备份（勾选「包含个人词库与学习数据」，要剪贴板历史就再勾一项），然后回到这里选择那个 zip。设置、词库、主题、自定义布局和学习数据都会一起带过来；模型和插件需要重新下载或用完整版安装包。",
+                    style = MaterialTheme.typography.bodyMedium)
+                message?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(if (failed) "重新选择" else "选择 CyIME 备份")
+                    }
+                }
+            }
+            Text("以后也可以在 设置 › 备份与恢复 里导入。", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * 「已经从 CyIME 迁移过」的标记：只用来让向导不再提迁移，和备份内容无关。
+ * 单独存在 `setup_wizard` 这个 SharedPreferences 里，不进 kime_settings：那份设置会随备份导出和恢复，
+ * 把「迁移过」带到别的设备或从别人的包里带回来都没有意义。
+ */
+private object CyimeMigrationMark {
+    private const val PREFS_NAME = "setup_wizard"
+    private const val KEY_MIGRATED = "cyime_migrated"
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun isMigrated(context: Context): Boolean = prefs(context).getBoolean(KEY_MIGRATED, false)
+    fun setMigrated(context: Context) { prefs(context).edit().putBoolean(KEY_MIGRATED, true).apply() }
 }

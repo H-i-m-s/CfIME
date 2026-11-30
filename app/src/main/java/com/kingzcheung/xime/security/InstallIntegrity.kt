@@ -29,7 +29,7 @@ object InstallIntegrity {
         "ff5fbf74bde4c4198b766059441593a13be98e6d74fc825aa7573df3a3561b87",
     )
 
-    const val DOWNLOAD_URL = "https://github.com/H-i-m-s/CyIME/releases"
+    const val DOWNLOAD_URL = "https://github.com/H-i-m-s/CfIME/releases"
 
     enum class Result {
         /** 作者签名。 */

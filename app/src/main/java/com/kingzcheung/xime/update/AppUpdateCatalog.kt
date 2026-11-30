@@ -28,15 +28,15 @@ data class AppReleaseAsset(
 )
 
 /**
- * 不需要自己的服务器：版本信息直接取维护者自己仓库（H-i-m-s/CyIME）的 GitHub Releases。
+ * 不需要自己的服务器：版本信息直接取维护者自己仓库（H-i-m-s/CfIME）的 GitHub Releases。
  * 安装包发布在维护者自己的仓库里，模型（models）仍在原作者的仓库；只认 x.y.z 标签，草稿和预发布不算。
  *
  * 国内常连不上 GitHub：发布时 scripts/store/sync_modelscope.py app 把同一版安装包传到魔搭 TensorFlow/cfime-app 的 app/<版本>/，
  * 再写 app/releases.json（格式和 GitHub 发布列表相同，只有最新一版）。两边的安装包逐字节相同。
  */
 object AppUpdateCatalog {
-    const val RELEASES_API = "https://api.github.com/repos/H-i-m-s/CyIME/releases?per_page=30"
-    const val RELEASES_PAGE = "https://github.com/H-i-m-s/CyIME/releases"
+    const val RELEASES_API = "https://api.github.com/repos/H-i-m-s/CfIME/releases?per_page=30"
+    const val RELEASES_PAGE = "https://github.com/H-i-m-s/CfIME/releases"
     /** CfIME 自己在魔搭的安装包仓库，只放安装包；模型仍用原作者的仓库。 */
     const val CFIME_MODELSCOPE = "https://www.modelscope.cn/models/TensorFlow/cfime-app/resolve/master/"
     const val MODELSCOPE_RELEASES = CFIME_MODELSCOPE + "app/releases.json"
@@ -44,7 +44,7 @@ object AppUpdateCatalog {
 
     fun releasesPage(domestic: Boolean): String = if (domestic) MODELSCOPE_PAGE else RELEASES_PAGE
 
-    fun githubAssetUrl(tag: String, name: String) = "https://github.com/H-i-m-s/CyIME/releases/download/$tag/$name"
+    fun githubAssetUrl(tag: String, name: String) = "https://github.com/H-i-m-s/CfIME/releases/download/$tag/$name"
 
     fun modelscopeAssetUrl(tag: String, name: String) = CFIME_MODELSCOPE + "app/$tag/$name"
 

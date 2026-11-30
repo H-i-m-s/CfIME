@@ -36,7 +36,7 @@ data class CreditItem(
  * 完整清单（每个依赖、语料及其许可证）在本仓库 README 的「鸣谢」，两边改一处要同步另一处。
  */
 object Credits {
-    const val README_URL = "https://github.com/H-i-m-s/CyIME#%E9%B8%A3%E8%B0%A2" // README 的「鸣谢」一节
+    const val README_URL = "https://github.com/H-i-m-s/CfIME#%E9%B8%A3%E8%B0%A2" // README 的「鸣谢」一节
 
     val groups: List<Pair<String, List<CreditItem>>> = listOf(
         "输入引擎" to listOf(

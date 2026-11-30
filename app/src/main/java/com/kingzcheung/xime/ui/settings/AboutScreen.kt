@@ -93,7 +93,7 @@ object AppInfo {
         LicenseItem(
             name = "CfIME(由 H-i-m-s 维护开发)",
             license = "GPL-3.0",
-            url = "https://github.com/H-i-m-s/CyIME/blob/main/LICENSE"
+            url = "https://github.com/H-i-m-s/CfIME/blob/main/LICENSE"
         ),
         LicenseItem(
             name = "librime",
@@ -277,9 +277,9 @@ fun AboutContent(
                 )
                 AboutLinkCard(
                     title = "CfIME 源代码",
-                    subtitle = "github.com/H-i-m-s/CyIME",
+                    subtitle = "github.com/H-i-m-s/CfIME",
                     icon = Icons.TwoTone.Code,
-                    onClick = { uriHandler.openUri("https://github.com/H-i-m-s/CyIME") },
+                    onClick = { uriHandler.openUri("https://github.com/H-i-m-s/CfIME") },
                 )
 
                 AppUpdateSection()
@@ -331,7 +331,7 @@ fun AboutContent(
                         SettingsItem(
                             icon = Icons.TwoTone.Description,
                             title = "使用文档",
-                            onClick = { uriHandler.openUri("https://github.com/H-i-m-s/CyIME/blob/main/docs/usage.md") }
+                            onClick = { uriHandler.openUri("https://github.com/H-i-m-s/CfIME/blob/main/docs/usage.md") }
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 56.dp),

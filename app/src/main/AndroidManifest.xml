@@ -29,6 +29,9 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/*" />
         </intent>
+        <!-- 首次引导里的「从 CyIME 迁移」要先知道原版装没装（isCyimeInstalled 查 getPackageInfo）；
+             Android 11+ 不在这里声明包可见性，查询一律抛 NameNotFoundException，卡片就永远不出现。 -->
+        <package android:name="com.cyletix.cyime" />
     </queries>
     <!-- 本应用组件统一使用全限定类名：applicationId（com.sss.cfime）与 namespace
          （com.kingzcheung.xime）不同，相对类名的解析结果取决于 AGP 版本，

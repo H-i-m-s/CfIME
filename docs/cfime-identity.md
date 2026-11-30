@@ -9,7 +9,7 @@ CfIME 是 [CyIME](https://github.com/Cyletix/CyIME)（[Cyletix](https://github.c
 - `app/build.gradle.kts` 的 applicationId 与 `AndroidManifest.xml` 中本应用的组件全限定名；产物名前缀 `CfIME-<版本>[-full]-<abi>.apk`。
 - 输入法标签、设置/关于/鸣谢/引导等界面文案，以及 `app/src/main/assets/i18n/en.tsv` 里对应的英文行；关于页的作者、源代码、使用文档入口与依赖列表。
 - 导出物命名：备份、配置、词库、剪贴板、字幕目录、相册目录。
-- 更新通道：安装包走维护者自己的仓库（GitHub `H-i-m-s/CyIME` 与魔搭 `TensorFlow/cfime-app`）；模型、词库、插件商店仍用原作者的地址。
+- 更新通道：安装包走维护者自己的仓库（GitHub `H-i-m-s/CfIME` 与魔搭 `TensorFlow/cfime-app`）；模型、词库、插件商店仍用原作者的地址。
 - 安装包签名白名单追加本机证书。
 - 三份 README、fastlane 元数据、Issue 模板，以及发布脚本里对外可见的 Release 标题与说明首行。
 

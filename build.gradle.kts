@@ -31,15 +31,15 @@ run {
     val canonical = projectDirectory.canonicalFile
     if (absolute != canonical) {
         logger.warn(
-            "[CyIME] 正在通过映射盘/目录联接构建：$absolute -> $canonical\n" +
+            "[CfIME] 正在通过映射盘/目录联接构建：$absolute -> $canonical\n" +
                 "        这会把映射盘绝对路径写进 CMake/Kotlin 缓存（如 X:\\app\\...），删掉映射后构建即失效。\n" +
                 "        请直接在真实路径构建；用过映射时先 `subst X: /D`，并删除 app/.cxx、app/build/intermediates/cxx、app/build/kotlin。"
         )
     }
     if (absolute.path.contains(' ')) {
         logger.warn(
-            "[CyIME] 构建路径含空格：${absolute.path}\n" +
-                "        原生 librime/Boost 构建对空格敏感，可能失败；建议把仓库放在不含空格的路径（例如 D:\\GitHub\\CyIME）。\n" +
+            "[CfIME] 构建路径含空格：${absolute.path}\n" +
+                "        原生 librime/Boost 构建对路径中的空格敏感，可能失败；建议把仓库放在不含空格的路径（例如 D:\\GitHub\\CfIME）。\n" +
                 "        不要用 `subst` 映射盘绕过：映射会让 CMake/Kotlin 缓存写入映射盘绝对路径，之后删掉映射构建就会失效。"
         )
     }

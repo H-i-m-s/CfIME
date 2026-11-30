@@ -25,9 +25,11 @@ object InstallIntegrity {
      */
     internal val OFFICIAL_CERTS: Set<String> = setOf(
         "e0d419cbfc7715e0be5bd98e7e5a26ab7d147a67b15d0961797197e6c76c05e2",
+        // CfIME 自签包用这把密钥，和原作者的证书并列。
+        "ff5fbf74bde4c4198b766059441593a13be98e6d74fc825aa7573df3a3561b87",
     )
 
-    const val DOWNLOAD_URL = "https://github.com/Cyletix/CyIME/releases"
+    const val DOWNLOAD_URL = "https://github.com/H-i-m-s/CyIME/releases"
 
     enum class Result {
         /** 作者签名。 */

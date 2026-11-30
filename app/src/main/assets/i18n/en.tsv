@@ -1,4 +1,4 @@
-# CyIME 界面英文表：中文原文<TAB>英文。中文原文就是源码里的字面量（转义 \n \t \\，模板写成 {0} {1}…）。
+# CfIME 界面英文表：中文原文<TAB>英文。中文原文就是源码里的字面量（转义 \n \t \\，模板写成 {0} {1}…）。
 # 英文界面时设置等页面的 Text 按这张表显示英文，查不到的照原样显示中文。机制见 app/src/main/java/com/kingzcheung/xime/ui/i18n/UiTranslations.kt。
 # 英文写成 = 的是有意留中文的（示例候选词、成语、文件格式、给对面人看的快捷回复等）。
 # 新加的设置文字：python tools/i18n/extract_ui_strings.py --missing 列出还没翻的，补在这里。
@@ -95,8 +95,8 @@ color_schemes:\n  {0}:\n    name: "自定义背景 {1}"\n    keyboard_background
 图片	Images
 内容不能为空	Content can't be empty
 这条记录已不存在，修改内容仍保留在表单中	This record no longer exists; your edits are kept in the form
-CyIME剪贴板-{0}.{1}	=
-\# CyIME 剪贴板（{0} 导出，{1} 条）\n	=
+CfIME剪贴板-{0}.{1}	=
+\# CfIME 剪贴板（{0} 导出，{1} 条）\n	=
 固定内容	=
 历史记录	=
 （分组 {0}）	=
@@ -112,6 +112,7 @@ CyIME剪贴板-{0}.{1}	=
 ，{0} 条已经有了，没再加	, {0} already existed and were skipped
 ，还有 {0} 条剪贴板放不下，没有导入	, {0} didn't fit in the clipboard and weren't imported
 ，按数量上限和保留时间删掉了较早的 {0} 条	, the oldest {0} were removed by the count limit and retention time
+\# CfIME 剪贴板	=
 \# CyIME 剪贴板	=
 \## 固定内容	=
 \## 历史记录	=
@@ -127,7 +128,7 @@ CyIME剪贴板-{0}.{1}	=
 螢幕截圖	=
 螢幕擷取畫面	=
 手机与电脑剪贴板同步失败，之后会逐渐拉长间隔自动重试。	Phone–computer clipboard sync failed. It will retry automatically at increasing intervals.
-CyIME 设备	CyIME device
+CfIME 设备	CfIME device
 已开启，同一 Wi-Fi 的其他设备可连接本机	On. Other devices on the same Wi-Fi can connect to this phone
 无法开启本机连接，请稍后重试	Can't start the local connection. Please try again later
 未连接 Wi-Fi，无法显示二维码	Not on Wi-Fi, so the QR code can't be shown
@@ -138,7 +139,7 @@ CyIME 设备	CyIME device
 {0} 关了「接收手机内容」或暂停了这台手机	{0} turned off “Receive from phone” or paused this phone
 {0} 上的 CyIME 版本太旧，不支持隔空输入	CyIME on {0} is too old for remote typing
 这段太长，最多 64 KiB	This text is too long (max 64 KiB)
-两端版本不匹配，请更新 CyIME	Versions don't match. Please update CyIME
+两端版本不匹配，请更新两端	Versions don't match. Please update both ends
 {0} 暂时无法输入（{1}）	{0} can't type right now ({1})
 连不上 {0}	Can't reach {0}
 连不上电脑	Can't reach the computer
@@ -185,7 +186,7 @@ CyIME 电脑	CyIME computer
 电脑已暂停此方向的剪贴板同步	The computer paused clipboard sync in this direction
 电脑刚复制了新内容，稍后重试	The computer just copied something new; try again shortly
 文字过长，最多同步 64 KiB	Text too long; up to 64 KiB can be synced
-两端剪贴板格式不匹配，请更新 CyIME	Clipboard formats don't match. Please update CyIME
+两端剪贴板格式不匹配，请更新两端	Clipboard formats don't match. Please update both ends
 电脑剪贴板正被占用，稍后重试	The computer's clipboard is busy; try again shortly
 电脑暂时无法同步（{0}）	Can't sync with the computer right now ({0})
 通讯录变化监听失败：{0}	Contacts change listener failed: {0}
@@ -471,7 +472,7 @@ Zipformer · 日语原版	Zipformer · Japanese original
 只中文滑行	Chinese glide only
 中文、英文都滑行	Glide for Chinese and English
 未允许相机，可稍后重试	Camera not allowed; try again later
-请先选择 CyIME 输入法	Please select CyIME as the keyboard first
+请先选择 CfIME 输入法	Please select CfIME as the keyboard first
 移动或缩放图片，将文字放入中间框	Move or zoom the image to put the text in the center frame
 无法读取图片，请重新选择	Can't read the image. Please choose again
 正在识别…	Recognizing…
@@ -508,7 +509,7 @@ Zipformer · 日语原版	Zipformer · Japanese original
 下载	Download
 需要先下载拍照识别模型	Download the photo recognition model first
 无效画面	Invalid frame
-Device: CyIME {0} | {1} | 厂商：{2} | {3} | 系统编译号：{4}\nPlatform: {5}	Device: CyIME {0} | {1} | Manufacturer: {2} | {3} | Build number: {4}\nPlatform: {5}
+Device: CfIME {0} | {1} | 厂商：{2} | {3} | 系统编译号：{4}\nPlatform: {5}	Device: CfIME {0} | {1} | Manufacturer: {2} | {3} | Build number: {4}\nPlatform: {5}
 系统编译号：{0}\nPlatform: {1}	Build number: {0}\nPlatform: {1}
 手势区/可点区 inset，固定键盘可贴底	Gesture/tappable insets; fixed keyboard can sit at the bottom
 调整键盘时屏蔽系统边缘手势	Block system edge gestures while resizing the keyboard
@@ -586,7 +587,7 @@ WS 连接失败	WS connection failed
 正在加载输入法引擎...	Loading input engine...
 初始化失败	Initialization failed
 非官方安装包	Unofficial installer
-这个 CyIME 不是作者签名发布的，可能被人改过。输入法能看到你打的每个字，请卸载后从官方下载页重新安装。	This CyIME wasn't signed and released by the author and may have been modified. A keyboard can see everything you type, so please uninstall it and reinstall from the official download page.
+这个 CfIME 不是作者签名发布的，可能被人改过。输入法能看到你打的每个字，请卸载后从官方下载页重新安装。	This CfIME wasn't signed and released by the author and may have been modified. A keyboard can see everything you type, so please uninstall it and reinstall from the official download page.
 去下载	Download
 知道了	Got it
 语音会话尚未启动	Voice session not started
@@ -687,7 +688,7 @@ candidate_transform(T9) 连续失败 {0} 次，禁用当前实例的变换；重
 逗号	=
 句号	=
 问号	=
-CyIME 不是官方安装包，可能被人改过，请从官方下载页重装	This CyIME isn't an official build and may have been modified. Please reinstall from the official download page
+CfIME 不是官方安装包，可能被人改过，请从官方下载页重装	This CfIME isn't an official build and may have been modified. Please reinstall from the official download page
 正在加载键盘配置...	Loading keyboard settings...
 正在准备词库，首次使用需要稍候...	Preparing the dictionary; the first time takes a moment...
 输入会话未就绪	Input session not ready
@@ -707,7 +708,7 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 事例	=
 隔空输入：说的话发到	Remote typing: speech goes to
 电脑	computer
-{0} 上当前不是 CyIME 输入框，已放到电脑剪贴板，按 Ctrl+V 粘贴	The focused field on {0} isn't a CyIME field; it's on the computer clipboard, press Ctrl+V to paste
+{0} 上当前不是 CfIME 输入框，已放到电脑剪贴板，按 Ctrl+V 粘贴	The focused field on {0} isn't a CfIME field; it's on the computer clipboard, press Ctrl+V to paste
 没发到电脑：{0}。这句已复制到手机剪贴板	Not sent to the computer: {0}. The sentence was copied to the phone clipboard
 简体中文	=
 繁體中文	=
@@ -718,7 +719,7 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 组合	Combined
 无法保存设置	Can't save the setting
 备份文件过大	Backup file is too large
-所选文件不是 CyIME 备份	The selected file isn't a CyIME backup
+所选文件不是 CfIME 备份	The selected file isn't a CfIME backup
 写入设置失败	Failed to write settings
 无法创建恢复目录	Can't create the restore folder
 无法清理旧词库文件: {0}	Can't clean up old dictionary files: {0}
@@ -799,7 +800,7 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 旅游词汇大全	Travel terms
 日剧、动漫大全	Japanese dramas & anime
 汽车词汇大全	Automotive terms
-\# Internal compilation dependency of imported English words; not an input mode. Managed by CyIME.\nschema:\n  schema_id: {0}\n  name: 导入词库英文依赖\n  version: "1"\nengine:\n  processors: [speller, selector, express_editor]\n  segmentors: [abc_segmentor]\n  translators: [table_translator]\nspeller:\n  alphabet: "{1}"\n  algebra: []\ntranslator:\n  dictionary: {2}\n  enable_completion: false\n  enable_sentence: false\n	=
+\# Internal compilation dependency of imported English words; not an input mode. Managed by CfIME.\nschema:\n  schema_id: {0}\n  name: 导入词库英文依赖\n  version: "1"\nengine:\n  processors: [speller, selector, express_editor]\n  segmentors: [abc_segmentor]\n  translators: [table_translator]\nspeller:\n  alphabet: "{1}"\n  algebra: []\ntranslator:\n  dictionary: {2}\n  enable_completion: false\n  enable_sentence: false\n	=
 搜狗暂时无法下载，可从来源页下载后导入	Sogou can't be downloaded right now; download it from the source page and import it
 下载内容为空	Downloaded content is empty
 词库文件过大	Dictionary file is too large
@@ -829,7 +830,7 @@ SCEL 和 JSON 词库最大 16 MB	SCEL and JSON dictionaries can be at most 16 MB
 词库更新条数过多	Too many dictionary update entries
 主词库更新有重复条目	Main dictionary update has duplicate entries
 无效或重复的词库更新条目	Invalid or duplicate dictionary update entry
-\# CyIME 词库在线更新 revision 	=
+\# CfIME 词库在线更新 revision 	=
 ，由 scripts/dict/publish_word_updates.py 生成\n	=
 主词库更新条目格式有误：{0}	Main dictionary update entry is malformed: {0}
 中文26键	Chinese QWERTY
@@ -879,15 +880,15 @@ name: 雾凇拼音	=
 导入的词库「{0}」	Imported dictionary “{0}”
 （未开启）	 (off)
 我的短语	My phrases
-  description: |\n    CyIME 双拼方案（由键位表生成），词库、符号与按键排列和小鹤双拼相同。\n	=
+  description: |\n    CfIME 双拼方案（由键位表生成），词库、符号与按键排列和小鹤双拼相同。\n	=
 小鹤双拼方案缺少 schema_id	Xiaohe Shuangpin scheme is missing schema_id
 小鹤双拼方案缺少 prism	Xiaohe Shuangpin scheme is missing prism
 cyime_particle_shortcuts:\n  exact: ["{0} 来了"]	=
-{0}{1}\n{2}\nschema:\n  schema_id: {3}\n  language: zh\n  input_scheme: double_pinyin\n  name: {4}\n  version: "1"\n  description: |\n    CyIME 双拼方案（由键位表生成）的九键版本：每个字按它的两个双拼键所在的数字键输入。\n  dependencies:\n    - cyime_t9_english\n\nswitches:\n  - name: ascii_mode\n    reset: 0\n    states: [ 中文, 西文 ]\n  - name: full_shape\n    states: [ 半角, 全角 ]\n  - name: ascii_punct\n    reset: 0\n    states: [ 。，, ．， ]\n\nengine:\n  processors:\n    - t9_processor\n    - ascii_composer\n    - recognizer\n    - key_binder\n    - speller\n    - punctuator\n    - selector\n    - navigator\n    - express_editor\n  segmentors:\n    - ascii_segmentor\n    - matcher\n    - abc_segmentor\n    - punct_segmentor\n    - fallback_segmentor\n  translators:\n    - punct_translator\n    - script_translator\n    - t9_english_translator@t9_english\n  filters:\n    - cyime_candidate_policy\n    - t9_filter\n    - uniquifier\n\nspeller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba9876543210{5}\n  initials: zyxwvutsrqponmlkjihgfedcba9876543210\n  delimiter: " '"\n  algebra:\n{6}\ntranslator:\n  dictionary: rime_ice\n  prism: {7}\n  max_homophones: 32\n  spelling_hints: 100\n  always_show_comments: true\n  comment_format: []\n\nt9:\n  # 左侧拼音栏的读音由输入法按本方案的两个键算（NineKeyFuzzyReadings），引擎只负责点选后锁定；\n  # 以前写 none，没开模糊音时双拼九键没有拼音栏，选不了读音（11-15）。候选上方按双拼两键一字显示拼音。\n  left_panel_mode: pinyin\n  double_pinyin: true\n  isDisplayOriginalPreedit: false\n\ncyime:\n  candidate_policy: true\n\npunctuator:\n  import_preset: default\n\nrecognizer:\n  patterns:\n    punct: "^/([0-9]|10|[A-Za-z]*?){8}"\n\nkey_binder:\n  bindings:\n    - { when: has_menu, accept: 1, send: apostrophe }\n\neditor:\n  bindings:\n    space: confirm\n\nt9_english:\n  dictionary: cyime_t9_english\n  enable_completion: false\n  enable_sentence: false\n  enable_user_dict: true\n  initial_quality: 0.2\n  comment_format: []\n  digit_suffixes: false\n  completion_limit: 3\n	=
-  description: |\n    CyIME 双拼方案（由键位表生成）的 14 键版本，词库和按键排列与 14 键小鹤双拼相同。\n	=
+{0}{1}\n{2}\nschema:\n  schema_id: {3}\n  language: zh\n  input_scheme: double_pinyin\n  name: {4}\n  version: "1"\n  description: |\n    CfIME 双拼方案（由键位表生成）的九键版本：每个字按它的两个双拼键所在的数字键输入。\n  dependencies:\n    - cyime_t9_english\n\nswitches:\n  - name: ascii_mode\n    reset: 0\n    states: [ 中文, 西文 ]\n  - name: full_shape\n    states: [ 半角, 全角 ]\n  - name: ascii_punct\n    reset: 0\n    states: [ 。，, ．， ]\n\nengine:\n  processors:\n    - t9_processor\n    - ascii_composer\n    - recognizer\n    - key_binder\n    - speller\n    - punctuator\n    - selector\n    - navigator\n    - express_editor\n  segmentors:\n    - ascii_segmentor\n    - matcher\n    - abc_segmentor\n    - punct_segmentor\n    - fallback_segmentor\n  translators:\n    - punct_translator\n    - script_translator\n    - t9_english_translator@t9_english\n  filters:\n    - cyime_candidate_policy\n    - t9_filter\n    - uniquifier\n\nspeller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba9876543210{5}\n  initials: zyxwvutsrqponmlkjihgfedcba9876543210\n  delimiter: " '"\n  algebra:\n{6}\ntranslator:\n  dictionary: rime_ice\n  prism: {7}\n  max_homophones: 32\n  spelling_hints: 100\n  always_show_comments: true\n  comment_format: []\n\nt9:\n  # 左侧拼音栏的读音由输入法按本方案的两个键算（NineKeyFuzzyReadings），引擎只负责点选后锁定；\n  # 以前写 none，没开模糊音时双拼九键没有拼音栏，选不了读音（11-15）。候选上方按双拼两键一字显示拼音。\n  left_panel_mode: pinyin\n  double_pinyin: true\n  isDisplayOriginalPreedit: false\n\ncyime:\n  candidate_policy: true\n\npunctuator:\n  import_preset: default\n\nrecognizer:\n  patterns:\n    punct: "^/([0-9]|10|[A-Za-z]*?){8}"\n\nkey_binder:\n  bindings:\n    - { when: has_menu, accept: 1, send: apostrophe }\n\neditor:\n  bindings:\n    space: confirm\n\nt9_english:\n  dictionary: cyime_t9_english\n  enable_completion: false\n  enable_sentence: false\n  enable_user_dict: true\n  initial_quality: 0.2\n  comment_format: []\n  digit_suffixes: false\n  completion_limit: 3\n	=
+  description: |\n    CfIME 双拼方案（由键位表生成）的 14 键版本，词库和按键排列与 14 键小鹤双拼相同。\n	=
 14 键小鹤双拼方案缺少 schema_id	14-key Xiaohe Shuangpin scheme is missing schema_id
 14 键小鹤双拼方案缺少 prism	14-key Xiaohe Shuangpin scheme is missing prism
-  description: |\n    CyIME 双拼方案（由键位表生成）在自建布局「{0}」上的版本，词库与 26 键双拼相同。\n	=
+  description: |\n    CfIME 双拼方案（由键位表生成）在自建布局「{0}」上的版本，词库与 26 键双拼相同。\n	=
 双拼方案缺少 schema_id	Shuangpin scheme is missing schema_id
 双拼方案缺少 prism	Shuangpin scheme is missing prism
 方案名称需要 1 至 32 个字	Scheme names need 1–32 characters
@@ -1069,7 +1070,7 @@ AI 模型	AI models
 仅配置文件	Config files only
 完整备份	Full backup
 分享文件	Share file
-CyIME配置-{0}.zip	=
+CfIME配置-{0}.zip	=
 词库超过 25 万条，请拆分后导入	Dictionary has more than 250,000 entries; please split it before importing
 词库词条结构损坏	Dictionary entry structure is damaged
 词库没有可用词条	Dictionary has no usable entries
@@ -1157,7 +1158,7 @@ zhuan 也出“装”，zhuang 也出“专”	zhuan also gives “装”, zhuan
 文件校验失败(sha256 不匹配)，文件可能不完整	File check failed (sha256 mismatch); the file may be incomplete
 压缩包不存在，请先下载	Archive doesn't exist; download it first
 {0}(已被 {1} 使用)	{0} (used by {1})
-CyIME 内置目录(远程索引暂不可用)	CyIME built-in catalog (remote index unavailable)
+CfIME 内置目录(远程索引暂不可用)	CfIME built-in catalog (remote index unavailable)
 当前语音后端尚未声明{0}支持，请使用本地多语言模型	The current voice backend doesn't declare {0} support yet; please use the local multilingual model
 所选{0}语音模型尚未完整下载，请在模型管理中下载	The selected {0} voice model isn't fully downloaded; download it in model management
 当前方案未标注语言，请在「已安装的方案」里给它选语言	The current scheme has no language set; choose its language in “Installed schemes”
@@ -1263,8 +1264,8 @@ SenseVoice · 多语言	SenseVoice · Multilingual
 首选 	Top pick 
 使用 {0} 天	{0} days of use
 {0} 字	{0} chars
-我的 CyIME 打字速度(	My CyIME typing speed (
-仅含统计数字，不含输入内容 · CyIME 	Statistics only, no typed content · CyIME 
+我的 CfIME 打字速度(	My CfIME typing speed (
+仅含统计数字，不含输入内容 · CfIME 	Statistics only, no typed content · CfIME 
 离线翻译模型还没下载	Offline translation model not downloaded yet
 离线翻译失败	Offline translation failed
 离线翻译出错：{0}	Offline translation error: {0}
@@ -1303,7 +1304,7 @@ SenseVoice · 多语言	SenseVoice · Multilingual
 字幕_	=
 下载/{0}/{1}	=
 电视	TV
-CyIME字幕	=
+CfIME字幕	=
 特大	Extra large
 巨大	Huge
 这是我	This is me
@@ -1376,7 +1377,7 @@ CyIME字幕	=
 下载 SenseVoice（228 MB）	Download SenseVoice (228 MB)
 打电话、微信视频时也想看字幕？开启后通话中会自动在屏幕底部显示	Want captions during phone and WeChat video calls too? Once on, they appear at the bottom of the screen during calls
 去开启通话字幕	Turn on call captions
-以后要用，可以在系统设置 → 无障碍里打开“CyIME 通话字幕”	To use it later, turn on “CyIME call captions” in System settings → Accessibility
+以后要用，可以在系统设置 → 无障碍里打开“CfIME 通话字幕”	To use it later, turn on “CfIME call captions” in System settings → Accessibility
 还没有声纹模型，暂时分不出是谁在说	No voiceprint model yet, so speakers can't be told apart
 下载声纹模型（27 MB）	Download the voiceprint model (27 MB)
 已开始新的一段，刚才的字幕已保存	Started a new section; the previous captions are saved
@@ -1441,12 +1442,12 @@ M月d日 HH:mm	=
 拨打120	Call 120
 Xime(CyIME 基于它开发)	Xime (CyIME is built on it)
 关于	About
-Cyletix 开发的 Android 输入法。拼音、九键、双拼、五笔、仓颉、注音、日语、英文都能打；词库、手写、语音、拍照识字和实时字幕都在手机上运行，不联网也能全部使用。以 GNU GPLv3 开源，致谢与许可见下方。	An Android keyboard developed by Cyletix. Type pinyin, 9-key, Shuangpin, Wubi, Cangjie, Zhuyin, Japanese and English; dictionaries, handwriting, voice, photo text recognition and live captions all run on the phone and work fully offline. Open source under GNU GPLv3; credits and licenses below.
+基于 CyIME 的 Android 输入法。拼音、九键、双拼、五笔、仓颉、注音、日语、英文都能打；词库、手写、语音、拍照识字和实时字幕都在手机上运行，不联网也能全部使用。以 GNU GPLv3 开源，致谢与许可见下方。	An Android keyboard based on CyIME. Type pinyin, 9-key, Shuangpin, Wubi, Cangjie, Zhuyin, Japanese and English; dictionaries, handwriting, voice, photo text recognition and live captions all run on the phone and work fully offline. Open source under GNU GPLv3; credits and licenses below.
 版本 {0} ({1})	Version {0} ({1})
 构建: {0}	Build: {0}
 查看最新版本	Check for the latest version
-Cyletix · 维护与开发	Cyletix · Maintainer & developer
-CyIME 源代码	CyIME source code
+H-i-m-s · 维护与开发	H-i-m-s · Maintainer & developer
+CfIME 源代码	CfIME source code
 信息与工具	Info & tools
 更新内容	What's new
 鸣谢	Credits
@@ -1461,11 +1462,11 @@ CyIME 源代码	CyIME source code
 设备信息	Device info
 系统版本	System version
 设备型号	Device model
-CyIME隐私策略	CyIME privacy policy
+CfIME隐私策略	CfIME privacy policy
 数据收集	Data collection
-CyIME 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进 CyIME 词库。平时手写和打字的原文不会上传。	CyIME uses on-device input and recognition by default. When you turn on online voice or other network services, the related audio or text is sent to the provider you choose. Handwriting and glide-path contributions require agreeing to CC0 1.0 before uploading to ModelScope. Handwriting includes prompts, strokes, timing, recognition results (if any), device model, version and a random ID. Glide data is only sent when contribution is turned on in “Contribute glide paths”, with prompts, layout, paths and a random ID; everyday typing isn't recorded. Contributed samples may be used publicly. When sharing or uploading from “Contribute dictionary”, only the ticked words, pinyin and counts in the list are sent, to improve CyIME's dictionary. What you normally handwrite and type is never uploaded.
+CfIME 默认使用本地输入与识别。主动启用在线语音或其他联网服务时，相应音频或文本会发送给您选择的服务商。手写贡献和贡献滑行轨迹须同意 CC0 1.0 才能向魔搭上传。手写包含题目、笔迹、时间、识别结果（如有）、机型、版本及随机编号。滑行只在「贡献滑行轨迹」页开启贡献时发送题目、布局、轨迹及随机编号，平时打字不记录。贡献样本可公开使用。在「贡献词库」页分享或上传时，只有列表里勾选的词、拼音和次数，用于改进上游 CyIME 用的词库。平时手写和打字的原文不会上传。	CfIME uses on-device input and recognition by default. When you turn on online voice or other network services, the related audio or text is sent to the provider you choose. Handwriting and glide-path contributions require agreeing to CC0 1.0 before uploading to ModelScope. Handwriting includes prompts, strokes, timing, recognition results (if any), device model, version and a random ID. Glide data is only sent when contribution is turned on in “Contribute glide paths”, with prompts, layout, paths and a random ID; everyday typing isn't recorded. Contributed samples may be used publicly. When sharing or uploading from “Contribute dictionary”, only the ticked words, pinyin and counts in the list are sent, to improve the dictionary the upstream CyIME uses. What you normally handwrite and type is never uploaded.
 本地存储	Local storage
-CyIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪贴板同步插件时，剪贴板内容会按插件配置传输；备份只导出到您选择的本地文件。您可以随时清除本地数据。	CyIME stores settings, dictionaries and clipboard history locally by default. When you turn on a clipboard sync plugin, clipboard content is transferred as that plugin is configured; backups are only exported to local files you choose. You can clear local data at any time.
+CfIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪贴板同步插件时，剪贴板内容会按插件配置传输；备份只导出到您选择的本地文件。您可以随时清除本地数据。	CfIME stores settings, dictionaries and clipboard history locally by default. When you turn on a clipboard sync plugin, clipboard content is transferred as that plugin is configured; backups are only exported to local files you choose. You can clear local data at any time.
 网络权限	Network permission
 网络权限用于下载输入方案和模型、检查和下载新版本，以及您主动启用的在线服务。检查更新只向 GitHub 查询版本号，不发送输入内容；只有您点「检查更新」或打开「自动检查更新」时才联网查询，新版本由系统安装程序安装。本地 Rime、手写和离线语音模型在设备上运行。	Network permission is used to download input schemes and models, check for and download new versions, and for online services you turn on. Update checks only ask GitHub for the version number and never send what you type; they go online only when you tap “Check for updates” or turn on “Check for updates automatically”, and new versions are installed by the system installer. Local Rime, handwriting and offline voice models run on the device.
 输入内容	Typed content
@@ -1473,19 +1474,19 @@ CyIME 默认在本地存储设置、词库和剪贴板历史。主动启用剪�
 剪贴板	Clipboard
 剪贴板历史默认保存在本地；同步功能由您启用的插件提供。您可以随时查看、删除或清除本地记录。	Clipboard history is stored locally by default; sync is provided by plugins you turn on. You can view, delete or clear local records at any time.
 开源	Open source
-CyIME是开源软件，源代码公开可审计。您可以在 GitHub 上查看完整源代码。	CyIME is open-source software; its source code is public and auditable. You can view the full source code on GitHub.
+CfIME是开源软件，源代码公开可审计。您可以在 GitHub 上查看完整源代码。	CfIME is open-source software; its source code is public and auditable. You can view the full source code on GitHub.
 更新日期：2026年9月23日	Last updated: September 23, 2026
-CyIME(由 Cyletix 维护开发)	CyIME (maintained and developed by Cyletix)
+CfIME(由 H-i-m-s 维护开发)	CfIME (maintained and developed by H-i-m-s)
 检查更新	Check for updates
-请允许 CyIME 安装应用，回来后再点一次「检查更新」	Please allow CyIME to install apps, then come back and tap “Check for updates” again
+请允许 CfIME 安装应用，回来后再点一次「检查更新」	Please allow CfIME to install apps, then come back and tap “Check for updates” again
 自动检查更新	Check for updates automatically
 更新后提示更新内容	Show what's new after updating
 用移动数据下载？	Download on mobile data?
 现在用的是移动数据，{0} {1} 安装包约 {2}。	You're on mobile data; the {0} {1} installer is about {2}.
 等 Wi-Fi	Wait for Wi-Fi
-CyIME {0} 可以更新	CyIME {0} is available
+CfIME {0} 可以更新	CfIME {0} is available
 现在是 {0}，点这里到「关于」下载安装	You have {0}. Tap here to download and install it from “About”
-已更新到 CyIME {0}	Updated to CyIME {0}
+已更新到 CfIME {0}	Updated to CfIME {0}
 点这里看这一版改了什么	Tap here to see what changed in this version
 不再提示这一版	Don't remind me about this version
 完整版	Full
@@ -1523,7 +1524,7 @@ CyIME {0} 可以更新	CyIME {0} is available
 包含剪贴板历史	Include clipboard history
 没固定的剪贴板记录也备份	Also back up unpinned clipboard records
 操作	Actions
-CyIME备份-{0}.zip	=
+CfIME备份-{0}.zip	=
 导出备份	Export backup
 备份已导出	Backup exported
 (含个人词库与学习数据)	 (with personal dictionary and learning data)
@@ -1548,7 +1549,7 @@ CyIME备份-{0}.zip	=
 搜狗、QQ 输入法导出的「词 拼音」文本一般可以直接导入。	“word pinyin” text exported from Sogou or QQ input usually imports directly.
 你好 ni hao\nnihao 你好\n'shang'hai 上海\n计算机\tji suan ji\t100\nTeam Spirit	=
 Rime 词典(.dict.yaml)	Rime dictionary (.dict.yaml)
-CyIME 自己的格式，拼音按字用空格隔开：	CyIME's own format, with pinyin separated by spaces per character:
+CfIME 自己的格式，拼音按字用空格隔开：	CfIME's own format, with pinyin separated by spaces per character:
 {"format": "cyime.dictionary.v1", "name": "我的词库",\n "language": "zh", "scheme": "pinyin",\n	=
  "language": "zh", "scheme": "pinyin",\n "entries": [{"word": "你好", "code": "ni hao"}]}	=
  "entries": [{"word": "你好", "code": "ni hao"}]}	=
@@ -1704,7 +1705,10 @@ Firefox 翻译模型	Firefox translation models
 首道双拼键位	Shoudao Shuangpin key map
 小鹤双拼键位	Xiaohe Shuangpin key map
 开发基础	Foundation
+CfIME 基于它开发	CfIME is built on it
 CyIME 基于它开发	CyIME is built on it
+键盘滑行与按键手势的实现参考	Glide typing and key gesture reference
+CyIME(CfIME 基于它开发)	CyIME (CfIME is built on it)
 调整图片	Adjust image
 当前：{0}	Current: {0}
 铺满	Fill
@@ -2125,8 +2129,8 @@ Ctrl(左下角 !@# 键)	Ctrl (the !@# key at bottom left)
 调整尺寸	Resize
 编辑排列	Edit order
 显示键盘	Show keyboard
-选择 CyIME	Select CyIME
-启用 CyIME	Enable CyIME
+选择 CfIME	Select CfIME
+启用 CfIME	Enable CfIME
 打「加号」「问号」「括号」这类符号名时，在词后面多出对应的符号(+、？、（）)，词本身的位置不变。	When you type symbol names like “加号” “问号” “括号”, the matching symbol (+, ？, （）) is added after the word, without moving the word itself.
 加号	=
 打 xita、pi、alpha 这类字母名时，第 3 个候选给出希腊字母(θ、π、α)，前两个词不变。	When you type letter names like xita, pi, alpha, the 3rd candidate gives the Greek letter (θ, π, α); the first two words stay.
@@ -2187,7 +2191,7 @@ settings-fold:语言键切换方式	=
 点击下方按钮一键减速	Tap the button below to slow it down
 点了 {0} 下，什么都不会发生	Tapped {0} times; nothing will happen
 今日已有 9999 人领取！！！机不可失！！！	9,999 people claimed today!!! Don't miss out!!!
-彩蛋：这是画出来的假广告。CyIME 没有广告，这一页不联网、不收集任何东西。在「关于 CyIME」里可以关掉。	Easter egg: this is a drawn fake ad. CyIME has no ads; this page doesn't go online or collect anything. You can turn it off in “About CyIME”.
+彩蛋：这是画出来的假广告。CfIME 没有广告，这一页不联网、不收集任何东西。在「关于 CfIME」里可以关掉。	Easter egg: this is a drawn fake ad. CfIME has no ads; this page doesn't go online or collect anything. You can turn it off in “About CfIME”.
 跳过 {0}	Skip {0}
 ★★★ 系统紧急通知 ★★★	★★★ URGENT SYSTEM NOTICE ★★★
 恭喜您中奖了!!	Congratulations, you won!!
@@ -2395,7 +2399,7 @@ APP 版本要求	Required app version
 没有匹配的方案	No matching schemes
 作者：{0}	Author: {0}
 来源：{0}	Source: {0}
-来自 CyIME 官方源	From the official CyIME source
+来自内置目录	From the built-in catalog
 共 {0} 个方案({1}	{0} schemes ({1}
  · 更新于 {0}	 · updated {0}
 已内置，不用下载	Built in, no download needed
@@ -2545,7 +2549,7 @@ CPU 未测	CPU not tested
 入口：键盘工具栏 › {0}	Entry: keyboard toolbar › {0}
 入口：键盘菜单 › {0}	Entry: keyboard menu › {0}
 入口：键盘菜单 › 排列，把「{0}」拖进工具栏或菜单	Entry: keyboard menu › Order; drag “{0}” into the toolbar or menu
-需要 CyIME {0} 或更高版本	Needs CyIME {0} or later
+需要 CfIME {0} 或更高版本	Needs CfIME {0} or later
 装好后日语出现在键盘的语言切换里。	Once installed, Japanese appears in the keyboard's language switching.
 要下载日语词库和转换引擎（约 {0}）。	Downloads the Japanese dictionary and conversion engine (about {0}).
 不用下载。	No download needed.
@@ -2760,7 +2764,7 @@ CommentDisplayCard - 显示注释	=
 主题与外观	Theme & appearance
 其他设置	Other settings
 配置选择	Setup choices
-关于 CyIME	About CyIME
+关于 CfIME	About CfIME
 数字键盘左栏符号	Number pad left column symbols
 拖到候选选词的距离	Distance to drag onto candidates
 滑动触发距离	Swipe trigger distance
@@ -3074,7 +3078,7 @@ CPU 实测 	CPU benchmark
 设置向导	Setup wizard
 按顺序完成下面三项，即可开始输入。	Complete the three steps below in order to start typing.
 待启用	To enable
-在系统输入法列表中打开 CyIME，返回后会自动检查。	Turn on CyIME in the system keyboard list; it's checked automatically when you come back.
+在系统输入法列表中打开 CfIME，返回后会自动检查。	Turn on CfIME in the system keyboard list; it's checked automatically when you come back.
 去系统设置启用	Enable in system settings
 准备输入方案	Prepare input schemes
 准备中	Preparing
@@ -3102,28 +3106,28 @@ CPU 实测 	CPU benchmark
 最近的日志：	Recent log:
 可以这样做：	What you can do:
 导出日志	Export log
-别切到别的应用，留在这一页等：切到后台时系统可能会暂停 CyIME，准备就停在那里。	Stay on this page instead of switching apps: the system may pause CyIME in the background and preparation stops there.
+别切到别的应用，留在这一页等：切到后台时系统可能会暂停 CfIME，准备就停在那里。	Stay on this page instead of switching apps: the system may pause CfIME in the background and preparation stops there.
 看看手机剩余空间：少于 300 MB 时词库可能写不下，复制、编译都会停住，先清理空间。	Check free storage: with less than 300 MB the dictionaries may not fit and copying or compiling stops. Free up space first.
-小米 / 红米（HyperOS、MIUI）：在系统设置 › 应用 › CyIME › 省电策略里选「无限制」，并允许自启动。	Xiaomi / Redmi (HyperOS, MIUI): in Settings › Apps › CyIME › Battery saver choose "No restrictions" and allow autostart.
-在系统设置 › 应用 › CyIME 里把电池 / 耗电管理设为「允许后台运行」或「不限制」。	In Settings › Apps › CyIME set battery management to "Allow background activity" or "Unrestricted".
-在系统设置 › 应用 › CyIME › 电池里选「不限制」。	In Settings › Apps › CyIME › Battery choose "Unrestricted".
-然后点下面的「重新开始准备」：CyIME 会关掉重开再接着准备，已经编好的词库一般不用重编。	Then tap "Restart preparation" below: CyIME closes, reopens and carries on; dictionaries already built usually aren't rebuilt.
+小米 / 红米（HyperOS、MIUI）：在系统设置 › 应用 › CfIME › 省电策略里选「无限制」，并允许自启动。	Xiaomi / Redmi (HyperOS, MIUI): in Settings › Apps › CfIME › Battery saver choose "No restrictions" and allow autostart.
+在系统设置 › 应用 › CfIME 里把电池 / 耗电管理设为「允许后台运行」或「不限制」。	In Settings › Apps › CfIME set battery management to "Allow background activity" or "Unrestricted".
+在系统设置 › 应用 › CfIME › 电池里选「不限制」。	In Settings › Apps › CfIME › Battery choose "Unrestricted".
+然后点下面的「重新开始准备」：CfIME 会关掉重开再接着准备，已经编好的词库一般不用重编。	Then tap "Restart preparation" below: CfIME closes, reopens and carries on; dictionaries already built usually aren't rebuilt.
 重新开始准备	Restart preparation
 还是不动，点「导出日志」发给我们，日志里有停在哪一步。	If it still doesn't move, tap "Export log" and send it to us; the log shows which step it stopped at.
 重试准备	Retry preparation
 用全拼、双拼还是五笔，26 键、14 键还是九键，完成后下一页会问你。	Full pinyin, Shuangpin or Wubi, QWERTY, 14-key or 9-key: the next page asks once this is done.
 选择其他方案(可选)	Choose other schemes (optional)
-切换到 CyIME	Switch to CyIME
+切换到 CfIME	Switch to CfIME
 已切换	Switched
 待切换	To switch
-启用并准备完成后，在输入法选择器中选中 CyIME。	Once enabled and prepared, choose CyIME in the keyboard picker.
-去系统设置选择 CyIME	Choose CyIME in system settings
+启用并准备完成后，在输入法选择器中选中 CfIME。	Once enabled and prepared, choose CfIME in the keyboard picker.
+去系统设置选择 CfIME	Choose CfIME in system settings
 仍用输入法选择框	Use the keyboard picker anyway
 ✓ 设置成功，可以开始输入了	✓ All set; you can start typing
 开始使用	Get started
 完成三项后即可开始使用	Start once all three steps are done
-vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮打开系统输入法设置，在「默认输入法」(或「当前输入法」)里选 CyIME；如果打开的页面里没有，就进	On vivo / iQOO (OriginOS) the keyboard picker may be empty. Tap the button below to open the system keyboard settings and choose CyIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to
-在「默认输入法」(或「当前输入法」)里选 CyIME；如果打开的页面里没有，就进「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	choose CyIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to “Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
+vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮打开系统输入法设置，在「默认输入法」(或「当前输入法」)里选 CfIME；如果打开的页面里没有，就进	On vivo / iQOO (OriginOS) the keyboard picker may be empty. Tap the button below to open the system keyboard settings and choose CfIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to
+在「默认输入法」(或「当前输入法」)里选 CfIME；如果打开的页面里没有，就进「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	choose CfIME under “Default keyboard” (or “Current keyboard”); if it's not on that page, go to “Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
 「设置 → 系统管理(或更多设置)→ 语言与输入法 → 默认输入法」，也可以在设置顶部搜索「默认输入法」。	“Settings → System management (or More settings) → Languages & input → Default keyboard”, or search “Default keyboard” at the top of settings.
 加一格	Add a slot
 第 {0} 格	Slot {0}
@@ -3235,9 +3239,9 @@ API 密钥	API key
 {0} 篇	{0}
 {0} 小时 {1} 分钟	{0} h {1} min
 关闭后停止计数，已有数据保留	When off, counting stops and existing data is kept
-仅含统计数字，不含输入内容 · CyIME {0}	Statistics only, no typed content · CyIME {0}
+仅含统计数字，不含输入内容 · CfIME {0}	Statistics only, no typed content · CfIME {0}
 分享打字速度	Share typing speed
-我的 CyIME 打字速度	My CyIME typing speed
+我的 CfIME 打字速度	My CfIME typing speed
 {0} · 各输入方式累计	{0} · totals by input method
 暂无数据	No data yet
 需先打开「新短信验证码自动复制」	Turn on “Auto-copy new SMS verification codes” first
@@ -3285,7 +3289,7 @@ API 密钥	API key
 下载更新失败：{0}	Update download failed: {0}
 从 {0} 下载失败：{1}	Download from {0} failed: {1}
 下载的安装包打不开，请重新下载	The downloaded installer can't be opened; please download again
-下载的文件不是 CyIME 安装包	The downloaded file isn't a CyIME installer
+下载的文件不是 CfIME 安装包	The downloaded file isn't a CfIME installer
 下载的安装包不比现在装的新，不用更新	The downloaded installer isn't newer than the installed one; no update needed
 安装包的签名和现在装的不一样，不能覆盖安装	The installer's signature differs from the installed app, so it can't install over it
 找不到系统安装程序	System installer not found
@@ -3308,7 +3312,7 @@ GitHub 暂时限制了查询次数，过一会儿再试	GitHub is temporarily li
 ，跳过 {0} 行（单字或没有拼音）	, {0} lines skipped (single characters or no pinyin)
 已导入「{0}」{1} 个词{2}，点「应用更改」后生效	Imported “{0}” with {1} words{2}; tap “Apply changes” to use it
 已导入「{0}」{1} 个词{2}，其中 {3} 个笔画编码的词只给笔画输入用，点「应用更改」后生效	Imported “{0}” with {1} words{2}; {3} of them have stroke codes and are for stroke input only. Tap “Apply changes” to use it
-CyIME 日志 - {0}	CyIME log - {0}
+CfIME 日志 - {0}	CfIME log - {0}
 分享失败: {0}	Sharing failed: {0}
 已安装，重新启动输入法后生效	Installed; takes effect after restarting the keyboard
 模型下载完成	Model downloaded
@@ -3321,7 +3325,7 @@ CyIME 日志 - {0}	CyIME log - {0}
 安装失败：{0}	Install failed: {0}
 安装失败：未知错误	Install failed: unknown error
 内置方案不可删除	Built-in schemes can't be deleted
-CyIME 内置资源	CyIME built-in resources
+CfIME 内置资源	CfIME built-in resources
 未获取到方案（来源：{0}），请检查网络后刷新	No schemes received (source: {0}); check your network and refresh
 未获取到方案（来源：{0}）	No schemes received (source: {0})
 刷新未获取到方案，已保留当前列表	Refresh got no schemes; the current list is kept
@@ -3389,7 +3393,7 @@ sha256 校验不通过，文件可能不完整，请重新下载	sha256 check fa
 按键耗时	Key latency
 慢键耗时 (P95)	Slow-key latency (P95)
 {0}，{1} +{2}。实际耗时随词库内容变化。	{0}, {1} +{2}. Actual latency varies with dictionary content.
-CyIME 词库	CyIME dictionary
+CfIME 词库	CfIME dictionary
 手机版、电脑版都能直接导入	Imports directly on both the phone and PC versions
 每行 词、拼音、次数，Tab 隔开，UTF-8	One word, pinyin and count per line, tab-separated, UTF-8
 Rime 词典	Rime dictionary
@@ -3403,7 +3407,7 @@ QQ 输入法 › 词库 › 导入	QQ input › Dictionary › Import
 百度手机版	Baidu (mobile)
 百度输入法手机版 › 词库 › 导入	Baidu input for mobile › Dictionary › Import
 Gboard › 词典 › 个人词典 › 导入	Gboard › Dictionary › Personal dictionary › Import
-\# CyIME 导出的词库\n---\nname: cyime_export\nversion: "1"\nsort: by_weight\n...\n	=
+\# CfIME 导出的词库\n---\nname: cyime_export\nversion: "1"\nsort: by_weight\n...\n	=
 词库文件不见了，请重新导入	The dictionary file is missing; import it again
 微软拼音词库超过 32 MB，请拆分后导入	The Microsoft Pinyin dictionary is larger than 32 MB; split it before importing
 {0}{1}\nschema:\n  schema_id: {2}\n  name: 双拼停顿纠错索引\n  version: '1'\ntranslator:\n  dictionary: rime_ice\n  prism: {3}\n  enable_user_dict: false\n  enable_correction: true\n	=
@@ -3508,7 +3512,7 @@ Gboard 个人词典(.zip)	Gboard personal dictionary (.zip)
 {0} · 耗时增幅估计 {1} · 需下载	{0} · Est. latency increase {1} · Download needed
 {0} · 耗时增幅估计 {1} · 应用后生效	{0} · Est. latency increase {1} · Takes effect after applying
 {0} · 耗时增幅估计 {1}	{0} · Est. latency increase {1}
-CyIME词库-{0}-{1}.{2}	=
+CfIME词库-{0}-{1}.{2}	=
 正在上传…	Uploading…
 上传（{0}）	Upload ({0})
 勾选愿意贡献的内容，用于改进整句候选和联想。上传至魔搭时只发送勾选行中显示的数据，并附随机贡献编号。	Tick what you're willing to contribute to improve sentence candidates and prediction. Uploads to ModelScope send only the data shown in ticked rows, with a random contribution ID.
@@ -3837,7 +3841,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 正在编辑「{0}」这一套。	Editing the “{0}” set.
 每写一笔就识别，不用等停顿	Recognize after every stroke without waiting for a pause
 每次停顿时再认一遍	Re-check at every pause
-每次的字幕自动存到“下载/CyIME字幕”	Save each session's captions to “Download/CyIME字幕”
+每次的字幕自动存到“下载/CfIME字幕”	Save each session's captions to “Download/CfIME字幕”
 每行「词⇥拼音⇥权重」。	One “word⇥pinyin⇥weight” per line.
 每行一个词，词和拼音用空格、Tab 或逗号隔开。各输入法导出的文本一般可以直接导入。	One word per line, word and Pinyin separated by a space, tab or comma. Text exported from other keyboards usually works as is.
 每行一条：错词 空格 正词。	One per line: wrong word, space, correct word.
@@ -3941,7 +3945,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 长按输入上方角标。	Long-press types the top hint.
 隐藏的角标照样能输入。	Hidden hints can still be typed.
 需先在系统无障碍里打开“通话字幕”。	Turn on “Call captions” in system accessibility first.
-未获得短信权限。请在系统设置 → 应用 → CyIME → 权限里允许接收短信，再回到这里。	SMS permission not granted. Allow receiving SMS in System settings → Apps → CyIME → Permissions, then come back.
+未获得短信权限。请在系统设置 → 应用 → CfIME → 权限里允许接收短信，再回到这里。	SMS permission not granted. Allow receiving SMS in System settings → Apps → CfIME → Permissions, then come back.
 需要通讯录权限，请在系统设置里允许	Contacts permission is needed; allow it in system settings
 高度、宽度、悬浮、透明度	Height, width, floating, transparency
 浮窗位置	Floating bar position
@@ -3961,6 +3965,149 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 打 0，打字时不接。见「九键与 14 键 › 空格上滑输入 0」。	types 0 (not while typing). See “9-key & 14-key › Swipe up on Space for 0”.
 没有候选时点「→」	Tap “→” with no candidates
 光标右移一格，左滑左移、右滑右移。	moves the cursor right one character; swipe left or right to move it.
-超过 22 候选栏会整条变高	Above 22 the whole candidate bar gets taller
+
+# 设置文字精简（11-22）
+候选注释选「释义」时用：中文候选旁显示英文，英文候选旁显示中文。英→中取自 ECDICT，中→英取自 CC-CEDICT（MDBG）。	Used when candidate notes show meanings: English next to Chinese candidates, Chinese next to English ones. English→Chinese from ECDICT, Chinese→English from CC-CEDICT (MDBG).
+中文语音识别，边说边出字。	Chinese speech recognition; text appears as you speak.
+不联网把中文翻成英文。Mozilla Firefox 的翻译模型。	Translates Chinese into English offline. Mozilla Firefox translation model.
+不联网把英文翻成中文。Mozilla Firefox 的翻译模型。	Translates English into Chinese offline. Mozilla Firefox translation model.
+把假名转换成汉字（azooKey）。轻量版装「日语」插件时下载，完整版已内置。	Converts kana into kanji (azooKey). The light build downloads it with the Japanese plugin; the full build includes it.
+拍照识字用。轻量版第一次用时下载，完整版已内置。	For reading text from photos. The light build downloads it on first use; the full build includes it.
+拍照识字时处理图片（OpenCV）。轻量版第一次用时下载，完整版已内置。	Processes images for photo text recognition (OpenCV). The light build downloads it on first use; the full build includes it.
+手写认生僻字用。轻量版随手写模型下载，完整版已内置。	For recognizing rare characters in handwriting. The light build downloads it with the handwriting model; the full build includes it.
+日语手写认假名和汉字用。轻量版装「日语」插件时下载，完整版已内置。	For recognizing kana and kanji in Japanese handwriting. The light build downloads it with the Japanese plugin; the full build includes it.
+旧格式，可删除后改装新版。	Old format; you can delete it and install the new version.
+完整版的一半大小，九键首选稍差，26 键一样准。和完整版二选一。CyIME 自行训练。	Half the size of the full version; slightly weaker top picks on 9-key, same accuracy on QWERTY. Use either this or the full version. Trained by CyIME.
+已停用，请改装词组模型。来源：RIME-LMDG，CC-BY-4.0。	Retired; please install the phrase model instead. Source: RIME-LMDG, CC-BY-4.0.
+已停用，可删除。来源：UER-py，Apache-2.0。	Retired; you can delete it. Source: UER-py, Apache-2.0.
+Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lookup.
+音码加形码，四码定长，带小鹤双拼反查。	Sound code plus shape code, fixed four-key codes, with Xiaohe Shuangpin lookup.
+剪贴板记录，不含固定的	Clipboard records, not pinned ones
+运行日志，保留今天的	Logs; today's are kept
+有新版本时提示，不自动下载	Tell me about new versions; nothing is downloaded automatically
+开关关着，键盘用配色的底色，图片保留	The switch is off: the keyboard uses the color scheme's background; images are kept
+共 {0} 张，背景动完一圈换下一张	{0} images; switches to the next one after each loop
+共 {0} 张，打开「动态背景」后轮流显示	{0} images; turn on “Animated background” to rotate them
+自造词、词频和个人词库	Your own words, word frequencies and personal dictionary
+设置、主题、布局和固定的剪贴板记录总会备份；不含插件、模型、图片和密码。	Settings, themes, layouts and pinned clipboard items are always included; plugins, models, images and passwords are not.
+别人说到这些名字时振动，多个用空格隔开	Vibrate when someone says one of these names; separate them with spaces
+自动使用已下载的模型。	Uses the downloaded models automatically.
+3. 导入后自动打开，点底部「应用更改」生效。	3. It turns on after import; tap “Apply changes” at the bottom to use it.
+，偏慢	, a bit slow
+中文键盘里也给出词库里的英文词	Also offer English words from these dictionaries on the Chinese keyboard
+内置词库，可关闭	Built-in dictionary; can be turned off
+「全部」里显示几张，其余在「图片」里	How many show in “All”; the rest are under “Images”
+复制后打开键盘，候选栏先给出刚复制的内容	When the keyboard opens after copying, the candidate bar offers what you just copied
+连电脑用上面的“扫码连接电脑”。	To connect a computer, use “Scan to connect” above.
+插件没有启动，到已安装的插件里查看。	The plugin didn't start. Check it in installed plugins.
+启用所选服务	Enable the selected service
+拖动移动，双指缩放。	Drag to move, pinch to zoom.
+同码音节：	Syllables sharing a code:
+已保存，正在应用	Saved, applying
+导入的方案，选它用的拼音规则	Imported scheme; choose the pinyin rules it uses
+选这个方案用的拼音规则，选错了滑出的字不对。	Choose the pinyin rules this scheme uses; the wrong choice gives wrong glide results.
+浅色、深色分别保存。太透时自动加深。	Saved separately for light and dark. Darkened automatically if too transparent.
+固定后工具条停在这一边，不能拖动	When fixed, the toolbar stays on that side and can't be dragged
+长按弹出上下角标，松手出上方的，右移一格出下方的。	Long-press shows both hints: release for the top one, slide right for the bottom one.
+打字时滑动清空，输入框里的字也清掉	While typing, swipe-to-clear also clears the text field
+贴边按键不触发返回手势	Edge keys don't trigger the back gesture
+打开后在键盘两边不能侧滑返回	When on, you can't swipe back from the keyboard's sides
+符号键变 Ctrl 的时长	Hold time for the symbol key to become Ctrl
+光标每移一字振动一下	Vibrate once per character the cursor moves
+按输入框宽度算	Based on the width of the text field
+光标移动一字的距离：{0} 档(约 {1} 毫米)	Distance per character: level {0} (about {1} mm)
+长按语言键弹出系统的输入法列表	Long-press the language key for the system keyboard list
+长按语言键弹出输入法列表	Hold language key for the keyboard list
+符号键变 Ctrl 的时长：{0} 秒	Hold time for the symbol key to become Ctrl: {0} s
+按住 !@# 超过这个时间变成 Ctrl	Holding !@# longer than this turns it into Ctrl
+日语已装好，在「语言与方案」里开关。	Japanese is installed; turn it on or off in “Languages & schemes”.
+日语手写要先下载假名模板（约 {0}）。	Japanese handwriting needs the kana templates first (about {0}).
+跟随系统：强弱在系统设置里调	Follow system: set the strength in system settings
+手指抬起时也振动一下	Also vibrate when your finger lifts
+点按时键上闪一下光。	A brief glow on the key when tapped.
+默认按本机性能推荐。	Defaults are recommended for this device.
+选好立即生效	Takes effect immediately
+{0} 秒内松手打开符号面板；时长在「按键与手势 › 符号键变 Ctrl 的时长」里调。	Release within {0} s to open the symbol panel; change it in “Keys & gestures › Hold time for the symbol key to become Ctrl”.
+按键与手势 › 符号键变 Ctrl 的时长	Keys & gestures › Hold time for the symbol key to become Ctrl
+打符号名时给出符号，如 加号 +、平方 ²	Typing a symbol's name offers the symbol, e.g. 加号 +, 平方 ²
+在中文字后面给出日本用字和人名地名	Show Japanese characters and Japanese names and places after Chinese ones
+已打开：{0} · {1}，	Turned on: {0} · {1}; 
+几秒后键盘自动换上	the keyboard switches in a few seconds
+启用、停用和排序输入方案	Enable, disable and order input schemes
+方案没标语言，点开选择	The scheme has no language; tap to choose one
+打字时显示拼音，部分方案可点按修改	Shows pinyin while typing; some schemes let you tap to edit it
+浮在键盘上方，会挡住一点输入框	Floats above the keyboard and can cover part of the text field
+贴着键盘上边，和拼音一样宽，不挡输入框	On the keyboard's top edge, as wide as the pinyin; doesn't cover the text field
+比小标签更高、字更大，不挡输入框	Taller than the small tab with larger text; doesn't cover the text field
+占满键盘上方一整行，不挡输入框	A full row above the keyboard; doesn't cover the text field
+按首选字标调，如 jiù'shì'zhè'yàng，只改显示	Tones from the first candidate, e.g. jiù'shì'zhè'yàng; display only
+超过 22 时候选栏会变高	Above 22 the candidate bar gets taller
+已开「候选滑到头回弹展开」，一屏就是一页	“Pull past the end to expand” is on: one screen is one page
+滑到头再往左拉展开，往右划收起；右边一格改为关闭和收起键盘	Pull left past the end to expand, swipe right to collapse; the right slot closes and hides the keyboard
+放右边时，同一处先关候选或联想，再点收起键盘	On the right, the same spot first closes candidates or predictions, then hides the keyboard
+底部被挡住或有缝时，复制这一行发给作者	If the bottom row is covered or there's a gap, copy this line and send it to the author
+往不同方向滑输入键上的字母，长按输入数字	Swipe in a direction to type that letter; long-press for the digit
+在九键上一笔划过几个键输入词语，2～9 键的角标改为长按输入	Swipe across 9-key keys in one stroke to type words; hints on keys 2–9 switch to long-press
+打开上面的开关后，双拼才用模糊音	Turn on the switch above to use fuzzy Pinyin with Shuangpin
+九键空格上滑打 0	Swipe up on the 9-key Space to type 0
+九键空格上滑打 0；0 键变成「→」，没有候选时点它移动光标	Swipe up on the 9-key Space to type 0; the 0 key becomes “→”, which moves the cursor when there are no candidates
+英文等键盘句首字母自动大写	Capitalize the first letter of sentences on English and similar keyboards
+模型在手机上运行，会耗电、发热。	Models run on the phone and use battery and warm it up.
+已并入「AI 改写」，可以卸载。翻译栏是插件市场里的「翻译」	Merged into “AI rewrite”, so this can be uninstalled. The translation bar is “Translate” in the plugin market
+删除「{0}」？删除后不能恢复。	Delete “{0}”? This can't be undone.
+{0}(当前：{1})	{0} (now: {1})
+停顿时出的字就是结果	Text at pauses is final
+停顿时直接出字	Outputs text directly at each pause
+整段话最后不带标点，中间的保留。	No punctuation at the very end; punctuation in the middle stays.
+不带{0}。	Without {0}.
+开着但没测过：	On but not measured:
+暂时算不出总开销。	The total cost can't be calculated for now.
+装好后在键盘菜单里，不用联网。	Once installed it's in the keyboard menu. No internet needed.
+插件和当前版本不兼容，没有加载	This plugin isn't compatible with this version and wasn't loaded
+。请更新 CfIME。	. Please update CfIME.
+不含编译生成的文件	Excludes compiled files
+包含全部文件	Includes all files
+· Rime 方案压缩包(.zip、.tar.gz)\n· 单个方案或词库文件(.schema.yaml、.dict.yaml)	· Rime scheme archives (.zip, .tar.gz)\n· Single scheme or dictionary files (.schema.yaml, .dict.yaml)
+推荐自带拼音，装上词组模型后更准。	The built-in pinyin is recommended; it's more accurate with the phrase model.
+以下 {0} 个同名文件会先备份再更新：\n{1}\n卸载新方案时会恢复原文件。	These {0} files with the same names will be backed up, then updated:\n{1}\nThe originals come back when you uninstall the new scheme.
+安装或启停方案后自动生效。	Changes take effect automatically after installing or toggling schemes.
+按键边缘像透镜，带一点彩虹色。	Key edges act like a lens with a hint of rainbow.
+透镜更宽，彩虹色和高光更明显。	A wider lens with stronger rainbow and highlights.
+学到的词在候选右上角显示小圆点	Show a small dot at the top right of learned words
+发完消息后在同一个输入框里接着听	Keep listening in the same text field after you send a message
+暂停播放：有的应用说完后不会接着放，这时选「压低音量」。	Pause: some apps don't resume afterwards; choose “Lower volume” for those.
+键盘变成半透明玻璃，换主题时保留	Makes the keyboard frosted glass; kept when you switch themes
+自动同步复制的文字，暂不同步图片。	Copied text syncs automatically; images don't sync yet.
+经典	Classic
+右侧收起	Hide on right
+左右滑展开候选	Swipe to expand candidates
+适合全面屏手势	Suits gesture navigation
+适合三键导航	Suits 3-button navigation
+适合全面屏，随时收键盘	Suits gestures; hide any time
+候选栏右边的键怎么用？	What should the key on the right of the candidate bar do?
+你的手机用全面屏手势，返回不好按，「经典」或「右侧收起」收键盘更顺手。以后在 设置 → 候选词 里随时能换。	Your phone uses gesture navigation, where Back is awkward; “Classic” or “Hide on right” makes hiding the keyboard easier. You can change it any time in Settings → Candidates.
+你的手机用三键导航，有返回键收键盘，用「默认」就好。以后在 设置 → 候选词 里随时能换。	Your phone uses 3-button navigation; Back hides the keyboard, so “Default” works well. You can change it any time in Settings → Candidates.
+你的平板用全面屏手势，返回不好按，「经典」或「右侧收起」收键盘更顺手。以后在 设置 → 候选词 里随时能换。	Your tablet uses gesture navigation, where Back is awkward; “Classic” or “Hide on right” makes hiding the keyboard easier. You can change it any time in Settings → Candidates.
+你的平板用三键导航，有返回键收键盘，用「默认」就好。以后在 设置 → 候选词 里随时能换。	Your tablet uses 3-button navigation; Back hides the keyboard, so “Default” works well. You can change it any time in Settings → Candidates.
+有返回键的用「默认」；全面屏手势返回不好按，选「经典」或「右侧收起」。以后在 设置 → 候选词 里随时能换。	With a Back button, use “Default”; with gesture navigation Back is awkward, so pick “Classic” or “Hide on right”. You can change it any time in Settings → Candidates.
+候选栏右边的键改成「默认」。	The key on the right of the candidate bar is now “Default”.
+候选栏右边的键改成「经典」。	The key on the right of the candidate bar is now “Classic”.
+候选栏右边的键改成「右侧收起」。	The key on the right of the candidate bar is now “Hide on right”.
+左边 ‹	Left ‹
+右边 ▾	Right ▾
+右边 ⌄	Right ⌄
+右边 ×	Right ×
+左右拉	Pull sideways
+取消输入、关掉联想	Cancel input, close predictions
+展开更多候选	Show more candidates
+随时收起键盘	Hide the keyboard any time
+关候选、关联想，同一处再点收键盘	Close candidates or predictions; tap the same spot again to hide the keyboard
+滑到头再往外拉就展开，左右划都能收起	At either end, keep pulling to expand; swipe either way to collapse
+显示 ‹ 取消键	Show ‹ cancel key
+关联想用 ⊗	Close predictions with ⊗
+联想时左边放 ⊗，点它关掉联想；取消键关着也有	Puts ⊗ at the left while predictions show; tap it to close them. Works even with the cancel key off
+左右滑展开候选默认关，开了也保留右边 ▾	Swipe to expand candidates is off by default; when on, ▾ on the right stays
+打开键盘时退出英文	Leave English when the keyboard opens
+换输入框或回到应用时，从英文切回中文等原来的语言	Switch back from English to Chinese or your other language when you change fields or return to an app
 上下滑输入符号的距离：{0} dp	Swipe distance for symbols: {0} dp
 上下滑输入符号的距离	Swipe distance for symbols

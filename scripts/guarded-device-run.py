@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-PACKAGE = "com.cyletix.cyime"
+PACKAGE = "com.sss.cfime"
 RECEIVER = PACKAGE + "/com.kingzcheung.xime.service.DevLearningReceiver"
 ACTION = PACKAGE + ".DEV_LEARNING"
 IME = PACKAGE + "/com.kingzcheung.xime.service.XimeInputMethodService"

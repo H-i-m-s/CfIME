@@ -91,7 +91,7 @@ jobs:
             keytool -genkeypair -noprompt -keystore ci-signing.jks \
               -storepass cyimeci -keypass cyimeci -alias ci \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=CyIME CI, OU=Self Build, O=CyIME, C=CN"
+              -dname "CN=CfIME CI, OU=Self Build, O=CfIME, C=CN"
           fi
           echo "BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)" >> $GITHUB_ENV
 

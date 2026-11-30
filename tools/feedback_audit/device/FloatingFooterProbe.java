@@ -524,7 +524,7 @@ public class FloatingFooterProbe {
         vd=shell.getSystemService(DisplayManager.class).createVirtualDisplay("CyIME floating footer",W,H,160,
             reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION|DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
         Context display=shell.createDisplayContext(vd.getDisplay()).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null);
-        Context userResources=system.createPackageContext("com.cyletix.cyime",0).createDisplayContext(vd.getDisplay());
+        Context userResources=system.createPackageContext("com.sss.cfime",0).createDisplayContext(vd.getDisplay());
         Map<String,SharedPreferences> files=new HashMap<>();
         ctx=new ContextWrapper(display) {
             public SharedPreferences getSharedPreferences(String name,int flags){return files.computeIfAbsent(name,FloatingFooterProbe::scratch);}

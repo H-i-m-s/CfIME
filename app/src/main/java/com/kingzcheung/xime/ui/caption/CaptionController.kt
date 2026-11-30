@@ -424,12 +424,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     /** Lines that scrolled out of [segments] (kept to [MAX_LINES]), already written out. */
     private val archived = StringBuilder()
     private var savedUri: android.net.Uri? = null
-    /** Where the file is, once written ("下载/CyIME字幕/…"). */
+    /** Where the file is, once written ("下载/CfIME字幕/…"). */
     var savedWhere by mutableStateOf<String?>(null); private set
     private val autoSave = Runnable { writeTranscript() }
 
     // Like Google Live Transcribe, saved captions are kept for 3 days and then removed (setting
-    // 「字幕只保留 3 天」, on by default). Only this app's own files in 下载/CyIME字幕 are touched.
+    // 「字幕只保留 3 天」, on by default). Only this app's own files in 下载/CfIME字幕 are touched.
     init { if (CaptionAutoSave.keepsThreeDays(app)) io.execute { pruneOldCaptions() } }
 
     private fun pruneOldCaptions() {
@@ -523,7 +523,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         sessionName = newSessionName()
     }
 
-    /** Earlier caption files in 下载/CyIME字幕, newest first. */
+    /** Earlier caption files in 下载/CfIME字幕, newest first. */
     internal fun savedCaptions(): List<SavedCaption> = runCatching {
         if (AndroidPlatform.mediaStoreDownloads) {
             val out = ArrayList<SavedCaption>()
@@ -776,7 +776,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         const val SESSION_STRIDE = 1_000_000_000_000_000L
         const val MAX_LINES = 400
         private const val AUTO_SAVE_DELAY_MS = 3_000L
-        const val SAVE_FOLDER = "CyIME字幕"
+        const val SAVE_FOLDER = "CfIME字幕"
         val FONT_SP = intArrayOf(24, 32, 44)
         val FONT_LABEL = arrayOf("大", "特大", "巨大")
         /** Okabe-Ito colour-blind safe palette: orange, sky blue, bluish green, blue, vermillion, reddish purple, yellow, grey. */

@@ -83,11 +83,11 @@ class ReleaseNotesTest {
             listOf(
                 Text("轻量版", bold = true),
                 Text(" "),
-                Text("CyIME-1.15.33-arm64-v8a.apk", code = true),
+                Text("CfIME-1.15.33-arm64-v8a.apk", code = true),
                 Text("，见 "),
                 Link("CC0 1.0 中文说明", "https://creativecommons.org/publicdomain/zero/1.0/deed.zh-hans"),
             ),
-            ReleaseNoteMarkdown.spans("**轻量版** `CyIME-1.15.33-arm64-v8a.apk`，见 [CC0 1.0 中文说明](https://creativecommons.org/publicdomain/zero/1.0/deed.zh-hans)")
+            ReleaseNoteMarkdown.spans("**轻量版** `CfIME-1.15.33-arm64-v8a.apk`，见 [CC0 1.0 中文说明](https://creativecommons.org/publicdomain/zero/1.0/deed.zh-hans)")
         )
     }
 

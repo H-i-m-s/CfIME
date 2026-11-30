@@ -470,7 +470,7 @@ def main(argv=None):
     run.add_argument("--output", type=Path)
     run.add_argument("--apk", type=Path, help="Existing monolithic APK; loaded without installing it")
     run.add_argument("--library-dir", type=Path, help="Optional existing native-library build for the device ABI; no compilation or APK install")
-    run.add_argument("--package", default="com.cyletix.cyime")
+    run.add_argument("--package", default="com.sss.cfime")
     run.add_argument("--serial")
     run.add_argument("--sdk", type=Path)
     run.add_argument("--adb", type=Path)

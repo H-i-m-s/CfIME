@@ -9,12 +9,12 @@ $resources = Join-Path $repo 'app/src/main/res'
 $drawable = Join-Path $resources 'drawable-nodpi'
 $adaptive = Join-Path $resources 'mipmap-anydpi-v26'
 New-Item -ItemType Directory -Force -Path $drawable,$adaptive | Out-Null
-$result = & $Adb -P $Port -s $Serial shell am instrument -w -r -e class 'com.kingzcheung.xime.ui.IconAppearanceTest#exportLauncherAssetsFromProductionGenerator' 'com.cyletix.cyime.test/androidx.test.runner.AndroidJUnitRunner'
+$result = & $Adb -P $Port -s $Serial shell am instrument -w -r -e class 'com.kingzcheung.xime.ui.IconAppearanceTest#exportLauncherAssetsFromProductionGenerator' 'com.sss.cfime.test/androidx.test.runner.AndroidJUnitRunner'
 if (($result -join "`n") -notmatch 'OK \(1 test\)') { throw ($result -join "`n") }
 foreach ($style in @('neon','glass','facet','frost')) {
     foreach ($suffix in @('','_foreground')) {
         $name = "cyime_$style$suffix"
-        & $Adb -P $Port -s $Serial pull "/sdcard/Android/data/com.cyletix.cyime/files/$name.png" (Join-Path $drawable "$name.png")
+        & $Adb -P $Port -s $Serial pull "/sdcard/Android/data/com.sss.cfime/files/$name.png" (Join-Path $drawable "$name.png")
         if ($LASTEXITCODE) { throw "Failed to export $name" }
     }
     $color = if ($style -eq 'frost') { '#F3EFFA' } else { '#14111F' }

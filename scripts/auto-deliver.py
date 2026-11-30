@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-PACKAGE = "com.cyletix.cyime"
+PACKAGE = "com.sss.cfime"
 POLICY = "cyime-auto-delivery-v2"
 # Match the existing scripts, including native-only changes. Never use file mtimes.
 SOURCE_PATHS = ["app/src/main", "app/build.gradle.kts", "app/build-logic",
@@ -266,7 +266,7 @@ class Delivery:
         return self.r.run(["git", *args])
 
     def stage(self, name):
-        print(f"\n[{name}] CyIME {self.version} / {self.code}", flush=True)
+        print(f"\n[{name}] CfIME {self.version} / {self.code}", flush=True)
         self.state.pop("error", None)
         self.state["stage"] = name
         write_json(self.state_path, self.state)
@@ -282,7 +282,7 @@ class Delivery:
     def preflight(self):
         self.stage("CHECK")
         if not (self.root / "scripts/build-apk.ps1").is_file():
-            raise DeliveryError("Run this from the CyIME integration repository; scripts/build-apk.ps1 is missing.")
+            raise DeliveryError("Run this from the CfIME integration repository; scripts/build-apk.ps1 is missing.")
         if not (self.root / "app/keystore.properties").is_file():
             raise DeliveryError("Release signing configuration app/keystore.properties is missing. No debug-key fallback.")
         self.ps = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or ""
@@ -684,12 +684,12 @@ class Delivery:
             notes = self.root / f"docs/{self.version}.md"
             if not notes.is_file():
                 notes = self.work / "release-notes.md"
-                title = f"# CyIME {self.version}\n\nSource: `{self.commit}`\n\n"
+                title = f"# CfIME {self.version}\n\nSource: `{self.commit}`\n\n"
                 history = self.git("log", "-20", "--format=- %s")
                 notes.write_text(title + "Recent commits (not a test/acceptance claim):\n\n" + history + "\n", encoding="utf-8")
             # Create a draft first. Publish only after all requested assets match.
             self.r.run(["gh", "release", "create", self.version, "--repo", self.repo,
-                        "--target", self.commit, "--title", f"CyIME {self.version}",
+                        "--target", self.commit, "--title", f"CfIME {self.version}",
                         "--notes-file", str(notes), "--draft"], timeout=180)
             info = self.release_info()
             if info is None:
@@ -795,7 +795,7 @@ def main():
         print(f"STOP: {exc}", file=sys.stderr)
         return 1
     if not (root / "app/build.gradle.kts").exists():
-        print("ERROR: Save this file as <CyIME>/scripts/auto-deliver.py", file=sys.stderr)
+        print("ERROR: Save this file as <CfIME>/scripts/auto-deliver.py", file=sys.stderr)
         return 1
     runner = Runner(root)
     try:

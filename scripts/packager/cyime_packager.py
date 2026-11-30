@@ -62,12 +62,12 @@ def elder_violations(names: list[str], t9_sha256: str | None, best_sha256: str |
 
 
 def ime_label_ok(manifest_tree: str) -> bool:
-    """The input method service carries the literal label "CyIME", so Settings never falls back to its class name."""
+    """The input method service carries the literal label "CfIME", so Settings never falls back to its class name."""
     part = manifest_tree.split('XimeInputMethodService"', 1)
     if len(part) < 2:
         return False
     service = manifest_tree[:len(part[0])].rsplit("E: service", 1)[-1] + part[1].split("E: ", 1)[0]
-    return bool(re.search(r'android:label\([^)]*\)="CyIME"', service))
+    return bool(re.search(r'android:label\([^)]*\)="CfIME"', service))
 
 
 def friend_violations(names: list[str], t9_sha256: str | None, public_sha256: str | None,
@@ -734,7 +734,7 @@ class Packager(ad.Delivery):
             raise DeliveryError("正式版不应是可调试包。")
         manifest = self.r.run([self.aapt, "dump", "xmltree", path, "AndroidManifest.xml"])
         if not ime_label_ok(manifest):
-            raise DeliveryError("输入法服务没有写死的名字“CyIME”，系统设置可能显示成类名。")
+            raise DeliveryError("输入法服务没有写死的名字“CfIME”，系统设置可能显示成类名。")
         import zipfile
         with zipfile.ZipFile(path) as apk:
             names = apk.namelist()
@@ -802,10 +802,10 @@ class Packager(ad.Delivery):
             if not notes.is_file():
                 notes = self.work / "release-notes.md"
                 history = self.git("log", "-20", "--format=- %s")
-                notes.write_text(f"# CyIME {self.version}\n\nSource: `{self.commit}`\n\n"
+                notes.write_text(f"# CfIME {self.version}\n\nSource: `{self.commit}`\n\n"
                                  "Recent commits (not a test/acceptance claim):\n\n" + history + "\n", encoding="utf-8")
             self.r.run(["gh", "release", "create", self.version, "--repo", self.repo, "--target", self.commit,
-                        "--title", f"CyIME {self.version}", "--notes-file", str(notes), "--draft"], timeout=180)
+                        "--title", f"CfIME {self.version}", "--notes-file", str(notes), "--draft"], timeout=180)
             info = self.release_info()
             if info is None:
                 raise DeliveryError("创建了 Release 但查不到。")

@@ -198,7 +198,7 @@ object BackupManager {
                 zos.putNextEntry(ZipEntry(name)); zos.write(bytes); zos.closeEntry()
             }
             put(META_PREFIX + "manifest.json", org.json.JSONObject()
-                .put("app", "CyIME")
+                .put("app", "CfIME")
                 .put("format", FORMAT_VERSION)
                 .put("versionName", BuildConfig.VERSION_NAME)
                 .put("versionCode", BuildConfig.VERSION_CODE)
@@ -249,7 +249,7 @@ object BackupManager {
             }
             buffer.toByteArray()
         } ?: error("无法读取所选文件")
-        require(isCyimeBackup(bytes)) { "所选文件不是 CyIME 备份" }
+        require(isCyimeBackup(bytes)) { "所选文件不是 CfIME 备份" }
         bytes
     }
 

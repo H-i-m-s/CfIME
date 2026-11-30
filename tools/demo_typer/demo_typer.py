@@ -239,7 +239,7 @@ class Runner:
             # Touches only land in the note while Obsidian has the keyboard up; with it hidden they hit
             # the app itself and can open and type into another note.
             guard = ("dumpsys window | grep mCurrentFocus | grep -q md.obsidian && "
-                     "settings get secure default_input_method | grep -q com.cyletix.cyime && "
+                     "settings get secure default_input_method | grep -q com.sss.cfime && "
                      "dumpsys input_method | grep -q mInputShown=true || { echo NOGUARD; exit 0; }; "
                      if any(e.startswith("DispatchPointer") for e in self.pointer.events) else "")
             out = adb(self.args.serial, "shell", f"{guard}CLASSPATH={INJECT_DEX} app_process / Inject {REMOTE} >/dev/null; rm -f {REMOTE}")
@@ -400,8 +400,8 @@ def cmd_run(args):
 def incognito(args, on):
     # From 1.14.144 the receiver answers with the state it set.
     state = "true" if on else "false"
-    out = adb(args.serial, "shell", "am broadcast -n com.cyletix.cyime/com.kingzcheung.xime.service.DevLearningReceiver "
-              f"-a com.cyletix.cyime.DEV_LEARNING --es op incognito --ez on {state}")
+    out = adb(args.serial, "shell", "am broadcast -n com.sss.cfime/com.kingzcheung.xime.service.DevLearningReceiver "
+              f"-a com.sss.cfime.DEV_LEARNING --es op incognito --ez on {state}")
     if f'data="incognito={state}"' not in out:
         raise SystemExit(f"could not switch incognito {'on' if on else 'off'}: {out.strip()}")
 

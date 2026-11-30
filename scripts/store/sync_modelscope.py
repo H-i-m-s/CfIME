@@ -1,4 +1,6 @@
-"""把扩展商店和模型文件同步到魔搭仓库 Cyletix/cyime-model，给国内用户一条能下的线路。
+"""把扩展商店、模型文件和安装包同步到魔搭仓库，给国内用户一条能下的线路。
+
+两个仓库各管一摊：商店和模型仍传原作者的 Cyletix/cyime-model；安装包传维护者自己的 TensorFlow/cfime-app。
 
 在电脑上运行（Python 3.10+）。只需要一次准备：
   py -3 -m pip install -U modelscope
@@ -31,16 +33,18 @@ from pathlib import Path
 
 REPO_ID = "Cyletix/cyime-model"
 RESOLVE = f"https://www.modelscope.cn/models/{REPO_ID}/resolve/master/"
+APP_REPO_ID = "TensorFlow/cfime-app"
+APP_RESOLVE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/resolve/master/"
 ROOT = Path(__file__).resolve().parents[2]
 STORE = ROOT / "store"
 CURATED = ROOT / "app/src/main/java/com/kingzcheung/xime/settings/CuratedRimeSchemes.kt"
 CATALOG = ROOT / "app/src/main/java/com/kingzcheung/xime/model/BuiltinModelCatalog.kt"
 MIRROR_HOSTS = {"raw.githubusercontent.com", "github.com"}
-GITHUB_REPO = "Cyletix/CyIME"
+GITHUB_REPO = "H-i-m-s/CyIME"
 # 与 AppUpdateCatalog.MODELSCOPE_PAGE / apkName 相同。
-MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{REPO_ID}/files"
+MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/files"
 APP_MANIFEST = "app/releases.json"
-APK_NAME = re.compile(r"^CyIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$")
+APK_NAME = re.compile(r"^CfIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$")
 ANDROID_TAG = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 SHA = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -141,11 +145,11 @@ def app_manifest(release: dict, apks: list[dict]) -> list[dict]:
     """格式和 GitHub 发布列表相同，App 用同一个解析器；只放这一版。"""
     tag = release["tag_name"]
     return [{
-        "tag_name": tag, "name": release.get("name") or f"CyIME {tag}", "draft": False, "prerelease": False,
+        "tag_name": tag, "name": release.get("name") or f"CfIME {tag}", "draft": False, "prerelease": False,
         "published_at": release.get("published_at"), "html_url": MODELSCOPE_PAGE,
         "github_url": release.get("html_url"),
         "assets": [{"name": a["name"], "size": a["size"], "digest": "sha256:" + a["sha256"],
-                    "browser_download_url": f"{RESOLVE}app/{tag}/{a['name']}"} for a in apks],
+                    "browser_download_url": f"{APP_RESOLVE}app/{tag}/{a['name']}"} for a in apks],
     }]
 
 
@@ -165,7 +169,7 @@ def place(src: Path, target: Path) -> None:
         shutil.copy2(src, target)
 
 
-def upload(staging: Path, message: str, dry_run: bool) -> None:
+def upload(staging: Path, message: str, dry_run: bool, repo_id: str = REPO_ID) -> None:
     files = [p for p in staging.rglob("*") if p.is_file()]
     for p in files:
         print("  ", p.relative_to(staging).as_posix(), f"{p.stat().st_size:,} B")
@@ -178,9 +182,9 @@ def upload(staging: Path, message: str, dry_run: bool) -> None:
     from modelscope.hub.api import HubApi
     api = HubApi()
     api.login(token)
-    api.upload_folder(repo_id=REPO_ID, folder_path=str(staging), path_in_repo="",
+    api.upload_folder(repo_id=repo_id, folder_path=str(staging), path_in_repo="",
                       commit_message=message, repo_type="model")
-    print(f"已上传 {len(files)} 个文件到 {REPO_ID}")
+    print(f"已上传 {len(files)} 个文件到 {repo_id}")
 
 
 def cmd_store(args) -> None:
@@ -232,7 +236,7 @@ def cmd_app(args) -> None:
     if not apks:
         sys.exit(f"GitHub Release {tag} 里没有安装包")
     try:
-        current = fetch_json(RESOLVE + APP_MANIFEST)
+        current = fetch_json(APP_RESOLVE + APP_MANIFEST)
         newest = max((r.get("tag_name", "") for r in current if isinstance(r, dict)), key=version_key, default="")
     except Exception:  # noqa: BLE001  还没有清单或暂时下不了：照常上传
         newest = ""
@@ -256,13 +260,13 @@ def cmd_app(args) -> None:
                 print("GitHub", apk["github"])
             if not args.dry_run and (target.stat().st_size != apk["size"] or sha256(target) != apk["sha256"]):
                 sys.exit(f"{apk['name']} 和 GitHub Release 不一致，停止")
-        upload(staging, f"CyIME {tag} 安装包", args.dry_run)
+        upload(staging, f"CfIME {tag} 安装包", args.dry_run, APP_REPO_ID)
         # 安装包传完再写清单，App 不会先看到新版本却下不到文件。
         meta = Path(tmp) / "manifest"
         (meta / "app").mkdir(parents=True)
         (meta / APP_MANIFEST).write_text(json.dumps(app_manifest(release, apks), ensure_ascii=False, indent=1) + "\n",
                                          encoding="utf-8")
-        upload(meta, f"CyIME {tag} 版本清单", args.dry_run)
+        upload(meta, f"CfIME {tag} 版本清单", args.dry_run, APP_REPO_ID)
     if not args.dry_run:
         print(f"国内下载页：{MODELSCOPE_PAGE}（app/{tag}/）")
 
@@ -275,7 +279,7 @@ def cmd_check(args) -> None:
         pairs.append((RESOLVE + rel, sha256(index)))
     # 安装包很大，只看清单里的每个文件能不能开始下载；内容在上传前已核对过 sha256。
     try:
-        for release in fetch_json(RESOLVE + APP_MANIFEST):
+        for release in fetch_json(APP_RESOLVE + APP_MANIFEST):
             for asset in release.get("assets", []):
                 url = asset["browser_download_url"]
                 try:
@@ -288,7 +292,7 @@ def cmd_check(args) -> None:
                 print("ok " if ok else "BAD", url)
                 bad += 0 if ok else 1
     except Exception as e:  # noqa: BLE001
-        print("没有安装包清单", RESOLVE + APP_MANIFEST, e)
+        print("没有安装包清单", APP_RESOLVE + APP_MANIFEST, e)
     with tempfile.TemporaryDirectory() as tmp:
         for url, digest in pairs:
             target = Path(tmp) / "f"

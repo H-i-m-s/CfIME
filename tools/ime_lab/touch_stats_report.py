@@ -36,7 +36,7 @@ import statistics
 import subprocess
 import sys
 
-PACKAGE = "com.cyletix.cyime"
+PACKAGE = "com.sss.cfime"
 RECEIVER = PACKAGE + "/com.kingzcheung.xime.service.DevLearningReceiver"
 ACTION = PACKAGE + ".DEV_LEARNING"
 

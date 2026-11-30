@@ -24,7 +24,7 @@ tap 448 2484 2.0; tap 448 2484 1.5
 tap 1016 2484 1.2; tap 1016 2484 1.2
 # Settings: search for 主题, open 主题与外观, try three palettes, look at each on the keyboard.
 tap 448 2274 2.5
-front com.cyletix.cyime
+front com.sss.cfime
 tap 880 300 1.5
 typed "246 2457" "1009 2296" "1134 2135" "791 2135" "1306 2135"; sleep 0.6; tap 850 2612 2.0
 tap 300 480 2.0

@@ -32,7 +32,7 @@ try {
         if (-not (Test-Path -LiteralPath $testSource)) { throw "Layout gate test source missing: $testSource" }
         $expectedTests += @(Select-String -LiteralPath $testSource -Pattern '^\s*@Test\b').Count
     }
-    $report = & $Adb -P $AdbPort -s $Serial shell am instrument -w -e class $classes com.cyletix.cyime.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | Out-String
+    $report = & $Adb -P $AdbPort -s $Serial shell am instrument -w -e class $classes com.sss.cfime.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | Out-String
     $code = $LASTEXITCODE
     $report | Set-Content -Encoding utf8 "$dir/result.txt"
     Write-Output $report
@@ -45,7 +45,7 @@ try {
         $resourceOutput = Join-Path $dir 'android-resources.json'
         Write-Warning "Preserving local visual-lab resources; exporting this run to $resourceOutput"
     }
-    & $Adb -P $AdbPort -s $Serial pull /sdcard/Android/data/com.cyletix.cyime/files/visual-lab-resources.json $resourceOutput
+    & $Adb -P $AdbPort -s $Serial pull /sdcard/Android/data/com.sss.cfime/files/visual-lab-resources.json $resourceOutput
     if ($LASTEXITCODE) { throw 'Preview resources export failed; do not fall back to invented icons or colors.' }
     [pscustomobject]@{ version=$entry[0].versionName; bundledModels=($entry[0].outputFile -match '-full-'); apkSha256=(Get-FileHash $apk -Algorithm SHA256).Hash;
         serial=$Serial; tests=[int]$success.Groups[1].Value; checkedAt=(Get-Date).ToString('o'); classes=$classes } |

@@ -1,4 +1,4 @@
-CyIME is an Android input method made by Cyletix, running on the Rime engine. The goal is the best open-source keyboard there is: dictionaries, handwriting, voice, photo text recognition and live captions all run on the phone, so everything works offline.
+CfIME is an Android input method forked from CyIME, running on the Rime engine. The goal is the best open-source keyboard there is: dictionaries, handwriting, voice, photo text recognition and live captions all run on the phone, so everything works offline.
 
 Highlights:
 * Everything offline - the full package bundles voice, handwriting, prediction and the 9-key phrase model

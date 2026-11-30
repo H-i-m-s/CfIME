@@ -5,7 +5,7 @@
     python tools/handwriting_training/build_banks.py --push          # 生成后推到唯一连接的设备
     python tools/handwriting_training/build_banks.py --push --serial TABLET_SERIAL --skip-build
 
-题库不进安装包：放在设备的 Android/data/com.cyletix.cyime/files/handwriting_training/，
+题库不进安装包：放在设备的 Android/data/com.sss.cfime/files/handwriting_training/，
 训练模式切到对应分类时读取；也可以在训练模式里“导入题库文件”手动选这些 .tsv。
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = pathlib.Path("D:/CyIME-Data/handwriting_training/banks")
-PACKAGE = "com.cyletix.cyime"
+PACKAGE = "com.sss.cfime"
 DEVICE_DIR = f"/sdcard/Android/data/{PACKAGE}/files/handwriting_training"
 SOURCES = {
     "math_formulas.tsv": ("extract_math_formulas.py", "D:/GitHub/Math"),

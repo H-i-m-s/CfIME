@@ -3,7 +3,7 @@ import java.net.URI
 import java.security.MessageDigest
 
 // libcytranslate.so (offline translation engine: slimt + tools/offline_translate/cytranslate.cc), built by
-// tools/offline_translate/build-android.sh and bundled prebuilt like libCyAzooKey.so. Only arm64-v8a and x86_64:
+// tools/offline_translate/build-android.sh and bundled prebuilt like libCyAzooKey.so. Only arm64-v8a:
 // on other CPUs the library is absent and the translate plugin reports offline translation as unsupported.
 // The models themselves are not bundled; they are downloaded from the market (translate-zh-en, translate-en-zh).
 //
@@ -11,9 +11,14 @@ import java.security.MessageDigest
 // <dir>/libcytranslate-<hash8>-<abi>.so, with <dir> from -Pcyime.translateLibDir, CYIME_TRANSLATE_LIB_DIR or
 // .codex-artifacts/offline-translate/libs. Otherwise it is downloaded from Release `models` / ModelScope.
 // Empty map = no library yet: the APK builds without it (offline translation unsupported everywhere).
+//
+// 11-29：Release `models` 里这两份库已经 404，近几个版本的安装包也没有 x86_64 的一份，条目删掉，只留 arm64。
+// arm64 这份取自 1.15.108 官方 arm64 安装包的 lib/arm64-v8a/libcytranslate.so（打包时已 strip），
+// 存在 .codex-artifacts/offline-translate/libs/arm64-v8a/libcytranslate.so，hash 按它算。
+// 代价：CI 上没有这个文件，正式发布构建拿不到同样 hash 的库；要恢复发布，需把该文件传成 Release `models`
+// 的资产，或另编一份 hash 一致的原件。
 val offlineTranslateLibraryHashes = mapOf<String, String>(
-    "arm64-v8a" to "fbc9172835c1d860f146685d1e77b79e11cc2e4f2aa6c027a9e8023c88a23f55",
-    "x86_64" to "78f1b569ce0d59628a4482059dc4b8cb1714ae86bbb50ecf9833110ec3286ae4",
+    "arm64-v8a" to "a95f931495a5e87e5af29b04b7fbee09ce7fce2231c5c1e86c2363b3a99eb252",
 )
 val offlineTranslateLibraryRoot = layout.buildDirectory.dir("generated/translate-jniLibs")
 fun offlineTranslateSha256(file: File): String {

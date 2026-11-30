@@ -14,6 +14,7 @@ import com.kingzcheung.xime.speech.SpeechRecognitionManager
 import com.kingzcheung.xime.speech.SpeechSegment
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 import com.kingzcheung.xime.util.FileLogger
 
 class VoiceRecognitionHandler(
@@ -156,6 +157,7 @@ class VoiceRecognitionHandler(
         toolbarSentencePrefix = null
         lastToolbarFinal = ""
         lastPartialText = ""
+        reportedVoiceMs = 0
         recentDictation = ""
         dictationCaret = null
 
@@ -286,6 +288,31 @@ class VoiceRecognitionHandler(
     private var sessionAbandoned = false
     private var errorToast: Toast? = null
 
+    /** 本次语音会话已经报过的说话时长（毫秒），按句取增量。 */
+    private var reportedVoiceMs = 0L
+
+    private fun voiceStatsRoute(): VoiceStatsRoute? =
+        if (::speechRecognitionManager.isInitialized) speechRecognitionManager.lastStatsRoute else null
+
+    private fun takeVoiceMs(): Long {
+        if (!::speechRecognitionManager.isInitialized) return 0
+        val total = speechRecognitionManager.lastSpeechActiveMs
+        val delta = (total - reportedVoiceMs).coerceAtLeast(0)
+        reportedVoiceMs = total
+        return delta
+    }
+
+    /** 记一笔语音上屏：只记字数、来源和这段时间的说话时长，不记文字内容。 */
+    private fun recordVoice(text: String) {
+        if (text.isBlank()) return
+        com.kingzcheung.xime.stats.TypingStats.onCommit(
+            text, isPaste = false,
+            source = com.kingzcheung.xime.stats.TypingStatsData.Source.VOICE,
+            softKeyboard = false,
+            voiceRoute = voiceStatsRoute(),
+            voiceMs = takeVoiceMs())
+    }
+
     private val finishTimeoutRunnable = Runnable { onFinishTimeout() }
 
     /** 输入法隐藏/切换输入框时调用：丢弃当前会话的未识别文本，忽略迟到的最终结果 */
@@ -360,7 +387,10 @@ class VoiceRecognitionHandler(
         }
         if (toolbarSession) {
             if (lastPartialText.isNotBlank()) {
-                getInputConnection()?.let { updateToolbarText(it, lastPartialText) }
+                getInputConnection()?.let { ic ->
+                    updateToolbarText(ic, lastPartialText)
+                    recordVoice(lastPartialText)
+                }
             }
             toolbarText.reset()
             toolbarSentencePrefix = null
@@ -478,10 +508,16 @@ class VoiceRecognitionHandler(
             // 部分引擎 stop 时重发上一句 final；没有新 partial 时只保留一次。
             if (cleanText.isNotEmpty() && !text.trimStart().startsWith("错误:") && !text.trimStart().startsWith("错误：") &&
                 !(wasFinishing && lastPartialText.isEmpty() && cleanText == lastToolbarFinal)) {
-                getInputConnection()?.let { updateToolbarText(it, cleanText) }
+                getInputConnection()?.let { ic ->
+                    updateToolbarText(ic, cleanText)
+                    recordVoice(cleanText)
+                }
                 lastToolbarFinal = cleanText
             } else if (cleanText.isEmpty() && lastPartialText.isNotEmpty() && !SettingsPreferences.isSttUseLocal(context)) {
-                getInputConnection()?.let { updateToolbarText(it, lastPartialText) }
+                getInputConnection()?.let { ic ->
+                    updateToolbarText(ic, lastPartialText)
+                    recordVoice(lastPartialText)
+                }
             }
             if (cleanText.isEmpty() && SettingsPreferences.isSttUseLocal(context)) {
                 getInputConnection()?.let { toolbarText.update(it, "") }
@@ -517,8 +553,7 @@ class VoiceRecognitionHandler(
     
     // 增量语音模式：先结束 composing，再只提交增量，避免重复与整段重写。
     private fun commitFinal(ic: InputConnection, finalText: String, partial: String) {
-        com.kingzcheung.xime.stats.TypingStats.onCommit(finalText, isPaste = false,
-            source = com.kingzcheung.xime.stats.TypingStatsData.Source.VOICE)
+        recordVoice(finalText)
         ic.finishComposingText()
         if (partial.isNotEmpty() && finalText.startsWith(partial)) {
             val remainder = finalText.substring(partial.length)
@@ -544,6 +579,7 @@ class VoiceRecognitionHandler(
         val gap = if (remoteSent.lastOrNull()?.let { it.isLetterOrDigit() && it.code < 128 || it in ".,!?;:" } == true &&
             text.first().let { it.isLetterOrDigit() && it.code < 128 }) " " else ""
         sink(gap + text)
+        recordVoice(text)
         remoteSent = text
     }
 

@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.speech
 
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 
 interface AsrBackend {
     val name: String
@@ -30,6 +31,8 @@ interface AsrBackend {
     /** 最近一次 onResult 的文字是否自带标点（内置在线接口返回服务端原文）。默认 false：本地模型、
      *  插件和在线失败后的本地回退都按原有空格化处理，只有真正产出标点的后端才声明。 */
     val resultKeepsPunctuation: Boolean get() = false
+    /** 这次识别实际走的来源（本地/云端/插件），只给本机统计用；null 表示不区分来源。 */
+    val statsRoute: VoiceStatsRoute? get() = null
     fun processAudioChunk(buffer: ByteArray)
     fun stop()
     fun cancel()

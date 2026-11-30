@@ -53,9 +53,9 @@ object TypingStatsText {
     const val SHARE_MIN_CHARS = 100L
     const val SHARE_MAX_ROWS = 10
 
-    /** 分享卡上列哪些输入方式：字多的在前。 */
-    fun shareRows(stats: TypingStatsData): List<TypingStatsData.ComboStats> {
-        val all = stats.comboList()
+    /** 分享卡上列哪些输入方式：字多的在前。打字视图分享时 [includeVoice] 为 false，去掉语音那一行。 */
+    fun shareRows(stats: TypingStatsData, includeVoice: Boolean = true): List<TypingStatsData.ComboStats> {
+        val all = stats.comboList().filter { includeVoice || it.id != TypingStatsCombo.VOICE.id }
         return all.filter { it.chars >= SHARE_MIN_CHARS }.ifEmpty { all }.take(SHARE_MAX_ROWS)
     }
 
@@ -73,11 +73,11 @@ object TypingStatsText {
 
     /**
      * 分享出去的文字：只有内置名称和数字，不含打过的字、不含自建布局的名字、不含设备标识。
-     * [device] 是「手机」或「平板」，[version] 是 App 版本。
+     * [device] 是「手机」或「平板」，[version] 是 App 版本；[includeVoice] 为 false 时去掉语音那一行。
      */
-    fun shareText(stats: TypingStatsData, device: String, version: String): String = buildString {
+    fun shareText(stats: TypingStatsData, device: String, version: String, includeVoice: Boolean = true): String = buildString {
         append("我的 CfIME 打字速度(").append(device).append(")\n")
-        for (c in shareRows(stats)) {
+        for (c in shareRows(stats, includeVoice)) {
             append(c.label).append("：")
             speedText(c)?.let { append(it).append("，") }
             append(comboDetail(c).replace(" · ", "，")).append('\n')

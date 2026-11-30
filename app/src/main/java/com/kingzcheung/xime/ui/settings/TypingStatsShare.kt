@@ -26,15 +26,16 @@ internal object TypingStatsShare {
     fun deviceName(context: Context): String =
         if (context.resources.configuration.smallestScreenWidthDp >= 600) "平板" else "手机"
 
-    fun shareText(context: Context, stats: TypingStatsData, version: String) {
-        val text = TypingStatsText.shareText(stats, deviceName(context), version)
+    fun shareText(context: Context, stats: TypingStatsData, version: String, includeVoice: Boolean = true) {
+        val text = TypingStatsText.shareText(stats, deviceName(context), version, includeVoice)
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         context.startActivity(Intent.createChooser(send, "分享打字速度").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** 在后台线程调用：画图、写到缓存目录，返回给分享面板用的 Uri。 */
-    fun writeCard(context: Context, stats: TypingStatsData, version: String, colors: CardColors): android.net.Uri {
-        val bitmap = render(stats, deviceName(context), version, colors)
+    fun writeCard(context: Context, stats: TypingStatsData, version: String, colors: CardColors,
+                  includeVoice: Boolean = true): android.net.Uri {
+        val bitmap = render(stats, deviceName(context), version, colors, includeVoice)
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
         val file = File(dir, FILE)
         try {
@@ -45,12 +46,13 @@ internal object TypingStatsShare {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    fun shareCard(context: Context, uri: android.net.Uri, stats: TypingStatsData, version: String) {
+    fun shareCard(context: Context, uri: android.net.Uri, stats: TypingStatsData, version: String,
+                  includeVoice: Boolean = true) {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             // 有的 App 只收图，有的图文都收：文字和图里写的一样。
-            putExtra(Intent.EXTRA_TEXT, TypingStatsText.shareText(stats, deviceName(context), version))
+            putExtra(Intent.EXTRA_TEXT, TypingStatsText.shareText(stats, deviceName(context), version, includeVoice))
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -58,8 +60,9 @@ internal object TypingStatsShare {
     }
 
     /** 1080 宽的卡片：标题、每种输入方式一行（名字、速度、小字、字数比例条）、页脚。 */
-    private fun render(stats: TypingStatsData, device: String, version: String, colors: CardColors): Bitmap {
-        val rows = TypingStatsText.shareRows(stats)
+    private fun render(stats: TypingStatsData, device: String, version: String, colors: CardColors,
+                       includeVoice: Boolean): Bitmap {
+        val rows = TypingStatsText.shareRows(stats, includeVoice)
         val width = 1080
         val pad = 64f
         val rowHeight = 168f

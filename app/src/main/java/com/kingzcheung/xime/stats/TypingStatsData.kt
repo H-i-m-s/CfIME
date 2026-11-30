@@ -8,6 +8,7 @@ import com.kingzcheung.xime.rime.CorrectionMarks
  *
  * 每天一组计数（[Day] 的下标），另有一份累计（不随按天明细裁剪而丢失），
  * 以及时段、输入方式、纠错类型和「想按 x 按成 y」的字母对计数。
+ * 语音另有按天的字数和时长、按小时的语音字数、按来源的累计；老的统计文件没有这些列，按 0 读。
  */
 class TypingStatsData {
     /** 一组计数的下标。新增只能往后加，旧文件少的列按 0 读。 */
@@ -34,7 +35,11 @@ class TypingStatsData {
         const val ACTIVE_CHARS = 9
         /** 用屏幕键盘打出的字（不含语音、手写、实体键盘），算码长用。 */
         const val KEY_CHARS = 10
-        const val SIZE = 11
+        /** 当天语音上屏的字（已含在 CHARS 里，单独记一份好分视图）。 */
+        const val VOICE_CHARS = 11
+        /** 当天语音的说话时长（毫秒），和 VOICE_CHARS 一起算语速。 */
+        const val VOICE_MS = 12
+        const val SIZE = 13
     }
 
     /** 输入方式，顺序就是存储顺序，只能往后加。 */
@@ -78,6 +83,18 @@ class TypingStatsData {
         fun copy() = ComboStats(id, label, counts.copyOf())
     }
 
+    /** 一种语音来源的累计；[label] 是最近一次记录时的显示名，plugin 来源的名字来自插件，只用于显示和存盘。 */
+    class VoiceRouteStats(
+        val id: String,
+        var label: String,
+        var chars: Long = 0,
+        var ms: Long = 0,
+        var days: Long = 0,
+        var lastDay: Int = Int.MIN_VALUE,
+    ) {
+        fun copy() = VoiceRouteStats(id, label, chars, ms, days, lastDay)
+    }
+
     /** 纠错类型，和 CorrectionMark 对应。 */
     enum class Fix(val label: String) { REPLACE("错键"), MISSING("漏键"), EXTRA("多键"), SWAP("颠倒") }
 
@@ -95,6 +112,10 @@ class TypingStatsData {
     var bestDay = 0
     /** 键是 [TypingStatsCombo.id]（和 [ComboStats.id] 相同），按第一次出现的顺序。 */
     val combos = LinkedHashMap<String, ComboStats>()
+    /** 24 个时段里语音上屏的字，和 [hours] 里那一段是同一批字。 */
+    val voiceHours = LongArray(24)
+    /** 键是 [VoiceStatsRoute.id]，按第一次出现的顺序。 */
+    val voiceRoutes = LinkedHashMap<String, VoiceRouteStats>()
 
     fun day(index: Int): LongArray = days.getOrPut(index) { LongArray(Day.SIZE) }
 
@@ -152,6 +173,36 @@ class TypingStatsData {
     /** 打过字的输入方式，字多的在前。 */
     fun comboList(): List<ComboStats> = combos.values.filter { it.chars > 0 }.sortedByDescending { it.chars }
 
+    /**
+     * 记一笔语音：当天/累计的语音字数与时长、时段、来源。
+     * 语音字数同时也进 Day.CHARS（由调用方 onCommit 记），这里只记语音专属的那几列。
+     */
+    fun addVoice(dayIndex: Int, hour: Int, chars: Long, route: VoiceStatsRoute, ms: Long) {
+        if (chars == 0L && ms == 0L) return
+        val h = hour.coerceIn(0, 23)
+        add(dayIndex, Day.VOICE_CHARS, chars)
+        add(dayIndex, Day.VOICE_MS, ms)
+        if (chars > 0) voiceHours[h] += chars
+        val r = voiceRoute(route.id, route.label) ?: return
+        r.chars += chars
+        r.ms += ms
+        if (chars > 0) markVoiceRouteDay(r, dayIndex)
+    }
+
+    /** 取（没有就建）一种语音来源；种类到上限后不再新建，返回 null。 */
+    private fun voiceRoute(id: String, label: String): VoiceRouteStats? {
+        voiceRoutes[id]?.let { if (it.label != label) it.label = label; return it }
+        if (voiceRoutes.size >= MAX_VOICE_ROUTES) return null
+        return VoiceRouteStats(id, label).also { voiceRoutes[id] = it }
+    }
+
+    /** 记一笔「今天用了这种语音来源」：同一天只算一次。 */
+    private fun markVoiceRouteDay(stats: VoiceRouteStats, dayIndex: Int) {
+        if (stats.days > 0 && stats.lastDay == dayIndex) return
+        stats.days++
+        stats.lastDay = dayIndex
+    }
+
     private fun letter(c: Char): Int = (c.lowercaseChar() - 'a').takeIf { it in 0..25 } ?: -1
 
     fun isEmpty(): Boolean = total.all { it == 0L }
@@ -165,6 +216,7 @@ class TypingStatsData {
         for (i in sources.indices) out.sources[i] += other.sources[i]
         for (i in fixes.indices) out.fixes[i] += other.fixes[i]
         for (i in wrongPairs.indices) out.wrongPairs[i] += other.wrongPairs[i]
+        for (i in voiceHours.indices) out.voiceHours[i] += other.voiceHours[i]
         other.combos.forEach { (id, b) ->
             val a = out.combos[id]
             if (a == null) { out.combos[id] = b.copy(); return@forEach }
@@ -174,6 +226,16 @@ class TypingStatsData {
                 Combo.LAST_DAY -> a.counts[i] = maxOf(a.counts[i], b.counts[i])
                 else -> a.counts[i] += b.counts[i]
             }
+            a.label = b.label
+        }
+        other.voiceRoutes.forEach { (id, b) ->
+            val a = out.voiceRoutes[id]
+            if (a == null) { out.voiceRoutes[id] = b.copy(); return@forEach }
+            val sameDay = a.days > 0 && b.days > 0 && a.lastDay == b.lastDay
+            a.chars += b.chars
+            a.ms += b.ms
+            a.days += b.days - (if (sameDay) 1 else 0)
+            a.lastDay = maxOf(a.lastDay, b.lastDay)
             a.label = b.label
         }
         out.bestSpeed = maxOf(bestSpeed, other.bestSpeed)
@@ -186,9 +248,10 @@ class TypingStatsData {
         val out = TypingStatsData()
         days.forEach { (k, v) -> out.days[k] = v.copyOf() }
         total.copyInto(out.total); hours.copyInto(out.hours); sources.copyInto(out.sources)
-        fixes.copyInto(out.fixes); wrongPairs.copyInto(out.wrongPairs)
+        fixes.copyInto(out.fixes); wrongPairs.copyInto(out.wrongPairs); voiceHours.copyInto(out.voiceHours)
         out.bestSpeed = bestSpeed; out.bestDayChars = bestDayChars; out.bestDay = bestDay
         combos.forEach { (id, c) -> out.combos[id] = c.copy() }
+        voiceRoutes.forEach { (id, r) -> out.voiceRoutes[id] = r.copy() }
         return out
     }
 
@@ -212,6 +275,66 @@ class TypingStatsData {
         while (chars(d) > 0) { n++; d-- }
         return n
     }
+
+    /** 某一天按视图算的字：打字视图扣掉语音，语音视图只取语音。 */
+    fun chars(dayIndex: Int, mode: TypingStatsMode): Long {
+        val d = days[dayIndex] ?: return 0L
+        return when (mode) {
+            TypingStatsMode.ALL -> d[Day.CHARS]
+            TypingStatsMode.TYPING -> (d[Day.CHARS] - d[Day.VOICE_CHARS]).coerceAtLeast(0)
+            TypingStatsMode.VOICE -> d[Day.VOICE_CHARS]
+        }
+    }
+
+    /**
+     * 累计字数的视图。语音视图取 [Source.VOICE] 的总和，而不是 [Day.VOICE_CHARS]：
+     * 这一版之前的语音只记在输入方式里，没有单独那一列，这样老数据也算得进去。
+     */
+    fun cumulativeChars(mode: TypingStatsMode): Long = when (mode) {
+        TypingStatsMode.ALL -> total[Day.CHARS]
+        TypingStatsMode.TYPING -> total[Day.CHARS] - total[Day.VOICE_CHARS]
+        TypingStatsMode.VOICE -> sources[Source.VOICE.ordinal]
+    }
+
+    /** 按视图的 24 时段字数（和字段 [hours] 区分：[hours] 是全部）。打字视图扣掉语音的时段，负值归 0。 */
+    fun hoursFor(mode: TypingStatsMode): LongArray = when (mode) {
+        TypingStatsMode.ALL -> hours.copyOf()
+        TypingStatsMode.TYPING -> LongArray(24) { (hours[it] - voiceHours[it]).coerceAtLeast(0) }
+        TypingStatsMode.VOICE -> voiceHours.copyOf()
+    }
+
+    /** 按视图的单日最高字数（和字段 [bestDay]、[bestDayChars] 区分，那两个只算全部）。明细只留最近 [KEEP_DAYS] 天，更早的已经裁掉了。 */
+    fun bestDayCharsFor(mode: TypingStatsMode): Long = days.keys.maxOfOrNull { chars(it, mode) } ?: 0L
+
+    /** 连续记录天数，规则同 [streak]：今天还没记不算断。 */
+    fun streak(mode: TypingStatsMode, today: Int): Int {
+        var d = if (chars(today, mode) > 0) today else today - 1
+        var n = 0
+        while (chars(d, mode) > 0) { n++; d-- }
+        return n
+    }
+
+    /** 语音平均语速（字/分钟）。用 [Day.VOICE_CHARS] 和 [Day.VOICE_MS]，历史语音没有时长，不参与。 */
+    fun voiceSpeed(): Long? = voiceSpeedOf(total[Day.VOICE_CHARS], total[Day.VOICE_MS])
+
+    /** 某天的语音语速（字/分钟）。 */
+    fun voiceSpeed(dayIndex: Int): Long? {
+        val d = days[dayIndex] ?: return null
+        return voiceSpeedOf(d[Day.VOICE_CHARS], d[Day.VOICE_MS])
+    }
+
+    /** 累计说话时长（毫秒）。 */
+    fun voiceMs(): Long = total[Day.VOICE_MS]
+
+    /** 某天的说话时长（毫秒）。 */
+    fun voiceMs(dayIndex: Int): Long = days[dayIndex]?.get(Day.VOICE_MS) ?: 0L
+
+    /** 语音字占全部上屏字的比例；字太少时没有意义，返回 null。 */
+    fun voiceShare(): Double? = ratio(sources[Source.VOICE.ordinal], total[Day.CHARS], 20)
+
+    /** 语音来源，字多的在前。 */
+    fun voiceRouteList(): List<VoiceRouteStats> =
+        voiceRoutes.values.filter { it.chars > 0 }.sortedByDescending { it.chars }
 
     /** 某天的平均速度（字/分钟）；连续打字不到半分钟时没有意义，返回 null。 */
     fun speed(dayIndex: Int): Long? {
@@ -258,6 +381,13 @@ class TypingStatsData {
         append("pairs=").append(wrongPairs.indices.filter { wrongPairs[it] > 0 }
             .joinToString(",") { "$it:${wrongPairs[it]}" }).append('\n')
         append("best=").append(bestSpeed).append(',').append(bestDayChars).append(',').append(bestDay).append('\n')
+        append("vh=").append(voiceHours.joinToString(",")).append('\n')
+        // r/<id>=字数,时长,天数,最后一天;名字。id 只有字母数字和 /_.-。
+        voiceRoutes.forEach { (id, r) ->
+            append("r/").append(id).append('=').append(r.chars).append(',').append(r.ms).append(',')
+                .append(r.days).append(',').append(r.lastDay).append(';')
+                .append(r.label.replace('\n', ' ').replace('\r', ' ')).append('\n')
+        }
         // c/<id>=计数;名字。id 只有字母数字和 /_.-，名字是内置名称。
         combos.forEach { (id, c) ->
             append("c/").append(id).append('=').append(c.counts.joinToString(",")).append(';')
@@ -272,8 +402,13 @@ class TypingStatsData {
         const val ACTIVE_GAP_MS = 8_000L
         /** 输入方式种类的上限，防止异常情况下文件无限变大。 */
         const val MAX_COMBOS = 64
+        /** 语音来源种类的上限，防止异常情况下文件无限变大。 */
+        const val MAX_VOICE_ROUTES = 16
 
         fun speedOf(chars: Long, ms: Long): Long? = if (ms < 30_000 || chars <= 0) null else chars * 60_000 / ms
+
+        /** 语音速度（字/分钟）。一句语音就能出数，门槛比 [speedOf] 低；太短或字太少时返回 null。 */
+        fun voiceSpeedOf(chars: Long, ms: Long): Long? = if (ms < 5_000L || chars < 10L) null else chars * 60_000 / ms
 
         internal fun ratio(part: Long, whole: Long, minWhole: Long): Double? =
             if (whole < minWhole) null else part.toDouble() / whole
@@ -302,6 +437,7 @@ class TypingStatsData {
                             out.bestDayChars = it.getOrNull(1)?.toLongOrNull() ?: 0
                             out.bestDay = it.getOrNull(2)?.toIntOrNull() ?: 0
                         }
+                        key == "vh" -> fill(out.voiceHours, value)
                         key.startsWith("c/") -> {
                             val id = key.substring(2)
                             val semi = value.indexOf(';')
@@ -311,6 +447,22 @@ class TypingStatsData {
                                 val c = ComboStats(id, label)
                                 fill(c.counts, numbers)
                                 out.combos[id] = c
+                            }
+                        }
+                        key.startsWith("r/") -> {
+                            val id = key.substring(2)
+                            val semi = value.indexOf(';')
+                            val numbers = if (semi < 0) value else value.substring(0, semi)
+                            val label = if (semi < 0) id else value.substring(semi + 1)
+                            if (id.isNotEmpty() && out.voiceRoutes.size < MAX_VOICE_ROUTES) {
+                                val parts = numbers.split(',')
+                                out.voiceRoutes[id] = VoiceRouteStats(
+                                    id, label,
+                                    parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+                                    parts.getOrNull(1)?.toLongOrNull() ?: 0L,
+                                    parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+                                    parts.getOrNull(3)?.toIntOrNull() ?: Int.MIN_VALUE,
+                                )
                             }
                         }
                         key.startsWith("d") -> fill(out.day(key.substring(1).toInt()), value)

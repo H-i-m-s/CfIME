@@ -13,6 +13,7 @@ import androidx.annotation.RequiresPermission
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 import com.kingzcheung.xime.util.FileLogger
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
@@ -51,10 +52,22 @@ class SpeechRecognitionManager(
         private const val PRE_START_BUFFER_SECS = 6f
         /** 加载中停止时，松手之后再多留这么长的音，最后一个字的尾音不被剪掉。 */
         private const val STOP_TAIL_MS = 300L
+
+        /** 相邻音频块的间隔超过这个时长就当用户停了一下，不计入说话时长。 */
+        private const val VOICE_ACTIVE_GAP_MS = 2_000L
+        /** 每块音频的长度（BUFFER_SIZE_SECONDS = 0.1s）。 */
+        private const val VOICE_CHUNK_MS = 100L
     }
 
     @Volatile private var backend: AsrBackend? = null
     @Volatile private var backendConfiguration: String? = null
+
+    /** 最近一次识别结果实际走的来源；录音线程收到结果时更新，供统计归属。 */
+    @Volatile var lastStatsRoute: VoiceStatsRoute? = null
+        private set
+    /** 这次录音里的说话时长（静音块和超过 2 秒的停顿不算），毫秒，统计语速用。 */
+    @Volatile var lastSpeechActiveMs: Long = 0L
+        private set
 
     /** 「优先在线」但当前没网：这次直接用本地模型，不去撞在线连接。 */
     private fun onlinePreferredButOffline(): Boolean =
@@ -219,6 +232,9 @@ class SpeechRecognitionManager(
         if (released || loadingCancelled) return
         val currentBackend = synchronized(preloadLock) { backend } ?: return
         synchronized(preloadLock) { sessionId++ }
+        // 新的一次录音从头算：上一条的结果来源和说话时长不能落到这一次上。
+        lastStatsRoute = null
+        lastSpeechActiveMs = 0L
 
         // 新会话复用后端：取消上一次会话遗留的延迟释放
         mainHandler.removeCallbacks(pendingBackendRelease)
@@ -513,7 +529,8 @@ class SpeechRecognitionManager(
             .firstOrNull { it.id == selected?.first }?.name ?: selected?.first ?: "语音识别"
         return PluginAsrBackendAdapter(pluginName, backend, plugin.getCapabilities(),
             localFallback = { AsrBackendFactory.create(context) },
-            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
+            onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
+            pluginId = selected?.first.orEmpty())
     }
 
     /** 录音实际走的麦和格式（不含声音）：来源、采样率、声道、路由到的输入设备、正在用的麦克风位置。 */
@@ -630,6 +647,27 @@ class SpeechRecognitionManager(
 
         private fun enqueue(chunk: CapturedAudio) {
             if (!audioQueue.offer(chunk)) error("语音引擎准备时间过长，已停止录音，请重试")
+            accumulateSpeechActive(chunk.pcm)
+        }
+
+        /** 上一次检测到说话的音频块时刻（nanoTime）；0 表示这一轮还没说过。 */
+        private var lastSpeechChunkAtNs = 0L
+
+        /**
+         * 累计说话时长：只算有声音的块。连续说的块之间按真实间隔累加，
+         * 隔了 2 秒以上的当停顿，只记这一块本身的长度，不把停顿算进语速。
+         */
+        private fun accumulateSpeechActive(pcm: ByteArray) {
+            if (!isSpeech(pcm)) return
+            val now = System.nanoTime()
+            val previous = lastSpeechChunkAtNs
+            lastSpeechChunkAtNs = now
+            if (previous == 0L) {
+                lastSpeechActiveMs += VOICE_CHUNK_MS
+                return
+            }
+            val gapMs = TimeUnit.NANOSECONDS.toMillis(now - previous)
+            lastSpeechActiveMs += if (gapMs in 0..VOICE_ACTIVE_GAP_MS) gapMs else VOICE_CHUNK_MS
         }
 
         /** Each recognizer segment owns its callbacks; late results cannot overwrite a new segment. */
@@ -641,6 +679,8 @@ class SpeechRecognitionManager(
             @Volatile var reportedError: String? = null
             fun receive(text: String, partial: Boolean) {
                 if (!active) return
+                // 出字的这一刻按后端当前的状态记：插件中途失败改本地也要算本地。
+                lastStatsRoute = currentBackend.statsRoute
                 val segment = SpeechSegment(text.trim(), language, !partial && currentBackend.resultKeepsPunctuation)
                 val result = if (segment.text.isEmpty()) prefix else prefix + segment
                 parts = result

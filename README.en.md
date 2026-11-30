@@ -1,10 +1,10 @@
-<h1 align="center">CyIME</h1>
+<h1 align="center">CfIME</h1>
 
 <p align="center">
   <a href="README.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-**CyIME** is an Android input method made by Cyletix. It runs on the [Rime](https://rime.im/) engine. Chinese Pinyin, Shuangpin, Wubi, stroke, Cangjie and Zhuyin, plus Japanese, English and Spanish, handwriting, voice and photo text recognition all run on the device. It also has live captions for people who are hard of hearing.
+**CfIME** is an Android input method forked from CyIME and built on the [Rime](https://rime.im/) engine; further upstream is Xime. Chinese Pinyin, Shuangpin, Wubi, stroke, Cangjie and Zhuyin, plus Japanese, English and Spanish, handwriting, voice and photo text recognition all run on the device. It also has live captions for people who are hard of hearing.
 
 ## Highlights
 
@@ -19,15 +19,15 @@
 
 Requires Android 9.0 (API 28) or later. Packages are ARM64 only.
 
-1. Download from [Releases](https://github.com/Cyletix/CyIME/releases) or [ModelScope](https://www.modelscope.cn/models/Cyletix/cyime-model/files) (mainland China, `app/<version>/` folder). Both packages are built from the same source and differ only in the bundled offline models:
-   - **Lite** `CyIME-<version>-arm64-v8a.apk`: no voice, handwriting or prediction models; download them in "Extensions › Models" when needed.
-   - **Full** `CyIME-<version>-full-arm64-v8a.apk`: bundles the SenseVoice voice model, handwriting, speaker, prediction and 9-key phrase models, so it works offline right away. The streaming Paraformer model is not bundled; download it in the app if you want text while you speak.
-2. Enable **CyIME** in the system settings and make it the current keyboard.
+1. Download from [Releases](https://github.com/H-i-m-s/CyIME/releases) or [ModelScope](https://www.modelscope.cn/models/TensorFlow/cfime-app/files) (mainland China, `app/<version>/` folder). Both packages are built from the same source and differ only in the bundled offline models:
+   - **Lite** `CfIME-<version>-arm64-v8a.apk`: no voice, handwriting or prediction models; download them in "Extensions › Models" when needed.
+   - **Full** `CfIME-<version>-full-arm64-v8a.apk`: bundles the SenseVoice voice model, handwriting, speaker, prediction and 9-key phrase models, so it works offline right away. The streaming Paraformer model is not bundled; download it in the app if you want text while you speak.
+2. Enable **CfIME** in the system settings and make it the current keyboard.
 3. Later updates: "Settings › About › Check for updates" downloads the same edition (lite or full) and hands it to the system installer; mainland China downloads from ModelScope first.
 
 > On phones with Google services (Samsung, global models), apps from developers not registered with Google need a one-time "advanced flow" to install from 2027. Phones sold in mainland China and adb installs are not affected. See [Google developer verification](docs/android-developer-verification.md) (Chinese).
 
-> Moving from the old `com.kingzcheung.xime`: the install ID is now `com.cyletix.cyime`, so Android treats CyIME as a new app. Both can be installed side by side, and old data is not carried over.
+> Moving from an older install: CfIME's install ID is `com.sss.cfime`, which doesn't clash with CyIME (`com.cyletix.cyime`) or the earlier `com.kingzcheung.xime`, so they can be installed side by side. Old data is not carried over.
 
 ## Features
 
@@ -84,7 +84,7 @@ Features marked "off by default" have to be turned on in the settings.
 
 ```bash
 # Clone with submodules
-git clone --recursive https://github.com/Cyletix/CyIME.git
+git clone --recursive https://github.com/H-i-m-s/CyIME.git
 
 # Or, in an existing clone
 git submodule update --init --recursive
@@ -103,7 +103,7 @@ The offline build `assembleOffline` adds `app/src/offline/AndroidManifest.xml` o
 
 Tech stack: Kotlin · Jetpack Compose · Material 3 · librime (JNI / C++) · ONNX Runtime · sherpa-onnx · OpenCV
 
-The source namespace `com.kingzcheung.xime`, plugin IDs, `xime.yaml` / `xime.custom.yaml` and the extension store protocol keep their early names; the install ID is `com.cyletix.cyime`. See [docs/cyime-identity.md](docs/cyime-identity.md) (Chinese).
+The source namespace `com.kingzcheung.xime`, plugin IDs, `xime.yaml` / `xime.custom.yaml` and the extension store protocol keep their early names; the install ID is `com.sss.cfime`. Updates take two channels: installers come from the maintainer's repository (GitHub and ModelScope), while models and dictionaries still come from the original author's CyIME download addresses. See [docs/cfime-identity.md](docs/cfime-identity.md) (Chinese).
 
 ## Related projects
 
@@ -130,7 +130,12 @@ WeChat Pay
 
 ## Credits
 
-CyIME builds on the projects, data and models below. Thanks to all their authors. Full license texts and copyright notices ship in `app/src/main/assets/NOTICE.txt`, `app/src/main/assets/licenses/` and the NOTICE files next to each scheme. In the app, see "Settings › About › Credits" and "Open source licenses".
+CfIME builds on the projects, data and models below. Thanks to all their authors. Full license texts and copyright notices ship in `app/src/main/assets/NOTICE.txt`, `app/src/main/assets/licenses/` and the NOTICE files next to each scheme. In the app, see "Settings › About › Credits" and "Open source licenses".
+
+| Project | Author | Used for | License |
+| --- | --- | --- | --- |
+| [CyIME](https://github.com/Cyletix/CyIME) | Cyletix | CfIME is built on it | GPL-3.0 |
+| [CJIME](https://github.com/onlyjco/CJIME) | onlyjco | Glide typing and key gesture reference | GPL-3.0 |
 
 ### Input engine
 

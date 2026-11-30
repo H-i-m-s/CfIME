@@ -1,4 +1,4 @@
-﻿name: CyIME Nightly Build
+﻿name: CfIME Nightly Build
 
 on:
   schedule:
@@ -171,7 +171,7 @@ jobs:
           fi
 
           gh release create nightly \
-            --title "CyIME Nightly Build (${{ steps.info.outputs.DATE }})" \
+            --title "CfIME Nightly Build (${{ steps.info.outputs.DATE }})" \
             --notes "## Nightly Build
 
           - 日期: ${{ steps.info.outputs.DATE }}

@@ -408,7 +408,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         return insertImageToMediaStore(imageFile, mimeType)
     }
 
-    /** 把图片插入 MediaStore（Pictures/CyIME），返回系统 content URI。 */
+    /** 把图片插入 MediaStore（Pictures/CfIME），返回系统 content URI。 */
     private fun insertImageToMediaStore(imageFile: File, mimeType: String): Uri? {
         if (!AndroidPlatform.mediaStoreDownloads) {
             FileLogger.e(XimeInputMethodService.TAG, "MediaStore fallback requires API 29+, image commit failed")
@@ -419,7 +419,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, imageFile.name)
                 put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CyIME")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CfIME")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)

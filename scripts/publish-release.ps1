@@ -48,6 +48,6 @@ try {
         & git -C $source[0] apply --reverse --check (Join-Path $root "patches/$($source[1])")
         if ($LASTEXITCODE) { throw "Release blocked: source patch does not match $($source[0])" }
     }
-    & gh release create $ReleaseTag @assets --target $commit --title "CyIME $ReleaseTag" --notes-file $NotesFile --latest
+    & gh release create $ReleaseTag @assets --target $commit --title "CfIME $ReleaseTag" --notes-file $NotesFile --latest
     if ($LASTEXITCODE) { throw 'GitHub release failed.' }
 } finally { Pop-Location }

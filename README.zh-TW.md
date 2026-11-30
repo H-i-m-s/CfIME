@@ -1,10 +1,10 @@
-<h1 align="center">CyIME</h1>
+<h1 align="center">CfIME</h1>
 
 <p align="center">
   <a href="README.en.md">English</a> · <a href="README.md">简体中文</a>
 </p>
 
-**CyIME** 是 Cyletix 開發的 Android 輸入法，基於 [Rime](https://rime.im/) 引擎。中文拼音、雙拼、五筆、筆畫、倉頡、注音，日語、英文、西班牙語，手寫、語音、拍照識字都在本機完成，另有給聽障人士用的實時字幕。
+**CfIME** 是 CyIME 的分支，基於 [Rime](https://rime.im/) 引擎，更上游是 Xime。中文拼音、雙拼、五筆、筆畫、倉頡、注音，日語、英文、西班牙語，手寫、語音、拍照識字都在本機完成，另有給聽障人士用的實時字幕。
 
 ## 亮點
 
@@ -19,15 +19,15 @@
 
 要求 Android 9.0（API 28）及以上，安裝包只有 ARM64。
 
-1. 在 [Releases](https://github.com/Cyletix/CyIME/releases) 或[魔搭](https://www.modelscope.cn/models/Cyletix/cyime-model/files)（中國大陸，`app/<版本>/` 資料夾）下載安裝包，兩個包源碼相同，只差帶不帶離線模型：
-   - **輕量版** `CyIME-<版本>-arm64-v8a.apk`：不帶語音、手寫、聯想模型，需要時在「擴展 › 模型」下載。
-   - **完整版** `CyIME-<版本>-full-arm64-v8a.apk`：內置 SenseVoice 語音、手寫、聲紋、聯想模型和九鍵詞組模型，裝上就能離線用。邊說邊出字的 Paraformer 不內置，需要時在應用裡下載。
-2. 安裝後在系統設置裡啟用 **CyIME**，並把它設為當前輸入法。
+1. 在 [Releases](https://github.com/H-i-m-s/CyIME/releases) 或[魔搭](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（中國大陸，`app/<版本>/` 資料夾）下載安裝包，兩個包源碼相同，只差帶不帶離線模型：
+   - **輕量版** `CfIME-<版本>-arm64-v8a.apk`：不帶語音、手寫、聯想模型，需要時在「擴展 › 模型」下載。
+   - **完整版** `CfIME-<版本>-full-arm64-v8a.apk`：內置 SenseVoice 語音、手寫、聲紋、聯想模型和九鍵詞組模型，裝上就能離線用。邊說邊出字的 Paraformer 不內置，需要時在應用裡下載。
+2. 安裝後在系統設置裡啟用 **CfIME**，並把它設為當前輸入法。
 3. 以後在「設置 › 關於 › 檢查更新」更新，會下載和現在同一種（輕量／完整）的安裝包交給系統安裝，中國大陸先從魔搭下載。
 
 > 帶谷歌服務的手機（三星、海外版機型等）從 2027 年起安裝未在谷歌登記的應用要先開一次「高級安裝」，國行手機和 adb 安裝不受影響，見 [谷歌開發者驗證與安裝](docs/android-developer-verification.md)。
 
-> 從舊版 `com.kingzcheung.xime` 遷移：安裝身份已獨立為 `com.cyletix.cyime`，系統當作新應用，可以並存，舊版數據不會自動繼承。
+> 從舊版遷移：CfIME 的安裝身份是 `com.sss.cfime`，與 CyIME（`com.cyletix.cyime`）和更早的 `com.kingzcheung.xime` 互不衝突，可以並存；舊版數據不會自動繼承。
 
 ## 功能
 
@@ -84,7 +84,7 @@
 
 ```bash
 # 克隆項目（含子模塊）
-git clone --recursive https://github.com/Cyletix/CyIME.git
+git clone --recursive https://github.com/H-i-m-s/CyIME.git
 
 # 已克隆過則初始化子模塊
 git submodule update --init --recursive
@@ -103,7 +103,7 @@ git submodule update --init --recursive
 
 技術棧：Kotlin · Jetpack Compose · Material 3 · librime（JNI / C++）· ONNX Runtime · sherpa-onnx · OpenCV
 
-源碼包名 `com.kingzcheung.xime`、插件標識、`xime.yaml` / `xime.custom.yaml` 和擴展商店協議沿用早期命名，安裝身份是 `com.cyletix.cyime`。取捨見 [命名與身份記錄](docs/cyime-identity.md)。
+源碼包名 `com.kingzcheung.xime`、插件標識、`xime.yaml` / `xime.custom.yaml` 和擴展商店協議沿用早期命名，安裝身份是 `com.sss.cfime`。更新走兩條通道：安裝包來自維護者的倉庫（GitHub 與魔搭），模型和詞庫仍來自原作者 CyIME 的下載地址。取捨見 [命名與身份記錄](docs/cfime-identity.md)。
 
 ## 相關項目
 
@@ -116,7 +116,12 @@ git submodule update --init --recursive
 
 ## 鳴謝
 
-CyIME 用到了下面這些項目、數據和模型，感謝作者們的工作。安裝包裡的許可證全文和版權聲明見 `app/src/main/assets/NOTICE.txt`、`app/src/main/assets/licenses/` 和各方案目錄下的 NOTICE 文件；應用裡在「設置 › 關於 › 鳴謝」和「開源許可證」。
+CfIME 用到了下面這些項目、數據和模型，感謝作者們的工作。安裝包裡的許可證全文和版權聲明見 `app/src/main/assets/NOTICE.txt`、`app/src/main/assets/licenses/` 和各方案目錄下的 NOTICE 文件；應用裡在「設置 › 關於 › 鳴謝」和「開源許可證」。
+
+| 項目 | 作者 | 用在哪裡 | 許可證 |
+| --- | --- | --- | --- |
+| [CyIME](https://github.com/Cyletix/CyIME) | Cyletix | CfIME 基於 CyIME 開發 | GPL-3.0 |
+| [CJIME](https://github.com/onlyjco/CJIME) | onlyjco | 鍵盤滑行與按鍵手勢的實現參考 | GPL-3.0 |
 
 ### 輸入引擎
 

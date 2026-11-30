@@ -101,7 +101,7 @@ object WindowsPairingProtocol {
         require(port in 1..65535)
         val token = json.getString("token")
         require(token.matches(Regex("[A-Za-z0-9_-]{43}")))
-        val name = json.optString("name").filterNot { it.isISOControl() }.take(64).ifBlank { "CyIME 设备" }
+        val name = json.optString("name").filterNot { it.isISOControl() }.take(64).ifBlank { "CfIME 设备" }
         val host = if (remoteHost.contains(':')) "[$remoteHost]" else remoteHost
         return WindowsPeer(id, name, localOrigin("https://$host:$port"), fingerprint(json.getString("fingerprint")), token)
     }

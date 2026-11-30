@@ -168,7 +168,7 @@ def run(serial, output, runtime_apk, compare, input_cases=(), bottom_calibration
     platform = sdk / "platforms/android-35/android.jar"
     adb = ["adb", "-s", serial]
     base = ROOT / "app/build/tmp/kotlin-classes"
-    package = "com.cyletix.cyime"
+    package = "com.sss.cfime"
     installed = call(adb + ["shell", "pm", "path", package], capture_output=True, text=True).stdout.splitlines()
     apk = next((line[len("package:"):] for line in installed if line.startswith("package:") and line.endswith("/base.apk")), "")
     if not re.fullmatch(r"/data/app/[A-Za-z0-9/~+=._-]+/base\.apk", apk):

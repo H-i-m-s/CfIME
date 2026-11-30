@@ -59,7 +59,7 @@ class RemoteTypingSender internal constructor(
                     403 -> return Result(false, false, "${peer.name} 关了「接收手机内容」或暂停了这台手机", peer.name)
                     404 -> return Result(false, false, "${peer.name} 上的 CyIME 版本太旧，不支持隔空输入", peer.name)
                     413 -> return Result(false, false, "这段太长，最多 64 KiB", peer.name)
-                    400, 415 -> return Result(false, false, "两端版本不匹配，请更新 CyIME", peer.name)
+                    400, 415 -> return Result(false, false, "两端版本不匹配，请更新两端", peer.name)
                     else -> failure = "${peer.name} 暂时无法输入（$code）"
                 }
             } catch (e: CancellationException) { throw e }

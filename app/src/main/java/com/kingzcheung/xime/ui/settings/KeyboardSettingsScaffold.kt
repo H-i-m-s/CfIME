@@ -239,7 +239,7 @@ internal fun KeyboardSettingsScaffold(
                     // 浮在列表上面：带一点阴影，和后面滚过的设置分得开。
                     elevation = ButtonDefaults.filledTonalButtonElevation(defaultElevation = 3.dp, pressedElevation = 3.dp),
                     onClick = {
-                        // 已选中 CyIME：直接打开试打框，键盘弹出就能打字。
+                        // 已选中 CfIME：直接打开试打框，键盘弹出就能打字。
                         when {
                             selected -> typing = true
                             enabled -> imm?.showInputMethodPicker()
@@ -247,7 +247,7 @@ internal fun KeyboardSettingsScaffold(
                         }
                         autoShow = true
                     },
-                ) { Text(if (selected) "显示键盘" else if (enabled) "选择 CyIME" else "启用 CyIME") }
+                ) { Text(if (selected) "显示键盘" else if (enabled) "选择 CfIME" else "启用 CfIME") }
               }
             }
         }

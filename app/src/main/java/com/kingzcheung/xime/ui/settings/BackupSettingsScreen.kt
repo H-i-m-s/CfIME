@@ -191,7 +191,7 @@ fun BackupSettingsContent(onBack: () -> Unit) {
                             Button(
                                 onClick = {
                                     val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                                    exportLauncher.launch("CyIME备份-$date.zip")
+                                    exportLauncher.launch("CfIME备份-$date.zip")
                                 },
                                 modifier = Modifier.weight(1f),
                                 enabled = !busy
@@ -203,7 +203,7 @@ fun BackupSettingsContent(onBack: () -> Unit) {
                             }
                             OutlinedButton(
                                 // 不按类型过滤：别处传来的 zip 可能被标成 application/x-zip-compressed 等别的类型，
-                                // 在选择器里会变灰选不了；是不是 CyIME 备份由 readBackup 看内容判断。
+                                // 在选择器里会变灰选不了；是不是 CfIME 备份由 readBackup 看内容判断。
                                 onClick = { importLauncher.launch(arrayOf("*/*")) },
                                 modifier = Modifier.weight(1f),
                                 enabled = !busy

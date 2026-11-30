@@ -33,10 +33,10 @@ data class CreditItem(
 
 /**
  * 设置 › 关于 › 鸣谢：只列主要的引擎、词库、数据、模型和设计参考，开发基础放最后。
- * 完整清单（每个依赖、语料及其许可证）在 README 的「鸣谢」，两边改一处要同步另一处。
+ * 完整清单（每个依赖、语料及其许可证）在本仓库 README 的「鸣谢」，两边改一处要同步另一处。
  */
 object Credits {
-    const val README_URL = "https://github.com/Cyletix/CyIME#%E9%B8%A3%E8%B0%A2" // README 的「鸣谢」一节
+    const val README_URL = "https://github.com/H-i-m-s/CyIME#%E9%B8%A3%E8%B0%A2" // README 的「鸣谢」一节
 
     val groups: List<Pair<String, List<CreditItem>>> = listOf(
         "输入引擎" to listOf(
@@ -87,7 +87,9 @@ object Credits {
             CreditItem("小鹤双拼", "小鹤音形", "小鹤双拼键位", null, "https://flypy.cc/"),
         ),
         "开发基础" to listOf(
+            CreditItem("CyIME", "Cyletix", "CfIME 基于它开发", "GPL-3.0", "https://github.com/Cyletix/CyIME"),
             CreditItem("Xime", "", "CyIME 基于它开发", "GPL-3.0", "https://github.com/ximeiorg/Xime"),
+            CreditItem("CJIME", "onlyjco", "键盘滑行与按键手势的实现参考", "GPL-3.0", "https://github.com/onlyjco/CJIME"),
         ),
     )
 }

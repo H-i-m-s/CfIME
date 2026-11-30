@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImeSystemStatusTest {
-    private val pkg = "com.cyletix.cyime"
+    private val pkg = "com.sss.cfime"
 
     @Test fun anyEvidenceCountsAsEnabled() {
         // #508：红米 Turbo5 / Android 17 启用列表里没有，但设置里写着、或已是当前输入法、或服务已开。
@@ -16,7 +16,7 @@ class ImeSystemStatusTest {
     }
 
     @Test fun anotherPackageIsNotCyime() {
-        assertFalse(imeEnabledFrom(pkg, false, "com.cyletix.cyime.debug/.Ime:com.other/.Ime", false, false))
+        assertFalse(imeEnabledFrom(pkg, false, "com.sss.cfime.debug/.Ime:com.other/.Ime", false, false))
         assertFalse(imeEnabledFrom(pkg, false, null, false, false))
     }
 

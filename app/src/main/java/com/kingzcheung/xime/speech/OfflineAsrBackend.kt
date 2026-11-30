@@ -5,6 +5,7 @@ import com.kingzcheung.xime.service.AsrInferenceClient
 import com.kingzcheung.xime.util.FileLogger
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -41,6 +42,8 @@ class OfflineAsrBackend(
     }
 
     override val name: String get() = "本地离线语音"
+    /** 这个后端只会本地识别。 */
+    override val statsRoute: VoiceStatsRoute get() = VoiceStatsRoute.LOCAL
     @Volatile override var finishTimeoutMs: Long = 8000L
         private set
 

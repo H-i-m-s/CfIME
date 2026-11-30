@@ -4123,3 +4123,21 @@ Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lo
 已迁移	Migrated
 已迁移，设置已生效，词库正在准备	Migrated. Settings are in effect; dictionaries are being prepared
 以后也可以在 设置 › 备份与恢复 里导入。	You can also import later in Settings › Backup & restore.
+切换统计视图	Switch stats view
+语音占比	Voice share
+语音字数	Voice characters
+语速	Speech rate
+录音时长	Recording time
+今日录音	Recorded today
+累计语音	Voice total
+语速 字/分	Speech rate chars/min
+语音来源速度	Voice source speed
+暂无语音记录。	No voice records yet.
+语音来源从本版开始记录。	Voice sources are recorded from this version on.
+本地	Local
+云端	Cloud
+速度按连续输入时间计算；语音按说话时长计算。	Speed uses continuous typing time; voice uses speaking time.
+速度按连续输入时间计算。	Speed uses continuous typing time.
+语速按连续说话时长计算。	Speech rate uses continuous speaking time.
+{0} 字/分	{0} chars/min
+使用 {0} 天 · {1} 字	Used {0} days · {1} chars

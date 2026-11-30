@@ -115,22 +115,27 @@ private fun TodayCard(stats: TypingStatsData, today: Int, mode: TypingStatsMode,
     val title = TypingStatsText.titleFor(cumulative)
     SettingsSection(title = "今天", content = {
         Column(Modifier.padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { ModePill(mode, onCycleMode) }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(TypingStatsText.count(stats.chars(today, mode)), fontSize = 44.sp, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary, lineHeight = 46.sp)
-                Text(" 字", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp))
-                Spacer(Modifier.weight(1f))
-                Text("${title.badge} ${title.name}", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp))
-            }
-            TypingStatsText.nextTitle(cumulative)?.let { (next, left) ->
-                Text("距「${next.name}」还差 ${TypingStatsText.count(left)} 字", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(TypingStatsText.count(stats.chars(today, mode)), fontSize = 44.sp, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary, lineHeight = 46.sp)
+                        Text(" 字", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                    TypingStatsText.nextTitle(cumulative)?.let { (next, left) ->
+                        Text("距「${next.name}」还差 ${TypingStatsText.count(left)} 字", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    ModePill(mode, onCycleMode)
+                    Spacer(Modifier.height(6.dp))
+                    Text("${title.badge} ${title.name}", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp))
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

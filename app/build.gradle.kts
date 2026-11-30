@@ -43,6 +43,17 @@ val prepareReleaseNotes by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild").configure { dependsOn(prepareReleaseNotes) }
 
+// 单测从 classpath 读的 asset 只有两处（见 android.sourceSets.test 的注释），这里只把这两个
+// 收进 build/generated/test-assets，不再把整个 src/main/assets 挂到 test classpath 上。
+// Sync 有正规输入输出，assets 没变时不再重复复制。
+val prepareTestAssets by tasks.registering(Sync::class) {
+    from(file("src/main/assets")) {
+        include("xime.yaml")
+        include("layout-presets/**")
+    }
+    into(layout.buildDirectory.dir("generated/test-assets"))
+}
+
 // 获取 Git 提交哈希
 fun getGitHash(): String {
     return try {
@@ -276,10 +287,15 @@ android {
         includeInBundle = false
     }
 
-    // 测试 classpath 包含 main assets，使 T9Decoder() 无参构造可加载 pinyin_lm.bin
+    // 单测只需要两个从 classpath 读的 asset：xime.yaml（QwertySwipeSymbolsTest、
+    // CornerHintConsistencyTest 等 5 个类）和 layout-presets/（CyimeResearchPresetTest）。
+    // 其余测试读 assets 走仓库相对路径 File("src/main/assets/...")，与 test classpath 无关。
+    // 2026-11-29：原来把整个 src/main/assets（91.7 MB）挂进 test resources，每次构建都要为它
+    // 做一遍快照和复制，产物是 intermediates/java_res 下的 91.7 MB；改成白名单只有几十 KB。
+    // 以后新增从 classpath 读的 asset，补进 prepareTestAssets 的 include。
     sourceSets {
         getByName("test") {
-            resources.srcDirs("src/main/assets")
+            resources.srcDir(layout.buildDirectory.dir("generated/test-assets").get().asFile)
         }
     }
     lint {
@@ -441,7 +457,16 @@ dependencies {
 // 用 Gradle 原生写法，不依赖 AGP 的 unitTests.all DSL。
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     maxHeapSize = "4g"
-    // 单进程跑 4969 项只用得上一个核（实测全量 5.5 分钟里 5 分钟在这段）。改成 4 个测试 JVM 并行：
-    // 每个 fork 实测峰值 1–1.5 GB，堆上限仍是 4g 兜底。可用 -Pcyime.testForks=N 临时改。
-    maxParallelForks = (providers.gradleProperty("cyime.testForks").orNull?.toIntOrNull() ?: 4).coerceAtLeast(1)
+    // 单进程跑 4969 项只用得上一个核（实测全量 5.5 分钟里 5 分钟在这段），所以要并行 fork。
+    // 每个 fork 实测峰值 1–1.5 GB，堆上限仍是 4g 兜底。
+    // 并行度按本机核数算，不写死：24 核的 i9 给 6 个，8 核给 2 个，上限 6。
+    // 上限压在 6 是因为内存：每个 fork 峰值 1–1.5 GB，叉到 8 会把 32 GB 的机器顶满，
+    // 而 6 到 8 多不了几个百分点（瓶颈是 Robolectric 初始化和长尾类，不是 CPU）。
+    // -Pcyime.testForks=N 可临时覆盖；CI 两核机器会自动落到 2。
+    val cores = Runtime.getRuntime().availableProcessors()
+    val defaultForks = (cores / 3).coerceIn(2, 6)
+    maxParallelForks = (providers.gradleProperty("cyime.testForks").orNull?.toIntOrNull() ?: defaultForks).coerceAtLeast(1)
 }
+
+// sourceSets.test.resources 指向 prepareTestAssets 时 AGP 版本间推断依赖的行为不一致，显式补一条。
+tasks.matching { it.name == "processDebugUnitTestJavaRes" }.configureEach { dependsOn(prepareTestAssets) }

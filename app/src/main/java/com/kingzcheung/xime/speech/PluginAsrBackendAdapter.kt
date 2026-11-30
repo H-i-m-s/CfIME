@@ -49,13 +49,17 @@ class PluginAsrBackendAdapter(
 
     /** batch 插件这段的录音，留给失败时本地补识别；流式插件也留，中途断线时用同一份。 */
     private val audio = ByteArrayOutputStream()
-    private var language = InputLanguage.CHINESE
+    // 预热的线程要在 start() 之后读它，见 startLocalWarmup。
+    @Volatile private var language = InputLanguage.CHINESE
     @Volatile private var stopping = false
     @Volatile private var stopFailure: String? = null
     /** 说话途中收到的失败：插件已废，但这次输入还在继续，松手后交给本地模型。 */
     @Volatile private var sessionFailure: String? = null
     @Volatile private var canceled = false
     @Volatile private var released = false
+
+    /** 这次会话是否已经在后台预热本地模型（插件一报错就起，见 [startLocalWarmup]）。 */
+    @Volatile private var localWarmupStarted = false
 
     /**
      * 这条会话的最终结果回来了（或者等不到了）：收尾时用它决定要不要用本地模型兜底。
@@ -97,6 +101,10 @@ class PluginAsrBackendAdapter(
             if (sessionFailure == null && message.isNotBlank()) {
                 sessionFailure = message
                 degraded = true
+                // 用户还在说，现在就告诉他这一段改由本地识别，别等松手才弹一句「没识别出来」。
+                onNotice("$pluginName 连不上（$message），这一段改用本地模型识别")
+                // 同时后台把本地模型加载起来：松手时只差最后一遍识别，不再等冷加载。
+                startLocalWarmup()
                 // 收尾正在等结果时，报错也该把它叫醒，不用硬等到超时。
                 finalArrived.countDown()
                 return
@@ -144,6 +152,7 @@ class PluginAsrBackendAdapter(
         canceled = false
         sessionFailure = null
         degraded = false
+        localWarmupStarted = false
         finalArrived = CountDownLatch(1)
         resetAudio()
     }
@@ -198,11 +207,33 @@ class PluginAsrBackendAdapter(
         // 流式插件失败前可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
         if (midSession != null) partialResultCallback?.invoke("")
         if (recognizeLocally(pcm)) {
-            onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
+            // 说话途中就报错的（midSession）：提示在报错那一刻已经弹过，这里不再重复。
+            // 只有收尾阶段才报错的才需要补一句，用户此前什么都不知道。
+            if (midSession == null) onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
         } else {
             errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
             stateCallback?.invoke(RecognitionState.ERROR)
         }
+    }
+
+    /**
+     * 插件废了：立刻在后台把本地模型加载起来。用户还在说话，这段时间正好够一次冷加载，
+     * 松手时 [recognizeLocally] 只需要跑识别本身。
+     *
+     * 本地后端是单例（AsrSupport 缓存同一个实例），initialize 带锁：
+     * 预热没跑完时 recognizeLocally 里的 initialize 会等它，不会加载两次。
+     */
+    private fun startLocalWarmup() {
+        synchronized(this) {
+            if (localWarmupStarted) return
+            localWarmupStarted = true
+        }
+        val local = runCatching { localFallback() }.getOrNull() ?: return
+        // 预热的回调一律丢弃：这一段的结果由 recognizeLocally 统一交付，不能抢先上屏。
+        runCatching {
+            local.setCallbacks(onResult = {}, onPartialResult = null, onStateChange = {}, onError = {})
+        }
+        Thread({ runCatching { local.initialize(language) } }, "AsrLocalWarmup").start()
     }
 
     /**

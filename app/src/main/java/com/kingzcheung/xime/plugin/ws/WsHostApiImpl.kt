@@ -159,12 +159,25 @@ class WsHostApiImpl(
                 t
             )
             state = STATE_CLOSED
+            // 失败后必须放掉这个句柄。留着它，下一次 connect() 开头会以为「已经连上」直接返回成功，
+            // 实际没有一个能用的连接：插件停在连接中，音频全攒着，松手才报「还没连上就结束了」，
+            // 而且失败一次会连累下一次（12-01 用户报语音间歇性连不上）。
+            releaseSocket(webSocket)
             listener?.onError(serverMsg.ifEmpty { t.message ?: "连接失败" })
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             state = STATE_CLOSED
+            // 同上：服务端主动关连接后不清空，下一次会话会复用这条已经断掉的连接。
+            releaseSocket(webSocket)
             listener?.onClose()
+        }
+    }
+
+    /** 只清自己这个回调对应的那个句柄：连接已经换成新的，不能把新的清掉。 */
+    private fun releaseSocket(socket: WebSocket) {
+        synchronized(this) {
+            if (webSocket === socket) webSocket = null
         }
     }
 }

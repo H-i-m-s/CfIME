@@ -2110,6 +2110,47 @@ fun KeyboardView(
                 )
             }
             Box(Modifier.weight(1f).fillMaxWidth().testTag("keyboard-underlay")) {
+            // 空格起笔画的那一笔：只画不筛。点表按键盘本层坐标存（进来时减掉根偏移），
+            // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
+            val candidateStrokeInk = remember { androidx.compose.runtime.mutableStateListOf<com.kingzcheung.xime.handwriting.StrokePoint>() }
+            var candidateStrokeRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            val candidateStrokeInkColor = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
+            fun updateCandidateStrokeInk(point: androidx.compose.ui.geometry.Offset?) {
+                if (point == null) candidateStrokeInk.clear()
+                else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
+            }
+            // 这一笔画判定出来的笔形。本单只存着，不参与筛选；下一单才拿它筛候选。
+            val candidateStrokeChar = remember { mutableStateOf<Char?>(null) }
+            // 候选码表四万多行：开关关着就不去读，省一次 IO 和常驻内存。
+            val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter) rememberCandidateStrokeTable() else null
+            val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode, showHandwritingCandidates,
+                candidateStrokeTable, state.inputSessionId, state.currentSchemaId, inputPreferences.spaceStrokeFilter) {
+                SpaceStrokeController(
+                    // 每次滑动瞬间才读：候选每按一键都变，写成入参会把整块键盘拖进重组。
+                    canTrigger = {
+                        inputPreferences.spaceStrokeFilter && !candidatePageExpanded && !state.isAsciiMode &&
+                            !showHandwritingCandidates && candidateStrokeTable != null &&
+                            candidateState.value.let { cs ->
+                                cs.isComposing || cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()
+                            }
+                    },
+                    // 新起一笔就作废上一笔的结论：只留最近一次画完的那个字。
+                    onDrawingChanged = { drawing -> if (drawing) candidateStrokeChar.value = null },
+                    onInkPoint = ::updateCandidateStrokeInk,
+                    onStrokeTriggered = { ch ->
+                        candidateStrokeChar.value = ch
+                        // 候选栏还没撑到最大就撑开一点：笔画筛完要一屏看得到更多字。本单不筛，先只把栏撑开。
+                        if (!candidatePageExpanded && !candidateStripExtended &&
+                            candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
+                    },
+                )
+            }
+            // 离开组词、换方案、进出英文：这一笔的结论跟着作废，别留给下一次组词。
+            LaunchedEffect(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) { candidateStrokeChar.value = null }
+            LaunchedEffect(Unit) {
+                snapshotFlow { candidateState.value.isComposing }
+                    .collect { composing -> if (!composing) candidateStrokeChar.value = null }
+            }
             val clipboardPanel = LocalClipboardPanelExpansion.current
             val stableUnderlayState = if (clipboardPanel != null) {
                 val normal = state.copy(keyboardHeightDp = clipboardPanel.collapsedHeight)
@@ -2132,7 +2173,17 @@ fun KeyboardView(
                     covering = candidateReveal.takeIf { clipboardPanel == null && !state.handwritingExpanded }).then(
                 if (candidatePageExpanded || overlayVisible) Modifier.clearAndSetSemantics {} else Modifier
             // 全屏手写开着工具面板时书写区仍露在面板上方，照旧不动它。
-            ).blockCoveredKeyboardTouches((candidatePageExpanded || overlayVisible) && !state.handwritingExpanded)) {
+            ).blockCoveredKeyboardTouches((candidatePageExpanded || overlayVisible) && !state.handwritingExpanded)
+                // 墨水画在键盘内容之上：先记录本层左上角在根坐标里的位置（手指位置进来时减它），
+                // 再在内容画完后盖一层笔迹。还没落笔时不画。
+                .onGloballyPositioned { candidateStrokeRoot = it.localToRoot(androidx.compose.ui.geometry.Offset.Zero) }
+                .drawWithContent {
+                    drawContent()
+                    if (candidateStrokeInk.isNotEmpty()) {
+                        com.kingzcheung.xime.handwriting.renderStrokes(emptyList(), candidateStrokeInk,
+                            candidateStrokeInkColor, transparentPaper = true)
+                    }
+                }) {
             val isMainKeyboard = underlyingPage is KeyboardPage.Main
             if (isMainKeyboard) {
                 val mainType = (underlyingPage as KeyboardPage.Main).type
@@ -2258,6 +2309,7 @@ fun KeyboardView(
                                 candidateState = candidateState,
                                 handwritingBlocked = handwritingBlocked,
                                 viewModel = viewModel,
+                                spaceStroke = spaceStrokeController,
                                 callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                     else callbacks,
                                 onKeyPress = { key ->

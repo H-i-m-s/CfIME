@@ -41,6 +41,8 @@ fun KeyboardLayoutScreen(
     onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
     /** 拼音组合中（候选区是拼音）时手写一律不接管。null 当作不锁定。 */
     handwritingBlocked: State<Boolean>? = null,
+    /** 空格起笔的控制器：只传给 26 键（[KeyboardLayout]），九键、笔画、假名、数字、符号页不传。 */
+    spaceStroke: SpaceStrokeController? = null,
 ) {
     var lastLoggedKb by remember { mutableStateOf<KeyboardLayoutState?>(null) }
     if (keyboardState != lastLoggedKb) {
@@ -157,6 +159,7 @@ fun KeyboardLayoutScreen(
                         onKeyboardHandwriting = onKeyboardHandwriting,
                         onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                         handwritingBlocked = handwritingBlocked,
+                        spaceStroke = spaceStroke,
                     )
                 }
             }
@@ -172,6 +175,7 @@ fun KeyboardLayoutScreen(
                     onKeyboardHandwriting = onKeyboardHandwriting,
                     onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                     handwritingBlocked = handwritingBlocked,
+                    spaceStroke = spaceStroke,
                 )
             }
 

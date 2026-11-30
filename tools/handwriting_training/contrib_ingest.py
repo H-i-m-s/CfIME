@@ -14,7 +14,7 @@
     python tools/handwriting_training/contrib_ingest.py --watch <inbox> --no-replay
 定时运行：scripts/register-handwriting-contrib-task.ps1（每天一次，没开机就开机后补跑，后台运行不弹窗口）。
 
-样本是用户的笔迹，只放 D:/CyIME-Data，不进仓库、不上传。
+样本是用户的笔迹，只放 E:/CfIME-Data，不进仓库、不上传。
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "app/src/main/assets/handwriting"
-DATA = pathlib.Path("D:/CyIME-Data/handwriting_training/contrib")
+DATA = pathlib.Path("E:/CfIME-Data/handwriting_training/contrib")
 MODEL = ROOT / ".gradle/bundled-model-cache/ochwpro"
 MODEL_SHA = "8a6095f9ccd222fa391d4e98e2795f478d3d88daaa62d4844677fac18c7acb02"  # ochwpro v1.2
 PATTERN = "cyime_handwriting_contribute_*.jsonl"

@@ -1,10 +1,10 @@
 {
-  "modelsDir": "D:/CyIME-Data/models",
-  "privateGloss": "D:/CyIME-Data/private-gloss/cyime_gloss-private.tsv",
+  "modelsDir": "E:/CfIME-Data/models",
+  "privateGloss": "E:/CfIME-Data/private-gloss/cyime_gloss-private.tsv",
   "cylm": {
-    "cylm_lexicon.cylx": "D:/CyIME-Data/cylm/export/lexicon-500000mt.bin",
-    "cylm_model.lm": "D:/CyIME-Data/cylm/models/cy1-p1e-7.lm",
-    "cylm_adapt.tsv": "D:/CyIME-Data/cylm/private/adapt-pre1013.counts.tsv"
+    "cylm_lexicon.cylx": "E:/CfIME-Data/cylm/export/lexicon-500000mt.bin",
+    "cylm_model.lm": "E:/CfIME-Data/cylm/models/cy1-p1e-7.lm",
+    "cylm_adapt.tsv": "E:/CfIME-Data/cylm/private/adapt-pre1013.counts.tsv"
   },
   "resourceTag": "models",
   "presets": {
@@ -63,7 +63,7 @@
     "sensevoice-multilingual-int8": "许可未标明（原版为 FunASR 模型协议，需署名，未逐条核对）"
   },
   "handwritingBanks": {
-    "dir": "D:/CyIME-Data/handwriting_training/banks",
+    "dir": "E:/CfIME-Data/handwriting_training/banks",
     "deviceDir": "/sdcard/Android/data/com.sss.cfime/files/handwriting_training"
   }
 }

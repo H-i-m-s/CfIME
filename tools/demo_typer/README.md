@@ -9,7 +9,7 @@
 - `demo_typer.py`：驱动，子命令见文件头。
 - `demo.yaml`：文稿和逐键脚本；每段的 `text` 是彩排比对用的期望文字。
 - `layouts/<设备>.json`：各布局按键的屏幕坐标（当前旋转方向），格式 `{"rotation": 1, "common": {名字: [x, y]}, "layouts": {布局: {名字: [x, y, 手势?, 距离?]}}}`；九键布局加 `"_t9": true`（拼音自动换成数字键），假名九键加 `"_kana": true`（按点按/左/上/右/下拂动，浊音和小写用 `mod` 键）。
-- 笔迹、TTS 音频、标定截图放在 `D:/CyIME-Data/demo-video/`，不进仓库。
+- 笔迹、TTS 音频、标定截图放在 `E:/CfIME-Data/demo-video/`，不进仓库。
 
 ## 流程
 

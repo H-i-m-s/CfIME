@@ -16,14 +16,14 @@
 初次准备独立环境（Windows）：
 
 ```powershell
-python -m venv D:/CyIME-Data/lexicon-generation/.venv
-& D:/CyIME-Data/lexicon-generation/.venv/Scripts/python.exe -m pip install -r tools/ime_lab/lexicon-requirements.txt
+python -m venv E:/CfIME-Data/lexicon-generation/.venv
+& E:/CfIME-Data/lexicon-generation/.venv/Scripts/python.exe -m pip install -r tools/ime_lab/lexicon-requirements.txt
 ```
 
 从仓库目录运行；下面把解释器存为普通变量，方便反复调用：
 
 ```powershell
-$lexiconPython = 'D:/CyIME-Data/lexicon-generation/.venv/Scripts/python.exe'
+$lexiconPython = 'E:/CfIME-Data/lexicon-generation/.venv/Scripts/python.exe'
 & $lexiconPython tools/ime_lab/lexicon_source.py collect --collection zh_reading --topic '常用中文多音字与易误读词，覆盖行、长、重、乐、差、处、数、得' --kind mixed --count 32 --batches 2
 & $lexiconPython tools/ime_lab/lexicon_source.py collect --collection zh_confusable --topic '常见错别字词语、成语，正确形式及常见误写' --kind confusable --count 32
 & $lexiconPython tools/ime_lab/lexicon_source.py collect --collection computer --topic '计算机、软件开发与人工智能常用中文术语' --kind word --count 32
@@ -35,7 +35,7 @@ $lexiconPython = 'D:/CyIME-Data/lexicon-generation/.venv/Scripts/python.exe'
 
 默认使用已在本机完成真实采集的 `deepseek-v4-pro`，可用 `--model` 指定账户支持的其他 DeepSeek 模型；本轮 `deepseek-flash` 请求多次超时，没有产出可用数据。默认只读取现有 Cline 的 DeepSeek 凭据并放入本次子进程环境，不把密钥放在命令行、提示词或本仓库文件中，不修改系统环境和原 Cline 配置。`--credentials env` 改为使用已有 `DEEPSEEK_API_KEY`；`--cline-data` 指定现有 Cline 数据目录。每次使用独立空工作目录及 Cline 状态，禁用工具自动批准，系统提示禁止文件、终端、浏览器和子代理操作；生成不读取仓库或聊天语料。Windows 复用系统 Cline 的 Node 启动器，保留其证书处理，且不经过命令字符串拼接。
 
-默认数据放在 `D:/CyIME-Data/lexicon-generation`，可用顶层 `--root` 指定其他位置：
+默认数据放在 `E:/CfIME-Data/lexicon-generation`，可用顶层 `--root` 指定其他位置：
 
 - `lexicon.sqlite3`：`runs` 保存模型、主题、时间、状态及提示/回复哈希；`entries` 按词语＋带调拼音去重；`memberships` 保存集合归属；`observations` 保留每批原条目、错误与模型声称的误写/误读；`reviews` 记录显式审校原因。
 - `runs/<批次>/`：完整提示、Cline NDJSON 事件、错误日志、完整回复与入库计数。只提取成功完成事件的最终回复，不拼接流式增量或中间推理，不把超时半截 JSON“修复”成词库。失败批次保留，不伪装成已获取数据。
@@ -68,7 +68,7 @@ $lexiconPython = 'D:/CyIME-Data/lexicon-generation/.venv/Scripts/python.exe'
 
 ### 首批实际采集记录（2026-10-02）
 
-使用本机 Cline 3.0.61，通过 DeepSeek `deepseek-v4-pro` 完成 4 批真实请求，共 64 个唯一词音条目，格式无效条目 0；之前 3 批 Flash 超时记录保留为失败。数据库在 `D:/CyIME-Data/lexicon-generation/lexicon.sqlite3`，没有发送私人聊天语料。
+使用本机 Cline 3.0.61，通过 DeepSeek `deepseek-v4-pro` 完成 4 批真实请求，共 64 个唯一词音条目，格式无效条目 0；之前 3 批 Flash 超时记录保留为失败。数据库在 `E:/CfIME-Data/lexicon-generation/lexicon.sqlite3`，没有发送私人聊天语料。
 
 | 集合 | 已获取 | 读音参考匹配并导出 | 待审校 |
 |---|---:|---:|---:|

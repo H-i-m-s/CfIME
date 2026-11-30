@@ -106,7 +106,7 @@ def info() -> dict:
 
 def pick_file() -> str:
     script = ("Add-Type -AssemblyName System.Windows.Forms;"
-              "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.InitialDirectory='D:\\CyIME-Data\\models';"
+              "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.InitialDirectory='E:\\CfIME-Data\\models';"
               "$d.Title='选择要上传的文件';"
               "if($d.ShowDialog() -eq 'OK'){[Console]::OutputEncoding=[Text.Encoding]::UTF8;$d.FileName}")
     out = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],

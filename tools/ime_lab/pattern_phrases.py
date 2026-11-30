@@ -2,7 +2,7 @@
 
 Short clauses (3-8 characters, split at punctuation) are matched against 14 grammatical patterns in order;
 the first matching pattern wins. The most frequent clauses per pattern are kept and given readings with
-pypinyin (run with an interpreter that has it, e.g. D:/CyIME-Data/lexicon-generation/.venv). The lines are
+pypinyin (run with an interpreter that has it, e.g. E:/CfIME-Data/lexicon-generation/.venv). The lines are
 taken after --skip so they never overlap the part of the corpus used to estimate weights; the set is for
 scoring only.
 

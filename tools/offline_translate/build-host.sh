@@ -2,7 +2,7 @@
 # Host check of the same engine the phone runs: builds cytranslate-cli and translates sample sentences
 # with the downloaded models, printing load time and per-sentence milliseconds.
 #   MODELS=/path/with/zh-en,en-zh tools/offline_translate/build-host.sh
-# Put the experiment data under D:/CyIME-Data/eval/offline-translate-<date>/ (AGENTS.md storage rules).
+# Put the experiment data under E:/CfIME-Data/eval/offline-translate-<date>/ (AGENTS.md storage rules).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HERE/work}

@@ -79,7 +79,7 @@ internal class CaptionSpeechSession(
         override fun reset() = detector.reset()
     }
     // Sentence cutting measured on continuous FLEURS speech through this segmenter + SenseVoice
-    // (2026-10-27, D:/CyIME-Data/tmp/caption-asr): the energy-floor pause cut quiet speech away and
+    // (2026-10-27, E:/CfIME-Data/tmp/caption-asr): the energy-floor pause cut quiet speech away and
     // 5 s / 0.4 s pieces broke sentences — English 14.0% word errors (7.5% on whole sentences),
     // Chinese 8.4%. Up to 12 s, 0.6 s pauses, Silero only: English 8.4%, Chinese 7.3%. Turn changes
     // inside a longer sentence are still split by the speaker probes (emitFinal).

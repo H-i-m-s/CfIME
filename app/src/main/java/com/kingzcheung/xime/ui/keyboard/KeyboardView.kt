@@ -1513,6 +1513,13 @@ fun KeyboardView(
             // 拖选改的是引擎的首选（回调只给字符位置，不带候选索引）：笔画把真正的首选筛掉时，
             // 栏里第一个已经不是它，拖选会改到别的字上，只能等首选还在原位时再放行。
             val strokeKeepsFirstCandidate = strokeBarFilter == null || strokeBarFilter.first() == 0
+            // 候选行最左那一格显示的笔画：跟随「笔画编码显示成 一丨丿丶乛」，没画笔画时给空串（那一格不出现）。
+            val strokeGlyphLabels = rememberStrokeGlyphLabels()
+            val strokeBarLabel = when {
+                strokePrefix.isEmpty() -> ""
+                strokeGlyphLabels -> candidateStrokeLabel(strokePrefix)
+                else -> strokePrefix
+            }
             // 空格提交首选在服务层读这个结论（见 CandidateStrokePick）：栏里第一个显示的就是它，
             // 所以每重组一次就重新写一次，写空就是没在筛。
             SideEffect { CandidateStrokePick.publish(strokeBarFilter?.firstOrNull(), cs.engineRevision) }
@@ -1670,6 +1677,7 @@ fun KeyboardView(
                 glidePreviewText = glideCandidatePreview.value,
                 isGlidePreview = liveGlide != null || englishGlide != null,
                 directEnglishInput = state.isAsciiMode || state.inputProfile.typesLettersDirectly,
+                strokeLabel = strokeBarLabel,
                 page = barPage,
                 candidatePageExpanded = candidatePageExpanded,
                 commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded,
@@ -1700,6 +1708,13 @@ fun KeyboardView(
                     },
                     onVisibleAssociationsChanged = { visibleBarAssociations = it },
                     onReorderToolbar = if (inlineEditor.active) null else callbacks.onUpdateToolbarButtons,
+                    // 点最左那格已画的笔画：清空笔画，候选回到完整列表。
+                    // 两件事必须一起做：只清笔画串的话候选栏恢复了，空格提交却还是上一个筛出来的字。
+                    onStrokeLabelClick = {
+                        toolbarFeedback()
+                        candidateStrokeChars.value = ""
+                        CandidateStrokePick.clear()
+                    },
                     onCancelInput = {
                         if (sentenceEdit != null) {
                             closeSentenceEdit()
@@ -3545,3 +3560,26 @@ private fun keyboardSwipeCursor(onCursorMove: ((Int) -> Unit)?, inputPreferences
 /** 工具栏上这个插件的按钮对应的面板正开着：再点是关，按钮亮着。 */
 internal fun toolPanelOpenFor(visible: Boolean, openPluginId: String, pluginId: String): Boolean =
     visible && openPluginId == pluginId
+
+/**
+ * 「笔画编码显示成 一丨丿丶乛」（默认关）：候选栏那一小格也跟着变，开着是笔形，关着是 hspnz。
+ * 这个开关在键盘开着时也能被改（设置、备份恢复、方案补丁重写），所以监听而不是只读一次。
+ */
+@Composable
+private fun rememberStrokeGlyphLabels(): Boolean {
+    val context = LocalContext.current
+    val preferences = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+    val key = com.kingzcheung.xime.settings.SpellingPatches.STROKE_GLYPH_PREEDIT_KEY
+    var glyphs by remember(preferences) {
+        mutableStateOf(com.kingzcheung.xime.settings.SpellingPatches.strokeGlyphPreedit(context))
+    }
+    DisposableEffect(preferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == null || changed == key)
+                glyphs = com.kingzcheung.xime.settings.SpellingPatches.strokeGlyphPreedit(context)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return glyphs
+}

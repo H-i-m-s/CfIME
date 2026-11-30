@@ -459,13 +459,28 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     maxHeapSize = "4g"
     // 单进程跑 4969 项只用得上一个核（实测全量 5.5 分钟里 5 分钟在这段），所以要并行 fork。
     // 每个 fork 实测峰值 1–1.5 GB，堆上限仍是 4g 兜底。
-    // 并行度按本机核数算，不写死：24 核的 i9 给 6 个，8 核给 2 个，上限 6。
+    // 并行度按三级取值，前面的优先：
+    //   1. -Pcyime.testForks=N（命令行显式指定，最高优先级）
+    //   2. 环境变量 CYIME_TEST_FORKS=N（直接 ./gradlew 或 run_tests.sh 都认）
+    //   3. 默认值：按本机核数算，cores/3 夹在 2~6。
+    // 环境变量用 providers.environmentVariable 读，Gradle 会把客户端环境传给 daemon；
+    // 用 System.getenv 则在常驻 daemon 里读到的是 daemon 启动时的旧值。
     // 上限压在 6 是因为内存：每个 fork 峰值 1–1.5 GB，叉到 8 会把 32 GB 的机器顶满，
     // 而 6 到 8 多不了几个百分点（瓶颈是 Robolectric 初始化和长尾类，不是 CPU）。
-    // -Pcyime.testForks=N 可临时覆盖；CI 两核机器会自动落到 2。
+    // CI 两核机器会自动落到 2。
     val cores = Runtime.getRuntime().availableProcessors()
     val defaultForks = (cores / 3).coerceIn(2, 6)
-    maxParallelForks = (providers.gradleProperty("cyime.testForks").orNull?.toIntOrNull() ?: defaultForks).coerceAtLeast(1)
+    val forksFromProperty = providers.gradleProperty("cyime.testForks").orNull?.toIntOrNull()
+    val forksFromEnv = providers.environmentVariable("CYIME_TEST_FORKS").orNull?.toIntOrNull()
+    maxParallelForks = (forksFromProperty ?: forksFromEnv ?: defaultForks).coerceAtLeast(1)
+    doFirst {
+        val source = when {
+            forksFromProperty != null -> "-Pcyime.testForks"
+            forksFromEnv != null -> "CYIME_TEST_FORKS"
+            else -> "按 $cores 个逻辑核算的默认值"
+        }
+        logger.lifecycle("[测试] 并行度 $maxParallelForks 个 JVM（$source）")
+    }
 }
 
 // sourceSets.test.resources 指向 prepareTestAssets 时 AGP 版本间推断依赖的行为不一致，显式补一条。

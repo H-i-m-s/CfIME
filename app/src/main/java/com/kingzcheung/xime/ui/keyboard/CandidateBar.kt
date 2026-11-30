@@ -20,6 +20,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -199,6 +200,8 @@ data class CandidateBarCallbacks(
     val onClipboardImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
     val onExpandClipboardImages: (() -> Unit)? = null,
     val onCancelInput: (() -> Unit)? = null,
+    /** 点候选行最左边那格「已画的笔画」：把笔画清空，候选回到完整列表。 */
+    val onStrokeLabelClick: (() -> Unit)? = null,
     /** 展开着在候选栏上往右划过门槛：收回展开页，打的字留着（11-21；没展开时往左划展开，同合并前）。 */
     val onCollapseCandidates: (() -> Unit)? = null,
     val onReorderToolbar: ((List<String>) -> Unit)? = null,
@@ -216,6 +219,34 @@ data class CandidateBarCallbacks(
     val onSaveQuickActions: (() -> Unit)? = null,
     val onEditQuickActions: (() -> Unit)? = null,
 )
+
+/**
+ * 候选行最左边那一小格：已经画出的笔画，点一下清空。
+ * 一行 4 个、最多两行（8 笔）：笔画串最多就留 8 笔，再多是在猜字。
+ * 宽度下限 28dp 只够 hspnz 四个字母；笔形模式下四个汉字在 10sp 下要 40dp 上下，
+ * 格子按需长到能放下，不把最后一笔裁掉。
+ */
+@Composable
+private fun CandidateStrokeCell(label: String, color: Color, onClick: (() -> Unit)?) {
+    Box(
+        modifier = Modifier
+            .widthIn(min = 28.dp)
+            .fillMaxHeight()
+            .testTag("candidate-stroke-cell")
+            .semantics { contentDescription = "已画笔画 $label，点一下清空" }
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label.chunked(4).joinToString("\n"),
+            color = color,
+            fontSize = 10.sp,
+            lineHeight = 11.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+}
 
 /** 空间充足时均匀排布，项目溢出时保留完整触控尺寸并允许滚动。 */
 @Composable
@@ -262,6 +293,8 @@ fun CandidateBar(
     glidePreviewText: String = "",
     isGlidePreview: Boolean = false,
     directEnglishInput: Boolean = false,
+    /** 已经画出的笔画（空格起笔）：显示在候选行最左边；空表示没画，一格都不占。 */
+    strokeLabel: String = "",
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val glassEnabled = glass.enabled
@@ -672,6 +705,14 @@ fun CandidateBar(
                 .then(if (directEnglishInput) Modifier else Modifier.cySwapFadeIn(state is CandidateBarState.Idle)),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // 已画的笔画排在最左：画错了一笔，第一反应是往左看，放到取消键、菜单图标后面就找不着了。
+            // 只在有笔画、又不是空闲态时出现：没画笔画时这一行和以前完全一样，一个节点也不多。
+            if (strokeLabel.isNotEmpty() && state !is CandidateBarState.Idle) {
+                CandidateStrokeCell(strokeLabel, protectedVisuals.textColor, callbacks.onStrokeLabelClick)
+                // 和取消键后面那 4dp 一样：把这一格的触摸范围与右边隔开，
+                // 点旁边不会选到第一个候选，也不会落进取消输入或候选行的拉动区。
+                Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
+            }
             if (cancelAtLeft && closesAssociation && associationCancelCross) {
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
                     modifier = Modifier.testTag("association-cancel-cross"), restingFill = edgeButtonFill,

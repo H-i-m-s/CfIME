@@ -139,6 +139,8 @@ data class CandidatePageCallbacks(
     val onRailPinyinSelect: ((Int) -> Unit)? = null,
     val onCommitText: ((String) -> Unit)? = null,
     val onDelete: (() -> Unit)? = null,
+    /** 还有笔画时：退格键的滑动全部改成清掉笔画（null 表示没画笔画，照旧删字/清编码/清空/撤回）。 */
+    val onClearStrokeFilter: (() -> Unit)? = null,
     val onClear: (() -> Unit)? = null,
     val onEnter: (() -> Unit)? = null,
     val onKeyPressDown: ((String) -> Unit)? = null,
@@ -148,6 +150,17 @@ data class CandidatePageCallbacks(
     /** 在候选区左右划过门槛：收回展开页，回到键盘（用户 11-20，右边不再有收回按钮）。 */
     val onCollapse: (() -> Unit)? = null,
 )
+
+/** 有笔画时退格键的拖动：整段触摸只清一次，来回移动不重复清，抬手也不删字。 */
+internal fun strokeFilterDeleteDrag(clear: () -> Unit): DeleteDragSession {
+    var cleared = false
+    return DeleteDragSession(move = { distance ->
+        if (!cleared && distance != 0) {
+            cleared = true
+            clear()
+        }
+    }, finish = {})
+}
 
 /** 左栏快捷符号（对齐主流输入法候选展开页的符号栏）。 */
 private val QUICK_SYMBOLS = listOf("？", "！", "……", "~")
@@ -476,21 +489,29 @@ private fun CandidatePageContent(
                         LocalKeyboardKeyVisualMetrics provides if (matchKeyboard) LocalKeyboardKeyVisualMetrics.current else KeyVisualMetrics.Unspecified,
                         LocalKeyboardKeyContentScale provides if (matchKeyboard) LocalKeyboardKeyContentScale.current else 1f,
                     ) {
+                        // 有笔画时，退格键的横向拖动换成「清一次笔画」：拖动里每次位移都只清一次，抬手也不删字。
+                        // 没笔画时照旧用上一层（键盘）的删除拖动，一次划过多远删多少个字。
+                        val parentDeleteDrag = LocalDeleteDrag.current
+                        val clearStrokes = callbacks.onClearStrokeFilter
+                        val deleteDrag = if (clearStrokes != null) ({ strokeFilterDeleteDrag(clearStrokes) }) else parentDeleteDrag
+                        CompositionLocalProvider(LocalDeleteDrag provides deleteDrag) {
                         SwipeableIconKeyButton(
                             icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
                             onClick = { callbacks.onDelete?.invoke() },
-                            onLongClick = callbacks.onDelete,
+                            // 有笔画时长按不再连删：连删会先把笔画吃完，接着就把打着拼音的字删了，
+                            // 不想在抬手前删到字上。删一笔就点一下。
+                            onLongClick = if (clearStrokes != null) null else callbacks.onDelete,
                             onPress = { callbacks.onKeyPressDown?.invoke("delete") },
                             onRelease = { callbacks.onKeyRelease?.invoke("delete") },
-                            onSwipe = callbacks.onClearComposition,
-                            onSwipeUp = callbacks.onClear,
-                            onSwipeDown = callbacks.onUndoClear,
+                            onSwipe = clearStrokes ?: callbacks.onClearComposition,
+                            onSwipeUp = clearStrokes ?: callbacks.onClear,
+                            onSwipeDown = clearStrokes ?: callbacks.onUndoClear,
                             distanceDelete = true,
                             followSymbolSwipeDirection = true,
                             upFeedback = KeyFlickFeedback.DELETE,
-                            swipeUpLabel = "清空",
-                            downFeedback = KeyFlickFeedback.UNDO,
-                            swipeDownLabel = "撤回",
+                            swipeUpLabel = if (clearStrokes != null) "清除笔画" else "清空",
+                            downFeedback = if (clearStrokes != null) KeyFlickFeedback.DELETE else KeyFlickFeedback.UNDO,
+                            swipeDownLabel = if (clearStrokes != null) "清除笔画" else "撤回",
                             backgroundColor = LocalFunctionKeyColors.current?.background ?: keyBg,
                             iconColor = LocalFunctionKeyColors.current?.foreground ?: state.textColor,
                             modifier = railKeyModifier.then(if (deleteWidth != null) Modifier.width(deleteWidth)
@@ -500,6 +521,7 @@ private fun CandidatePageContent(
                             shadowEnabled = false,
                             visualPadding = if (matchKeyboard) null else PaddingValues(0.dp),
                         )
+                        }
                         CandidatePagingButton(
                             onClick = { onHapticFeedback?.invoke(); scrollPage(-1) },
                             enabled = listState.canScrollBackward,

@@ -66,8 +66,14 @@ private fun CandidateState.moveT9Candidate(profile: InputProfile, direction: Int
     return copy(candidateFocus = CandidateFocus.at(index, this))
 }
 
+/**
+ * 空格提交哪一项：九键是「下一项」高亮的那一项，其余是引擎第 0 个。
+ * 收起态候选栏按笔画筛过时，第一个匹配的候选才是用户眼里的首选，结论由键盘层写进
+ * [CandidateStrokePick]；它带着候选版本，候选换过就退回第 0 个，不拿旧索引去提交错字。
+ */
 internal fun CandidateState.spaceCandidateIndex(profile: InputProfile): Int =
-    if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex else 0
+    if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex
+    else CandidateStrokePick.engineIndexOfFirst(this) ?: 0
 
 /** 开语音、手写前要先上屏的高亮候选：只有「下一项」把高亮移开首选时才有，和空格上屏同一个；否则 null（照旧按首选）。 */
 internal fun CandidateState.modeChangeCandidateIndex(profile: InputProfile): Int? =

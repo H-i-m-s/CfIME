@@ -362,6 +362,25 @@ internal fun InputExperienceSettings(
                 }
             }
             HorizontalDivider()
+            // 空格键起笔笔画筛选：说明跟着「长按空格」当前选的动作写，因为它抢的是空格上刚按下、还没到长按触发的那一段。
+            val strokeFilterNote = "出候选时按住空格滑出笔画，筛掉重码字。" + when (settings.effectiveSpaceHold) {
+                SpaceHoldAction.CURSOR -> "开了以后要移动光标得先按住到长按触发再拖，一按下就滑出去的那一下是画笔画。"
+                SpaceHoldAction.REPEAT -> "长按空格连续输入空格不受影响，还没到长按时长就滑出去的那一下是画笔画。"
+                SpaceHoldAction.VOICE_TOGGLE -> "长按空格说话不受影响，还没到长按时长就滑出去的那一下是画笔画。"
+            }
+            Row(Modifier.settingsSearchAnchor("空格键笔画筛选", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("空格键笔画筛选", style = MaterialTheme.typography.titleSmall)
+                    Text(strokeFilterNote, style = MaterialTheme.typography.bodySmall)
+                }
+                // 默认关：开了以后「按住空格就拖」要等长按触发，手感变了，让用户自己选。
+                Switch(checked = settings.spaceStrokeFilter, colors = settingsSwitchColors(),
+                    modifier = Modifier.testTag("space-stroke-filter"), onCheckedChange = {
+                        settings = settings.copy(spaceStrokeFilter = it); settings.save(context)
+                    })
+            }
+            HorizontalDivider()
             run {
                 val on = com.kingzcheung.xime.ui.keyboard.CursorChoices.keyboardSwipe(settings)
                 val lock = com.kingzcheung.xime.ui.keyboard.CursorChoices.keyboardSwipeLock(settings)

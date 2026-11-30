@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -105,6 +106,10 @@ fun SpaceKeyButton(
     val spaceOrigin = remember { floatArrayOf(0f, 0f) }
     // 这个空格自己在根里的范围：开始按住说话时才交给锁（别的布局里也有空格，平时不去改共用的那一份）。
     var spaceBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    // 空格起笔（候选笔画筛选）：控制器只在 26 键那一处提供，九键、数字、符号、手写、笔画页取到 null，这条手势什么都不做。
+    val spaceStroke by rememberUpdatedState(LocalSpaceStrokeController.current)
+    // 空格自己的布局坐标：手指位置靠它换算到键盘根坐标，笔迹画在键盘那一层。
+    var spaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val currentClick by rememberUpdatedState(onClick)
     val currentPress by rememberUpdatedState(onPress)
     val currentRelease by rememberUpdatedState(keyReleaseOrShared(onRelease, onPress != null))
@@ -208,6 +213,7 @@ fun SpaceKeyButton(
     BoxWithConstraints(
         modifier.fillMaxSize().testTag("space-key")
             .onGloballyPositioned {
+                spaceCoords = it
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }
                 spaceBounds = it.boundsInRoot()
             }
@@ -215,6 +221,17 @@ fun SpaceKeyButton(
                 settings.voiceSwipeCancel) {
                 val step = settings.cursorStepDp * cursorUnitPx
                 val tapTolerance = maxOf(viewConfiguration.touchSlop, 24.dp.toPx())
+                // 起笔的位移门槛：纵向 10dp / 横向 18dp（见下面的注释，比九键那套 8dp 宽）。
+                val verticalStrokeSlop = SPACE_STROKE_VERTICAL_DP.toPx()
+                val horizontalStrokeSlop = SPACE_STROKE_HORIZONTAL_DP.toPx()
+                val strokePoints = ArrayList<Offset>()
+                // 这一笔的点在空格自己的坐标里攒，交给墨水时换算到键盘根坐标（笔迹画在键盘那层）。
+                fun appendStrokePoint(point: Offset) {
+                    strokePoints.add(point)
+                    spaceCoords?.takeIf { it.isAttached }?.localToRoot(point)?.let { rootPoint ->
+                        spaceStroke?.onInkPoint?.invoke(rootPoint)
+                    }
+                }
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -232,6 +249,8 @@ fun SpaceKeyButton(
                     val swipeUp = currentSwipeUp?.takeIf { !endsLock && !guarded }
                     var held = false
                     var movedBeforeHold = false
+                    // 这一下已经改成画一笔：之后到的点都记进笔迹，抬手不再打空格、不走上滑 0。
+                    var drawingStroke = false
                     // 按住说话（用户 10-30：长按开了语音松手不停，和点麦克风是两回事）：这次长按开的语音，松手就结束并上屏。
                     var startedVoice = false
                     var lastX = down.position.x
@@ -267,7 +286,8 @@ fun SpaceKeyButton(
                     // （以前字母先进了正在打的拼音，空格后到），之后只等手指抬起。
                     var settled = false
                     val press = KeyPressOrder.begin {
-                        if (!settled && !endsLock && !guarded && !held && !movedBeforeHold && !(swipeUp != null && swipeUpArmed)) {
+                        if (!settled && !endsLock && !guarded && !held && !movedBeforeHold && !drawingStroke &&
+                            !(swipeUp != null && swipeUpArmed)) {
                             settled = true
                             timer.cancel()
                             com.kingzcheung.xime.stats.TouchStats.count(com.kingzcheung.xime.stats.TouchStatsData.Count.EARLY_SPACE)
@@ -318,9 +338,44 @@ fun SpaceKeyButton(
                                     if (armed) view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                                 }
                             }
+                            // 空格起笔（26 键、开关开着、有候选可筛时）：过了系统 touchSlop 就先停掉长按计时——
+                            // 画一笔比点按慢，不先停的话 0.2 秒的长按会把这次起笔先吃掉（光标/语音/连续空格）。
+                            // 语音已经锁着时（这一下是「结束听」）：不起笔，别把上屏和结束听的手势变成画一笔。
+                            val canStroke = !endsLock && spaceStroke?.canTrigger?.invoke() == true
+                            val offsetX = abs(change.position.x - down.position.x)
+                            val offsetY = abs(change.position.y - down.position.y)
+                            if (!held && canStroke &&
+                                (offsetX > viewConfiguration.touchSlop || offsetY > viewConfiguration.touchSlop)) timer.cancel()
+                            if (drawingStroke) {
+                                // 画着的一笔：移动点连同合并进来的历史点全记下，抬手时用它判笔形。
+                                change.historical.forEach { appendStrokePoint(it.position) }
+                                appendStrokePoint(change.position)
+                            } else if (!held && canStroke &&
+                                // 起笔门槛故意比九键那一套宽：空格的点击容差被放大到了 24dp（吞拇指横移的老问题，见下），
+                                // 门槛再压到 8dp 等于把这份容差收回去，点空格提交首选会被当成画笔画。再叠 60ms 时间门槛，
+                                // 快速点按（不管带多少横移）就永远不会算起笔。
+                                change.uptimeMillis - down.uptimeMillis >= SPACE_STROKE_HOLD_MS &&
+                                (offsetY >= verticalStrokeSlop || offsetX >= horizontalStrokeSlop)) {
+                                drawingStroke = true
+                                movedBeforeHold = true
+                                // 进了画笔态：键面不再假装被按住；上滑 0 的进度和到位也退掉，
+                                // 不然画着一笔空格上还写着「0」。
+                                pressed = false
+                                swipeUpProgress = 0f
+                                swipeUpArmed = false
+                                timer.cancel()
+                                strokePoints.clear()
+                                spaceStroke?.onDrawingChanged?.invoke(true)
+                                spaceStroke?.onInkPoint?.invoke(null)
+                                appendStrokePoint(down.position)
+                                change.historical.forEach { appendStrokePoint(it.position) }
+                                appendStrokePoint(change.position)
+                            }
                             // 空格上滑：长按还没开始时，往上比往旁边多、超过点击容差就到位；滑回来或往旁边偏多了就不算。
                             // 长按一开始（光标、语音、连续空格）就不再是上滑，照旧交给长按。
-                            if (swipeUp != null) {
+                            // 已经在画一笔时这一条整条让位：联想态下上滑 0 是接的，一笔向上画出头不能变成上滑 0；
+                            // 进画笔态时进度和到位已清零，抬手那一下也走笔迹那一条。
+                            if (swipeUp != null && !drawingStroke) {
                                 val up = if (swipeDownward) change.position.y - down.position.y else down.position.y - change.position.y
                                 val vertical = !held && up > abs(change.position.x - down.position.x)
                                 swipeUpProgress = if (vertical) (up / tapTolerance).coerceIn(0f, 1f) else 0f
@@ -332,8 +387,7 @@ fun SpaceKeyButton(
                             }
                             // 拇指点空格常带几毫米横移：在约 4 mm 内仍算一次点击（三星、Gboard 偏移 3.6 mm 仍上屏），
                             // 超出才算滑动。系统 touchSlop 只有约 8 dp，曾让 2.4 mm 的偏移把空格吞掉（1.12.36 实测）。
-                            if (!held && (abs(change.position.x - down.position.x) > tapTolerance ||
-                                abs(change.position.y - down.position.y) > tapTolerance)) {
+                            if (!drawingStroke && !held && (offsetX > tapTolerance || offsetY > tapTolerance)) {
                                 movedBeforeHold = true
                                 timer.cancel()
                             }
@@ -350,22 +404,40 @@ fun SpaceKeyButton(
                             }
                             change.consume()
                             if (!change.pressed) {
-                                // 比空格早按下、还没抬的键先出字（按着最后一个字母就点了空格）。
-                                KeyPressOrder.settleOlderThan(press)
-                                if (endsLock) {
-                                    voiceLock?.locked = false
-                                    onVoiceHoldEnd?.invoke()
-                                } else if (swipeUp != null && swipeUpArmed && !held) {
-                                    gapLightTrigger.tap()
-                                    swipeUp()
-                                } else if (!held && !movedBeforeHold && !guarded) {
-                                    gapLightTrigger.tap()
-                                    currentClick()
+                                if (drawingStroke) {
+                                    // 抬手这一下就是一整笔：判出什么算什么，然后结束绘制。
+                                    // 不打空格、不上滑 0、也不碰长按动作。
+                                    val ch = classifyCandidateStroke(strokePoints, density)
+                                    spaceStroke?.onInkPoint?.invoke(null)
+                                    spaceStroke?.onDrawingChanged?.invoke(false)
+                                    drawingStroke = false
+                                    strokePoints.clear()
+                                    if (ch != null) spaceStroke?.onStrokeTriggered?.invoke(ch)
+                                } else {
+                                    // 比空格早按下、还没抬的键先出字（按着最后一个字母就点了空格）。
+                                    KeyPressOrder.settleOlderThan(press)
+                                    if (endsLock) {
+                                        voiceLock?.locked = false
+                                        onVoiceHoldEnd?.invoke()
+                                    } else if (swipeUp != null && swipeUpArmed && !held) {
+                                        gapLightTrigger.tap()
+                                        swipeUp()
+                                    } else if (!held && !movedBeforeHold && !guarded) {
+                                        gapLightTrigger.tap()
+                                        currentClick()
+                                    }
                                 }
                                 break
                             }
                         }
                     } finally {
+                        if (drawingStroke) {
+                            // 手势被系统抢走、或者异常退出：笔迹和画笔态一起清掉，键盘上不留半笔。
+                            spaceStroke?.onInkPoint?.invoke(null)
+                            spaceStroke?.onDrawingChanged?.invoke(false)
+                            drawingStroke = false
+                            strokePoints.clear()
+                        }
                         KeyPressOrder.end(press)
                         if (cursorActive) {
                             SpaceAfterCursorGuard.mark(android.os.SystemClock.uptimeMillis())
@@ -516,6 +588,17 @@ private const val SPACE_VOICE_LOCK_RELEASE_MS = 1500L
 private const val VOICE_CANCEL_PREVIEW = 0.4f
 private const val VOICE_CANCEL_ARM_MS = 140
 private const val VOICE_CANCEL_FOLLOW_MS = 60
+
+/** 空格起笔的时间门槛：按住不足这么久一律当点按，快速点按因此永远画不出笔画。 */
+private const val SPACE_STROKE_HOLD_MS = 60L
+
+/**
+ * 空格起笔的位移门槛：纵向 10dp、横向 18dp。
+ * 空格点按的容差是 24dp（拇指横移曾经吞空格，见手势里的注释），门槛比九键那套 8dp 宽才对得上这份容差；
+ * 纵向比横向小是因为拇指画横容易、抬笔向上挪一点更常见。
+ */
+private val SPACE_STROKE_VERTICAL_DP = 10.dp
+private val SPACE_STROKE_HORIZONTAL_DP = 18.dp
 
 /** 按住空格说话时键面上的麦克风：背后一圈随音量放大的光，看得出麦克风在收音。 */
 @Composable

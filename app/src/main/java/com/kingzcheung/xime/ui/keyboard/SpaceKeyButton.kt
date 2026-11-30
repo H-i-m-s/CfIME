@@ -340,7 +340,8 @@ fun SpaceKeyButton(
                             }
                             // 空格起笔（26 键、开关开着、有候选可筛时）：过了系统 touchSlop 就先停掉长按计时——
                             // 画一笔比点按慢，不先停的话 0.2 秒的长按会把这次起笔先吃掉（光标/语音/连续空格）。
-                            val canStroke = spaceStroke?.canTrigger?.invoke() == true
+                            // 语音已经锁着时（这一下是「结束听」）：不起笔，别把上屏和结束听的手势变成画一笔。
+                            val canStroke = !endsLock && spaceStroke?.canTrigger?.invoke() == true
                             val offsetX = abs(change.position.x - down.position.x)
                             val offsetY = abs(change.position.y - down.position.y)
                             if (!held && canStroke &&

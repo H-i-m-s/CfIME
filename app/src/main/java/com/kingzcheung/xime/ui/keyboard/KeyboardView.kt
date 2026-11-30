@@ -1478,21 +1478,23 @@ fun KeyboardView(
             // 展开态候选栏数据源：全量列表（筛选态取单字子列表，仍是同源关系）。
             // 每项携带全量原索引：筛选态过滤掉词组后位置索引 ≠ 全局索引，
             // 点选/长按必须经 first 换算回全局索引，与展开页 globalIndices 同口径
-            val railExpanded = if (expandedDataMode) {
-                val base = if (singleCharFilter) {
+            val railBase = if (expandedDataMode) {
+                if (singleCharFilter) {
                     cs.expandedCandidates.withIndex()
                         .mapNotNull { (i, c) -> if (c.text.isSingleCharacter()) i to c else null }
                 } else {
                     cs.expandedCandidates.withIndex().map { it.index to it.value }
                 }
-                // 展开态这一行就是展开页的第一行，和下面的候选走同一串笔画：不筛的话上面一排没画过的字、
-                // 下面却是筛过的，展开页「接在栏里已显示的那几个之后」也会接错。一条都不剩就退回不筛。
-                val table = candidateStrokeTable
-                if (strokePrefix.isEmpty() || table == null) base
-                else base.filter { table.matches(it.second.text, strokePrefix) }.takeIf { it.isNotEmpty() } ?: base
             } else {
                 emptyList()
             }
+            // 展开态这一行就是展开页的第一行，和下面的候选走同一串笔画：不筛的话上面一排没画过的字、
+            // 下面却是筛过的，展开页「接在栏里已显示的那几个之后」也会接错。一条都不剩就退回不筛。
+            // 非空表示这一行真的在按笔画筛（空格提交首选也靠它判断）。
+            val railStrokeKept = candidateStrokeTable
+                ?.takeIf { expandedDataMode && strokePrefix.isNotEmpty() }
+                ?.let { table -> railBase.filter { table.matches(it.second.text, strokePrefix) }.takeIf { it.isNotEmpty() } }
+            val railExpanded = railStrokeKept ?: railBase
             // 释义模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
             val glossRevision = CandidateGlossary.revision
             val glossChinese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
@@ -1528,7 +1530,13 @@ fun KeyboardView(
             }
             // 空格提交首选在服务层读这个结论（见 CandidateStrokePick）：栏里第一个显示的就是它，
             // 所以每重组一次就重新写一次，写空就是没在筛。
-            SideEffect { CandidateStrokePick.publish(strokeBarFilter?.firstOrNull(), cs.engineRevision) }
+            // 撑开态栏里用的是全量列表，筛出来的那个是全局原索引，得单独给一份：
+            // 两套筛选只有一套在生效（收起态那套要求 !expandedDataMode），所以这里二选一，不会互相覆盖；
+            // 不单独给的话撑开之后结论被写成空，空格又去提交引擎第一个，跟栏里显示的第一个对不上。
+            val strokeFirstPick = if (sentenceEdit != null || showHandwritingCandidates) null
+                else if (expandedDataMode) railStrokeKept?.firstOrNull()?.first
+                else strokeBarFilter?.firstOrNull()
+            SideEffect { CandidateStrokePick.publish(strokeFirstPick, cs.engineRevision) }
             val candidateBarState = remember(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
                 cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
@@ -2203,15 +2211,17 @@ fun KeyboardView(
                 else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
             }
             // 这一笔画判定出来的笔形累加成串（见外层的 candidateStrokeChars），候选栏拿它筛。
-            val spaceStrokeController = remember(candidatePageExpanded, candidateStripExtended, state.isAsciiMode,
-                showHandwritingCandidates, candidateStrokeTable, state.inputSessionId, state.currentSchemaId,
-                inputPreferences.spaceStrokeFilter) {
+            val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode,
+                showHandwritingCandidates, state.inputProfile.language, candidateStrokeTable, state.inputSessionId,
+                state.currentSchemaId, inputPreferences.spaceStrokeFilter) {
                 SpaceStrokeController(
                     // 每次滑动瞬间才读：候选每按一键都变，写成入参会把整块键盘拖进重组。
-                    // 候选栏接着展开列表滑时也不接：那里的数据源不是引擎第一页，筛不了。
+                    // 撑开的候选栏也接：展开态那一串候选同样按笔画筛过了，可以接着画第二笔、第三笔。
+                    // 只在中文方案里接：笔画表是汉字表，日文罗马字之类画一笔只会把候选筛空。
                     canTrigger = {
-                        inputPreferences.spaceStrokeFilter && !candidatePageExpanded && !candidateStripExtended &&
-                            !state.isAsciiMode && !showHandwritingCandidates && candidateStrokeTable != null &&
+                        inputPreferences.spaceStrokeFilter && !candidatePageExpanded &&
+                            !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE &&
+                            !showHandwritingCandidates && candidateStrokeTable != null &&
                             candidateState.value.let { cs ->
                                 cs.isComposing || cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()
                             }
@@ -2222,6 +2232,10 @@ fun KeyboardView(
                     onStrokeTriggered = { ch ->
                         // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
                         candidateStrokeChars.value = (candidateStrokeChars.value + ch).takeLast(8)
+                        // 筛完候选变少了，栏里还是原来那么窄：撑开一点，让筛过的更多字看得到。
+                        // 已经撑到最大、没有候选、展开页开着时不用撑（那几种情况下撑不开或没必要）。
+                        if (!candidatePageExpanded && !candidateStripExtended &&
+                            candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
                     },
                 )
             }

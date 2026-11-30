@@ -6,6 +6,8 @@ import com.kingzcheung.xime.plugin.core.api.AsrPluginState
 import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.settings.InputLanguage
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 语音插件 → 宿主语音后端。按插件的能力声明（manifest capabilities.speech）多做三件事：
@@ -49,6 +51,12 @@ class PluginAsrBackendAdapter(
     @Volatile private var released = false
 
     /**
+     * 这条会话的最终结果回来了（或者等不到了）：收尾时用它决定要不要用本地模型兜底。
+     * 每次开新会话重建（latch 不能重置）。
+     */
+    @Volatile private var finalArrived = CountDownLatch(1)
+
+    /**
      * 这次会话已经转成本地补齐。用它而不是 sessionFailure 判断收尾窗口：
      * stop() 里会把 sessionFailure 清掉，而宿主读 finishTimeoutMs 可能晚于那一刻，
      * 本地模型冷加载需要的时间不能被 8 秒的默认窗口提前打断。
@@ -61,6 +69,7 @@ class PluginAsrBackendAdapter(
             if (canceled || released) return
             keepsPunctuation = capabilities.keepsPunctuation
             resultCallback?.invoke(text)
+            finalArrived.countDown()
         }
 
         override fun onPartial(text: String) {
@@ -81,6 +90,8 @@ class PluginAsrBackendAdapter(
             if (sessionFailure == null && message.isNotBlank()) {
                 sessionFailure = message
                 degraded = true
+                // 收尾正在等结果时，报错也该把它叫醒，不用硬等到超时。
+                finalArrived.countDown()
                 return
             }
             errorCallback?.invoke(message)
@@ -126,6 +137,7 @@ class PluginAsrBackendAdapter(
         canceled = false
         sessionFailure = null
         degraded = false
+        finalArrived = CountDownLatch(1)
         resetAudio()
     }
 
@@ -149,7 +161,33 @@ class PluginAsrBackendAdapter(
         val failure = stopFailure ?: midSession
         stopFailure = null
         val pcm = synchronized(audio) { audio.toByteArray().also { audio.reset() } }
-        if (failure == null) return
+        if (failure == null) {
+            // 插件 stop() 只发出结束信号，最终结果由服务端异步回调（正常 1~2 秒）。
+            // 以前这里立刻返回，靠宿主 3.5 秒后释放后端兜底：回程慢一点结果就被丢掉，
+            // 而且不报错、也不走本地，用户看到的是说完话什么都没有。
+            // 现在等一个有界窗口：等到就正常结束，等不到或等待期间报错，整段交本地。
+            val arrived = try {
+                finalArrived.await(resultWaitMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (arrived && sessionFailure == null) return
+            if (canceled || released) return
+            // 超时也要按降级处理：本地模型冷加载的时间由 finishTimeoutMs 单独给。
+            degraded = true
+            val lateFailure = sessionFailure ?: "等了 ${resultWaitMs / 1000} 秒没有返回结果"
+            sessionFailure = null
+            // 插件可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
+            partialResultCallback?.invoke("")
+            if (recognizeLocally(pcm)) {
+                onNotice("$pluginName 没有返回结果（$lateFailure），这次已改用本地模型")
+            } else {
+                errorCallback?.invoke("$pluginName：$lateFailure；本地模型也没能识别")
+                stateCallback?.invoke(RecognitionState.ERROR)
+            }
+            return
+        }
         // 流式插件失败前可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
         if (midSession != null) partialResultCallback?.invoke("")
         if (recognizeLocally(pcm)) {
@@ -159,6 +197,14 @@ class PluginAsrBackendAdapter(
             stateCallback?.invoke(RecognitionState.ERROR)
         }
     }
+
+    /**
+     * 收尾时等最终结果的上限。流式插件正常 1~2 秒就回，给 3 秒（用户接受「最多等两三秒」）；
+     * 整段上传（batch）本来就慢，按 [finishTimeoutMs] 留 1 秒余量，
+     * 避免和宿主的收尾看门狗（读同一个值）刚好撞在一起。
+     */
+    private val resultWaitMs: Long
+        get() = if (capabilities.isBatch) (finishTimeoutMs - 1_000L).coerceAtLeast(3_000L) else 3_000L
 
     /** 把这段录音交给本地模型识别；本地也不可用时返回 false。 */
     private fun recognizeLocally(pcm: ByteArray): Boolean {

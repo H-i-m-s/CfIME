@@ -32,7 +32,7 @@
 - [ ] 改动符合最小修改原则
 - [ ] 提交身份正确；正式 APK 已验证发布签名
 - [ ] 本地构建通过：`./gradlew assembleDebug --quiet`
-- [ ] 测试通过：`./gradlew test`
+- [ ] 测试通过：`./run_tests.sh full`
 - [ ] 已更新相关文档（如有需要）
 
 ## 提交信息格式

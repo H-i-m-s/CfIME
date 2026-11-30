@@ -19,7 +19,7 @@
 
 Requires Android 9.0 (API 28) or later. Packages are ARM64 only.
 
-1. Download from [Releases](https://github.com/H-i-m-s/CyIME/releases) or [ModelScope](https://www.modelscope.cn/models/TensorFlow/cfime-app/files) (mainland China, `app/<version>/` folder). Both packages are built from the same source and differ only in the bundled offline models:
+1. Download from [Releases](https://github.com/H-i-m-s/CfIME/releases) or [ModelScope](https://www.modelscope.cn/models/TensorFlow/cfime-app/files) (mainland China, `app/<version>/` folder). Both packages are built from the same source and differ only in the bundled offline models:
    - **Lite** `CfIME-<version>-arm64-v8a.apk`: no voice, handwriting or prediction models; download them in "Extensions › Models" when needed.
    - **Full** `CfIME-<version>-full-arm64-v8a.apk`: bundles the SenseVoice voice model, handwriting, speaker, prediction and 9-key phrase models, so it works offline right away. The streaming Paraformer model is not bundled; download it in the app if you want text while you speak.
 2. Enable **CfIME** in the system settings and make it the current keyboard.
@@ -84,7 +84,7 @@ Features marked "off by default" have to be turned on in the settings.
 
 ```bash
 # Clone with submodules
-git clone --recursive https://github.com/H-i-m-s/CyIME.git
+git clone --recursive https://github.com/H-i-m-s/CfIME.git
 
 # Or, in an existing clone
 git submodule update --init --recursive

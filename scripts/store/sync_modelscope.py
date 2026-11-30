@@ -40,7 +40,7 @@ STORE = ROOT / "store"
 CURATED = ROOT / "app/src/main/java/com/kingzcheung/xime/settings/CuratedRimeSchemes.kt"
 CATALOG = ROOT / "app/src/main/java/com/kingzcheung/xime/model/BuiltinModelCatalog.kt"
 MIRROR_HOSTS = {"raw.githubusercontent.com", "github.com"}
-GITHUB_REPO = "H-i-m-s/CyIME"
+GITHUB_REPO = "H-i-m-s/CfIME"
 # 与 AppUpdateCatalog.MODELSCOPE_PAGE / apkName 相同。
 MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/files"
 APP_MANIFEST = "app/releases.json"

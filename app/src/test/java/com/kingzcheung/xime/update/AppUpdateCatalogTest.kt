@@ -9,10 +9,10 @@ import org.junit.Test
 class AppUpdateCatalogTest {
 
     private fun asset(name: String, size: Long = 100, digest: String? = "sha256:ABCDEF") =
-        """{"name":"$name","size":$size,"browser_download_url":"https://github.com/H-i-m-s/CyIME/releases/download/x/$name"${digest?.let { ",\"digest\":\"$it\"" } ?: ""}}"""
+        """{"name":"$name","size":$size,"browser_download_url":"https://github.com/H-i-m-s/CfIME/releases/download/x/$name"${digest?.let { ",\"digest\":\"$it\"" } ?: ""}}"""
 
     private fun release(tag: String, vararg assets: String, draft: Boolean = false, prerelease: Boolean = false) =
-        """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"html_url":"https://github.com/H-i-m-s/CyIME/releases/tag/$tag","assets":[${assets.joinToString(",")}]}"""
+        """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"html_url":"https://github.com/H-i-m-s/CfIME/releases/tag/$tag","assets":[${assets.joinToString(",")}]}"""
 
     // Same mix as the real list: a draft, a Windows release, the models release and older Android releases.
     private val releases = "[" + listOf(
@@ -31,7 +31,7 @@ class AppUpdateCatalogTest {
         assertEquals("CfIME-1.14.156-arm64-v8a.apk", latest.asset!!.name)
         assertEquals(121031364L, latest.asset!!.sizeBytes)
         assertEquals("abcdef", latest.asset!!.sha256)
-        assertEquals("https://github.com/H-i-m-s/CyIME/releases/tag/1.14.156", latest.pageUrl)
+        assertEquals("https://github.com/H-i-m-s/CfIME/releases/tag/1.14.156", latest.pageUrl)
     }
 
     @Test
@@ -112,7 +112,7 @@ class AppUpdateCatalogTest {
     @Test
     fun eachSourceFallsBackToTheOther() {
         val fromModelScope = AppUpdateCatalog.withMirror(AppUpdateCatalog.latest(modelscope, false, listOf("arm64-v8a"))!!, true)
-        assertEquals(listOf("https://github.com/H-i-m-s/CyIME/releases/download/1.15.47/CfIME-1.15.47-arm64-v8a.apk"),
+        assertEquals(listOf("https://github.com/H-i-m-s/CfIME/releases/download/1.15.47/CfIME-1.15.47-arm64-v8a.apk"),
             fromModelScope.asset!!.mirrors)
         val fromGitHub = AppUpdateCatalog.withMirror(AppUpdateCatalog.latest(releases, false, listOf("arm64-v8a"))!!, false)
         assertEquals(listOf(AppUpdateCatalog.modelscopeAssetUrl("1.14.156", "CfIME-1.14.156-arm64-v8a.apk")),

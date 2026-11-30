@@ -4111,3 +4111,15 @@ Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lo
 换输入框或回到应用时，从英文切回中文等原来的语言	Switch back from English to Chinese or your other language when you change fields or return to an app
 上下滑输入符号的距离：{0} dp	Swipe distance for symbols: {0} dp
 上下滑输入符号的距离	Swipe distance for symbols
+长句拖选改局部	Drag to edit long sentences
+首选有 5 个字以上时，按住拖过一段就只改这一段；按住不拖照旧出固定、删除	When the first candidate has 5 or more characters, hold and drag across part of it to change only that part; holding without dragging still opens pin and delete
+，其中 {0} 个没写拼音，按内置词库注上	; {0} had no pinyin and were read from the built-in dictionary
+，{0} 个单字内置词库里已有	; {0} single characters are already in the built-in dictionary
+，跳过 {0} 行（读不出拼音）	, {0} lines skipped (no pinyin could be found)
+从 CyIME 迁移	Migrate from CyIME
+在 CyIME 里打开 设置 › 备份与恢复 › 导出备份（勾选「包含个人词库与学习数据」，要剪贴板历史就再勾一项），然后回到这里选择那个 zip。设置、词库、主题、自定义布局和学习数据都会一起带过来；模型和插件需要重新下载或用完整版安装包。	In CyIME, open Settings › Backup & restore › Export backup (tick "Include personal dictionaries and learning data", and the clipboard option if you want clipboard history), then come back here and choose that zip. Settings, dictionaries, themes, custom layouts and learning data all come over; models and plugins have to be downloaded again or installed with the full package.
+选择 CyIME 备份	Choose CyIME backup
+重新选择	Choose again
+已迁移	Migrated
+已迁移，设置已生效，词库正在准备	Migrated. Settings are in effect; dictionaries are being prepared
+以后也可以在 设置 › 备份与恢复 里导入。	You can also import later in Settings › Backup & restore.

@@ -19,7 +19,7 @@
 
 要求 Android 9.0（API 28）及以上，安裝包只有 ARM64。
 
-1. 在 [Releases](https://github.com/H-i-m-s/CyIME/releases) 或[魔搭](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（中國大陸，`app/<版本>/` 資料夾）下載安裝包，兩個包源碼相同，只差帶不帶離線模型：
+1. 在 [Releases](https://github.com/H-i-m-s/CfIME/releases) 或[魔搭](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（中國大陸，`app/<版本>/` 資料夾）下載安裝包，兩個包源碼相同，只差帶不帶離線模型：
    - **輕量版** `CfIME-<版本>-arm64-v8a.apk`：不帶語音、手寫、聯想模型，需要時在「擴展 › 模型」下載。
    - **完整版** `CfIME-<版本>-full-arm64-v8a.apk`：內置 SenseVoice 語音、手寫、聲紋、聯想模型和九鍵詞組模型，裝上就能離線用。邊說邊出字的 Paraformer 不內置，需要時在應用裡下載。
 2. 安裝後在系統設置裡啟用 **CfIME**，並把它設為當前輸入法。
@@ -84,7 +84,7 @@
 
 ```bash
 # 克隆項目（含子模塊）
-git clone --recursive https://github.com/H-i-m-s/CyIME.git
+git clone --recursive https://github.com/H-i-m-s/CfIME.git
 
 # 已克隆過則初始化子模塊
 git submodule update --init --recursive

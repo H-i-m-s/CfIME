@@ -21,7 +21,7 @@
 
 要求 Android 9.0（API 28）及以上，安装包只有 ARM64。如有32位要求可以另提，不会为每个版本都打包32位安装包。
 
-1. 在 此GitHub页面的[Releases](https://github.com/H-i-m-s/CyIME/releases) 或[魔搭社区](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（国内，`app/<版本>/` 文件夹）下载安装包，两个包源码相同，区别只是带不带离线模型：
+1. 在 此GitHub页面的[Releases](https://github.com/H-i-m-s/CfIME/releases) 或[魔搭社区](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（国内，`app/<版本>/` 文件夹）下载安装包，两个包源码相同，区别只是带不带离线模型：
    - **轻量版** `CfIME-<版本>-arm64-v8a.apk`：不带语音、手写、联想等模型，需要时在「扩展 › 模型」下载。
    - **完整版** `CfIME-<版本>-full-arm64-v8a.apk`：内置 SenseVoice 语音、手写、声纹、联想模型和九键词组模型，装上就能离线用。边说边出字的 Paraformer 不内置，需要时在应用里下载。
 2. 安装后在系统设置里启用 **CfIME**，并把它设为当前输入法。
@@ -32,11 +32,11 @@
 
 **安装失败时，先看系统安装器弹窗的原文。**
 
-- **「安装包缺乏开发者证书」或「未包含任何证书」**　华为、三星、vivo 上都有人遇到过。安装包本身签名没问题，原因还在查。用户试过管用的办法有两个：删掉已下载的安装包，重新下载再装，可能要多试一两次；或者用 MT 管理器打开安装包安装。[官方发布文件](https://github.com/H-i-m-s/CyIME/releases/latest)
+- **「安装包缺乏开发者证书」或「未包含任何证书」**　华为、三星、vivo 上都有人遇到过。安装包本身签名没问题，原因还在查。用户试过管用的办法有两个：删掉已下载的安装包，重新下载再装，可能要多试一两次；或者用 MT 管理器打开安装包安装。[官方发布文件](https://github.com/H-i-m-s/CfIME/releases/latest)
 - **「不允许此来源安装应用」**　在手机设置里搜索「安装未知应用」，只给实际打开官方 APK 的浏览器或文件管理器开启安装权限。[vivo 安装说明](https://kefu.vivo.com.cn/robot/imgmsgData/e61815a2c963482ebbaf71a4adebb160/index_1.html)
 - **「与已安装应用签名不一致」**　保留旧版和词库，先核对旧版的下载渠道。覆盖更新要求签名兼容，卸载会清除应用数据。[Android 应用签名说明](https://developer.android.com/studio/publish/app-signing)
 
-如果官方包仍被拦截，请附上**系统安装失败弹窗**、机型和系统版本、APK 文件名和下载来源，并注明是首次安装还是覆盖更新。[反馈安装问题](https://github.com/H-i-m-s/CyIME/issues)
+如果官方包仍被拦截，请附上**系统安装失败弹窗**、机型和系统版本、APK 文件名和下载来源，并注明是首次安装还是覆盖更新。[反馈安装问题](https://github.com/H-i-m-s/CfIME/issues)
 
 > 带谷歌服务的手机（三星、海外版机型等）从 2027 年起安装未在谷歌登记的应用要先开一次「高级安装」，国行手机和 adb 安装不受影响，见 [谷歌开发者验证与安装](docs/android-developer-verification.md)。
 
@@ -108,7 +108,7 @@
 
 ```bash
 # 克隆项目（含子模块）
-git clone --recursive https://github.com/H-i-m-s/CyIME.git
+git clone --recursive https://github.com/H-i-m-s/CfIME.git
 
 # 已克隆过则初始化子模块
 git submodule update --init --recursive

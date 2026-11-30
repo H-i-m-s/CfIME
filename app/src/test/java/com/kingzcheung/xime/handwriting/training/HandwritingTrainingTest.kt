@@ -148,8 +148,8 @@ class HandwritingTrainingTest {
     }
 
     @Test fun generatedBankFilesAreLargeEnoughAndWellFormed() {
-        // 外置题库在本机 D:/CyIME-Data 下生成，不进仓库；其它电脑上没有就跳过
-        val dir = java.io.File("D:/CyIME-Data/handwriting_training/banks")
+        // 外置题库在本机 E:/CfIME-Data 下生成，不进仓库；其它电脑上没有就跳过
+        val dir = java.io.File("E:/CfIME-Data/handwriting_training/banks")
         assertEquals(PromptBankFile.Math, PromptBankFile.byFileName("MATH_FORMULAS.tsv"))
         assertEquals(null, PromptBankFile.byFileName("annotations.csv"))
         for (bank in PromptBankFile.entries) {

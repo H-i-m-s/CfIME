@@ -18,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw "$Python 缺 numpy、onnxruntime 或 modelscope
 # 用 pythonw 运行，不弹控制台窗口；输出由脚本自己写进日志
 $pythonw = Join-Path (Split-Path $Python) "pythonw.exe"
 if (-not (Test-Path $pythonw)) { throw "找不到 $pythonw" }
-$log = "D:\CyIME-Data\handwriting_training\contrib\task.log"
+$log = "E:\CfIME-Data\handwriting_training\contrib\task.log"
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 $arguments = "-X utf8 `"$script`" --log `"$log`""
 $shortcutPath = Join-Path ([Environment]::GetFolderPath("Startup")) "CyIME 贡献样本同步.lnk"

@@ -177,9 +177,9 @@ def run(serial, output, runtime_apk, compare, input_cases=(), bottom_calibration
     check_storage(ROOT)
     with (output / "compile.log").open("w") as log:
         env = os.environ.copy()
-        if os.name == "nt" and Path("D:/CyIME-Data/uds").is_dir():
+        if os.name == "nt" and Path("E:/CfIME-Data/uds").is_dir():
             env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") +
-                                        " -Djdk.net.unixdomain.tmpdir=D:/CyIME-Data/uds").strip()
+                                        " -Djdk.net.unixdomain.tmpdir=E:/CfIME-Data/uds").strip()
         call([ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew"), "--offline", "--console=plain",
               "-I", HERE / "probes.gradle", ":app:compileDebugUnitTestKotlin"], cwd=ROOT, env=env,
              stdout=log, stderr=subprocess.STDOUT)
@@ -316,7 +316,7 @@ if __name__ == "__main__":
     group.add_argument("--compare", action="store_true", help="also run the local unoptimized Release class snapshot")
     group.add_argument("--input-checks", nargs="+", choices=("all", *INPUT_CASES),
                        help="check all input cases, or select the affected scenarios")
-    parser.add_argument("--output", type=Path, default=Path("D:/CyIME-Data/eval") /
+    parser.add_argument("--output", type=Path, default=Path("E:/CfIME-Data/eval") /
                         ("floating-footer-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
     options = parser.parse_args()
     cases = options.input_checks or ()

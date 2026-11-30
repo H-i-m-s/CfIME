@@ -115,7 +115,7 @@ def filesystem_type(path):
 NATIVE_GLOB = "*.dll" if os.name == "nt" else "*.so"
 NATIVE_LIBRARY = "librime_jni.dll" if os.name == "nt" else "librime_jni.so"
 # Windows runs natively (no WSL, user rule 2026-11-10); --backend wsl remains only for one-off cross-checks.
-DEFAULT_WINDOWS_CACHE = Path(r"D:\CyIME-Data\cache\cyime-t9-host-win")
+DEFAULT_WINDOWS_CACHE = Path(r"E:\CfIME-Data\cache\cyime-t9-host-win")
 
 
 def reuse_engine(source, output, cache):

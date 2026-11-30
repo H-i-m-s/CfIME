@@ -32,9 +32,9 @@
 `compare_models.py` 每个模型独立进程、CPU 双线程、顺序运行。流式模型按 100 ms 送入音频，离线模型接收同一完整录音；不将离线计算耗时称为出字延迟。模型路径见脚本顶部，复用共享缓存；脚本不下载权重。需额外 psutil 记录整个 Python 进程 RSS，包含运行库，不能冒充 Android 模型内存。
 
 ```powershell
-& 'D:/GitHub/ASRInput/training/.venv/Scripts/python.exe' tools/speech_lab/prepare_comparison.py --output D:/CyIME-Data/speech-lab/fleurs-new
+& 'D:/GitHub/ASRInput/training/.venv/Scripts/python.exe' tools/speech_lab/prepare_comparison.py --output E:/CfIME-Data/speech-lab/fleurs-new
 & 'D:/GitHub/ASRInput/training/.venv/Scripts/python.exe' tools/speech_lab/compare_models.py `
-  --manifest D:/CyIME-Data/speech-lab/fleurs-20261007/manifest.json `
+  --manifest E:/CfIME-Data/speech-lab/fleurs-20261007/manifest.json `
   --output .codex-artifacts/speech-comparison-new `
   --models paraformer sense-auto sense-zh sense-ja sense-en zip-ja-int8 zip-ja-fp32 zip-ja-ctc zip-zh zip-zh-xl zip-en-kroko nemotron qwen3 zip-2026-stream-ctc zip-2026-stream-rnnt zip-2026-xl-ctc funasr-nano
 & 'D:/GitHub/ASRInput/training/.venv/Scripts/python.exe' tools/speech_lab/score_comparison.py `
@@ -49,7 +49,7 @@
 
 ```powershell
 & 'D:/GitHub/ASRInput/training/.venv/Scripts/python.exe' tools/speech_lab/compare_refinement.py `
-  --manifest D:/CyIME-Data/speech-lab/fleurs-20261007/manifest.json `
+  --manifest E:/CfIME-Data/speech-lab/fleurs-20261007/manifest.json `
   --java 'C:/Program Files/Microsoft/jdk-17.0.11.9-hotspot/bin/java.exe' `
   --output .codex-artifacts/speech-refinement-new
 ```
@@ -62,7 +62,7 @@
 
 
 ```powershell
-  --serial TABLET_SERIAL --data D:/CyIME-Data/speech-tuning/tablet `
+  --serial TABLET_SERIAL --data E:/CfIME-Data/speech-tuning/tablet `
   --java 'C:/Program Files/Microsoft/jdk-17.0.11.9-hotspot/bin/java.exe' `
   --output .codex-artifacts/speech-tuning-<日期>
 ```

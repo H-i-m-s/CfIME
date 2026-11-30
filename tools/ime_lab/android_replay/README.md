@@ -3,7 +3,7 @@
 Use [`../t9_replay.py`](../t9_replay.py) as the normal entry point:
 
 ```powershell
-python tools/ime_lab/t9_replay.py run --output D:/CyIME-Data/t9-runs/new-run
+python tools/ime_lab/t9_replay.py run --output E:/CfIME-Data/t9-runs/new-run
 ```
 
 The normal `run` compiles/reuses the existing project native source on this

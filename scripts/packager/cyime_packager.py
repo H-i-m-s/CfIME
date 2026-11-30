@@ -8,7 +8,7 @@
   python scripts/packager/cyime_packager.py info
   python scripts/packager/cyime_packager.py build --preset 装到我的设备 --dry-run
   python scripts/packager/cyime_packager.py build --debug --t9-model none --serial TABLET_SERIAL
-  python scripts/packager/cyime_packager.py upload D:/CyIME-Data/models/x.lm --name t9_ngram-v4.lm --dry-run
+  python scripts/packager/cyime_packager.py upload E:/CfIME-Data/models/x.lm --name t9_ngram-v4.lm --dry-run
 """
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def say(text=""):
 
 def load_config(root: Path = ROOT) -> dict:
     config = ad.read_json(CONFIG_PATH)
-    config.setdefault("modelsDir", "D:/CyIME-Data/models")
+    config.setdefault("modelsDir", "E:/CfIME-Data/models")
     config.setdefault("resourceTag", "models")
     config.setdefault("presets", {})
     return config
@@ -280,7 +280,7 @@ def size_estimate(root: Path = ROOT) -> dict:
 
 
 def model_status(config: dict) -> dict:
-    """当前最佳 / 已淘汰 T9 models, mirrored from /mnt/project-files/模型总览.md (D:/CyIME-Data/models/model-status.json)."""
+    """当前最佳 / 已淘汰 T9 models, mirrored from /mnt/project-files/模型总览.md (E:/CfIME-Data/models/model-status.json)."""
     path = Path(config.get("modelStatus") or Path(config["modelsDir"]) / "model-status.json")
     return ad.read_json(path).get("t9", {}) if path.is_file() else {}
 

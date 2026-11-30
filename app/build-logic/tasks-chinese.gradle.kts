@@ -283,7 +283,7 @@ val prepareChineseDictionaries by tasks.registering {
         }
         // Web phrases that never occur in the subtitle, chat or wiki corpora (2026-10-30: 173,590, mostly from
         // tencent.dict: 玻璃打砂机, 未满十八岁勿进, 训练家) are dropped: nine-key 600 fresh SMS clauses 397 → 399 right,
-        // 26-key unchanged. List built by D:/CyIME-Data/eval/junk-sweep-20261030 (count_all.py, remove-A.txt).
+        // 26-key unchanged. List built by E:/CfIME-Data/eval/junk-sweep-20261030 (count_all.py, remove-A.txt).
         val removed = java.util.zip.GZIPInputStream(removedWords.inputStream()).bufferedReader().useLines { lines ->
             lines.filter { it.isNotBlank() }.toHashSet()
         }

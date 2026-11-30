@@ -7,7 +7,7 @@ set -u
 REPO=/mnt/d/GitHub/CyIME
 SCHEMA=$REPO/app/src/main/assets/rime_chinese/t9_pinyin.schema.yaml
 OUT=${OUT:-$REPO/.codex-artifacts/t9-ngram-20261010/next}
-M=${M:-$HOME/cyime-work/ngram}  # build workspace; inputs archived in D:/CyIME-Data/corpus, models in D:/CyIME-Data/models
+M=${M:-$HOME/cyime-work/ngram}  # build workspace; inputs archived in E:/CfIME-Data/corpus, models in E:/CfIME-Data/models
 TARGET=$REPO/app/build/generated/t9-ngram/rime_chinese/t9_ngram.lm
 JAR=/mnt/c/Users/<user>/.gradle/caches/modules-2/files-2.1/org.json/json/20240303/ebb88e8fb5122b7506d5cf1d69f1ccdb790d22a/json-20240303.jar
 A=.codex-artifacts/t9-ngram-20261010

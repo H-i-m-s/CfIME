@@ -7,7 +7,7 @@
 构建时（tasks-chinese.gradle.kts）和 scripts/dict/publish_word_updates.py（在线下发）都会读这份表。
 
 游戏榜自动取候选（App Store 中国区游戏免费榜、畅销榜各前 200，取名字开头的汉字，去掉「-」「：」后面的广告语）：
-  python tools/dictionaries/new_words.py --fetch-app-store D:/CyIME-Data/new_words/appstore-<日期>.txt
+  python tools/dictionaries/new_words.py --fetch-app-store E:/CfIME-Data/new_words/appstore-<日期>.txt
 
 候选表每行一个词，`#` 开头是注释；也可以写 `词<TAB>拼音` 或 `词<TAB>拼音<TAB>权重`（权重只在要压过同音常用词时写，
 比如 原神 压过 元神）。tools/dict_contribute/aggregate.py 的输出（词、拼音、人数、次数、new）也能直接当候选表。

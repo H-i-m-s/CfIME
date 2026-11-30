@@ -16,7 +16,7 @@ someone is using it. Let the device cool down first (it refuses while the therma
 saving is on, because both lower the clocks).
 
 Usage:
-  python -I tools/ime_lab/cpu_bench_calibrate.py --serial TABLET_SERIAL --out D:/CyIME-Data/eval/cpu-bench-20261104
+  python -I tools/ime_lab/cpu_bench_calibrate.py --serial TABLET_SERIAL --out E:/CfIME-Data/eval/cpu-bench-20261104
 Writes <out>/<serial>.json and prints a table (median of --rounds runs; each run is itself a median of 5 passes).
 Also prints what the app has stored (dev op cpu_bench_state) when a 装到我的设备 build has measured already.
 """

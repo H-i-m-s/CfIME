@@ -622,7 +622,7 @@ def main():
     parser.add_argument("--serial", default=os.environ.get("CYIME_TABLET_SERIAL"))
     parser.add_argument("--script", default=os.path.join(HERE, "demo.yaml"))
     parser.add_argument("--layouts", default=os.path.join(HERE, "layouts", "sm-x800.json"))
-    parser.add_argument("--data", default="D:/CyIME-Data/demo-video")
+    parser.add_argument("--data", default="E:/CfIME-Data/demo-video")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run")
     run.add_argument("--segment", action="append")

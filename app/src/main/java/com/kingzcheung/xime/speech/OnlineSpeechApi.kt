@@ -5,6 +5,7 @@ import android.content.Context
 import com.kingzcheung.xime.plugin.PluginConfigStoreImpl
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -412,6 +413,11 @@ class OnlineApiAsrBackend(
     @Volatile private var keepsPunctuation = false
     override val resultKeepsPunctuation: Boolean get() = keepsPunctuation
 
+    /** 这次的结果是本地补识别的（在线失败后回退）；新会话先算云端。 */
+    @Volatile private var recognizedLocally = false
+    override val statsRoute: VoiceStatsRoute
+        get() = if (recognizedLocally) VoiceStatsRoute.LOCAL else VoiceStatsRoute.CLOUD
+
     private var onResult: ((String) -> Unit)? = null
     private var onPartial: ((String) -> Unit)? = null
     /** 这次录音的豆包双向流式连接；为 null 时录完整段上传。 */
@@ -435,6 +441,7 @@ class OnlineApiAsrBackend(
 
     override fun start(language: InputLanguage): Boolean {
         this.language = language
+        recognizedLocally = false
         synchronized(audio) { audio.reset() }
         live?.cancel()
         live = OnlineSpeechApi.liveSession(context) { text -> onPartial?.invoke(text) }
@@ -474,6 +481,7 @@ class OnlineApiAsrBackend(
             pcm.asList().chunked(3200).forEach { local.processAudioChunk(it.toByteArray()) }
             local.stop()
             keepsPunctuation = false
+            recognizedLocally = true
             onResult?.invoke(text.orEmpty()); onState?.invoke(RecognitionState.IDLE)
             true
         } catch (_: Exception) {

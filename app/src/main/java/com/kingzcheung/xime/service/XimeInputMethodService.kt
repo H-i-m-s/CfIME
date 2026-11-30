@@ -6451,12 +6451,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             com.kingzcheung.xime.ui.keyboard.inputTextLocaleTag(profile.language, profile.scheme, traditional))
     }
 
-    /** 打字统计按输入方式分类：只看当前状态，不看文字。 */
+    /** 打字统计按输入方式分类：只看当前状态，不看文字。语音不经过这里，由 VoiceRecognitionHandler 自己记来源。 */
     private fun typingStatsSource(): com.kingzcheung.xime.stats.TypingStatsData.Source {
         val state = uiState.value
         val profile = state.inputProfile
         return when {
-            state.isVoiceMode -> com.kingzcheung.xime.stats.TypingStatsData.Source.VOICE
             profile.mode == com.kingzcheung.xime.settings.InputMode.HANDWRITING ||
                 (keyboardViewModel.page.value.underlyingPage() as? KeyboardPage.Main)?.type == com.kingzcheung.xime.keyboard.MainType.HANDWRITING ->
                 com.kingzcheung.xime.stats.TypingStatsData.Source.HANDWRITING

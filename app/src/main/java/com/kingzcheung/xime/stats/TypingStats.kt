@@ -69,9 +69,10 @@ object TypingStats {
     /**
      * 文字上屏。[softKeyboard] 为 false（接着实体键盘）时这些字不进码长。
      * 粘贴只记字数，不算打字量、不算速度。[combo] 是这次上屏的「语言 · 方案 · 布局」；语音不传时记成「语音」。
+     * [voiceRoute] 是语音的来源（本地/云端/插件），[voiceMs] 是这句话的说话时长；只对语音且非粘贴有用。
      */
     fun onCommit(text: String, isPaste: Boolean, source: TypingStatsData.Source, softKeyboard: Boolean = true,
-        combo: TypingStatsCombo? = null) {
+        combo: TypingStatsCombo? = null, voiceRoute: VoiceStatsRoute? = null, voiceMs: Long = 0) {
         if (!recording()) return
         if (softKeyboard && !isPaste) TouchStats.committed(combo?.id)
         val chars = TypingStatsText.countChars(text)
@@ -85,6 +86,10 @@ object TypingStats {
             data.add(today, Day.CHARS, chars)
             data.hours[hourOf(now)] += chars
             data.sources[source.ordinal] += chars
+            // 语音专属的几列：当天/累计的字与时长、时段、来源。字数仍算在上面的 CHARS 里。
+            if (source == TypingStatsData.Source.VOICE && !isPaste) {
+                data.addVoice(today, hourOf(now), chars, voiceRoute ?: VoiceStatsRoute.UNKNOWN, voiceMs)
+            }
             val keyed = softKeyboard && source != TypingStatsData.Source.VOICE && source != TypingStatsData.Source.HANDWRITING
             if (keyed) data.add(today, Day.KEY_CHARS, chars)
             val c = (combo ?: if (source == TypingStatsData.Source.VOICE) TypingStatsCombo.VOICE else null)

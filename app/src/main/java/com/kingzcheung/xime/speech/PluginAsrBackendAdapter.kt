@@ -5,6 +5,7 @@ import com.kingzcheung.xime.plugin.core.api.AsrPluginListener
 import com.kingzcheung.xime.plugin.core.api.AsrPluginState
 import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.stats.VoiceStatsRoute
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,9 +25,15 @@ class PluginAsrBackendAdapter(
     private val capabilities: PluginCapabilities.SpeechCapabilities = PluginCapabilities.SpeechCapabilities(),
     private val localFallback: () -> AsrBackend? = { null },
     private val onNotice: (String) -> Unit = {},
+    /** 插件自己的 ID，只给统计归属用；位置参数调用不受影响。 */
+    private val pluginId: String = "",
 ) : AsrBackend {
 
     override val name: String = pluginName
+
+    /** 插件返回了就记插件；这次是本地补识别的（降级）就记本地。 */
+    override val statsRoute: VoiceStatsRoute
+        get() = if (degraded) VoiceStatsRoute.LOCAL else VoiceStatsRoute.plugin(pluginId, pluginName)
 
     override val finishTimeoutMs: Long
         get() = if (capabilities.isBatch || degraded) BATCH_FINISH_TIMEOUT_MS else super.finishTimeoutMs

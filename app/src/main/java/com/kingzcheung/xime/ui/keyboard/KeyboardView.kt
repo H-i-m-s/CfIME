@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
+import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.keyboard.GestureAction
@@ -2309,7 +2310,7 @@ fun KeyboardView(
                 .drawWithContent {
                     drawContent()
                     if (candidateStrokeInk.isNotEmpty()) {
-                        com.kingzcheung.xime.handwriting.renderStrokes(emptyList(), candidateStrokeInk,
+                        renderStrokes(emptyList(), candidateStrokeInk,
                             candidateStrokeInkColor, transparentPaper = true)
                     }
                 }) {

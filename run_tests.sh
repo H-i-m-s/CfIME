@@ -101,9 +101,11 @@ fast 档怎么挑包
   工作区干净时，看最近一次提交改了什么
 
 并行度
-  默认按本机核数算，24 核给 6 个测试 JVM。临时改：
-    CYIME_TEST_FORKS=2 bash run_tests.sh full
-    ./gradlew :app:testDebugUnitTest -Pcyime.testForks=2
+  三级取值，前面的优先：
+    1. ./gradlew ... -Pcyime.testForks=N
+    2. CYIME_TEST_FORKS=N bash run_tests.sh full
+    3. 默认：按本机逻辑核算，cores/3 夹在 2~6（这台机器 32 核给 6 个）
+  不传就是用默认值。实际用了几何会在每次跑测试时打一行出来。
 
 CI 上用什么
   ./run_tests.sh full

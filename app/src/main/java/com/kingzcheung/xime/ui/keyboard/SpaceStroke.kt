@@ -11,7 +11,7 @@ import androidx.compose.ui.geometry.Offset
  * - [onInkPoint] 新增一个墨水点（键盘根坐标）；null 表示擦掉这一笔的笔迹。
  * - [onStrokeTriggered] 一笔画完，交出判定的笔形。
  */
-internal class SpaceStrokeController(
+class SpaceStrokeController(
     val canTrigger: () -> Boolean,
     val onDrawingChanged: (Boolean) -> Unit,
     val onInkPoint: (Offset?) -> Unit,

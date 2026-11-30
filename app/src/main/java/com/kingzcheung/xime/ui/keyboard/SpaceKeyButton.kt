@@ -407,7 +407,7 @@ fun SpaceKeyButton(
                                 if (drawingStroke) {
                                     // 抬手这一下就是一整笔：判出什么算什么，然后结束绘制。
                                     // 不打空格、不上滑 0、也不碰长按动作。
-                                    val ch = classifyCandidateStroke(strokePoints, density)
+                                    val ch = classifyCandidateStroke(strokePoints, density.density)
                                     spaceStroke?.onInkPoint?.invoke(null)
                                     spaceStroke?.onDrawingChanged?.invoke(false)
                                     drawingStroke = false

@@ -918,6 +918,52 @@ private fun LayoutDisplayPage(
                 })
             }
 
+            // 拆字注音单独一张卡（uU／u'u 拆字）：只影响拆字时候选旁的读音，与「注释」卡里的候选注释互不读取、互不影响。
+            if (page == "candidates") item {
+                SettingsSection(title = "拆字注音", content = {
+                    var radicalReading by remember { mutableStateOf(SettingsPreferences.radicalReading(context)) }
+                    var radicalReadingPlace by remember {
+                        mutableStateOf(SettingsPreferences.radicalReadingPlace(context))
+                    }
+                    Text("只在打 uU 拆字时生效，与上面的候选注释互不影响",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
+                    SettingsToggleItem(Icons.TwoTone.RecordVoiceOver, "拆字时显示读音",
+                        "候选旁边显示这个字怎么读（带声调）", radicalReading, {
+                            radicalReading = it
+                            SettingsPreferences.setRadicalReading(context, it)
+                        })
+                    // 读音关着就没什么位置可选，整段不显示。
+                    if (radicalReading) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                            com.kingzcheung.xime.settings.RadicalReadingPlace.entries.forEach { place ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    radicalReadingPlace = place
+                                    SettingsPreferences.setRadicalReadingPlace(context, place)
+                                }.testTag("radical-reading-place:${place.name}").padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = radicalReadingPlace == place, onClick = null)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(when (place) {
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.ROW -> "候选旁边"
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.ABOVE -> "候选行上方"
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.EXPANDED -> "只在展开页"
+                                        }, style = MaterialTheme.typography.bodyLarge)
+                                        Text(when (place) {
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.ROW -> "读音排在字右边，占宽度，第一屏候选会少几个"
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.ABOVE -> "读音显示在候选行上方，只显示当前选中那个字"
+                                            com.kingzcheung.xime.settings.RadicalReadingPlace.EXPANDED -> "收起时不显示，拉开展开页才能看到读音"
+                                        }, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+            }
+
             if (page == "key_tips") item { KeyTipsSettings() }
             if (page == "gestures") item {
                 InputExperienceSettings(setOf(InputExperiencePart.SYMBOLS), "角标与长按")

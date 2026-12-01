@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -72,7 +73,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.rime.RimeCandidate
+import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.service.ExpandedCandidatePager
+import com.kingzcheung.xime.settings.CandidateCommentMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -118,6 +121,8 @@ data class CandidatePageState(
     val matchT9Geometry: Boolean = false,
     val qwertyGeometry: CandidateQwertyGeometry? = null,
     val floating: Boolean = false,
+    /** 当前键入串（拆字 uU／u'u 判断用，见 [com.kingzcheung.xime.rime.shouldShowInExpanded]）；不传就当不是拆字。 */
+    val inputText: String = "",
 )
 
 /**
@@ -387,8 +392,16 @@ private fun CandidatePageContent(
                 // ── 中间：候选行分组列表（LazyColumn 只渲染可见行），联想词在末尾
                 // 随内容一并滚动 ──
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().swipeToCollapse(callbacks.onCollapse)) {
+                    // 拆字读音（位置：候选旁边／只在展开页）不受候选注释设置管：拆字注音开着、
+                    // 位置是这两种之一时照样显示，设成隐藏、自动都一样；没传 inputText 的调用方走原路。
                     val showComments = candidateCommentsVisible(maxWidth.value, LocalDensity.current.fontScale,
-                        candidateTextSize.toFloat(), rememberCandidateCommentsAllowed())
+                        candidateTextSize.toFloat(), rememberCandidateCommentsAllowed().let {
+                            when {
+                                shouldShowInExpanded(LocalContext.current, state.inputText) ->
+                                    CandidateCommentMode.SHOW
+                                else -> it
+                            }
+                        })
                     val rowWidthUnits = with(LocalDensity.current) {
                         ExpandedCandidatePager.rowWidthUnits(maxWidth.toPx(), density * fontScale * candidateTextSize / 18f)
                     }

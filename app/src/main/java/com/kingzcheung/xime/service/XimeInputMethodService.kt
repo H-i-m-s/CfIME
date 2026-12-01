@@ -125,8 +125,11 @@ import com.kingzcheung.xime.rime.RimeConfigHelper
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
+import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.inlineOffset
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.rime.shouldShow
+import com.kingzcheung.xime.rime.shouldShowInExpanded
 
 import com.kingzcheung.xime.settings.SchemaConfigHelper
 import com.kingzcheung.xime.settings.SchemaManager
@@ -923,8 +926,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             rawExpandedCandidates = candidates
             val current = candidateState.value
             val (mergedCandidates, mergedActions) = mergeExpandedWithFirstPageTransform(current, candidates)
+            // 拆字注音：位置是候选旁边或只在展开页时，展开页这批候选的注释换成读音（拆字词典里注释本来就是空串）。
+            // 读音表还没读完时 commentsFor 给空列表，数量对不上就整批原样写入，这一帧只当没加读音。
+            val shownCandidates = if (shouldShowInExpanded(this@XimeInputMethodService, current.inputText)) {
+                val readings = commentsFor(this@XimeInputMethodService, mergedCandidates.map { it.text })
+                if (readings.size == mergedCandidates.size)
+                    mergedCandidates.mapIndexed { i, candidate -> candidate.copy(comment = readings[i]) }
+                else mergedCandidates
+            } else mergedCandidates
             candidateState.value = current.copy(
-                expandedCandidates = mergedCandidates,
+                expandedCandidates = shownCandidates,
                 expandedCandidateActions = mergedActions,
                 expandedCandidatesLoaded = true,
             )
@@ -2669,6 +2680,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     // 释义只换显示用注释，与屏幕候选栏同一规则。
                                     if (hardwareEnglish || shown.association ||
                                         state.inputProfile.language != com.kingzcheung.xime.settings.InputLanguage.CHINESE) shown
+                                    // 拆字时注释里存的是读音（见 RadicalReading），不能被英文释义或 Shift 对调顶掉，原样返回。
+                                    else if (shouldShow(this@XimeInputMethodService, cand.inputText)) shown
                                     // 注音按住 Shift 是在选字（Shift+数字），不对调成英文，免得按下去整排候选变样。
                                     else if (com.kingzcheung.xime.gloss.CandidateGlossary.physicalShiftHeld.value &&
                                         !keyRouter.zhuyinHardwareActive()) {
@@ -2809,6 +2822,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                         nextHardwareCandidate.takeUnless { hardwareCandidates.association },
                                         showNumberLabels = hardwareNumbers,
                                         commentsAreGlosses = hardwareGlosses && !hardwareCandidates.association,
+                                        inputText = cand.inputText,
                                         onShown = { words, count -> keyRouter.reportHardwareShown(words, count) })
                                   }
                                 },

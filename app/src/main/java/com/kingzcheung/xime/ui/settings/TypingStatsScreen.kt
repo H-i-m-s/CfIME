@@ -129,7 +129,7 @@ private fun TodayCard(stats: TypingStatsData, today: Int, mode: TypingStatsMode,
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     ModePill(mode, onCycleMode)
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text("${title.badge} ${title.name}", style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clip(RoundedCornerShape(50))

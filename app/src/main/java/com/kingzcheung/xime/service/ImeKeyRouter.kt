@@ -2099,10 +2099,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (!spaceSnapshot.isComposing) withEditor {
                             if (spaceSnapshot.hasSameSelectionSource(service.candidateState.value) &&
                                 spaceSnapshot.associationCandidates == service.candidateState.value.associationCandidates) {
-                                selectAssociation(spaceSnapshot.focusedT9AssociationIndex ?: return@withEditor)
+                                // 先看笔画筛出来的联想，再看「下一项」高亮的那一位，都没有才保持原来的不上屏。
+                                val associationIndex = CandidateStrokePick.associationIndexOfFirst(spaceSnapshot)
+                                    ?: spaceSnapshot.focusedT9AssociationIndex ?: return@withEditor
+                                selectAssociation(associationIndex)
                             }
-                        } else if (!withEditor { commitHeldCandidateEnglish(spaceSnapshot, spaceSnapshot.highlightedCandidateIndex) }) {
-                            selectCandidateAsync(spaceSnapshot.highlightedCandidateIndex, snapshot = spaceSnapshot)
+                        } else {
+                            // 这一条以前直接取「下一项」高亮位，绕过了「空格提交哪一项」的规则：笔画筛过候选时
+                            // 栏里第一个才是用户眼里那个，所以和别处一样走同一套取值。
+                            val index = spaceSnapshot.spaceCandidateIndex(service.uiState.value.inputProfile)
+                            if (!withEditor { commitHeldCandidateEnglish(spaceSnapshot, index) }) {
+                                selectCandidateAsync(index, snapshot = spaceSnapshot)
+                            }
                         }
                         return@command
                     }
@@ -2168,7 +2176,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // 仅中文联想——英文模式此分支不生效，空格保持上屏空格字符；
                         // 连续联想模式：commitText 会自动触发下一轮推理（一直上屏一直推理）；
                         // 单次联想模式：先置抑制标志，上屏引发的那轮推理被跳过并清空联想候选。
-                        val association = candState.associationCandidates.first()
+                        // 笔画筛过联想时栏里第一个已经不是引擎第一个：提交筛出来的那个，版本对不上才退回 0。
+                        val association = candState.associationCandidates[
+                            CandidateStrokePick.associationIndexOfFirst(candState) ?: 0]
                         withEditor {
                             if (SettingsPreferences.isSingleAssociationMode(service)) {
                                 service.predictionManager.suppressNextPredictionOnce()

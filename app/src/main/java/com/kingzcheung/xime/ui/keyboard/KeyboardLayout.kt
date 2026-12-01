@@ -136,10 +136,15 @@ fun KeyboardLayout(
     /** 拼音组合中（候选区是拼音）时手写一律不接管：一开始打字，手写就不能抢走触摸。 */
     handwritingBlocked: androidx.compose.runtime.State<Boolean>? = null,
     /**
-     * 空格起笔的控制器：只有 26 键这一处往下发（见 [LocalSpaceStrokeController]），
-     * 九键、笔画、假名、数字、符号页的 SpaceKeyButton 取到 null，空格照旧。
+     * 空格起笔的控制器：26 键（这里）和九键各往下发一份（见 [LocalSpaceStrokeController]），
+     * 笔画、假名、数字、符号页的 SpaceKeyButton 取到 null，空格照旧。
      */
     spaceStroke: SpaceStrokeController? = null,
+    /**
+     * 手写的区域表（键盘本体、控制行、删除键、功能键）：默认自己建一份，由这里名下的按键登记。
+     * 笔画输入在键盘外沿那一层也要用同一套判起手区域，键盘层建一份传下来，两者看到的键位才是同一份。
+     */
+    gestureAreas: KeyboardHandwritingAreas? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -464,7 +469,9 @@ fun KeyboardLayout(
     // 键盘手写要的三个区域（键盘根节点、控制行、删除键）的布局坐标。
     // 不用 mutableStateOf 存 LayoutCoordinates：每次布局都是新对象，写进 state 会让整块键盘每次布局都重组一轮。
     // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
-    val handwritingAreas = remember { KeyboardHandwritingAreas() }
+    // 区域表：键盘层传下来一份就用它（笔画输入也要看同一份），否则自己建一份。
+    val ownHandwritingAreas = remember { KeyboardHandwritingAreas() }
+    val handwritingAreas = gestureAreas ?: ownHandwritingAreas
     // 字母键自己登记的上下滑目标（矩形 + 已算好的闭包），键盘手写挂起超时时按按下点查这张表代发下滑。
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
     // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
@@ -839,10 +846,14 @@ fun KeyboardLayout(
                 val honeycombOverhang = if (honeycomb) (keyboardHeight - 8.dp) / 32 else 0.dp
 
                 // 删除键：26 键在第三行末尾，注音在第四行末尾。
+                // 有笔画时（钩子由键盘层提供，见 SpaceStroke）：点、长按都先把最后一笔删掉，删到一笔不剩以后
+                // 这一次按下就不再碰编码；按住才开始新的一下时先解锁上一次的「笔画删完」状态。
+                val strokeBackspace = LocalStrokeFilterBackspace.current
+                val strokeRelease = LocalStrokeDeleteRelease.current
                 val deleteKey: @Composable (Modifier) -> Unit = { keyModifier ->
                     SwipeableIconKeyButton(
                         icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                        onClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
                         backgroundColor = specialKeyBackgroundColor,
                         iconColor = specialKeyTextColor,
                         modifier = keyModifier
@@ -851,8 +862,8 @@ fun KeyboardLayout(
                             .onGloballyPositioned { handwritingAreas.deleteKey = it },
                         swipeText = DELETE_CLEAR_HINT,
                         onSwipe = { onKeyPress("clear_composition") },
-                        onLongClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
-                        onPress = { onKeyPressDown?.invoke("delete") },
+                        onLongClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
                         onRelease = { onKeyRelease?.invoke("delete") },
                         followSymbolSwipeDirection = true,
                         upFeedback = KeyFlickFeedback.DELETE,
@@ -2528,8 +2539,11 @@ private const val KEYBOARD_HANDWRITING_END_DELAY_MS = 600L
  * 键盘手写区域判定用到的三个节点坐标：键盘根节点、控制行、删除键。
  * 普通持有类而不是 Compose state：只在布局回调里赋值、在触摸回调里读，赋值不需要引发重组。
  * 布局重建后字段可能指向已拆下的节点，[keyboardHandwritingRegionAt] 拿不到根节点时退回字母区。
+ *
+ * 公开而不是内部：笔画输入从键盘外沿那一层也要用同一份判定（见 [keyboardStrokeRegionAt]），
+ * 那份表由键盘层建好、上下文相传下去。
  */
-private class KeyboardHandwritingAreas {
+class KeyboardHandwritingAreas {
     var keyboard: LayoutCoordinates? = null
     var controlRow: LayoutCoordinates? = null
     var deleteKey: LayoutCoordinates? = null
@@ -2546,7 +2560,7 @@ private class KeyboardHandwritingAreas {
  * 功能键先于控制行：Shift 在字母区，不属于控制行。
  * 底排里只有空格和逗号句号能起笔，其余（!@#、123、地球、回车）归功能键。
  */
-private fun keyboardHandwritingRegionAt(
+internal fun keyboardHandwritingRegionAt(
     areas: KeyboardHandwritingAreas, x: Float, y: Float,
 ): HandwritingRegion {
     val kc = areas.keyboard?.takeIf { it.isAttached } ?: return HandwritingRegion.LETTER

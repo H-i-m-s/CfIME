@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
+import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
@@ -1096,6 +1097,7 @@ fun KeyboardView(
                     ToolbarButton.ARRANGE -> ({ viewModel.showOverlay(OverlayRoute.ToolbarCustomize) })
                     // 布局手势开关只在适用的布局出现；排列页用同一规则（[quickAction] 为 null 即不列出）。
                     ToolbarButton.KEYBOARD_HANDWRITING,
+                    ToolbarButton.STROKE_INPUT,
                     ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FOURTEEN_SWIPE,
                     ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC ->
                         if (item.button.appliesTo(state.inputProfile.layout.kind) &&
@@ -1465,8 +1467,9 @@ fun KeyboardView(
             // 空格起笔累积的笔画串：每画完一笔追加一个笔形。候选栏拿它筛（见 strokeBarFilter），
             // 空格手势拿它累加，两边都在这一层之下，所以放在这里。
             val candidateStrokeChars = remember { mutableStateOf("") }
-            // 候选码表四万多行：开关关着就不去读，省一次 IO 和常驻内存。
-            val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter) rememberCandidateStrokeTable() else null
+            // 候选码表四万多行：两个开关都关着就不去读，省一次 IO 和常驻内存。
+            val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter || inputPreferences.strokeInput)
+                rememberCandidateStrokeTable() else null
             // 候选状态只在候选栏自己的组合范围里读：每次按键只重组候选栏，不再连带整块键盘
             // （Box/Column 是内联的，在外层读候选状态会让整个键盘一起重组）。
             val renderCandidateBar: @Composable (KeyboardPage) -> Unit = { barPage ->
@@ -1530,6 +1533,18 @@ fun KeyboardView(
             // 拖选改的是引擎的首选（回调只给字符位置，不带候选索引）：笔画把真正的首选筛掉时，
             // 栏里第一个已经不是它，拖选会改到别的字上，只能等首选还在原位时再放行。
             val strokeKeepsFirstCandidate = strokeBarFilter == null || strokeBarFilter.first() == 0
+            // 联想也按同一串笔画筛：九键没在组字时栏里只剩联想，空格上滑那时刚好用来画笔画。
+            // 记的同样是原索引——筛过之后栏里的位置与引擎位置不再对应，点选要先经它换算回去。
+            // 英文待定词不进：那个原词不在联想列表里，序号对不上。一条都不剩就当作没筛，和候选那边一致。
+            val strokeAssociationFilterable = strokeFilterable && cs.pendingEnglishText.isEmpty()
+            val strokeAssociationFilter = remember(
+                cs.associationCandidates, strokePrefix, candidateStrokeTable, strokeAssociationFilterable) {
+                val table = candidateStrokeTable
+                if (!strokeAssociationFilterable || strokePrefix.isEmpty() || table == null) null
+                else cs.associationCandidates.indices
+                    .filter { table.matches(cs.associationCandidates[it], strokePrefix) }
+                    .takeIf { it.isNotEmpty() }
+            }
             // 候选行最左那一格显示的笔画：跟随「笔画编码显示成 一丨丿丶乛」，没画笔画时给空串（那一格不出现）。
             val strokeGlyphLabels = rememberStrokeGlyphLabels()
             val strokeBarLabel = when {
@@ -1545,7 +1560,10 @@ fun KeyboardView(
             val strokeFirstPick = if (sentenceEdit != null || showHandwritingCandidates) null
                 else if (expandedDataMode) railStrokeKept?.firstOrNull()?.first
                 else strokeBarFilter?.firstOrNull()
-            SideEffect { CandidateStrokePick.publish(strokeFirstPick, cs.engineRevision) }
+            // 联想那一份直接用上面那串筛的结果：展开态、手写候选、句内编辑时它自己就是空。
+            SideEffect {
+                CandidateStrokePick.publish(strokeFirstPick, strokeAssociationFilter?.firstOrNull(), cs.engineRevision)
+            }
             val candidateBarState = remember(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
                 cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
@@ -1554,7 +1572,7 @@ fun KeyboardView(
                 cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
                 hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
                 liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
-                strokeBarFilter, radicalReadingExpandedBar,
+                strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar,
             ) {
                 if (sentenceEdit != null) {
                     val owner = sentenceEdit!!
@@ -1613,10 +1631,11 @@ fun KeyboardView(
                         inputText = cs.inputText,
                         preeditText = cs.shownPreedit(state.inputProfile),
                         isComposing = cs.isComposing,
-                        associationCandidates = if (cs.showsTypedEnglishWord) {
-                            listOf(cs.pendingEnglishText) + cs.associationCandidates
-                        } else {
-                            cs.associationCandidates
+                        associationCandidates = when {
+                            // 筛选中换成筛后的那几项（这时也没有待定的英文原词）。
+                            strokeAssociationFilter != null -> strokeAssociationFilter.map { cs.associationCandidates[it] }
+                            cs.showsTypedEnglishWord -> listOf(cs.pendingEnglishText) + cs.associationCandidates
+                            else -> cs.associationCandidates
                         },
                         isShowingRecentClipboard = cs.isShowingRecentClipboard,
                         hasNextPage = cs.hasNextPage,
@@ -1624,11 +1643,15 @@ fun KeyboardView(
                         smsVerificationCode = cs.smsVerificationCode,
                         clipboardImage = cs.clipboardImage,
                         clipboardExtractedCount = cs.clipboardExtractedCount,
-                        highlightIndex = if (expandedDataMode || !cs.usesT9CandidateNavigation(state.inputProfile)) 0
+                        // 筛过之后「下一项」的位序对不上栏里的位置，候选高亮就停在第一个。
+                        highlightIndex = if (expandedDataMode || strokeBarFilter != null ||
+                            !cs.usesT9CandidateNavigation(state.inputProfile)) 0
                             else cs.highlightedCandidateIndex,
                         // 实体键盘的高亮是引擎索引：笔画筛过之后位置对不上，先不给高亮（那一位可能已经被筛掉）。
                         hardwareHighlightIndex = if (strokeBarFilter == null) hardwareCandidateHighlight else null,
-                        associationHighlightIndex = cs.focusedT9AssociationIndex,
+                        // 联想筛过时高亮同样对不上，先不给（那一项可能已经被筛掉）。
+                        associationHighlightIndex = if (strokeAssociationFilter == null) cs.focusedT9AssociationIndex
+                            else null,
                         // 英文补全不出 ▾，同 1.15.101（11-21 恢复）。
                         expandAssociations = cs.pendingEnglishText.isEmpty(),
                     )
@@ -1919,7 +1942,8 @@ fun KeyboardView(
                         if (showHandwritingCandidates && index in handwritingCandidates.indices) {
                             selectHandwriting(index)
                         } else {
-                            callbacks.onAssociationSelect?.invoke(index)
+                            // 栏里的位置要换算回引擎序号：筛过之后两者不再一一对应，找不到就按原序号走。
+                            callbacks.onAssociationSelect?.invoke(strokeAssociationFilter?.getOrNull(index) ?: index)
                             // 展开着点栏里的联想和点展开页里的一样：上屏后收起。
                             if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
                         }
@@ -2049,6 +2073,8 @@ fun KeyboardView(
                 // 栏里的联想序号：英文打字时第一个是已打的原词（[associationWordAt] 同一规矩），展开页接着往下排。
                 val barAssociationWords = if (cs.showsTypedEnglishWord)
                     listOf(cs.pendingEnglishText) + cs.associationCandidates else cs.associationCandidates
+                // 笔画在筛时候选栏里没有联想，展开页也不列：栏里的位序那时和引擎位序对不上，接着排会接错项。
+                val strokeHidesAssociations = strokePagePrefix.isNotEmpty() && candidateStrokeTable != null
                 // 有笔画时展开页退格键的滑动全部变成清笔画；没笔画时传 null，展开页的手势一点不变。
                 val clearStrokeFilter: (() -> Unit)? = if (strokePagePrefix.isEmpty()) null else ({
                     candidateStrokeChars.value = ""
@@ -2062,7 +2088,8 @@ fun KeyboardView(
                         }
                             ?: expandedEntries,
                         engineRevision = displayedExpandedRevision,
-                        associationCandidates = if (sentenceEdit != null) emptyList() else barAssociationWords.drop(barAssociationCount),
+                        associationCandidates = if (sentenceEdit != null || strokeHidesAssociations) emptyList()
+                            else barAssociationWords.drop(barAssociationCount),
                         backgroundColor = keyboardBgColor,
                         textColor = candidateTextColor,
                         keyBackgroundColor = keyBgColor,
@@ -2225,6 +2252,15 @@ fun KeyboardView(
                 if (point == null) candidateStrokeInk.clear()
                 else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
             }
+            // 画完一笔（空格起笔和键盘笔画输入共用这一串）：累加成串，筛掉的候选变少时顺手把栏撑开一点。
+            val triggerStroke: (Char) -> Unit = { ch ->
+                // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
+                candidateStrokeChars.value = (candidateStrokeChars.value + ch).takeLast(8)
+                // 筛完候选变少了，栏里还是原来那么窄：撑开一点，让筛过的更多字看得到。
+                // 已经撑到最大、没有候选、展开页开着时不用撑（那几种情况下撑不开或没必要）。
+                if (!candidatePageExpanded && !candidateStripExtended &&
+                    candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
+            }
             // 这一笔画判定出来的笔形累加成串（见外层的 candidateStrokeChars），候选栏拿它筛。
             val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode,
                 showHandwritingCandidates, state.inputProfile.language, candidateStrokeTable, state.inputSessionId,
@@ -2244,20 +2280,14 @@ fun KeyboardView(
                     // 起笔不清笔画串：连着画几笔要累加成串（见 onStrokeTriggered）。
                     onDrawingChanged = { },
                     onInkPoint = ::updateCandidateStrokeInk,
-                    onStrokeTriggered = { ch ->
-                        // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
-                        candidateStrokeChars.value = (candidateStrokeChars.value + ch).takeLast(8)
-                        // 筛完候选变少了，栏里还是原来那么窄：撑开一点，让筛过的更多字看得到。
-                        // 已经撑到最大、没有候选、展开页开着时不用撑（那几种情况下撑不开或没必要）。
-                        if (!candidatePageExpanded && !candidateStripExtended &&
-                            candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
-                    },
+                    onStrokeTriggered = triggerStroke,
                 )
             }
             // 笔画串只管当前那一轮候选：下面每一条变了都是新一轮，旧笔画留着就会筛掉对的字。
             // 空格提交的结论同样属于上一轮，和笔画串放在一起清。
             // 换方案、换输入会话、进出英文。
-            LaunchedEffect(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) {
+            // 换键盘布局同样是新一轮：26 键切九键、九键切走，上一种布局画的那几笔不能带到下一种。
+            LaunchedEffect(state.inputSessionId, state.currentSchemaId, state.isAsciiMode, state.inputProfile.layout) {
                 candidateStrokeChars.value = ""
                 CandidateStrokePick.clear()
             }
@@ -2335,6 +2365,78 @@ fun KeyboardView(
                     MainType.FULL -> {
                         val suppressCursorMove = remember { mutableStateOf(false) }
                         val cursorMod = keyboardSwipeCursor(callbacks.onCursorMove, inputPreferences, suppressCursorMove)
+                        // 笔画输入（整块键盘上的第三种手势）：有候选时在按键区画一笔，按起笔笔形筛掉重码。
+                        // 判定核心复用键盘手写那一个（KeyboardHandwritingTracker），只换一套参数；手势见 [keyboardStrokeInput]。
+                        val strokeGeometry = remember { KeyboardStrokeGeometry() }
+                        val strokeAreas = remember { KeyboardHandwritingAreas() }
+                        val strokeDensity = LocalDensity.current
+                        val strokeLayoutKind = state.inputProfile.layout.kind
+                        val strokeTracker = remember(strokeDensity, strokeLayoutKind) {
+                            KeyboardHandwritingTracker(
+                                config = KeyboardHandwritingTracker.Config(
+                                    // 写笔画不像写字要拖那么远：一横常常只有几毫米，接管距离压到 12dp。
+                                    // 接管距离和手势那边「一笔至少多长」必须一致（都是 16dp）：接管得更早的话，
+                                    // 12～16dp 这一小段会先被接管、再因为太短被丢掉，这一下既没画成笔画也吞掉了按键。
+                                    letterThresholdDp = 16f,
+                                    // 长按窗口沿用：按下超过这么久还没接管，算长按或拖拽。
+                                    judgeWindowMs = 300L,
+                                    // 候选窗口沿用：竖直向下先让给按键的下滑符号，扛过这 200ms 再算笔画。
+                                    candidateWindowMs = 200L,
+                                ),
+                                density = strokeDensity,
+                                // 键高每次判定现读：26 键量到的控制行就是一行键的高度，九键没有这一行，按四排均分。
+                                // 换布局、缩放、悬浮键盘时跟着实际尺寸走，和手写那边一样不写死 dp。
+                                keyHeightPx = {
+                                    strokeAreas.controlRow?.takeIf { it.isAttached }?.size?.height?.toFloat()
+                                        ?: (strokeGeometry.height / 4f)
+                                },
+                                writingArea = { _, _ ->
+                                    // 每次起笔才读一遍：候选每按一键都变，写成入参会把整块键盘拖进重组。
+                                    !candidatePageExpanded && sentenceEdit == null &&
+                                        candidateState.value.let {
+                                            it.isComposing || it.candidates.isNotEmpty() || it.associationCandidates.isNotEmpty()
+                                        }
+                                },
+                                regionAt = { x, y ->
+                                    // 九键没有手写那套区域数据，按比例划；26 键照手写那份（删除键、功能键、控制行都不起笔）。
+                                    if (strokeLayoutKind == com.kingzcheung.xime.settings.LayoutKind.T9)
+                                        nineKeyStrokeRegionAt(strokeGeometry.width, strokeGeometry.height, x, y)
+                                    else keyboardStrokeRegionAt(strokeAreas, strokeGeometry, x, y)
+                                },
+                            )
+                        }
+                        // 开关、语言、布局这些变了才重新挂手势；候选、展开页、句内编辑在起笔那一刻现读。
+                        val strokeInputEnabled = inputPreferences.strokeInput && !state.isAsciiMode &&
+                            state.inputProfile.language == InputLanguage.CHINESE &&
+                            (strokeLayoutKind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC ||
+                                strokeLayoutKind == com.kingzcheung.xime.settings.LayoutKind.T9) &&
+                            candidateStrokeTable != null
+                        // 有笔画时删除键先删笔画：两个钩子都在键盘层给，26 键和九键的删除键路径先问它们。
+                        // 删到一笔不剩以后同一次按下（含长按连删、横滑连删）不再碰编码，下一次按下才恢复。
+                        val strokeDeletePress = remember { StrokeDeletePress() }
+                        val strokeBackspace: () -> Boolean = remember {
+                            {
+                                val chars = candidateStrokeChars.value
+                                when {
+                                    chars.isNotEmpty() -> {
+                                        candidateStrokeChars.value = chars.dropLast(1)
+                                        if (chars.length == 1) strokeDeletePress.spent = true
+                                        true
+                                    }
+                                    // 同一次按下里笔画已经删光：吞掉，不落到删编码。
+                                    strokeDeletePress.spent -> true
+                                    else -> false
+                                }
+                            }
+                        }
+                        // 「解锁」放在下一次按下开始时（删除键的 onPress）：这一次按下之后又能删字了。
+                        val strokeRelease: () -> Unit = remember { { strokeDeletePress.spent = false } }
+                        // 有笔画时横滑删除删的是笔画：按拖动量一次退几笔；没有笔画照旧交给服务层删字。
+                        val strokeDeleteDrag: (() -> DeleteDragSession)? = remember(callbacks.startDeleteDrag, inputPreferences.swipeDistanceDelete) {
+                            callbacks.startDeleteDrag?.takeIf { inputPreferences.swipeDistanceDelete }?.let { base ->
+                                { if (candidateStrokeChars.value.isEmpty()) base() else strokeBackspaceDeleteDrag(strokeBackspace) }
+                            }
+                        }
 
                         val fullScreenOnKeyPress: (String) -> Unit = { key ->
                             when (key) {
@@ -2446,6 +2548,11 @@ fun KeyboardView(
                             LocalSuppressCursorMove provides suppressCursorMove,
                             // 符号页收起时主键盘从「返回」那个位置扩开（键缝动效的切换扩散，用户 11-22）。
                             LocalKeyboardCoveredBySymbols provides symbolPageShown,
+                            // 有笔画时删除键先删笔画（见 SpaceStroke 里的两个钩子）：26 键、九键的删除键路径都先问它们。
+                            LocalStrokeFilterBackspace provides strokeBackspace,
+                            LocalStrokeDeleteRelease provides strokeRelease,
+                            // 有笔画时横滑删除也删笔画（一次可退几笔）；没有笔画照旧交给服务层。
+                            LocalDeleteDrag provides strokeDeleteDrag,
                         ) {
                             KeyboardLayoutScreen(
                                 keyboardState = keyboardState,
@@ -2454,6 +2561,7 @@ fun KeyboardView(
                                 handwritingBlocked = handwritingBlocked,
                                 viewModel = viewModel,
                                 spaceStroke = spaceStrokeController,
+                                gestureAreas = strokeAreas,
                                 callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                     else callbacks,
                                 onKeyPress = { key ->
@@ -2478,7 +2586,16 @@ fun KeyboardView(
                                         currentOnKeyPress(key)
                                     }
                                 },
-                                modifier = Modifier.weight(1f).then(cursorMod),
+                                modifier = Modifier.weight(1f)
+                                    // 笔画在光标手势之前：两者都先看后挡，笔画这一层判定成立就抢下这一批事件。
+                                    .keyboardStrokeInput(
+                                        enabled = strokeInputEnabled,
+                                        tracker = strokeTracker,
+                                        geometry = strokeGeometry,
+                                        onInkPoint = ::updateCandidateStrokeInk,
+                                        onStroke = triggerStroke,
+                                    )
+                                    .then(cursorMod),
                                 t9Controller = t9Controller,
                                 // 键盘手写：字母键上写出来的字和手写页一样进这条候选队列（同一个 handwritingPending）。
                                 // 拼音组合中不接：已经开始打拼音，手写结果不能盖掉拼音候选。

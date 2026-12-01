@@ -23,6 +23,7 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.INCOGNITO to "无痕模式",
     ToolbarButton.TRADITIONAL to "繁体输出",
     ToolbarButton.KEYBOARD_HANDWRITING to "键盘手写",
+    ToolbarButton.STROKE_INPUT to "笔画输入",
     ToolbarButton.GLIDE to "滑行输入",
     ToolbarButton.T9_FLICK to "拂动选字母",
     ToolbarButton.FOURTEEN_SWIPE to "左右滑动选字母",

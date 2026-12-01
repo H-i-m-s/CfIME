@@ -4,13 +4,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 
 /**
- * 拖动悬浮键盘、语音悬浮条、实体键盘浮条和调节界面时，让输入法窗口按屏幕最高刷新率跟手（用户 11-19：悬浮窗拖动帧数太低）。
+ * 输入法窗口要屏幕最高刷新率的票。
  *
- * 输入法窗口自己不投刷新率票，有的系统的动态刷新率就按低档给（设置页 11-16 是同一个问题）。
- * 只在手指拖着、松手归位动画还在走的这段时间要最高档，松手就撤票、交还系统：
- * 平时打字不多耗电，所以不挂开关。
+ * 原来只有拖悬浮键盘、语音悬浮条、实体键盘浮条和调节界面时才要（用户 11-19：悬浮窗拖动帧数太低），
+ * 理由是平时打字不该多耗电。11-30 用户提出键盘本身和设置页在 HyperOS 上滑动只有 60 帧，要求打字全程
+ * 高刷：现在键盘一弹出就持有、收起才放，打字期间整块屏按最高档走。
  *
- * 多处可以同时要（比如拖悬浮条时调节界面也开着），按次数记，最后一个撤了才撤票。只在主线程用。
+ * 投票不只有窗口属性一种说法，见 [com.kingzcheung.xime.platform.WindowFrameRate]：
+ * 有的系统收下 preferredDisplayModeId 却不采纳，要多报一条画面帧率才算数。
+ *
+ * 多处可以同时要（键盘显示时拖着悬浮条、调节界面也开着），按次数记，最后一个撤了才撤票。只在主线程用。
  */
 internal object ImeHighRefresh {
     private var holders = 0
@@ -43,6 +46,11 @@ internal object ImeHighRefresh {
     fun highestModeId(current: Mode, modes: List<Mode>): Int? =
         modes.filter { it.width == current.width && it.height == current.height }
             .maxByOrNull { it.refreshRate }?.id
+
+    /** [highestModeId] 的同一个模式，要拿刷新率数值时用（报画面帧率要的是数值，不是模式号）。 */
+    fun highestOf(current: Mode, modes: List<Mode>): Mode? =
+        modes.filter { it.width == current.width && it.height == current.height }
+            .maxByOrNull { it.refreshRate }
 }
 
 /** [active] 为真的这段时间输入法窗口按最高刷新率跟手，见 [ImeHighRefresh]。 */

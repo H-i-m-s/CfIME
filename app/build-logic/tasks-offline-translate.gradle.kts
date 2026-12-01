@@ -9,12 +9,13 @@ import java.security.MessageDigest
 //
 // A local copy is used first when its SHA-256 matches: <dir>/<abi>/libcytranslate.so or
 // <dir>/libcytranslate-<hash8>-<abi>.so, with <dir> from -Pcyime.translateLibDir, CYIME_TRANSLATE_LIB_DIR or
-// .codex-artifacts/offline-translate/libs. Otherwise it is downloaded from Release `models` / ModelScope.
+// tools/prebuilt/cytranslate (see tools/prebuilt/MANIFEST.md).
+// Otherwise it is downloaded from Release `models` / ModelScope.
 // Empty map = no library yet: the APK builds without it (offline translation unsupported everywhere).
 //
 // 11-29：Release `models` 里这两份库已经 404，近几个版本的安装包也没有 x86_64 的一份，条目删掉，只留 arm64。
 // arm64 这份取自 1.15.108 官方 arm64 安装包的 lib/arm64-v8a/libcytranslate.so（打包时已 strip），
-// 存在 .codex-artifacts/offline-translate/libs/arm64-v8a/libcytranslate.so，hash 按它算。
+// 存在 tools/prebuilt/cytranslate/arm64-v8a/libcytranslate.so，hash 按它算。
 // 代价：CI 上没有这个文件，正式发布构建拿不到同样 hash 的库；要恢复发布，需把该文件传成 Release `models`
 // 的资产，或另编一份 hash 一致的原件。
 val offlineTranslateLibraryHashes = mapOf<String, String>(
@@ -54,7 +55,7 @@ val prepareOfflineTranslateLibraries by tasks.registering {
     val libraries = offlineTranslateLibraryHashes.mapValues { (abi, _) -> File(targetRoot, "$abi/libcytranslate.so") }
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.translateLibDir").orNull,
         providers.environmentVariable("CYIME_TRANSLATE_LIB_DIR").orNull).map { File(it) } +
-        rootProject.file(".codex-artifacts/offline-translate/libs")
+        rootProject.file("tools/prebuilt/cytranslate")
     outputs.dir(targetRoot)
     outputs.upToDateWhen {
         offlineTranslateLibraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && offlineTranslateSha256(it) == hash } }

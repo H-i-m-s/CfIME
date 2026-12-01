@@ -80,7 +80,7 @@ val prepareJapaneseDictionaries by tasks.registering {
     val loudsZipName = "azookey-louds-mozc-${azooKeyLoudsZipHash.take(8)}.zip"
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.azookeyLibDir").orNull,
         providers.environmentVariable("CYIME_AZOOKEY_LIB_DIR").orNull).map { File(it) } +
-        rootProject.file(".codex-artifacts/azookey-1102/libs")
+        rootProject.file("tools/prebuilt/azookey")
     doLast {
         retiredRoot.deleteRecursively()
         if (zip.isFile && version.isFile && version.readText() == azooKeyMergedDictionaryHash) return@doLast
@@ -162,7 +162,8 @@ tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareJapane
 // libCyAzooKey.so, built by tools/azookey/build-android.sh (Swift has no x86 32-bit Android target;
 // there the translator finds no library and the romaji is shown unconverted).
 // A local copy is used first when its SHA-256 matches: <dir>/<abi>/libCyAzooKey.so or <dir>/libCyAzooKey-<hash8>-<abi>.so,
-// with <dir> from -Pcyime.azookeyLibDir, CYIME_AZOOKEY_LIB_DIR, or .codex-artifacts/azookey-1102/libs. Otherwise it is downloaded.
+// with <dir> from -Pcyime.azookeyLibDir, CYIME_AZOOKEY_LIB_DIR, or tools/prebuilt/azookey
+// (see tools/prebuilt/MANIFEST.md). Otherwise it is downloaded.
 val azooKeyLibraryHashes = mapOf(
     "arm64-v8a" to "16907c1acf748d8b0b731106fcc65c07d70f72eb04d6a5430718b39604b53b50",
     "armeabi-v7a" to "01f5b76a443b22993de965aa3c4d0eeca67afb1b087451ca9b7bc585cd318f19",
@@ -177,7 +178,7 @@ val prepareAzooKeyLibraries by tasks.registering {
     val libraries = azooKeyLibraryHashes.mapValues { (abi, _) -> File(targetRoot, "$abi/libCyAzooKey.so") }
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.azookeyLibDir").orNull,
         providers.environmentVariable("CYIME_AZOOKEY_LIB_DIR").orNull).map { File(it) } +
-        rootProject.file(".codex-artifacts/azookey-1102/libs")
+        rootProject.file("tools/prebuilt/azookey")
     outputs.files(libraries.values)
     outputs.upToDateWhen { azooKeyLibraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && sha256(it) == hash } } }
     doLast {

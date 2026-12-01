@@ -329,6 +329,8 @@ internal fun rememberImeKeyboardCallbacks(
                 service.uiState.value = service.uiState.value.copy(handwritingExpanded = expanded, handwritingRestored = false)
             },
             onHandwritingToggle = { service.schemaController.toggleHandwriting() },
+            // 拆字模式：模在服务层（键路由旁边），这里只把工具栏的点按转过去。
+            onRadicalLookupToggle = { service.keyRouter.toggleRadicalLookup() },
             onToggleSchemaSwitch = { sw -> service.sessionController.toggleSchemaSwitch(sw) },
             onHideKeyboard = { service.hideKeyboard() },
             onSwitchKeyboard = {

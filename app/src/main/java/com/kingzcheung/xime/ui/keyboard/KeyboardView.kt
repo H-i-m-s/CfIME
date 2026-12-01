@@ -1071,6 +1071,9 @@ fun KeyboardView(
                 is ToolbarButtonItem.Builtin -> when (item.button) {
                     ToolbarButton.EMOJI -> ({ viewModel.toggleOverlay(OverlayRoute.Emoji) })
                     ToolbarButton.CLIPBOARD -> ({ viewModel.toggleOverlay(OverlayRoute.Clipboard(0)) })
+                    // 拆字：进入/退出 App 侧的拆字模式。编码、候选和按键分流全在服务层，
+                    // 候选栏由服务层发布的状态刷新；没有这条回调时不出这个入口（点了也没处可去）。
+                    ToolbarButton.RADICAL_LOOKUP -> callbacks.onRadicalLookupToggle?.let { toggle -> ({ toggle() }) } ?: return null
                     ToolbarButton.OCR -> ({
                         com.kingzcheung.xime.ocr.OcrGallerySelection.uri.value = null
                         viewModel.toggleOverlay(OverlayRoute.Ocr)

@@ -4894,6 +4894,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 keyRouter.resetHardwareCandidateSelection()
             }
         }
+        // 手机号、数字、邮箱框里刚打的数字这时才进了框：对得上的短语放到候选栏（见 ImeKeyRouter.offerDirectFieldDigitPhrases）。
+        keyRouter.offerDirectFieldDigitPhrases()
         if (hasHardwareKeyboard && hardwareCursorImmediateOnly) {
             try { currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE) } catch (_: Exception) { }
         }

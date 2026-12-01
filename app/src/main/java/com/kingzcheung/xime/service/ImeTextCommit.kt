@@ -242,7 +242,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val submit: suspend () -> Unit = literal@ {
             if (owner != service.uiState.value.inputSessionId) return@literal
             if (service.keyRouter.usesDirectFieldInput) {
-                service.keyRouter.commitDirectFieldLiteral(literal)
+                // 角标、长按打的数字在手机号、数字、邮箱框里同样给短语。
+                if (hardware) service.keyRouter.commitDirectFieldLiteral(literal) else service.keyRouter.commitDirectFieldTyped(literal)
                 return@literal
             }
             // 候选栏上是邮箱后缀（刚打了 @）：接着打的点、数字是后缀的一部分。中文键盘的句号按半角 . 上屏，不补空格。

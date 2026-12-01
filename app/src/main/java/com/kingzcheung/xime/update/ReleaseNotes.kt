@@ -18,7 +18,7 @@ object ReleaseNotes {
     private const val KEY_SEEN = "seen_version"
     private const val KEY_PROMPT = "prompt_after_update"
 
-    private val fileName = Regex("""^(\d+\.\d+\.\d+)\.md$""")
+    private val fileName = Regex("""^(\d+\.\d+\.\d+(?:\.\d+)?)\.md$""")
 
     fun versionOf(name: String): String? = fileName.matchEntire(name)?.groupValues?.get(1)
 

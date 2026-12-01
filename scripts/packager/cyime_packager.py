@@ -123,11 +123,18 @@ def read_version(root: Path = ROOT) -> tuple[str, int]:
 
 
 def bumped(version: str, code: int, kind: str) -> tuple[str, int]:
-    major, minor, patch = map(int, version.split("."))
+    """三段跟上游，第四段是自己在上游同一版上的修复轮次：没修过是三段，第一次补 .1，之后第四位加一。
+    上游进版时直接写新的三段（或带上自己的累积修复写成 xxx.1），不走这里的加一。"""
+    parts = [int(p) for p in version.split(".")]
     if kind == "patch":
-        return f"{major}.{minor}.{patch + 1}", code + 1
+        if len(parts) >= 4:
+            parts[3] += 1
+            parts = parts[:4]
+        else:
+            parts.append(1)
+        return ".".join(map(str, parts)), code + 1
     if kind == "minor":
-        return f"{major}.{minor + 1}.0", code + 1
+        return f"{parts[0]}.{parts[1] + 1}.0", code + 1
     raise ValueError(kind)
 
 

@@ -33,10 +33,11 @@ val preparePluginMarket by tasks.registering(Sync::class) {
 tasks.named("preBuild").configure { dependsOn(preparePluginMarket) }
 
 // 关于 › 更新内容：发 Release 用的 docs/<x.y.z>.md 一起打进安装包，看说明不联网。
+// 第四段是自己在上游那一版上的修复轮次（1.15.108.1）。
 val prepareReleaseNotes by tasks.registering(Sync::class) {
     from(rootProject.file("docs")) {
         include("*.md")
-        eachFile { if (!name.matches(Regex("""\d+\.\d+\.\d+\.md"""))) exclude() }
+        eachFile { if (!name.matches(Regex("""\d+\.\d+\.\d+(?:\.\d+)?\.md"""))) exclude() }
         into("release-notes")
     }
     includeEmptyDirs = false
@@ -124,8 +125,10 @@ android {
         applicationId = "com.sss.cfime"
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        // 按发布批次定号：兼容修复升 PATCH，兼容功能升 MINOR 并归零 PATCH。
-        // 不兼容变更升 MAJOR；日常编辑不逐次升号。完整规则见 docs/packaging.md。
+        // 版本号前三段跟上游：上游发 1.15.109 就用 1.15.109，不自己往下数。
+        // 第四段是自己在这一上游版本上的修复轮次：第一次自修补 .1，之后第四位加一（1.15.108.1 → 1.15.108.2）。
+        // 上游进版时带上已累积的自修，写成 1.15.109.1；新功能升 MINOR，不兼容变更升 MAJOR。
+        // 日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
         versionCode = 20261551
         versionName = "1.15.108"

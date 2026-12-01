@@ -45,7 +45,8 @@ GITHUB_REPO = "H-i-m-s/CfIME"
 MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/files"
 APP_MANIFEST = "app/releases.json"
 APK_NAME = re.compile(r"^CfIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$")
-ANDROID_TAG = re.compile(r"^v?(\d+\.\d+\.\d+)$")
+# 三段跟上游，第四段是同一上游版本上的自修轮次（1.15.108.1），和 App 的判定保持一致。
+ANDROID_TAG = re.compile(r"^v?(\d+(?:\.\d+){2,})$")
 SHA = re.compile(r"[0-9a-fA-F]{64}")
 
 

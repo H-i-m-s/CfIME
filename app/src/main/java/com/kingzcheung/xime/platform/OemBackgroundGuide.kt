@@ -34,7 +34,8 @@ object OemBackgroundGuide {
         DeviceVendor.OPPO -> if (OemRom.major(rom) in 1..11) "允许自启动，耗电保护里允许后台运行"
             else "允许自启动，耗电管理里允许后台运行"
         DeviceVendor.HUAWEI, DeviceVendor.HONOR -> "启动管理里关掉自动管理，三项都打开"
-        DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> null
+        // 魅族、锤子的后台管理页没有稳定的入口名单，和三星一起落回「应用信息」页。
+        DeviceVendor.MEIZU, DeviceVendor.SMARTISAN, DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> null
     }
 
     /** 纯函数，可单测：按顺序试的系统页面（包名 to 类名），新系统在前。 */
@@ -60,7 +61,7 @@ object OemBackgroundGuide {
             "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
             "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
         )
-        DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> emptyList()
+        DeviceVendor.MEIZU, DeviceVendor.SMARTISAN, DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> emptyList()
     }
 
     /** 从设置页打开：挨个试 [candidates]，都不行打开本应用的「应用信息」页。返回打开的是哪一页，写进日志。 */

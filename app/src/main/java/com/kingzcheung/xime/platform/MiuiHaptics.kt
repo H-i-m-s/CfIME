@@ -1,10 +1,8 @@
 package com.kingzcheung.xime.platform
 
 import android.content.Context
+import android.view.View
 import java.lang.reflect.Method
-
-/** 按键触感的实际下发通道。初始化时判定一次，之后每个按键只读这个字段。 */
-enum class HapticChannel { SYSTEM, MIUI }
 
 /** 一次性的探测结果：这台机器有没有 miui 触感类、该用哪个效果 id。 */
 internal data class ProbeResult(val available: Boolean, val effectId: Int)
@@ -58,6 +56,18 @@ internal object MiuiHaptics {
         if (hapticVersion == "2.0") EFFECT_ID_V2 else EFFECT_ID_V1
 
     /**
+     * 统一成 [HapticProfile]：小米的强度是连续的（0..255 换算成比例），所以是可滑的连续档；
+     * 类不在或没有线性马达时就报 SYSTEM，调用方保持原有链路。
+     */
+    fun profile(vendor: DeviceVendor): HapticProfile =
+        if (probe(vendor).available) HapticProfile(HapticChannel.MIUI, HapticTune.Continuous)
+        else HapticProfile(HapticChannel.SYSTEM, null)
+
+    /** 可用才建句柄。构造 [MiuiHapticHandle] 会反射查类，但只查一次（句柄由调用方缓存在按键路径外）。 */
+    fun create(context: Context): VendorHapticHandle? =
+        if (probe(AndroidPlatform.vendor).available) MiuiHapticHandle(context) else null
+
+    /**
      * 设置页的振幅是 1..255 的绝对振幅，带强度的重载要的是比例；0 表示「引擎默认」，
      * 返回 null 让调用方走单参版本，与「跟随系统」模式下 amplitude 就是 0 的既有语义对得上。
      */
@@ -99,7 +109,7 @@ internal object MiuiHaptics {
  * 构造失败（HyperOS 改了类名或签名）时整体退化为不可用，[playKey] 一律返回 false，
  * 由调用方当次降级到原有链路，不抛异常出界。
  */
-internal class MiuiHapticHandle(context: Context) {
+internal class MiuiHapticHandle(context: Context) : VendorHapticHandle {
 
     private class Parts(
         val instance: Any?,
@@ -139,7 +149,11 @@ internal class MiuiHapticHandle(context: Context) {
         }.getOrDefault(false)
     }
 
-    fun release() {
+    /** 统一接口：小米只有连续强度，level 不适用；intensity 与 [playKey] 同一套语义（0 表示引擎默认）。 */
+    override fun play(view: View?, level: Int, intensity: Int): Boolean =
+        playKey(MiuiHaptics.intensityFor(intensity))
+
+    override fun release() {
         val target = parts.instance ?: return
         runCatching { parts.releaseFn?.invoke(target) }
     }

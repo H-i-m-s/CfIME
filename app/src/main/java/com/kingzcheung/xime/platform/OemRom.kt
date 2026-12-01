@@ -62,7 +62,8 @@ data class OemRom(val name: String, val version: String) {
                         else -> null
                     }
                 }
-                DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> null
+                // 魅族、锤子没有稳定的系统版本属性可读（Flyme 报的是 android 版本），按厂商分支处理，不猜系统名。
+                DeviceVendor.MEIZU, DeviceVendor.SMARTISAN, DeviceVendor.SAMSUNG, DeviceVendor.OTHER -> null
             }
         }
 

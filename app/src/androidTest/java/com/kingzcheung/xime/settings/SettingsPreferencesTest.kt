@@ -127,6 +127,22 @@ class SettingsPreferencesTest {
     }
 
     @Test
+    fun vibrationLevelDefaultsToTheSecondStep() {
+        // 讯飞在 OPPO、魅族、华为上的默认都是第 2 档：取中间，不默认给最轻或最重。
+        assertEquals(2, SettingsPreferences.getVibrationPressLevel(context))
+        assertEquals(2, SettingsPreferences.getVibrationLongPressLevel(context))
+    }
+
+    @Test
+    fun vibrationLevelsPersist() {
+        SettingsPreferences.setVibrationPressLevel(context, 4)
+        assertEquals(4, SettingsPreferences.getVibrationPressLevel(context))
+
+        SettingsPreferences.setVibrationLongPressLevel(context, 1)
+        assertEquals(1, SettingsPreferences.getVibrationLongPressLevel(context))
+    }
+
+    @Test
     fun keyboardThemeAndToolbarButtonsPersist() {
         assertEquals(SettingsPreferences.defaultKeyboardTheme, SettingsPreferences.getKeyboardTheme(context))
         assertEquals(

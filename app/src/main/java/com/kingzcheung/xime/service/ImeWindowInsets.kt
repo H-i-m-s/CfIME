@@ -443,7 +443,8 @@ internal fun vendorGestureNavigationOn(
         DeviceVendor.HUAWEI, DeviceVendor.HONOR -> false to "secure_gesture_navigation"
         // 三星「滑动手势」：One UI 的 navigation_bar_gesture_while_hidden（Global），三键导航时为 0。
         DeviceVendor.SAMSUNG -> true to "navigation_bar_gesture_while_hidden"
-        DeviceVendor.OTHER -> return null
+        // 魅族、锤子没有可靠的全面屏手势开关（Flyme 分版本、锤子老机型），一律当读不到。
+        DeviceVendor.MEIZU, DeviceVendor.SMARTISAN, DeviceVendor.OTHER -> return null
     }
     return read(global, key)?.let { it != 0 }
 }

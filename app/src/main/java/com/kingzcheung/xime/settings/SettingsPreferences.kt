@@ -958,6 +958,8 @@ object SettingsPreferences {
     private const val KEY_VIBRATION_LONG_PRESS_DURATION = "vibration_long_press_duration"
     private const val KEY_VIBRATION_PRESS_AMPLITUDE = "vibration_press_amplitude"
     private const val KEY_VIBRATION_LONG_PRESS_AMPLITUDE = "vibration_long_press_amplitude"
+    private const val KEY_VIBRATION_PRESS_LEVEL = "vibration_press_level"
+    private const val KEY_VIBRATION_LONG_PRESS_LEVEL = "vibration_long_press_level"
 
     fun getHapticMode(context: Context): String {
         return getPrefs(context).getString(KEY_HAPTIC_MODE, "following_system") ?: "following_system"
@@ -1005,6 +1007,26 @@ object SettingsPreferences {
 
     fun setVibrationLongPressAmplitude(context: Context, amplitude: Int) {
         getPrefs(context).edit().putInt(KEY_VIBRATION_LONG_PRESS_AMPLITUDE, amplitude).apply()
+    }
+
+    /**
+     * 厂商触感通道的档位（1..本机档数，小米这种连续通道不用档位）。
+     * 默认第 2 档：讯飞在 OPPO、魅族、华为上的默认都是第 2 档，取中间，不默认给最轻或最重。
+     */
+    fun getVibrationPressLevel(context: Context): Int {
+        return getPrefs(context).getInt(KEY_VIBRATION_PRESS_LEVEL, 2)
+    }
+
+    fun setVibrationPressLevel(context: Context, level: Int) {
+        getPrefs(context).edit().putInt(KEY_VIBRATION_PRESS_LEVEL, level).apply()
+    }
+
+    fun getVibrationLongPressLevel(context: Context): Int {
+        return getPrefs(context).getInt(KEY_VIBRATION_LONG_PRESS_LEVEL, 2)
+    }
+
+    fun setVibrationLongPressLevel(context: Context, level: Int) {
+        getPrefs(context).edit().putInt(KEY_VIBRATION_LONG_PRESS_LEVEL, level).apply()
     }
 
     /** 新安装使用配置中的默认配色；保留已有主题选择及原迁移标记。 */

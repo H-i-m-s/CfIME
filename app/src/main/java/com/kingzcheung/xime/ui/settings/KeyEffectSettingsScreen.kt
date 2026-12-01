@@ -40,7 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kingzcheung.xime.platform.HapticTune
 import com.kingzcheung.xime.viewmodel.KeyEffectSettingsViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,7 +147,10 @@ fun KeyEffectSettingsContent(
                         )
                         Text(
                             // 有人调了半天不知道强弱在哪调（用户转述 10-31）：直接说强弱归谁管。
-                            text = "跟随系统：强弱在系统设置里调",
+                            // 但本机有厂商通道时，档位是我们自己发下去的，根本不读系统强度，
+                            // 再说「在系统设置里调」就是把人往错的地方引。
+                            text = if (uiState.hapticTune != null) "跟随系统：交给系统处理"
+                                else "跟随系统：强弱在系统设置里调",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -204,8 +209,10 @@ fun KeyEffectSettingsContent(
                     }
 
                     if (uiState.hapticMode == "enabled") {
-                        // 线性马达点击触感的机型上时长由马达决定，滑条不起作用就不显示。
-                        if (!uiState.hapticPrimitives) {
+                        // 厂商通道接管后，触感长短由厂商自己的波形决定；再叠上用户设的毫秒数，
+                        // 等于让线性马达持续通电，声音会从「哒」变成「嗡」（用户实测反馈的就是这个）。
+                        // 所以时长滑条只在没有厂商通道时才给。
+                        if (uiState.hapticTune == null && !uiState.hapticPrimitives) {
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 16.dp),
                             thickness = 0.5.dp,
@@ -269,7 +276,80 @@ fun KeyEffectSettingsContent(
                         }
                         }
 
-                        if (uiState.hasAmplitudeControl || uiState.hapticPrimitives) {
+                        val tune = uiState.hapticTune
+                        // 厂商通道给的档位都是有限几档，滑到整数就落档；只有一档等于没得调，就不给控件了。
+                        if (tune is HapticTune.Stepped && tune.levels >= 2) {
+                            val levels = tune.levels
+                            // 老用户可能存着超出本机档数的值（4 档机型存的 4 档，换到 2 档机型上），
+                            // 显示和滑条都按本机档数夹住，不然滑条会停在轨道外面。
+                            val pressLevel = uiState.pressLevel.coerceIn(1, levels)
+                            val longPressLevel = uiState.longPressLevel.coerceIn(1, levels)
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            Column(modifier = Modifier.settingsSearchAnchor("按键振动档位").padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "按键振动档位",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    // 档位是离散编号，显示百分比或 0..255 会让人以为在调强度数值。
+                                    Text(
+                                        text = "第 $pressLevel 档",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                // steps 数的是中间档：两档时 steps 为 0，滑条连续拉，靠 roundToInt 落档。
+                                Slider(
+                                    value = pressLevel.toFloat(),
+                                    onValueChange = { viewModel.setPressLevel(it.roundToInt().coerceIn(1, levels)) },
+                                    valueRange = 1f..levels.toFloat(),
+                                    steps = levels - 2
+                                )
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            Column(modifier = Modifier.settingsSearchAnchor("长按振动档位").padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "长按振动档位",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "第 $longPressLevel 档",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Slider(
+                                    value = longPressLevel.toFloat(),
+                                    onValueChange = { viewModel.setLongPressLevel(it.roundToInt().coerceIn(1, levels)) },
+                                    valueRange = 1f..levels.toFloat(),
+                                    steps = levels - 2
+                                )
+                            }
+                        } else if (tune == HapticTune.Continuous ||
+                            // 没有厂商通道的本机还是照旧：有振幅能力或有基础马达就给 0..255 振幅滑条。
+                            (tune == null && (uiState.hasAmplitudeControl || uiState.hapticPrimitives))) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 16.dp),
                                 thickness = 0.5.dp,
@@ -333,13 +413,26 @@ fun KeyEffectSettingsContent(
                             }
                         }
 
-                        Text(
-                            text = if (uiState.hapticPrimitives) "设为 0 时用默认强度"
-                                else "设为 0 时用系统默认振动",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                        )
+                        // 说明文字跟着上面实际给出了哪种控件走，没控件就不解释。
+                        val tuneNote: String? = when {
+                            // 档位对应的是厂商预设的几段触感波形，各家编号顺序不一样（OPPO 那四档就不是从弱到强），
+                            // 所以只说「对应波形」，不能写成越高越强。
+                            tune is HapticTune.Stepped ->
+                                if (tune.levels >= 2) "每档对应系统里的一段触感波形，编号不代表强弱" else null
+                            tune == HapticTune.Continuous -> "设为 0 时用默认强度"
+                            uiState.hasAmplitudeControl || uiState.hapticPrimitives ->
+                                if (uiState.hapticPrimitives) "设为 0 时用默认强度"
+                                else "设为 0 时用系统默认振动"
+                            else -> null
+                        }
+                        if (tuneNote != null) {
+                            Text(
+                                text = tuneNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                            )
+                        }
                     }
                 })
             }

@@ -3,6 +3,7 @@ package com.kingzcheung.xime.service
 import android.content.Context
 import android.view.HapticFeedbackConstants
 import android.view.View
+import com.kingzcheung.xime.platform.HapticTune
 import org.junit.Test
 import org.mockito.kotlin.*
 
@@ -158,13 +159,28 @@ class FeedbackManagerTest {
         org.junit.Assert.assertFalse(FeedbackManager.isSamsungTuned(com.kingzcheung.xime.platform.DeviceVendor.of(null)))
     }
 
-    @Test fun `enabled mode is marked as touch feedback except on samsung or with system haptics off`() {
-        // 11-16 魅族 21（Flyme 12.6）：「启用」不标用途时一下都不震。
-        org.junit.Assert.assertTrue(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true))
-        // 三星按实测调过，照旧；系统触感关着时触摸反馈会被拦，「启用」照旧强制震。
-        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = true, systemHapticEnabled = true))
-        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = false))
-        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = false, samsungTuned = false, systemHapticEnabled = true))
+    @Test fun `following system rides the system strength while enabled keeps its own`() {
+        // 跟随系统：标触摸反馈，让系统那根强度滑杆管这一下。
+        org.junit.Assert.assertEquals(
+            18, // VibrationAttributes.USAGE_TOUCH
+            FeedbackManager.hapticUsageFor(HapticMode.FollowingSystem, samsungTuned = false, systemHapticEnabled = true)
+        )
+        // 启用：换成物理模拟用途（34）。同样是反馈类，不会被当成媒体振动静音（魅族 21 上的教训），
+        // 但不吃触摸强度，设置里调的强度不会被系统再缩一次——两边叠加才是双重衰减。
+        org.junit.Assert.assertEquals(
+            34,
+            FeedbackManager.hapticUsageFor(HapticMode.Enabled, samsungTuned = false, systemHapticEnabled = true)
+        )
+        // 三星按实测调过，照旧；系统触感关着时不标，保留「启用」强制震。
+        org.junit.Assert.assertEquals(
+            -1, FeedbackManager.hapticUsageFor(HapticMode.Enabled, samsungTuned = true, systemHapticEnabled = true)
+        )
+        org.junit.Assert.assertEquals(
+            -1, FeedbackManager.hapticUsageFor(HapticMode.Enabled, samsungTuned = false, systemHapticEnabled = false)
+        )
+        org.junit.Assert.assertEquals(
+            -1, FeedbackManager.hapticUsageFor(HapticMode.Disabled, samsungTuned = false, systemHapticEnabled = true)
+        )
     }
 
     @Test fun `samsung, huawei and honor skip the system key haptic`() {
@@ -264,5 +280,34 @@ class FeedbackManagerTest {
             "cursor_step" to KeyFeedbackType.CURSOR_STEP,
             "handwriting_erase" to KeyFeedbackType.HANDWRITING_ERASE,
         ).forEach { (action, expected) -> org.junit.Assert.assertEquals(action, expected, KeyFeedbackType.fromKey(action)) }
+    }
+
+    // 以下两条只测抽出来的纯函数：JVM 上不真发振动，也不 mock Vibrator 去数调用次数。
+
+    @Test fun `vendor waveform owns the length so tuned milliseconds stop applying`() {
+        fun duration(custom: Boolean, vendor: Boolean, longPress: Boolean, press: Long = 50L, long: Long = 80L) =
+            FeedbackManager.effectiveDuration(custom, vendor, longPress, press, long)
+        // 厂商通道接管：波形自己定长短，用户设的毫秒数必须归零——不归零就是线性马达持续通电那个「嗡」。
+        org.junit.Assert.assertEquals(0L, duration(custom = true, vendor = true, longPress = false))
+        org.junit.Assert.assertEquals(0L, duration(custom = true, vendor = true, longPress = true))
+        // 没有厂商通道时保持原义：用户设多少就是多少，长按/连删取长按那一项。
+        org.junit.Assert.assertEquals(50L, duration(custom = true, vendor = false, longPress = false))
+        org.junit.Assert.assertEquals(80L, duration(custom = true, vendor = false, longPress = true))
+        // 跟随系统时用户值时有时无（旧版本残留），一律不参与。
+        org.junit.Assert.assertEquals(0L, duration(custom = false, vendor = false, longPress = false))
+        org.junit.Assert.assertEquals(0L, duration(custom = false, vendor = false, longPress = true))
+    }
+
+    @Test fun `only plain presses go to the vendor channel`() {
+        val stepped: HapticTune = HapticTune.Stepped(4)
+        // 按下、长按、连删（light 为 false）都归厂商通道；连续和分档两种形态都算接管。
+        org.junit.Assert.assertTrue(FeedbackManager.vendorTakesOver(stepped, keyUp = false, light = false))
+        org.junit.Assert.assertTrue(FeedbackManager.vendorTakesOver(HapticTune.Continuous, keyUp = false, light = false))
+        // 抬手、光标步进、手写擦除是更轻的触感，继续走原链路。
+        org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(stepped, keyUp = true, light = true))
+        org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(stepped, keyUp = true, light = false))
+        org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(stepped, keyUp = false, light = true))
+        // 本机没有厂商通道。
+        org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(null, keyUp = false, light = false))
     }
 }

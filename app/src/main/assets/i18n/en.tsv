@@ -2050,6 +2050,9 @@ a b c  A B C  拼音	=
 长按振动时长	Hold vibration duration
 按键振动振幅	Key vibration strength
 长按振动振幅	Hold vibration strength
+按键振动档位	Key vibration level
+长按振动档位	Hold vibration level
+第 {0} 档	Level {0}
 按键视觉效果	Key visual effects
 点按时键帽缩放回弹。	Keycaps shrink and bounce back when tapped.
 点按下方按键预览	Tap the keys below to preview
@@ -4023,6 +4026,8 @@ Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lo
 日语已装好，在「语言与方案」里开关。	Japanese is installed; turn it on or off in “Languages & schemes”.
 日语手写要先下载假名模板（约 {0}）。	Japanese handwriting needs the kana templates first (about {0}).
 跟随系统：强弱在系统设置里调	Follow system: set the strength in system settings
+跟随系统：交给系统处理	Follow system: handled by the system
+每档对应系统里的一段触感波形，编号不代表强弱	Each step is a system haptic waveform; the number does not mean stronger or weaker
 手指抬起时也振动一下	Also vibrate when your finger lifts
 点按时键上闪一下光。	A brief glow on the key when tapped.
 默认按本机性能推荐。	Defaults are recommended for this device.

@@ -368,6 +368,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("长按振动时长", effect, SettingsRoutes.KeyEffect, "长按 振动 震动 时长", section = "振动反馈"),
         SettingsSearchEntry("按键振动振幅", effect, SettingsRoutes.KeyEffect, "振动 震动 振幅 强度 力度 马达", section = "振动反馈"),
         SettingsSearchEntry("长按振动振幅", effect, SettingsRoutes.KeyEffect, "长按 振动 震动 振幅 强度", section = "振动反馈"),
+        // 厂商通道机型上没有毫秒和振幅滑条，只有档位，这两个条目也得能被搜到。
+        SettingsSearchEntry("按键振动档位", effect, SettingsRoutes.KeyEffect, "振动 震动 档位 强度 力度 手感 波形 马达", section = "振动反馈"),
+        SettingsSearchEntry("长按振动档位", effect, SettingsRoutes.KeyEffect, "长按 振动 震动 档位 强度 手感", section = "振动反馈"),
         SettingsSearchEntry("按键动效", effect, SettingsRoutes.KeyEffect, "动效 动画 缩放 回弹 键帽"),
         SettingsSearchEntry("键内炫光", effect, SettingsRoutes.KeyEffect, "炫光 发光 光效 渐变 彩虹"),
         SettingsSearchEntry("键缝动效", effect, SettingsRoutes.KeyEffect, "键缝 动效 动画 光线 线路 流光 扩散 特效"),

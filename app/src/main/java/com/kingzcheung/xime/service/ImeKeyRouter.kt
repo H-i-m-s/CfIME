@@ -5,7 +5,9 @@ import android.view.KeyEvent
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.rime.RimeCandidate
+import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -2467,6 +2469,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         } else {
                             displayCandidates.map { it.text } to displayCandidates.map { it.comment }
                         }
+                        // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音；读音条数与候选不等长
+                        // （表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
+                        val rowComments = if (shouldShow(service, capturedInputText)) {
+                            commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
+                        } else {
+                            filteredComments
+                        }
                         // 秘密输入框（密码/终端）禁英文联想：联想会泄漏输入前缀，
                         // 回删替换也会破坏受限宿主的输入。NO_SUGGESTIONS 只是宿主
                         // 不要内联补全，候选栏联想仍提供（与退格/applyComposition 路径同口径）。
@@ -2474,7 +2483,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         service.candidateState.value = service.candidateState.value.copy(
                             inputText = capturedInputText,
                             candidates = filteredTexts,
-                            candidateComments = filteredComments,
+                            candidateComments = rowComments,
                             isComposing = capturedInputText.isNotEmpty(),
                             associationCandidates = if (deferAssociationClear || secret || ((capturedIsAscii || !service.isChineseMode) && pendingEnglish.isEmpty())) emptyList() else service.candidateState.value.associationCandidates,
                             isShowingRecentClipboard = false,

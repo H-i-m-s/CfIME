@@ -106,7 +106,7 @@ fun SpaceKeyButton(
     val spaceOrigin = remember { floatArrayOf(0f, 0f) }
     // 这个空格自己在根里的范围：开始按住说话时才交给锁（别的布局里也有空格，平时不去改共用的那一份）。
     var spaceBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    // 空格起笔（候选笔画筛选）：控制器只在 26 键那一处提供，九键、数字、符号、手写、笔画页取到 null，这条手势什么都不做。
+    // 空格起笔（候选笔画筛选）：控制器由 26 键和九键两处提供，数字、符号、手写、笔画页取到 null，这条手势什么都不做。
     val spaceStroke by rememberUpdatedState(LocalSpaceStrokeController.current)
     // 空格自己的布局坐标：手指位置靠它换算到键盘根坐标，笔迹画在键盘那一层。
     var spaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -246,7 +246,11 @@ fun SpaceKeyButton(
                     // 已锁定在听：这一下（点或按住都算）就是结束，松手结束并上屏，不输入空格、不再长按。
                     val endsLock = voiceLock?.locked == true && voiceOn
                     // 这一下按下时有没有上滑动作：整个手势按按下时的算，中途候选变了也不换。
-                    val swipeUp = currentSwipeUp?.takeIf { !endsLock && !guarded }
+                    // 能起笔的这一下不接上滑：九键空格的上滑是输入 0，有候选时两个抢的是同一段上滑，
+                    // 规矩是有候选就画笔画、0 让开。这个判断只能在这里读一次，放进组合阶段会让候选每变一次都重组整块键盘。
+                    val swipeUp = currentSwipeUp?.takeIf {
+                        !endsLock && !guarded && spaceStroke?.canTrigger?.invoke() != true
+                    }
                     var held = false
                     var movedBeforeHold = false
                     // 这一下已经改成画一笔：之后到的点都记进笔迹，抬手不再打空格、不走上滑 0。

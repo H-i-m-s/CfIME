@@ -41,8 +41,13 @@ fun KeyboardLayoutScreen(
     onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
     /** 拼音组合中（候选区是拼音）时手写一律不接管。null 当作不锁定。 */
     handwritingBlocked: State<Boolean>? = null,
-    /** 空格起笔的控制器：只传给 26 键（[KeyboardLayout]），九键、笔画、假名、数字、符号页不传。 */
+    /** 空格起笔的控制器：传给 26 键（[KeyboardLayout]）和九键（[T9KeyboardLayout]），笔画、假名、数字、符号页不传。 */
     spaceStroke: SpaceStrokeController? = null,
+    /**
+     * 手写的区域表：由键盘层建好传下来，笔画输入在键盘外沿判起手区域也用这一份（见 [keyboardStrokeRegionAt]）。
+     * 26 键自己登记键位；九键不靠它（它没有这张表，按比例划区）。
+     */
+    gestureAreas: KeyboardHandwritingAreas? = null,
 ) {
     var lastLoggedKb by remember { mutableStateOf<KeyboardLayoutState?>(null) }
     if (keyboardState != lastLoggedKb) {
@@ -160,6 +165,7 @@ fun KeyboardLayoutScreen(
                         onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                         handwritingBlocked = handwritingBlocked,
                         spaceStroke = spaceStroke,
+                        gestureAreas = gestureAreas,
                     )
                 }
             }
@@ -176,6 +182,7 @@ fun KeyboardLayoutScreen(
                     onKeyboardHandwritingPreview = onKeyboardHandwritingPreview,
                     handwritingBlocked = handwritingBlocked,
                     spaceStroke = spaceStroke,
+                    gestureAreas = gestureAreas,
                 )
             }
 
@@ -256,30 +263,34 @@ fun KeyboardLayoutScreen(
 
             is KeyboardLayoutState.T9Pinyin -> {
                 if (t9Controller != null) {
-                    T9KeyboardLayout(
-                        onKeyPress = onKeyPress,
-                        callbacks = callbacks,
-                        uiState = uiState,
-                        t9Controller = t9Controller,
-                        candidateState = candidateState,
-                        keyBackgroundColor = keyBgColor,
-                        keyTextColor = keyTextColor,
-                        specialKeyBackgroundColor = specialKeyBgColor,
-                        bubbleBackgroundColor = themeSpecialKeyColor,
-                        accentColor = accentColor,
-                        keyboardBackgroundColor = keyboardBgColor,
-                        shadowEnabled = kbShadow.enabled,
-                        shadowElevation = kbShadow.elevation.dp,
-                        shadowShapeRadius = kbShadow.shapeRadius.dp,
-                        keyCornerRadius = kbKey.cornerRadius.dp,
-                        keySpacingX = kbKey.spacingFor("t9").first?.dp,
-                        keySpacingY = kbKey.spacingFor("t9").second?.dp,
-                        modifier = modifier,
-                        onKeyPressDown = callbacks.onKeyPressDown,
-                        isFloatingMode = uiState.isFloatingMode,
-                        specialKeyTextColor = specialKeyTextColor,
-                        onGestureAction = onGestureAction,
-                    )
+                    // 26 键那一条自己提供了控制器，九键以前取到 null 所以起不了笔；这里同样往下发一份，
+                    // 空格手势和空格上的「0」角标都靠它判断这一刻能不能画笔画。
+                    CompositionLocalProvider(LocalSpaceStrokeController provides spaceStroke) {
+                        T9KeyboardLayout(
+                            onKeyPress = onKeyPress,
+                            callbacks = callbacks,
+                            uiState = uiState,
+                            t9Controller = t9Controller,
+                            candidateState = candidateState,
+                            keyBackgroundColor = keyBgColor,
+                            keyTextColor = keyTextColor,
+                            specialKeyBackgroundColor = specialKeyBgColor,
+                            bubbleBackgroundColor = themeSpecialKeyColor,
+                            accentColor = accentColor,
+                            keyboardBackgroundColor = keyboardBgColor,
+                            shadowEnabled = kbShadow.enabled,
+                            shadowElevation = kbShadow.elevation.dp,
+                            shadowShapeRadius = kbShadow.shapeRadius.dp,
+                            keyCornerRadius = kbKey.cornerRadius.dp,
+                            keySpacingX = kbKey.spacingFor("t9").first?.dp,
+                            keySpacingY = kbKey.spacingFor("t9").second?.dp,
+                            modifier = modifier,
+                            onKeyPressDown = callbacks.onKeyPressDown,
+                            isFloatingMode = uiState.isFloatingMode,
+                            specialKeyTextColor = specialKeyTextColor,
+                            onGestureAction = onGestureAction,
+                        )
+                    }
                 }
             }
 

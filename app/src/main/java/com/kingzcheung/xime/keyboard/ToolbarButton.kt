@@ -61,6 +61,9 @@ enum class ToolbarButton(
     // 键盘手写和滑行输入抢同一笔（整条字母区轨迹），偏好层互斥（见 KeyboardInputPreferences.withKeyboardHandwriting）；
     // 只在 26 键出现，默认不放进菜单，用户在「排列」里自己加。图标是落笔的笔尖，和手写查字、滑行的「手势」分开。
     KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", Icons.Outlined.Draw),
+    // 笔画输入：有候选时在按键区的字母键上画一笔，按笔画筛重码字。第三种整块键盘手势，
+    // 和键盘手写、滑行输入抢同一片按键区，偏好层互斥；26 键和九键都有。图标用铅笔，与手写的笔尖、滑行的手势分开。
+    STROKE_INPUT("stroke_input", "笔画输入", Icons.Filled.Create),
     GLIDE("glide", "滑行输入", Icons.Outlined.Gesture),
     T9_FLICK("t9_flick", "九键拂动", Icons.TwoTone.SwipeRight),
     FOURTEEN_SWIPE("fourteen_swipe", "14键滑选", Icons.TwoTone.SwipeRight),
@@ -78,11 +81,11 @@ enum class ToolbarButton(
         /** 布局手势开关：默认排在菜单的“排列”之前（见 QuickActionLayout.defaultMenu），每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, KANA_HINTS, FLICK_DISC)
         /**
-         * 「布局手势开关」这一组的全部入口：[LAYOUT_GESTURES] 加上只在 26 键出现的「键盘手写」。
-         * 默认菜单与已保存菜单的补齐只用 [LAYOUT_GESTURES]，所以键盘手写默认不显示，要用户在「排列」里自己加；
+         * 「布局手势开关」这一组的全部入口：[LAYOUT_GESTURES] 加上只在 26 键出现的「键盘手写」，以及 26 键和九键的「笔画输入」。
+         * 默认菜单与已保存菜单的补齐只用 [LAYOUT_GESTURES]，所以这两项默认不显示，要用户在「排列」里自己加；
          * 排列页、键盘上的适用布局判断和开关状态走这一组。
          */
-        val LAYOUT_GESTURE_GROUP = LAYOUT_GESTURES + KEYBOARD_HANDWRITING
+        val LAYOUT_GESTURE_GROUP = LAYOUT_GESTURES + KEYBOARD_HANDWRITING + STROKE_INPUT
         /** 开关类入口：菜单中显示开/关状态，工具栏中开启时高亮。 */
         val TOGGLES = setOf(SOUND, FLOATING, GLASS, INCOGNITO, FULL_SHAPE, TRADITIONAL) + LAYOUT_GESTURE_GROUP
 

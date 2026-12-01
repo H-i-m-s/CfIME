@@ -16,7 +16,7 @@ index 5242f6d5..b0660f19 100644
    // 疊加運算規則, 將運算規則產生的屬性應用到當前拼寫上
    void Compose(const SpellingProperties& delta);
 diff --git a/src/rime/algo/syllabifier.cc b/src/rime/algo/syllabifier.cc
-index a5751781..cdd83c6d 100644
+index a5751781..438279d3 100644
 --- a/src/rime/algo/syllabifier.cc
 +++ b/src/rime/algo/syllabifier.cc
 @@ -6,6 +6,7 @@
@@ -207,15 +207,21 @@ index a5751781..cdd83c6d 100644
      }
  
      size_t leading_gap = begin_pos - current_pos;
-@@ -161,14 +311,33 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -161,14 +311,39 @@ int Syllabifier::BuildSyllableGraph(const string& input,
              props.end_pos = end_pos;
              // add a syllable with properties to the edge's
              // spelling-to-syllable map
 -            if (corrector_ && exact_match_syllables.find(m.value) ==
 -                                  exact_match_syllables.end()) {
-+            if (corrector_ && (exact_match_syllables.find(m.value) ==
-+                                   exact_match_syllables.end() ||
-+                               doubled.count({m.value, m.length}))) {
++            const bool corrected = corrector_ && (exact_match_syllables.find(m.value) ==
++                                                      exact_match_syllables.end() ||
++                                                  doubled.count({m.value, m.length}));
++            // CyIME: a slip is not read as an initial alone where the schema says so (注音, CorrectsIntoInitials).
++            if (corrected && props.type >= kAbbreviation && !corrector_->CorrectsIntoInitials()) {
++              accessor.Next();
++              continue;
++            }
++            if (corrected) {
                props.is_correction = true;
                props.credibility = kCorrectionCredibility;
 +              props.cyime_doubled = doubled.count({m.value, m.length}) > 0;
@@ -243,7 +249,7 @@ index a5751781..cdd83c6d 100644
              } else {
                it->second.type = (std::min)(it->second.type, props.type);
              }
-@@ -208,9 +377,81 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -208,9 +383,81 @@ int Syllabifier::BuildSyllableGraph(const string& input,
    DLOG(INFO) << "remove stale vertices and edges";
    set<int> good;
    good.insert(farthest);
@@ -326,7 +332,7 @@ index a5751781..cdd83c6d 100644
    for (int i = farthest - 1; i >= 0; --i) {
      if (graph->vertices.find(i) == graph->vertices.end())
        continue;
-@@ -221,17 +462,47 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -221,17 +468,47 @@ int Syllabifier::BuildSyllableGraph(const string& input,
          graph->edges[i].erase(j++);
          continue;
        }
@@ -375,7 +381,7 @@ index a5751781..cdd83c6d 100644
            if (k->second.type < edge_type)
              edge_type = k->second.type;
            ++k;
-@@ -245,7 +516,9 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -245,7 +522,9 @@ int Syllabifier::BuildSyllableGraph(const string& input,
          ++j;
        }
      }
@@ -386,7 +392,7 @@ index a5751781..cdd83c6d 100644
        DLOG(INFO) << "remove stale vertex at " << i;
        graph->vertices.erase(i);
        graph->edges.erase(i);
-@@ -254,6 +527,47 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -254,6 +533,47 @@ int Syllabifier::BuildSyllableGraph(const string& input,
      // keep the valid vertex
      good.insert(i);
    }
@@ -434,7 +440,7 @@ index a5751781..cdd83c6d 100644
  
    if (enable_completion_ && farthest < input.length()) {
      DLOG(INFO) << "completion enabled";
-@@ -298,6 +612,23 @@ int Syllabifier::BuildSyllableGraph(const string& input,
+@@ -298,6 +618,23 @@ int Syllabifier::BuildSyllableGraph(const string& input,
      }
    }
  
@@ -458,7 +464,7 @@ index a5751781..cdd83c6d 100644
    graph->input_length = input.length();
    graph->interpreted_length = farthest;
    DLOG(INFO) << "input length: " << graph->input_length;
-@@ -427,7 +758,13 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
+@@ -427,7 +764,13 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
    set<int> good;
    good.insert(farthest);
    SpellingType last_type =
@@ -473,7 +479,7 @@ index a5751781..cdd83c6d 100644
    for (int i = farthest - 1; i >= 0; --i) {
      if (graph->vertices.find(i) == graph->vertices.end())
        continue;
-@@ -436,15 +773,35 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
+@@ -436,15 +779,35 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
          graph->edges[i].erase(j++);
          continue;
        }
@@ -510,7 +516,7 @@ index a5751781..cdd83c6d 100644
            if (k->second.type < edge_type)
              edge_type = k->second.type;
            ++k;
-@@ -458,7 +815,9 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
+@@ -458,7 +821,9 @@ bool Syllabifier::TryExtendSyllableGraph(const string& input,
          ++j;
        }
      }
@@ -521,7 +527,7 @@ index a5751781..cdd83c6d 100644
        graph->vertices.erase(i);
        graph->edges.erase(i);
        continue;
-@@ -541,6 +900,90 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
+@@ -541,6 +906,90 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
    }
  }
  
@@ -689,7 +695,7 @@ index e5dfaf9c..35f26b04 100644
  #define RIME_THIS_CALL(f) (this->*(f))
  
 diff --git a/src/rime/dict/corrector.cc b/src/rime/dict/corrector.cc
-index 85cac5ce..929f3664 100644
+index 85cac5ce..e6730ff7 100644
 --- a/src/rime/dict/corrector.cc
 +++ b/src/rime/dict/corrector.cc
 @@ -9,6 +9,9 @@
@@ -702,7 +708,7 @@ index 85cac5ce..929f3664 100644
  #include <rime/schema.h>
  #include <rime/service.h>
  #include <rime/ticket.h>
-@@ -243,13 +246,78 @@ bool EditDistanceCorrector::Build(const Syllabary& syllabary,
+@@ -243,13 +246,82 @@ bool EditDistanceCorrector::Build(const Syllabary& syllabary,
  EditDistanceCorrector::EditDistanceCorrector(const path& file_path)
      : Prism(file_path) {}
  
@@ -716,13 +722,17 @@ index 85cac5ce..929f3664 100644
 +  if (geometry == geometry_) return;
 +  geometry_ = geometry;
 +  neighbors_.clear();
++  // Entries are split at ';', or at line breaks when there are any: 注音 (大千) key codes include ';' (ㄤ).
++  const char separator = geometry.find('\n') == string::npos ? ';' : '\n';
 +  // "~;" first: neighbour correction is off, only unreadable spots are corrected (CorrectsOnlyUnreadable).
-+  unreadable_only_ = geometry.compare(0, 2, "~;") == 0;
++  unreadable_only_ = geometry.size() >= 2 && geometry[0] == '~' && geometry[1] == separator;
 +  std::istringstream entries(geometry);
 +  string entry;
-+  while (std::getline(entries, entry, ';')) {
-+    // Letters a-z (measured layouts) and merged keys A-Z (merged_neighbors_).
-+    auto key = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
++  while (std::getline(entries, entry, separator)) {
++    // Letters a-z (measured layouts), merged keys A-Z (merged_neighbors_) and 注音 (大千) key codes, digits and , . / ; -
++    // (ZhuyinKeys.neighborGeometry).
++    auto key = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
++                                   c == ',' || c == '.' || c == '/' || c == ';' || c == '-'; };
 +    if (entry.size() < 2 || entry[1] != ':' || !key(entry[0])) continue;
 +    for (size_t i = 2; i < entry.size() && i < 8; ++i) {
 +      if (key(entry[i]) && entry[i] != entry[0])
@@ -783,7 +793,7 @@ index 85cac5ce..929f3664 100644
    using record = struct {
      size_t node_pos;
      size_t idx;
-@@ -258,17 +326,46 @@ void NearSearchCorrector::ToleranceSearch(const Prism& prism,
+@@ -258,17 +330,46 @@ void NearSearchCorrector::ToleranceSearch(const Prism& prism,
    };
  
    std::queue<record> queue;
@@ -833,7 +843,7 @@ index 85cac5ce..929f3664 100644
      std::swap(ch, exchange);
  
      if (val == -2)
-@@ -279,9 +376,10 @@ void NearSearchCorrector::ToleranceSearch(const Prism& prism,
+@@ -279,9 +380,10 @@ void NearSearchCorrector::ToleranceSearch(const Prism& prism,
      if (rec.idx < key.size()) {
        queue.push({rec.node_pos, rec.idx, rec.distance, key[rec.idx]});
        if (rec.distance < threshold) {
@@ -845,7 +855,7 @@ index 85cac5ce..929f3664 100644
        }
      }
    }
-@@ -299,6 +397,28 @@ CorrectorComponent::CorrectorComponent()
+@@ -299,6 +401,31 @@ CorrectorComponent::CorrectorComponent()
            {"corrector", "", ".correction.bin"})) {}
  
  Corrector* CorrectorComponent::Create(const Ticket& ticket) noexcept {
@@ -869,13 +879,16 @@ index 85cac5ce..929f3664 100644
 +    bool anywhere = false;
 +    ticket.schema->config()->GetBool(ticket.name_space + "/cyime_transposition_anywhere", &anywhere);
 +    corrector->set_transpositions_anywhere(anywhere);
++    bool initials_only = true;
++    if (ticket.schema->config()->GetBool(ticket.name_space + "/cyime_correct_into_initials", &initials_only))
++      corrector->set_corrects_into_initials(initials_only);
 +    return corrector;
 +  }
    // Don't use edit distance based correction for now.
  #if 0
    if (!ticket.schema) return nullptr;
 diff --git a/src/rime/dict/corrector.h b/src/rime/dict/corrector.h
-index f363419f..0b6cb28b 100644
+index f363419f..224ac171 100644
 --- a/src/rime/dict/corrector.h
 +++ b/src/rime/dict/corrector.h
 @@ -17,6 +17,7 @@
@@ -886,7 +899,7 @@ index f363419f..0b6cb28b 100644
  
  class SymDeleteCollector {
   public:
-@@ -60,6 +61,22 @@ class Corrector : public Class<Corrector, const Ticket&> {
+@@ -60,6 +61,27 @@ class Corrector : public Class<Corrector, const Ticket&> {
                                          const string& key,
                                          corrector::Corrections* results,
                                          size_t tolerance) = 0;
@@ -906,10 +919,15 @@ index f363419f..0b6cb28b 100644
 +  // spot where the typed letters start no spelling at all is corrected (a slip in double pinyin, wp for wo, left
 +  // no candidate at all). Typed letters that read are never corrected in this mode.
 +  virtual bool CorrectsOnlyUnreadable() { return false; }
++  // CyIME: whether a slip may be read as an initial alone (an abbreviated spelling). 注音 sets it false
++  // (translator/cyime_correct_into_initials): ㄓㄔㄕㄖㄗㄘㄙ alone are whole syllables there and also the initials of
++  // every zh/ch/sh/r/z/c/s syllable, so each slip into one of them added all those readings, and two such keys
++  // (ㄔㄘ, ㄔㄕ) cost 0.2 to 0.7 s on a desktop. Pinyin keeps them (a slip into a, e or o).
++  virtual bool CorrectsIntoInitials() const { return true; }
  };
  
  class CorrectorComponent : public Corrector::Component {
-@@ -115,11 +132,44 @@ class EditDistanceCorrector : public Corrector, public Prism {
+@@ -115,11 +137,48 @@ class EditDistanceCorrector : public Corrector, public Prism {
  class RIME_DLL NearSearchCorrector : public Corrector {
   public:
    NearSearchCorrector() = default;
@@ -926,6 +944,9 @@ index f363419f..0b6cb28b 100644
 +  bool CorrectsExtraLetters() const override { return extra_letters_; }
 +  bool CorrectsStrayInitials() const override { return stray_initials_; }
 +  bool CorrectsFinalG() const override { return final_g_; }
++  // translator/cyime_correct_into_initials (default true).
++  void set_corrects_into_initials(bool initials) { corrects_into_initials_ = initials; }
++  bool CorrectsIntoInitials() const override { return corrects_into_initials_; }
 +  // CyIME: translator/cyime_transposition_anywhere: swapped letters are looked for at every syllable of the
 +  // input, not only in its last three letters.
 +  void set_transpositions_anywhere(bool anywhere) { transpositions_anywhere_ = anywhere; }
@@ -944,6 +965,7 @@ index f363419f..0b6cb28b 100644
 +  bool transpositions_anywhere_ = false;
 +  bool stray_initials_ = false;
 +  bool final_g_ = false;
++  bool corrects_into_initials_ = true;
 +  void RefreshNeighbors();
 +  // CyIME: fixed key adjacency of a merged-key keyboard (14 keys, translator/cyime_merged_key_neighbors), used when
 +  // the keyboard sends no measured layout; the session option _cyime_merged_neighbor_off (邻键纠错 off) turns it off.

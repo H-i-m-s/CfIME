@@ -49,16 +49,6 @@ object TypingStatsText {
     /** 一篇作文按 800 字算。 */
     const val ESSAY_CHARS = 800L
 
-    /** 分享时一种输入方式至少打过这么多字才列出来（全都不够时照样列出，免得分享出一张空卡）。 */
-    const val SHARE_MIN_CHARS = 100L
-    const val SHARE_MAX_ROWS = 10
-
-    /** 分享卡上列哪些输入方式：字多的在前。打字视图分享时 [includeVoice] 为 false，去掉语音那一行。 */
-    fun shareRows(stats: TypingStatsData, includeVoice: Boolean = true): List<TypingStatsData.ComboStats> {
-        val all = stats.comboList().filter { includeVoice || it.id != TypingStatsCombo.VOICE.id }
-        return all.filter { it.chars >= SHARE_MIN_CHARS }.ifEmpty { all }.take(SHARE_MAX_ROWS)
-    }
-
     /** 速度一格：「62 字/分」；连续打字不到半分钟、或语音（不算速度）时为 null。 */
     fun speedText(c: TypingStatsData.ComboStats): String? =
         c.speed()?.let { "$it ${TypingStatsCombo.speedUnit(c.id)}" }
@@ -71,16 +61,27 @@ object TypingStatsText {
         "${count(c.chars)} 字",
     ).joinToString(" · ")
 
+    /** 分享里的占比：相对本卡字最多的那一行，四舍五入到整数，和比例条一样看。 */
+    fun sharePercent(ratio: Double): String = "${Math.round(ratio * 100).coerceIn(0, 100)}%"
+
     /**
-     * 分享出去的文字：只有内置名称和数字，不含打过的字、不含自建布局的名字、不含设备标识。
-     * [device] 是「手机」或「平板」，[version] 是 App 版本；[includeVoice] 为 false 时去掉语音那一行。
+     * 分享出去的文字：和速度卡逐项一致，区块标题、每行（名称、速度、小字、占比）、口径说明，
+     * 空的时候写卡片上的空态文案。只有内置名称和数字，不含打过的字、不含自建布局的名字、不含设备标识。
+     * [device] 是「手机」或「平板」，[version] 是 App 版本；[mode] 是统计页当前看的视图。
      */
-    fun shareText(stats: TypingStatsData, device: String, version: String, includeVoice: Boolean = true): String = buildString {
+    fun shareText(stats: TypingStatsData, device: String, version: String, mode: TypingStatsMode): String = buildString {
         append("我的 CfIME 打字速度(").append(device).append(")\n")
-        for (c in shareRows(stats, includeVoice)) {
-            append(c.label).append("：")
-            speedText(c)?.let { append(it).append("，") }
-            append(comboDetail(c).replace(" · ", "，")).append('\n')
+        append(speedRowsTitle(mode)).append('\n')
+        val rows = speedRows(stats, mode)
+        if (rows.isEmpty()) {
+            append(speedRowsEmpty(mode)).append('\n')
+        } else {
+            for (r in rows) {
+                append(r.label).append("：").append(r.speedText).append('，')
+                append(r.detail.replace(" · ", "，"))
+                append("，占比 ").append(sharePercent(r.ratio)).append('\n')
+            }
+            append(speedRowsCaption(mode)).append('\n')
         }
         append("仅含统计数字，不含输入内容 · CfIME ").append(version)
     }

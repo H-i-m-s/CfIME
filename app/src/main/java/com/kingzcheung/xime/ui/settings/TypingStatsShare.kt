@@ -9,8 +9,14 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.core.content.FileProvider
+import com.kingzcheung.xime.stats.SPEED_BAR_MIN_RATIO
 import com.kingzcheung.xime.stats.TypingStatsData
+import com.kingzcheung.xime.stats.TypingStatsMode
 import com.kingzcheung.xime.stats.TypingStatsText
+import com.kingzcheung.xime.stats.speedRows
+import com.kingzcheung.xime.stats.speedRowsCaption
+import com.kingzcheung.xime.stats.speedRowsEmpty
+import com.kingzcheung.xime.stats.speedRowsTitle
 import java.io.File
 
 /**
@@ -26,16 +32,16 @@ internal object TypingStatsShare {
     fun deviceName(context: Context): String =
         if (context.resources.configuration.smallestScreenWidthDp >= 600) "平板" else "手机"
 
-    fun shareText(context: Context, stats: TypingStatsData, version: String, includeVoice: Boolean = true) {
-        val text = TypingStatsText.shareText(stats, deviceName(context), version, includeVoice)
+    fun shareText(context: Context, stats: TypingStatsData, version: String, mode: TypingStatsMode) {
+        val text = TypingStatsText.shareText(stats, deviceName(context), version, mode)
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         context.startActivity(Intent.createChooser(send, "分享打字速度").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** 在后台线程调用：画图、写到缓存目录，返回给分享面板用的 Uri。 */
     fun writeCard(context: Context, stats: TypingStatsData, version: String, colors: CardColors,
-                  includeVoice: Boolean = true): android.net.Uri {
-        val bitmap = render(stats, deviceName(context), version, colors, includeVoice)
+                  mode: TypingStatsMode): android.net.Uri {
+        val bitmap = render(stats, deviceName(context), version, colors, mode)
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
         val file = File(dir, FILE)
         try {
@@ -47,28 +53,32 @@ internal object TypingStatsShare {
     }
 
     fun shareCard(context: Context, uri: android.net.Uri, stats: TypingStatsData, version: String,
-                  includeVoice: Boolean = true) {
+                  mode: TypingStatsMode) {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             // 有的 App 只收图，有的图文都收：文字和图里写的一样。
-            putExtra(Intent.EXTRA_TEXT, TypingStatsText.shareText(stats, deviceName(context), version, includeVoice))
+            putExtra(Intent.EXTRA_TEXT, TypingStatsText.shareText(stats, deviceName(context), version, mode))
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(send, "分享打字速度").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** 1080 宽的卡片：标题、每种输入方式一行（名字、速度、小字、字数比例条）、页脚。 */
+    /** 1080 宽的卡片：标题、区块标题、每种来源一行（名字、速度、小字、字数比例条）、口径说明、页脚。 */
     private fun render(stats: TypingStatsData, device: String, version: String, colors: CardColors,
-                       includeVoice: Boolean): Bitmap {
-        val rows = TypingStatsText.shareRows(stats, includeVoice)
+                       mode: TypingStatsMode): Bitmap {
+        val rows = speedRows(stats, mode)
         val width = 1080
         val pad = 64f
         val rowHeight = 168f
         val headerHeight = 200f
+        val sectionHeight = 56f
+        val captionHeight = 76f
+        val emptyHeight = 84f
         val footerHeight = 110f
-        val height = (pad * 2 + headerHeight + rowHeight * rows.size.coerceAtLeast(1) + footerHeight).toInt()
+        val bodyHeight = if (rows.isEmpty()) emptyHeight else sectionHeight + rowHeight * rows.size + captionHeight
+        val height = (pad * 2 + headerHeight + bodyHeight + footerHeight).toInt()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         // 玻璃、图片主题的 surface 可能是半透明的；分享出去的图必须是实底，按文字深浅补一个底色。
@@ -90,22 +100,24 @@ internal object TypingStatsShare {
         canvas.drawText("$device · 各输入方式累计", pad, y, sub)
         y = pad + headerHeight
 
-        val maxChars = rows.maxOfOrNull { it.chars }?.coerceAtLeast(1) ?: 1
         val right = width - pad
+        canvas.drawText(ellipsize(speedRowsTitle(mode), label, right - pad), pad, y + 34f, label)
+        y += sectionHeight
         if (rows.isEmpty()) {
-            canvas.drawText("暂无数据", pad, y + 60f, detail)
-        }
-        for (c in rows) {
-            val speedText = TypingStatsText.speedText(c) ?: "—"
-            val speedWidth = speed.measureText(speedText)
-            canvas.drawText(speedText, right - speedWidth, y + 52f, speed)
-            canvas.drawText(ellipsize(c.label, label, right - pad - speedWidth - 32f), pad, y + 50f, label)
-            canvas.drawText(ellipsize(TypingStatsText.comboDetail(c), detail, right - pad), pad, y + 100f, detail)
-            val barTop = y + 124f
-            canvas.drawRoundRect(RectF(pad, barTop, right, barTop + 12f), 6f, 6f, track)
-            val w = ((right - pad) * c.chars / maxChars).coerceAtLeast(12f)
-            canvas.drawRoundRect(RectF(pad, barTop, pad + w, barTop + 12f), 6f, 6f, bar)
-            y += rowHeight
+            canvas.drawText(ellipsize(speedRowsEmpty(mode), detail, right - pad), pad, y + 34f, detail)
+        } else {
+            for (r in rows) {
+                val speedWidth = speed.measureText(r.speedText)
+                canvas.drawText(r.speedText, right - speedWidth, y + 52f, speed)
+                canvas.drawText(ellipsize(r.label, label, right - pad - speedWidth - 32f), pad, y + 50f, label)
+                canvas.drawText(ellipsize(r.detail, detail, right - pad), pad, y + 100f, detail)
+                val barTop = y + 124f
+                canvas.drawRoundRect(RectF(pad, barTop, right, barTop + 12f), 6f, 6f, track)
+                val w = ((right - pad) * r.ratio.coerceIn(SPEED_BAR_MIN_RATIO, 1.0)).toFloat()
+                canvas.drawRoundRect(RectF(pad, barTop, pad + w, barTop + 12f), 6f, 6f, bar)
+                y += rowHeight
+            }
+            canvas.drawText(ellipsize(speedRowsCaption(mode), detail, right - pad), pad, y + 30f, detail)
         }
         canvas.drawText("仅含统计数字，不含输入内容 · CfIME $version", pad, height - pad - 10f, sub)
         return bitmap

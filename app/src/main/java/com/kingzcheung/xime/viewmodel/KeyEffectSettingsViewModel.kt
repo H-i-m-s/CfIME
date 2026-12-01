@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.kingzcheung.xime.platform.AndroidPlatform
+import com.kingzcheung.xime.platform.HapticTune
+import com.kingzcheung.xime.platform.VendorHaptics
 
 data class KeyEffectUiState(
     val soundEnabled: Boolean = true,
@@ -25,6 +27,11 @@ data class KeyEffectUiState(
     val hasAmplitudeControl: Boolean = false,
     /** 支持点击/轻触组合原语（线性马达）：按键触感由马达决定时长，时长设置不生效（见 FeedbackManager.vibratePrimitive）。 */
     val hapticPrimitives: Boolean = false,
+    /** 本机的厂商触感通道怎么调；null 就是没有厂商通道，设置页不给档位。 */
+    val hapticTune: HapticTune? = null,
+    /** 厂商通道的档位（1..本机档数），默认第 2 档（与设置项默认值一致）。 */
+    val pressLevel: Int = 2,
+    val longPressLevel: Int = 2,
 )
 
 class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,7 +48,9 @@ class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(ap
         pressDuration = SettingsPreferences.getVibrationPressDuration(context),
         longPressDuration = SettingsPreferences.getVibrationLongPressDuration(context),
         pressAmplitude = SettingsPreferences.getVibrationPressAmplitude(context),
-        longPressAmplitude = SettingsPreferences.getVibrationLongPressAmplitude(context)
+        longPressAmplitude = SettingsPreferences.getVibrationLongPressAmplitude(context),
+        pressLevel = SettingsPreferences.getVibrationPressLevel(context),
+        longPressLevel = SettingsPreferences.getVibrationLongPressLevel(context)
     ))
     val uiState: StateFlow<KeyEffectUiState> = _uiState.asStateFlow()
 
@@ -49,6 +58,13 @@ class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(ap
         updateHasAmplitudeControl()
     }
 
+    /**
+     * 补齐马达能力和厂商触感通道：决定振幅滑条给不给（hasAmplitudeControl / hapticPrimitives），
+     * 以及这条通道怎么调（hapticTune，null 就是本机没有厂商通道）。
+     *
+     * 探测必须用带 context 的重载：OPPO 只看类在不在会谎报可用，设置页给出四档、按下去却没反应。
+     * 只在 init 里调一次：能力探测带反射和系统服务，不能造在滑条每一帧里。
+     */
     private fun updateHasAmplitudeControl() {
         val vibrator = if (AndroidPlatform.vibratorManager) {
             val vm = context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
@@ -61,7 +77,8 @@ class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(ap
         val primitives = AndroidPlatform.hapticQuery &&
             vibrator.areAllPrimitivesSupported(android.os.VibrationEffect.Composition.PRIMITIVE_CLICK,
                 android.os.VibrationEffect.Composition.PRIMITIVE_TICK)
-        _uiState.update { it.copy(hasAmplitudeControl = hasAmp, hapticPrimitives = primitives) }
+        val tune = VendorHaptics.profile(AndroidPlatform.vendor, context).tune
+        _uiState.update { it.copy(hasAmplitudeControl = hasAmp, hapticPrimitives = primitives, hapticTune = tune) }
     }
 
     fun setKeyGlowEnabled(enabled: Boolean) {
@@ -123,5 +140,15 @@ class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(ap
     fun setLongPressAmplitude(amplitude: Int) {
         SettingsPreferences.setVibrationLongPressAmplitude(context, amplitude)
         _uiState.update { it.copy(longPressAmplitude = amplitude) }
+    }
+
+    fun setPressLevel(level: Int) {
+        SettingsPreferences.setVibrationPressLevel(context, level)
+        _uiState.update { it.copy(pressLevel = level) }
+    }
+
+    fun setLongPressLevel(level: Int) {
+        SettingsPreferences.setVibrationLongPressLevel(context, level)
+        _uiState.update { it.copy(longPressLevel = level) }
     }
 }

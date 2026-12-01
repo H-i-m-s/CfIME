@@ -28,6 +28,10 @@ enum class DeviceVendor(val label: String, private vararg val names: String) {
     OPPO("OPPO", "oppo", "oneplus", "realme"),
     HUAWEI("华为", "huawei"),
     HONOR("荣耀", "honor"),
+    // 魅族的厂商名有 meizu 和子品牌 mblu 两种写法，触感适配（Flyme 私有触感编号）只认这一家。
+    MEIZU("魅族", "meizu", "mblu"),
+    // 锤子的厂商名是 smartisan，部分机型/子代工厂写 deltainno，两种都要认。
+    SMARTISAN("锤子", "smartisan", "deltainno"),
     OTHER("其他");
 
     companion object {

@@ -20,9 +20,10 @@ import kotlinx.coroutines.cancel
 import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.platform.DeviceVendor
 import com.kingzcheung.xime.platform.HapticChannel
-import com.kingzcheung.xime.platform.MiuiHapticHandle
-import com.kingzcheung.xime.platform.MiuiHaptics
-import com.kingzcheung.xime.platform.ProbeResult
+import com.kingzcheung.xime.platform.HapticProfile
+import com.kingzcheung.xime.platform.HapticTune
+import com.kingzcheung.xime.platform.VendorHapticHandle
+import com.kingzcheung.xime.platform.VendorHaptics
 
 enum class HapticMode(val value: String) {
     FollowingSystem("following_system"),
@@ -67,17 +68,22 @@ class FeedbackManager(private val context: Context) {
     private var hasAmplitudeControl = false
 
     /**
-     * 按键触感通道。只在 [initialize] 里判定一次，之后每按一下只读这个字段：
-     * 小米机型上直连 HyperOS 的触感服务（见 [MiuiHaptics]），其余机型仍是 AOSP 公共通道，行为不变。
+     * 按键触感走哪条通道。只在 [initialize] 里判定一次，之后每按一下只读这个字段：
+     * tune 为 null 就是本机没有厂商通道，整条按键路径与改动前完全一致。
      */
     @Volatile
-    private var hapticChannel: HapticChannel = HapticChannel.SYSTEM
+    private var hapticProfile: HapticProfile = HapticProfile(HapticChannel.SYSTEM, null)
 
-    /** 初始化时的探测结果，只用于日志和 effectId；不可用即整条通道不走。 */
-    private var miuiProbe: ProbeResult? = null
+    /** 厂商通道的档位（1..tune 的档数）。小米是连续强度，不看这两个值，靠 pressAmplitude。 */
+    private var pressLevel: Int = 2
+    private var longPressLevel: Int = 2
 
     /** 懒加载：第一次真要发振动才构造（构造可能 bind 触感服务，不能拖慢键盘首次弹出）。 */
-    private var miuiHandle: MiuiHapticHandle? = null
+    @Volatile
+    private var vendorHandleCache: VendorHapticHandle? = null
+
+    /** 句柄只建一次：建不出来就整轮走原链路，别让每一下按键都重跑一遍反射和构造。 */
+    private var vendorHandleTried = false
 
     private val samsungTuned = isSamsungTuned(AndroidPlatform.vendor)
 
@@ -130,6 +136,34 @@ class FeedbackManager(private val context: Context) {
             if (samsungTuned || !hasAmplitudeControl) plainMotorDurationMs(longPress, light)
             else linearMotorDurationMs(longPress, light)
 
+        /** 日志里的 tune 形态：连续 / 几档 / 无可调。用户抱着日志来问时，一眼看出这台机器走没走厂商通道。 */
+        fun tuneLabel(tune: HapticTune?): String = when (tune) {
+            null -> "none"
+            is HapticTune.Stepped -> "stepped(${tune.levels})"
+            HapticTune.Continuous -> "continuous"
+        }
+
+        /**
+         * 这一下该不该交给厂商通道。tune 为 null 就是本机没有这条通道；
+         * 抬手和光标步进 / 手写擦除（light）不接管——它们本来就是更轻的触感，交给系统原语（TICK）更合语义。
+         */
+        fun vendorTakesOver(tune: HapticTune?, keyUp: Boolean, light: Boolean): Boolean =
+            tune != null && !keyUp && !light
+
+        /**
+         * 这一步实际要给马达通电多少毫秒。厂商通道接管时一律 0：波形自己决定长短，
+         * 再叠上用户设的毫秒数就是让线性马达持续通电，听感成了一个「嗡」——用户报的就是这个问题。
+         * 跟随系统时也不带毫秒数（那里的值是「启用」模式才生效的残留）。
+         */
+        fun effectiveDuration(
+            custom: Boolean, vendorTakesOver: Boolean, useLong: Boolean, press: Long, longPress: Long
+        ): Long = when {
+            !custom -> 0L
+            vendorTakesOver -> 0L
+            useLong -> longPress
+            else -> press
+        }
+
         /** 按键触感按三星实测调过（原语 click/tick、转子马达 45 ms）；其他厂商默认交给系统按键触感。 */
         fun isSamsungTuned(vendor: DeviceVendor): Boolean = vendor == DeviceVendor.SAMSUNG
 
@@ -153,13 +187,29 @@ class FeedbackManager(private val context: Context) {
             (!custom || !primitivesSupported)
 
         /**
-         * 「启用」模式的振动标成触摸反馈（USAGE_TOUCH）。不标时系统按「未知用途」处理，原生 Android 把它归到
-         * 媒体振动的强度；媒体振动关着或很弱的机型就一下都不震（用户反馈 11-16：魅族 21，Flyme 12.6，
-         * 「启用」并调振幅 80 后完全不震，「跟随系统」能震。原因未真机确认）。
-         * 系统触感关着时触摸反馈会被系统拦掉，这时照旧不标，「启用」仍能强制震。三星按实测调过，不改。
+         * 触摸反馈用途的值（18）。API 33 才有 VibrationAttributes.USAGE_TOUCH 这个名字，这里写数值：
+         * minSdk 28 上引用名字会触发 NewApi，而可用性已经由 [AndroidPlatform.touchVibrationUsage] 把关。
          */
-        fun enabledUsesTouchUsage(enabled: Boolean, samsungTuned: Boolean, systemHapticEnabled: Boolean): Boolean =
-            enabled && !samsungTuned && systemHapticEnabled
+        const val HAPTIC_USAGE_TOUCH = 0x12
+
+        /**
+         * 「物理模拟」用途的值。同上，API 33 才有这个名字（[VibrationAttributes.USAGE_PHYSICAL_EMULATION]）。
+         */
+        const val HAPTIC_USAGE_PHYSICAL_EMULATION = 0x22
+
+        /**
+         * 这一步该给振动标哪种用途，`-1` 表示不标（交给系统默认）。一条振动只能有一个控制源。
+         *
+         * 「跟随系统」标触摸反馈：用户就是想让系统的强度滑杆管这一下。
+         * 「启用」改用物理模拟：同样是反馈类，不会被当成媒体振动而静音（魅族 21 上有人因为不标而不震），
+         * 但它不吃触摸强度那根滑杆。两边都生效叠在一起，设置里调一半到手只剩三成，那是双重衰减。
+         * 系统触感关着时不标，保留「启用」强制震的能力；三星按实测调过，不改。
+         */
+        fun hapticUsageFor(mode: HapticMode, samsungTuned: Boolean, systemHapticEnabled: Boolean): Int = when {
+            mode == HapticMode.FollowingSystem -> HAPTIC_USAGE_TOUCH
+            mode == HapticMode.Enabled && !samsungTuned && systemHapticEnabled -> HAPTIC_USAGE_PHYSICAL_EMULATION
+            else -> -1
+        }
 
         /** 声音线程卡住后才轮到的按键音不再补放：迟到一大截的一串声音比没有更乱。 */
         const val STALE_SOUND_MS = 150L
@@ -250,13 +300,15 @@ class FeedbackManager(private val context: Context) {
                     "effectTick=${vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK)} amp=$hasAmplitudeControl"
             )
         }
-        // 触感通道在这里定一次。小米（HyperOS）上有私有触感类时直连，用厂商给键盘调的波形；
-        // 其余机型 hapticChannel 保持 SYSTEM，后面的按键路径与改动前完全一致。
-        miuiProbe = MiuiHaptics.probe(AndroidPlatform.vendor)
-        hapticChannel = MiuiHaptics.channelFor(AndroidPlatform.vendor, miuiProbe?.available == true)
+        // 触感通道在这里定一次。tune 决定按键走不走厂商波形（小米连续强度，OPPO/魅族/华为/锤子按档），
+        // 为 null 就是继续走 AOSP 公共路径。带 context 探测：OPPO 只验类会谎报可用，拿不到系统服务时应该落回系统通道。
+        hapticProfile = VendorHaptics.profile(AndroidPlatform.vendor, context)
+        pressLevel = SettingsPreferences.getVibrationPressLevel(context)
+        longPressLevel = SettingsPreferences.getVibrationLongPressLevel(context)
         android.util.Log.i(
             "FeedbackManager",
-            "haptics channel=$hapticChannel miui=${miuiProbe?.available} effect=${miuiProbe?.effectId}"
+            "haptics channel=${hapticProfile.channel} tune=${tuneLabel(hapticProfile.tune)} " +
+                "level=$pressLevel/$longPressLevel"
         )
         soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
         initSoundPool()
@@ -276,8 +328,9 @@ class FeedbackManager(private val context: Context) {
             handler.post { soundPool?.release(); soundPool = null }
             handler.looper.quitSafely()
         }
-        miuiHandle?.release()
-        miuiHandle = null
+        vendorHandleCache?.release()
+        vendorHandleCache = null
+        vendorHandleTried = false
         feedbackScope.cancel()
     }
 
@@ -361,6 +414,8 @@ class FeedbackManager(private val context: Context) {
                 "vibration_long_press_duration" -> longPressDuration = SettingsPreferences.getVibrationLongPressDuration(context).toLong()
                 "vibration_press_amplitude" -> pressAmplitude = SettingsPreferences.getVibrationPressAmplitude(context)
                 "vibration_long_press_amplitude" -> longPressAmplitude = SettingsPreferences.getVibrationLongPressAmplitude(context)
+                "vibration_press_level" -> pressLevel = SettingsPreferences.getVibrationPressLevel(context)
+                "vibration_long_press_level" -> longPressLevel = SettingsPreferences.getVibrationLongPressLevel(context)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
@@ -423,7 +478,6 @@ class FeedbackManager(private val context: Context) {
         // 自定义时长、振幅只在「启用」模式下显示，跟随系统时不使用残留值。
         val custom = hapticMode == HapticMode.Enabled
         val useLong = longPress || (deleteRepeat && (longPressDuration != 0L || longPressAmplitude != 0))
-        val duration = if (!custom) 0L else if (useLong) longPressDuration else pressDuration
         val amplitude = if (!custom) 0 else if (useLong) longPressAmplitude else pressAmplitude
         val hfc: Int = if (longPress) {
             HapticFeedbackConstants.LONG_PRESS
@@ -437,20 +491,23 @@ class FeedbackManager(private val context: Context) {
 
         val light = keyUp || hfc == HapticFeedbackConstants.TEXT_HANDLE_MOVE
 
-        // 小米 HyperOS 直连触感服务：走厂商为键盘调过的波形，与讯飞在小米机型上的做法相同。
-        // 只接管「按下」这一下：长按、抬手、光标步进、手写擦除仍走后面的原链路（它们的触感语义不同，
-        // 强度直通只覆盖短促的按键点击）。duration 已经是「这一步实际要用多少毫秒」：跟随系统时是 0，
-        // 「启用」里没调过时长也是 0，用户调过按键时长或调过长按时长（长按、连删走 longPressDuration）
-        // 时它非 0，那时这段毫秒数是他明确设定的，退回 oneShot 尊重它。
-        val miuiKeyPress = hapticChannel == HapticChannel.MIUI && duration == 0L &&
-            type != KeyFeedbackType.CURSOR_STEP && type != KeyFeedbackType.HANDWRITING_ERASE &&
-            !keyUp && !longPress
-        if (miuiKeyPress) {
-            val handle = miuiHandle ?: MiuiHapticHandle(context).also { miuiHandle = it }
-            val intensity = MiuiHaptics.intensityFor(if (custom) amplitude else 0)
-            if (handle.playKey(intensity)) return
-            // 反射没走通（HyperOS 改了类名或签名）就这一下降级到原链路，不改 hapticChannel，
-            // 免得一次偶发失败把整条通道永久废掉。
+        // 该不该交给厂商通道，要在算 duration 之前定：它接管时 duration 必须是 0（见 effectiveDuration）。
+        val takeover = vendorTakesOver(hapticProfile.tune, keyUp, light)
+        val duration = effectiveDuration(custom, takeover, useLong, pressDuration, longPressDuration)
+
+        // 厂商通道接管按下、长按、连删这一整类键盘点击：走厂商为键盘调过的波形，与讯飞在小米机型上的做法相同。
+        // 抬手和光标步进（light）留在原链路：它们本来就是更轻的触感，交给系统原语（TICK）比被键盘点击波形盖掉更合语义。
+        if (takeover) {
+            val handle = ensureVendorHandle()
+            if (handle != null) {
+                // 档位和时长取的不是同一个条件：连删属于长按行为，用户调了长按档就该吃长按档；
+                // 而 useLong 只表示「用户明确调过长按时长或振幅」，没调过时连删的时长仍跟按下一致。
+                val level = if (longPress || deleteRepeat) longPressLevel else pressLevel
+                // 只有小米把 intensity 当连续强度用，其余四家忽略它（各自的 handle 只认 level）。
+                if (handle.play(view, level, amplitude)) return
+                // 这一下没发出去（ROM 改了类或签名、魅族没有可用的 View）就当次降级到原链路；
+                // 不清 vendorHandleCache，免得一次偶发失败把整条通道永久废掉。
+            }
         }
         if (prefersSystemHaptic(bypassSystemKeyHaptic, custom, duration, amplitude, primitivesSupported, systemEnabled)) {
             if (view.performHapticFeedback(hfc, systemHapticFlags())) return
@@ -476,6 +533,20 @@ class FeedbackManager(private val context: Context) {
                 if (hasAmplitudeControl && amplitude != 0) amplitude else VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
             view.performHapticFeedback(hfc, systemHapticFlags())
+        }
+    }
+
+    /**
+     * 取厂商通道句柄，第一次真要用时才建。建不出来返回 null，调用方当次降级。
+     * 用 [vendorHandleTried] 标记试过：建不出来就整轮不再重试，每下按键都重跑一遍反射和构造没有意义。
+     */
+    private fun ensureVendorHandle(): VendorHapticHandle? {
+        vendorHandleCache?.let { return it }
+        return synchronized(this) {
+            vendorHandleCache ?: if (vendorHandleTried) null else {
+                vendorHandleTried = true
+                VendorHaptics.create(hapticProfile, context)?.also { vendorHandleCache = it }
+            }
         }
     }
 
@@ -550,14 +621,13 @@ class FeedbackManager(private val context: Context) {
     }
 
     /**
-     * 跟随系统时标记为触摸反馈，随系统“触摸互动”强度；强制启用时不受系统开关影响。
-     * 「启用」在非三星机型上、系统触感开着时也标成触摸反馈（[enabledUsesTouchUsage]）。
+     * 给这次振动标用途。跟随系统标触摸反馈，跟随系统那根强度滑杆；「启用」标物理模拟，
+     * 用户在自己设置里调的强度不再被系统缩一次。不标用途时交给系统默认处理。
      */
     private fun vibrateTouch(effect: VibrationEffect) {
-        val touchUsage = hapticMode == HapticMode.FollowingSystem ||
-            enabledUsesTouchUsage(hapticMode == HapticMode.Enabled, samsungTuned, systemHapticEnabled())
-        if (touchUsage && AndroidPlatform.touchVibrationUsage) {
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+        val usage = hapticUsageFor(hapticMode, samsungTuned, systemHapticEnabled())
+        if (usage >= 0 && AndroidPlatform.touchVibrationUsage) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(usage))
         } else {
             vibrator.vibrate(effect)
         }
@@ -568,6 +638,12 @@ class FeedbackManager(private val context: Context) {
         if (!vibrator.hasVibrator()) return
         val custom = hapticMode == HapticMode.Enabled
         val pressAmp = if (custom) pressAmplitude else 0
+        // 厂商通道可用时先走它。这条路径没有 View：魅族句柄靠 View 发，会返回 false，
+        // 自然落回下面的原链路，是预期行为，不特判。
+        if (hapticProfile.tune != null) {
+            val handle = ensureVendorHandle()
+            if (handle != null && handle.play(null, pressLevel, pressAmp)) return
+        }
         if (vibratePrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, pressAmp)) return
         if (!samsungTuned && pressAmp == 0 && !(custom && pressDuration != 0L) &&
             vibratePredefined(VibrationEffect.EFFECT_CLICK)) return

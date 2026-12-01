@@ -29,7 +29,8 @@ data class AppReleaseAsset(
 
 /**
  * 不需要自己的服务器：版本信息直接取维护者自己仓库（H-i-m-s/CfIME）的 GitHub Releases。
- * 安装包发布在维护者自己的仓库里，模型（models）仍在原作者的仓库；只认 x.y.z 标签，草稿和预发布不算。
+ * 安装包发布在维护者自己的仓库里，模型（models）仍在原作者的仓库；只认数字版本标签，草稿和预发布不算。
+ * 三段跟上游（1.15.108），第四段是同一上游版本上的自修轮次（1.15.108.1）；两位以下不算版本号，多出来的位按数值继续比。
  *
  * 国内常连不上 GitHub：发布时 scripts/store/sync_modelscope.py app 把同一版安装包传到魔搭 TensorFlow/cfime-app 的 app/<版本>/，
  * 再写 app/releases.json（格式和 GitHub 发布列表相同，只有最新一版）。两边的安装包逐字节相同。
@@ -69,7 +70,8 @@ object AppUpdateCatalog {
 
     fun isStoreInstaller(installer: String?): Boolean = installer in STORE_INSTALLERS
 
-    private val androidTag = Regex("""^v?(\d+\.\d+\.\d+)$""")
+    // 三段的版本号跟上游，第四段是自己在上游同一版上的修复轮次；缺位比较时按 0 算，所以 1.15.108.1 排在 1.15.108 之后、1.15.109 之前。
+    private val androidTag = Regex("""^v?(\d+(?:\.\d+){2,})$""")
     // CfIME-1.14.156-arm64-v8a.apk / CfIME-1.14.156-full-arm64-v8a.apk（1.14.72 里的完整版文件名是 1.14.73）。
     private val apkName = Regex("""^CfIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$""")
     private val json = Json { ignoreUnknownKeys = true }

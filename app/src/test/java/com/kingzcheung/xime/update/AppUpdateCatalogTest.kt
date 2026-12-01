@@ -81,10 +81,48 @@ class AppUpdateCatalogTest {
         assertFalse(AppUpdateCatalog.isNewer("models", "1.0.0"))
     }
 
+    // 三段跟上游，第四段是同一上游版本上的自修轮次。
+    @Test
+    fun fourthNumberSitsBetweenUpstreamVersions() {
+        assertTrue(AppUpdateCatalog.isNewer("1.15.108.1", "1.15.108"))
+        assertTrue(AppUpdateCatalog.isNewer("1.15.108.9", "1.15.108.1"))
+        assertFalse(AppUpdateCatalog.isNewer("1.15.108.9", "1.15.109"))
+        assertTrue(AppUpdateCatalog.isNewer("1.15.109", "1.15.108.9"))
+        assertFalse(AppUpdateCatalog.isNewer("1.15.108", "1.15.108.0"))
+    }
+
+    @Test
+    fun fourPartReleaseIsOffered() {
+        val list = "[" + listOf(
+            release("1.15.108", asset("CfIME-1.15.108-arm64-v8a.apk")),
+            release("1.15.108.1", asset("CfIME-1.15.108.1-arm64-v8a.apk")),
+        ).joinToString(",") + "]"
+        val latest = AppUpdateCatalog.latest(list, full = false, abis = listOf("arm64-v8a"))!!
+        assertEquals("1.15.108.1", latest.version)
+        assertEquals("CfIME-1.15.108.1-arm64-v8a.apk", latest.asset!!.name)
+    }
+
+    @Test
+    fun fourPartReleaseLosesToNewerUpstream() {
+        val list = "[" + listOf(
+            release("1.15.108.2", asset("CfIME-1.15.108.2-arm64-v8a.apk")),
+            release("1.15.109", asset("CfIME-1.15.109-arm64-v8a.apk")),
+        ).joinToString(",") + "]"
+        assertEquals("1.15.109", AppUpdateCatalog.latest(list, false, listOf("arm64-v8a"))!!.version)
+    }
+
+    @Test
+    fun twoPartTagIsNotARelease() {
+        val list = "[" + release("1.15", asset("CfIME-1.15-arm64-v8a.apk")) + "]"
+        assertNull(AppUpdateCatalog.latest(list, false, listOf("arm64-v8a")))
+    }
+
     @Test
     fun apkFileVersion() {
         assertEquals("1.14.156", AppUpdateCatalog.versionOfApk("CfIME-1.14.156-full-arm64-v8a.apk"))
         assertEquals("1.14.156", AppUpdateCatalog.versionOfApk("CfIME-1.14.156-arm64-v8a.apk.part"))
+        assertEquals("1.15.108.1", AppUpdateCatalog.versionOfApk("CfIME-1.15.108.1-arm64-v8a.apk"))
+        assertEquals("1.15.108.1", AppUpdateCatalog.versionOfApk("CfIME-1.15.108.1-full-arm64-v8a.apk"))
         assertNull(AppUpdateCatalog.versionOfApk("other.apk"))
     }
 

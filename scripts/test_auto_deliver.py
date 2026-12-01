@@ -221,6 +221,10 @@ class PureTests(unittest.TestCase):
         with self.assertRaises(m.DeliveryError): m.parse_version('versionCode = 1\nversionCode = 2\nversionName = "1.2.3"')
     def test_bad_version_limit(self):
         with self.assertRaises(m.DeliveryError): m.parse_version('versionCode = 9999999999\nversionName = "1.2.3"')
+    def test_four_part_version(self):
+        self.assertEqual(m.parse_version('versionCode = 123\nversionName = "1.15.108.1"\n'),('1.15.108.1',123))
+    def test_five_part_version_rejected(self):
+        with self.assertRaises(m.DeliveryError): m.parse_version('versionCode = 123\nversionName = "1.15.108.1.1"')
     def test_single_device(self): self.assertEqual(m.choose_device('List of devices attached\nABC\tdevice\n'),'ABC')
     def test_no_device(self):
         with self.assertRaises(m.DeliveryError): m.choose_device('List of devices attached\n')

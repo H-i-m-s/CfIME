@@ -65,6 +65,9 @@ zipformer识别测试.txt
 .gitignore
 开发常用命令.md
 .codex-artifacts/
+# 预编译原生库：二进制不进仓库（F-Droid 可重复构建会拦下来），来源与哈希见 tools/prebuilt/MANIFEST.md
+/tools/prebuilt/*/*
+!/tools/prebuilt/MANIFEST.md
 # 私人释义补充包：打包器临时放入，只进“装到我的设备”，不得提交
 app/src/main/assets/gloss/cyime_gloss-private.tsv
 # CyLM files staged by the packager for 装到我的设备 only (scripts/packager/config.json cylm).
@@ -100,8 +103,8 @@ hs_err_pid*.log
 /tools/handwriting_training/fewshot_eval.py
 /tools/handwriting_training/read_samples.py
 
-# 参考项目副本，不进仓库（12-01）：CJIME 等只用于对照实现，不含本项目源码
-/_refs/
+# 参考项目副本，不进仓库：只用于对照实现，不含本项目源码
+/cjime/
 
 # Agent 本地工作约定（CLAUDE.md 不进仓库）
 /CLAUDE.md

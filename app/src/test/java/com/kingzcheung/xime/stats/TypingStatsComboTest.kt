@@ -84,8 +84,7 @@ class TypingStatsComboTest {
         assertTrue(data.combo("kb/x/0", "x") != null)
     }
 
-    @Test
-    fun shareTextHasOnlyBuiltInNamesAndNumbers() {
+    private fun sampleStats(): TypingStatsData {
         val data = TypingStatsData()
         data.combo("kb/zh/pinyin/qwerty", "中文 · 拼音 · 26键")!!.apply {
             counts[Combo.CHARS] = 34_000; counts[Combo.ACTIVE_MS] = 60_000; counts[Combo.ACTIVE_CHARS] = 62
@@ -97,17 +96,103 @@ class TypingStatsComboTest {
         }
         data.combo("voice", "语音")!!.apply { counts[Combo.CHARS] = 900; counts[Combo.DAYS] = 2 }
         data.combo("kb/zh/pinyin/t9", "中文 · 拼音 · 九键")!!.apply { counts[Combo.CHARS] = 5 }
-        val text = TypingStatsText.shareText(data, "手机", "1.15.40")
+        return data
+    }
+
+    /** 一行在分享文字里应当写成的一句话，和卡片上那一行的四个元素一一对应。 */
+    private fun expectedLine(r: SpeedRow): String =
+        "${r.label}：${r.speedText}，${r.detail.replace(" · ", "，")}，占比 ${Math.round(r.ratio * 100)}%"
+
+    @Test
+    fun shareTextHasOnlyBuiltInNamesAndNumbers() {
+        val text = TypingStatsText.shareText(sampleStats(), "手机", "1.15.40", TypingStatsMode.ALL)
         assertEquals("""
             我的 CfIME 打字速度(手机)
-            中文 · 拼音 · 26键：62 字/分，码长 2.8，使用 12 天，3.4 万 字
-            英文 · 26键：180 字母/分，使用 3 天，2,000 字
-            语音：使用 2 天，900 字
+            各输入方式速度
+            中文 · 拼音 · 26键：62 字/分，码长 2.8，使用 12 天，3.4 万 字，占比 100%
+            英文 · 26键：180 字母/分，使用 3 天，2,000 字，占比 6%
+            语音：—，使用 2 天，900 字，占比 3%
+            中文 · 拼音 · 九键：—，使用 0 天，5 字，占比 0%
+            速度按连续输入时间计算；语音按说话时长计算。
             仅含统计数字，不含输入内容 · CfIME 1.15.40
         """.trimIndent(), text)
-        // 不到 100 字的不列，全都不够时照样列
-        assertFalse(text.contains("九键"))
-        val few = TypingStatsData().apply { combo("kb/zh/pinyin/t9", "中文 · 拼音 · 九键")!!.counts[Combo.CHARS] = 5 }
-        assertTrue(TypingStatsText.shareText(few, "平板", "1").contains("中文 · 拼音 · 九键：使用 0 天，5 字"))
+        // 字少的行也照样列出来，分享不再按字数剔除
+        assertTrue(text.contains("中文 · 拼音 · 九键：—，使用 0 天，5 字，占比 0%"))
+        // 打字视图不带语音那一行
+        assertFalse(TypingStatsText.shareText(sampleStats(), "手机", "1", TypingStatsMode.TYPING).contains("语音："))
+    }
+
+    @Test
+    fun shareTextLinesMatchCardRowsInEveryMode() {
+        val data = sampleStats()
+        for (mode in TypingStatsMode.entries) {
+            val rows = speedRows(data, mode)
+            val lines = TypingStatsText.shareText(data, "手机", "1.15.40", mode).lines()
+            assertEquals("我的 CfIME 打字速度(手机)", lines.first())
+            assertEquals(speedRowsTitle(mode), lines[1])
+            assertEquals("仅含统计数字，不含输入内容 · CfIME 1.15.40", lines.last())
+            if (rows.isEmpty()) {
+                assertEquals(4, lines.size)
+                assertEquals(speedRowsEmpty(mode), lines[2])
+            } else {
+                assertEquals(rows.size + 4, lines.size)
+                rows.forEachIndexed { i, r -> assertEquals(expectedLine(r), lines[2 + i]) }
+                assertEquals(speedRowsCaption(mode), lines[lines.size - 2])
+            }
+        }
+    }
+
+    @Test
+    fun allModeVoiceRowCarriesOverallVoiceSpeed() {
+        val data = TypingStatsData()
+        data.add(100, TypingStatsData.Day.VOICE_CHARS, 600)
+        data.add(100, TypingStatsData.Day.VOICE_MS, 60_000)
+        data.combo("voice", "语音")!!.counts[Combo.CHARS] = 600
+        assertEquals(600L, data.voiceSpeed())
+        val row = speedRows(data, TypingStatsMode.ALL).single()
+        assertEquals("语音", row.label)
+        assertEquals("600 字/分", row.speedText)
+        assertTrue(TypingStatsText.shareText(data, "手机", "1", TypingStatsMode.ALL).contains("语音：600 字/分"))
+    }
+
+    @Test
+    fun shareTextOnEmptyDataWritesTheCardEmptyText() {
+        val empty = TypingStatsData()
+        assertEquals(listOf("我的 CfIME 打字速度(手机)", "各输入方式速度",
+            "暂无数据。按语言、方案、布局分别统计。", "仅含统计数字，不含输入内容 · CfIME 1"),
+            TypingStatsText.shareText(empty, "手机", "1", TypingStatsMode.ALL).lines())
+        val voice = TypingStatsText.shareText(empty, "手机", "1", TypingStatsMode.VOICE).lines()
+        assertEquals("语音来源速度", voice[1])
+        assertEquals("暂无语音记录。", voice[2])
+    }
+
+    @Test
+    fun speedRowsKeepEveryRowAndMeasureRatioAgainstLargestRow() {
+        val data = TypingStatsData()
+        repeat(12) { i -> data.combo("kb/x/$i", "行$i")!!.counts[Combo.CHARS] = i * 10L + 1 }
+        val rows = speedRows(data, TypingStatsMode.TYPING)
+        assertEquals(12, rows.size)
+        assertEquals("行11", rows.first().label)
+        assertEquals("行0", rows.last().label)
+        assertEquals(1.0, rows.first().ratio, 1e-9)
+        assertEquals(1.0 / 111, rows.last().ratio, 1e-9)
+        assertTrue(TypingStatsText.shareText(data, "手机", "1", TypingStatsMode.TYPING).contains("行0："))
+    }
+
+    @Test
+    fun voiceModeListsEveryVoiceRouteWithItsOwnSpeed() {
+        val data = TypingStatsData()
+        data.addVoice(100, 9, 600, VoiceStatsRoute.plugin("stt_a", "某插件"), 60_000)
+        data.addVoice(100, 9, 40, VoiceStatsRoute.LOCAL, 10_000)
+        val rows = speedRows(data, TypingStatsMode.VOICE)
+        assertEquals(listOf("某插件", "本地"), rows.map { it.label })
+        assertEquals(listOf("600 字/分", "240 字/分"), rows.map { it.speedText })
+        assertEquals(listOf("使用 1 天 · 600 字", "使用 1 天 · 40 字"), rows.map { it.detail })
+        assertEquals(1.0, rows[0].ratio, 1e-9)
+        assertEquals(40.0 / 600, rows[1].ratio, 1e-9)
+        val lines = TypingStatsText.shareText(data, "手机", "1", TypingStatsMode.VOICE).lines()
+        assertEquals("某插件：600 字/分，使用 1 天，600 字，占比 100%", lines[2])
+        assertEquals("某插件：600 字/分，使用 1 天，600 字，占比 100%", expectedLine(rows[0]))
+        assertEquals("语速按连续说话时长计算。", lines[lines.size - 2])
     }
 }

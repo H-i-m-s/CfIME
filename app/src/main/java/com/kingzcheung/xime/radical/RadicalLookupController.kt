@@ -207,7 +207,9 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             candidateActions = emptyList(),
             inputText = shown,
             preeditText = shown,
-            isComposing = false,
+            // 必须为 true：候选栏只在「正在组字」时显示候选区（CandidateBarState.from 的分支条件），
+            // 写成 false 会掉到 Idle，拆字候选和编码都不显示。
+            isComposing = true,
             hasNextPage = false,
             hasPrevPage = false,
             associationCandidates = emptyList(),

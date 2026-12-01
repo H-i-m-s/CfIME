@@ -302,7 +302,33 @@ object SettingsPreferences {
 
     fun getToolbarButtons(context: Context): List<String> {
         val raw = getPrefs(context).getString(KEY_TOOLBAR_BUTTONS, DEFAULT_TOOLBAR_BUTTONS) ?: DEFAULT_TOOLBAR_BUTTONS
-        return com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(raw.split(",").filter { it.isNotEmpty() })
+        val ids = com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(raw.split(",").filter { it.isNotEmpty() })
+        return placeRadicalLookupOnce(context, ids) ?: ids
+    }
+
+    private const val KEY_RADICAL_LOOKUP_PLACED = "quick_actions_radical_lookup_toolbar_inserted"
+
+    /**
+     * 拆字按钮第一次出现时插进工具栏一次，放在剪贴板后面；之后用户拖到哪里、或删掉它，都不再动。
+     * 只有保存过自定义工具栏的人会走到这里（没保存过的直接用默认列表，里面已经有它）。
+     * 返回插入后的列表，不需要插入时返回 null。
+     */
+    private fun placeRadicalLookupOnce(context: Context, toolbar: List<String>): List<String>? {
+        val prefs = getPrefs(context)
+        if (prefs.getBoolean(KEY_RADICAL_LOOKUP_PLACED, false)) return null
+        val id = com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id
+        val editor = prefs.edit().putBoolean(KEY_RADICAL_LOOKUP_PLACED, true)
+        if (id in toolbar) {
+            editor.apply()
+            return null
+        }
+        val after = com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD.id
+        val at = toolbar.indexOf(after).takeIf { it >= 0 }?.plus(1) ?: toolbar.size
+        val next = com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(
+            toolbar.toMutableList().apply { add(at, id) },
+        )
+        editor.putString(KEY_TOOLBAR_BUTTONS, next.joinToString(",")).apply()
+        return next
     }
 
     fun setToolbarButtons(context: Context, buttons: List<String>) {

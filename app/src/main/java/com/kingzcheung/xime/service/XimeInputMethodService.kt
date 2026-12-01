@@ -242,6 +242,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         private const val HANDWRITING_RELEASE_DELAY_MS = 30_000L
         /** 收起后多久让键盘界面停下：收起动画和收起时的界面清理都在这之内做完。 */
         private const val HIDDEN_QUIET_DELAY_MS = 1_500L
+        /** 键盘收起后多久放掉高刷票：要等下滑动画走完，撤早了那一段整屏掉回低档。 */
+        private const val HIGH_REFRESH_RELEASE_DELAY_MS = 400L
         private const val VOICE_PILL_SHOW_TIMEOUT_MS = 1500L
         /** 悬浮条出现、上一段收尾后稍等再开麦：避开键盘弹出动画和发送后输入框的重启。 */
         private const val VOICE_PILL_RESUME_DELAY_MS = 500L
@@ -4400,6 +4402,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.gloss.CandidateGlossary.prepare(this)
         // 通讯录插件：启用且授权时后台读入（只在内存），关了就丢掉。
         com.kingzcheung.xime.contacts.ContactSuggestions.sync(this)
+        // 键盘弹出来就要最高刷新率，收起（onFinishInputView / onWindowHidden）才放：用户 11-30 要求打字全程高刷。
+        holdHighRefreshForKeyboard()
     }
 
     /** 手写上次是全屏就直接全屏打开（11-05）；首次和上次半屏都照旧半屏。 */
@@ -4830,6 +4834,30 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      */
     private var floatingWindowMoving = false
 
+    /** 键盘这次显示是否已经持有高刷票：onStartInputView 会重复调，计数不能跟着重复。 */
+    private var keyboardHighRefreshHeld = false
+
+    /** 撤票的延后任务：收起动画还没走完就撤，下滑那一段会掉到 60；弹出时取消。 */
+    private val releaseHighRefreshAfterHide = Runnable { releaseHighRefreshForKeyboard() }
+
+    private fun holdHighRefreshForKeyboard() {
+        mainHandler.removeCallbacks(releaseHighRefreshAfterHide)
+        if (keyboardHighRefreshHeld) return
+        keyboardHighRefreshHeld = true
+        com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.acquire()
+    }
+
+    private fun releaseHighRefreshForKeyboard() {
+        if (!keyboardHighRefreshHeld) return
+        keyboardHighRefreshHeld = false
+        com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.release()
+    }
+
+    private fun scheduleHighRefreshRelease() {
+        mainHandler.removeCallbacks(releaseHighRefreshAfterHide)
+        mainHandler.postDelayed(releaseHighRefreshAfterHide, HIGH_REFRESH_RELEASE_DELAY_MS)
+    }
+
     private val highRefreshVote: (Boolean) -> Unit = { on ->
         setHighRefresh(on)
         if (floatingWindowMoving != on) {
@@ -4840,25 +4868,37 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     /**
-     * 拖动期间给输入法窗口投「同分辨率最高刷新率」的票，松手撤票（见 [com.kingzcheung.xime.ui.keyboard.ImeHighRefresh]）。
-     * 原来输入法窗口不投票，有的系统就按 60 帧甚至更低给，拖悬浮窗一顿一顿（用户 11-19）。
+     * 给输入法窗口投「同分辨率最高刷新率」的票，off 时撤票（见 [com.kingzcheung.xime.ui.keyboard.ImeHighRefresh]）。
+     * 原来输入法窗口不投票，有的系统就按 60 帧甚至更低给（用户 11-19 拖动一顿一顿，11-30 键盘本身也掉到 60）。
+     *
+     * 三种说法一起给：窗口的 preferredRefreshRate、preferredDisplayModeId，加上直接给画面报帧率。
+     * 前两个是早先的表达方式，官方从 Android 11 起不推荐；第三个是 Android 12 起的正路。
+     * HyperOS 实测只收下前两个字段却不采纳（窗口已经指向 120 的模式，屏幕仍按 60 合成），所以第三种少不了。
      */
+    @Suppress("DEPRECATION")
     private fun setHighRefresh(on: Boolean) {
         val win = window?.window ?: return
         runCatching {
-            val wanted = if (!on) 0 else {
-                @Suppress("DEPRECATION")
-                val display = (win.decorView.display ?: (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay)
-                    ?: return
-                fun android.view.Display.Mode.toMode() = com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.Mode(
-                    modeId, physicalWidth, physicalHeight, refreshRate)
-                com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.highestModeId(display.mode.toMode(),
-                    display.supportedModes.map { it.toMode() }) ?: return
-            }
+            val display = win.decorView.display
+                ?: (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay
+                ?: return
+            fun android.view.Display.Mode.toMode() = com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.Mode(
+                modeId, physicalWidth, physicalHeight, refreshRate)
+            val best = if (!on) null else com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.highestOf(
+                display.mode.toMode(), display.supportedModes.map { it.toMode() }) ?: return
+
+            val rate = best?.refreshRate ?: 0f
+            val modeId = best?.id ?: 0
             val lp = win.attributes
-            if (lp.preferredDisplayModeId == wanted) return
-            lp.preferredDisplayModeId = wanted
-            win.attributes = lp
+            val changed = lp.preferredRefreshRate != rate || lp.preferredDisplayModeId != modeId
+            if (changed) {
+                lp.preferredRefreshRate = rate
+                lp.preferredDisplayModeId = modeId
+                win.attributes = lp
+            }
+            com.kingzcheung.xime.platform.WindowFrameRate.vote(win, best?.refreshRate)
+            // 换机、升级系统之后要能一眼看出到底生效没有：记的是投票之后系统当前的真实刷新率。
+            FileLogger.w(TAG, "high refresh on=$on vote=${rate}Hz changed=$changed actual=${display.refreshRate}Hz")
         }.onFailure { FileLogger.w(TAG, "high refresh vote failed: ${it.message}") }
     }
 
@@ -4944,6 +4984,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        scheduleHighRefreshRelease()
         // 长按气泡符号编辑面板属于这一次输入会话：收起就收掉，不写盘；下次打开不会自己浮出来。
         LongPressBubbleEditorHost.close()
         LongPressBubbleEditTextHolder.editText = null
@@ -5027,6 +5068,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        scheduleHighRefreshRelease()
         // 返回手势收起输入法时 onFinishInputView 不一定走：窗口藏起来也收掉面板和输入框。
         LongPressBubbleEditorHost.close()
         LongPressBubbleEditTextHolder.editText = null
@@ -5698,10 +5740,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     override fun onDestroy() {
         ImeServiceLiveness.alive = false
         if (EnterProbe.service?.get() === this) EnterProbe.service = null
+        // 服务销毁时把自己那份票真放掉，否则计数器停在 1，下次服务起来还没弹键盘就先投了票。
+        // 先摘回调、再摘投票入口，最后放票：这样 release 不会反过来再走一遍 highRefreshVote 去碰已销毁的键盘。
+        mainHandler.removeCallbacks(releaseHighRefreshAfterHide)
+        val hadKeyboardVote = keyboardHighRefreshHeld
+        keyboardHighRefreshHeld = false
         if (com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply === highRefreshVote) {
-            setHighRefresh(false)
             com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply = null
+            setHighRefresh(false)
         }
+        // 只放自己那一票：拖动中拖着的票不归这里管。
+        if (hadKeyboardVote) com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.release()
         if (rimeEngine.onSchemaSwitched === schemaSwitchPrefetch) rimeEngine.onSchemaSwitched = null
         KeyboardPanelLaunch.previewVisible = false
         com.kingzcheung.xime.runtime.adaptation.CpuBenchmarkRunner.keyboardShown = false

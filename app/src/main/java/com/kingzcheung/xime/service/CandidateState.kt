@@ -51,6 +51,11 @@ data class CandidateState(
      * 计算器引擎不是界面状态，界面按它判断会停在旧值：长算式被当成打字候选，展开页是空的（GitHub #289）。
      */
     val calculatorCandidates: List<String> = emptyList(),
+    /**
+     * 这一组候选来自 App 侧的拆字查询（工具栏「拆字」），引擎里没有它们：
+     * 点选不能走 selectCandidate*，上屏要另开一条路（见 RadicalLookupController）。
+     */
+    val isRadicalLookup: Boolean = false,
 ) {
     /** 候选栏现在放的是不是计算器结果。 */
     val showsCalculator: Boolean get() = calculatorCandidates.isNotEmpty() && calculatorCandidates == candidates

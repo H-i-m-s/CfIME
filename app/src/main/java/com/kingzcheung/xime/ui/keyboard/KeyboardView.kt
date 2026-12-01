@@ -109,6 +109,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.resolveToolbarButtonItem
 import com.kingzcheung.xime.rime.T9InputController
+import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.CandidateStrokePick
 import com.kingzcheung.xime.service.highlightedCandidateIndex
@@ -1070,6 +1071,9 @@ fun KeyboardView(
                 is ToolbarButtonItem.Builtin -> when (item.button) {
                     ToolbarButton.EMOJI -> ({ viewModel.toggleOverlay(OverlayRoute.Emoji) })
                     ToolbarButton.CLIPBOARD -> ({ viewModel.toggleOverlay(OverlayRoute.Clipboard(0)) })
+                    // 拆字：进入/退出 App 侧的拆字模式。编码、候选和按键分流全在服务层，
+                    // 候选栏由服务层发布的状态刷新；没有这条回调时不出这个入口（点了也没处可去）。
+                    ToolbarButton.RADICAL_LOOKUP -> callbacks.onRadicalLookupToggle?.let { toggle -> ({ toggle() }) } ?: return null
                     ToolbarButton.OCR -> ({
                         com.kingzcheung.xime.ocr.OcrGallerySelection.uri.value = null
                         viewModel.toggleOverlay(OverlayRoute.Ocr)
@@ -1503,6 +1507,10 @@ fun KeyboardView(
             val shiftModeNow by viewModel.shiftMode.collectAsStateWithLifecycle()
             val glossSwap = glossChinese &&
                 CandidateGlossary.swapHeld(shiftModeNow == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
+            // 拆字注音：展开态这一行用的是展开页数据（railExpanded），注释里已经是读音（见 RadicalReading），
+            // 释义／Shift 对调不能再顶掉它；没注入读音时这个值也是 false，原路不变。
+            val radicalReadingExpandedBar = expandedDataMode &&
+                shouldShowInExpanded(LocalContext.current, cs.inputText)
             // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
             // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
             // first 是同一套用法。
@@ -1546,7 +1554,7 @@ fun KeyboardView(
                 cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
                 hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
                 liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
-                strokeBarFilter,
+                strokeBarFilter, radicalReadingExpandedBar,
             ) {
                 if (sentenceEdit != null) {
                     val owner = sentenceEdit!!
@@ -1593,6 +1601,8 @@ fun KeyboardView(
                     else strokeBarFilter.map { cs.candidates[it] } to
                         strokeBarFilter.map { cs.candidateComments.getOrNull(it).orEmpty() }
                     val (shownTexts, shownComments) = when {
+                        // 拆字读音（位置候选旁边／只在展开页）：这一行就是展开页的第一行，与页面其余候选同一规矩。
+                        radicalReadingExpandedBar -> keptTexts to keptComments
                         glossSwap -> CandidateGlossary.swapped(keptTexts, keptComments)
                         glossChinese -> keptTexts to CandidateGlossary.annotate(keptTexts, keptComments)
                         else -> keptTexts to keptComments
@@ -1985,10 +1995,13 @@ fun KeyboardView(
                 // 仅过滤并保留引擎索引；换行在候选区测得实际可用宽度后进行。
                 val glossExpanded = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
                 val expandedGlossRevision = CandidateGlossary.revision
+                // 拆字注音：展开页这批候选的注释已被服务层换成读音（见 RadicalReading.shouldShowInExpanded），
+                // 英文释义不能再顶掉它。
+                val radicalReadingExpanded = shouldShowInExpanded(LocalContext.current, cs.inputText)
                 // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
                 val strokePagePrefix = candidateStrokeChars.value
                 val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded,
-                    expandedGlossRevision, strokePagePrefix, candidateStrokeTable) {
+                    expandedGlossRevision, strokePagePrefix, radicalReadingExpanded, candidateStrokeTable) {
                     val base = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
                     // 展开页再接一层笔画筛（首字前缀，和收起态同一个判定）。码表在界面层，
                     // 不往服务层的分页器里传；筛完仍带全局原索引，点选不用改。
@@ -1999,7 +2012,7 @@ fun KeyboardView(
                     indices.map { gi ->
                         val comment = allExpanded[gi].comment
                         CandidateEntry(allExpanded[gi].text,
-                            if (glossExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
+                            if (glossExpanded && !radicalReadingExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
                     }.let { entries ->
                         // Exclude only the exact rendered prefix; preserve native selection indices.
                         remainingCandidates(entries, visibleBarCandidates)
@@ -2065,6 +2078,7 @@ fun KeyboardView(
                         matchT9Geometry = isT9Layout,
                         qwertyGeometry = candidateQwerty,
                         floating = state.isFloatingMode,
+                        inputText = cs.inputText,
                     ),
                     callbacks = CandidatePageCallbacks(
                         // 展开页里左右划收回：只在「候选滑到头回弹展开」打开时有（11-21 他：默认关，同 1.15.101）。

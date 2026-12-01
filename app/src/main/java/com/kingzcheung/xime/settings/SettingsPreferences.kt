@@ -302,7 +302,33 @@ object SettingsPreferences {
 
     fun getToolbarButtons(context: Context): List<String> {
         val raw = getPrefs(context).getString(KEY_TOOLBAR_BUTTONS, DEFAULT_TOOLBAR_BUTTONS) ?: DEFAULT_TOOLBAR_BUTTONS
-        return com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(raw.split(",").filter { it.isNotEmpty() })
+        val ids = com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(raw.split(",").filter { it.isNotEmpty() })
+        return placeRadicalLookupOnce(context, ids) ?: ids
+    }
+
+    private const val KEY_RADICAL_LOOKUP_PLACED = "quick_actions_radical_lookup_toolbar_inserted"
+
+    /**
+     * 拆字按钮第一次出现时插进工具栏一次，放在剪贴板后面；之后用户拖到哪里、或删掉它，都不再动。
+     * 只有保存过自定义工具栏的人会走到这里（没保存过的直接用默认列表，里面已经有它）。
+     * 返回插入后的列表，不需要插入时返回 null。
+     */
+    private fun placeRadicalLookupOnce(context: Context, toolbar: List<String>): List<String>? {
+        val prefs = getPrefs(context)
+        if (prefs.getBoolean(KEY_RADICAL_LOOKUP_PLACED, false)) return null
+        val id = com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id
+        val editor = prefs.edit().putBoolean(KEY_RADICAL_LOOKUP_PLACED, true)
+        if (id in toolbar) {
+            editor.apply()
+            return null
+        }
+        val after = com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD.id
+        val at = toolbar.indexOf(after).takeIf { it >= 0 }?.plus(1) ?: toolbar.size
+        val next = com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(
+            toolbar.toMutableList().apply { add(at, id) },
+        )
+        editor.putString(KEY_TOOLBAR_BUTTONS, next.joinToString(",")).apply()
+        return next
     }
 
     fun setToolbarButtons(context: Context, buttons: List<String>) {
@@ -648,6 +674,31 @@ object SettingsPreferences {
 
     fun setShowCandidateComments(context: Context, show: Boolean) {
         setCandidateCommentMode(context, if (show) CandidateCommentMode.SHOW else CandidateCommentMode.HIDE)
+    }
+
+    /**
+     * 拆字注音（uU／u'u 拆字时）：候选旁边显不显示这个字的读音（带声调拼音），以及读音放哪。
+     * 只管拆字场景，与候选注释（[candidateCommentMode]、[candidateCommentContent]）互不读取、互不影响。
+     * 位置见 [RadicalReadingPlace]。
+     */
+    const val KEY_RADICAL_READING = "radical_reading"
+    const val KEY_RADICAL_READING_PLACE = "radical_reading_place"
+
+    /** 拆字时显示读音；没存过默认开。 */
+    fun radicalReading(context: Context): Boolean = getPrefs(context).getBoolean(KEY_RADICAL_READING, true)
+
+    fun setRadicalReading(context: Context, value: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_RADICAL_READING, value).apply()
+    }
+
+    /** 读音放哪；没存过或值认不得时按候选旁边（[RadicalReadingPlace.ROW]）。 */
+    fun radicalReadingPlace(context: Context): RadicalReadingPlace {
+        val stored = getPrefs(context).getString(KEY_RADICAL_READING_PLACE, null)
+        return RadicalReadingPlace.entries.firstOrNull { it.name == stored } ?: RadicalReadingPlace.ROW
+    }
+
+    fun setRadicalReadingPlace(context: Context, place: RadicalReadingPlace) {
+        getPrefs(context).edit().putString(KEY_RADICAL_READING_PLACE, place.name).apply()
     }
 
     /** 默认打开（用户 10-31）：打字时候选栏最左边有「<」一键取消编码。手动关过的仍按存下的值。 */

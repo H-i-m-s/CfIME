@@ -59,6 +59,9 @@ import kotlin.math.roundToInt
 import kotlin.math.ceil
 import kotlin.math.floor
 import com.kingzcheung.xime.service.HardwareCursorAnchor
+import com.kingzcheung.xime.handwriting.HanziPinyin
+import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.shouldShowAbove
 
 private const val MAX_VISIBLE_CANDIDATES = com.kingzcheung.xime.service.HARDWARE_PAGE_SIZE
 internal val HardwareCandidateCornerRadius = 8.dp
@@ -110,7 +113,20 @@ fun HardwareKeyboardCandidateBar(
     val reportCovers by rememberUpdatedState(onCoversTyping)
     // 贴底时拼音画在浮条里候选左边（见 HardwareBarSteady.kt）：浮在浮条上方正好压在 App 的输入框上，
     // 还随每个字母变宽、躲光标行上下跳（用户 11-20）。
-    val displayText = if (showPreedit && !bottomDocked) preeditText.ifEmpty { inputText } else ""
+    // 拆字读音（位置二：候选行上方）：这块小卡片本来画编码，拆字注音按这个位置打开时改画当前高亮那个字的读音；
+    // 查不到（生僻字、表还没读进来）照原样画编码。拼音显示关着时读音也照出，只放读音；卡片多大、跟光标走都不变。
+    val radicalContext = LocalContext.current
+    val radicalAboveShown = shouldShowAbove(radicalContext, inputText)
+    val radicalAboveCandidate = candidates.getOrNull(highlightIndex).orEmpty()
+    // 读音表是后台读完的：[HanziPinyin.revision] 一变这一帧就重算；高亮换字时候选字本身就是键（同 CandidateBar）。
+    val radicalAboveReading = remember(radicalAboveShown, radicalAboveCandidate, HanziPinyin.revision) {
+        if (!radicalAboveShown || radicalAboveCandidate.isEmpty()) ""
+        else commentsFor(radicalContext, listOf(radicalAboveCandidate)).firstOrNull().orEmpty()
+    }
+    val displayText = if ((showPreedit || radicalAboveReading.isNotEmpty()) && !bottomDocked) {
+        // 拼音显示关着时这块卡片只放读音，不放编码（拆字自成一套，同屏幕候选栏）。
+        if (showPreedit) radicalAboveReading.ifEmpty { preeditText.ifEmpty { inputText } } else radicalAboveReading
+    } else ""
     if (displayText.isEmpty() && (candidates.isEmpty() || bottomDocked)) {
         LaunchedEffect(Unit) { reportBounds(null); reportPreeditBounds(null); reportCovers(false) }
         return
@@ -275,7 +291,7 @@ fun HardwareKeyboardCandidateBar(
                         Box(Modifier.weight(1f)) {
                             HardwareCandidateRow(candidates, comments, highlightIndex, hasPrevPage, hasNextPage,
                                 visuals, onCandidateSelect, onPrevious, onNext, showNumberLabels, commentsAreGlosses,
-                                onShown = reportFit)
+                                inputText = inputText, onShown = reportFit)
                         }
                         if (candidates.size > 1) KeyboardToolbarButton({ expanded = true }, Color.Transparent,
                             modifier = Modifier.testTag("hardware-candidate-expand")) {
@@ -337,6 +353,8 @@ internal fun HardwareCandidateRow(
     onCandidateSelect: ((Int) -> Unit)?, onPrevious: (() -> Unit)?, onNext: (() -> Unit)?,
     showNumberLabels: Boolean = true,
     commentsAreGlosses: Boolean = false,
+    /** 当前键入串（拆字 uU／u'u 判断用，同 FixedCandidateStrip 的该参数）；不传就当不是拆字。 */
+    inputText: String = "",
     /** 画了哪些候选、其中前几个完整显示（窄工具条放不下 10 个时翻页按它走）。 */
     onShown: ((List<String>, Int) -> Unit)? = null,
 ) {
@@ -352,6 +370,7 @@ internal fun HardwareCandidateRow(
                 onVisibleCandidatesChanged = { visible -> if (visible.isNotEmpty()) reportShown?.invoke(shownWords, visible.size) }),
             fontSize = SettingsPreferences.getCandidateTextSize(context).sp,
             highlightIndex = highlightIndex, showNumberLabels = showNumberLabels, itemSpacing = 8.dp,
+            inputText = inputText,
             commentsAreGlosses = commentsAreGlosses, glossEdgeCounts = true,
             modifier = Modifier.weight(1f).padding(vertical = 4.dp))
         if (candidates.isNotEmpty() && onPrevious != null && (hasPrevPage || highlightIndex > 0)) {

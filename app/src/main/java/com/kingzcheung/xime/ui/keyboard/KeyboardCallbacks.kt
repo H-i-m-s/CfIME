@@ -130,6 +130,8 @@ data class KeyboardCallbacks(
     val onSwitchSchemaForLayout: ((String) -> Unit)? = null,
     val onHandwritingExpand: ((Boolean) -> Unit)? = null,
     val onHandwritingToggle: (() -> Unit)? = null,
+    /** 工具栏「拆字」：进入/退出拆字模式。按键路由和候选都由服务层的拆字控制器接管，这里只切模式。 */
+    val onRadicalLookupToggle: (() -> Unit)? = null,
     val onToggleSchemaSwitch: ((SchemaSwitchUiState) -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
     val onSwitchKeyboard: (() -> Unit)? = null,

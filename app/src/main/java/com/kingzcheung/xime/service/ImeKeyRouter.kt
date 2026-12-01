@@ -4,8 +4,11 @@ import android.util.Log
 import android.view.KeyEvent
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.keyboard.OverlayRoute
+import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
+import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -78,6 +81,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     @Volatile internal var letterNeighbors: Pair<String, String> = "" to ""
     private val hardwareNavigation = HardwareCandidateNavigation()
     private val hardwareSelectionRevision = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /**
+     * 拆字模式（工具栏「拆字」进入）：编码和候选都在 App 侧，按键不进 Rime。
+     * 挂在路由上而不是做成全局单例，是为了让它跟着服务生灭，不会留下静态引用把服务挂住。
+     */
+    internal val radicalLookup = RadicalLookupController(service)
+
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
         !service.uiState.value.inputTarget.isInternal
 
@@ -1515,6 +1525,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
         // 长按只允许一个待处理重复；每次独立点击仍按原始顺序执行。
         if (key == "delete") {
+            // 拆字模式：退格只删编码最后一个字母，不进 Rime。
+            // 退格在进命令队列之前就被这一处接走（见下面 submit 那段的位置），所以拆字的退格只能在这里接：
+            // 放进队列里那段的话永远轮不到它。编码已经空了就退出模式，这一次退格不再往下走（不退格删应用里的字）。
+            if (radicalLookup.isActive) {
+                if (!radicalLookup.handleBackspace()) radicalLookup.exit()
+                return
+            }
             handleDeleteKey()
             return
         }
@@ -1538,6 +1555,40 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.rimeEngine.discardClearUndo()
             }
             if (usesDirectFieldInput && routeDirectFieldKey(key, isShifted, hardwareEvent)) return@command
+            // 拆字模式（工具栏「拆字」进入）：字母累积成部件码，候选由 App 侧的拆字索引给，按键一个都不进 Rime。
+            // 位置紧接直连输入之后、所有按方案和键盘状态的判断之前：必须抢在字母被当成拼音送进引擎之前接住；
+            // 退格走不到这里（已在上面 "delete" 那处接走），其余键都在这一段分流。
+            if (radicalLookup.isActive) {
+                val handled = when {
+                    // 单个字母：追加一位编码。屏幕键盘和实体键盘都可能送大写进来，统一成小写后接到码上。
+                    key.length == 1 && key[0].isLetter() -> radicalLookup.handleLetter(key[0])
+                    // 清空编码：留在模式里，候选栏回到只有 uU 前缀的样子。
+                    key == "clear_composition" -> {
+                        radicalLookup.handleClear()
+                        true
+                    }
+                    // 空格、回车：上屏第一个候选，上完留在模式里（连着拆几个字不用每次重新点按钮）。
+                    // 编码已经空了（刚上屏完一个字）再按：退出模式，这个键交回原来的逻辑，不吞。
+                    key == "space" || key == "enter" -> if (radicalLookup.currentCandidates.isEmpty()) {
+                        radicalLookup.exit()
+                        false
+                    } else {
+                        radicalLookup.handleSelect(0) { text -> commitSelectedText(text) }
+                        true
+                    }
+                    // 数字 1–9：上屏对应位置的候选。这个位置没有候选就当误触吞掉，不退出模式。
+                    key.length == 1 && key[0] in '1'..'9' -> {
+                        radicalLookup.handleSelect(key[0] - '1') { text -> commitSelectedText(text) }
+                        true
+                    }
+                    // 标点、切换中英、切换键盘等：退出模式，把这些键交回原来的逻辑处理，不吞。
+                    else -> {
+                        radicalLookup.exit()
+                        false
+                    }
+                }
+                if (handled) return@command
+            }
             // 双拼也读一次：辅助码开没开（` 送不送进 Rime）跟着方案走，见 [schemeCodeKey]。
             if (service.uiState.value.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.EXTERNAL,
                     com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) &&
@@ -2467,6 +2518,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         } else {
                             displayCandidates.map { it.text } to displayCandidates.map { it.comment }
                         }
+                        // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音；读音条数与候选不等长
+                        // （表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
+                        val rowComments = if (shouldShow(service, capturedInputText)) {
+                            commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
+                        } else {
+                            filteredComments
+                        }
                         // 秘密输入框（密码/终端）禁英文联想：联想会泄漏输入前缀，
                         // 回删替换也会破坏受限宿主的输入。NO_SUGGESTIONS 只是宿主
                         // 不要内联补全，候选栏联想仍提供（与退格/applyComposition 路径同口径）。
@@ -2474,7 +2532,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         service.candidateState.value = service.candidateState.value.copy(
                             inputText = capturedInputText,
                             candidates = filteredTexts,
-                            candidateComments = filteredComments,
+                            candidateComments = rowComments,
                             isComposing = capturedInputText.isNotEmpty(),
                             associationCandidates = if (deferAssociationClear || secret || ((capturedIsAscii || !service.isChineseMode) && pendingEnglish.isEmpty())) emptyList() else service.candidateState.value.associationCandidates,
                             isShowingRecentClipboard = false,
@@ -3559,9 +3617,33 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.sessionController.refreshInputBoxComposition()
     }
 
+    /**
+     * 工具栏的「拆字」：进/出拆字模式。
+     *
+     * 索引装不上（资源缺失、版本不对）时进入会失败，这里什么都不做，不亮起一个查不出候选的空模式。
+     * 开关之后不调 updateUI：它按引擎的组合重写候选，而拆字候选不是引擎给的，这一下就会把它们抹掉；
+     * 候选栏的刷新由控制器发布候选状态完成。
+     */
+    internal fun toggleRadicalLookup() {
+        if (radicalLookup.isActive) radicalLookup.exit() else radicalLookup.enter(service)
+    }
+
     internal fun selectCandidate(index: Int) {
         if (usesDirectFieldInput && !service.candidateState.value.isShowingRecentClipboard) return
         service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
+
+        // 拆字模式的点选：候选不是引擎给的，不能调 rimeEngine.selectCandidate*（引擎里没有这一条），
+        // 直接取屏上这一个字上屏，上完清编码、刷新候选，留在模式里。写法与下面剪贴板那条分支同一处、同一种形状。
+        val radicalState = service.candidateState.value
+        if (radicalState.isRadicalLookup) {
+            val text = radicalState.candidates.getOrNull(index) ?: return
+            postRimeJob("select") {
+                // 排队期间编码可能被别的键改过：屏上那一条已经不是候选里的同一个字就不上屏。
+                if (radicalLookup.currentCandidates.getOrNull(index) != text) return@postRimeJob
+                radicalLookup.handleSelect(index) { chosen -> commitSelectedText(chosen) }
+            }
+            return
+        }
 
         // 计算器模式（仅在数字/常用符号键盘下生效，防止状态残留导致其他键盘候选词点击异常）
         val layoutState = service.keyboardViewModel.keyboardState.value

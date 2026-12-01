@@ -142,6 +142,10 @@ import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.keyboard.PanelType
 import com.kingzcheung.xime.keyboard.ToolbarAction
+import com.kingzcheung.xime.handwriting.HanziPinyin
+import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.shouldShow
+import com.kingzcheung.xime.rime.shouldShowAbove
 import com.kingzcheung.xime.settings.CandidateCommentMode
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.RecognitionState
@@ -404,8 +408,28 @@ fun CandidateBar(
     val pullLeadingGap = if (swipeExpand && cancelAtLeft && inlineSuggestions.isEmpty()) 4.dp else 0.dp
     // 手写候选的注释是读音，单字也放得下：「自动」在手写里照样显示，只有「隐藏」才不显示
     // （用户 10-31：手机竖屏「自动」把手写读音藏掉了，忘了读音的字正要靠它）。
+    // 拆字读音（位置一：候选旁边）同样自成一套，走 [shouldShow]：拆字注音开着、位置是候选旁边时，
+    // 候选注释设成隐藏、自动都照样显示，那个开关只管普通注释。键入串从候选状态里取。
+    val radicalInputText = (state as? CandidateBarState.ChineseCandidates)?.inputText.orEmpty()
+    val radicalReadingShown = shouldShow(context, radicalInputText)
+    // 拆字读音（位置二：候选行上方）：只显示当前高亮那个字的读音，自成一条，不读「拼音显示」「编码显示在候选栏」。
+    // 取的和拼音标调、纠错读音同一个高亮候选（candidates 与 highlightIndex），读音走手写同一张表、同一条路。
+    val radicalAboveShown = shouldShowAbove(context, radicalInputText)
+    val radicalAboveCandidate = (state as? CandidateBarState.ChineseCandidates)
+        ?.let { it.candidates.getOrNull(it.highlightIndex) }.orEmpty()
+    // 读音表是后台读完的：[HanziPinyin.revision] 一变这一帧就重算，读音跟着补上；高亮换字时候选字本身就是键。
+    val radicalAboveReading = remember(radicalAboveShown, radicalAboveCandidate, HanziPinyin.revision) {
+        if (!radicalAboveShown || radicalAboveCandidate.isEmpty()) ""
+        else commentsFor(context, listOf(radicalAboveCandidate)).firstOrNull().orEmpty()
+    }
+    // 查到了读音才算这一条在：生僻字查不到、表还没读进来时整条不画（不拿编码顶上）。
+    val radicalAboveActive = radicalAboveReading.isNotEmpty()
     val commentsAllowed = rememberCandidateCommentsAllowed().let {
-        if (it == CandidateCommentMode.AUTO && page is KeyboardPage.Main && page.type == MainType.HANDWRITING) CandidateCommentMode.SHOW else it
+        when {
+            it == CandidateCommentMode.AUTO && page is KeyboardPage.Main && page.type == MainType.HANDWRITING -> CandidateCommentMode.SHOW
+            radicalReadingShown -> CandidateCommentMode.SHOW
+            else -> it
+        }
     }
     // 终端里编码一律显示在候选栏（见 TerminalEditor）。
     // 超过 22sp 的部分由 ScaledCandidateBar 整条放大，这里写 22sp 那一档（见 candidateBarTextSp）。
@@ -562,6 +586,11 @@ fun CandidateBar(
     // 只有主候选栏有这一行（键盘按 [LocalPreeditStripRow] 留出高度）；高度按真实 dp 算，候选栏放大时要除掉放大倍数。
     val stripRowHeight = LocalPreeditStripRow.current / LocalCandidateBarScale.current
     val stripInRow = stripRowHeight > 0.dp && previewPrefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_STRIP
+    // 拆字读音（位置二）跟着用户选的拼音样式落：气泡就用气泡，小签、方块走小签那一支。
+    // 「整行」降级成小签：整行要靠键盘多留一行高度（[LocalPreeditStripRow]），拆字读音绝不去动键盘高度，免得键盘跳。
+    val radicalAboveInBubble = tabRotated || previewPrefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_BUBBLE
+    val radicalAboveTabStyle = if (previewPrefs.preeditStyle == SettingsPreferences.PREEDIT_STYLE_STRIP)
+        SettingsPreferences.PREEDIT_STYLE_LINE else previewPrefs.preeditStyle
     // 「拼音显示声调」（11-20）：按高亮候选的读音给拼音标调，只改这里画出来的字，上屏和编辑还是原来的字母。
     val toneData = LocalPreeditToneData.current
     val toneCandidate = (state as? CandidateBarState.ChineseCandidates)?.let { it.candidates.getOrNull(it.highlightIndex) }
@@ -593,7 +622,8 @@ fun CandidateBar(
     if (stripRowHeight > 0.dp) {
         // 留着的这一行一直在（不是打字时才有），免得每打一个词键盘和应用就上下跳一次；没在打字时是空的一截键盘。
         Box(Modifier.fillMaxWidth().height(stripRowHeight).glassTextHalo(textSurface?.halo).testTag("preedit-strip-row")) {
-            if (stripInRow && pinyinTabMode) {
+            // 位置二是拆字读音时这一行归读音，编码不在这里画（读音自己降级成小签，见下面的 PreeditTab）。
+            if (stripInRow && pinyinTabMode && !radicalAboveShown) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalPreeditToneText provides toneText) {
                     val (label, corrected) = preeditLineLabel(state, preeditText, protectedVisuals.textColor, protectedVisuals.accentColor)
                     PreeditStripRow(LocalPreeditToneText.current?.let { label.withSameLengthText(it) } ?: label,
@@ -617,13 +647,19 @@ fun CandidateBar(
             // 气泡：默认；选了小签但悬浮键盘转了角度时也用气泡（「候选栏左侧」11-20 他要求去掉）。
             // 点开编辑时气泡不拆：就在这个 Popup 里换内容（宽度、底色、模糊都是气泡那一块）。
             val floatingEditorActive = floatingPreeditEditor != null
-            PreeditBubbleHost(showPreedit && (!previewPrefs.preeditOnTopLine || tabRotated) || floatingEditorActive) { hidden ->
-                PreeditPreview(preeditText, protectedVisuals, onEditPreedit,
+            // 位置二（候选行上方）时气泡里放的是读音、不是编码；读音不给编辑入口（它对应的不是打的字母）。
+            val readingInBubble = radicalAboveActive && radicalAboveInBubble && !floatingEditorActive
+            PreeditBubbleHost(
+                readingInBubble || floatingEditorActive ||
+                    (showPreedit && !radicalAboveShown && (!previewPrefs.preeditOnTopLine || tabRotated))
+            ) { hidden ->
+                PreeditPreview(if (readingInBubble) radicalAboveReading else preeditText, protectedVisuals,
+                    if (readingInBubble) null else onEditPreedit,
                     floatingPreeditColor(themeSurface, visuals.preeditBackgroundColor), hidden, previewPrefs.preeditAlign,
                     floatingEditor = if (floatingEditorActive) floatingPreeditEditor else null)
             }
             // 整行排进了上面那一行时不再另弹小窗。
-            PreeditBubbleHost(pinyinTabMode && !stripInRow) { hidden ->
+            PreeditBubbleHost(pinyinTabMode && !stripInRow && !radicalAboveShown) { hidden ->
                 // 首选是纠错来的：小签显示纠正后的读音，改动的字母标红。
                 val tabColor = preeditTabColor(themeSurface)
                 val tabText = readableThemeText(protectedVisuals.textColor, tabColor.copy(alpha = 1f))
@@ -631,6 +667,15 @@ fun CandidateBar(
                 PreeditTab(LocalPreeditToneText.current?.let { tabLabel.withSameLengthText(it) } ?: tabLabel,
                     tabText, tabColor, previewPrefs.preeditStyle, previewPrefs.preeditAlign, horizontalPadding, cardTopCorner,
                     with(LocalDensity.current) { barWidthPx.toDp() }, onEditPreedit, hidden, corrected)
+            }
+            // 位置二（候选行上方）：拆字读音的另一种落处，跟拼音小签同一支（[PreeditTab]）：小签就是小签、方块就是方块；
+            // 「整行」降级成小签（[radicalAboveTabStyle]），不动键盘高度。读音带声调、本来就不是打的字母，不接拼音编辑。
+            PreeditBubbleHost(radicalAboveActive && !radicalAboveInBubble) { hidden ->
+                val tabColor = preeditTabColor(themeSurface)
+                val tabText = readableThemeText(protectedVisuals.textColor, tabColor.copy(alpha = 1f))
+                PreeditTab(AnnotatedString(radicalAboveReading), tabText, tabColor,
+                    radicalAboveTabStyle, previewPrefs.preeditAlign, horizontalPadding, cardTopCorner,
+                    with(LocalDensity.current) { barWidthPx.toDp() }, null, hidden, false)
             }
         }
 
@@ -801,6 +846,7 @@ fun CandidateBar(
                     // 铺满栏高：候选上下的留白、候选之间的空隙点下去也算点最近的候选（#274）。
                     modifier = Modifier.fillMaxSize().candidateGapTaps(),
                     commentMode = commentsAllowed,
+                    inputText = radicalInputText,
                     commentsAreGlosses = commentsAreGlosses && state is CandidateBarState.ChineseCandidates,
                     highlightIndex = (state as? CandidateBarState.ChineseCandidates)?.highlightIndex ?: 0,
                     // 纯联想：高亮跟着「下一项」走，没有高亮时一个都不标（和原来的联想行一样）。
@@ -2394,6 +2440,8 @@ internal fun FixedCandidateStrip(
     itemPadding: androidx.compose.ui.unit.Dp = CANDIDATE_ITEM_PADDING,
     /** 候选栏已按页面定好的注释显示方式（手写里「自动」按显示）；不传就按设置。 */
     commentMode: CandidateCommentMode? = null,
+    /** 当前键入串（拆字 uU／u'u 判断用，见 [shouldShow]）；不传就当不是拆字。 */
+    inputText: String = "",
     commentsAreGlosses: Boolean = false,
     /**
      * 最右一个候选字放得下、只有释义被栏边裁掉时也算「显示了」（实体键盘按这个数分组翻页）。
@@ -2416,7 +2464,16 @@ internal fun FixedCandidateStrip(
         candidateTextWidths(density, fontFamilyResolver, layoutDirection)
     }
     val inheritedTextStyle = LocalTextStyle.current
-    val commentsAllowed = rememberCandidateCommentsAllowed().let { commentMode ?: it }
+    // 拆字读音（位置一：候选旁边）不受候选注释设置管：拆字注音开着、位置是候选旁边时照样显示，
+    // 设成隐藏、自动都一样；没传 [inputText] 的调用方走原路。
+    val stripContext = LocalContext.current
+    val commentsAllowed = rememberCandidateCommentsAllowed().let {
+        when {
+            commentMode != null -> commentMode
+            shouldShow(stripContext, inputText) -> CandidateCommentMode.SHOW
+            else -> it
+        }
+    }
     // 选中底色由整条统一画，换选中的候选时从旧候选滑到新候选（用户 10-21 选 1）；
     // 候选一变（打字、翻页）就直接落到新位置，打字时什么都不动。
     var stripRootOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }

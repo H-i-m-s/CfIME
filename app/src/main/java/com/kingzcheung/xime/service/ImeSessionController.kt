@@ -5,6 +5,8 @@ import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
+import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.InputScheme
 import com.kingzcheung.xime.settings.SchemaManager
@@ -234,7 +236,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // 代价是全拼丢失分隔符；现仅显示层恢复 librime 标准回显。
             displayText = if (preeditText.isNotEmpty()) preeditText else inputText
             displayCandidates = filteredTexts
-            displayComments = filteredComments
+            // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音，判据用原始键入串 inputText（不是带分隔符的 preedit）；
+            // 读音条数与候选不等长（表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
+            displayComments = if (shouldShow(service, inputText)) {
+                commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
+            } else {
+                filteredComments
+            }
             isComposing = inputText.isNotEmpty()
         }
 
@@ -395,7 +403,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // inputText 保留原始键入串供提交路径直接上屏（见 applyComposition 注释）。
             displayText = if (preeditText.isNotEmpty()) preeditText else result.inputText
             displayCandidates = filteredTexts
-            displayComments = filteredComments
+            // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音。读音条数与候选不等长（表还没读完）
+            // 就照原注释，宁可这一帧没有读音，也不能串到别的字上。
+            displayComments = if (shouldShow(service, result.inputText)) {
+                commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
+            } else {
+                filteredComments
+            }
             isComposing = result.inputText.isNotEmpty()
         }
 

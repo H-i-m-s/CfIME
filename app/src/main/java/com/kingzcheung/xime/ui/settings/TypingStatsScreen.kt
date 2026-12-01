@@ -57,12 +57,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.stats.SPEED_BAR_MIN_RATIO
 import com.kingzcheung.xime.stats.TypingStats
-import com.kingzcheung.xime.stats.TypingStatsCombo
 import com.kingzcheung.xime.stats.TypingStatsData
 import com.kingzcheung.xime.stats.TypingStatsData.Day
 import com.kingzcheung.xime.stats.TypingStatsMode
 import com.kingzcheung.xime.stats.TypingStatsText
+import com.kingzcheung.xime.stats.speedRows
+import com.kingzcheung.xime.stats.speedRowsCaption
+import com.kingzcheung.xime.stats.speedRowsEmpty
+import com.kingzcheung.xime.stats.speedRowsTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -349,83 +353,57 @@ private fun ProportionLegend(slices: List<Slice>, colors: List<Color>) {
     }
 }
 
-/** 速度卡上的一行：名字、速度、小字、条宽用的字数。 */
-private data class SpeedRow(val label: String, val speed: String, val detail: String, val chars: Long)
-
-/** 三种视图各自的行：全部、打字来自各输入方式；语音来自语音来源。 */
-private fun speedRowsOf(stats: TypingStatsData, mode: TypingStatsMode): List<SpeedRow> = when (mode) {
-    TypingStatsMode.ALL -> stats.comboList().map { c ->
-        val speed = if (c.id == TypingStatsCombo.VOICE.id) stats.voiceSpeed()?.let { "$it 字/分" } else TypingStatsText.speedText(c)
-        SpeedRow(c.label, speed ?: "—", TypingStatsText.comboDetail(c), c.chars)
-    }
-    TypingStatsMode.TYPING -> stats.comboList().filter { it.id != TypingStatsCombo.VOICE.id }.map { c ->
-        SpeedRow(c.label, TypingStatsText.speedText(c) ?: "—", TypingStatsText.comboDetail(c), c.chars)
-    }
-    TypingStatsMode.VOICE -> stats.voiceRouteList().map { r ->
-        SpeedRow(r.label, TypingStatsData.voiceSpeedOf(r.chars, r.ms)?.let { "$it 字/分" } ?: "—",
-            "使用 ${r.days} 天 · ${TypingStatsText.count(r.chars)} 字", r.chars)
-    }
-}
-
 /**
  * 各输入方式（语言 · 方案 · 布局）分开的速度和用量，字多的在前；下面两个按钮把它做成图或文字分享。
- * 从加了这张卡的版本开始分开记，之前的字只在总数里。语音视图换成按语音来源列，不留分享入口。
+ * 从加了这张卡的版本开始分开记，之前的字只在总数里。语音视图换成按语音来源列。
+ * 行、区块标题、口径说明与空态都来自 stats 层同一份行模型，分享用的也是它。
  */
 @Composable
 private fun ComboSpeedCard(stats: TypingStatsData, mode: TypingStatsMode) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val rows = remember(stats, mode) { speedRowsOf(stats, mode) }
+    val rows = remember(stats, mode) { speedRows(stats, mode) }
     val version = com.kingzcheung.xime.BuildConfig.VERSION_NAME
     val scheme = MaterialTheme.colorScheme
     val cardColors = TypingStatsShare.CardColors(background = scheme.surface.toArgb(), onBackground = scheme.onSurface.toArgb(),
         muted = scheme.onSurfaceVariant.toArgb(), accent = scheme.primary.toArgb())
-    // 语音视图不分享；打字视图分享出去的文字和图里都不带「语音」那一行。
-    val includeVoice = mode != TypingStatsMode.TYPING
-    SettingsSection(title = if (mode == TypingStatsMode.VOICE) "语音来源速度" else "各输入方式速度", content = {
+    SettingsSection(title = speedRowsTitle(mode), content = {
         Column(Modifier.padding(16.dp)) {
             if (rows.isEmpty()) {
-                Text(if (mode == TypingStatsMode.VOICE) "暂无语音记录。" else "暂无数据。按语言、方案、布局分别统计。",
+                Text(speedRowsEmpty(mode),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                val max = rows.maxOf { it.chars }.coerceAtLeast(1)
                 rows.forEach { r ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(r.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
-                            Text(r.speed, style = MaterialTheme.typography.bodyMedium,
+                            Text(r.speedText, style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         }
                         Text(r.detail, style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))) {
-                            Box(Modifier.fillMaxWidth((r.chars.toFloat() / max).coerceIn(0.02f, 1f)).fillMaxSize()
+                            Box(Modifier.fillMaxWidth(r.ratio.coerceIn(SPEED_BAR_MIN_RATIO, 1.0).toFloat()).fillMaxSize()
                                 .background(MaterialTheme.colorScheme.primary))
                         }
                     }
                 }
-                Text(when (mode) {
-                    TypingStatsMode.ALL -> "速度按连续输入时间计算；语音按说话时长计算。"
-                    TypingStatsMode.TYPING -> "速度按连续输入时间计算。"
-                    TypingStatsMode.VOICE -> "语速按连续说话时长计算。"
-                }, style = MaterialTheme.typography.bodySmall,
+                Text(speedRowsCaption(mode), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                if (mode != TypingStatsMode.VOICE) {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        TextButton(onClick = { TypingStatsShare.shareText(context, stats, version, includeVoice) }) { Text("分享文字") }
-                        FilledTonalButton(onClick = {
-                            scope.launch {
-                                val uri = runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        TypingStatsShare.writeCard(context, stats, version, cardColors, includeVoice)
-                                    }
-                                }.getOrNull()
-                                if (uri != null) TypingStatsShare.shareCard(context, uri, stats, version, includeVoice)
-                                else TypingStatsShare.shareText(context, stats, version, includeVoice)
-                            }
-                        }) { Text("分享图片") }
-                    }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = { TypingStatsShare.shareText(context, stats, version, mode) }) { Text("分享文字") }
+                    FilledTonalButton(onClick = {
+                        scope.launch {
+                            val uri = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    TypingStatsShare.writeCard(context, stats, version, cardColors, mode)
+                                }
+                            }.getOrNull()
+                            if (uri != null) TypingStatsShare.shareCard(context, uri, stats, version, mode)
+                            else TypingStatsShare.shareText(context, stats, version, mode)
+                        }
+                    }) { Text("分享图片") }
                 }
             }
         }

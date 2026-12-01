@@ -15,9 +15,18 @@ class ReleaseNotesTest {
 
     @Test fun onlyPlainVersionFilesAreNotes() {
         assertEquals("1.15.68", ReleaseNotes.versionOf("1.15.68.md"))
+        // 第四段是自己在上游同一版上的修复轮次。
+        assertEquals("1.15.108.1", ReleaseNotes.versionOf("1.15.108.1.md"))
+        assertNull(ReleaseNotes.versionOf("1.15.108.1.1.md"))
         assertNull(ReleaseNotes.versionOf("1.2.10-enter-editor-pad.md"))
         assertNull(ReleaseNotes.versionOf("cyime-0.1.0.md"))
         assertNull(ReleaseNotes.versionOf("packaging.md"))
+    }
+
+    @Test fun fourthNumberSortsUnderItsUpstreamVersion() {
+        val sorted = ReleaseNotes.sortNewestFirst(
+            listOf("1.15.108", "1.15.108.1", "1.15.109", "1.15.108.9").map { ReleaseNote(it, "x") })
+        assertEquals(listOf("1.15.109", "1.15.108.9", "1.15.108.1", "1.15.108"), sorted.map { it.version })
     }
 
     @Test fun newestFirstComparesNumbersNotText() {

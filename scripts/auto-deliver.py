@@ -93,7 +93,8 @@ def parse_version(text: str) -> tuple[str, int]:
     # Only literal assignments, not comments or the androidComponents overrides.
     names = re.findall(r'^\s*versionName\s*=\s*"([^"\r\n]+)"\s*$', text, re.M)
     codes = re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', text, re.M)
-    if len(names) != 1 or len(codes) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+", names[0]):
+    # 三段跟上游，第四段是同一上游版本上的自修轮次（1.15.108.1）；其他位数一律当作写错。
+    if len(names) != 1 or len(codes) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", names[0]):
         raise DeliveryError("Cannot unambiguously read versionName/versionCode in app/build.gradle.kts.")
     code = int(codes[0])
     if not 1 <= code <= 2_100_000_000:
@@ -488,7 +489,8 @@ class Delivery:
             return
         if self.code > previous_code and current_parts <= previous_parts:
             raise DeliveryError(f"Version {previous} was already delivered. Advance versionName for the next delivery "
-                                "(PATCH for fixes, MINOR for new functionality); GitHub publication is not the boundary.")
+                                "(.1 on the same upstream version, then the fourth number; MINOR for new functionality); "
+                                "GitHub publication is not the boundary.")
 
     def load_artifact(self, edition, require_source=True):
         receipt = read_json(self.receipt_path(edition))

@@ -362,6 +362,23 @@ internal fun InputExperienceSettings(
                 }
             }
             HorizontalDivider()
+            // 笔画输入：整块键盘上的第三种手势（另外两种是键盘手写、滑行输入），三者抢同一片按键区，打开一个就关掉另外两个。
+            // 它和下面那个「空格键笔画筛选」是两条独立入口：一个画在字母键上，一个画在空格上，开关互不影响。
+            Row(Modifier.settingsSearchAnchor("笔画输入", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("笔画输入", style = MaterialTheme.typography.titleSmall)
+                    Text("有候选时在字母键上画一笔，按起笔的笔画（横竖撇点折）筛掉重码字，画几笔筛几笔；26 键和九键都适用。" +
+                        "和键盘手写、滑行输入只能开一个，打开它会把那两个关掉。空格键起笔是另一条独立入口，两边开关互不影响。",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = settings.strokeInput, colors = settingsSwitchColors(),
+                    modifier = Modifier.testTag("stroke-input"), onCheckedChange = {
+                        // 互斥在偏好层：打开时直接关掉手写和三个滑行，不另外加锁。
+                        settings = settings.withStrokeInput(it); settings.save(context)
+                    })
+            }
+            HorizontalDivider()
             // 空格键起笔笔画筛选：说明跟着「长按空格」当前选的动作写，因为它抢的是空格上刚按下、还没到长按触发的那一段。
             val strokeFilterNote = "出候选时按住空格滑出笔画，筛掉重码字。" + when (settings.effectiveSpaceHold) {
                 SpaceHoldAction.CURSOR -> "开了以后要移动光标得先按住到长按触发再拖，一按下就滑出去的那一下是画笔画。"

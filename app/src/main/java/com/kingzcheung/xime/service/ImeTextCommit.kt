@@ -239,7 +239,12 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             !it.isAsciiMode && it.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.STROKE }
         // 数字行、角标、长按打的数字（11-21 他报：想点候选误触了数字行，上屏成了 pinyinzimu1）：打着中文时先上屏高亮的候选再接数字
         // （拼音字母 + 1），不再把字母原样上屏；打「di2」得到「第2」。实体键盘的数字照旧按序号选词，标点照旧先上屏字母。
-        val candidateFirst = !hardware && (strokeKeyboard || isComposingDigit(literal) || isSentencePunctuation(literal) &&
+        // 屏幕上正按笔画筛着（结论对得上这一版候选，见 [CandidateStrokePick]）：点符号、数字同样先上屏筛出来的那个首选再接符号，
+        // 那串笔画编码原样上屏没有用（与笔画键盘同一条理由）。没画笔画时结论是空的，这一条不改变任何既有行为。
+        val strokeFiltering = !hardware && service.candidateState.value.let {
+            CandidateStrokePick.engineIndexOfFirst(it) != null || CandidateStrokePick.associationIndexOfFirst(it) != null
+        }
+        val candidateFirst = !hardware && (strokeKeyboard || isComposingDigit(literal) || strokeFiltering || isSentencePunctuation(literal) &&
             com.kingzcheung.xime.settings.SettingsPreferences.isPunctuationCommitsCandidateEnabled(service))
         val submit: suspend () -> Unit = literal@ {
             if (owner != service.uiState.value.inputSessionId) return@literal

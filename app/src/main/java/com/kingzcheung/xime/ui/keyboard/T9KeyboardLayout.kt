@@ -136,8 +136,12 @@ fun T9KeyboardLayout(
     val controller = t9Controller
     val configuration = LocalConfiguration.current
     val isLandscape = !isFloatingMode && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 有笔画时删除键先删笔画（钩子由键盘层提供）：九键自己的撤销模型（删未分配数字、撤销左栏选择）
+    // 不能抢在它前面，否则点一下删除先把数字删了。
+    val strokeBackspace = LocalStrokeFilterBackspace.current
 
     fun handleDelete() {
+        if (strokeBackspace?.invoke() == true) return
         // 编辑面板开着：删除只是删面板输入框里的字，不进 rime、也不管编码（真机 11-24：面板里删不动）。
         if (LongPressBubbleEditTextHolder.dispatch("delete")) return
         if (callbacks.onPreeditKeyInput?.invoke("delete") == true) return
@@ -440,6 +444,8 @@ private fun T9KeyboardContent(
     ctrlTargets: ShiftSlideTargets,
 ) {
     val t9DigitFontSize = if (compactMode) 13.sp else 16.sp
+    // 删除键每按一下（含长按连删）开新的一下时先解锁上一次的「笔画删完」；钩子由键盘层提供。
+    val strokeRelease = LocalStrokeDeleteRelease.current
     val ctrlFontSize = if (compactMode) 11.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     val specialKeyTextColor = if (uiState.isDarkTheme) Color.White
         else KeyboardThemes.getSpecialKeyTextColor(uiState.themeId, false)
@@ -768,12 +774,19 @@ private fun T9KeyboardContent(
                         candidateState.value.let { it.isComposing || it.inputText.isNotEmpty() || it.preeditText.isNotEmpty() }
                     }
                 }
+                // 有候选能画笔画时，空格上滑让给笔画（手势开始处按它决定接不接上滑），0 也不占角标。
+                // 和 typing 一样只留一个布尔：候选每变一次不重组整块键盘。
+                val spaceStroke = LocalSpaceStrokeController.current
+                val strokeDrawing by remember(candidateState, spaceStroke) {
+                    androidx.compose.runtime.derivedStateOf { spaceStroke?.canTrigger?.invoke() == true }
+                }
                 T9SpaceKey(
                     schemaName = "拼音", isSttEnabled = uiState.isSttEnabled,
                     voiceSticky = uiState.voiceSticky,
-                    onSwipeUp = if (spaceUpZero && !typing) ({ commitDirect("0") }) else null,
-                    // 开着就一直写 0 角标（打字时上滑不接，角标照旧在，和别的键角标一样不随状态闪）。
-                    cornerLabel = if (spaceUpZero) "0" else null,
+                    onSwipeUp = if (spaceUpZero && !typing && !strokeDrawing) ({ commitDirect("0") }) else null,
+                    // 开着就一直写 0 角标（打字时上滑不接，角标照旧在，和别的键角标一样不随状态闪）；
+                    // 笔画接管了上滑时不画，不然画着的一笔上还写着 0。
+                    cornerLabel = if (spaceUpZero && !strokeDrawing) "0" else null,
                     // 方向和数字键的上角标一样（11-25 他）：底排跟「底排标点固定上滑」，开着就上滑；关着跟「反转上下滑方向」，
                     // 没反转时上角标是下拉出来的。
                     swipeDownward = LocalKeyboardInputPreferences.current.let { !it.bottomPunctuationSwipeUp && !it.reverseSymbolSwipe },
@@ -814,7 +827,7 @@ private fun T9KeyboardContent(
                 modifier = Modifier.weight(1f).testTag("t9-delete-key").semantics { contentDescription = "删除" },
                 swipeText = if (compactMode) null else "清空",
                 onSwipe = { if (!LongPressBubbleEditTextHolder.dispatch("delete")) onKeyPress("clear_composition") },
-                onPress = { onKeyPressDown?.invoke("delete") },
+                onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
                 followSymbolSwipeDirection = true,
                 upFeedback = KeyFlickFeedback.DELETE,
                 swipeUpLabel = "上滑清空",

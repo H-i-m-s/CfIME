@@ -58,6 +58,9 @@ internal fun CandidateState.retreatT9Candidate(profile: InputProfile): Candidate
 private fun CandidateState.moveT9Candidate(profile: InputProfile, direction: Int): CandidateState {
     val words = t9NavigationWords
     if (!usesT9CandidateNavigation(profile) || words.isEmpty()) return this
+    // 筛过之后栏里的位序和引擎位序不再对应：此时按数字键、左右滑是在一份用户看不见的列表里跳，
+    // 跳到的字和栏里看到的下一个不是同一个。候选或联想只要有一个在筛，这一下就不动。
+    if (strokeFiltering()) return this
     val index = if (!isComposing && focusedT9AssociationIndex == null) {
         if (direction > 0) 0 else return this
     } else (highlightedCandidateIndex + direction).coerceIn(0, words.lastIndex)
@@ -66,14 +69,19 @@ private fun CandidateState.moveT9Candidate(profile: InputProfile, direction: Int
     return copy(candidateFocus = CandidateFocus.at(index, this))
 }
 
+/** 候选或联想有一个正在按笔画筛（结论对得上这一版），见 [CandidateStrokePick]。 */
+private fun CandidateState.strokeFiltering(): Boolean =
+    CandidateStrokePick.engineIndexOfFirst(this) != null ||
+        CandidateStrokePick.associationIndexOfFirst(this) != null
+
 /**
- * 空格提交哪一项：九键是「下一项」高亮的那一项，其余是引擎第 0 个。
- * 收起态候选栏按笔画筛过时，第一个匹配的候选才是用户眼里的首选，结论由键盘层写进
- * [CandidateStrokePick]；它带着候选版本，候选换过就退回第 0 个，不拿旧索引去提交错字。
+ * 空格提交哪一项：九键默认是「下一项」高亮的那一项，其余是引擎第 0 个。
+ * 收起态候选栏按笔画筛过时，两项规矩都先让给笔画：九键也提交栏里显示的第一个，而不是高亮那一位。
+ * 结论由键盘层写进 [CandidateStrokePick]；它带着候选版本，候选换过就退回原来的规矩，不拿旧索引去提交错字。
  */
 internal fun CandidateState.spaceCandidateIndex(profile: InputProfile): Int =
-    if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex
-    else CandidateStrokePick.engineIndexOfFirst(this) ?: 0
+    CandidateStrokePick.engineIndexOfFirst(this)
+        ?: if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex else 0
 
 /** 开语音、手写前要先上屏的高亮候选：只有「下一项」把高亮移开首选时才有，和空格上屏同一个；否则 null（照旧按首选）。 */
 internal fun CandidateState.modeChangeCandidateIndex(profile: InputProfile): Int? =

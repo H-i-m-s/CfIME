@@ -3,10 +3,13 @@ package com.kingzcheung.xime.settings
 import android.content.Context
 import android.util.Log
 import com.kingzcheung.xime.plugin.core.model.PluginSource
+import com.kingzcheung.xime.plugin.core.model.Publisher
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.plugin.core.runtime.installer.InstallerManager
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -124,15 +127,25 @@ object XimeIndexSource {
     }
 
     /** 从镜像基址获取文件内容，失败返回 null。 */
-    private fun fetchTextSingle(base: String, repoPath: String): String? {        return try {
-            client.newCall(Request.Builder().url(base + repoPath).build()).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    resp.body?.string()?.takeIf { it.isNotBlank() }
-                } else null
+    private fun fetchTextSingle(base: String, repoPath: String): String? {
+        val (text, error) = fetchTextWithReason(base, repoPath)
+        if (text == null) Log.w(TAG, "fetchTextSingle $base$repoPath failed: $error")
+        return text
+    }
+
+    /** 取文件内容，同时把失败原因回给调用方：拉目录失败要给用户看原因，不能只写日志。 */
+    private fun fetchTextWithReason(base: String, repoPath: String): Pair<String?, String?> {
+        val url = base + repoPath
+        return try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return null to "HTTP ${resp.code}"
+                val text = resp.body?.string()?.takeIf { it.isNotBlank() }
+                if (text != null) text to null
+                else null to "服务器返回了空目录（HTTP ${resp.code}）"
             }
         } catch (e: Exception) {
-            Log.w(TAG, "fetchTextSingle $base$repoPath failed: ${e.message}")
-            null
+            Log.w(TAG, "fetchTextWithReason $url failed: ${e.message}")
+            null to (e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -193,27 +206,119 @@ object XimeIndexSource {
             XimeIndexParser.parsePluginsDirectIndex(it.readText())
         }
 
-    internal suspend fun remotePlugins(context: Context): Pair<String, PluginsDirectIndex>? =
-        withContext(Dispatchers.IO) {
-            for (base in StoreMirrors.orderedBases(context, KeysConfigHelper.loadXimeIndexConfig(context).baseUrls)) {
-                val text = fetchTextSingle(base, "plugins/index.yaml") ?: continue
-                val index = runCatching { XimeIndexParser.parsePluginsDirectIndex(text) }.getOrNull() ?: continue
-                if (index.plugins.isNotEmpty()) return@withContext hostOf(base) to index
-            }
-            null
-        }
+    /**
+     * 按源拉插件目录：每个源自己拼基址 + 固定的目录相对路径，源与源之间并行。
+     *
+     * 两点需要说清：
+     * 1. 各源相互独立：一个源超时、404、格式坏，只把原因记在它自己的结果里，不影响其他源——
+     *    所以这里不往外抛异常，也不把任何源换成内置目录顶替；官方源失败时随包目录仍由上层并进官方分组。
+     * 2. 并行用 async/awaitAll：慢源（连接超时 15 秒）不能挡住快源的结果，否则一个失效的第三方源
+     *    就能把整个列表拖到半分多钟。每个源内部的多条线路仍按原有语义逐条尝试——那是同一份目录的
+     *    不同线路，不是几个不同的目录，谁先成功就算谁的。
+     */
+    internal suspend fun sourceCatalogs(
+        context: Context,
+        sources: List<PluginSourceEntry>,
+    ): List<SourceCatalogResult> = withContext(Dispatchers.IO) {
+        sources.map { source -> async { fetchSourceCatalog(context, source) } }.awaitAll()
+    }
 
+    /** 拉一个源的目录：线路按地区排好逐条试，第一条拿到内容的算这个源的目录。 */
+    private fun fetchSourceCatalog(context: Context, source: PluginSourceEntry): SourceCatalogResult {
+        if (source.baseUrls.isEmpty()) return source.failure("未配置地址")
+        var reason = "没取到目录"
+        for (base in StoreMirrors.orderedBases(context, source.baseUrls)) {
+            val host = hostOf(base)
+            val (text, error) = fetchTextWithReason(base, "plugins/index.yaml")
+            if (text == null) {
+                reason = "$host：${error ?: "拉取失败"}"
+                continue
+            }
+            val index = try {
+                XimeIndexParser.parsePluginsDirectIndex(text)
+            } catch (e: Exception) {
+                null
+            }
+            if (index == null) {
+                // 格式坏与网络失败一样，只算这条线路不成，换下一条。
+                reason = "$host：目录格式不对"
+                continue
+            }
+            if (index.plugins.isEmpty()) {
+                reason = "$host：目录是空的"
+                continue
+            }
+            Log.i(TAG, "fetchSourceCatalog ${source.id}: $host 取到 ${index.plugins.size} 个插件")
+            return SourceCatalogResult(
+                sourceId = source.id,
+                sourceName = source.name,
+                official = source.official,
+                plugins = index.plugins,
+                endpoint = host,
+            )
+        }
+        return source.failure(reason)
+    }
+
+    private fun PluginSourceEntry.failure(reason: String): SourceCatalogResult = SourceCatalogResult(
+        sourceId = id,
+        sourceName = name,
+        official = official,
+        failureReason = reason,
+    )
+
+    /**
+     * 安装随包或官方目录里的插件（字幕、日语两个调用点走这里）。
+     *
+     * 出版方固定为官方：这些包要么在安装包里带着，要么来自官方目录，不经过第三方源；
+     * 调用点因此不必认识某个具体的源对象。
+     */
     internal suspend fun installMarketPlugin(context: Context, pluginId: String, version: PluginVersion) =
+        installMarketPlugin(context, pluginId, version, Publisher.OFFICIAL)
+
+    /**
+     * 市场安装入口：装的是「这个源的这一条目录项」。
+     *
+     * 先做归属校验（[checkPluginOwnership]）：只能装它从那个源拿到的标识与版本，
+     * 拿第三方源去装官方目录里的包（或反过来）在下载之前就被拒绝。
+     * 出版方跟着源走（[publisherOf]），装完的信任等级由安装器按出版方判定，不再看安装通道。
+     */
+    internal suspend fun installMarketPlugin(
+        context: Context,
+        source: PluginSourceEntry,
+        entry: MergedPlugin,
+        version: PluginVersion,
+    ) = withContext(Dispatchers.IO) {
+        checkPluginOwnership(source, entry, version)?.let { throw IOException(it) }
+        // 用目录里登记的那一份版本对象去装：调用方给的版本号只当匹配条件，不能拿它换掉下载地址。
+        val declared = entry.plugin.versions.first { it.version == version.version }
+        installMarketPlugin(context, entry.plugin.id, declared, publisherOf(source))
+    }
+
+    /** 真正干活的那一层：[publisher] 决定装出来的插件算谁出的，也决定包走哪几条下载线路。 */
+    private suspend fun installMarketPlugin(
+        context: Context,
+        pluginId: String,
+        version: PluginVersion,
+        publisher: Publisher,
+    ) =
         withContext(Dispatchers.IO) {
             val tmp = File.createTempFile("market-", ".xipk", context.cacheDir)
             val firstInstall = PluginManager.getAllInstallPlugins().none { it.id == pluginId }
             try {
                 val copies = version.downloadUrls
-                val bundled = bundledPlugins(context).plugins.find { it.id == pluginId }
-                    ?.versions?.find { it.version == version.version }?.downloadUrls.orEmpty()
+                // 随包的包属于官方：第三方源不拿安装包里的文件顶替它自己的包。
+                val bundled = if (publisher == Publisher.OFFICIAL) {
+                    bundledPlugins(context).plugins.find { it.id == pluginId }
+                        ?.versions?.find { it.version == version.version }?.downloadUrls.orEmpty()
+                } else {
+                    emptyList()
+                }
                 var failure = "没有可校验的下载地址"
                 val verified = copies.any { copy ->
                     val hash = copy.sha256?.takeIf { it.isNotBlank() } ?: version.sha256
+                    // 没有校验值就拒绝（失败文案沿用原有的「没有可校验的下载地址」），
+                    // 不降级成「不校验也装」：下载可执行的插件包，那是把安装过程交给中间人。
                     if (!hash.matches(Regex("[a-fA-F0-9]{64}"))) return@any false
                     try {
                         val local = bundled.find { it.sha256.equals(hash, ignoreCase = true) }
@@ -221,9 +326,16 @@ object XimeIndexSource {
                             val file = local.url.substringAfterLast('/')
                             context.assets.open("plugin-market/packages/$file").use { copyPlugin(it, tmp, hash) }
                         } else {
-                            // 同一个包的几条线路（国内魔搭、jsDelivr、GitHub）按地区排好，逐条试到校验通过为止。
+                            // 官方包的几条线路（国内魔搭、jsDelivr、GitHub）按地区排好，逐条试到校验通过为止。
+                            // 第三方源的包只走原地址与由它换写出来的 jsDelivr：魔搭转存里没有它们的文件，
+                            // 那条线路只会先白等一次超时。
+                            val candidates = if (publisher == Publisher.OFFICIAL) {
+                                StoreMirrors.fileCandidates(context, copy.url, hash)
+                            } else {
+                                StoreMirrors.thirdPartyFileCandidates(context, copy.url, hash)
+                            }
                             var lastError: Exception? = null
-                            val downloaded = StoreMirrors.fileCandidates(context, copy.url, hash).any { url ->
+                            val downloaded = candidates.any { url ->
                                 try {
                                     val request = Request.Builder().url(url).build()
                                     require(request.url.isHttps) { "插件包需要 HTTPS 下载地址" }
@@ -250,6 +362,8 @@ object XimeIndexSource {
                 val result = PluginManager.installerManager.installPlugin(
                     tmp, forceOverwrite = true, source = PluginSource.REMOTE,
                     expectedId = pluginId, expectedVersion = version.version,
+                    // 出版方写进注册表：第三方源的包装出来就是第三方，不靠安装通道猜。
+                    publisher = publisher,
                 )
                 if (result is InstallerManager.InstallResult.Failure) throw IOException(result.reason)
                 PluginManager.reloadIfRunning(pluginId)
@@ -257,6 +371,7 @@ object XimeIndexSource {
                 // 更新不改用户的开关；停用着的等打开开关时再放按钮。
                 // 只管工具类（键盘菜单里有按钮的）；语音等单选类仍在各自的设置页里选用。
                 // 以前装过但从没拨过开关的（旧版市场装完默认停用）也算，再装一次就能用；拨过的不动。
+                // 第三方源的包走同一段：安装通道都是 REMOTE，装完的行为与官方包一致，不另造一套。
                 val neverChosen = !com.kingzcheung.xime.plugin.core.config.PluginEnablementStore.hasChoice(context, pluginId)
                 if ((firstInstall || neverChosen) && PluginManager.getAllInstallPlugins().find { it.id == pluginId }?.type == "tool") {
                     SettingsPreferences.setPluginEnabled(context, pluginId, true)

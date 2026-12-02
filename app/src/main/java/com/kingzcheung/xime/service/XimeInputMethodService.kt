@@ -845,6 +845,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** Expanded candidates belong to an engine revision and editor session, never display text. */
     internal fun refreshExpandedCandidates() {
+        // 拆字模式：展开页的候选是 App 侧拆字索引给的，引擎里没有这一组。
+        // 这里在拆字模式下直接返回：否则点开展开页会先把控制器填好的那一份抹成空，再去问引擎要全量候选，
+        // 展开页就变成空的（或者显示引擎里上一轮残留的候选）。拆字模式不该向引擎要候选。
+        if (candidateState.value.isRadicalLookup) return
         expandedCandidateLoader.cancel()
         rawExpandedCandidates = emptyList()
         keyboardViewModel.setCandidateStripExtended(false)
@@ -909,6 +913,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     private fun loadExpandedCandidates(initial: List<com.kingzcheung.xime.rime.RimeCandidate> = emptyList()) {
         val snapshot = candidateState.value
+        // 拆字模式下的展开页数据由 RadicalLookupController.publish 直接写成拆字候选，不经过引擎：
+        // 再往引擎要一次全量候选只会把这一份覆盖成引擎的候选。
+        if (snapshot.isRadicalLookup) return
         val session = uiState.value.inputSessionId
         val admission = inputReadiness.ticket() ?: return
         japaneseInputController.displayCandidates(snapshot.inputText)?.let {

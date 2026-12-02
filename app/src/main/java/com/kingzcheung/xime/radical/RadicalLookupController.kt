@@ -19,9 +19,9 @@ private const val PREFIX_QUERY_LIMIT = 30
 
 /**
  * 编码最长这么多个字母。部件码再长也长不过十几个字母，超出的按键按误触处理：
- * 吞掉（不进 Rime），但不往编码上接。
+ * 吞掉（不进 Rime），但不往编码上接。滑行换码的上限也用它（见 [RadicalGlidePath]）。
  */
-private const val MAX_CODE_LENGTH = 24
+internal const val MAX_CODE_LENGTH = 24
 
 /**
  * 拆字模式借用的方案标识：键盘的布局由方案标识推导（InputProfiles → isT9Schema → initialKeyboardLayoutState），

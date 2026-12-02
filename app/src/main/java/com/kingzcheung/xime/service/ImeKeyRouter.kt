@@ -3644,6 +3644,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
+     * 拆字模式的滑行结算：把这些字母逐个交给 [radicalLookup]，与点按同一个入口
+     * （[RadicalLookupController.handleLetter]），每接一个字母刷一次候选，节奏与按键打字一致。
+     *
+     * 整笔只结算一次，滑动过程中不认；字母是键盘那边按当前键位算好的
+     * （见 [com.kingzcheung.xime.radical.RadicalGlidePath]），这里只管线程：
+     * handleLetter 改的是界面状态，排进按键命令队列，与点按字母那条路同一条线程。
+     * 换输入框、系统手势截走触摸这些情况由队列的 owner 校验作废这一笔（同中文滑行）。
+     */
+    internal fun typeRadicalGlideCode(letters: String) {
+        if (letters.isEmpty() || !radicalLookup.isActive) return
+        postRimeJob("radical_glide") {
+            if (!radicalLookup.isActive) return@postRimeJob
+            for (letter in letters) radicalLookup.handleLetter(letter)
+        }
+    }
+
+    /**
      * uU 入口的三条非引擎前提：不在拆字模式里、不是英文态、当前是中文方案。
      * 三条都在调用线程直接读界面状态，不碰引擎。
      */

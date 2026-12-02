@@ -199,6 +199,6 @@ class TypingStatsComboTest {
         val lines = TypingStatsText.shareText(data, "手机", "1", TypingStatsMode.VOICE).lines()
         assertEquals("某插件：600 字/分，使用 1 天，600 字，占比 100%", lines[2])
         assertEquals("某插件：600 字/分，使用 1 天，600 字，占比 100%", expectedLine(rows[0]))
-        assertEquals("语速按连续说话时长计算。", lines[lines.size - 2])
+        assertEquals("语速按连续说话时长计算；字数是语音上屏的字。", lines[lines.size - 2])
     }
 }

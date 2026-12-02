@@ -568,7 +568,18 @@ fun KeyboardLayout(
     val chineseGlideEncoding = if (isAsciiMode || !glidePrefs.chineseGlideTyping) null else
         com.kingzcheung.xime.glide.chineseGlideEncoding(glideProfile, uiState.currentSchemaId, glidePrefs.externalGlideEncodings)
     val chineseGlide = chineseGlideEncoding != null
-    val glideEnabled = (isAsciiMode && glidePrefs.glideTyping && callbacks.onGlideWord != null || chineseGlide && callbacks.onGlideCode != null) &&
+    // 拆字模式的状态：candidateState 不能在组合里逐值读（见参数注释），这里只抽一个布尔值——
+    // 只有进/出拆字模式时它才变，候选怎样刷新都不会惊动整块键盘。
+    val radicalGlideActive by remember(candidateState) {
+        androidx.compose.runtime.derivedStateOf { candidateState?.value?.isRadicalLookup == true }
+    }
+    // 抬手那一层现读（见 onGlideTrace / onGlideProgress）：在组合外读，不上订阅。
+    val radicalGlideOn: () -> Boolean = { radicalGlideActive }
+    val glideEnabled = (isAsciiMode && glidePrefs.glideTyping && callbacks.onGlideWord != null || chineseGlide && callbacks.onGlideCode != null ||
+        // 拆字模式自成一条：部件码不进 Rime，与上面两条拼音、英文滑行无关。
+        // 进来的多是九键、14 键用户（键盘被临时换成 26 键），方案还是原来那个，
+        // 上面两条都不成立，不单开这一条就根本没有轨迹可接。
+        radicalGlideActive && callbacks.onRadicalGlideCode != null) &&
         glidePrefs.cursorGesture != CursorGestureMode.KEYBOARD && !(isVoiceMode && !isVoiceSticky) &&
         // 与键盘手写互斥：两者都读字母区的整条轨迹，同时开着会抢同一笔。
         !keyboardHandwritingOn
@@ -580,6 +591,8 @@ fun KeyboardLayout(
     val glidePreviewOn = glideEnabled && glidePrefs.glidePreview
     val glidePreview = remember { GlidePreviewJob() }
     val onGlideProgress: ((() -> Pair<FloatArray, FloatArray>) -> Unit)? = if (!glidePreviewOn) null else progress@{ points ->
+        // 拆字模式没有滑行预览（抬手才结算）：拼音/英文的预览一条都不开，也不往候选栏写。
+        if (radicalGlideOn()) return@progress
         val gesture = glideTrail.gesture
         if (glidePreview.gesture != gesture) {
             glidePreview.start(gesture)
@@ -627,7 +640,33 @@ fun KeyboardLayout(
             } while (glidePreview.moved)
         }
     }
+    // 拆字模式抬手结算（本单不做滑行过程中的预览）：轨迹 → 当前键位上的字母串 → 交给拆字控制器。
+    // 不经过拼音/英文那两条：部件码没有音节也没词表，借任何一条都会被改成别的词。
+    val onRadicalGlideTrace: (FloatArray, FloatArray) -> Unit = radicalTrace@{ xs, ys ->
+        glidePreview.stop()
+        val keys = geometry.snapshot()
+        // 键位一个都拿不到（重建中）就算了：没有键心就分不出点落在哪。
+        if (keys.isEmpty()) return@radicalTrace
+        // 输入框归属在抬手时定下，与中文/英文滑行同一个口子：交回去时按这个上下文对一遍，
+        // 识别完之前换了输入框，这一笔就作废。
+        val inputContext = runCatching { callbacks.captureInputContext() }.getOrNull() ?: return@radicalTrace
+        val keyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
+        glideScope.launch {
+            // 几何换算放后台（与拼音/英文识别同一个习惯），结果回命令队列里交给控制器。
+            val letters = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.kingzcheung.xime.radical.RadicalGlidePath.letters(xs, ys, keyboard)
+            }
+            // 太短的一笔（点一下就抬）当没滑，不动编码。
+            if (letters.isEmpty()) return@launch
+            kotlinx.coroutines.withContext(inputContext) { callbacks.onRadicalGlideCode?.invoke(letters) }
+        }
+    }
     val onGlideTrace: (FloatArray, FloatArray) -> Unit = trace@{ xs, ys ->
+        // 拆字模式：滑行只做几何换码（RadicalGlidePath），不走原有的中文/英文解码，也不进 Rime。
+        if (radicalGlideOn()) {
+            onRadicalGlideTrace(xs, ys)
+            return@trace
+        }
         glidePreview.stop()
         val heldPreview = if (chineseGlide) callbacks.onGlidePreviewHold?.invoke() else callbacks.onEnglishGlidePreviewHold?.invoke()
         if (heldPreview == null) callbacks.onGlidePreviewEnd?.invoke()
@@ -721,9 +760,9 @@ fun KeyboardLayout(
             }
         }
     }
-    // 提前读入词表，第一次滑行不必等待。
+    // 提前读入词表，第一次滑行不必等待。拆字滑行不读任何词表（部件码没有词表），跳过。
     LaunchedEffect(glideEnabled, chineseGlide) {
-        if (glideEnabled) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (glideEnabled && !radicalGlideOn()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 if (chineseGlide) com.kingzcheung.xime.glide.GlideLexicon.pinyin(glideContext)
                 else {

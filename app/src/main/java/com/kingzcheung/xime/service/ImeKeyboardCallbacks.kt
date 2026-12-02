@@ -78,6 +78,7 @@ internal fun rememberImeKeyboardCallbacks(
             onLetterNeighbors = { schema, encoded -> service.keyRouter.letterNeighbors = schema to encoded },
             onGlideWord = service.keyRouter::commitGlideWord,
             onGlideCode = service.keyRouter::typeGlideCode,
+            onRadicalGlideCode = service.keyRouter::typeRadicalGlideCode,
             onGlideCandidates = service.keyRouter::dispatchChineseGlide,
             onT9GlideAlternatives = { digits, words ->
                 val state = service.uiState.value

@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * 首笔判定：先减后加。向上让路、向下先当候选，离开候选或本来就不是候选的笔画按路程接管。
  *
- * 密度取 2，于是接管阈值 32dp = 64px，每 4dp 一个点是 8px。
+ * 密度取 2，于是接管阈值 40dp = 80px，每 4dp 一个点是 8px。
  */
 class KeyboardHandwritingTrackerTest {
 
@@ -39,9 +39,9 @@ class KeyboardHandwritingTrackerTest {
         return (1..steps).map { i -> move(x0 + stepX * i, y0 + stepY * i, startTime + stepMs * i) }
     }
 
-    /** 慢慢写一竖：40dp（10 步 × 4dp），每步 30ms，越过 200ms 的候选窗口后接管。 */
+    /** 慢慢写一竖：50dp（10 步 × 5dp），每步 30ms，越过 200ms 的候选窗口后接管。 */
     private fun KeyboardHandwritingTracker.writeDownSlowly(startTime: Long = 0L): List<Decision> =
-        walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 30L, startTime = startTime)
+        walk(100f, 100f, 0f, 10f, steps = 10, stepMs = 30L, startTime = startTime)
 
     /** 快速向下一甩：同样 40dp，每步 16ms，全程都在候选窗口内。 */
     private fun KeyboardHandwritingTracker.flickDown(): List<Decision> =
@@ -53,7 +53,7 @@ class KeyboardHandwritingTrackerTest {
         val decisions = tracker.writeDownSlowly()
         // 前 6 步还在 200ms 候选窗口内（t = 180），第 7 步 t = 210 离开候选。
         assertEquals(Decision.Pass, decisions[6])
-        // 第 8 步路程满 64px，越过阈值，接管。
+        // 第 8 步路程满 80px，越过阈值，接管。
         assertEquals(Decision.Claim, decisions[7])
         assertTrue(decisions.drop(7).all { it == Decision.Claim })
         assertTrue(tracker.inSession)
@@ -62,8 +62,8 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun shortVerticalStrokeIsSwipeCandidate() {
         val tracker = tracker()
-        // 10 步 × 4dp = 40dp，不到 1.8 行：下拉角标候选。
-        val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 16L)
+        // 9 步 × 4dp = 36dp，过了 0.75 行（约 34.5dp）、不到 1.8 行：下拉角标候选。
+        val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 9, stepMs = 16L)
         assertTrue(decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(170L))
@@ -73,7 +73,7 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun longVerticalStrokeClaims() {
         val tracker = tracker()
-        // 30 步 × 4dp = 120dp，超过 1.8 行，第 21 步（84dp）之后按路程接管。
+        // 30 步 × 4dp = 120dp，超过 1.8 行，第 21 步（168px，即 84dp）才离开候选、当步按路程接管。
         val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 30, stepMs = 8L)
         assertTrue(decisions.contains(Decision.Claim))
         assertTrue(tracker.inSession)
@@ -86,8 +86,8 @@ class KeyboardHandwritingTrackerTest {
         // 先向下 4 步（32px），仍在竖直范围。
         val straight = (1..4).map { i -> tracker.move(100f, 100f + 8f * i, 16L * i) }
         assertTrue(straight.all { it == Decision.Pass })
-        // 接着往右拐：第 2 步起 |dy| 不再大于 2|dx|，离开候选，按路程接管。
-        val turn = (1..4).map { i -> tracker.move(100f + 8f * i, 132f, 64L + 16L * i) }
+        // 接着往右拐：第 2 步起 |dy| 不再大于 2|dx|，离开候选，但还要再走到 80px 路程才接管。
+        val turn = (1..6).map { i -> tracker.move(100f + 8f * i, 132f, 64L + 16L * i) }
         assertTrue("离开候选后应沿路程接管", turn.contains(Decision.Claim))
         assertTrue(tracker.inSession)
     }
@@ -110,8 +110,8 @@ class KeyboardHandwritingTrackerTest {
         val tracker = tracker()
         // 横着走不进候选：方向既不够上也不够下，直接按路程接管。
         val decisions = tracker.walk(200f, 100f, -8f, 0f, steps = 10)
-        assertEquals(Decision.Pass, decisions[6])
-        assertEquals(Decision.Claim, decisions[7])
+        assertEquals(Decision.Pass, decisions[8])
+        assertEquals(Decision.Claim, decisions[9])
         assertTrue(tracker.inSession)
     }
 
@@ -164,9 +164,9 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun strokeDuringSuppressionWindowIsAllKeys() {
         val tracker = tracker()
-        // 候选上屏：t = 0 开抑制，抑制到 100ms。
+        // 候选上屏：t = 0 开抑制，抑制到 125ms。
         tracker.suppressAfterInput(0L)
-        // 抑制期内落笔，横着走 40dp，每步 16ms、全程 160ms：路程早过了接管阈值，但这一笔已经归按键。
+        // 抑制期内落笔，横着走 40dp，每步 16ms、全程 160ms：路程已够接管阈值，但这一笔已经归按键。
         val decisions = tracker.walk(200f, 100f, -8f, 0f, steps = 10, stepMs = 16L)
         assertTrue("抑制期内的一笔全程都不接管", decisions.all { it == Decision.Pass })
         assertFalse(tracker.inSession)
@@ -180,10 +180,10 @@ class KeyboardHandwritingTrackerTest {
     @Test
     fun strokeAfterSuppressionWindowClaimsAgain() {
         val tracker = tracker()
-        // 抑制到 100ms；200ms 之后才落下的新的一笔按原有规则正常判定。
+        // 抑制到 125ms；200ms 之后才落下的新的一笔按原有规则正常判定。
         tracker.suppressAfterInput(0L)
         val decisions = tracker.writeDownSlowly(startTime = 200L)
-        // 第 8 步路程满 64px：同一个位置，抑制期外照样接管。
+        // 第 8 步路程满 80px：同一个位置，抑制期外照样接管。
         assertEquals(Decision.Claim, decisions[7])
         assertTrue(decisions.drop(7).all { it == Decision.Claim })
         assertTrue(tracker.inSession)

@@ -7,9 +7,14 @@ import java.util.zip.ZipFile
 val chineseRevision = "9e66b0729083b37d217312294f6d516c8d7234be"
 val chineseArchiveSha = "85c66668255de755b51d3513ecdc612eada0e0b8d4ea27716a046257f17464e0"
 val chineseRoot = layout.buildDirectory.dir("generated/chinese-assets/rime_ice")
+// 拆字码表只给构建用：App 侧已有 assets/radical_index.bin（tasks-radical-index.gradle.kts 由这份码表转出），
+// Rime 方案里的拆字配置全部摘掉（见 withoutRadical），码表不再需要打进包，解压到这个目录当任务输入。
+val radicalSourceRoot = layout.buildDirectory.dir("generated/radical-source")
+// radical_pinyin.schema.yaml 不再解压：它是 Rime 版拆字方案的文件，拆字由 App 接管后没人加载它，
+// 留着只会被当方案部署。radical_pinyin.dict.yaml 仍要，但只进构建目录（排除在 assets 之外）。
 val chineseTopFiles = setOf("LICENSE", "README.md", "rime_ice.schema.yaml", "rime_ice.dict.yaml",
     "double_pinyin_flypy.schema.yaml", "melt_eng.schema.yaml", "melt_eng.dict.yaml",
-    "radical_pinyin.schema.yaml", "radical_pinyin.dict.yaml", "symbols_v.yaml", "symbols_caps_v.yaml")
+    "radical_pinyin.dict.yaml", "symbols_v.yaml", "symbols_caps_v.yaml")
 fun chineseSha(file: File): String {
     val md = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
@@ -175,6 +180,7 @@ val prepareChineseDictionaries by tasks.registering {
     val measureWords = file("data/sentence_measure_words.txt")
     inputs.file(measureWords)
     outputs.dir(chineseRoot)
+    outputs.dir(radicalSourceRoot)
     doLast {
         val archive = File(rootProject.projectDir, ".gradle/chinese-data/$chineseRevision.zip")
         if (!archive.isFile || chineseSha(archive) != chineseArchiveSha) {
@@ -196,13 +202,19 @@ val prepareChineseDictionaries by tasks.registering {
             zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
                 val relative = entry.name.substringAfter('/')
                 if (relative in chineseTopFiles || listOf("cn_dicts/", "en_dicts/", "lua/", "opencc/").any { relative.startsWith(it) }) {
-                    val target = File(root, relative)
-                    check(target.canonicalPath.startsWith(root.canonicalPath + File.separator))
+                    // 拆字码表分流：它只是 prepareRadicalIndex 的输入（转成 assets/radical_index.bin），
+                    // Rime 那边已经不再加载，解到 build 下的 radical-source/ 而不是 assets 源目录，免得白背 2 MB。
+                    val targetRoot = if (relative == "radical_pinyin.dict.yaml") radicalSourceRoot.get().asFile else root
+                    val target = File(targetRoot, relative)
+                    check(target.canonicalPath.startsWith(targetRoot.canonicalPath + File.separator))
                     target.parentFile.mkdirs()
                     zip.getInputStream(entry).use { i -> target.outputStream().use { i.copyTo(it) } }
                 }
             }
         }
+        // 以前这两份和方案一起解到 assets 里：升级过的构建目录里还留着，不清掉照样打进包。
+        File(root, "radical_pinyin.dict.yaml").delete()
+        File(root, "radical_pinyin.schema.yaml").delete()
         // 候选里显示表情只给表情（#496）。雾凇的 emoji.json 还套着 others.txt（英文月份、偏旁、化学式、数学和单位符号……），
         // 只开表情也出符号，开着「打符号名出符号」时加号、平方这些出两遍。只留 emoji.txt，再去掉里面的货币符号和 © ® ™
         // （符号表里有人民币符号、版权符号这些）。others.txt 里的偏旁部首名（提手旁 扌、三点水 氵）搬进了「打符号名出符号」的
@@ -706,41 +718,66 @@ val prepareChineseDictionaries by tasks.registering {
         }
         fun taiwanForms(schema: String) = schema.replace("  opencc_config: s2t.json ", "  opencc_config: cyime_s2tw.json ")
             .also { check(it.contains("  opencc_config: cyime_s2tw.json ")) { "Upstream traditionalize config changed" } }
-        // 拆字反查的第二条前缀（11-25 用户）：拆字靠 uU 开头（u 进拆字、Shift 打出大写 U、接部件拼音），
-        // 开了「Shift 键分词」之后 Shift 打的是 '，大写 U 出不来，整条路就断了。再挂一条 u'u 前缀：
-        // 打 u、Shift（分词符）、u、部件拼音，前缀剥掉后同样进 radical_pinyin 词典。uU 那条不动，两种写法都能拆字。
-        // 前缀三个字符而不是把 U 换成 '：U 是 Shift+u 两个键合出来的，分词之后 Shift 自己出一个 '、还得再按一次 u。
-        fun withRadicalApostrophe(schema: String): String {
-            fun insertAfter(schema: String, anchor: String, line: String, what: String): String {
-                val at = schema.indexOf(anchor)
-                check(at >= 0) { "Upstream $what line changed" }
-                check(schema.indexOf(anchor, at + 1) < 0) { "Upstream $what line appears twice" }
-                val end = schema.indexOf('\n', at)
-                check(end > 0) { "Upstream $what line has no newline" }
-                return schema.substring(0, end + 1) + line + "\n" + schema.substring(end + 1)
+        // 拆字只留 App 一份（assets/radical_index.bin，tasks-radical-index.gradle.kts 由同一份码表转出），
+        // Rime 方案里那一套整套摘掉：同一份 radical_pinyin 码表原来要编进词典、运行期再加载一次，
+        // 而 uU 入口已经由 App 接管（ImeKeyRouter 在引擎里那个 u 后面拦下大写 U，不再把 uU 送进引擎）。
+        // 摘的是（全拼与双拼各一份）：schema/dependencies 里的 radical_pinyin、recognizer 里的 uU pattern、
+        // segmentor 的拆字 tag、拆字反查 translator、reverse_lookup_filter 的部件拆字滤镜、
+        // lua_filter@*search@radical_pinyin（它按同一张表筛拆字辅码，表不编了也就没有意义），
+        // 以及 radical_lookup / radical_reverse_lookup 两块配置。
+        // 原先为 u'u 加的第二条反查入口（recognizer + affix_segmentor + table_translator + 配置块）随之整段删掉：
+        // 那是给 Rime 那条路加的前缀，App 的拆字不经过方案里的前缀。
+        // 每一处都要求正好命中一次：上游改版、注释换位、块被挪走都在这里炸，不留下半个拆字配置。
+        fun withoutRadical(fileName: String, schema: String): String {
+            val hits = LinkedHashMap<String, Int>()
+            fun hit(what: String) { hits[what] = (hits[what] ?: 0) + 1 }
+            val anchors = listOf("radical_lookup", "radical_reverse_lookup", "recognizer/patterns/radical_lookup",
+                "segmentors/affix_segmentor@radical_lookup", "translators/table_translator@radical_lookup",
+                "filters/reverse_lookup_filter@radical_reverse_lookup", "filters/lua_filter@*search@radical_pinyin",
+                "dependencies/radical_pinyin")
+            val kept = ArrayList<String>()
+            val lines = schema.lines()
+            // 自检（任务末尾）是整份文件搜这三个词，注释也算：提到拆字的注释一并去掉。
+            // 上游只在双拼方案文件头用它（「拆字要在 radical_pinyin.schema.yaml 里手动改拼写规则」），
+            // 那份方案已经不随包、拆字也不靠方案了，留着只会让人去改一个不存在的文件。注释不计数：
+            // 上游删除或改写它不是格式变化，不该因此报错。
+            val marks = listOf("radical_lookup", "radical_reverse_lookup", "radical_pinyin")
+            var index = 0
+            while (index < lines.size) {
+                val line = lines[index]
+                val item = line.trimStart()
+                if (item.startsWith("#") && marks.any { item.contains(it) }) { index++; continue }
+                val what = when {
+                    // 顶格的配置块，一直到下一个顶格行（空行也归它）。
+                    line.startsWith("radical_lookup:") || line.startsWith("radical_reverse_lookup:") -> line.substringBefore(':')
+                    // recognizer/patterns 下缩进的那一行，行尾带注释。
+                    line.startsWith(" ") && item.startsWith("radical_lookup:") -> "recognizer/patterns/radical_lookup"
+                    item.startsWith("- affix_segmentor@radical_lookup") -> "segmentors/affix_segmentor@radical_lookup"
+                    item.startsWith("- table_translator@radical_lookup") -> "translators/table_translator@radical_lookup"
+                    item.startsWith("- reverse_lookup_filter@radical_reverse_lookup") -> "filters/reverse_lookup_filter@radical_reverse_lookup"
+                    item.startsWith("- lua_filter@*search@radical_pinyin") -> "filters/lua_filter@*search@radical_pinyin"
+                    item.startsWith("- radical_pinyin") -> "dependencies/radical_pinyin"
+                    else -> null
+                }
+                index++
+                if (what == null) { kept += line; continue }
+                hit(what)
+                if (what == "radical_lookup" || what == "radical_reverse_lookup") {
+                    // 紧挨着块的注释行（# 部件拆字反查、# 部件拆字滤镜）一起去掉。
+                    while (kept.isNotEmpty() && kept.last().startsWith("#") && kept.last().contains("拆字")) {
+                        kept.removeAt(kept.lastIndex)
+                    }
+                    while (index < lines.size && (lines[index].isBlank() || lines[index].startsWith(" "))) index++
+                }
             }
-            val tagged = "  tags: [ radical_lookup ]"
-            check(schema.split(tagged).size == 2) { "Upstream radical_reverse_lookup tags changed" }
-            return insertAfter(
-                insertAfter(
-                    insertAfter(schema,
-                        "    radical_lookup: \"^uU[a-z]+\$\"",
-                        "    radical_lookup_apostrophe: \"^u'u[a-z]+\$\"",
-                        "radical_lookup recognizer"),
-                    "    - affix_segmentor@radical_lookup",
-                    "    - affix_segmentor@radical_lookup_apostrophe",
-                    "radical_lookup segmentor"),
-                "    - table_translator@radical_lookup",
-                "    - table_translator@radical_lookup_apostrophe",
-                "radical_lookup translator"
-            ).replace(tagged, "  tags: [ radical_lookup, radical_lookup_apostrophe ]") +
-                "\nradical_lookup_apostrophe:\n  tag: radical_lookup_apostrophe\n" +
-                "  dictionary: radical_pinyin\n  enable_user_dict: false\n" +
-                "  prefix: \"u'u\"\n  tips: \"  〔拆字〕\"\n  comment_format:\n    - erase/^.*\$//\n"
+            for (what in anchors) {
+                check(hits[what] == 1) { "$fileName 里的 $what 找到 ${hits[what] ?: 0} 处（应为 1 处），上游方案变了" }
+            }
+            return kept.joinToString("\n")
         }
         val vuRule = "    - derive/^([jqxy])v/\$1u/\n"
         val cnEnStable = "\ncn_en:\n  dictionary: \"\"\n  user_dict: en_dicts/cn_en\n  db_class: stabledb\n"
-        val baseSchema = taiwanForms(File(root, "rime_ice.schema.yaml").readText())
+        val baseSchema = taiwanForms(withoutRadical("rime_ice.schema.yaml", File(root, "rime_ice.schema.yaml").readText()))
             .also { check(it.split(cnEnStable).size == 2) { "Upstream cn_en translator changed" } }
             .replace(cnEnStable, "\ncn_en:\n  dictionary: cyime_cn_en\n  enable_user_dict: true\n")
             // Same footing as a fully typed pinyin word (script translator: initial_quality 1.2 + full coverage 1.0;
@@ -1053,7 +1090,7 @@ val prepareChineseDictionaries by tasks.registering {
                 append("    - xform/^~//\n")
             })
         }
-        val fullPinyinSchema = withRadicalApostrophe(baseSchema.replace("  dependencies:\n", "  dependencies:\n    - $omissionId\n    - cyime_letter_swap\n    - cyime_cn_en\n")) +
+        val fullPinyinSchema = baseSchema.replace("  dependencies:\n", "  dependencies:\n    - $omissionId\n    - cyime_letter_swap\n    - cyime_cn_en\n") +
             // full_pinyin/offer_homophone_tails: a whole sentence that ends in a single character also offers the
             // same sentence with the other common characters of that last syllable (见了你吗 / 见了你妈), up to three
             // sentences; data/cyime_tail.cyt (public chat, subtitles, wiki). The first choice is never changed.
@@ -1069,21 +1106,8 @@ val prepareChineseDictionaries by tasks.registering {
         check(doublePinyin.readText().split(flypyAbbrevOff).size == 2) { "Upstream double_pinyin_flypy algebra changed" }
         val flypySeparatorRules = listOf("derive/^aa\$/a'/", "derive/^oo\$/o'/", "derive/^ee\$/e'/", "abbrev/^(.).+\$/\$1'/")
             .joinToString("") { "    - \"$it\"\n" }
-        doublePinyin.writeText(doublePinyin.readText().replace(flypyAbbrevOff, flypySeparatorRules + flypyAbbrevOff))
-        // Mixed words (B站, T恤, U盘) in double pinyin, 2026-11-30 (group chat, 首道双拼 with 双拼简拼 on: 「B站打不出来，
-        // 候选也找不到，想固定都没办法」): upstream ranks its cn_en table at initial_quality 0.5 (a candidate total of
-        // 1.0), below every pinyin word, and with abbreviations on each letter of bvj also reads as a syllable, so 霸占
-        // 备战 不沾 … came first and B站 was the 123rd candidate. 1.6 (total 2.1) puts the table word ahead of words read
-        // through abbreviations (1.87) and still behind words whose every syllable is typed in full (2.2): goig stays
-        // 过程, not Go程. Full pinyin's 2.2 (above) would put Go程 first. Generated schemes (首道, 自然码 …) copy it.
-        // Cloud host engine, model v10b: 514 mixed words typed by their codes, first 410 -> 490 (abbreviations on:
-        // 256 -> 478, first three 306 -> 487); 6457 sentences and 5182 words typed clean, abbreviations off and on:
-        // no first choice changes (while typing, 39 sentences show a mixed word first after an odd key, dzb 逗B).
-        val flypyCnEn = "\ncn_en:\n  dictionary: \"\"\n  user_dict: en_dicts/cn_en_flypy\n  db_class: stabledb\n" +
-            "  enable_completion: true\n  enable_sentence: false\n  initial_quality: 0.5\n"
-        check(doublePinyin.readText().split(flypyCnEn).size == 2) { "Upstream double_pinyin_flypy cn_en changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace(flypyCnEn,
-            flypyCnEn.replace("initial_quality: 0.5", "initial_quality: 1.6")))
+        doublePinyin.writeText(withoutRadical("double_pinyin_flypy.schema.yaml", doublePinyin.readText())
+            .replace(flypyAbbrevOff, flypySeparatorRules + flypyAbbrevOff))
         // enable_correction: upstream flypy has no such line, so the replace below never applied and double pinyin had
         // no corrector at all. With it on, the keyboard decides: 双拼邻键纠错 on sends its layout (full correction), off
         // sends it marked "~;" so only a pair that spells nothing is corrected (wp for wo had no candidate at all).
@@ -1146,7 +1170,7 @@ val prepareChineseDictionaries by tasks.registering {
             "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n  algebra:\n" + flypyAlgebra +
             listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").joinToString("") { "    - fuzz/^([a-z])([a-z])\$/$it/\n" })
         check(doublePinyin.readText().split("  dependencies:\n").size == 2) { "Upstream double_pinyin_flypy dependencies changed" }
-        doublePinyin.writeText(withRadicalApostrophe(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n")) +
+        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n") +
             "\ncyime_omission_schema: $pauseId\n\ncyime_pause_correction:\n  margin: 3.0\n  max_keys: 24\n")
         // 14-key full pinyin after a pause (2026-11-20, 九键14键纠错方案 A): 14 keys had no correction at all. The input
         // is merged keys (QETUOADGJZCB, l and m alone), so this prism spells every syllable with merged keys only and
@@ -1346,6 +1370,24 @@ val prepareChineseDictionaries by tasks.registering {
         }.sorted()
         check(readings.any { it.startsWith("的\tdi\t") }) { "Minority reading 的 di not found" }
         File(root, "cyime_readings.txt").writeText(readings.joinToString("\n", postfix = "\n"))
+
+        // 自检：生成的方案里不得再有拆字配置（拆字只走 App 的 assets/radical_index.bin）。
+        // withoutRadical 的锚点逐处校验之后，这条再兜整体：上游要是在别处又添了拆字入口，
+        // 或者删漏了一行，在这里带着文件名和词语炸掉，不留半个配置静默进包。
+        val radicalMarks = listOf("radical_lookup", "radical_reverse_lookup", "radical_pinyin")
+        val schemaFiles = root.walkTopDown().filter { it.isFile && it.name.endsWith(".schema.yaml") }.toList()
+        // 两个要摘拆字的方案都得在扫描范围内，否则路径一变整段自检就成了空跑。
+        for (name in listOf("rime_ice.schema.yaml", "double_pinyin_flypy.schema.yaml")) {
+            check(schemaFiles.any { it.name == name }) { "自检没扫到 $name（扫描起点 ${root.path}）" }
+        }
+        for (file in schemaFiles) {
+            val text = file.readText()
+            for (mark in radicalMarks) {
+                check(!text.contains(mark)) {
+                    "生成的方案 ${file.relativeTo(root).path} 里还有 $mark，拆字配置没摘干净"
+                }
+            }
+        }
     }
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareChineseDictionaries) }

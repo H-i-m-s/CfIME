@@ -108,7 +108,7 @@ internal class BubbleEditorField @JvmOverloads constructor(
                 // 既不交给外层滚动，也不给自身 CANCEL（一 CANCEL，长按选中的字和之后拖手柄都断了）。
                 val own = !yieldedToParent && ownsGesture(event)
                 disallowParentIntercept(own)
-                if (!own) {
+                if (!yieldedToParent && !own) {
                     val dx = event.x - downX
                     val dy = event.y - downY
                     if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {

@@ -440,7 +440,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // 候选词变换映射（T9 不接入变换，防御清空；ascii 时调用方不产生 actions）
             candidateActions = if (isT9Schema) emptyList() else pluginActions
         )
-        service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
+        // 拆字模式：候选不是引擎给的，这一帧的 ascii 还是用户进模式前的引擎状态（拆字的按键一个都没进引擎）。
+        // 照它回写会马上把键盘打回英文键帽（仍是 26 键）。只在这一处跳过，不在别处改对 ascii 的判断，
+        // 退出时由 RadicalLookupController 按进模式前记下的状态还原。
+        if (!service.keyRouter.radicalLookup.isActive) {
+            service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
+        }
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()
@@ -470,6 +475,10 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     private val schemaRefreshRevision = java.util.concurrent.atomic.AtomicLong()
 
     internal fun updateSchemaName() {
+        // 拆字模式：界面上的方案名是「拆字」，方案标识也被临时换成拆字借用的那个（见 RadicalLookupController）。
+        // 这里再从引擎回写，名字和标识（currentSchemaId）会被立刻改回用户原来那个，键盘也跟着换回 14 键/九键。
+        // 这两样在模式期间归控制器管，退出时由它还原，所以整个函数跳过。
+        if (service.keyRouter.radicalLookup.isActive) return
         val revision = schemaRefreshRevision.incrementAndGet()
         val context = service
         service.serviceScope.launch(Dispatchers.IO) {

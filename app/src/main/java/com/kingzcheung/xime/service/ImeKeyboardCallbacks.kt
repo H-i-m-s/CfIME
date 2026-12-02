@@ -276,14 +276,21 @@ internal fun rememberImeKeyboardCallbacks(
                     val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
                     if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
                     else if (!numberPanelShown(service) && service.keyRouter.unicodeCodeDigit(text)) service.keyRouter.handleKeyPress(text, false)
-                    else service.textCommit.commitLiteralText(text)
+                    // uU 入口：长按字母键在气泡里选「U」，引擎里正好挂着一个 u 时转进拆字，不再直接上屏。
+                    // 内置换算对字母给 null，所以这一条接在它后面、实际上屏之前。没命中就照旧上屏。
+                    else if (!service.keyRouter.enterRadicalLookupOnLongPressU(text) {
+                            service.textCommit.commitLiteralText(text)
+                        }) service.textCommit.commitLiteralText(text)
                 }
             },
             onCommitExactText = { text ->
                 if (service.inputReadiness.ticket() != null) {
                     val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
                     if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
-                    else service.textCommit.commitLiteralText(text, preserveWidth = true)
+                    // 同一个 uU 入口：标点、侧栏符号那些原样上屏的回调也会送字进来，U 一样接。
+                    else if (!service.keyRouter.enterRadicalLookupOnLongPressU(text) {
+                            service.textCommit.commitLiteralText(text, preserveWidth = true)
+                        }) service.textCommit.commitLiteralText(text, preserveWidth = true)
                 }
             },
             onDeleteKaomoji = service::deleteKaomojiBeforeCursor,

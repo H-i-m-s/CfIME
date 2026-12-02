@@ -83,6 +83,34 @@ internal fun floatingCornerResizeLimits(
 }
 
 /**
+ * 拖角起手用的矩形：把面板比主体键盘多出来的那一截 [extraPx] 从卡片顶边扣掉，底边不动。
+ * 面板在键盘上面长，按键仍然坐在卡片底部，所以扣顶边不会让手里的把手跑开；
+ * 面板关着（[extraPx] 为 0）时原样返回，行为与没这一套之前相同。
+ */
+internal fun ResizeRect.cornerResizeBodyRect(extraPx: Float): ResizeRect {
+    if (extraPx <= 0f) return this
+    val bodyHeight = (height - extraPx).coerceAtLeast(1f)
+    return ResizeRect(left, bottom - bodyHeight, right, bottom)
+}
+
+/** [cornerResizeBodyRect] 的反向：拖动中卡片照旧画着面板那一截，只在顶边多回一块，底边不动。 */
+internal fun ResizeRect.cornerResizeCardRect(extraPx: Float): ResizeRect =
+    if (extraPx <= 0f) this else ResizeRect(left, top - extraPx, right, bottom)
+
+/**
+ * 拖角松手要保存的高度：拖动中的几何带着面板比主体键盘多出来的那一截（卡片照旧画着面板），
+ * 存下来的是键盘本身，所以先扣掉 [panelExtraDp]，再按主体高度的范围（[floatingStoredHeightBounds]，
+ * 和保存接受的同一个范围）夹一次，免得收起面板后键盘还停在拖面板时的高度。
+ * 面板关着时 [panelExtraDp] 是 0，扣不到东西；夹取只在本来就越界（拖动中被视口夹过）时生效。
+ */
+internal fun floatingCornerResizeBodyHeight(
+    heightDp: Int,
+    panelExtraDp: Int,
+    hostHeightDp: Int,
+    landscape: Boolean,
+): Int = (heightDp - panelExtraDp.coerceAtLeast(0)).coerceIn(floatingStoredHeightBounds(hostHeightDp, landscape))
+
+/**
  * 拖角一步：[raw] 是只按上下限夹过的累计矩形（下一步接着在它上面加），返回值的第二项是显示出来的矩形，
  * 再按高宽比保护（贴近屏幕边时补回拖慢的距离，和调节界面一样）。分体键盘两半贴边，只改高度。
  */

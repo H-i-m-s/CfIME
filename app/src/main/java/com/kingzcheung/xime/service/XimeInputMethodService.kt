@@ -3109,6 +3109,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     handwritingControlsWidthDp = protectedSize.width,
                                     handwritingControlsOffsetX = handwritingNormalX - handwritingOffsetX,
                                     keyboardBodyHeightDp = keyboardHeight,
+                                    // 拖角调大小时要把面板这一截排除在外（见 KeyboardView 的 onCornerResize）：
+                                    // 这里是这一截的唯一来源，和下面 effectiveKeyboardHeight 用同一个值。
+                                    keyboardPanelExtraHeightDp = panelExtra,
                                     handwritingNormalHeightDp = handwritingNormalBaseDp,
                                     keyboardHeightDp = effectiveKeyboardHeight,
                                     keyboardWidthDp = if (handwritingExpanded) handwritingWidth else protectedSize.width,

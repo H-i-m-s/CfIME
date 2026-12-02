@@ -1269,6 +1269,8 @@ fun KeyboardView(
         temporaryExtraHeightDp = clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
             state.clipboardSearchInline) + state.preeditStripDp,
+        // 拖角调的是键盘本身：面板多出来的这一截不参与拖动。
+        panelExtraHeightDp = state.keyboardPanelExtraHeightDp,
         bottomContentPaddingDp = renderedBottomPaddingDp,
         bottomKeyClearance = floatingBottomClearance,
         fixedWidthDp = state.fixedWidthDp,
@@ -1296,7 +1298,16 @@ fun KeyboardView(
         // 普通悬浮：亮着的四角角标拖动即调大小，点一下打开调节界面。剪贴板搜索临时撑高卡片时不调。
         onCornerResize = callbacks.onFloatingKeyboardResize?.takeIf {
             state.isFloatingMode && !resizeActive && !state.clipboardSearchVisible && !state.handwritingExpanded
-        }?.let { save -> { g: ResizeGeometry -> save(g.widthDp, g.heightDp, g.horizontalOffsetDp, g.bottomOffsetDp) } },
+        }?.let { save ->
+            { g: ResizeGeometry ->
+                // 拖动中卡片照旧画着面板那一截，几何里的高度也带着它；存下来的是主体高度，
+                // 所以先扣掉面板额外高度，再按主体高度的范围夹一次，免得收起面板后键盘还停在拖面板时的高度。
+                // 宽度与偏移照旧。
+                val bodyHeightDp = floatingCornerResizeBodyHeight(
+                    g.heightDp, state.keyboardPanelExtraHeightDp, hostHeightDp, hostLandscape)
+                save(g.widthDp, bodyHeightDp, g.horizontalOffsetDp, g.bottomOffsetDp)
+            }
+        },
         cornerResizeAspect = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind),
         cornerResizeHeightOnly = inputPreferences.splitKeyboardEnabled &&
             supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode),

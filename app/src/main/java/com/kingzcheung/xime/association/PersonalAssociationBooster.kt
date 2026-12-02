@@ -18,6 +18,19 @@ object PersonalAssociationBooster {
     private const val MAX_PENALTIES = 1500
     private const val UNDO_WINDOW_MS = 10_000L
 
+    /** 单个词从个人联想得到的加权上限，压住个人词对公共语料的挤压。 */
+    private const val MAX_PERSONAL_BOOST = 0.52f
+    /** 单个词从个人联想承受的降权上限。 */
+    private const val MAX_PERSONAL_PENALTY = 0.55f
+    /** 新词注入候选池所需的最低净得分。 */
+    private const val MIN_INJECT_NET_SCORE = 0.04f
+    /** 保鲜窗长度：最近一天内打过的搭配额外轻微保鲜。 */
+    private const val FRESHNESS_WINDOW_HOURS = 24.0
+    /** 保鲜项强度。 */
+    private const val FRESHNESS_WEIGHT = 0.12
+    /** 时间衰减半衰期，以天为单位。 */
+    private const val HALF_LIFE_DAYS = 45.0
+
     data class Entry(
         val ctx: String,
         val word: String,
@@ -163,13 +176,17 @@ object PersonalAssociationBooster {
     }
 
     @Synchronized
-    fun noteAssociationUndone(dir: File, sessionId: Long) {
+    fun noteAssociationUndone(dir: File, sessionId: Long, deletedChar: String? = null) {
         ensureLoaded(dir)
         val pick = recentPick ?: return
         if (pick.sessionId != sessionId) return
         val now = System.currentTimeMillis()
         if (now - pick.timestampMs > UNDO_WINDOW_MS) {
             recentPick = null
+            return
+        }
+        // 核对即将删除的字符确实属于刚点选的联想词末尾，避免用户移动光标删别处文字误罚上次联想。
+        if (!deletedChar.isNullOrEmpty() && !pick.word.endsWith(deletedChar)) {
             return
         }
         recentPick = null
@@ -220,35 +237,106 @@ object PersonalAssociationBooster {
         if (penaltyChanged) saveEntries(File(dir, PENALTIES_FILE), penalties)
     }
 
+    /** 统一忘词入口：移除个人联想正负反馈中指向该词的条目，避免长按忘词后从联想复活。 */
+    @Synchronized
+    fun forgetWord(dir: File, word: String): Boolean {
+        val target = cleanChineseWord(word)
+        if (target.isEmpty()) return false
+        ensureLoaded(dir)
+        var boostRemoved = false
+        val bIter = boosts.entries.iterator()
+        while (bIter.hasNext()) {
+            val entry = bIter.next().value
+            if (entry.word == target) {
+                bIter.remove()
+                removeFromIndexLocked(boostsByCtx, entry)
+                boostRemoved = true
+            }
+        }
+        var penaltyRemoved = false
+        val pIter = penalties.entries.iterator()
+        while (pIter.hasNext()) {
+            val entry = pIter.next().value
+            if (entry.word == target) {
+                pIter.remove()
+                removeFromIndexLocked(penaltiesByCtx, entry)
+                penaltyRemoved = true
+            }
+        }
+        if (boostRemoved) saveEntries(File(dir, BOOSTS_FILE), boosts)
+        if (penaltyRemoved) saveEntries(File(dir, PENALTIES_FILE), penalties)
+        return boostRemoved || penaltyRemoved
+    }
+
     /**
      * 将本机个人联想权重叠加到 [NgramFusionEngine.fuseCandidates] 的概率分中。
-     * 按上下文长度 1..4 字逐层累加，越长匹配权重越高；高置信个人专属搭配也能主动进榜。
+     * - 改四层累加为「最长匹配主导 + 浅层微弱确认」并封顶，防止 1+2+3+4 字重复堆叠压死公共语料；
+     * - 引入时间衰减（24 小时内轻微保鲜，45 天半衰期平滑回落），贴合当下聊天语境；
+     * - [afterWholeWord] 为真且上文 ≥2 字时，1 字上下文降权且不凭空注入新词，防止「今天→气」类错拼。
      */
     @Synchronized
-    fun applyToCandidates(dir: File, contextText: String, baseCandidates: MutableMap<String, Float>) {
+    fun applyToCandidates(
+        dir: File,
+        contextText: String,
+        baseCandidates: MutableMap<String, Float>,
+        afterWholeWord: Boolean = false,
+    ) {
         ensureLoaded(dir)
         if (boosts.isEmpty() && penalties.isEmpty()) return
         val contexts = trailingContexts(contextText)
         if (contexts.isEmpty()) return
+        val hasMultiCharTail = contexts.first().length >= 2
+        val now = System.currentTimeMillis()
+
+        val bestBoost = HashMap<String, Float>()
+        val secondBoost = HashMap<String, Float>()
+        val allowInject = HashSet<String>()
+        val bestPenalty = HashMap<String, Float>()
 
         for (ctx in contexts) {
-            val weight = contextWeight(ctx.length)
+            val singleAfterWhole = afterWholeWord && hasMultiCharTail && ctx.length == 1
+            val weight = if (singleAfterWhole) 0.04f else contextWeight(ctx.length)
             boostsByCtx[ctx]?.forEach { entry ->
                 if (!allowsAssociationWord(ctx.length, entry.word.length)) return@forEach
-                val bonus = weight * ln(1.0 + entry.score).toFloat()
-                val existing = baseCandidates[entry.word]
-                if (existing != null) {
-                    baseCandidates[entry.word] = existing + bonus
-                } else if (entry.score >= 1.25f) {
-                    // 明确点选/局部改错/两次以上自然连续使用过的个人搭配，可直接补充进联想候选池。
-                    baseCandidates[entry.word] = bonus * 0.92f
+                val factor = recencyFactor(entry.lastUsedMs, now)
+                val bonus = weight * ln(1.0 + entry.score).toFloat() * factor
+                val prevBest = bestBoost[entry.word] ?: 0f
+                if (bonus > prevBest) {
+                    if (prevBest > 0f) secondBoost[entry.word] = max(secondBoost[entry.word] ?: 0f, prevBest)
+                    bestBoost[entry.word] = bonus
+                } else if (bonus > (secondBoost[entry.word] ?: 0f)) {
+                    secondBoost[entry.word] = bonus
+                }
+                // 新词注入门槛按衰减后的有效证据判断，避免久远低频词持续挤占候选。
+                if (!singleAfterWhole && entry.score * factor >= 1.25f) {
+                    allowInject.add(entry.word)
                 }
             }
+            // 先汇总全部上下文的负反馈（不提前过滤 baseCandidates），确保新注入的个人词同样受负反馈约束。
             penaltiesByCtx[ctx]?.forEach { entry ->
-                val existing = baseCandidates[entry.word] ?: return@forEach
-                val penalty = weight * 1.15f * ln(1.0 + entry.score).toFloat()
-                baseCandidates[entry.word] = (existing - penalty).coerceAtLeast(0.0001f)
+                val penalty = weight * 1.15f * ln(1.0 + entry.score).toFloat() * recencyFactor(entry.lastUsedMs, now)
+                val prev = bestPenalty[entry.word] ?: 0f
+                if (penalty > prev) bestPenalty[entry.word] = penalty
             }
+        }
+
+        for ((word, topBonus) in bestBoost) {
+            val combined = min(MAX_PERSONAL_BOOST, topBonus + (secondBoost[word] ?: 0f) * 0.15f)
+            val pen = min(MAX_PERSONAL_PENALTY, bestPenalty[word] ?: 0f)
+            val existing = baseCandidates[word]
+            if (existing != null) {
+                baseCandidates[word] = (existing + combined - pen).coerceAtLeast(0.0001f)
+            } else if (word in allowInject) {
+                val injectedNet = combined * 0.90f - pen
+                if (injectedNet >= MIN_INJECT_NET_SCORE) {
+                    baseCandidates[word] = injectedNet
+                }
+            }
+        }
+        for ((word, pen) in bestPenalty) {
+            if (word in bestBoost) continue
+            val existing = baseCandidates[word] ?: continue
+            baseCandidates[word] = (existing - min(MAX_PERSONAL_PENALTY, pen)).coerceAtLeast(0.0001f)
         }
     }
 
@@ -288,12 +376,33 @@ object PersonalAssociationBooster {
     internal fun allowsAssociationWord(ctxLen: Int, wordLen: Int): Boolean =
         ctxLen >= 2 || wordLen <= 4
 
+    /**
+     * 读取侧时间衰减：最近 24 小时内轻微保鲜，之后按 45 天半衰期回落，下限保留一半长期记忆。
+     * 久远高分不再与昨天刚打过的搭配同权。
+     */
+    private fun recencyFactor(lastUsedMs: Long, nowMs: Long): Float {
+        if (lastUsedMs <= 0L) return 0.85f
+        val ageDays = (nowMs - lastUsedMs).coerceAtLeast(0L) / 86_400_000.0
+        // 连续平滑衰减：保留 0.5 长期记忆底线，超出部分严格按半衰期回落，叠加保鲜窗内的平滑项消除满 1 天断崖。
+        val halfLife = 0.5 + 0.5 * Math.pow(2.0, -ageDays / HALF_LIFE_DAYS)
+        val freshness = FRESHNESS_WEIGHT * Math.pow(2.0, -(ageDays * 24.0) / FRESHNESS_WINDOW_HOURS)
+        return (halfLife + freshness).toFloat()
+    }
+
+    /** 写入新证据前先按已过天数对旧分数做半衰期折减，避免久远高分因偶然一次点击全额回血。 */
+    private fun writeHalfLifeDecay(lastUsedMs: Long, nowMs: Long): Float {
+        if (lastUsedMs <= 0L || nowMs <= lastUsedMs) return 1f
+        val ageDays = (nowMs - lastUsedMs) / 86_400_000.0
+        return Math.pow(2.0, -ageDays / HALF_LIFE_DAYS).toFloat().coerceIn(0.05f, 1f)
+    }
+
     private fun addBoostLocked(ctx: String, word: String, delta: Float, now: Long): Boolean {
         if (!allowsAssociationWord(ctx.length, word.length)) return false
         val k = "$ctx\t$word"
         val cur = boosts[k]
         if (cur != null) {
-            cur.score = min(40f, cur.score + delta)
+            val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
+            cur.score = min(40f, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
@@ -309,7 +418,8 @@ object PersonalAssociationBooster {
         val k = "$ctx\t$word"
         val cur = penalties[k]
         if (cur != null) {
-            cur.score = min(30f, cur.score + delta)
+            val decayed = cur.score * writeHalfLifeDecay(cur.lastUsedMs, now)
+            cur.score = min(30f, decayed + delta)
             cur.count += 1
             cur.lastUsedMs = now
         } else {
@@ -321,13 +431,19 @@ object PersonalAssociationBooster {
         return true
     }
 
+    private fun removeFromIndexLocked(byCtx: HashMap<String, ArrayList<Entry>>, entry: Entry) {
+        val bucket = byCtx[entry.ctx] ?: return
+        bucket.remove(entry)
+        if (bucket.isEmpty()) byCtx.remove(entry.ctx)
+    }
+
     private fun decayPenaltyLocked(ctx: String, word: String, factor: Float): Boolean {
         val k = "$ctx\t$word"
         val cur = penalties[k] ?: return false
         cur.score *= factor
         if (cur.score < 0.25f) {
             penalties.remove(k)
-            penaltiesByCtx[ctx]?.remove(cur)
+            removeFromIndexLocked(penaltiesByCtx, cur)
         }
         return true
     }
@@ -342,7 +458,7 @@ object PersonalAssociationBooster {
             .take(map.size - cap)
         for ((k, e) in victims) {
             map.remove(k)
-            byCtx[e.ctx]?.remove(e)
+            removeFromIndexLocked(byCtx, e)
         }
     }
 
@@ -368,10 +484,12 @@ object PersonalAssociationBooster {
                     dropped = true
                     return@forEachLine
                 }
-                val e = Entry(ctx, word, score, count, ts)
-                map["$ctx\t$word"] = e
-                byCtx.getOrPut(ctx) { ArrayList(4) }.add(e)
+                map["$ctx\t$word"] = Entry(ctx, word, score, count, ts)
             }
+        }
+        byCtx.clear()
+        for (e in map.values) {
+            byCtx.getOrPut(e.ctx) { ArrayList(4) }.add(e)
         }
         if (dropped) saveEntries(file, map)
     }

@@ -376,7 +376,11 @@ private fun KeyboardCandidateBar(
     // 拆字注音：展开态这一行用的是展开页数据（railExpanded），注释里已经是读音（见 RadicalReading），
     // 释义／Shift 对调不能再顶掉它；没注入读音时这个值也是 false，原路不变。
     val radicalReadingExpandedBar = expandedDataMode &&
-        shouldShowInExpanded(LocalContext.current, cs.inputText)
+        shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
+    // 拆字注音（位置：候选旁边）：收起态的候选行里，注释已经是读音，同样不能被释义或 Shift 对调顶掉。
+    // 上面那条只管用展开页数据的那一行；候选行与它是两条路，两边都得护着，否则开着释义时读音就变成英文了。
+    val radicalReadingStrip = shouldShow(LocalContext.current,
+        isRadicalSession(cs.inputText, cs.isRadicalLookup))
     // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
     // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
     // first 是同一套用法。
@@ -435,7 +439,7 @@ private fun KeyboardCandidateBar(
         cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
         hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
         liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
-        strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar,
+        strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar, radicalReadingStrip, cs.isRadicalLookup,
     ) {
         if (sentenceEdit != null) {
             val owner = sentenceEdit!!
@@ -484,6 +488,8 @@ private fun KeyboardCandidateBar(
             val (shownTexts, shownComments) = when {
                 // 拆字读音（位置候选旁边／只在展开页）：这一行就是展开页的第一行，与页面其余候选同一规矩。
                 radicalReadingExpandedBar -> keptTexts to keptComments
+                // 候选行里的拆字读音：同一个道理，释义与 Shift 对调都不接。
+                radicalReadingStrip -> keptTexts to keptComments
                 glossSwap -> CandidateGlossary.swapped(keptTexts, keptComments)
                 glossChinese -> keptTexts to CandidateGlossary.annotate(keptTexts, keptComments)
                 else -> keptTexts to keptComments
@@ -591,7 +597,7 @@ private fun KeyboardCandidateBar(
         strokeLabel = strokeBarLabel,
         page = barPage,
         candidatePageExpanded = candidatePageExpanded,
-        commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded,
+        commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded && !radicalReadingStrip,
         // 数字键在服务层按引擎索引取候选，筛过之后栏里的序号与它对不上，标出来只会点错字。
         showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
             !showHandwritingCandidates && !expandedDataMode && strokeBarFilter == null,

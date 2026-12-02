@@ -310,25 +310,67 @@ internal class KeyGapLightField {
     private val outline = Path()
     private var stroke = Stroke(1f)
 
+    /**
+     * 攒矩形用的路径：同一透明度、同一个方向的矩形先攒进一条，最后 [drawPath] 一次画完。
+     * 每条反复 [Path.rewind] 复用，每帧不新建对象。横着走的和竖着走的分开：两方向在键缝交点上压在一起，
+     * 分两条就是各叠一次，和原来逐个矩形画的时候一模一样。
+     */
+    private val acrossPaths = Array(GAP_LIGHT_TAIL_STEPS) { Path() }
+    private val alongPaths = Array(GAP_LIGHT_TAIL_STEPS) { Path() }
+    private val frameAcrossPath = Path()
+    private val frameAlongPath = Path()
+    private val holdAcrossPath = Path()
+    private val holdAlongPath = Path()
+    private val wavePath = Path()
+
+    /** [fill]、[block] 对齐以后的边（左、上、右、下），四者共用这一块，不每帧分配。 */
+    private val edges = FloatArray(4)
+
+    /** 最短路结果：同一个键、同一个 reach 在一次排版里只算一遍；网重建时清空（键号会变）。 */
+    private val routeCache = HashMap<Long, List<GapRoute>>()
+
+    /** 位置回调之后还没核对过键格；核对过、发现真的没动就不重建。 */
+    private var netStale = true
+    /** 上次建网用的键格（每个键四个数），用来判断这次只是重新排了一遍还是真挪了位置。 */
+    private var netFrames: FloatArray? = null
+
     internal fun attach(coordinates: LayoutCoordinates) {
+        // 每次布局都会来一次：只记下来，网等下一次要用的时候再核对（[ensureNet]）。
         layer = coordinates
-        net = null
+        netStale = true
     }
 
     /** 键帽的位置；[pads] 是键帽到键格四边的内边距（左、上、右、下，像素）。 */
     internal fun place(token: Any, coordinates: LayoutCoordinates, pads: FloatArray) {
         val spot = spots[token]
-        if (spot == null) spots[token] = Spot(coordinates, pads) else { spot.coordinates = coordinates; spot.pads = pads }
-        net = null
+        if (spot == null) {
+            // 新登记的键：网的键号对不上，直接作废。
+            spots[token] = Spot(coordinates, pads)
+            invalidateNet()
+        } else {
+            // 位置回调每次布局都来，多半什么都没动：只做个记号，真变了才重建（[ensureNet]）。
+            spot.coordinates = coordinates
+            spot.pads = pads
+            netStale = true
+        }
     }
 
     internal fun remove(token: Any) {
-        if (spots.remove(token) != null) net = null
+        if (spots.remove(token) != null) invalidateNet()
+    }
+
+    /** 网作废：下一次要用的时候重建。 */
+    private fun invalidateNet() {
+        net = null
+        netFrames = null
+        netStale = true
+        routeCache.clear()
     }
 
     /** 键的位置变过才重算；平时按键直接用上一次的网。算不出来（还没排好）就不画，绝不让动效把键盘弄崩。 */
     private fun ensureNet(): GapNet? {
-        net?.let { return it }
+        val current = net
+        if (current != null && !netStale) return current
         val layer = layer?.takeIf { it.isAttached } ?: return null
         return runCatching {
             val frames = FloatArray(spots.size * 4)
@@ -351,6 +393,12 @@ internal class KeyGapLightField {
                 count++
             }
             if (count == 0) return null
+            // 重新排了一遍而已：和上次建网用的键格差不到半个像素，网照旧用，不必重建。
+            val kept = netFrames
+            if (current != null && current.keyCount == count && kept != null && gapLightSameFrames(kept, frames, count)) {
+                netStale = false
+                return current
+            }
             val built = GapNet.build(frames.copyOf(count * 4), max(1.5f, padX / count), max(1.5f, padY / count))
             val grid = FloatArray(count * 4)
             for (key in 0 until count) {
@@ -368,9 +416,25 @@ internal class KeyGapLightField {
             gutters = gapLightRowGutters(grid, count)
             mask = null
             net = built
+            netFrames = frames.copyOf(count * 4)
+            netStale = false
+            routeCache.clear()
             built
         }.getOrNull()
     }
+
+    /** 两次排版算出来的键格是不是同一个：每个边都差不到半个像素就不算动过。 */
+    private fun gapLightSameFrames(kept: FloatArray, now: FloatArray, count: Int): Boolean {
+        if (kept.size != count * 4) return false
+        for (index in 0 until count * 4) if (!(abs(kept[index] - now[index]) <= .5f)) return false
+        return true
+    }
+
+    /** 从这个键出发的最短路；同一个键、同一个 reach 只算一遍（见 [routeCache]）。 */
+    private fun routesOf(net: GapNet, key: Int, reach: Float): List<GapRoute> =
+        routeCache.getOrPut((key.toLong() shl 32) or (reach.toRawBits().toLong() and 0xFFFF_FFFFL)) {
+            net.routes(key, reach)
+        }
 
     /** 这个键是 Shift：大写出现时从它扩开。 */
     internal fun anchorCase(token: Any) {
@@ -589,7 +653,7 @@ internal class KeyGapLightField {
         val key = netKeys[hold.token] ?: return
         if (!net.has(key)) return
         val reach = net.unit * config.reach * 1.5f
-        val routes = if (config.style == KeyGapLightStyle.TRACE) net.routes(key, reach) else emptyList()
+        val routes = if (config.style == KeyGapLightStyle.TRACE) routesOf(net, key, reach) else emptyList()
         if (pulses.size >= GAP_LIGHT_MAX_PULSES) pulses.removeAt(0)
         pulses += Pulse(
             false, hold.left, hold.top, hold.right, hold.bottom, routes, reach,
@@ -621,7 +685,7 @@ internal class KeyGapLightField {
         val key = netKeys[token] ?: return
         if (!net.has(key)) return
         val reach = net.unit * config.reach
-        val routes = if (config.style == KeyGapLightStyle.TRACE) net.routes(key, reach) else emptyList()
+        val routes = if (config.style == KeyGapLightStyle.TRACE) routesOf(net, key, reach) else emptyList()
         if (pulses.size >= GAP_LIGHT_MAX_PULSES) pulses.removeAt(0)
         pulses += Pulse(
             pull, net.left(key), net.top(key), net.right(key), net.bottom(key), routes, reach,
@@ -689,25 +753,24 @@ internal class KeyGapLightField {
         val lineAcross = min(line, gapY * 2f)   // 横着走的线（上下两排之间）
         val lineAlong = min(line, gapX * 2f)    // 竖着走的线（左右两个键之间）
         // 色带、方框、菱形会从键帽底下经过。键帽不透明时本来就只在键缝里看得见；键帽半透明时裁成只剩键缝，
-        // 不然这儿透那儿不透。线路的线本身就在键缝里，不用裁。
+        // 不然这儿透那儿不透。移光标的轨道与光柱不管键帽透不透明都裁（光柱停在空当上时不能亮成一整块），
+        // 音量条在键帽半透明时也裁。这三处用的是同一个键缝掩膜，所以整帧只裁这一次。
         val underCaps = bands.isNotEmpty() || (pulses.isNotEmpty() && config.style != KeyGapLightStyle.TRACE)
-        if (underCaps && translucentCaps) clipPath(gapMask()) {
-            drawBands(config, color, line)
-            if (config.style != KeyGapLightStyle.TRACE) drawPulses(config, color, line, lineAcross, lineAlong)
-        } else {
-            drawBands(config, color, line)
-            if (config.style != KeyGapLightStyle.TRACE) drawPulses(config, color, line, lineAcross, lineAlong)
-        }
-        if (config.style == KeyGapLightStyle.TRACE) drawPulses(config, color, line, lineAcross, lineAlong)
-        // 长按进度的线压在键格的边上，本来就在键缝里，不用裁。
+        val needsMask = (underCaps && translucentCaps) || ticks.isNotEmpty() || beadState != BEAD_OFF ||
+            (voiceActive && translucentCaps)
+        if (needsMask) clipPath(gapMask()) { drawLight(config, color, line, lineAcross, lineAlong) }
+        else drawLight(config, color, line, lineAcross, lineAlong)
+    }
+
+    /** 一帧要画的所有图元，顺序不变；裁不裁、裁几次由 [draw] 定。 */
+    private fun DrawScope.drawLight(config: KeyGapLightConfig, color: Color, line: Float,
+        lineAcross: Float, lineAlong: Float) {
+        drawBands(config, color, line)
+        drawPulses(config, color, line, lineAcross, lineAlong)
+        // 长按进度的线压在键格的边上。
         if (holds.isNotEmpty()) drawHolds(config, color, lineAcross, lineAlong)
-        // 移光标的轨道横穿整排、光柱竖穿整块键盘，会经过键帽底下和没有键的空当（第二排两头）。
-        // 不管键帽透不透明都裁到键缝里：光柱停在空当上时不会亮出一整块。
-        if (ticks.isNotEmpty() || beadState != BEAD_OFF) clipPath(gapMask()) { drawBead(config, color, lineAlong) }
-        // 音量条横穿整排，会从跨两排的高键底下经过：键帽半透明时同样裁到键缝里。
-        if (voiceActive) {
-            if (translucentCaps) clipPath(gapMask()) { drawVoice(config, color) } else drawVoice(config, color)
-        }
+        if (ticks.isNotEmpty() || beadState != BEAD_OFF) drawBead(config, color, lineAlong)
+        if (voiceActive) drawVoice(config, color)
     }
 
     /** 音量条：高度不超过键缝，两头是硬边；越早的一条越淡，按条分级，不做渐变。 */
@@ -764,33 +827,42 @@ internal class KeyGapLightField {
             val elapsed = if (hold.start < 0L) 0L else now - hold.start
             val width = hold.right - hold.left
             val height = hold.bottom - hold.top
-            var left = (elapsed.toFloat() / hold.durationNanos).coerceIn(0f, 1f) * 2f * (width + height)
-            if (left <= 0f) continue
-            val middle = (hold.left + hold.right) / 2f
-            // 上边右半段：从正中往右。
-            var piece = min(left, width / 2f)
-            block(middle, hold.top - h, middle + piece + if (piece >= width / 2f) v else 0f, hold.top + h, color, config.brightness, vertical = false)
-            left -= width / 2f
-            if (left <= 0f) continue
-            // 右边：从上往下。
-            piece = min(left, height)
-            block(hold.right - v, hold.top + h, hold.right + v, hold.top + piece + if (piece >= height) h else 0f, color, config.brightness, vertical = true)
-            left -= height
-            if (left <= 0f) continue
-            // 下边：从右往左。
-            piece = min(left, width)
-            block(hold.right - piece - if (piece >= width) v else 0f, hold.bottom - h, hold.right - v, hold.bottom + h, color, config.brightness, vertical = false)
-            left -= width
-            if (left <= 0f) continue
-            // 左边：从下往上。
-            piece = min(left, height)
-            block(hold.left - v, hold.bottom - piece - if (piece >= height) h else 0f, hold.left + v, hold.bottom - h, color, config.brightness, vertical = true)
-            left -= height
-            if (left <= 0f) continue
-            // 上边左半段：从左往正中。
-            piece = min(left, width / 2f)
-            block(hold.left + v, hold.top - h, hold.left + piece, hold.top + h, color, config.brightness, vertical = false)
+            val walked = (elapsed.toFloat() / hold.durationNanos).coerceIn(0f, 1f) * 2f * (width + height)
+            if (walked <= 0f) continue
+            // 一圈是同一个透明度：横边、竖边各攒一条，一个键画两次就完了。
+            holdRing(hold, width, height, walked, h, v)
+            flush(holdAcrossPath, color, config.brightness)
+            flush(holdAlongPath, color, config.brightness)
         }
+    }
+
+    /** 长按进度已经走到的那几段边，攒进 [holdAcrossPath]、[holdAlongPath]；[walked] 是走过多长。 */
+    private fun DrawScope.holdRing(hold: Hold, width: Float, height: Float, walked: Float, h: Float, v: Float) {
+        val middle = (hold.left + hold.right) / 2f
+        var left = walked
+        // 上边右半段：从正中往右。
+        var piece = min(left, width / 2f)
+        block(holdAcrossPath, middle, hold.top - h, middle + piece + if (piece >= width / 2f) v else 0f, hold.top + h, vertical = false)
+        left -= width / 2f
+        if (left <= 0f) return
+        // 右边：从上往下。
+        piece = min(left, height)
+        block(holdAlongPath, hold.right - v, hold.top + h, hold.right + v, hold.top + piece + if (piece >= height) h else 0f, vertical = true)
+        left -= height
+        if (left <= 0f) return
+        // 下边：从右往左。
+        piece = min(left, width)
+        block(holdAcrossPath, hold.right - piece - if (piece >= width) v else 0f, hold.bottom - h, hold.right - v, hold.bottom + h, vertical = false)
+        left -= width
+        if (left <= 0f) return
+        // 左边：从下往上。
+        piece = min(left, height)
+        block(holdAlongPath, hold.left - v, hold.bottom - piece - if (piece >= height) h else 0f, hold.left + v, hold.bottom - h, vertical = true)
+        left -= height
+        if (left <= 0f) return
+        // 上边左半段：从左往正中。
+        piece = min(left, width / 2f)
+        block(holdAcrossPath, hold.left + v, hold.top - h, hold.left + piece, hold.top + h, vertical = false)
     }
 
     private fun DrawScope.drawBands(config: KeyGapLightConfig, color: Color, line: Float) {
@@ -825,7 +897,10 @@ internal class KeyGapLightField {
         }
     }
 
-    /** 一块往上走的色带：上沿 [top] 是硬边，往下 [length] 这么长分级变淡，最低画到 [floor]。 */
+    /**
+     * 一块往上走的色带：上沿 [top] 是硬边，往下 [length] 这么长分级变淡，最低画到 [floor]。
+     * 每一级的透明度都不一样（就是“分级变淡”本身），没有同级矩形可合并，还是一级一块。
+     */
     private fun DrawScope.steps(left: Float, right: Float, top: Float, length: Float, floor: Float, color: Color, alpha: Float) {
         if (alpha <= 0f) return
         val step = length / GAP_LIGHT_TAIL_STEPS
@@ -867,22 +942,14 @@ internal class KeyGapLightField {
                 }
                 drawPath(ring, color, alpha = shade.coerceIn(0f, 1f))
             } else {
-                fill(x - outer, y - outer, x + outer, y - inner, color, shade)
-                fill(x - outer, y + inner, x + outer, y + outer, color, shade)
-                fill(x - outer, y - inner, x - inner, y + inner, color, shade)
-                fill(x + inner, y - inner, x + outer, y + inner, color, shade)
+                // 同一级的四条边颜色和透明度都一样，而且只在边上相接、不重叠：攒成一条路径一次画完。
+                fill(wavePath, x - outer, y - outer, x + outer, y - inner)
+                fill(wavePath, x - outer, y + inner, x + outer, y + outer)
+                fill(wavePath, x - outer, y - inner, x - inner, y + inner)
+                fill(wavePath, x + inner, y - inner, x + outer, y + inner)
+                flush(wavePath, color, shade)
             }
         }
-    }
-
-    /** 一块实色，边对齐到整像素；超出按键区的部分由光层自己裁掉。 */
-    private fun DrawScope.fill(left: Float, top: Float, right: Float, bottom: Float, color: Color, alpha: Float) {
-        val l = round(left).coerceIn(0f, size.width)
-        val r = round(right).coerceIn(0f, size.width)
-        val t = round(top).coerceIn(0f, size.height)
-        val b = round(bottom).coerceIn(0f, size.height)
-        if (r <= l || b <= t || alpha <= 0f) return
-        drawRect(color, Offset(l, t), Size(r - l, b - t), alpha = alpha.coerceIn(0f, 1f))
     }
 
     private fun DrawScope.drawPulses(config: KeyGapLightConfig, color: Color, line: Float, lineAcross: Float, lineAlong: Float) {
@@ -907,18 +974,25 @@ internal class KeyGapLightField {
         if (box > 0f) frame(pulse.left, pulse.top, pulse.right, pulse.bottom, lineAcross, lineAlong, color, box)
         val reached = pulse.reach * gapLightEase(progress)
         val fade = gapLightCut(progress, .75f) * config.brightness
-        if (fade <= 0f) return
+        if (fade <= 0f || pulse.routes.isEmpty()) return
         for (layer in 0 until config.layers) {
             val front = reached - layer * pulse.dash * 1.4f
             if (front <= 0f) continue
             val alpha = fade * (1f - layer * .28f)
+            if (alpha <= 0f) continue
             for (i in pulse.routes.indices) {
                 val route = pulse.routes[i]
                 val meet = route.meet
                 val thickness = if (route.ay == route.by) lineAcross else lineAlong
                 if (thickness < .5f) continue
-                piece(route.ax, route.ay, route.bx, route.by, route.length, route.da, meet, front, pulse.dash, thickness, color, alpha)
-                piece(route.bx, route.by, route.ax, route.ay, route.length, route.db, route.length - meet, front, pulse.dash, thickness, color, alpha)
+                piece(route.ax, route.ay, route.bx, route.by, route.length, route.da, meet, front, pulse.dash, thickness)
+                piece(route.bx, route.by, route.ax, route.ay, route.length, route.db, route.length - meet, front, pulse.dash, thickness)
+            }
+            // 这一层的矩形已经按「横/竖 × 拖尾级别」攒好，一级一条路径画完。
+            for (level in 0 until GAP_LIGHT_TAIL_STEPS) {
+                val shade = alpha * (1f - level.toFloat() / GAP_LIGHT_TAIL_STEPS)
+                flush(acrossPaths[level], color, shade)
+                flush(alongPaths[level], color, shade)
             }
         }
     }
@@ -926,9 +1000,10 @@ internal class KeyGapLightField {
     /**
      * 一小段线在一段键缝上露出来的部分。从 (ax, ay) 这头量：这头离出发键 [offset]，光头在路程 [front] 的地方，
      * 往回 [dash] 这么长是拖尾，最远画到 [limit]（另一头来的光在那里接上）。
+     * 每级一块接在上一级后面，攒进 [acrossPaths]、[alongPaths] 里，由调用方一次画完。
      */
     private fun DrawScope.piece(ax: Float, ay: Float, bx: Float, by: Float, length: Float, offset: Float, limit: Float,
-        front: Float, dash: Float, thickness: Float, color: Color, alpha: Float) {
+        front: Float, dash: Float, thickness: Float) {
         val head = front - offset
         val from = max(0f, head - dash)
         val to = min(limit, head)
@@ -936,15 +1011,18 @@ internal class KeyGapLightField {
         val ux = (bx - ax) / length
         val uy = (by - ay) / length
         val step = dash / GAP_LIGHT_TAIL_STEPS
+        val horizontal = ay == by
         for (level in 0 until GAP_LIGHT_TAIL_STEPS) {
             val a = max(from, head - (level + 1) * step)
             val b = min(to, head - level * step)
             if (b <= a) continue
             val x0 = ax + ux * a; val x1 = ax + ux * b
             val y0 = ay + uy * a; val y1 = ay + uy * b
-            val shade = alpha * (1f - level.toFloat() / GAP_LIGHT_TAIL_STEPS)
-            if (ay == by) block(min(x0, x1), ay - thickness / 2f, max(x0, x1), ay + thickness / 2f, color, shade, vertical = false)
-            else block(ax - thickness / 2f, min(y0, y1), ax + thickness / 2f, max(y0, y1), color, shade, vertical = true)
+            if (horizontal) {
+                block(acrossPaths[level], min(x0, x1), ay - thickness / 2f, max(x0, x1), ay + thickness / 2f, vertical = false)
+            } else {
+                block(alongPaths[level], ax - thickness / 2f, min(y0, y1), ax + thickness / 2f, max(y0, y1), vertical = true)
+            }
         }
     }
 
@@ -977,33 +1055,98 @@ internal class KeyGapLightField {
         color: Color, alpha: Float) {
         val h = across / 2f
         val v = along / 2f
+        // 四条边同一个透明度，而且横边之间、竖边之间都不重叠：横两条、竖两条各画一次。
         if (across >= .5f) {
-            block(left - v, top - h, right + v, top + h, color, alpha, vertical = false)
-            block(left - v, bottom - h, right + v, bottom + h, color, alpha, vertical = false)
+            block(frameAcrossPath, left - v, top - h, right + v, top + h, vertical = false)
+            block(frameAcrossPath, left - v, bottom - h, right + v, bottom + h, vertical = false)
+            flush(frameAcrossPath, color, alpha)
         }
         if (along >= .5f) {
-            block(left - v, top + h, left + v, bottom - h, color, alpha, vertical = true)
-            block(right - v, top + h, right + v, bottom - h, color, alpha, vertical = true)
+            block(frameAlongPath, left - v, top + h, left + v, bottom - h, vertical = true)
+            block(frameAlongPath, right - v, top + h, right + v, bottom - h, vertical = true)
+            flush(frameAlongPath, color, alpha)
         }
+    }
+
+    /**
+     * 一块实色，边对齐到整像素；超出按键区的部分由光层自己裁掉。
+     * 只要一块的时候用它；同一透明度有一堆的时候用 [fill] 的路径版本，攒完一次画。
+     */
+    private fun DrawScope.fill(left: Float, top: Float, right: Float, bottom: Float, color: Color, alpha: Float) {
+        if (alpha <= 0f) return
+        if (!alignFill(left, top, right, bottom)) return
+        drawRect(color, Offset(edges[0], edges[1]), Size(edges[2] - edges[0], edges[3] - edges[1]),
+            alpha = alpha.coerceIn(0f, 1f))
+    }
+
+    /** 同 [fill]，但不画：对齐以后攒进 [path]，由调用方一次画完。 */
+    private fun DrawScope.fill(path: Path, left: Float, top: Float, right: Float, bottom: Float) {
+        if (!alignFill(left, top, right, bottom)) return
+        path.rect(edges[0], edges[1], edges[2], edges[3])
+    }
+
+    /**
+     * 把攒好的一条路径一次画完：颜色、透明度都一样；画完清空，下一条接着用。
+     * 同一个透明度下重叠的几块只叠一次，所以分开的两个方向（横/竖）不能并到一条里，其余同方向的不重叠。
+     */
+    private fun DrawScope.flush(path: Path, color: Color, alpha: Float) {
+        if (alpha > 0f) drawPath(path, color, alpha = alpha.coerceIn(0f, 1f))
+        path.rewind()
+    }
+
+    /** 往路径里加一个整像素矩形：不新建 Rect，每帧不留垃圾。 */
+    private fun Path.rect(left: Float, top: Float, right: Float, bottom: Float) {
+        moveTo(left, top)
+        lineTo(right, top)
+        lineTo(right, bottom)
+        lineTo(left, bottom)
+        close()
+    }
+
+    /** 按 [fill] 的规则把边算进 [edges]：整像素、钳到画布内；不该画返回 false。 */
+    private fun DrawScope.alignFill(left: Float, top: Float, right: Float, bottom: Float): Boolean {
+        val l = round(left).coerceIn(0f, size.width)
+        val r = round(right).coerceIn(0f, size.width)
+        val t = round(top).coerceIn(0f, size.height)
+        val b = round(bottom).coerceIn(0f, size.height)
+        if (r <= l || b <= t) return false
+        edges[0] = l; edges[1] = t; edges[2] = r; edges[3] = b
+        return true
     }
 
     /**
      * 一块实色，边对齐到整像素（边界清楚，不出半像素的虚边）。
      * 压在按键区边线上的线整条挪进来，不被边线切掉一半，也不画到按键区外面。
+     * 只要一块的时候用它；同一透明度有一堆的时候用 [block] 的路径版本，攒完一次画。
      */
     private fun DrawScope.block(left: Float, top: Float, right: Float, bottom: Float, color: Color, alpha: Float, vertical: Boolean) {
+        if (alpha <= 0f) return
+        if (!alignBlock(left, top, right, bottom, vertical)) return
+        drawRect(color, Offset(edges[0], edges[1]), Size(edges[2] - edges[0], edges[3] - edges[1]),
+            alpha = alpha.coerceIn(0f, 1f))
+    }
+
+    /** 同 [block]，但不画：对齐以后攒进 [path]，由调用方一次画完。 */
+    private fun DrawScope.block(path: Path, left: Float, top: Float, right: Float, bottom: Float, vertical: Boolean) {
+        if (!alignBlock(left, top, right, bottom, vertical)) return
+        path.rect(edges[0], edges[1], edges[2], edges[3])
+    }
+
+    /** 按 [block] 的规则把边算进 [edges]；不该画返回 false。 */
+    private fun DrawScope.alignBlock(left: Float, top: Float, right: Float, bottom: Float, vertical: Boolean): Boolean {
         var l = round(left); var t = round(top); var r = round(right); var b = round(bottom)
         if (vertical) {
             if (r - l < 1f) r = l + 1f
-            if (r <= 0f || l >= size.width) return   // 整条在外面（往外扩的方框走出去了）：不画
+            if (r <= 0f || l >= size.width) return false   // 整条在外面（往外扩的方框走出去了）：不画
             if (l < 0f) { r -= l; l = 0f } else if (r > size.width) { l -= r - size.width; r = size.width }
         } else {
             if (b - t < 1f) b = t + 1f
-            if (b <= 0f || t >= size.height) return
+            if (b <= 0f || t >= size.height) return false
             if (t < 0f) { b -= t; t = 0f } else if (b > size.height) { t -= b - size.height; b = size.height }
         }
-        if (r <= l || b <= t) return
-        drawRect(color, Offset(l, t), Size(r - l, b - t), alpha = alpha.coerceIn(0f, 1f))
+        if (r <= l || b <= t) return false
+        edges[0] = l; edges[1] = t; edges[2] = r; edges[3] = b
+        return true
     }
 
     /**

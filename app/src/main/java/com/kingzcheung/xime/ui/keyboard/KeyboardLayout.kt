@@ -60,6 +60,7 @@ import com.kingzcheung.xime.handwriting.HandwritingRegion
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
+import com.kingzcheung.xime.handwriting.rememberHandwritingInk
 import com.kingzcheung.xime.settings.swipeHandlerFor
 import com.kingzcheung.xime.keyboard.GestureAction
 
@@ -477,6 +478,12 @@ fun KeyboardLayout(
     // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
     // 判定看 KeyboardHandwritingTracker，识别看 KeyboardHandwritingRecognizer，挂载看 [keyboardHandwriting]。
     val handwritingPrefs = LocalKeyboardInputPreferences.current
+    // 「跟随主题」的墨色走项目里那条推导，背景用键盘自己的底色（不是键帽颜色）。这一句不能挪进条件分支：
+    // 无论用户选没选颜色都要执行，否则组合顺序会随开关变化。
+    val themeHandwritingInkColor = rememberHandwritingInk(keyboardBackgroundColor)
+    // 用户选了颜色就原样用他选的那一色，没选（null）才回到主题墨色；与手写板同一条规则。
+    val keyboardHandwritingInkColor = handwritingPrefs.handwritingInkColor
+        ?.let { Color(it.toInt()) } ?: themeHandwritingInkColor
     // 能用手写模型的语言；中文、英文、日语都能，下面再把日语排除（这一版的识别入口不含假名模板）。
     val handwritingRecognitionLanguage =
         HandwritingLanguages.recognitionLanguageForKeyboard(uiState.inputProfile.language)
@@ -826,11 +833,11 @@ fun KeyboardLayout(
         if (glideEnabled) GlideTrailOverlay(glideTrail,
             KeyboardThemes.getAccentColor(uiState.themeId, uiState.isDarkTheme),
             Modifier.matchParentSize().zIndex(1f))
-        // 手写笔迹：颜色跟键帽文字一致，写在按键之上（zIndex 与笔迹层同层）。
+        // 手写笔迹：与手写板同一组偏好和同一个渲染入口，颜色同样「选了就用、没选跟主题」。
         if (keyboardHandwritingOn && keyboardHandwritingSession != null) {
             KeyboardHandwritingOverlay(
                 session = keyboardHandwritingSession,
-                color = keyTextColor,
+                color = keyboardHandwritingInkColor,
                 modifier = Modifier.matchParentSize().zIndex(1f),
             )
         }

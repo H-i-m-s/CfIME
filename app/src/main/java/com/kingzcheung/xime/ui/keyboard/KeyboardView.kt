@@ -2627,6 +2627,8 @@ fun KeyboardView(
                             expanded = state.handwritingExpanded,
                             expandedControlsWidthDp = state.handwritingControlsWidthDp,
                             expandedControlsOffsetX = state.handwritingControlsOffsetX,
+                            // 底排按键按主体键盘高度算，不用现在这份（含面板额外高度）的可用高度。
+                            bodyHeightDp = state.handwritingNormalHeightDp,
                             expandedCandidateBar = { renderCandidateBar(underlyingPage) },
                             panelBackgroundColor = keyboardBgColor,
                             sessionKey = state.inputSessionId,

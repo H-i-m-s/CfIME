@@ -146,6 +146,8 @@ fun HandwritingKeyboardLayout(
     expanded: Boolean = false,
     expandedControlsWidthDp: Int = 0,
     expandedControlsOffsetX: Int = 0,
+    /** 主体键盘高度（不含面板多出来的那一截）：底排按键按它的五分之一算，面板变高时按键行不变胖。0 = 不知道，按可用高度算。 */
+    bodyHeightDp: Int = 0,
     panelBackgroundColor: Color = Color.Transparent,
     expandedCandidateBar: @Composable () -> Unit = {},
     language: InputLanguage = InputLanguage.CHINESE,
@@ -383,7 +385,12 @@ fun HandwritingKeyboardLayout(
         val panelWidth = maxWidth
         val functionKeyWidth = controlsWidth * HandwritingFrame.sideKeyFraction
         val footerHeight = if (expanded) normalControlHeight.dp.coerceAtMost(maxHeight / 3)
-            else maxHeight * HandwritingFrame.FOOTER_FRACTION
+            else {
+                // 底排按键按主体键盘高度的一行算：面板调高后长的是画板，按键行不跟着变胖（用户要的是写字的地方变大）。
+                // 可用高度太矮的时候仍不超过三分之一，给画板留出地方。
+                val basis = if (bodyHeightDp > 0) bodyHeightDp.dp else maxHeight
+                (basis * HandwritingFrame.FOOTER_FRACTION).coerceAtMost(maxHeight / 3)
+            }
         if (!expanded) SideEffect {
             normalControlHeight = footerHeight.value
             normalControlScale = currentContentScale

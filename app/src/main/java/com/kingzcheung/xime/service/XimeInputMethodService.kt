@@ -75,6 +75,10 @@ import com.kingzcheung.xime.ui.keyboard.LocalClipboardPanelExpansion
 import com.kingzcheung.xime.ui.keyboard.clipboardPanelBounds
 import com.kingzcheung.xime.ui.keyboard.clipboardPanelCanExpand
 import com.kingzcheung.xime.ui.keyboard.rememberClipboardPanelExpansion
+import com.kingzcheung.xime.keyboard.availableImeHeightDp
+import com.kingzcheung.xime.keyboard.panelForHeight
+import com.kingzcheung.xime.keyboard.panelHeightDp
+import com.kingzcheung.xime.settings.PanelHeightPreferences
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -515,6 +519,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private val backgroundMotionWindowShown = mutableStateOf(false)
     /** Between onWindowShown and onWindowHidden; the stall watchdog runs only then. */
     private var imeWindowShown = false
+    /** [imeWindowShown] 的 Compose 可读版本：窗口重新显示时面板高度插值直接到位，不接着播上次没走完的动画。 */
+    private val imeWindowShownForUi = mutableStateOf(false)
     /** 游戏直通生效中：键盘不显示，实体按键不经过 CyIME（见 [HardwareGamePassthrough]）。 */
     private val hardwareGamePassthrough: Boolean get() = HardwareGamePassthrough.active(
         uiState.value.hardwareOptions.gamePassthrough, hasHardwareKeyboard,
@@ -2511,6 +2517,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 } else null
                 SideEffect { keyboardContainer.setEdgeExclusion(edgeExclusion) }
                 val floatingDragBarHeight = if (state.isFloatingMode && !handwritingExpanded) resources.configuration.floatingFooterHeightDp else 0
+                // 面板高度：手写页、语音页、数字页、各种覆盖面板按各自的百分比比主体键盘高一截，打开时窗口跟着长、
+                // 退出时落回主体高度。主体高度仍取 keyboardHeight（拖动决定的那一个）。
+                // 最多能放多高由 availableImeHeightDp 统一算，超了就封顶在屏幕里，不把键盘顶出屏幕。
+                val pagePanel = page.panelForHeight()
+                val panelPercent = remember(pagePanel) {
+                    pagePanel?.let { PanelHeightPreferences.percent(this@XimeInputMethodService, it) }
+                }
+                val pagePanelHeightDp = if (panelPercent != null)
+                    panelHeightDp(keyboardHeight, panelPercent, availableImeHeightDp(physicalScreenDp,
+                        statusBarHeightDp, visibleNavBarHeightDp, state.keyboardBottomPaddingDp, floatingDragBarHeight))
+                else keyboardHeight
                 // Keep a floating panel's bottom in place while it grows, and reserve its drag bar.
                 val clipboardBottomSpace = if (state.isFloatingMode) {
                     state.floatingOffsetY.coerceIn(floatingMinY,
@@ -2531,7 +2548,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 SideEffect { currentPreeditStripDp = preeditStripExtra }
                 val clipboardExpansion = rememberClipboardPanelExpansion(
                     clipboardPanelOpen, state.inputSessionId,
-                    clipboardPanelBounds(keyboardHeight, effectiveScreenH, clipboardBottomSpace + toolPanelAboveBar + preeditStripExtra),
+                    // 剪贴板（连同拆词、工具栏排列这两页）打开时的高度按面板自己的百分比算，不再和主体键盘等高；
+                    // 拉满的上限仍是屏高八成、不低于打开高度，见 clipboardPanelBounds。
+                    clipboardPanelBounds(if (clipboardPanelOpen) pagePanelHeightDp else keyboardHeight,
+                        effectiveScreenH, clipboardBottomSpace + toolPanelAboveBar + preeditStripExtra),
                     state.clipboardImagesExpanded,
                 ) { expanded ->
                     uiState.value = uiState.value.copy(clipboardImagesExpanded = expanded)
@@ -2547,11 +2567,21 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // Too short for the two-row bar (phone landscape): one-row bar, no category row in the results.
                 val clipboardSearchInline = state.clipboardSearchVisible && com.kingzcheung.xime.ui.keyboard.clipboardSearchInline(
                     keyboardHeight, effectiveScreenH - clipboardBottomSpace)
+                // 面板比主体键盘多出来的那一截。全屏手写、剪贴板拉满、实体键盘条、语音收起、调节尺寸时都算 0：
+                // 这几种情况的高度各有各的来源，再加一截就成了两层。只有换页才播动画（见 rememberPanelExtraHeight）。
+                val panelExtraTarget = if (handwritingExpanded || clipboardExpansion != null || state.isCompact ||
+                    state.voiceCollapsed || state.showKeyboardResize) 0
+                    else (pagePanelHeightDp - keyboardHeight).coerceAtLeast(0)
+                val panelExtra = com.kingzcheung.xime.ui.keyboard.rememberPanelExtraHeight(
+                    target = panelExtraTarget, page = page,
+                    // 视图从隐藏到显示时直接到位：藏起来的那几帧里没画动画，接着播就成了重见键盘时忽然长高。
+                    instant = state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
+                        !imeWindowShownForUi.value)
                 // 浮动只收窄宽度，不再压缩按键行高或带入普通模式的底部留白。
                 val effectiveKeyboardHeight = when {
                     handwritingExpanded -> handwritingSize(keyboardHeight, (effectiveScreenH - floatingMinY).coerceAtLeast(1))
                     clipboardExpansion != null -> clipboardExpansion.height.roundToInt()
-                    else -> keyboardHeight
+                    else -> keyboardHeight + panelExtra
                 }
                 val floatingCardContentHeight = effectiveKeyboardHeight + floatingDragBarHeight
                 
@@ -5077,6 +5107,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.runtime.adaptation.CpuBenchmarkRunner.keyboardShown = false
         backgroundMotionWindowShown.value = false
         imeWindowShown = false
+        imeWindowShownForUi.value = false
         inputStallWatchdog?.stop()
         HeapReclaim.onKeyboardHidden()
         CpuUsageLog.onKeyboardHidden(this)
@@ -5133,6 +5164,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.runtime.adaptation.CpuBenchmarkRunner.keyboardShown = true
         backgroundMotionWindowShown.value = true
         imeWindowShown = true
+        imeWindowShownForUi.value = true
         wakeHiddenKeyboard()
         inputStallWatchdog?.start()
         HeapReclaim.onKeyboardShown()

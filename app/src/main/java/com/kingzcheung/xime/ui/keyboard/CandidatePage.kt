@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.rime.RimeCandidate
+import com.kingzcheung.xime.rime.isRadicalSession
 import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.service.ExpandedCandidatePager
 import com.kingzcheung.xime.settings.CandidateCommentMode
@@ -123,6 +124,8 @@ data class CandidatePageState(
     val floating: Boolean = false,
     /** 当前键入串（拆字 uU／u'u 判断用，见 [com.kingzcheung.xime.rime.shouldShowInExpanded]）；不传就当不是拆字。 */
     val inputText: String = "",
+    /** App 侧拆字模式开着（编码栏里没有 uU 前缀，见 [com.kingzcheung.xime.rime.isRadicalSession]）；不传就当不是拆字。 */
+    val radicalLookup: Boolean = false,
 )
 
 /**
@@ -397,7 +400,8 @@ private fun CandidatePageContent(
                     val showComments = candidateCommentsVisible(maxWidth.value, LocalDensity.current.fontScale,
                         candidateTextSize.toFloat(), rememberCandidateCommentsAllowed().let {
                             when {
-                                shouldShowInExpanded(LocalContext.current, state.inputText) ->
+                                shouldShowInExpanded(LocalContext.current,
+                                    isRadicalSession(state.inputText, state.radicalLookup)) ->
                                     CandidateCommentMode.SHOW
                                 else -> it
                             }

@@ -6,6 +6,7 @@ import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
 import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.InputScheme
@@ -238,7 +239,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             displayCandidates = filteredTexts
             // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音，判据用原始键入串 inputText（不是带分隔符的 preedit）；
             // 读音条数与候选不等长（表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
-            displayComments = if (shouldShow(service, inputText)) {
+            displayComments = if (shouldShow(service, isRadicalInput(inputText))) {
                 commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
             } else {
                 filteredComments
@@ -405,7 +406,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             displayCandidates = filteredTexts
             // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音。读音条数与候选不等长（表还没读完）
             // 就照原注释，宁可这一帧没有读音，也不能串到别的字上。
-            displayComments = if (shouldShow(service, result.inputText)) {
+            displayComments = if (shouldShow(service, isRadicalInput(result.inputText))) {
                 commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
             } else {
                 filteredComments

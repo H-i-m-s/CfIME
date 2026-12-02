@@ -7,6 +7,7 @@ import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -2530,7 +2531,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         }
                         // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音；读音条数与候选不等长
                         // （表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
-                        val rowComments = if (shouldShow(service, capturedInputText)) {
+                        val rowComments = if (shouldShow(service, isRadicalInput(capturedInputText))) {
                             commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
                         } else {
                             filteredComments

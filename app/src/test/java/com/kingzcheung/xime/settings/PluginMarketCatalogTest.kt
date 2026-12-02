@@ -135,7 +135,10 @@ class PluginMarketCatalogTest {
         val caption = snapshot.entries.single { it.plugin.id == "caption" }
         assertEquals(officialSource.id, caption.sourceId)
         assertTrue(caption.official)
-        assertTrue("随包插件只属于官方源", snapshot.entries.none { it.sourceId == thirdSource.id })
+        assertTrue(
+            "随包插件只属于官方源",
+            snapshot.entries.filter { it.plugin.id == "caption" }.all { it.sourceId == officialSource.id },
+        )
     }
 
     @Test

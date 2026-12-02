@@ -337,6 +337,9 @@ fun SettingsScreen(
         composable(SettingsRoutes.KeyboardResize) {
             KeyboardPanelSettingsContent(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.RESIZE) { navController.popBackStack() }
         }
+        composable(SettingsRoutes.PanelHeight) {
+            PanelHeightSettingsContent(onBack = { navController.popBackStack() })
+        }
         composable(SettingsRoutes.ToolbarArrange) {
             KeyboardPanelSettingsContent(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.ARRANGE) { navController.popBackStack() }
         }

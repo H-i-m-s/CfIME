@@ -5,6 +5,7 @@ import android.util.Log
 import com.kingzcheung.xime.plugin.core.model.PluginInfo
 import com.kingzcheung.xime.plugin.core.model.PluginSource
 import com.kingzcheung.xime.plugin.core.model.PluginToolbarButton
+import com.kingzcheung.xime.plugin.core.model.Publisher
 import java.io.File
 
 class XmlManager(private val context: Application) {
@@ -38,6 +39,7 @@ class XmlManager(private val context: Application) {
                 val source = extractTag(pluginContent, "source")
                     ?.let { runCatching { PluginSource.valueOf(it) }.getOrNull() }
                     ?: PluginSource.SYSTEM
+                val publisher = parsePublisher(extractTag(pluginContent, "publisher"), source)
                 val iconResId = extractTag(pluginContent, "iconResId")?.toIntOrNull() ?: 0
                 val minHostVersion = extractTag(pluginContent, "minHostVersion")?.takeIf { it.isNotBlank() }
                 val maxHostVersion = extractTag(pluginContent, "maxHostVersion")?.takeIf { it.isNotBlank() }
@@ -49,7 +51,9 @@ class XmlManager(private val context: Application) {
                     ?: emptyList()
                 val allowCustomHosts = extractTag(pluginContent, "allowCustomHosts")?.toBoolean() ?: false
                 val toolbarButtons = parseToolbarButtons(pluginContent)
-                val trustLevel = com.kingzcheung.xime.plugin.core.util.PluginSignatureUtil.classifyLuaPlugin(source)
+                // 信任标记看出版方而不是安装通道：老注册表没有 publisher 时 publisher 已按 source 推导，
+                // 与引入 publisher 之前逐条等价，所以这里换判据不会改变老插件的展示。
+                val trustLevel = com.kingzcheung.xime.plugin.core.util.PluginSignatureUtil.classifyByPublisher(publisher)
                 val manifestIcon = extractTag(pluginContent, "manifestIcon")?.takeIf { it.isNotBlank() }
                 val capabilities = extractTag(pluginContent, "capabilities")
                     ?.takeIf { it.isNotBlank() }
@@ -69,6 +73,7 @@ class XmlManager(private val context: Application) {
                             enabled = enabled,
                             installTime = installTime,
                             source = source,
+                            publisher = publisher,
                             minHostVersion = minHostVersion,
                             maxHostVersion = maxHostVersion,
                             trustLevel = trustLevel,
@@ -83,6 +88,18 @@ class XmlManager(private val context: Application) {
                 }
             }
             return result
+        }
+
+        /**
+         * `<publisher>` 标签 → 出版方。
+         *
+         * 老注册表没有这个标签，标签值被手改坏、或写成枚举之外的字样时都回退到按安装通道推导，
+         * 不抛异常：一条读不懂的元数据不该让整个插件从列表里消失。
+         */
+        internal fun parsePublisher(raw: String?, source: PluginSource): Publisher {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) return Publisher.fromSource(source)
+            return runCatching { Publisher.valueOf(text) }.getOrNull() ?: Publisher.fromSource(source)
         }
 
         private fun parseToolbarButtons(pluginContent: String): List<PluginToolbarButton> {
@@ -287,6 +304,7 @@ class XmlManager(private val context: Application) {
                     writer.write("    <enabled>${plugin.enabled}</enabled>\n")
                     writer.write("    <installTime>${plugin.installTime}</installTime>\n")
                     writer.write("    <source>${plugin.source.name}</source>\n")
+                    writer.write("    <publisher>${plugin.publisher.name}</publisher>\n")
                     writer.write("    <iconResId>${plugin.iconResId}</iconResId>\n")
                     writer.write("    <trustLevel>${plugin.trustLevel.name}</trustLevel>\n")
                     if (plugin.minHostVersion != null) {

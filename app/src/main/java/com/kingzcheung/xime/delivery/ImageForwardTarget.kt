@@ -9,11 +9,12 @@ package com.kingzcheung.xime.delivery
  *
  * 三家的入口类名相同，依据是讯飞输入法对这三个包用的是同一个入口类常量，只换包名。
  * 轻聊版与 TIM 是否真存在这个类没有验证过，运行时靠启动失败兜底（见 [ImageForwarder]）。
+ * 显示名只用于跟用户说话的提示文案，不参与任何判断。
  */
-enum class ImageForwardTarget(val packageName: String, val entryClass: String) {
-    QQ("com.tencent.mobileqq", "com.tencent.mobileqq.activity.JumpActivity"),
-    QQ_LITE("com.tencent.qqlite", "com.tencent.mobileqq.activity.JumpActivity"),
-    TIM("com.tencent.tim", "com.tencent.mobileqq.activity.JumpActivity"),
+enum class ImageForwardTarget(val packageName: String, val entryClass: String, val displayName: String) {
+    QQ("com.tencent.mobileqq", "com.tencent.mobileqq.activity.JumpActivity", "QQ"),
+    QQ_LITE("com.tencent.qqlite", "com.tencent.mobileqq.activity.JumpActivity", "QQ 轻聊版"),
+    TIM("com.tencent.tim", "com.tencent.mobileqq.activity.JumpActivity", "TIM"),
     ;
 
     companion object {

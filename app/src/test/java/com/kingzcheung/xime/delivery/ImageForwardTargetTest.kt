@@ -17,6 +17,12 @@ class ImageForwardTargetTest {
         assertEquals(listOf("com.tencent.mobileqq.activity.JumpActivity"), entryClasses)
     }
 
+    @Test fun eachTargetHasItsOwnDisplayName() {
+        assertEquals("QQ", ImageForwardTarget.QQ.displayName)
+        assertEquals("QQ 轻聊版", ImageForwardTarget.QQ_LITE.displayName)
+        assertEquals("TIM", ImageForwardTarget.TIM.displayName)
+    }
+
     @Test fun nothingElseIsATarget() {
         assertNull(ImageForwardTarget.byPackage(null))
         assertNull(ImageForwardTarget.byPackage(""))

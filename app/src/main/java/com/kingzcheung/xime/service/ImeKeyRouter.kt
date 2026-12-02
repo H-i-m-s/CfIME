@@ -3810,6 +3810,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 入队前先按全局索引取全量候选：调用线程读到的 expandedCandidates 正是
         // UI 渲染的同一份列表；入队后再取可能被编码刷新清空/重建而扑空
         val snapshot = service.candidateState.value
+        // 拆字模式的点选：展开页那份就是屏上的全部候选（RadicalLookupController.publish 直接写进去的），
+        // 所以传进来的全局索引与屏上索引是同一个数，取到哪个字就上哪个字。
+        // 引擎里没有这些候选，selectCandidateAtRevision 会扑空（以前就是点了没反应），
+        // 必须走控制器自己的上屏：先上屏、再清编码刷新，与候选栏点选同一条路（见 selectCandidate）。
+        if (snapshot.isRadicalLookup) {
+            val text = snapshot.expandedCandidates.getOrNull(globalIndex)?.text ?: return
+            postRimeJob("select") {
+                // 排队期间编码可能被别的键改过：这一位已经不是同一个字了就不上屏。
+                if (radicalLookup.currentCandidates.getOrNull(globalIndex) != text) return@postRimeJob
+                radicalLookup.handleSelect(globalIndex) { chosen -> commitSelectedText(chosen) }
+            }
+            return
+        }
         if (commitHeldCandidateEnglish(snapshot, globalIndex, global = true)) return
         postRimeJob("select") {
             selectCandidateGlobalAsync(globalIndex, snapshot)
@@ -3932,6 +3945,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** 展开页使用同一原生候选版本与全局索引执行反馈，再重读候选。 */
     internal fun deleteCandidateGlobal(globalIndex: Int) {
+        // 拆字模式的候选没有「删词」这回事：它们来自构建期生成的静态索引，不在用户词库里，引擎里也没有这几条，
+        // 忘词接口打过去只会落到别的词上。长按删除整个吞掉，不上屏也不删。
+        if (service.candidateState.value.isRadicalLookup) return
         val snapshot = service.candidateState.value
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob

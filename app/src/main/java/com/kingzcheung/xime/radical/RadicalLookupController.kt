@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.radical
 
 import android.content.Context
+import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.service.CandidateState
@@ -28,6 +29,12 @@ private const val MAX_CODE_LENGTH = 24
  * 只改界面认的那一份状态，引擎和设置都不动（见 [RadicalLookupController.switchKeyboard]）。
  */
 private const val RADICAL_LAYOUT_SCHEMA = "rime_ice"
+
+/**
+ * 拆字模式期间界面上显示的方案名。键盘已经按全拼出了 26 键，名字还挂着用户原来那个方案（14 键、九键）
+ * 会显得突兀；退出时按进模式前记下的名字还原。
+ */
+private const val RADICAL_SCHEMA_NAME = "拆字"
 
 /**
  * 读音表由后台线程读进来，第一次 publish 时大概率还没读完（[commentsFor] 给空列表）。
@@ -87,6 +94,9 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     var asciiModeBeforeEnter: Boolean = false
         private set
 
+    /** 进模式前的方案名，退出时还原：模式期间界面上挂的是 [RADICAL_SCHEMA_NAME]。 */
+    private var schemaNameBeforeEnter: String = ""
+
     /** 读音补填已经排了几次。一次 publish 发现读音没就绪算一次，最多 [READING_RETRY_LIMIT] 次。 */
     private var readingRetryAttempts: Int = 0
 
@@ -106,14 +116,20 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             FileLogger.w(TAG, "拆字索引没装上，不进入拆字模式")
             return false
         }
-        // 记下进来时的方案和中英状态，退出时按它还原界面（见 [exit]）。
+        // 记下进来时的方案、方案名和中英状态，退出时按它还原界面（见 [exit]）。
         val ui = service.uiState.value
         schemaBeforeEnter = ui.currentSchemaId
         asciiModeBeforeEnter = ui.isAsciiMode
+        schemaNameBeforeEnter = ui.schemaName
         isActive = true
         currentCode = ""
+        // 面板、浮层先收掉：挡着的时候下面这次换键盘的派发会被 KeyboardViewModel 当成「面板中」跳过，
+        // 键盘留在原来那套布局上，关掉面板后用户看到的还是 14 键/九键。
+        dismissTransientSurfaces()
         // 先换键盘再发候选：换键盘要等主线程真正派发下去才生效，候选那一帧不必等它。
         switchKeyboard(RADICAL_LAYOUT_SCHEMA, ascii = false)
+        // 方案名跟着换成「拆字」：这一步要在换键盘之后写，否则会被上面那次 copy 覆盖掉。
+        service.uiState.value = service.uiState.value.copy(schemaName = RADICAL_SCHEMA_NAME)
         refresh()
         return true
     }
@@ -136,6 +152,10 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         if (schemaBeforeEnter.isNotEmpty()) {
             switchKeyboard(schemaBeforeEnter, asciiModeBeforeEnter)
         }
+        // 方案名还原成进模式前那个：模式期间挂的是「拆字」，引擎那份名字从来没变过，写回去就对上了。
+        // 进来时名字本来就是空的（引擎还没就绪）也照样写回，不留一个「拆字」挂在退出的键盘上。
+        service.uiState.value = service.uiState.value.copy(schemaName = schemaNameBeforeEnter)
+        schemaNameBeforeEnter = ""
         service.candidateState.value = service.candidateState.value.copy(
             candidates = emptyList(),
             candidateComments = emptyList(),
@@ -152,6 +172,22 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             expandedCandidatesLoaded = false,
             isRadicalLookup = false,
         )
+    }
+
+    /**
+     * 进模式前把挡在打字页上的东西收掉：数字键、符号键面板和覆盖页（菜单、剪贴板、符号…）
+     * 开着时，[switchKeyboard] 派发的 [KeyboardDispatchAction.AsciiModeChanged] 会被
+     * KeyboardViewModel 当作「面板中」直接跳过（见它的 dispatch 分支），这次换键盘就白派发了。
+     *
+     * 收法用现成的两个：覆盖页一层层退回打字页（与打开翻译栏前同一写法，最多几层，防止页面不变时死循环）；
+     * 面板（不是覆盖页）退回文字键盘。必须先收再派发，收完这一帧的页面已经是打字页，派发才落得下去。
+     */
+    private fun dismissTransientSurfaces() {
+        val viewModel = service.keyboardViewModel
+        repeat(4) {
+            if (viewModel.page.value is KeyboardPage.Overlay) viewModel.closeOverlay()
+        }
+        if (viewModel.page.value is KeyboardPage.Panel) viewModel.exitPanel()
     }
 
     /**

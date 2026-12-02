@@ -25,6 +25,14 @@ Android 平台的输入法应用，基于 Rime 输入引擎构建。技术栈为
 
 九键算法回放命令为 `python tools/ime_lab/t9_replay.py run --output <目录>`。该工具以固定语料回放九键输入，逐键记录首选结果、候选名次与耗时，并可通过 `compare` 子命令与基线比对。全部在本地完成，无需构建。
 
+## 寄存器上限
+
+release 包经 R8 处理后，方法会被内联合并、重写，实际占用多少个寄存器与源码的写法没有对应关系，得重新量。dex 指令的寄存器号只有 8 位，单个方法最多用 v0-v255；越过后不会在编译时报错，打包器会把第 256 号寄存器写进只认 8 位的指令，运行时字节码校验失败，进程直接崩。
+
+任何方法或可组合函数到 245 个寄存器就停下来先拆，不要等到 256。留出的十来个是给后续修改的余量，不属于当前这次。
+
+复查办法：解出 APK 里的 classes.dex，用 SDK 里的 dexdump 加 `-d` 读目标方法，方法头的 `registers` 就是寄存器数。SDK 在 `C:\Android\Sdk`，dexdump 在 `build-tools\36.0.0` 下。
+
 ## 关键约束
 
 `namespace` 为 `com.kingzcheung.xime`，`applicationId` 为 `com.sss.cfime`。两者不同属有意设计，修改 namespace 或包路径会使既有用户的升级被识别为另一应用，应用数据随之丢失。

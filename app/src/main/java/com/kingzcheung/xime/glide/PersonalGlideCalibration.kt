@@ -151,6 +151,20 @@ object PersonalGlideCalibration {
         return currentParams
     }
 
+    /** 统一忘词入口：按词面移除已学滑行短语偏好，避免长按忘词后从滑行短语中复活。 */
+    @Synchronized
+    fun forgetWord(dir: File, word: String): Boolean {
+        val target = word.trim()
+        if (target.isEmpty()) return false
+        ensureLoaded(dir)
+        val keysToRemove = phrases.entries.filter { it.value.text == target }.map { it.key }
+        if (keysToRemove.isEmpty()) return false
+        keysToRemove.forEach { phrases.remove(it) }
+        phraseRevisionCounter.incrementAndGet()
+        savePhrases(File(dir, PHRASES_FILE))
+        return true
+    }
+
     @Synchronized
     fun stats(dir: File): Stats {
         ensureLoaded(dir)

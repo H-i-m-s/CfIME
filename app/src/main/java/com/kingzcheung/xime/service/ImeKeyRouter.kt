@@ -3910,12 +3910,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "ForgetCandidate: text='$text' display=$displayIndex engine=$engineIndex result=$result"
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
-            if (result != 0) {
-                withEditor {
-                    service.updateUI()
-                }
-                showForgetResult(text, result)
+            if (result == 0) return@postRimeJob
+            val auxForgot = forgetAuxiliaryLearning(text)
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
+            withEditor {
+                service.updateUI()
             }
+            showForgetResult(text, effectiveResult)
         }
     }
     
@@ -4105,10 +4106,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
             if (result == 0) return@postRimeJob
+            val auxForgot = forgetAuxiliaryLearning(text)
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
             withEditor {
                 service.updateUI()
             }
-            showForgetResult(text, result)
+            showForgetResult(text, effectiveResult)
         }
     }
 
@@ -4150,6 +4153,27 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             }
         }
+    }
+
+    /**
+     * 长按删词要把散在四处的学习数据一起清掉。引擎那份由调用方清（forgetCandidateAtRevision），
+     * 另外三处在这里清：句内改字搭配（落在 rime 用户目录下）、个人联想正负表与滑行短语偏好
+     * （都在应用文件目录根下）。只清引擎那份时，另外三份还在，下次打同样的字同一个词又冒出来，
+     * 用户会觉得「我明明删过」。
+     *
+     * 返回是否真的清掉了东西：引擎说没有学习记录、但辅助存储里确实删到了，调用方据此把提示语改准。
+     */
+    private fun forgetAuxiliaryLearning(text: String): Boolean {
+        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+        val filesDir = service.filesDir
+        val pairForgot = runCatching { SentenceEditPairLearning.forgetWord(rimeDir, text) }.getOrDefault(false)
+        val associationForgot = runCatching {
+            com.kingzcheung.xime.association.PersonalAssociationBooster.forgetWord(filesDir, text)
+        }.getOrDefault(false)
+        val glideForgot = runCatching {
+            com.kingzcheung.xime.glide.PersonalGlideCalibration.forgetWord(filesDir, text)
+        }.getOrDefault(false)
+        return pairForgot || associationForgot || glideForgot
     }
 
     /** A remembered hand-typed English word (lua/cyime_en_memory.lua) has no Rime record: forget it from its file. */

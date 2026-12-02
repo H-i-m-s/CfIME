@@ -198,56 +198,70 @@ internal fun remainingSentenceSyllables(
     .map { it.copy(start = it.start - consumed, end = it.end - consumed) }
 
 /**
+ * 候选栏用到的全部状态载体，打成一包交给 [KeyboardCandidateBar]。
+ *
+ * 字段顺序与原参数表一致，类型原样保留，全部是 val。
+ *
+ * 这里必须是 data class：调用方每次重组都会新建一个实例，接收方按结构相等判断参数有没有变，
+ * 字段引用没变就算相等，整条候选栏照旧可以跳过；换成普通类则每次都不相等，
+ * 父级一重组候选栏就整段重跑，上一单守住的组合隔离会被破掉。
+ *
+ * 没有加 @Stable / @Immutable，稳定性先交给编译器自己推断。
+ */
+private data class CandidateBarSources(
+    val candidateState: State<CandidateState>,
+    val glideRimePreview: State<RimeProcessResult?>,
+    val glideEnglishPreview: State<GlideEnglishPreview?>,
+    val glideCandidatePreview: State<String>,
+    val candidateStrokeChars: MutableState<String>,
+    val voiceAmplitudeState: State<Float>,
+    val voiceSpectrumState: State<FloatArray>,
+    val predictionTransition: kotlinx.coroutines.flow.StateFlow<Boolean>?,
+    val candidatePageExpandedState: State<Boolean>,
+    val candidatePageOpeningState: MutableIntState,
+    val candidateStripExtendedState: State<Boolean>,
+    val singleCharFilterState: State<Boolean>,
+    val deletePendingState: MutableState<DeletePendingWord?>,
+    val preeditEditSessionState: MutableState<com.kingzcheung.xime.rime.PinyinEditSession?>,
+    val handwritingCandidatesState: MutableState<List<String>>,
+    val visibleBarCandidatesState: MutableState<List<String>>,
+    val visibleBarAssociationsState: MutableState<List<String>>,
+    val visibleBarCandidateRevisionState: MutableLongState,
+    val visibleBarUsesExpandedState: MutableState<Boolean>,
+    val sentenceEditState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
+    val sentenceCodeState: MutableState<String>,
+    val sentenceWordState: MutableState<String>,
+    val sentenceWordCodeState: MutableState<String>,
+    val sentenceConfirmedState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
+    val sentenceWordsState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
+    val sentenceWordsCodeState: MutableState<String?>,
+    val sentenceWordsSelectionState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    val sentenceSelectedState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    val sentenceReplaceOnTypeState: MutableState<Boolean>,
+    val sentenceJustSelectedState: MutableState<Boolean>,
+    val preeditOrigin: MutableState<PreeditOrigin?>,
+    val sentenceDragOwnerState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
+    val candidateBarScaleState: MutableFloatState,
+)
+
+/**
  * 键盘主界面里的那一条候选栏：主候选栏、展开态顶部那一行、手写页底部那条、面板工具栏都走这里。
  *
  * 这块原先写在 [KeyboardView] 函数体里的局部组合 lambda（renderCandidateBar）中。搬成顶层函数后
  * 组合边界不变：候选状态、滑行预览、笔画串这些每次按键都会变的值，仍然只在这条栏自己的组合范围里读，
  * 所以一次按键只重组这一条栏，不连带整块键盘。参数里传的是状态对象本身，不是读出来的值。
  *
- * 栏内用到的候选栏状态一律以 State / MutableState 传入，函数开头用 by 接回与原块同名的局部变量，
- * 因此从 [KeyboardView] 搬过来的代码逐字未改，读写时机、remember 的 key 与副作用时机也都留在原处。
+ * 状态载体统一走 [sources] 一个参数：调用点只传一个引用，主方法不必为这次调用腾出一长串连续槽位。
+ * 函数开头把它们接回与原块同名的局部变量，因此正文逐字未改，读写时机、remember 的 key 与副作用时机也都留在原处。
  */
 @Composable
 private fun KeyboardCandidateBar(
     // 要画的那一页：主键盘页、工具栏、面板工具栏都走这一条。
     barPage: KeyboardPage,
-    // 候选数据、滑行预览、笔画串、语音与缩放：状态对象原样传，值在函数体里读。
-    candidateState: State<CandidateState>,
-    glideRimePreview: State<RimeProcessResult?>,
-    glideEnglishPreview: State<GlideEnglishPreview?>,
-    glideCandidatePreview: State<String>,
-    candidateStrokeChars: MutableState<String>,
+    // 候选栏用到的全部状态载体（候选数据、滑行预览、笔画串、语音、句内编辑…），三处调用共用一个实例。
+    sources: CandidateBarSources,
+    // 剩下的只读值与入口函数：按值传。
     candidateStrokeTable: CandidateStrokeTable?,
-    voiceAmplitudeState: State<Float>,
-    voiceSpectrumState: State<FloatArray>,
-    predictionTransition: kotlinx.coroutines.flow.StateFlow<Boolean>?,
-    // 候选栏自己那一圈状态：传载体，函数开头按原名接回局部变量（见下方 by）。
-    candidatePageExpandedState: State<Boolean>,
-    candidatePageOpeningState: MutableIntState,
-    candidateStripExtendedState: State<Boolean>,
-    singleCharFilterState: State<Boolean>,
-    deletePendingState: MutableState<DeletePendingWord?>,
-    preeditEditSessionState: MutableState<com.kingzcheung.xime.rime.PinyinEditSession?>,
-    handwritingCandidatesState: MutableState<List<String>>,
-    visibleBarCandidatesState: MutableState<List<String>>,
-    visibleBarAssociationsState: MutableState<List<String>>,
-    visibleBarCandidateRevisionState: MutableLongState,
-    visibleBarUsesExpandedState: MutableState<Boolean>,
-    sentenceEditState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
-    sentenceCodeState: MutableState<String>,
-    sentenceWordState: MutableState<String>,
-    sentenceWordCodeState: MutableState<String>,
-    sentenceConfirmedState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
-    sentenceWordsState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
-    sentenceWordsCodeState: MutableState<String?>,
-    sentenceWordsSelectionState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
-    sentenceSelectedState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
-    sentenceReplaceOnTypeState: MutableState<Boolean>,
-    sentenceJustSelectedState: MutableState<Boolean>,
-    preeditOrigin: MutableState<PreeditOrigin?>,
-    sentenceDragOwnerState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
-    candidateBarScaleState: MutableFloatState,
-    // 只读的值、配色与入口函数：按值传。
     state: KeyboardUiState,
     viewModel: KeyboardViewModel,
     callbacks: KeyboardCallbacks,
@@ -284,29 +298,40 @@ private fun KeyboardCandidateBar(
     selectHandwriting: (Int) -> Unit,
     clearHandwriting: () -> Unit,
 ) {
-    // 接回与原块同名的局部变量：delegate 与原声明同一份状态，读写时机与搬之前一致。
-    val candidatePageExpanded by candidatePageExpandedState
-    var candidatePageOpening by candidatePageOpeningState
-    val candidateStripExtended by candidateStripExtendedState
-    val singleCharFilter by singleCharFilterState
-    var deletePending by deletePendingState
-    var preeditEditSession by preeditEditSessionState
-    var handwritingCandidates by handwritingCandidatesState
-    var visibleBarCandidates by visibleBarCandidatesState
-    var visibleBarAssociations by visibleBarAssociationsState
-    var visibleBarCandidateRevision by visibleBarCandidateRevisionState
-    var visibleBarUsesExpanded by visibleBarUsesExpandedState
-    var sentenceEdit by sentenceEditState
-    var sentenceCode by sentenceCodeState
-    var sentenceWord by sentenceWordState
-    var sentenceWordCode by sentenceWordCodeState
-    var sentenceConfirmed by sentenceConfirmedState
-    var sentenceWords by sentenceWordsState
-    var sentenceWordsCode by sentenceWordsCodeState
-    var sentenceWordsSelection by sentenceWordsSelectionState
-    var sentenceSelected by sentenceSelectedState
-    var sentenceReplaceOnType by sentenceReplaceOnTypeState
-    var sentenceJustSelected by sentenceJustSelectedState
+    // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
+    val candidateState = sources.candidateState
+    val glideRimePreview = sources.glideRimePreview
+    val glideEnglishPreview = sources.glideEnglishPreview
+    val glideCandidatePreview = sources.glideCandidatePreview
+    val candidateStrokeChars = sources.candidateStrokeChars
+    val voiceAmplitudeState = sources.voiceAmplitudeState
+    val voiceSpectrumState = sources.voiceSpectrumState
+    val predictionTransition = sources.predictionTransition
+    val candidatePageExpanded by sources.candidatePageExpandedState
+    var candidatePageOpening by sources.candidatePageOpeningState
+    val candidateStripExtended by sources.candidateStripExtendedState
+    val singleCharFilter by sources.singleCharFilterState
+    var deletePending by sources.deletePendingState
+    var preeditEditSession by sources.preeditEditSessionState
+    var handwritingCandidates by sources.handwritingCandidatesState
+    var visibleBarCandidates by sources.visibleBarCandidatesState
+    var visibleBarAssociations by sources.visibleBarAssociationsState
+    var visibleBarCandidateRevision by sources.visibleBarCandidateRevisionState
+    var visibleBarUsesExpanded by sources.visibleBarUsesExpandedState
+    var sentenceEdit by sources.sentenceEditState
+    var sentenceCode by sources.sentenceCodeState
+    var sentenceWord by sources.sentenceWordState
+    var sentenceWordCode by sources.sentenceWordCodeState
+    var sentenceConfirmed by sources.sentenceConfirmedState
+    var sentenceWords by sources.sentenceWordsState
+    var sentenceWordsCode by sources.sentenceWordsCodeState
+    var sentenceWordsSelection by sources.sentenceWordsSelectionState
+    var sentenceSelected by sources.sentenceSelectedState
+    var sentenceReplaceOnType by sources.sentenceReplaceOnTypeState
+    var sentenceJustSelected by sources.sentenceJustSelectedState
+    val preeditOrigin = sources.preeditOrigin
+    val sentenceDragOwnerState = sources.sentenceDragOwnerState
+    val candidateBarScaleState = sources.candidateBarScaleState
 
     // 收起的候选栏滑到后面接上展开列表时，数据源同展开态（不打开展开页）。
     val expandedDataMode = (candidatePageExpanded || candidateStripExtended) &&
@@ -2098,6 +2123,44 @@ fun KeyboardView(
             // 候选码表四万多行：两个开关都关着就不去读，省一次 IO 和常驻内存。
             val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter || inputPreferences.strokeInput)
                 rememberCandidateStrokeTable() else null
+
+            // 候选栏的状态载体打成一个包：三处调用共用这一个实例，调用点只传一个引用。
+            // 这里只传状态对象本身，取值仍然发生在候选栏自己的组合范围里。
+            val candidateBarSources = CandidateBarSources(
+                candidateState = candidateState,
+                glideRimePreview = glideRimePreview,
+                glideEnglishPreview = glideEnglishPreview,
+                glideCandidatePreview = glideCandidatePreview,
+                candidateStrokeChars = candidateStrokeChars,
+                voiceAmplitudeState = voiceAmplitudeState,
+                voiceSpectrumState = voiceSpectrumState,
+                predictionTransition = predictionTransition,
+                candidatePageExpandedState = candidatePageExpandedState,
+                candidatePageOpeningState = candidatePageOpeningState,
+                candidateStripExtendedState = candidateStripExtendedState,
+                singleCharFilterState = singleCharFilterState,
+                deletePendingState = deletePendingState,
+                preeditEditSessionState = preeditEditSessionState,
+                handwritingCandidatesState = handwritingCandidatesState,
+                visibleBarCandidatesState = visibleBarCandidatesState,
+                visibleBarAssociationsState = visibleBarAssociationsState,
+                visibleBarCandidateRevisionState = visibleBarCandidateRevisionState,
+                visibleBarUsesExpandedState = visibleBarUsesExpandedState,
+                sentenceEditState = sentenceEditState,
+                sentenceCodeState = sentenceCodeState,
+                sentenceWordState = sentenceWordState,
+                sentenceWordCodeState = sentenceWordCodeState,
+                sentenceConfirmedState = sentenceConfirmedState,
+                sentenceWordsState = sentenceWordsState,
+                sentenceWordsCodeState = sentenceWordsCodeState,
+                sentenceWordsSelectionState = sentenceWordsSelectionState,
+                sentenceSelectedState = sentenceSelectedState,
+                sentenceReplaceOnTypeState = sentenceReplaceOnTypeState,
+                sentenceJustSelectedState = sentenceJustSelectedState,
+                preeditOrigin = preeditOrigin,
+                sentenceDragOwnerState = sentenceDragOwnerState,
+                candidateBarScaleState = candidateBarScaleState,
+            )
             // 量候选栏的顶边：不占地方的标记，位置就是上面各栏加起来的高度。
             Spacer(Modifier.onPlaced { aboveCandidateBarPx.intValue = it.positionInParent().y.roundToInt() })
             // Opening a tool must not insert a row and shrink the underlying handwriting canvas.
@@ -2106,40 +2169,8 @@ fun KeyboardView(
                 CompositionLocalProvider(LocalPreeditStripRow provides state.preeditStripDp.dp) {
                     KeyboardCandidateBar(
                         page,
-                        candidateState,
-                        glideRimePreview,
-                        glideEnglishPreview,
-                        glideCandidatePreview,
-                        candidateStrokeChars,
+                        candidateBarSources,
                         candidateStrokeTable,
-                        voiceAmplitudeState,
-                        voiceSpectrumState,
-                        predictionTransition,
-                        candidatePageExpandedState,
-                        candidatePageOpeningState,
-                        candidateStripExtendedState,
-                        singleCharFilterState,
-                        deletePendingState,
-                        preeditEditSessionState,
-                        handwritingCandidatesState,
-                        visibleBarCandidatesState,
-                        visibleBarAssociationsState,
-                        visibleBarCandidateRevisionState,
-                        visibleBarUsesExpandedState,
-                        sentenceEditState,
-                        sentenceCodeState,
-                        sentenceWordState,
-                        sentenceWordCodeState,
-                        sentenceConfirmedState,
-                        sentenceWordsState,
-                        sentenceWordsCodeState,
-                        sentenceWordsSelectionState,
-                        sentenceSelectedState,
-                        sentenceReplaceOnTypeState,
-                        sentenceJustSelectedState,
-                        preeditOrigin,
-                        sentenceDragOwnerState,
-                        candidateBarScaleState,
                         state,
                         viewModel,
                         callbacks,
@@ -2838,40 +2869,8 @@ fun KeyboardView(
                             expandedCandidateBar = {
                                 KeyboardCandidateBar(
                                     underlyingPage,
-                                    candidateState,
-                                    glideRimePreview,
-                                    glideEnglishPreview,
-                                    glideCandidatePreview,
-                                    candidateStrokeChars,
+                                    candidateBarSources,
                                     candidateStrokeTable,
-                                    voiceAmplitudeState,
-                                    voiceSpectrumState,
-                                    predictionTransition,
-                                    candidatePageExpandedState,
-                                    candidatePageOpeningState,
-                                    candidateStripExtendedState,
-                                    singleCharFilterState,
-                                    deletePendingState,
-                                    preeditEditSessionState,
-                                    handwritingCandidatesState,
-                                    visibleBarCandidatesState,
-                                    visibleBarAssociationsState,
-                                    visibleBarCandidateRevisionState,
-                                    visibleBarUsesExpandedState,
-                                    sentenceEditState,
-                                    sentenceCodeState,
-                                    sentenceWordState,
-                                    sentenceWordCodeState,
-                                    sentenceConfirmedState,
-                                    sentenceWordsState,
-                                    sentenceWordsCodeState,
-                                    sentenceWordsSelectionState,
-                                    sentenceSelectedState,
-                                    sentenceReplaceOnTypeState,
-                                    sentenceJustSelectedState,
-                                    preeditOrigin,
-                                    sentenceDragOwnerState,
-                                    candidateBarScaleState,
                                     state,
                                     viewModel,
                                     callbacks,
@@ -3112,40 +3111,8 @@ fun KeyboardView(
                         .then(if (!overlayVisibility.targetState) Modifier.clearAndSetSemantics {} else Modifier)) {
                         KeyboardCandidateBar(
                             toolbarPage,
-                            candidateState,
-                            glideRimePreview,
-                            glideEnglishPreview,
-                            glideCandidatePreview,
-                            candidateStrokeChars,
+                            candidateBarSources,
                             candidateStrokeTable,
-                            voiceAmplitudeState,
-                            voiceSpectrumState,
-                            predictionTransition,
-                            candidatePageExpandedState,
-                            candidatePageOpeningState,
-                            candidateStripExtendedState,
-                            singleCharFilterState,
-                            deletePendingState,
-                            preeditEditSessionState,
-                            handwritingCandidatesState,
-                            visibleBarCandidatesState,
-                            visibleBarAssociationsState,
-                            visibleBarCandidateRevisionState,
-                            visibleBarUsesExpandedState,
-                            sentenceEditState,
-                            sentenceCodeState,
-                            sentenceWordState,
-                            sentenceWordCodeState,
-                            sentenceConfirmedState,
-                            sentenceWordsState,
-                            sentenceWordsCodeState,
-                            sentenceWordsSelectionState,
-                            sentenceSelectedState,
-                            sentenceReplaceOnTypeState,
-                            sentenceJustSelectedState,
-                            preeditOrigin,
-                            sentenceDragOwnerState,
-                            candidateBarScaleState,
                             state,
                             viewModel,
                             callbacks,

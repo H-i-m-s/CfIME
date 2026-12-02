@@ -2,6 +2,9 @@ package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.util.FileLogger
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.delivery.ForwardResult
+import com.kingzcheung.xime.delivery.ImageForwarder
+import android.widget.Toast
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import android.util.Log
 import android.view.KeyEvent
@@ -41,6 +44,15 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         if (accepted) {
             service.clipboardManager.images.dismissPreview(image.uri)
             service.clipboardManager.images.dismissPreview(cached.uri)
+        }
+        // 输入框不收这张图时，看能不能让 QQ 的转发页接手：转发起来了，这张图就有着落了，
+        // 不再往系统剪贴板里写一份，也不报一次失败。这里也不再校验输入连接——转发会把 QQ
+        // 拉到前台，那时连接本来就该断，那个校验只对上面提交那一步有意义。
+        else if (ImageForwarder.forward(service, uri, editor.packageName) is ForwardResult.Started) {
+            service.clipboardManager.images.dismissPreview(image.uri)
+            service.clipboardManager.images.dismissPreview(cached.uri)
+            Toast.makeText(service, "在 QQ 里选择好友发送", Toast.LENGTH_SHORT).show()
+            return true
         }
         else {
             service.clipboardManager.copyImageUriToSystemClipboard(cached)

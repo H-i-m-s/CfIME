@@ -270,6 +270,9 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
      * 精确码优先：同一个部件串（baishao）下的字按权重排好了，先给这一整段。
      * 精确查不到才按前缀找（打到一半 baish 也要能出候选），两条路都空就是没有候选，
      * 候选栏只剩这段编码。
+     *
+     * 去重之后再过一遍字形过滤（[RadicalGlyphFilter]）：拆字候选全从这里出，
+     * 扩展区的生僻字系统字体没有字形，画出来是空白格。过滤放在去重后面，同一批字只问系统一次。
      */
     private fun refresh() {
         currentCandidates = if (currentCode.isEmpty()) emptyList() else query(currentCode)
@@ -286,7 +289,11 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         for (entry in found) {
             if (seen.add(entry.text)) texts += entry.text
         }
-        return texts
+        val displayable = RadicalGlyphFilter.filter(texts)
+        // 全被滤掉时退回未过滤的原表：这个码底下确实有字，只是当前字体画不出来。
+        // 交空列表给界面的话，用户打了一串字母候选栏毫无变化，看不出是码打错了还是根本没收录；
+        // 留一排空白格至少说明“这个码有结果，只是这张表里有字显示不了”，比看起来没反应更接近真实。
+        return if (displayable.isEmpty()) texts else displayable
     }
 
     /**

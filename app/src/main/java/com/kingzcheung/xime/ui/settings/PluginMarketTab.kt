@@ -39,7 +39,12 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit, onManageSourc
     val model: PluginMarketViewModel = viewModel()
     val state by model.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshInstalled() }
+    // 回到这一页时：已安装状态可能变了（刚装完、在别处卸了）；订阅列表也可能在插件源页被改过，
+    // 后者只在指纹变了时才会真的重拉，平常来回切页不会额外发请求。
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        model.refreshInstalled()
+        model.refreshIfSourcesChanged()
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, it, Toast.LENGTH_LONG).show()

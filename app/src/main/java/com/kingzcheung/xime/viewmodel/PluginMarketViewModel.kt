@@ -72,6 +72,14 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
     /** 合并后的条目按标识索引：安装时从这里查「这一条是哪个源的」。 */
     private var entriesById: Map<String, MergedPlugin> = emptyMap()
 
+    /**
+     * 上次刷新用的那一份源列表的指纹。
+     *
+     * 订阅列表可能在别的页面被改过，而条目本身没有变化的通知渠道；
+     * 记一份指纹，回到市场页时对一下就知道要不要重拉。null = 还没刷过。
+     */
+    private var sourceFingerprint: String? = null
+
     init { refresh() }
 
     fun refresh() {
@@ -82,6 +90,7 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
                 val configured = withContext(Dispatchers.IO) { PluginSources.configuredSources(context) }
                 sources = configured
                 sourcesById = configured.associateBy { it.id }
+                sourceFingerprint = fingerprint(configured)
                 val bundled = withContext(Dispatchers.IO) {
                     runCatching { XimeIndexSource.bundledPlugins(context) }.getOrNull()
                 }
@@ -98,6 +107,32 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /**
+     * 订阅列表变了才重拉。
+     *
+     * 从插件源页回来时调：源被删掉后，内存里还留着它上一次的条目，点「获取」会拿一个已经不存在的源去安装。
+     * 指纹没变就什么都不做，所以平常来回切页不会多打一轮网络。
+     */
+    fun refreshIfSourcesChanged() {
+        viewModelScope.launch {
+            // 读订阅列表要碰 SharedPreferences 与全局配置，放到 IO 上；这一步不联网。
+            val current = withContext(Dispatchers.IO) { PluginSources.configuredSources(context) }
+            if (fingerprint(current) == sourceFingerprint) return@launch
+            refresh()
+        }
+    }
+
+    /**
+     * 源列表的指纹：标识、名称、地址三项按源拼成一段，再排序后合并。
+     *
+     * 排序是为了不看顺序：源只是展示顺序不同时不该当作改过。名称参与是因为改名也算改动，
+     * 市场里的分组标题跟着名字走。
+     */
+    private fun fingerprint(list: List<PluginSourceEntry>): String =
+        list.map { "${it.id}\u0001${it.name}\u0001${it.baseUrls.joinToString(",")}" }
+            .sorted()
+            .joinToString("\u0002")
 
     /** 开场的随包目录：只算官方源的那几条，第三方源等各自的网络结果。 */
     private fun showBundledOnly(bundled: PluginsDirectIndex?) {

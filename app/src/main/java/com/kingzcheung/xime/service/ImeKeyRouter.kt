@@ -1594,6 +1594,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 位置在拆字块之后、所有按方案和键盘状态的判断之前：晚了会被下面「大写字母进 Rime」那条路接走，
             // 这个 U 就接到 Rime 编码后面变成 uU，由方案的 radical_lookup 出候选。
             if (enterRadicalLookupOnShiftU(key, isShifted)) return@command
+            // 同一入口的另一种写法：开着「Shift 键分词」时 Shift 产出的是撇号，大写 U 出不来，
+            // 引擎里剩下的是 u 加一个分隔符，这里接住跟在后面的那个 u。
+            if (enterRadicalLookupOnApostropheU(key)) return@command
             // 双拼也读一次：辅助码开没开（` 送不送进 Rime）跟着方案走，见 [schemeCodeKey]。
             if (service.uiState.value.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.EXTERNAL,
                     com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) &&
@@ -3686,6 +3689,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun compositionIsSingleU(): Boolean = service.rimeEngine.readQueuedComposition()?.input == "u"
 
     /**
+     * 开着「Shift 键分词」时的同一条路：Shift 打出的是撇号，引擎里是 u 加一个分隔符。
+     * 旧版本由 Rime 方案里另挂的一条 u'u 前缀兜住（打 u、Shift、u，前缀剥掉后进同一张拆字表），
+     * 那套配置摘掉之后由 App 这里接同样的写法。
+     */
+    private fun compositionIsApostropheU(): Boolean =
+        service.rimeEngine.readQueuedComposition()?.input == "u'"
+
+    /**
      * 清掉引擎里那个 u，然后进拆字模式。两步都在按键命令线程上做：
      * 引擎那个 u 是 Rime 的编码，不清掉的话它留在引擎里，退格、候选都会跟着它走；
      * 清空用 [com.kingzcheung.xime.rime.RimeEngine.clearQueuedComposition]（等引擎锁、不静默丢，与切输入框前清组合同一个）。
@@ -3710,6 +3721,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!radicalLookupEntryReady()) return false
         // 命令线程上读引擎，与后面所有读组合的判断同一条线程。
         if (!compositionIsSingleU()) return false
+        switchToRadicalLookupFromUU()
+        return true
+    }
+
+    /**
+     * u'u 入口：分词之后接着的那个 u，在 [routeKeyPress] 的命令里、[enterRadicalLookupOnShiftU] 之后调用。
+     *
+     * 前提与 uU 那条完全一样，区别只在引擎里那个串：这里是 u 加分隔符，不是单个 u。
+     * 那个 u 的大小写都认：分词之后 Shift 可能还按着，也可能已经被分词那一下用掉。
+     */
+    private fun enterRadicalLookupOnApostropheU(key: String): Boolean {
+        if (key.length != 1 || key[0].uppercaseChar() != 'U') return false
+        if (!radicalLookupEntryReady()) return false
+        if (!compositionIsApostropheU()) return false
         switchToRadicalLookupFromUU()
         return true
     }

@@ -2538,7 +2538,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 退出时落回主体高度。主体高度仍取 keyboardHeight（拖动决定的那一个）。
                 // 最多能放多高由 availableImeHeightDp 统一算，超了就封顶在屏幕里，不把键盘顶出屏幕。
                 val pagePanel = page.panelForHeight()
-                val panelPercent = remember(pagePanel) {
+                // 设置页改完要当场生效：面板百分比存在设置里，这里读一次就被 remember 了，写设置不会被这套 Composition 察觉。
+                // 把 PanelHeightPreferences 的版本号当 key，设置页一改就重算高度，不用等换页。
+                val panelPercentRevision = PanelHeightPreferences.revision
+                val panelPercent = remember(pagePanel, panelPercentRevision) {
                     pagePanel?.let { PanelHeightPreferences.percent(this@XimeInputMethodService, it) }
                 }
                 val imeAvailableHeightDp = availableImeHeightDp(physicalScreenDp, statusBarHeightDp,

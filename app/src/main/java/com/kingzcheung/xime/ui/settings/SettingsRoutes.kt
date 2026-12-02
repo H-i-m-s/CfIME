@@ -44,6 +44,8 @@ object SettingsRoutes {
     const val Backup = "backup"
     const val RimeFileBrowser = "rime_file_browser"
     const val KeyboardResize = "keyboard_resize"
+    /** 「面板高度」：手写、剪贴板、表情等页面各自比主体键盘高多少。 */
+    const val PanelHeight = "panel_height"
     const val ToolbarArrange = "toolbar_arrange"
     const val TypingStats = "typing_stats"
     const val Other = "other_settings"

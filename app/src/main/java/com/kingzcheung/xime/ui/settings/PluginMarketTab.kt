@@ -5,13 +5,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -20,13 +24,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.settings.MarketPluginItem
 import com.kingzcheung.xime.viewmodel.PluginMarketViewModel
 
+/**
+ * 插件市场的分组标题色。
+ *
+ * 与插件管理页的信任徽标同色：那边按插件落在哪一类信任级别取色，这里按条目所属的分组是否官方取色，
+ * 两处看到的是同一件事（谁出版的），颜色不该各说各话。
+ */
+private val OfficialBadgeColor = Color(0xFF4CAF50)
+private val ThirdPartyBadgeColor = Color(0xFFF57C00)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit) {
+internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit, onManageSources: () -> Unit = {}) {
     val model: PluginMarketViewModel = viewModel()
     val state by model.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshInstalled() }
+    // 回到这一页时：已安装状态可能变了（刚装完、在别处卸了）；订阅列表也可能在插件源页被改过，
+    // 后者只在指纹变了时才会真的重拉，平常来回切页不会额外发请求。
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        model.refreshInstalled()
+        model.refreshIfSourcesChanged()
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, it, Toast.LENGTH_LONG).show()
@@ -43,39 +61,59 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item { MarketSectionLabel("插件市场") }
-            if (state.plugins.isEmpty() && !state.refreshing) item {
+            // 源的数量与入口放在列表最上面：想知道「为什么只有这些插件」的人，第一步是看有几个源。
+            item(key = "source-summary") {
+                MarketSourceSummaryRow(count = state.groups.size, onManage = onManageSources)
+            }
+            if (state.groups.isEmpty() && !state.refreshing) item {
                 TextButton(onClick = model::refresh) { Text("目录暂不可用，点击重试") }
             }
-            items(state.plugins, key = { it.plugin.id }) { item ->
-                val plugin = item.plugin
-                val current = plugin.resolvedVersion()
-                val colors = pluginCategoryColors(plugin.pluginType)
-                val open = {
-                    selected = plugin.id
-                    version = current?.version.orEmpty()
+            state.groups.forEach { group ->
+                item(key = "source-group:${group.sourceId}") {
+                    MarketSourceGroupHeader(name = group.sourceName, count = group.count)
                 }
-                MarketStoreCard(
-                    icon = pluginCategoryIcon(plugin.pluginType),
-                    iconContainerColor = colors.first, iconContentColor = colors.second,
-                    title = plugin.name.ifBlank { plugin.id }, subtitle = plugin.description,
-                    metaLine = listOfNotNull(pluginCategoryLabel(plugin.pluginType), current?.version).joinToString(" · "),
-                    versions = emptyList(), selectedVersion = "", onSelectVersion = {},
-                    onCardClick = open,
-                ) {
-                    TextButton(onClick = open, enabled = state.installing != plugin.id) {
-                        Text(when {
-                            state.installing == plugin.id -> "安装中"
-                            !item.compatible -> "不兼容"
-                            item.hasUpdate -> "更新"
-                            item.installed -> "已安装"
-                            else -> "获取"
-                        })
+                // 一个源失败只影响这一组：标题照留，下面是原因；别的组的条目照常显示。
+                // 官方源失败时随包插件还在，所以先列条目，再把原因放到这一组末尾。
+                items(group.plugins, key = { it.plugin.id }) { item ->
+                    val plugin = item.plugin
+                    val current = plugin.resolvedVersion()
+                    val colors = pluginCategoryColors(plugin.pluginType)
+                    val open = {
+                        selected = plugin.id
+                        version = current?.version.orEmpty()
+                    }
+                    MarketStoreCard(
+                        icon = pluginCategoryIcon(plugin.pluginType),
+                        iconContainerColor = colors.first, iconContentColor = colors.second,
+                        title = plugin.name.ifBlank { plugin.id }, subtitle = plugin.description,
+                        metaLine = listOfNotNull(pluginCategoryLabel(plugin.pluginType), current?.version).joinToString(" · "),
+                        versions = emptyList(), selectedVersion = "", onSelectVersion = {},
+                        onCardClick = open,
+                        chips = { PublisherLine(official = group.official, author = plugin.author) },
+                    ) {
+                        TextButton(onClick = open, enabled = state.installing != plugin.id) {
+                            Text(when {
+                                state.installing == plugin.id -> "安装中"
+                                !item.compatible -> "不兼容"
+                                item.hasUpdate -> "更新"
+                                item.installed -> "已安装"
+                                else -> "获取"
+                            })
+                        }
                     }
                 }
-            }
-            if (state.source.isNotBlank()) item {
-                Text("目录来源 · ${state.source}", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(8.dp))
+                if (group.failureReason != null) {
+                    item(key = "source-failure:${group.sourceId}") {
+                        Text(
+                            "这次没取到：${group.failureReason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -89,6 +127,81 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit) {
                 selected = null
                 onInstalledDetail(item.plugin.id)
             })
+    }
+}
+
+/** 源摘要：左边几个源，右边去管理。一行文字按钮的量，不占一张卡片。 */
+@Composable
+private fun MarketSourceSummaryRow(count: Int, onManage: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (count > 0) "$count 个源" else "插件源",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onManage, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+            Text("管理", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+/** 分组标题：源的显示名在左，这一组的条目数在右；样式沿用列表里的小标题。 */
+@Composable
+private fun MarketSourceGroupHeader(name: String, count: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name.ifBlank { "未知来源" },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "$count 个",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 出版方与作者：官方绿、第三方橙，作者跟在徽标后面。
+ * 判据是条目所属的分组（这一条是从哪个源取回来的），不是插件自己的字段。
+ */
+@Composable
+private fun PublisherLine(official: Boolean, author: String) {
+    val color = if (official) OfficialBadgeColor else ThirdPartyBadgeColor
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(shape = RoundedCornerShape(6.dp), color = color.copy(alpha = 0.16f)) {
+            Text(
+                if (official) "官方" else "第三方",
+                style = MaterialTheme.typography.labelSmall,
+                color = color,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        if (author.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                author,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -11,6 +11,8 @@ object SettingsRoutes {
     const val EnglishInput = "english_input"
     const val Market = "market"
     const val MarketPlugins = "market?tab=2"
+    /** 插件源页：插件市场里那份订阅列表的管理入口。 */
+    const val PluginSources = "plugin_sources"
     const val ModelLocal = "model_local"
     const val SchemaMarketDetail = "schema_market_detail/{schemeId}"
     const val ModelMarketDetail = "model_market_detail/{modelId}"

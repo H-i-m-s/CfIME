@@ -449,11 +449,14 @@ class FeedbackManager(private val context: Context) {
         private set
 
     /**
-     * Enter sound for a clipboard record put into the text; skipped when a physical key just chose it
-     * (that key already made its own sound).
+     * 剪贴板上屏的那一下：回车音加按键振动，同主键盘的回车（以前只响不震）。
+     * 实体键盘刚选中的跳过：那一下键自己已经出过声，实体键也不振动。
+     * 没有 [view]（屏幕上没有可归的视图）时只出声。
      */
-    fun playClipboardCommitSound(nowUptime: Long = android.os.SystemClock.uptimeMillis()) {
-        if (clipboardCommitNeedsSound(nowUptime, lastHardwareKeyUptime)) playKeySound("enter")
+    fun clipboardCommitFeedback(view: View?, nowUptime: Long = android.os.SystemClock.uptimeMillis()) {
+        if (!clipboardCommitNeedsSound(nowUptime, lastHardwareKeyUptime)) return
+        playKeySound("enter")
+        if (view != null) hapticFeedback(view, type = KeyFeedbackType.ENTER)
     }
 
     /** 外接实体键盘按下时调用；只出声，不振动。 */

@@ -3457,13 +3457,20 @@ fun KeyboardView(
                         onKeyPressDown = callbacks.onKeyPressDown,
                         onKeyRelease = callbacks.onKeyRelease,
                         onEmojiSelect = { emoji ->
-                            onHapticFeedback?.invoke()
                             when (emoji) {
                                 // 表情面板右下角的换行键：和按住 Shift 点回车同一条路，永远换行，不会因为「回车发送」把消息发出去。
-                                "enter" -> callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
-                                else ->
+                                "enter" -> {
+                                    onHapticFeedback?.invoke()
+                                    callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
+                                }
+                                else -> {
+                                    // 点表情、颜文字同点符号格子：出字时给按键音和振动，走主键盘同一套反馈
+                                    // （开关、强度、厂商曲线一致）；以前这里只震不响（11-29「有的没有音效、有的没有震动」）。
+                                    val effect = callbacks.onKeyFeedbackEffect
+                                    if (effect != null) effect(emoji) else onHapticFeedback?.invoke()
                                     // 顔文字和表情插件的成品文本须保留原字符，不受标点全半角影响。
                                     (callbacks.onCommitExactText ?: callbacks.onCommitText)?.invoke(emoji)
+                                }
                             }
                         },
                         onImageEmojiSelect = callbacks.onCommitImage,

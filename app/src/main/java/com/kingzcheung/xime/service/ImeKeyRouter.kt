@@ -3522,6 +3522,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 输入框模式清 composing 区；T9 方案重置左侧候选区（其他键盘无左栏，跳过）。
      */
     private suspend fun clearInputStateForKeys(keepInlineText: Boolean = false) {
+        // 取消组合、清候选态：当前会话里还没上屏的句内改字记录一并丢掉。
+        SentenceEditPairLearning.discardSession(service.uiState.value.inputSessionId)
         service.predictionManager.invalidatePendingPredictions()
         service.calculatorEngine.clear()
         updateCalculatorCandidates()

@@ -62,6 +62,18 @@ class PredictionManager(
     @Volatile
     private var chainedContext: String? = null
 
+    /** 候选栏这一批联想是在什么上文下展示的（展示为空时清空）。 */
+    @Volatile
+    private var lastShownChineseContext: String = ""
+
+    /** 候选栏这一批展示了哪些联想词，只取前 4 个。 */
+    @Volatile
+    private var lastShownChineseWords: List<String> = emptyList()
+
+    /** 刚点了联想词：紧接着的这次上屏不算「展示了却没选」，免把用户的选择记成忽略。 */
+    @Volatile
+    private var suppressIgnoreOnce = false
+
     private val latest = LatestPrediction(serviceScope, predict = { text ->
         try {
             if (!SettingsPreferences.isSmartPredictionEnabled(context)) emptyList()
@@ -79,7 +91,17 @@ class PredictionManager(
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.e(TAG, "Prediction failed", error); emptyList() }
-    }, deliver = onPredictionResult)
+    }, deliver = { words ->
+        // 联想真正交给候选栏的这一处记下展示状态：上文取上屏文本，词表只留前四个。
+        if (words.isNotEmpty()) {
+            lastShownChineseContext = _lastCommittedText
+            lastShownChineseWords = words.take(4)
+        } else {
+            lastShownChineseContext = ""
+            lastShownChineseWords = emptyList()
+        }
+        onPredictionResult(words)
+    })
 
     val hasPendingPrediction: Boolean get() = latest.isPending
     val requestRevision: Long get() = latest.revision
@@ -203,10 +225,99 @@ class PredictionManager(
         }
     }
     
-    fun recordInputPair(lastChar: String, candidate: String) {
+    /**
+     * 用户从联想里点了某个词。先把这批展示状态清掉并置抑制标志，再按简体送学习：
+     * 记下当时的上文、点中的词与展示过的词，下次同上文优先出它。
+     */
+    fun recordPickedChineseAssociation(
+        sessionId: Long,
+        leftContext: String,
+        pickedWord: String,
+        shownWords: List<String>,
+    ) {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
-        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized()) {
-            learn(lastChar + candidate)
+        if (!SettingsPreferences.isSmartPredictionEnabled(context)) return
+        suppressIgnoreOnce = true
+        lastShownChineseContext = ""
+        lastShownChineseWords = emptyList()
+        val bridge = traditionalBridge()
+        serviceScope.launch(learningLane) {
+            val sCtx = bridge?.toSimplified(leftContext) ?: leftContext
+            val sWord = bridge?.toSimplified(pickedWord) ?: pickedWord
+            val sShown = if (bridge != null) shownWords.map(bridge.toSimplified) else shownWords
+            AssociationManager.recordPickedAssociation(context, sessionId, sCtx, sWord, sShown)
+        }
+    }
+
+    /** 句内改字纠正：原词在该上文下降权，改后的词提权。全部先转简体再送学习。 */
+    fun recordSentenceEditAssociationFeedback(
+        leftContext: String,
+        sentenceBefore: String,
+        start: Int,
+        end: Int,
+        badWord: String,
+        goodWord: String,
+        sentenceAfter: String,
+    ) {
+        if (com.kingzcheung.xime.settings.IncognitoState.active) return
+        if (!SettingsPreferences.isSmartPredictionEnabled(context)) return
+        val bridge = traditionalBridge()
+        serviceScope.launch(learningLane) {
+            val sLeft = bridge?.toSimplified(leftContext) ?: leftContext
+            val sBefore = bridge?.toSimplified(sentenceBefore) ?: sentenceBefore
+            val sBad = bridge?.toSimplified(badWord) ?: badWord
+            val sGood = bridge?.toSimplified(goodWord) ?: goodWord
+            val sAfter = bridge?.toSimplified(sentenceAfter) ?: sentenceAfter
+            AssociationManager.recordSentenceEditFeedback(context, sLeft, sBefore, start, end, sBad, sGood, sAfter)
+        }
+    }
+
+    /**
+     * 记录一次上屏（[lastChar] 末字、[candidate] 上屏的词，[previousContext] 本次上屏前的上文，可不传）。
+     * 先记跨边界字对，再按刚才候选栏展示过没有判断这次是「展示了却没选」还是「自己接着打出」。
+     */
+    fun recordInputPair(lastChar: String, candidate: String, previousContext: String = "") {
+        if (com.kingzcheung.xime.settings.IncognitoState.active) return
+        // submitText 可能已在回调前把 candidate 拼进 _lastCommittedText，此处务必还原为“本次上屏前的上文”。
+        val prevFullCtx = when {
+            previousContext.isNotEmpty() -> previousContext
+            candidate.isNotEmpty() && _lastCommittedText.endsWith(candidate) ->
+                _lastCommittedText.dropLast(candidate.length)
+            else -> _lastCommittedText
+        }
+        val boundaryPrefix = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
+        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized() &&
+            boundaryPrefix.isNotEmpty() && candidate.isNotEmpty()
+        ) {
+            val bridge = traditionalBridge()
+            if (bridge == null) {
+                AssociationManager.recordBoundary(boundaryPrefix, candidate)
+            } else {
+                serviceScope.launch(learningLane) {
+                    AssociationManager.recordBoundary(bridge.toSimplified(boundaryPrefix), bridge.toSimplified(candidate))
+                }
+            }
+        }
+        val shownCtx = lastShownChineseContext
+        val shownWords = lastShownChineseWords
+        val skippedCheck = !suppressIgnoreOnce && shownWords.isNotEmpty() && shownCtx.isNotEmpty()
+        suppressIgnoreOnce = false
+        lastShownChineseContext = ""
+        lastShownChineseWords = emptyList()
+        val ctxForLearn = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
+        if (ctxForLearn.isNotEmpty() && candidate.isNotEmpty()) {
+            val bridge = traditionalBridge()
+            serviceScope.launch(learningLane) {
+                val sCtx = bridge?.toSimplified(ctxForLearn) ?: ctxForLearn
+                val sCand = bridge?.toSimplified(candidate) ?: candidate
+                if (skippedCheck && shownCtx == prevFullCtx) {
+                    val sShownCtx = bridge?.toSimplified(shownCtx) ?: shownCtx
+                    val sShown = if (bridge != null) shownWords.map(bridge.toSimplified) else shownWords
+                    AssociationManager.recordIgnoredAssociation(context, sShownCtx, sShown, sCand)
+                } else {
+                    AssociationManager.recordPersonalContinuation(context, sCtx, sCand)
+                }
+            }
         }
     }
 

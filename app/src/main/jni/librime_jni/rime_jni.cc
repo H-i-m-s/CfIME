@@ -166,10 +166,10 @@ public:
         traits.log_dir = log_dir.c_str();
         traits.min_log_level = 1;
         traits.app_name = "rime.kime";  // 只用来给 glog 日志文件起名（FileLogger、日志页按 rime.kime 认），不改
-        // 方案里的 Lua 读得到（rime_api.get_distribution_code_name/version），万象的输入统计就显示「平台：…」：
-        // 以前是上游留下的 Xime / kime 1.0.0（11-26 他：「这个kime是什么? 我不是CyIME吗?」）。版本号由应用传进来。
-        traits.distribution_name = "CyIME";
-        traits.distribution_code_name = "CyIME";
+        // 方案里的 Lua 读得到这两个名字（rime_api.get_distribution_name/code_name），万象的输入统计会显示成「平台：…」。
+        // 用我们自己的名字，不再沿用上游的；版本号由应用传入 versionName，这里不写死。
+        traits.distribution_name = "CfIME";
+        traits.distribution_code_name = "CfIME";
         traits.distribution_version = distribution_version_.c_str();
 
         LOGI("Setting up Rime with shared_data_dir=%s, user_data_dir=%s, log_dir=%s", 

@@ -58,6 +58,10 @@ enum class HandwritingRegion {
  * 会话开始前，底排只有空格、逗号句号能起笔；Shift、!@#、123、地球、回车归按键。
  * 会话开始后，除了删除键，其余都能作为下一笔的起笔点。会话中竖直向下的笔画不进候选，直接算字。
  *
+ * 抑制期（见 [suppressAfterInput]）内的 down 是上表的例外：不管当时在 Idle、Judging 还是 Writing，
+ * 都整笔归按键，down 返回 [Decision.Pass]，后续 move / up 一路放行，Writing 里也不记入笔画、抬手不提交。
+ * 抑制只改这一笔的归属，不结束已有会话：Writing 会话在抑制结束后照旧是同一字的后续笔画。
+ *
  * 会话的开始是"首笔接管"，结束只能由外部调用 [endSession]（识别完成、清空笔迹、切换页面等时机）。
  *
  * 坐标一律是键盘节点本地坐标的 Float；书写区与区域由构造参数以 lambda 传入，方便按布局尺寸现算。
@@ -84,11 +88,15 @@ internal class KeyboardHandwritingTracker(
      * @param judgeWindowMs 长按窗口：按下超过该时长仍未接管，整笔归按键（算长按或拖拽）。
      * @param candidateWindowMs 向下候选窗口：够竖直向下的笔画在这个时长内不进手写，留给按键的下滑。
      *   200 是键盘手写自己的值（用户 11-28）；滑行的 FLICK_HOLD_MS 仍是 260，两个不要混。
+     * @param suppressAfterInputMs 候选上屏后的抑制窗口：这段时间内落下的笔画整笔归按键。
+     *   用户 12-02 的要求：打完字、候选刚上屏时手指在键盘上轻微横滑，不该被当成一个字的第一笔。
+     *   100 是这个功能自己的值，与 [judgeWindowMs]、[candidateWindowMs] 及滑行的时长互不相关，不要混用。
      */
     data class Config(
         val letterThresholdDp: Float = 32f,
         val judgeWindowMs: Long = 300L,
         val candidateWindowMs: Long = 200L,
+        val suppressAfterInputMs: Long = 100L,
         /** 起步跨度（几个键高）：纵向跨过这么多才轮得到计时，同滑行拿 spanY 比 MIN_SPAN_KEYS。 */
         val spanRows: Float = 0.75f,
         /** 下拉候选的上限（几个键高）：超过这么多行就是写字。同滑行的 MIN_ROWS。 */
@@ -150,6 +158,8 @@ internal class KeyboardHandwritingTracker(
     private var candidateAborted = false
     /** 本笔整段归按键。 */
     private var strokeToKeys = false
+    /** 抑制到哪个时刻：down 的 time 早于它，这一笔整笔归按键。0 表示不抑制。 */
+    private var suppressUntilMs = 0L
 
     /**
      * 按下。任何状态下都会重置单笔观察量，并按 [regionAt] 取区域。
@@ -170,6 +180,14 @@ internal class KeyboardHandwritingTracker(
         lastX = x
         lastY = y
         lastTime = time
+        // 候选上屏后的抑制窗口：这一笔整笔归按键，手写完全不碰（用户 12-02）。
+        // 必须放在 resetStroke() 之后，那里会把 strokeToKeys 清零。
+        if (time < suppressUntilMs) {
+            strokeToKeys = true
+            // 只改这一笔的归属，不结束已有会话：Writing 保持 Writing，Judging 退回 Idle。
+            if (state == State.Judging) state = State.Idle
+            return Decision.Pass
+        }
         val region = regionAt(x, y)
         return when (state) {
             State.Idle -> {
@@ -259,6 +277,18 @@ internal class KeyboardHandwritingTracker(
     fun endSession() {
         state = State.Idle
         resetStroke()
+    }
+
+    /**
+     * 开启一次抑制：从 [nowMs] 起 [Config.suppressAfterInputMs] 内落下的笔画整笔归按键。
+     *
+     * 调用方在候选上屏那一刻调用。时间基准与 [down]/[move]/[up] 一致（Android 上是
+     * SystemClock.uptimeMillis()，即 MotionEvent 的 eventTime）；本类不依赖 Android，当前时间由外部传入。
+     *
+     * 抑制期内已经落下的一笔不受后续时间影响：整笔走完都归按键，不会在窗口过后回头交给手写。
+     */
+    fun suppressAfterInput(nowMs: Long) {
+        suppressUntilMs = nowMs + config.suppressAfterInputMs
     }
 
     /**

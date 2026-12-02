@@ -6,6 +6,7 @@ import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.liquidGlassCap
 
 import android.annotation.SuppressLint
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -557,11 +558,19 @@ fun KeyboardLayout(
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
+    // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 100ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，
+    // 不该被当成一个字的首笔（用户 12-02）。时间基准用 uptimeMillis，与触摸事件的 eventTime 一致。
+    var wasComposing by remember { mutableStateOf(false) }
     LaunchedEffect(handwritingBlocked?.value) {
-        if (handwritingBlocked?.value == true) {
+        val composing = handwritingBlocked?.value == true
+        if (composing) {
             keyboardHandwritingSession?.clear()
             keyboardHandwritingTracker?.endSession()
+        } else if (wasComposing) {
+            // 只认“从组合中回到非组合”这个下降沿：首次进入组合、本来就不在组合中时不开抑制。
+            keyboardHandwritingTracker?.suppressAfterInput(SystemClock.uptimeMillis())
         }
+        wasComposing = composing
     }
     // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
     // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。

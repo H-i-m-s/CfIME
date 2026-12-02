@@ -221,6 +221,7 @@ internal fun rememberImeKeyboardCallbacks(
                 }
             },
             onClipboardSelect = { text -> service.textCommit.selectClipboardItem(text) },
+            onClipboardPartSelect = { text, source -> service.textCommit.selectClipboardItem(text, source) },
             onClipboardRecordCommitted = { service.feedbackManager.clipboardCommitFeedback(view) },
             onClipboardImageSelect = { image ->
                 service.serviceScope.launch {

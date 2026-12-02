@@ -2049,7 +2049,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val bottom = (if (state.isFloatingMode) 0 else state.keyboardBottomPaddingDp) +
             keyboardBottomSpaceDp(state)
         val available = resources.configuration.screenHeightDp - bottom
-        if (!com.kingzcheung.xime.ui.keyboard.clipboardSearchNeedsFloating(state.keyboardHeightDp, available)) return
+        // 占地方的是当前页面那一块（剪贴板打开时就是剪贴板面板），不是主体键盘高度：面板高度能调之后两者不相等。
+        // 这里的 InputUIState.keyboardHeightDp 一直是主体高度（含面板高度的那个只在渲染那边的 KeyboardUiState 里），
+        // 所以按面板百分比再算一次，用的还是窗口那边那两个纯函数。
+        if (!com.kingzcheung.xime.ui.keyboard.clipboardSearchNeedsFloating(currentPageHeightDp(state), available)) return
         val landscape = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
         val hostHeight = ((resources.displayMetrics.heightPixels / density).roundToInt() -
             tryGetStatusBarHeightDp(this, window.window)).coerceAtLeast(1)
@@ -2058,6 +2061,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             clipboardSearchFloatingHeightDp = com.kingzcheung.xime.ui.keyboard.floatingStoredHeightBounds(hostHeight, landscape).first,
             keyboardOpacity = minOf(state.keyboardOpacity, com.kingzcheung.xime.ui.keyboard.CLIPBOARD_SEARCH_FLOATING_OPACITY))
         restoreKeyboardDisplayMode(true, persist = false)
+    }
+
+    /**
+     * 当前页面那一块的高度：页面有自己的面板百分比（剪贴板面板也在里面）就按它算，没有面板就是主体键盘高度。
+     * 和窗口那边同一个算法（panelHeightDp + availableImeHeightDp），不另写一份。
+     */
+    private fun currentPageHeightDp(state: InputUIState): Int {
+        val panel = keyboardViewModel.page.value.panelForHeight() ?: return state.keyboardHeightDp
+        val density = resources.displayMetrics.density
+        val physicalScreenDp = (resources.displayMetrics.heightPixels / density).roundToInt()
+        val dragBar = if (state.isFloatingMode && !state.handwritingExpanded) resources.configuration.floatingFooterHeightDp else 0
+        return panelHeightDp(state.keyboardHeightDp, PanelHeightPreferences.percent(this, panel),
+            availableImeHeightDp(physicalScreenDp, tryGetStatusBarHeightDp(this, window.window),
+                tryGetVisibleNavBarHeightDp(this, window.window), state.keyboardBottomPaddingDp, dragBar))
     }
 
     private fun restoreDisplayAfterClipboardSearch() {
@@ -2550,10 +2567,23 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val panelPercent = remember(pagePanel) {
                     pagePanel?.let { PanelHeightPreferences.percent(this@XimeInputMethodService, it) }
                 }
+                val imeAvailableHeightDp = availableImeHeightDp(physicalScreenDp, statusBarHeightDp,
+                    visibleNavBarHeightDp, state.keyboardBottomPaddingDp, floatingDragBarHeight)
                 val pagePanelHeightDp = if (panelPercent != null)
-                    panelHeightDp(keyboardHeight, panelPercent, availableImeHeightDp(physicalScreenDp,
-                        statusBarHeightDp, visibleNavBarHeightDp, state.keyboardBottomPaddingDp, floatingDragBarHeight))
+                    panelHeightDp(keyboardHeight, panelPercent, imeAvailableHeightDp)
                 else keyboardHeight
+                // 手写页在非全屏时的高度：全屏手写时表情、编辑等面板落回这一层（不铺满整个屏幕），
+                // 从手写页切到别处时应用也让出这一层。手写页盖着覆盖层时照样算手写那一层，所以单独按手写的百分比算，
+                // 和 pagePanelHeightDp 同一个算法（当前页面正是手写页时两者相等）。
+                val handwritingPageHeightDp = panelHeightDp(keyboardHeight,
+                    PanelHeightPreferences.percent(this@XimeInputMethodService,
+                        com.kingzcheung.xime.keyboard.KeyboardPanel.handwriting), imeAvailableHeightDp)
+                // 手写页那一层的高度：当前页面是手写页就用手写面板，否则还是主体键盘。
+                // 全屏手写收尾、切换页面时要让位的都是这一层，下面两处共用它，别各算一遍。
+                val handwritingNormalBaseDp = if (isHandwritingMode) handwritingPageHeightDp else keyboardHeight
+                // 剪贴板（连同拆词、工具栏排列这两页）打开时占据的那一块。面板高度能调之后它不再等于主体键盘，
+                // 剪贴板上拉的高度、搜索栏与结果都按这一块算。
+                val clipboardPanelHeightDp = if (clipboardPanelOpen) pagePanelHeightDp else keyboardHeight
                 // Keep a floating panel's bottom in place while it grows, and reserve its drag bar.
                 val clipboardBottomSpace = if (state.isFloatingMode) {
                     state.floatingOffsetY.coerceIn(floatingMinY,
@@ -2576,7 +2606,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     clipboardPanelOpen, state.inputSessionId,
                     // 剪贴板（连同拆词、工具栏排列这两页）打开时的高度按面板自己的百分比算，不再和主体键盘等高；
                     // 拉满的上限仍是屏高八成、不低于打开高度，见 clipboardPanelBounds。
-                    clipboardPanelBounds(if (clipboardPanelOpen) pagePanelHeightDp else keyboardHeight,
+                    clipboardPanelBounds(clipboardPanelHeightDp,
                         effectiveScreenH, clipboardBottomSpace + toolPanelAboveBar + preeditStripExtra),
                     state.clipboardImagesExpanded,
                 ) { expanded ->
@@ -2587,12 +2617,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // The container takes that height at once; the results slide in inside it (drawing only).
                 // Growing the window frame by frame re-laid out the keyboard and the app behind it on
                 // every frame, and opening stuttered on the phone.
+                // 搜索栏与结果占的是「剪贴板面板打开时那一块」，不是主体键盘那一块：三个地方都用同一个基数。
                 val clipboardSearchResultsHeight = com.kingzcheung.xime.ui.keyboard.clipboardSearchResultsTarget(
-                    state.clipboardSearchVisible, clipboardPanelBounds(keyboardHeight, effectiveScreenH, clipboardBottomSpace), keyboardHeight,
-                    available = effectiveScreenH - clipboardBottomSpace)
+                    state.clipboardSearchVisible,
+                    clipboardPanelBounds(clipboardPanelHeightDp, effectiveScreenH, clipboardBottomSpace),
+                    clipboardPanelHeightDp, available = effectiveScreenH - clipboardBottomSpace)
                 // Too short for the two-row bar (phone landscape): one-row bar, no category row in the results.
                 val clipboardSearchInline = state.clipboardSearchVisible && com.kingzcheung.xime.ui.keyboard.clipboardSearchInline(
-                    keyboardHeight, effectiveScreenH - clipboardBottomSpace)
+                    clipboardPanelHeightDp, effectiveScreenH - clipboardBottomSpace)
                 // 面板比主体键盘多出来的那一截。全屏手写、剪贴板拉满、实体键盘条、语音收起、调节尺寸时都算 0：
                 // 这几种情况的高度各有各的来源，再加一截就成了两层。只有换页才播动画（见 rememberPanelExtraHeight）。
                 val panelExtraTarget = if (handwritingExpanded || clipboardExpansion != null || state.isCompact ||
@@ -2675,8 +2707,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         motion = backgroundMotion,
                     ) {
                         // Sync FrameLayout height with Compose content height
+                        // 内容总高不能超过这一屏能给的高度：面板拉到 160%、200% 时键盘比屏幕还高，
+                        // 容器跟着长会被裁掉，上报给应用的高度也跟着错。封顶在可用高度加底部留白与导航，
+                        // 也就是「内容区不超过这一屏」（固定模式下 effectiveScreenH 就是配置屏高）。
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode) effectiveScreenH
-                            else contentHeight + contentBottomPaddingDp + activeBottomDp
+                            else (contentHeight + contentBottomPaddingDp + activeBottomDp)
+                                .coerceAtMost(effectiveScreenH + contentBottomPaddingDp + activeBottomDp)
                         SideEffect {
                             val editingPreview = (settingsPreviewPanel == KeyboardPanelLaunch.Panel.RESIZE && state.showKeyboardResize) ||
                                 (settingsPreviewPanel == KeyboardPanelLaunch.Panel.ARRANGE &&
@@ -2689,7 +2725,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             // 自动以新高度重算并上报（ViewRootImpl 每次 traversal 都 dispatch
                             // OnComputeInternalInsetsListener，值变化即 setInsets），
                             // 无需 +1dp hack 强制造型变化。
-                            handwritingNormalInsetDp = keyboardHeight + state.keyboardBottomPaddingDp + activeBottomDp
+                            // 应用让出的是手写页那一层（手写页盖着覆盖层、从手写页切走时都算它），再加底部留白与导航。
+                            handwritingNormalInsetDp = handwritingNormalBaseDp + state.keyboardBottomPaddingDp + activeBottomDp
                             handwritingOverlayActive = handwritingExpanded
                             keyboardContainer.updateHeight(totalDp)
                             currentEffectiveKeyboardHeight = if (state.isFloatingMode) floatingCardContentHeight + overlayPanelExtra
@@ -3068,7 +3105,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     handwritingExpanded = handwritingExpanded,
                                     handwritingControlsWidthDp = protectedSize.width,
                                     handwritingControlsOffsetX = handwritingNormalX - handwritingOffsetX,
-                                    handwritingNormalHeightDp = keyboardHeight,
+                                    keyboardBodyHeightDp = keyboardHeight,
+                                    handwritingNormalHeightDp = handwritingNormalBaseDp,
                                     keyboardHeightDp = effectiveKeyboardHeight,
                                     keyboardWidthDp = if (handwritingExpanded) handwritingWidth else protectedSize.width,
                                     keyboardBottomPaddingDp = contentBottomPaddingDp + (activeBottomDp - previewInsetDp),
@@ -3672,7 +3710,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 else -> {
                     val content = resolveKeyboardSize(config.screenWidthDp, screenHeight,
                         state.keyboardBottomPaddingDp + activeBottom, state).height
-                    content + state.keyboardBottomPaddingDp + activeBottom
+                    // 当前页面有自己的面板（手写、语音、数字页、覆盖面板）时，容器要连这一截一起算：
+                    // 只按主体高度重设的话，切模式时面板还开着，卡片先被缩回主体高度、下一帧再涨回来。
+                    // 这里取目标值（按设置里的百分比算出的整 dp），不取插值中的动画值：
+                    // 写进静态刷新会把动画打回起点，拖动百分比时一跳一跳。
+                    val panel = keyboardViewModel.page.value.panelForHeight()
+                    // 这条路径只走固定键盘（悬浮、调节、实体键盘条在前面一支），没有底部拖条。
+                    val pageHeight = if (panel == null) content else panelHeightDp(content,
+                        PanelHeightPreferences.percent(this, panel),
+                        availableImeHeightDp(physicalScreenDp, statusBarDp,
+                            tryGetVisibleNavBarHeightDp(this, window.window), state.keyboardBottomPaddingDp, 0))
+                    pageHeight + state.keyboardBottomPaddingDp + activeBottom
                 }
             }
             keyboardContainer.updateHeight(height)

@@ -9,6 +9,7 @@ private const val XASR_MIN_SAMPLES = 4000
 
 /** Official sherpa-onnx 1.13.8, matching ASRInput. Each recognizer has one owning worker. */
 internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManager.Selection) : LocalSpeechEngine {
+    private val appContext: Context = context.applicationContext ?: context
     private var online: OnlineRecognizer? = null
     private var offline: OfflineRecognizer? = null
     /** Japanese captions: SenseVoice in Japanese, used only for its punctuation (see projectPunctuation). */
@@ -238,11 +239,45 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     // The X-ASR int8 export aborts in its encoder (Reshape) on inputs of 40.2 s or more (2026-10-30 scan,
     // 25–48 s in 0.16 s steps; none below). Whole-sentence regions stop at 30 s and re-read blocks at 28 s.
     // It also fails (Conv input shape) below 1440 samples, so shorter input is padded with silence.
-    private fun createXasr(dir: File) = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
-        transducer = OfflineTransducerModelConfig(requireFile(dir, "encoder-epoch-99-avg-1.int8.onnx"),
-            requireFile(dir, "decoder-epoch-99-avg-1.onnx"), requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx")),
-        tokens = requireFile(dir, "tokens.txt"), numThreads = 2, provider = "cpu"),
-        decodingMethod = "greedy_search"))
+    private fun createXasr(dir: File): OfflineRecognizer {
+        val transducer = OfflineTransducerModelConfig(requireFile(dir, "encoder-epoch-99-avg-1.int8.onnx"),
+            requireFile(dir, "decoder-epoch-99-avg-1.onnx"), requireFile(dir, "joiner-epoch-99-avg-1.int8.onnx"))
+        val tokensPath = requireFile(dir, "tokens.txt")
+        // 隐私会话不碰个人词表：这里直接不建热词，识别器保持原来的贪心解码。
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.SettingsPreferences.isIncognito(appContext)
+        val hotwordsFile = if (privateSession) null else runCatching {
+            val rules = com.kingzcheung.xime.settings.SettingsPreferences.getSttCorrectionsText(appContext)
+            val candidates = OnlineSpeechApi.buildVolcengineContext(
+                rimeUserDir = File(appContext.filesDir, "rime"),
+                voiceCorrectionRules = rules,
+                textBeforeCursor = "",
+                useHotwords = true,
+                useDialogContext = false,
+                privateSession = false,
+            ).first
+            XasrHotwords.buildHotwordsFile(appContext.cacheDir, File(dir, "tokens.txt"), candidates)
+        }.getOrNull()
+
+        if (hotwordsFile != null) {
+            try {
+                // sherpa-onnx 携带 hotwordsFile 时若 modelingUnit 为空会直接 exit 掉进程而非抛异常；
+                // XasrHotwords 已按 tokens.txt 逐 token 校验，cjkchar 查表不依赖 bpe.vocab。
+                return OfflineRecognizer(config = OfflineRecognizerConfig(
+                    modelConfig = OfflineModelConfig(transducer = transducer, tokens = tokensPath,
+                        numThreads = 2, provider = "cpu", modelingUnit = "cjkchar"),
+                    decodingMethod = "modified_beam_search",
+                    maxActivePaths = XasrHotwords.DEFAULT_BEAM_SIZE,
+                    hotwordsFile = hotwordsFile.absolutePath,
+                    hotwordsScore = XasrHotwords.DEFAULT_HOTWORDS_SCORE))
+            } catch (error: Throwable) {
+                android.util.Log.w("CyIME-AsrTiming", "X-ASR beam+hotwords 构造失败，回退 greedy_search：${error.message}")
+            }
+        }
+        return OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
+            transducer = transducer, tokens = tokensPath, numThreads = 2, provider = "cpu"),
+            decodingMethod = "greedy_search"))
+    }
     private fun createSenseVoice(dir: File) = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
         senseVoice = OfflineSenseVoiceModelConfig(
             model = requireFile(dir, "model.int8.onnx"), language = selection.recognitionLanguage, useInverseTextNormalization = true),

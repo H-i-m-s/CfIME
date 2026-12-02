@@ -40,7 +40,9 @@ internal object HuaweiHaptics {
         val instance = clazz.getConstructor().newInstance()
         val grade = clazz.getMethod("getHwParameter", String::class.java).invoke(instance, GRADE_PARAM) as? String
         // 空串和 "unsupport" 都表示这台机器没有分级触感；有阈值串才说明能按档打开。
-        !grade.isNullOrEmpty() && !grade.equals("unsupport", ignoreCase = true)
+        // 先换成非空串再比较：带 ignoreCase 的 equals 只挂在非空 String 上，可空接收者匹配不到。
+        val text = grade.orEmpty()
+        text.isNotEmpty() && !text.equals("unsupport", ignoreCase = true)
     }.getOrDefault(false)
 
     fun create(): VendorHapticHandle? = if (probe()) HuaweiHapticHandle() else null

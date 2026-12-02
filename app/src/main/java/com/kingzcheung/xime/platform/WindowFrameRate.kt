@@ -1,6 +1,5 @@
 package com.kingzcheung.xime.platform
 
-import android.os.Build
 import android.view.Surface
 import android.view.SurfaceControl
 import android.view.Window
@@ -18,7 +17,7 @@ import android.view.Window
  */
 internal object WindowFrameRate {
     /** 是否支持直接给画面报帧率。 */
-    val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val supported: Boolean get() = AndroidPlatform.frameRateReport
 
     /**
      * 给 [window] 的根画面报帧率。[rate] 为 null 时撤票。
@@ -28,10 +27,10 @@ internal object WindowFrameRate {
      * 用 [Surface.CHANGE_FRAME_RATE_ALWAYS]：要的就是立刻切，不满足于「只在无缝时切」。
      */
     fun vote(window: Window, rate: Float?) {
-        // 直接写版本判断：属性形式的 supported 只是给外部查询用的，lint 认不出它对 API 的保护。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        // 能力只从 AndroidPlatform 取（PlatformApiGuardTest 查这一条），lint 看 ChecksSdkIntAtLeast 注解。
+        if (!AndroidPlatform.frameRateReport) return
         runCatching {
-            val surfaceControl = window.decorView.rootSurfaceControl ?: return
+            val surfaceControl = window.decorView.rootSurfaceControl as? SurfaceControl ?: return
             SurfaceControl.Transaction()
                 .setFrameRate(
                     surfaceControl,

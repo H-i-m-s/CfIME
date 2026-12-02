@@ -45,6 +45,7 @@ enum class PlatformFeature(val minSdk: Int, val label: String) {
 
     // —— 窗口状态 ——
     WINDOW_VISIBILITY_LISTENER(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "窗口可见性回调（以下轮询）"),
+    WINDOW_FRAME_RATE(Build.VERSION_CODES.S, "给窗口画面直接报帧率（键盘显示期间常驻高刷）"),
 
     // —— 文件与权限 ——
     MEDIASTORE_DOWNLOADS(Build.VERSION_CODES.Q, "MediaStore 写公共下载/图片目录"),
@@ -181,6 +182,8 @@ object AndroidPlatform {
     // —— 窗口状态 ——
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     val windowVisibilityListener: Boolean = has(PlatformFeature.WINDOW_VISIBILITY_LISTENER)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
+    val frameRateReport: Boolean = has(PlatformFeature.WINDOW_FRAME_RATE)
 
     // —— 文件与权限 ——
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)

@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -108,14 +107,14 @@ internal fun Modifier.keyboardStrokeInput(
                         // 只认按下时记住的那根手指。
                         val change = event.changes.firstOrNull { it.id == id } ?: continue
                         // 一帧里的中间点各自带时刻：合成一个点会把速度和方向抹平，判定阈值也会失真。
-                        val batch = ArrayList<PointerInputChange>(change.historical.size + 1)
-                        change.historical.forEach { batch += it }
-                        batch += change
-                        for (sample in batch) {
-                            points += sample.position
+                        val batch = ArrayList<Pair<Offset, Long>>(change.historical.size + 1)
+                        change.historical.forEach { batch += it.position to it.uptimeMillis }
+                        batch += change.position to change.uptimeMillis
+                        for ((position, uptime) in batch) {
+                            points += position
                             if (claimed) {
-                                ink(sample.position)
-                            } else if (tracker.move(sample.position.x, sample.position.y, sample.uptimeMillis) == Decision.Claim) {
+                                ink(position)
+                            } else if (tracker.move(position.x, position.y, uptime) == Decision.Claim) {
                                 claimed = true
                                 startInk()
                             }
@@ -161,7 +160,7 @@ internal fun keyboardStrokeRegionAt(
     val node = geometry.coordinates?.takeIf { it.isAttached }
     if (body != null && node != null && body != node) {
         // 经由根坐标中转：两层之间隔着一圈留白，两个方向（上去、再下来）都是明确的。
-        val local = body.rootToLocal(node.localToRoot(Offset(x, y)))
+        val local = body.localPositionOf(node, Offset(x, y))
         return keyboardHandwritingRegionAt(areas, local.x, local.y)
     }
     return keyboardHandwritingRegionAt(areas, x, y)

@@ -104,6 +104,15 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             allCandidates[word] = (allCandidates[word] ?: 0f) + USER_WEIGHT * confidence * userScore
         }
 
+        // 本机个人联想的加权：点过的、接着打过的、句内改对的词在这里提权，展示过却被换掉的降权。
+        // 就地改 [allCandidates] 的分数，所以要在排序和取候选之前完成；无痕只停止学习，已学到的权重照常归一。
+        val filesDir = (this.context.applicationContext ?: this.context).filesDir
+        if (com.kingzcheung.xime.settings.SettingsPreferences.isSmartPredictionEnabled(this.context)) {
+            runCatching {
+                PersonalAssociationBooster.applyToCandidates(filesDir, context, allCandidates, afterWholeWord)
+            }
+        }
+
         return allCandidates.map { (word, score) ->
             AssociationCandidate(word, score)
         }.sortedByDescending { it.score }

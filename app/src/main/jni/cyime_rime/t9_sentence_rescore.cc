@@ -1,22 +1,323 @@
 #include "t9_sentence_rescore.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include <sys/stat.h>
 
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
 #include <rime/gear/translator_commons.h>
 #include <t9_ngram_model.h>
+#include <t9_string_utils.h>
 
 namespace rime {
 
 namespace {
+// Personal bilateral-context word-pair learning, written by Kotlin into `<user_data_dir>/cyime_context_pairs.tsv`
+// after confirmed sentence-edit commits. One row is one swap the user made inside a sentence: `word_a` and `word_b`
+// (kept in byte order, so the same swap is one row) with up to three Han characters of context on each side, one
+// side allowed to be empty. `score_a` / `score_b` weigh the two sides, growing with every confirmed session and
+// shrinking with age; `sessions_a` / `sessions_b` count the sessions that confirmed each side.
+constexpr double kContextPairHalfLifeMs = 45.0 * 86400.0 * 1000.0;
+constexpr double kContextPairBiasCapBoth = 2.0;
+constexpr double kContextPairBiasCapSingle = 0.6;
+constexpr double kContextPairTier1MinScore = 0.8;
+constexpr double kContextPairTier1MaxDeficit = -3.0;
+constexpr double kContextPairTier2MinScore = 2.5;
+constexpr int kContextPairTier2MinSessions = 2;
+constexpr double kContextPairTier2MinBias = 1.0;
+
+struct ContextPairRecord {
+  string schema_group;  // "dp" for double pinyin, "full" for full pinyin; the two never share scores.
+  string left_ctx;
+  string right_ctx;
+  string word_a;
+  string word_b;
+  double score_a = 0.0;
+  double score_b = 0.0;
+  int sessions_a = 0;
+  int sessions_b = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct PairBiasInfo {
+  double bias = 0.0;
+  double cand_score = 0.0;
+  double base_score = 0.0;
+  int cand_sessions = 0;
+  bool both_sides = false;
+};
+
+inline int64_t NowEpochMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+// Byte order of the two words: it decides which of them the A column of a row holds (the smaller one).
+inline int CompareUtf8Bytes(const string& a, const string& b) {
+  const size_t n = std::min(a.size(), b.size());
+  const int cmp = n > 0 ? std::memcmp(a.data(), b.data(), n) : 0;
+  if (cmp != 0) return cmp;
+  return a.size() < b.size() ? -1 : (a.size() > b.size() ? 1 : 0);
+}
+
+// Whether `text` is exactly one Han character: three UTF-8 bytes of one codepoint inside the CJK blocks (a
+// two-character word, a letter, a digit or a 4-byte codepoint all say no).
+bool IsSingleHanChar(const string& text) {
+  if (text.size() != 3) return false;
+  const auto b0 = static_cast<unsigned char>(text[0]);
+  const auto b1 = static_cast<unsigned char>(text[1]);
+  const auto b2 = static_cast<unsigned char>(text[2]);
+  if ((b0 & 0xF0) != 0xE0 || (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) return false;
+  const uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+  return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF);
+}
+
+// A row loses half its weight every `kContextPairHalfLifeMs` (45 days) of age; an unreadable timestamp counts as new.
+inline double ContextPairDecay(int64_t age_ms) {
+  if (age_ms <= 0) return 1.0;
+  static const double kLn2 = std::log(2.0);
+  return std::exp(-kLn2 * (static_cast<double>(age_ms) / kContextPairHalfLifeMs));
+}
+
+// What the table says about swapping `base_word` for `cand_word` in this context: the decayed score of both sides,
+// how many sessions confirmed the candidate, and a bias capped at 2.0 when both sides of a row matched, 0.6 when
+// only one did. Rows carrying a right context never answer a left-only query, and the row with the most context
+// characters wins within each kind.
+//
+// Data layer only: the snapshot it works on is taken at the top of T9RescoreSentences, and nothing applies it yet.
+// Applying it means weighing candidate replacement variants one by one, which is not the shape of the whole-sentence
+// scoring below, so it waits for a change that can be built and verified.
+[[maybe_unused]] PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
+                                           const string& schema_group,
+                                           const string& query_left,
+                                           const string& query_right,
+                                           const string& cand_word,
+                                           const string& base_word,
+                                           int64_t now_ms) {
+  PairBiasInfo empty;
+  if (records.empty() || cand_word.empty() || base_word.empty() || cand_word == base_word) return empty;
+  const bool cand_is_a = CompareUtf8Bytes(cand_word, base_word) < 0;
+  const string& word_a = cand_is_a ? cand_word : base_word;
+  const string& word_b = cand_is_a ? base_word : cand_word;
+
+  bool has_both = false;
+  PairBiasInfo best_both;
+  size_t best_both_len = 0;
+
+  bool has_single = false;
+  PairBiasInfo best_single;
+  size_t best_single_len = 0;
+
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group || rec.word_a != word_a || rec.word_b != word_b) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_a = rec.score_a * decay;
+    const double n_b = rec.score_b * decay;
+    const double n_cand = cand_is_a ? n_a : n_b;
+    const double n_base = cand_is_a ? n_b : n_a;
+    const int sess_cand = cand_is_a ? rec.sessions_a : rec.sessions_b;
+    const double raw_bias = std::log((1.0 + n_cand) / (1.0 + n_base));
+    const size_t ctx_len = rec.left_ctx.size() + rec.right_ctx.size();
+
+    if (rec_left && rec_right) {
+      const double capped = std::max(-kContextPairBiasCapBoth, std::min(kContextPairBiasCapBoth, raw_bias));
+      if (!has_both || ctx_len > best_both_len) {
+        has_both = true;
+        best_both_len = ctx_len;
+        best_both = {capped, n_cand, n_base, sess_cand, true};
+      }
+    } else {
+      const double capped = std::max(-kContextPairBiasCapSingle, std::min(kContextPairBiasCapSingle, raw_bias));
+      if (!has_single || ctx_len > best_single_len) {
+        has_single = true;
+        best_single_len = ctx_len;
+        best_single = {capped, n_cand, n_base, sess_cand, false};
+      }
+    }
+  }
+  if (has_both) return best_both;
+  if (has_single) return best_single;
+  return empty;
+}
+
+// One-character words this context has replaced: every single Han character a confirmed row put in place of
+// `base_char` beside a matching context, once its decayed score reached kContextPairTier1MinScore and beat the
+// original word's. Same status as EvalPairBias above: read, not applied.
+[[maybe_unused]] std::unordered_set<string> CollectSingleCharPairTargets(const vector<ContextPairRecord>& records,
+                                                                        const string& schema_group,
+                                                                        const string& query_left,
+                                                                        const string& query_right,
+                                                                        const string& base_char,
+                                                                        int64_t now_ms) {
+  std::unordered_set<string> targets;
+  if (records.empty() || base_char.empty()) return targets;
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group) continue;
+    const bool base_is_a = (rec.word_a == base_char);
+    const bool base_is_b = (!base_is_a && rec.word_b == base_char);
+    if (!base_is_a && !base_is_b) continue;
+    const string& other = base_is_a ? rec.word_b : rec.word_a;
+    if (!IsSingleHanChar(other)) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_other = (base_is_a ? rec.score_b : rec.score_a) * decay;
+    const double n_base = (base_is_a ? rec.score_a : rec.score_b) * decay;
+    if (n_other >= kContextPairTier1MinScore && n_other > n_base) {
+      targets.insert(other);
+    }
+  }
+  return targets;
+}
+
+// The one reader of the table. Each caller keeps a thread-local copy of the rows plus the generation they came
+// from; SyncSnapshot re-reads the file only when its stat changed (or after MarkDirty), then hands over the rows
+// once, so a menu that builds many sentences does not parse the file again.
+class PersonalContextPairStore {
+ public:
+  static PersonalContextPairStore& Instance() {
+    static PersonalContextPairStore instance;
+    return instance;
+  }
+
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    last_mtime_ = 0;
+    last_mtime_nsec_ = 0;
+    last_ino_ = 0;
+    last_size_ = -1;
+    last_stat_ms_.store(0, std::memory_order_release);
+    records_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // The file was written beside us (a new session, a forgotten word): re-stat it on the next snapshot.
+  void MarkDirty() {
+    last_stat_ms_.store(0, std::memory_order_release);
+  }
+
+  void SyncSnapshot(vector<ContextPairRecord>& local_records, uint64_t& local_gen) {
+    const int64_t now_ms = NowEpochMs();
+    const int64_t prev_stat = last_stat_ms_.load(std::memory_order_acquire);
+    if (prev_stat == 0 || now_ms - prev_stat >= 400) {
+      CheckReload(now_ms);
+    }
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    local_records = records_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  void CheckReload(int64_t now_ms) {
+    std::lock_guard<std::mutex> lock(mu_);
+    last_stat_ms_.store(now_ms, std::memory_order_release);
+    if (dir_.empty()) return;
+    const string path = dir_ + "/cyime_context_pairs.tsv";
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+      if (!records_.empty() || last_size_ != -1) {
+        records_.clear();
+        last_mtime_ = 0;
+        last_mtime_nsec_ = 0;
+        last_ino_ = 0;
+        last_size_ = -1;
+        generation_.fetch_add(1, std::memory_order_release);
+      }
+      return;
+    }
+    const int64_t mtime = static_cast<int64_t>(st.st_mtime);
+#if defined(__ANDROID__) || defined(__linux__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+#elif defined(__APPLE__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#else
+    const int64_t mtime_nsec = 0;
+#endif
+    const uint64_t ino = static_cast<uint64_t>(st.st_ino);
+    const int64_t size = static_cast<int64_t>(st.st_size);
+    if (mtime == last_mtime_ && mtime_nsec == last_mtime_nsec_ && ino == last_ino_ && size == last_size_) return;
+    last_mtime_ = mtime;
+    last_mtime_nsec_ = mtime_nsec;
+    last_ino_ = ino;
+    last_size_ = size;
+    vector<ContextPairRecord> parsed;
+    std::ifstream in(path);
+    if (in.is_open()) {
+      string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        vector<string> cols;
+        size_t start = 0;
+        while (start <= line.size()) {
+          const size_t tab = line.find('\t', start);
+          if (tab == string::npos) {
+            cols.push_back(line.substr(start));
+            break;
+          }
+          cols.push_back(line.substr(start, tab - start));
+          start = tab + 1;
+        }
+        if (cols.size() < 10) continue;
+        if (cols[3].empty() || cols[4].empty() || cols[3] == cols[4]) continue;
+        ContextPairRecord rec;
+        rec.schema_group = std::move(cols[0]);
+        rec.left_ctx = std::move(cols[1]);
+        rec.right_ctx = std::move(cols[2]);
+        rec.word_a = std::move(cols[3]);
+        rec.word_b = std::move(cols[4]);
+        rec.score_a = std::strtod(cols[5].c_str(), nullptr);
+        rec.score_b = std::strtod(cols[6].c_str(), nullptr);
+        rec.sessions_a = static_cast<int>(std::strtol(cols[7].c_str(), nullptr, 10));
+        rec.sessions_b = static_cast<int>(std::strtol(cols[8].c_str(), nullptr, 10));
+        rec.updated_at_ms = static_cast<int64_t>(std::strtoll(cols[9].c_str(), nullptr, 10));
+        if (!std::isfinite(rec.score_a) || !std::isfinite(rec.score_b)) continue;
+        parsed.push_back(std::move(rec));
+      }
+    }
+    records_.swap(parsed);
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  std::mutex mu_;
+  string dir_;
+  int64_t last_mtime_ = 0;
+  int64_t last_mtime_nsec_ = 0;
+  uint64_t last_ino_ = 0;
+  int64_t last_size_ = -1;
+  std::atomic<int64_t> last_stat_ms_{0};
+  std::atomic<uint64_t> generation_{1};
+  vector<ContextPairRecord> records_;
+};
+
 // Whether the typed letters read in full syllables without any correction, the last syllable included
 // (aniu reads a'niu, so the corrected 按钮 never leads 阿牛). Abbreviated or unreadable letters do not count,
 // except a mixed word's syllable typed whole (bzhan for B站), which is spelled as an abbreviation.
@@ -318,6 +619,16 @@ bool CorrectedOnlyAtTail(const T9ScriptQuery& q, const Sentence& sentence) {
 }
 }  // namespace
 
+// The directory the reader takes the table from, and a note that it was just written. Neither decides anything
+// about a menu yet: the snapshot they feed is taken in T9RescoreSentences and only read there.
+void T9SetContextPairDir(const string& dir) {
+  PersonalContextPairStore::Instance().SetDir(dir);
+}
+
+void T9MarkContextPairDirty() {
+  PersonalContextPairStore::Instance().MarkDirty();
+}
+
 bool T9InitialsOnly(const string& input) {
   if (input.size() < 2) return false;
   for (char ch : input)
@@ -337,6 +648,12 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         const vector<int>* built_fuzzy, double fuzzy_penalty) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
+  // The personal edit pairs are read here and not applied: a later change takes this snapshot instead of parsing
+  // the table again. "dp" and "full" keep double pinyin and full pinyin scores apart, as Kotlin does.
+  thread_local vector<ContextPairRecord> pair_records;
+  thread_local uint64_t pair_gen = 0;
+  PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
+  [[maybe_unused]] const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
   auto corrected = [&](const an<Sentence>& sentence) {
     return q.enable_correction && q.IsCorrection(sentence->code(), sentence->end() - q.start);
   };

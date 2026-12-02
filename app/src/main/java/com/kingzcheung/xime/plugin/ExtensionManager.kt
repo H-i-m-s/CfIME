@@ -250,6 +250,16 @@ object ExtensionManager {
         }
     }
 
+    /**
+     * 已加载（实例在内存里）的语音插件，按插件 id 索引。
+     * 与 [getEnabledAsrPlugins] 的区别：不按「已启用」过滤，只要实例起来了就给。
+     * 设置页拿它跟已装清单配对，才分得清「启用了但没加载成功」和「装了但没启用」两种情况。
+     */
+    fun getLoadedAsrPlugins(): Map<String, AsrPlugin> =
+        PluginManager.getAllPluginInstances().mapNotNull { (id, instance) ->
+            (instance as? AsrPlugin)?.let { id to it }
+        }.toMap()
+
     fun getClipboardSyncPlugins(): List<ClipboardSyncPlugin> {
         val all = PluginManager.getAllPluginInstances()
         return all.values.mapNotNull { instance ->

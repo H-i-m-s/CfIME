@@ -530,23 +530,49 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private val hardwareInputManager by lazy { getSystemService(android.hardware.input.InputManager::class.java) }
     private val hardwareInputListener = object : android.hardware.input.InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = refresh()
-        override fun onInputDeviceRemoved(deviceId: Int) = refresh()
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            typedHardwareDeviceIds -= deviceId
+            refresh()
+        }
         override fun onInputDeviceChanged(deviceId: Int) = refresh()
-        private fun refresh() {
-            val previous = hasHardwareKeyboard
-            updateHardwareKeyboardConnection()
-            if (previous != hasHardwareKeyboard) {
-                applyCompactMode()
-                requestHardwareCursorUpdates()
-                // 玩游戏途中接上实体键盘：已经弹出的键盘收起，按键交给游戏。
-                if (hardwareGamePassthrough && isInputViewShown) requestHideSelf(0)
-            }
+        private fun refresh() = refreshHardwareKeyboardConnection()
+    }
+
+    private fun refreshHardwareKeyboardConnection() {
+        val previous = hasHardwareKeyboard
+        updateHardwareKeyboardConnection()
+        if (previous != hasHardwareKeyboard) {
+            applyCompactMode()
+            requestHardwareCursorUpdates()
+            // 玩游戏途中接上实体键盘：已经弹出的键盘收起，按键交给游戏。
+            if (hardwareGamePassthrough && isInputViewShown) requestHideSelf(0)
         }
     }
 
+    /** 这次运行里已经确认过的设备 id：之后每一键不再去查设备。 */
+    private val typedHardwareDeviceIds = mutableSetOf<Int>()
+
     private fun updateHardwareKeyboardConnection() {
         val devices = hardwareInputManager.inputDeviceIds.map(hardwareInputManager::getInputDevice).filterNotNull()
-        hardwareKeyboardDisplay = hardwareKeyboardDisplay.withConnection(hasPhysicalTextKeyboard(devices))
+        hardwareKeyboardDisplay = hardwareKeyboardDisplay.withConnection(hasPhysicalTextKeyboard(devices,
+            com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(this)))
+    }
+
+    /**
+     * 一台只声明了字母键的设备第一次真打出字母、数字或空格：从这一键起算接了实体键盘（屏幕键盘缩成浮条），
+     * 记下来，下次一接上就是。车、遥控器、鼠标接收器只发方向、媒体、返回这类键，永远不会走到这里。
+     */
+    private fun noteTypedHardwareKeyboard(keyCode: Int, event: KeyEvent?) {
+        if (event == null || event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ||
+            event.deviceId in typedHardwareDeviceIds || !isTypingKey(keyCode)) return
+        val device = event.device ?: return
+        if (!isTextKeyboardCandidate(device)) return
+        val descriptor = device.descriptor?.takeIf { it.isNotEmpty() } ?: return
+        typedHardwareDeviceIds += event.deviceId
+        if (descriptor in com.kingzcheung.xime.settings.HardwareKeyboardPreferences.typedKeyboards(this)) return
+        com.kingzcheung.xime.settings.HardwareKeyboardPreferences.noteTypedKeyboard(this, descriptor)
+        debugLog("Hardware keyboard: first typing key from ${device.name}, counts as a physical keyboard now")
+        refreshHardwareKeyboardConnection()
     }
     private val hardwareToolbarPosition = mutableStateOf(HardwareToolbarPosition())
     /** 设置里固定了某一边就用那一边，否则用拖到的位置；拖到的位置照旧记着，改回自由拖动时还在原处。 */
@@ -3372,8 +3398,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         when (actionId) {
             android.R.id.undo, android.R.id.redo ->
                 editorConnection()?.let { sendUndoShortcut(it, redo = actionId == android.R.id.redo) }
-            android.R.id.paste -> if (!pasteIntoTerminal() && editorConnection()?.performContextMenuAction(actionId) == true)
-                hideClipboardSuggestionsAfterPaste()
+            // 手势的全选、复制、剪切、粘贴和编辑面板同一条路（同一个按键队列、同样的兜底）：
+            // 以前直接问输入框，输入框不接时什么都不发生（11-30 用户：粘贴、全选必须在任何应用都能用）。
+            android.R.id.selectAll -> schemaController.handleToolbarEditingAction("select_all")
+            android.R.id.copy -> schemaController.handleToolbarEditingAction("copy")
+            android.R.id.cut -> schemaController.handleToolbarEditingAction("cut")
+            android.R.id.paste -> schemaController.handleToolbarEditingAction("paste")
             else -> editorConnection()?.performContextMenuAction(actionId)
         }
     }
@@ -3740,6 +3770,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        noteTypedHardwareKeyboard(keyCode, event)
         syncPhysicalShift(keyCode, event, down = true)
         // 长按气泡符号编辑面板开着：返回先关面板（改过先问），不收起键盘。
         // API 33+ 一般走面板注册的 OnBackInvokedCallback；这一条是兜底（低版本、dispatcher 没接住时）。
@@ -5710,15 +5741,23 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 终端不接系统粘贴菜单：直接上屏剪贴板文字。不是终端返回 false，由调用方照常交给宿主。 */
     internal fun pasteIntoTerminal(): Boolean {
         if (!isTerminalEditor()) return false
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val text = runCatching { clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this) }
-            .getOrNull()?.toString().orEmpty()
+        val text = clipboardTextForPaste().orEmpty()
         if (text.isNotEmpty()) {
             dismissPredictionsForPaste()
             commitPastedText(text)
             hideClipboardSuggestionsAfterPaste()
         }
         return true
+    }
+
+    /**
+     * 输入法自己读系统剪贴板里的文字，用来直接上屏（终端、不接粘贴或没粘上的输入框，见 [EditorPaste]）。
+     * 输入法是默认输入法，系统允许它读；应用被单独关了剪贴板权限时这里照样读得到。没有文字（图片等）返回 null。
+     */
+    internal fun clipboardTextForPaste(): String? {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        return runCatching { clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this) }
+            .getOrNull()?.toString()?.takeIf { it.isNotEmpty() }
     }
 
     /**

@@ -2891,6 +2891,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val autoSpace = (state.pendingEnglishText.isNotEmpty() || nextWordPick) && !emailSuffix &&
             service.uiState.value.let { (it.isAsciiMode || it.inputProfile.typesLettersDirectly) && !it.inputTarget.isInternal } &&
             SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
+        val leftCtxBeforeAssoc = service.predictionManager.lastCommittedText
+        val shownAssocSnapshot = state.associationCandidates
+        val pickedAssocWord = associationWordAt(state, index)
+        val isChineseAssocPick = !service.uiState.value.isAsciiMode && state.pendingEnglishText.isEmpty() &&
+            !emailSuffix && !state.isDigitPhraseList
         val accepted = commitAssociationSelection(state, index,
             commit = { text ->
                 service.commitTextAndPredict(if (nextWordPick && autoSpace) "$text " else text, isPaste = false,
@@ -2903,6 +2908,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             },
             suffix = if (autoSpace) " " else "")
         if (!accepted) return false
+        if (isChineseAssocPick && !pickedAssocWord.isNullOrEmpty()) {
+            service.predictionManager.recordPickedChineseAssociation(
+                service.uiState.value.inputSessionId, leftCtxBeforeAssoc, pickedAssocWord, shownAssocSnapshot
+            )
+        }
         associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         val picked = associationWordAt(state, index)
@@ -3208,6 +3218,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     numberRun.reset()
                     service.sendDeleteKey()
                     word
+                }
+                if (deletedBefore != null) {
+                    AssociationManager.noteAssociationDeleted(service, owner, deletedBefore?.first)
                 }
                 rejected?.let(::unlearnRejectedCommit)
 

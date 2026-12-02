@@ -10,27 +10,22 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.handwriting.INK_FADE_FLOOR
 import com.kingzcheung.xime.handwriting.INK_FADE_MS
 import com.kingzcheung.xime.handwriting.INK_FADE_STEP
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker.Decision
+import com.kingzcheung.xime.handwriting.StrokePathCache
 import com.kingzcheung.xime.handwriting.StrokePoint
+import com.kingzcheung.xime.handwriting.StrokeStyleParams
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
+import com.kingzcheung.xime.handwriting.renderStrokes
 
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
-
-/** 笔迹线宽（固定值，落在 4.dp 到 6.dp 之间），只按密度换算，不随手速变化。 */
-private val KEYBOARD_INK_WIDTH = 5.dp
 
 /**
  * 键盘上的手写触摸：在 Initial 阶段观察字母区的触摸（先于按键），判定没说要接管时一律放行。
@@ -184,8 +179,11 @@ internal fun Modifier.keyboardHandwriting(
 }
 
 /**
- * 键盘上的笔迹层：把手写会话里已完成的笔画、正在写的一笔按相邻点连线画出来。
+ * 键盘上的笔迹层：把会话里已完成的笔画、正在写的一笔交给统一渲染入口画出来。
  * 只读会话状态，不做任何会话操作；笔迹变了只重画，不重组。
+ *
+ * 样式、颜色、粗细倍率都与手写板同源（同一组偏好、同一个 [renderStrokes]），基准粗细也一样，
+ * 键盘手写不再有自己的固定线宽。
  *
  * 接管之前的那一小段刻意不画：候选期间点还只在 modifier 的寄放区里，没进会话。
  * 所以下滑时屏幕上不会先出现一道笔画，快滑完再看形状才决定归属。
@@ -199,7 +197,11 @@ internal fun KeyboardHandwritingOverlay(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val widthPx = with(LocalDensity.current) { KEYBOARD_INK_WIDTH.toPx() }
+    // 已完成笔迹的路径缓存：画布在 DrawScope 里 remember 不了，得在 composition 里拿着再传进去。
+    val strokePaths = remember { StrokePathCache() }
+    // 样式与粗细倍率直接用偏好值，和手写板是同一组键。
+    val inkStyle = LocalKeyboardInputPreferences.current.handwritingInkStyle
+    val inkParams = StrokeStyleParams(widthScale = LocalKeyboardInputPreferences.current.handwritingInkWidth)
     val fadeEnabled = LocalKeyboardInputPreferences.current.handwritingInkFade
     val fadeProgress = remember { mutableFloatStateOf(0f) }
     val born = remember { mutableStateListOf<Float>() }
@@ -229,34 +231,21 @@ internal fun KeyboardHandwritingOverlay(
         }
     }
     Canvas(modifier) {
-        val current = session.currentStroke
         val progress = fadeProgress.floatValue
-        session.strokes.forEachIndexed { index, stroke ->
-            val alpha = if (fadeEnabled) inkFadeAlpha(progress, born.getOrElse(index) { progress }, INK_FADE_FLOOR) else 1f
-            drawKeyboardStroke(stroke, widthPx, color, alpha)
-        }
-        drawKeyboardStroke(current, widthPx, color, 1f)
-    }
-}
-
-/** 相邻点之间一段一段画，圆头；只有一个点的一笔没有线段，不画。[alpha] 为 1 时不构造新颜色。 */
-private fun DrawScope.drawKeyboardStroke(
-    stroke: List<StrokePoint>,
-    widthPx: Float,
-    color: Color,
-    alpha: Float = 1f,
-) {
-    if (stroke.size < 2) return
-    val ink = if (alpha >= 1f) color else color.copy(alpha = color.alpha * alpha)
-    for (index in 1 until stroke.size) {
-        val from = stroke[index - 1]
-        val to = stroke[index]
-        drawLine(
-            color = ink,
-            start = Offset(from.x, from.y),
-            end = Offset(to.x, to.y),
-            strokeWidth = widthPx,
-            cap = StrokeCap.Round,
+        renderStrokes(
+            strokes = session.strokes,
+            currentStroke = session.currentStroke,
+            color = color,
+            // 这一层压在键帽上，下面是键盘自己的底色，不是未知的宿主背景，不要分隔层。
+            transparentPaper = false,
+            strokeAlphas = if (fadeEnabled) {
+                session.strokes.indices.map { index ->
+                    inkFadeAlpha(progress, born.getOrElse(index) { progress }, INK_FADE_FLOOR)
+                }
+            } else null,
+            cache = strokePaths,
+            style = inkStyle,
+            params = inkParams,
         )
     }
 }

@@ -433,7 +433,7 @@ fun KeyboardView(
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。
     val panelsSeeKeyboardBackground = panelSeesKeyboardBackground(inputPreferences.frostedGlass.enabled,
         themeScheme.keyboardBackground)
-    // 全屏手写时表情、编辑(方向)等面板回到平时键盘的大小（11-05），不再铺满整个屏幕。
+    // 全屏手写时表情、编辑(方向)等面板回到手写页非全屏时的大小（11-05），不再铺满整个屏幕。
     val handwritingOverlaySlot = handwritingPanelSlot(state.handwritingExpanded, state.handwritingNormalHeightDp,
         state.handwritingControlsWidthDp, state.handwritingControlsOffsetX, state.keyboardWidthDp, state.keyboardHeightDp)
     val floatingBottomClearance = remember(state.isFloatingMode) { mutableFloatStateOf(0f) }
@@ -2628,7 +2628,7 @@ fun KeyboardView(
                             expandedControlsWidthDp = state.handwritingControlsWidthDp,
                             expandedControlsOffsetX = state.handwritingControlsOffsetX,
                             // 底排按键按主体键盘高度算，不用现在这份（含面板额外高度）的可用高度。
-                            bodyHeightDp = state.handwritingNormalHeightDp,
+                            bodyHeightDp = state.keyboardBodyHeightDp,
                             expandedCandidateBar = { renderCandidateBar(underlyingPage) },
                             panelBackgroundColor = keyboardBgColor,
                             sessionKey = state.inputSessionId,

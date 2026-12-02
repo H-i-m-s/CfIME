@@ -204,23 +204,46 @@ internal class ImeSentenceEditor(private val service: XimeInputMethodService) {
         val goodWord = segments.joinToString("") { it.text }
         val sentenceAfter = owner.sentence(goodWord)
         val learning = service.keyRouter.personalChineseGlideLearningActive()
-        val schemaKey = if (learning) service.keyRouter.currentGlideLearningKey() else ""
+        // 方案键与滑行开关无关：句内改字的双侧上下文学习也要按方案分组，所以这里无条件取一次。
+        val glideLearningKey = service.keyRouter.currentGlideLearningKey()
+        val schemaKey = if (learning) glideLearningKey else ""
+        val pairSchemaGroup = SentenceEditPairLearning.schemaGroupFor(owner.schema, glideLearningKey)
+        val leftCommittedCtx = service.predictionManager.lastCommittedText
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()
         service.keyRouter.postRimeJob("sentence_edit_apply") {
             val result = if (current(owner)) service.rimeEngine.applySentenceEdit(owner.snapshot,
                 owner.start, owner.end, segments) else null
-            if (result != null && learning && current(owner) &&
-                goodCode != owner.originalCode) {
-                // 与上屏那条路一致：只记「原来那一笔的码 → 改后的码」，由引擎决定记不记混淆对与样本。
-                val dir = service.filesDir
-                val sessionId = owner.inputSessionId
-                val sentenceBefore = owner.snapshot.sentence
-                val badCode = owner.originalCode
-                val fullInput = owner.snapshot.input
-                withContext(Dispatchers.IO) {
-                    com.kingzcheung.xime.glide.PersonalGlideCalibration.onSentenceEditApplied(
-                        dir, sessionId, schemaKey, sentenceBefore, badCode, goodCode, sentenceAfter,
-                        fullInputCode = fullInput,
+            if (result != null) {
+                // 句内改字的双侧上下文学习：只在内存里记「上下文 + 原词 → 改后词」的净变更
+                // （同一处连着改只留净变化，改回原样就抵消），整句真正上屏时才落盘。
+                if (!privateSession && (goodWord != owner.originalWord || goodCode != owner.originalCode)) {
+                    SentenceEditPairLearning.onSentenceEditApplied(
+                        sessionId = owner.inputSessionId,
+                        schemaGroup = pairSchemaGroup,
+                        leftCommittedCtx = leftCommittedCtx,
+                        sentenceBefore = owner.snapshot.sentence,
+                        start = owner.start,
+                        end = owner.end,
+                        originalWord = owner.originalWord,
+                        chosenWord = goodWord,
+                        sentenceAfter = sentenceAfter,
                     )
+                }
+                if (learning && current(owner) && goodCode != owner.originalCode) {
+                    // 与上屏那条路一致：只记「原来那一笔的码 → 改后的码」，由引擎决定记不记混淆对与样本。
+                    val dir = service.filesDir
+                    val sessionId = owner.inputSessionId
+                    val sentenceBefore = owner.snapshot.sentence
+                    val badCode = owner.originalCode
+                    val fullInput = owner.snapshot.input
+                    withContext(Dispatchers.IO) {
+                        com.kingzcheung.xime.glide.PersonalGlideCalibration.onSentenceEditApplied(
+                            dir, sessionId, schemaKey, sentenceBefore, badCode, goodCode, sentenceAfter,
+                            fullInputCode = fullInput,
+                            // 同一次改字不写两次中间态：延后到真正上屏时按最终定稿一次性落盘。
+                            deferredUntilCommit = true,
+                        )
+                    }
                 }
             }
             if (result != null) withContext(Dispatchers.Main) {

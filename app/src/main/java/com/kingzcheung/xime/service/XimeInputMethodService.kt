@@ -5469,6 +5469,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private fun newInputGeneration(keepVoice: Boolean = false) {
         inputReadiness.newEditorSession()
         keyRouter.discardPendingCandidateCommit()
+        // 旧会话还没上屏的句内改字记录一并作废（调用方随后才给 inputSessionId 换新值）。
+        SentenceEditPairLearning.discardSession(uiState.value.inputSessionId)
         if (!keepVoice) voiceRecognitionHandler.endInputSession()
     }
 
@@ -6723,6 +6725,28 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 ?.takeIf { it.endsWith(delivered) }
                 ?.let { com.kingzcheung.xime.settings.EnglishWordMemory.rememberTyped(SchemaManager.getRimeDir(this), it) }
         if (isChineseMode) {
+            // 句内改字的双侧上下文学习：只有整句真的上屏、且上屏文本里确实含那段上下文与改后词时才落盘，
+            // 改完又取消、或改了别的句子都不会留下脏记录。
+            if (!isPaste) {
+                val commitSessionId = uiState.value.inputSessionId
+                val confirmedEdits = SentenceEditPairLearning.takeConfirmedEdits(
+                    sessionId = commitSessionId,
+                    committedText = delivered,
+                    incognito = com.kingzcheung.xime.settings.IncognitoState.active,
+                )
+                if (confirmedEdits.isNotEmpty()) {
+                    val rimeDir = SchemaManager.getRimeDir(this)
+                    val nowMs = System.currentTimeMillis()
+                    serviceScope.launch(Dispatchers.IO) {
+                        SentenceEditPairLearning.persistConfirmedEdits(
+                            rimeUserDir = rimeDir,
+                            sessionId = commitSessionId,
+                            confirmed = confirmedEdits,
+                            nowMs = nowMs,
+                        )
+                    }
+                }
+            }
             val before = runCatching { connection.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
             // 有的宿主（抖音直播间评论框等）上屏后马上问，回的是空串或上屏前的旧文字：拿它当联想上下文就没有联想。
             // 读到的末尾不是刚上屏的字时不信它，接着记住的上下文往后接。

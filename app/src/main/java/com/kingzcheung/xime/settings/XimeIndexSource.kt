@@ -7,17 +7,24 @@ import com.kingzcheung.xime.plugin.core.model.Publisher
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.plugin.core.runtime.installer.InstallerManager
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /** 下载校验状态：null=未提供sha256, true=校验通过, false=校验不通过。 */
 typealias Sha256Status = Boolean?
@@ -95,6 +102,9 @@ object XimeIndexSource {
                     CuratedRimeSchemes.merge(emptyList()).map { XimeIndexParser.toItem(it, appVersion) },
                     "CfIME 内置目录(远程索引暂不可用)",
                 ))
+            } catch (e: CancellationException) {
+                // 取消不是失败：吞掉它会让调用方以为「索引不可用」而拿内置目录顶上。
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "fetchSchemes failed", e)
                 Result.failure(e)
@@ -105,7 +115,7 @@ object XimeIndexSource {
      * 尝试从一个镜像基址获取方案列表。
      * 新索引格式：直接抓取 rimes/index.yaml，其中 schemas 已内联所有 MarketScheme。
      */
-    private fun tryFetchFromBase(base: String, appVersion: String): SchemesFetch? {
+    private suspend fun tryFetchFromBase(base: String, appVersion: String): SchemesFetch? {
         val repoPath = "rimes/index.yaml"
         val host = hostOf(base)
         try {
@@ -120,6 +130,9 @@ object XimeIndexSource {
                 return null
             }
             return SchemesFetch(schemes, host, direct.updatedAt)
+        } catch (e: CancellationException) {
+            // 取消不是「这条镜像不成」：吞掉它会继续试下一条，而下一次挂起照样抛。
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "tryFetchFromBase $host failed: ${e.message}")
             return null
@@ -127,25 +140,45 @@ object XimeIndexSource {
     }
 
     /** 从镜像基址获取文件内容，失败返回 null。 */
-    private fun fetchTextSingle(base: String, repoPath: String): String? {
+    private suspend fun fetchTextSingle(base: String, repoPath: String): String? {
         val (text, error) = fetchTextWithReason(base, repoPath)
         if (text == null) Log.w(TAG, "fetchTextSingle $base$repoPath failed: $error")
         return text
     }
 
-    /** 取文件内容，同时把失败原因回给调用方：拉目录失败要给用户看原因，不能只写日志。 */
-    private fun fetchTextWithReason(base: String, repoPath: String): Pair<String?, String?> {
+    /**
+     * 取文件内容，同时把失败原因回给调用方：拉目录失败要给用户看原因，不能只写日志。
+     *
+     * 用 enqueue 而不是阻塞的 execute：协程被取消时要把底层请求一起掐掉。
+     * 只取消协程、放任阻塞的请求跑，它会一直占到读超时才结束，取消就等于没做——
+     * 同源多线路并行之后，「其余线路取消」全靠这一点才真的省下时间。
+     */
+    private suspend fun fetchTextWithReason(base: String, repoPath: String): Pair<String?, String?> {
         val url = base + repoPath
-        return try {
-            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null to "HTTP ${resp.code}"
-                val text = resp.body?.string()?.takeIf { it.isNotBlank() }
-                if (text != null) text to null
-                else null to "服务器返回了空目录（HTTP ${resp.code}）"
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchTextWithReason $url failed: ${e.message}")
-            null to (e.message ?: e.javaClass.simpleName)
+        val call = client.newCall(Request.Builder().url(url).build())
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    // 取消引起的失败不用回调：协程那头已经走了。
+                    if (call.isCanceled()) return
+                    Log.w(TAG, "fetchTextWithReason $url failed: ${e.message}")
+                    if (cont.isActive) cont.resume(null to (e.message ?: e.javaClass.simpleName))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val pair: Pair<String?, String?> = response.use { resp ->
+                        if (!resp.isSuccessful) {
+                            null to "HTTP ${resp.code}"
+                        } else {
+                            val text = resp.body?.string()?.takeIf { it.isNotBlank() }
+                            if (text != null) text to null
+                            else null to "服务器返回了空目录（HTTP ${resp.code}）"
+                        }
+                    }
+                    if (cont.isActive) cont.resume(pair)
+                }
+            })
         }
     }
 
@@ -207,57 +240,88 @@ object XimeIndexSource {
         }
 
     /**
-     * 按源拉插件目录：每个源自己拼基址 + 固定的目录相对路径，源与源之间并行。
+     * 拉一个源的目录：同一个源的多条基址同时试，谁先拿到内容算这个源的，其余立刻取消。
      *
-     * 两点需要说清：
-     * 1. 各源相互独立：一个源超时、404、格式坏，只把原因记在它自己的结果里，不影响其他源——
-     *    所以这里不往外抛异常，也不把任何源换成内置目录顶替；官方源失败时随包目录仍由上层并进官方分组。
-     * 2. 并行用 async/awaitAll：慢源（连接超时 15 秒）不能挡住快源的结果，否则一个失效的第三方源
-     *    就能把整个列表拖到半分多钟。每个源内部的多条线路仍按原有语义逐条尝试——那是同一份目录的
-     *    不同线路，不是几个不同的目录，谁先成功就算谁的。
+     * 三点需要说清：
+     * 1. 线路之间是同一份目录的不同通道，任意一条成功就算这个源成功，不比对内容——先到的那份就是它；
+     * 2. 全部失败才返回失败，原因按线路的配置顺序汇总（`主机：原因；主机：原因`）。不按谁先失败取「最后一条」：
+     *    并发完成顺序每次都不一样，同一份网络状况会因此显示成不同的原因，用户看着像换了个毛病；
+     * 3. 成功之后要能马上收工，所以取文本那一步是可取消的——只取消协程、放任请求跑，
+     *    每条线路还得各自等满读超时才停，并行省下的时间又还回去了。
+     *
+     * 各源之间相互独立：一个源超时、404、格式坏，只把原因记在它自己的结果里，不影响其他源；
+     * 所以这里不往外抛异常，也不把任何源换成内置目录顶替——官方源失败时随包目录仍由上层并进官方分组。
+     * 源与源之间的并行由调用方负责（每个源一个协程），这里只管一个源内部的几条线路。
      */
-    internal suspend fun sourceCatalogs(
-        context: Context,
-        sources: List<PluginSourceEntry>,
-    ): List<SourceCatalogResult> = withContext(Dispatchers.IO) {
-        sources.map { source -> async { fetchSourceCatalog(context, source) } }.awaitAll()
+    internal suspend fun sourceCatalog(context: Context, source: PluginSourceEntry): SourceCatalogResult =
+        withContext(Dispatchers.IO) {
+            if (source.baseUrls.isEmpty()) return@withContext source.failure("未配置地址")
+            val bases = StoreMirrors.orderedBases(context, source.baseUrls)
+            if (bases.isEmpty()) return@withContext source.failure("没取到目录")
+            coroutineScope {
+                // 容量等于线路数：每条线路都能把结果放下就走，不会因为暂时没人来收而挂在这里。
+                val arrivals = Channel<LineAttempt>(bases.size)
+                val running = bases.mapIndexed { position, base ->
+                    launch { arrivals.trySend(tryCatalogLine(position, base)) }
+                }
+                val misses = arrayOfNulls<LineAttempt.Missed>(bases.size)
+                var winner: LineAttempt.Fetched? = null
+                var arrived = 0
+                while (winner == null && arrived < bases.size) {
+                    when (val attempt = arrivals.receive()) {
+                        is LineAttempt.Fetched -> winner = attempt
+                        is LineAttempt.Missed -> misses[attempt.position] = attempt
+                    }
+                    arrived++
+                }
+                val hit = winner
+                if (hit == null) {
+                    val reason = misses.mapNotNull { it?.let { miss -> "${miss.host}：${miss.reason}" } }
+                        .joinToString("；")
+                    source.failure(reason.ifBlank { "没取到目录" })
+                } else {
+                    // 其余线路把在跑的请求就地掐掉，不让它们占着线程和连接等到超时。
+                    running.forEach { it.cancel() }
+                    Log.i(TAG, "sourceCatalog ${source.id}: ${hit.host} 取到 ${hit.plugins.size} 个插件")
+                    SourceCatalogResult(
+                        sourceId = source.id,
+                        sourceName = source.name,
+                        official = source.official,
+                        plugins = hit.plugins,
+                        endpoint = hit.host,
+                    )
+                }
+            }
+        }
+
+    /** 一条线路的结果：拿到目录，或一句失败原因。[position] 用来按配置顺序把原因排回去。 */
+    private sealed interface LineAttempt {
+        val position: Int
+        val host: String
+
+        class Fetched(
+            override val position: Int,
+            override val host: String,
+            val plugins: List<MarketPlugin>,
+        ) : LineAttempt
+
+        class Missed(
+            override val position: Int,
+            override val host: String,
+            val reason: String,
+        ) : LineAttempt
     }
 
-    /** 拉一个源的目录：线路按地区排好逐条试，第一条拿到内容的算这个源的目录。 */
-    private fun fetchSourceCatalog(context: Context, source: PluginSourceEntry): SourceCatalogResult {
-        if (source.baseUrls.isEmpty()) return source.failure("未配置地址")
-        var reason = "没取到目录"
-        for (base in StoreMirrors.orderedBases(context, source.baseUrls)) {
-            val host = hostOf(base)
-            val (text, error) = fetchTextWithReason(base, "plugins/index.yaml")
-            if (text == null) {
-                reason = "$host：${error ?: "拉取失败"}"
-                continue
-            }
-            val index = try {
-                XimeIndexParser.parsePluginsDirectIndex(text)
-            } catch (e: Exception) {
-                null
-            }
-            if (index == null) {
-                // 格式坏与网络失败一样，只算这条线路不成，换下一条。
-                reason = "$host：目录格式不对"
-                continue
-            }
-            if (index.plugins.isEmpty()) {
-                reason = "$host：目录是空的"
-                continue
-            }
-            Log.i(TAG, "fetchSourceCatalog ${source.id}: $host 取到 ${index.plugins.size} 个插件")
-            return SourceCatalogResult(
-                sourceId = source.id,
-                sourceName = source.name,
-                official = source.official,
-                plugins = index.plugins,
-                endpoint = host,
-            )
-        }
-        return source.failure(reason)
+    /** 试一条线路：取目录文本、解析、判空。任何一步不成都不抛，回一句给调用方汇总。 */
+    private suspend fun tryCatalogLine(position: Int, base: String): LineAttempt {
+        val host = hostOf(base)
+        val (text, error) = fetchTextWithReason(base, "plugins/index.yaml")
+        if (text == null) return LineAttempt.Missed(position, host, error ?: "拉取失败")
+        // 格式坏与网络失败一样，只算这条线路不成：解析不了的内容换不来目录，得看别条线路。
+        val index = runCatching { XimeIndexParser.parsePluginsDirectIndex(text) }.getOrNull()
+            ?: return LineAttempt.Missed(position, host, "目录格式不对")
+        if (index.plugins.isEmpty()) return LineAttempt.Missed(position, host, "目录是空的")
+        return LineAttempt.Fetched(position, host, index.plugins)
     }
 
     private fun PluginSourceEntry.failure(reason: String): SourceCatalogResult = SourceCatalogResult(

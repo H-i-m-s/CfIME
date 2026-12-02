@@ -86,12 +86,14 @@ object PluginSources {
     const val PRESET_THIRD_PARTY_NAME = "SSS 的插件源"
 
     /**
-     * 预置第三方源的地址。
+     * 预置第三方源的地址：维护者自己的魔搭仓库，目录与包都在 `plugins/` 下，取目录时拼 `plugins/index.yaml`。
+     * 从这里装出来的插件，出版方是第三方。
      *
-     * 等上级提供后填入；留空串表示尚未配置——此时源留在列表里但取不到目录，
-     * 界面按「未配置」展示（见 [PluginSourceEntry.configured]）。只有一个地址，要做多线路就在这里加。
+     * 留空串表示尚未配置，此时源留在列表里但取不到目录，界面按「未配置」展示
+     * （见 [PluginSourceEntry.configured]）。只有一个地址，要做多线路就在这里加。
      */
-    internal const val PRESET_THIRD_PARTY_BASE_URL = ""
+    internal const val PRESET_THIRD_PARTY_BASE_URL =
+        "https://www.modelscope.cn/models/TensorFlow/cfime-app/resolve/master/"
 
     internal const val PREFS_NAME = "plugin_sources"
 

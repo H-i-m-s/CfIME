@@ -29,13 +29,14 @@ internal object PenStrokeRenderer : StrokeStyleRenderer {
         cache: StrokePathCache?,
     ) {
         cache?.retainOnly(strokes)
-        val width = 3.5.dp.toPx() * params.widthScale
-        val stylusBase = 2.8.dp.toPx() * params.widthScale
-        // 手写笔的笔画用 S Pen 蓝色，手指书写保持主题墨色。
+        val widthScale = params.widthScale
+        val width = 3.5.dp.toPx() * widthScale
+        val stylusBase = 2.8.dp.toPx() * widthScale
+        // 手写笔的笔画单独取色，留给以后单列笔色；现在调用点传进来的是同一个墨色。
         fun inkOf(stroke: List<StrokePoint>) = if (stroke.firstOrNull()?.pen == true) penColor else color
         fun draw(stroke: List<StrokePoint>, fade: Float, reusable: StrokePathCache?) =
             if (stroke.firstOrNull()?.pen == true) drawSPenStroke(stroke, penColor, transparentPaper, fade, stylusBase)
-            else drawPenStroke(stroke, inkOf(stroke).scaledAlpha(fade), width, transparentPaper, reusable)
+            else drawPenStroke(stroke, inkOf(stroke).scaledAlpha(fade), width, transparentPaper, reusable, widthScale)
         strokes.forEachIndexed { i, stroke -> draw(stroke, strokeAlphas?.getOrNull(i) ?: 1f, cache) }
         // 正在写的这一笔每帧都在长，路径不缓存。
         draw(currentStroke, 1f, null)
@@ -73,8 +74,11 @@ private fun DrawScope.drawSPenStroke(
     }
 }
 
-/** 一笔的平滑路径与它的外框。正在写的笔不走缓存，每帧就地算一次。 */
-private fun penPathOf(points: List<StrokePoint>): CachedStrokePath {
+/**
+ * 一笔的平滑路径与它的外框。正在写的笔不走缓存，每帧就地算一次。
+ * 几何本身与笔宽无关，[widthScale] 只跟着条目走，给缓存比对倍率用。
+ */
+private fun penPathOf(points: List<StrokePoint>, widthScale: Float): CachedStrokePath {
     val first = Offset(points.first().x, points.first().y)
     val path = Path().apply {
         moveTo(first.x, first.y)
@@ -86,7 +90,7 @@ private fun penPathOf(points: List<StrokePoint>): CachedStrokePath {
         lineTo(points.last().x, points.last().y)
     }
     // 外框只在这里取一次，渐变方向和肩部都拿它算。
-    return CachedStrokePath(path, path.getBounds(), StrokeStyle.PEN)
+    return CachedStrokePath(path, path.getBounds(), StrokeStyle.PEN, widthScale)
 }
 
 private fun DrawScope.drawPenStroke(
@@ -95,6 +99,7 @@ private fun DrawScope.drawPenStroke(
     width: Float,
     transparentPaper: Boolean,
     cache: StrokePathCache?,
+    widthScale: Float,
 ) {
     if (points.isEmpty()) return
     val first = Offset(points.first().x, points.first().y)
@@ -102,7 +107,9 @@ private fun DrawScope.drawPenStroke(
         drawCircle(color.copy(alpha = color.alpha * .72f), radius = width / 2, center = first)
         return
     }
-    val geometry = cache?.pathFor(points, StrokeStyle.PEN, ::penPathOf) ?: penPathOf(points)
+    // 钢笔的路径不含笔宽，改倍率时跟着缓存键重算一次就行，多算这一下无害。
+    val geometry = cache?.pathFor(points, StrokeStyle.PEN, widthScale) { penPathOf(it, widthScale) }
+        ?: penPathOf(points, widthScale)
     val path = geometry.path
     val bounds = geometry.bounds
     // A bounding-box direction also works for closed loops where start == end.

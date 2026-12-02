@@ -56,7 +56,7 @@ import com.kingzcheung.xime.handwriting.INK_FADE_MS
 import com.kingzcheung.xime.handwriting.INK_FADE_STEP
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
 import com.kingzcheung.xime.handwriting.rememberHandwritingInk
-import com.kingzcheung.xime.handwriting.rememberSPenInk
+import com.kingzcheung.xime.handwriting.StrokeStyleParams
 import com.kingzcheung.xime.model.ModelDownloadState
 import com.kingzcheung.xime.model.ModelManager
 import kotlinx.coroutines.Dispatchers
@@ -188,8 +188,15 @@ fun HandwritingKeyboardLayout(
     var normalControlGutter by remember { mutableFloatStateOf(8f) }
     val currentContentScale = LocalKeyboardKeyContentScale.current
     val currentVisualMetrics = LocalKeyboardKeyVisualMetrics.current
-    val inkColor = rememberHandwritingInk(panelBackgroundColor)
-    val penInkColor = rememberSPenInk(panelBackgroundColor)
+    // 「跟随主题」的墨色照旧走项目里那条推导。这一句不能挪进条件分支：无论用户选没选颜色都要执行，
+    // 否则组合顺序会随偏好变化。
+    val themeInkColor = rememberHandwritingInk(panelBackgroundColor)
+    // 用户选了颜色就原样用他选的那一色，不做任何对比度修正；没选（null）才回到主题墨色。
+    val inkColor = LocalKeyboardInputPreferences.current.handwritingInkColor
+        ?.let { Color(it.toInt()) } ?: themeInkColor
+    // 样式与粗细倍率直接用偏好值；手写笔与手指共用一个墨色，渲染入口的 penColor 不另传。
+    val inkStyle = LocalKeyboardInputPreferences.current.handwritingInkStyle
+    val inkParams = StrokeStyleParams(widthScale = LocalKeyboardInputPreferences.current.handwritingInkWidth)
     // 已完成笔迹的路径缓存：画布在 DrawScope 里 remember 不了，得在 composition 里拿着再传进去。
     val strokePaths = remember { StrokePathCache() }
     val scope = rememberCoroutineScope()
@@ -419,8 +426,9 @@ fun HandwritingKeyboardLayout(
                     currentStroke = session.currentStroke,
                     color = inkColor,
                     transparentPaper = expanded,
-                    penColor = penInkColor,
                     cache = strokePaths,
+                    style = inkStyle,
+                    params = inkParams,
                     strokeAlphas = if (fadeActive) {
                         val progress = inkFadeProgress.floatValue
                         session.strokes.indices.map { i ->

@@ -97,7 +97,7 @@ internal object BrushStrokeRenderer : StrokeStyleRenderer {
         cache?.retainOnly(strokes)
         val metrics = BrushMetrics(this)
         val base = metrics.brushWidth(params.widthScale)
-        // 与钢笔一致：手写笔的笔画用 S Pen 蓝色，手指书写保持主题墨色。
+        // 手指与手写笔仍分开取色，留给以后单列笔色；现在调用点传进来的是同一个墨色。
         fun inkOf(stroke: List<StrokePoint>) = if (stroke.firstOrNull()?.pen == true) penColor else color
         fun draw(stroke: List<StrokePoint>, fade: Float, reusable: StrokePathCache?) {
             if (stroke.isEmpty()) return
@@ -108,13 +108,11 @@ internal object BrushStrokeRenderer : StrokeStyleRenderer {
                 drawBrushDot(dense.first(), ink, base)
                 return
             }
-            // 缓存按笔画对象记账，条目里带着按当前笔宽算出的轮廓；笔宽不是 1 时只现算不缓存。
-            // 接上粗细倍率之后，缓存键必须带上倍率：轮廓已经烘焙了笔宽，只按笔画对象记账的话，
-            // 改倍率不会让已完成的笔迹重算。
-            val cached = if (params.widthScale == 1f)
-                reusable?.pathFor(stroke, StrokeStyle.BRUSH) { brushOutline(dense, metrics, base) }
-            else null
-            val path = (cached ?: brushOutline(dense, metrics, base)).path
+            // 轮廓把笔宽烘焙在几何里，所以缓存键带上倍率：倍率变了，已完成的笔迹按新宽度重算。
+            val cached = reusable?.pathFor(stroke, StrokeStyle.BRUSH, params.widthScale) {
+                brushOutline(dense, metrics, base, params.widthScale)
+            }
+            val path = (cached ?: brushOutline(dense, metrics, base, params.widthScale)).path
             drawBrushLayers(path, ink, transparentPaper, metrics)
         }
         strokes.forEachIndexed { i, stroke -> draw(stroke, strokeAlphas?.getOrNull(i) ?: 1f, cache) }
@@ -315,12 +313,20 @@ private fun outlinePath(centers: Array<Offset>, half: FloatArray): Path {
     return path
 }
 
-/** 一笔毛笔的成品几何：轮廓、外框、样式记号。整笔算一次，之后每帧只画。 */
-private fun brushOutline(points: List<StrokePoint>, metrics: BrushMetrics, base: Float): CachedStrokePath {
+/**
+ * 一笔毛笔的成品几何：轮廓、外框、样式记号，连同算它时用的 [widthScale]。整笔算一次，之后每帧只画。
+ * 倍率记进条目，缓存才好判断改粗细之后这一笔要不要重算。
+ */
+private fun brushOutline(
+    points: List<StrokePoint>,
+    metrics: BrushMetrics,
+    base: Float,
+    widthScale: Float,
+): CachedStrokePath {
     val dense = resampleAlong(points, metrics.step)
     val centers = Array(dense.size) { Offset(dense[it].x, dense[it].y) }
     val path = outlinePath(centers, halfWidths(dense, pressFactors(dense), base, metrics.entryMax, metrics.exitMax))
-    return CachedStrokePath(path, path.getBounds(), StrokeStyle.BRUSH)
+    return CachedStrokePath(path, path.getBounds(), StrokeStyle.BRUSH, widthScale)
 }
 
 /**

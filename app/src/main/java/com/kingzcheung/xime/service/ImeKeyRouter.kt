@@ -7,6 +7,7 @@ import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -1589,6 +1590,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
                 if (handled) return@command
             }
+            // uU 入口：引擎里正挂着一个 u 时再打一个大写 U，改成转进 App 侧的拆字（同一个功能只留这一套候选来源）。
+            // 位置在拆字块之后、所有按方案和键盘状态的判断之前：晚了会被下面「大写字母进 Rime」那条路接走，
+            // 这个 U 就接到 Rime 编码后面变成 uU，由方案的 radical_lookup 出候选。
+            if (enterRadicalLookupOnShiftU(key, isShifted)) return@command
             // 双拼也读一次：辅助码开没开（` 送不送进 Rime）跟着方案走，见 [schemeCodeKey]。
             if (service.uiState.value.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.EXTERNAL,
                     com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) &&
@@ -2530,7 +2535,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         }
                         // 拆字注音（位置一：候选旁边）：uU／u'u 拆字时把注释换成读音；读音条数与候选不等长
                         // （表还没读完）就照原注释，宁可这一帧没有读音，也不能串到别的字上。
-                        val rowComments = if (shouldShow(service, capturedInputText)) {
+                        val rowComments = if (shouldShow(service, isRadicalInput(capturedInputText))) {
                             commentsFor(service, filteredTexts).takeIf { it.size == filteredTexts.size } ?: filteredComments
                         } else {
                             filteredComments
@@ -3638,6 +3643,98 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (radicalLookup.isActive) radicalLookup.exit() else radicalLookup.enter(service)
     }
 
+    /**
+     * 拆字模式的滑行结算：把这些字母逐个交给 [radicalLookup]，与点按同一个入口
+     * （[RadicalLookupController.handleLetter]），每接一个字母刷一次候选，节奏与按键打字一致。
+     *
+     * 整笔只结算一次，滑动过程中不认；字母是键盘那边按当前键位算好的
+     * （见 [com.kingzcheung.xime.radical.RadicalGlidePath]），这里只管线程：
+     * handleLetter 改的是界面状态，排进按键命令队列，与点按字母那条路同一条线程。
+     * 换输入框、系统手势截走触摸这些情况由队列的 owner 校验作废这一笔（同中文滑行）。
+     */
+    internal fun typeRadicalGlideCode(letters: String) {
+        if (letters.isEmpty() || !radicalLookup.isActive) return
+        postRimeJob("radical_glide") {
+            if (!radicalLookup.isActive) return@postRimeJob
+            for (letter in letters) radicalLookup.handleLetter(letter)
+        }
+    }
+
+    /**
+     * uU 入口的三条非引擎前提：不在拆字模式里、不是英文态、当前是中文方案。
+     * 三条都在调用线程直接读界面状态，不碰引擎。
+     */
+    private fun radicalLookupEntryReady(): Boolean {
+        // 已经在拆字里：Shift+u 是往编码上追加一个 u，不能再进一次。
+        if (radicalLookup.isActive) return false
+        // 工具栏里没有「拆字」按钮就不接管：用户把它移走，等于明说不要这个功能，
+        // 留给他自由输入大写 U（例如拼英文缩写）。按钮默认在工具栏上，正常用户不受影响。
+        if (com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id !in
+            com.kingzcheung.xime.settings.SettingsPreferences.getToolbarButtons(service)
+        ) {
+            return false
+        }
+        val state = service.uiState.value
+        return !state.isAsciiMode &&
+            state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE
+    }
+
+    /**
+     * 引擎的未上屏串正好是一个 u。uU 只接这一种状态，别的一概不动。
+     * 读引擎要拿引擎锁（[com.kingzcheung.xime.rime.RimeEngine.readQueuedComposition]），只能在按键命令线程上读。
+     */
+    private fun compositionIsSingleU(): Boolean = service.rimeEngine.readQueuedComposition()?.input == "u"
+
+    /**
+     * 清掉引擎里那个 u，然后进拆字模式。两步都在按键命令线程上做：
+     * 引擎那个 u 是 Rime 的编码，不清掉的话它留在引擎里，退格、候选都会跟着它走；
+     * 清空用 [com.kingzcheung.xime.rime.RimeEngine.clearQueuedComposition]（等引擎锁、不静默丢，与切输入框前清组合同一个）。
+     * 索引没装上时 enter 什么都不改（宁可点了没反应），这一下仍然吞掉：不进引擎、也不上屏。
+     */
+    private fun switchToRadicalLookupFromUU() {
+        service.rimeEngine.clearQueuedComposition()
+        radicalLookup.enter(service)
+    }
+
+    /**
+     * 屏幕键盘按住 Shift 点 u 的 uU 入口，在 [routeKeyPress] 的命令里调用。
+     *
+     * 按「这一下产出的是大写 U」认，不按 `key == "u"` 认：屏幕上按 Shift 打字母时，键名在界面那一层
+     * 已经按 Shift 换成大写（KeyboardView 的 shiftedKeyPress → ShiftMode.applyToKey），到这一层 key 已经是 "U"；
+     * 实体键盘 Shift+u 送来的也是 "U"。两者都是同一个意思，统一按字符判。
+     *
+     * 命中时清掉引擎那个 u、进拆字，返回 true（这一下不进引擎也不上屏）；其余情况返回 false，原逻辑照走。
+     */
+    private fun enterRadicalLookupOnShiftU(key: String, isShifted: Boolean): Boolean {
+        if (!isShifted || key.length != 1 || key[0].uppercaseChar() != 'U') return false
+        if (!radicalLookupEntryReady()) return false
+        // 命令线程上读引擎，与后面所有读组合的判断同一条线程。
+        if (!compositionIsSingleU()) return false
+        switchToRadicalLookupFromUU()
+        return true
+    }
+
+    /**
+     * 长按气泡里选「U」的 uU 入口（见 ImeKeyboardCallbacks 的直接上屏回调，主线程调用）。
+     *
+     * 不满足前提时立刻返回 false，原来的上屏一点不动；前提都成立时才排进按键命令队列去读引擎
+     * （引擎只能在命令线程读），排进去之后这一下就算被接走，调用方不要再上屏。
+     * [fallback] 是最后一条（引擎里正好一个 u）不成立时要走的那条老路：长按选出的 U 原样上屏。
+     */
+    internal fun enterRadicalLookupOnLongPressU(text: String, fallback: () -> Unit): Boolean {
+        if (text != "U") return false
+        if (!radicalLookupEntryReady()) return false
+        postRimeJob("radical_uU") {
+            if (compositionIsSingleU()) {
+                switchToRadicalLookupFromUU()
+            } else {
+                // 引擎里不是一个 u：照旧把 U 上屏。回主线程调，fallback 里要碰编辑框和输入框里的字。
+                service.mainHandler.post { fallback() }
+            }
+        }
+        return true
+    }
+
     internal fun selectCandidate(index: Int) {
         if (usesDirectFieldInput && !service.candidateState.value.isShowingRecentClipboard) return
         service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
@@ -3809,6 +3906,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 入队前先按全局索引取全量候选：调用线程读到的 expandedCandidates 正是
         // UI 渲染的同一份列表；入队后再取可能被编码刷新清空/重建而扑空
         val snapshot = service.candidateState.value
+        // 拆字模式的点选：展开页那份就是屏上的全部候选（RadicalLookupController.publish 直接写进去的），
+        // 所以传进来的全局索引与屏上索引是同一个数，取到哪个字就上哪个字。
+        // 引擎里没有这些候选，selectCandidateAtRevision 会扑空（以前就是点了没反应），
+        // 必须走控制器自己的上屏：先上屏、再清编码刷新，与候选栏点选同一条路（见 selectCandidate）。
+        if (snapshot.isRadicalLookup) {
+            val text = snapshot.expandedCandidates.getOrNull(globalIndex)?.text ?: return
+            postRimeJob("select") {
+                // 排队期间编码可能被别的键改过：这一位已经不是同一个字了就不上屏。
+                if (radicalLookup.currentCandidates.getOrNull(globalIndex) != text) return@postRimeJob
+                radicalLookup.handleSelect(globalIndex) { chosen -> commitSelectedText(chosen) }
+            }
+            return
+        }
         if (commitHeldCandidateEnglish(snapshot, globalIndex, global = true)) return
         postRimeJob("select") {
             selectCandidateGlobalAsync(globalIndex, snapshot)
@@ -3931,6 +4041,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /** 展开页使用同一原生候选版本与全局索引执行反馈，再重读候选。 */
     internal fun deleteCandidateGlobal(globalIndex: Int) {
+        // 拆字模式的候选没有「删词」这回事：它们来自构建期生成的静态索引，不在用户词库里，引擎里也没有这几条，
+        // 忘词接口打过去只会落到别的词上。长按删除整个吞掉，不上屏也不删。
+        if (service.candidateState.value.isRadicalLookup) return
         val snapshot = service.candidateState.value
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob

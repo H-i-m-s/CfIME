@@ -145,6 +145,7 @@ import com.kingzcheung.xime.keyboard.PanelType
 import com.kingzcheung.xime.keyboard.ToolbarAction
 import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.isRadicalSession
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.rime.shouldShowAbove
 import com.kingzcheung.xime.settings.CandidateCommentMode
@@ -411,11 +412,14 @@ fun CandidateBar(
     // （用户 10-31：手机竖屏「自动」把手写读音藏掉了，忘了读音的字正要靠它）。
     // 拆字读音（位置一：候选旁边）同样自成一套，走 [shouldShow]：拆字注音开着、位置是候选旁边时，
     // 候选注释设成隐藏、自动都照样显示，那个开关只管普通注释。键入串从候选状态里取。
-    val radicalInputText = (state as? CandidateBarState.ChineseCandidates)?.inputText.orEmpty()
-    val radicalReadingShown = shouldShow(context, radicalInputText)
+    val radicalState = state as? CandidateBarState.ChineseCandidates
+    val radicalInputText = radicalState?.inputText.orEmpty()
+    // 两条路并列：Rime 方案里的 uU／u'u 看前缀，App 侧拆字模式看状态标记（那边编码栏只写部件码，没有前缀）。
+    val radicalInput = isRadicalSession(radicalInputText, radicalState?.radicalLookup == true)
+    val radicalReadingShown = shouldShow(context, radicalInput)
     // 拆字读音（位置二：候选行上方）：只显示当前高亮那个字的读音，自成一条，不读「拼音显示」「编码显示在候选栏」。
     // 取的和拼音标调、纠错读音同一个高亮候选（candidates 与 highlightIndex），读音走手写同一张表、同一条路。
-    val radicalAboveShown = shouldShowAbove(context, radicalInputText)
+    val radicalAboveShown = shouldShowAbove(context, radicalInput)
     val radicalAboveCandidate = (state as? CandidateBarState.ChineseCandidates)
         ?.let { it.candidates.getOrNull(it.highlightIndex) }.orEmpty()
     // 读音表是后台读完的：[HanziPinyin.revision] 一变这一帧就重算，读音跟着补上；高亮换字时候选字本身就是键。
@@ -848,6 +852,7 @@ fun CandidateBar(
                     modifier = Modifier.fillMaxSize().candidateGapTaps(),
                     commentMode = commentsAllowed,
                     inputText = radicalInputText,
+                    radicalLookup = radicalState?.radicalLookup == true,
                     commentsAreGlosses = commentsAreGlosses && state is CandidateBarState.ChineseCandidates,
                     highlightIndex = (state as? CandidateBarState.ChineseCandidates)?.highlightIndex ?: 0,
                     // 纯联想：高亮跟着「下一项」走，没有高亮时一个都不标（和原来的联想行一样）。
@@ -2450,6 +2455,8 @@ internal fun FixedCandidateStrip(
     commentMode: CandidateCommentMode? = null,
     /** 当前键入串（拆字 uU／u'u 判断用，见 [shouldShow]）；不传就当不是拆字。 */
     inputText: String = "",
+    /** App 侧拆字模式开着（编码栏里没有 uU 前缀，见 [isRadicalSession]）；不传就当不是拆字。 */
+    radicalLookup: Boolean = false,
     commentsAreGlosses: Boolean = false,
     /**
      * 最右一个候选字放得下、只有释义被栏边裁掉时也算「显示了」（实体键盘按这个数分组翻页）。
@@ -2478,7 +2485,7 @@ internal fun FixedCandidateStrip(
     val commentsAllowed = rememberCandidateCommentsAllowed().let {
         when {
             commentMode != null -> commentMode
-            shouldShow(stripContext, inputText) -> CandidateCommentMode.SHOW
+            shouldShow(stripContext, isRadicalSession(inputText, radicalLookup)) -> CandidateCommentMode.SHOW
             else -> it
         }
     }

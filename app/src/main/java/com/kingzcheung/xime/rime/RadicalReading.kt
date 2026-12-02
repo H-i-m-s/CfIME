@@ -8,8 +8,9 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 /**
  * 拆字注音：候选旁边（位置一）借候选注释这条通道送出去，候选行上方（位置二）和展开页另有去处。
  *
- * 拆字输入（uU／u'u，26 键全拼和小鹤双拼上才有）的候选来自拆字词典，方案里已经把候选注释擦掉了，
- * 注释本来就是空串，正好拿去放读音。读音规则一条都不在这里重写，全用 [HanziPinyin]（和手写候选同一套）：
+ * 拆字输入（Rime 方案里的 uU／u'u，26 键全拼和小鹤双拼上才有；以及 App 侧工具栏另开的拆字模式）
+ * 的候选来自拆字词典，方案里已经把候选注释擦掉了，注释本来就是空串，正好拿去放读音。
+ * 读音规则一条都不在这里重写，全用 [HanziPinyin]（和手写候选同一套）：
  * 表还没读进来时它给空列表，这一帧就不加读音，等下一帧自然补上。
  *
  * 管三种位置：候选旁边用 [shouldShow]，候选行上方用 [shouldShowAbove]，展开页用 [shouldShowInExpanded]。
@@ -22,30 +23,38 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 internal fun isRadicalInput(inputText: String): Boolean =
     inputText.startsWith("uU") || inputText.startsWith("u'u")
 
+/**
+ * 这一帧算不算拆字输入。两条路并列：
+ * 一是 Rime 方案里的 uU／u'u 拆字（看编码前缀），
+ * 二是 App 侧的拆字模式（候选状态里的标记，那里编码栏只显示用户按下的部件码，没有前缀可看）。
+ */
+internal fun isRadicalSession(inputText: String, radicalLookup: Boolean): Boolean =
+    radicalLookup || isRadicalInput(inputText)
+
 /** 这一帧要不要把候选注释换成读音：开关开着、位置是候选旁边、而且真的是拆字输入。 */
-internal fun shouldShow(context: Context, inputText: String): Boolean =
+internal fun shouldShow(context: Context, radicalInput: Boolean): Boolean =
     SettingsPreferences.radicalReading(context) &&
         SettingsPreferences.radicalReadingPlace(context) == RadicalReadingPlace.ROW &&
-        isRadicalInput(inputText)
+        radicalInput
 
 /**
  * 候选行上方这一帧要不要显示读音：开关开着、位置是候选行上方、而且真的是拆字输入。
  * 这里只管开关和位置；显示哪一条、查不到怎么办由候选栏定（只给当前高亮那个候选，查不到就不画这一条）。
  */
-internal fun shouldShowAbove(context: Context, inputText: String): Boolean =
+internal fun shouldShowAbove(context: Context, radicalInput: Boolean): Boolean =
     SettingsPreferences.radicalReading(context) &&
         SettingsPreferences.radicalReadingPlace(context) == RadicalReadingPlace.ABOVE &&
-        isRadicalInput(inputText)
+        radicalInput
 
 /**
  * 展开页那一帧要不要把候选注释换成读音：开关开着、位置是候选旁边或只在展开页、而且真的是拆字输入。
  * 收起态不用这个（[shouldShow] 只认候选旁边）。
  */
-internal fun shouldShowInExpanded(context: Context, inputText: String): Boolean {
+internal fun shouldShowInExpanded(context: Context, radicalInput: Boolean): Boolean {
     if (!SettingsPreferences.radicalReading(context)) return false
     val place = SettingsPreferences.radicalReadingPlace(context)
     return (place == RadicalReadingPlace.ROW || place == RadicalReadingPlace.EXPANDED) &&
-        isRadicalInput(inputText)
+        radicalInput
 }
 
 /**

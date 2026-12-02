@@ -311,6 +311,23 @@ class SpellingPatchesTest {
         assertTrue(custom.contains("\"${SpellingPatches.AUX_CODE_MARK}\": flypy"))
     }
 
+    /**
+     * 出厂方案（拆字配置摘掉以后）里已经没那行部件拼音筛选了：形码表插在 uniquifier 前一位，其余滤镜顺序不动；
+     * 依赖里也没有拆字表，照样能开。
+     */
+    @Test fun auxCodeInsertsItsTableBeforeUniquifierWhenTheRadicalSearchIsGone() {
+        val shipped = doublePinyinSchema
+            .replace("    - radical_pinyin\n", "")
+            .replace("    - lua_filter@*search@radical_pinyin\n", "")
+            .replace("    - simplifier@traditionalize_user\n", "    - lua_filter@*corrector\n    - simplifier@traditionalize_user\n")
+        val parts = SpellingPatches.auxCodeParts(shipped, SpellingPatches.AuxCode.FLYPY)
+        val custom = SpellingPatches.patch("", parts.flatMap { it.lines })!!
+        assertEquals(listOf("lua_filter@*corrector", "simplifier@traditionalize_user",
+            "lua_filter@*search@cyime_aux_flypy", "uniquifier"), patchedList(custom, "engine/filters"))
+        assertEquals(listOf("melt_eng", "cyime_aux_flypy"), patchedList(custom, "schema/dependencies"))
+        assertTrue(custom.contains("\"${SpellingPatches.AUX_CODE_MARK}\": flypy"))
+    }
+
     @Test fun switchingAuxTablesDoesNotPileUpDependencies() {
         val withZrm = doublePinyinSchema.replace("    - radical_pinyin\n", "    - radical_pinyin\n    - cyime_aux_zrm\n")
         val parts = SpellingPatches.auxCodeParts(withZrm, SpellingPatches.AuxCode.FLYPY)
@@ -318,13 +335,16 @@ class SpellingPatchesTest {
         assertEquals(listOf("melt_eng", "radical_pinyin", "cyime_aux_flypy"), patchedList(custom, "schema/dependencies"))
     }
 
-    /** 关着、或者方案自己改过没有部件拼音筛选时，一行都不写，方案原样。 */
+    /** 关着、或者方案连 uniquifier 都没有（自己改过、把最后那道去重也去了）时，一行都不写，方案原样。 */
     @Test fun auxCodeOffOrUnknownSchemaWritesNothing() {
         val off = SpellingPatches.auxCodeParts(null, null)
         assertTrue(off.all { it.lines.isEmpty() })
         assertTrue(SpellingPatches.auxCodeParts(doublePinyinSchema, null).all { it.lines.isEmpty() })
-        val noSearch = doublePinyinSchema.replace("    - lua_filter@*search@radical_pinyin\n", "")
-        assertTrue(SpellingPatches.auxCodeParts(noSearch, SpellingPatches.AuxCode.ZRM).all { it.lines.isEmpty() })
+        // 连锚点都没有：旧的部件拼音那行和 uniquifier 一起拿掉，开辅助码也不写任何东西。
+        val noAnchor = doublePinyinSchema
+            .replace("    - lua_filter@*search@radical_pinyin\n", "")
+            .replace("    - uniquifier\n", "")
+        assertTrue(SpellingPatches.auxCodeParts(noAnchor, SpellingPatches.AuxCode.ZRM).all { it.lines.isEmpty() })
         assertTrue(SpellingPatches.auxCodeParts("not: [yaml", SpellingPatches.AuxCode.ZRM).all { it.lines.isEmpty() })
         // 开过再关：补丁段整段拿掉，回到原文件。
         val original = "patch:\n  \"translator/enable_correction\": true\n"

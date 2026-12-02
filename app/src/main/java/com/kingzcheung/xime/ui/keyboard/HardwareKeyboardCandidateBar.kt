@@ -61,6 +61,7 @@ import kotlin.math.floor
 import com.kingzcheung.xime.service.HardwareCursorAnchor
 import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.rime.commentsFor
+import com.kingzcheung.xime.rime.isRadicalSession
 import com.kingzcheung.xime.rime.shouldShowAbove
 
 private const val MAX_VISIBLE_CANDIDATES = com.kingzcheung.xime.service.HARDWARE_PAGE_SIZE
@@ -95,6 +96,8 @@ fun HardwareKeyboardCandidateBar(
     /** 「自动避开输入区域」开启时传入光标位置：浮卡盖住这一行就上下挪开。与 [cursorAnchor] 跟随无关。 */
     avoidCaret: HardwareCursorAnchor? = null,
     commentsAreGlosses: Boolean = false,
+    /** App 侧拆字模式开着（编码栏里没有 uU 前缀，见 [isRadicalSession]）；不传就当不是拆字。 */
+    radicalLookup: Boolean = false,
     /** 候选行画了哪些、完整显示了几个（翻页按这个数走）。 */
     onShown: ((List<String>, Int) -> Unit)? = null,
     /**
@@ -116,7 +119,7 @@ fun HardwareKeyboardCandidateBar(
     // 拆字读音（位置二：候选行上方）：这块小卡片本来画编码，拆字注音按这个位置打开时改画当前高亮那个字的读音；
     // 查不到（生僻字、表还没读进来）照原样画编码。拼音显示关着时读音也照出，只放读音；卡片多大、跟光标走都不变。
     val radicalContext = LocalContext.current
-    val radicalAboveShown = shouldShowAbove(radicalContext, inputText)
+    val radicalAboveShown = shouldShowAbove(radicalContext, isRadicalSession(inputText, radicalLookup))
     val radicalAboveCandidate = candidates.getOrNull(highlightIndex).orEmpty()
     // 读音表是后台读完的：[HanziPinyin.revision] 一变这一帧就重算；高亮换字时候选字本身就是键（同 CandidateBar）。
     val radicalAboveReading = remember(radicalAboveShown, radicalAboveCandidate, HanziPinyin.revision) {
@@ -291,7 +294,7 @@ fun HardwareKeyboardCandidateBar(
                         Box(Modifier.weight(1f)) {
                             HardwareCandidateRow(candidates, comments, highlightIndex, hasPrevPage, hasNextPage,
                                 visuals, onCandidateSelect, onPrevious, onNext, showNumberLabels, commentsAreGlosses,
-                                inputText = inputText, onShown = reportFit)
+                                inputText = inputText, onShown = reportFit, radicalLookup = radicalLookup)
                         }
                         if (candidates.size > 1) KeyboardToolbarButton({ expanded = true }, Color.Transparent,
                             modifier = Modifier.testTag("hardware-candidate-expand")) {
@@ -355,6 +358,8 @@ internal fun HardwareCandidateRow(
     commentsAreGlosses: Boolean = false,
     /** 当前键入串（拆字 uU／u'u 判断用，同 FixedCandidateStrip 的该参数）；不传就当不是拆字。 */
     inputText: String = "",
+    /** App 侧拆字模式开着（没有 uU 前缀可看）；不传就当不是拆字。 */
+    radicalLookup: Boolean = false,
     /** 画了哪些候选、其中前几个完整显示（窄工具条放不下 10 个时翻页按它走）。 */
     onShown: ((List<String>, Int) -> Unit)? = null,
 ) {
@@ -371,6 +376,7 @@ internal fun HardwareCandidateRow(
             fontSize = SettingsPreferences.getCandidateTextSize(context).sp,
             highlightIndex = highlightIndex, showNumberLabels = showNumberLabels, itemSpacing = 8.dp,
             inputText = inputText,
+            radicalLookup = radicalLookup,
             commentsAreGlosses = commentsAreGlosses, glossEdgeCounts = true,
             modifier = Modifier.weight(1f).padding(vertical = 4.dp))
         if (candidates.isNotEmpty() && onPrevious != null && (hasPrevPage || highlightIndex > 0)) {

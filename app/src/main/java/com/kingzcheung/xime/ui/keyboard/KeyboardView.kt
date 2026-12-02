@@ -116,6 +116,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.resolveToolbarButtonItem
 import com.kingzcheung.xime.rime.T9InputController
+import com.kingzcheung.xime.rime.isRadicalSession
 import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.CandidateStrokePick
@@ -375,7 +376,7 @@ private fun KeyboardCandidateBar(
     // 拆字注音：展开态这一行用的是展开页数据（railExpanded），注释里已经是读音（见 RadicalReading），
     // 释义／Shift 对调不能再顶掉它；没注入读音时这个值也是 false，原路不变。
     val radicalReadingExpandedBar = expandedDataMode &&
-        shouldShowInExpanded(LocalContext.current, cs.inputText)
+        shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
     // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
     // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
     // first 是同一套用法。
@@ -516,6 +517,8 @@ private fun KeyboardCandidateBar(
                     else null,
                 // 英文补全不出 ▾，同 1.15.101（11-21 恢复）。
                 expandAssociations = cs.pendingEnglishText.isEmpty(),
+                // 拆字模式：编码栏里只有部件码、没有 uU 前缀，读音显示靠这个标记认出拆字输入。
+                radicalLookup = cs.isRadicalLookup,
             )
         }
     }
@@ -2264,7 +2267,7 @@ fun KeyboardView(
                 val expandedGlossRevision = CandidateGlossary.revision
                 // 拆字注音：展开页这批候选的注释已被服务层换成读音（见 RadicalReading.shouldShowInExpanded），
                 // 英文释义不能再顶掉它。
-                val radicalReadingExpanded = shouldShowInExpanded(LocalContext.current, cs.inputText)
+                val radicalReadingExpanded = shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
                 // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
                 val strokePagePrefix = candidateStrokeChars.value
                 val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded,
@@ -2349,6 +2352,8 @@ fun KeyboardView(
                         qwertyGeometry = candidateQwerty,
                         floating = state.isFloatingMode,
                         inputText = cs.inputText,
+                        // 拆字模式无前缀可看，展开页的读音显示靠这个标记（同候选栏）。
+                        radicalLookup = cs.isRadicalLookup,
                     ),
                     callbacks = CandidatePageCallbacks(
                         // 展开页里左右划收回：只在「候选滑到头回弹展开」打开时有（11-21 他：默认关，同 1.15.101）。

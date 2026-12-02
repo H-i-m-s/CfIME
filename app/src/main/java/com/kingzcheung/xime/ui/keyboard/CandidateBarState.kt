@@ -12,6 +12,11 @@ sealed interface CandidateBarState {
         val hasMore: Boolean = false,
         val associationCandidates: List<String> = emptyList(),
         val highlightIndex: Int = 0,
+        /**
+         * App 侧的拆字模式开着（候选由拆字索引给出，编码栏里只有部件码、找不到 uU 那样的前缀）。
+         * 读音显示的几个判断靠它把「拆字输入」认出来，默认 false 让其它构造点不受影响。
+         */
+        val radicalLookup: Boolean = false,
     ) : CandidateBarState
 
     data class AssociationOnly(
@@ -60,6 +65,7 @@ sealed interface CandidateBarState {
             hardwareHighlightIndex: Int? = null,
             associationHighlightIndex: Int? = null,
             expandAssociations: Boolean = true,
+            radicalLookup: Boolean = false,
         ): CandidateBarState {
             val hasCandidates = candidates.isNotEmpty()
             val hasAssociations = associationCandidates.isNotEmpty()
@@ -79,6 +85,7 @@ sealed interface CandidateBarState {
                         hasMore = hasCandidates && hasNextPage,
                         associationCandidates = associationCandidates,
                         highlightIndex = hardwareHighlightIndex ?: highlightIndex,
+                        radicalLookup = radicalLookup,
                     )
                 !isComposing && !hasInput && hasAssociations && !hasCandidates ->
                     AssociationOnly(
@@ -94,6 +101,7 @@ sealed interface CandidateBarState {
                         preeditText = preeditText,
                         hasMore = hasCandidates && hasNextPage,
                         highlightIndex = hardwareHighlightIndex ?: highlightIndex,
+                        radicalLookup = radicalLookup,
                     )
                 else -> Idle
             }

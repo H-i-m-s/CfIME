@@ -15,6 +15,11 @@ data class KeyboardCallbacks(
     val onGlideWord: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> Unit)? = null,
     /** 中文滑行：识别出的一个词的编码（全拼或双拼），按点按同一路径接进当前编码；其后几个编码作候选栏里的备选。 */
     val onGlideCode: ((String, List<String>, Long?) -> Unit)? = null,
+    /**
+     * 拆字模式滑行：抬手后按当前键位把轨迹换成部件码字母串（见 `RadicalGlidePath`），
+     * 由服务层逐个交给拆字控制器，与点按字母同一个入口。空串表示这一笔太短，当没滑。
+     */
+    val onRadicalGlideCode: ((String) -> Unit)? = null,
     /** 中文连续整句滑行（本地个人自递进模式）：传递多候选路径与轨迹，由后端联合语言模型重排并自校准。 */
     val onGlideCandidates: ((com.kingzcheung.xime.glide.ChineseGlideDispatch) -> Unit)? = null,
     /** 九键滑行：这一笔要打入的数字串和同一笔的备选词，在打入之前登记；候选栏在首选之后给出（#214）。 */

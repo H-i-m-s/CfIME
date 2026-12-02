@@ -41,7 +41,9 @@ import java.nio.ByteOrder
 //
 // 排序规则：键按 UTF-8 字节序升序；同一个键下先按权重降序，权重相同按字频降序（字频表里没有的按 0），
 // 仍然相同则保持原文件里的出现顺序。
-val radicalDictionaryFile = layout.buildDirectory.file("generated/chinese-assets/rime_ice/radical_pinyin.dict.yaml")
+// 码表不在 assets 里（不随包发）：tasks-chinese.gradle.kts 解压时把 radical_pinyin.dict.yaml 分流到 build/generated/radical-source，
+// 只当这个任务的输入；Rime 方案里的拆字配置已摘掉，运行期只读 app 侧的 radical_index.bin。
+val radicalDictionaryFile = layout.buildDirectory.file("generated/radical-source/radical_pinyin.dict.yaml")
 val radicalFrequencyFile = file("src/main/assets/handwriting/hanzi_frequency.tsv")
 val radicalIndexBin = layout.buildDirectory.file("generated/chinese-assets/radical_index.bin")
 

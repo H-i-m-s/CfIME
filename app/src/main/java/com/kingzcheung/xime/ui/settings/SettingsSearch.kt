@@ -420,6 +420,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("有人叫我名字时振动", captionPage, CAPTION_PLUGIN_TARGET, "字幕 名字 振动 提醒 叫我"),
         SettingsSearchEntry("在线语音", speech, SettingsRoutes.SpeechToText, "在线 插件 api 密钥 接口 联网 openai whisper 在线语音接口", section = "在线语音"),
         // 智能 › 手写
+        SettingsSearchEntry("笔迹样式", handwriting, SettingsRoutes.Handwriting, "笔迹 样式 笔触 钢笔 毛笔 手写样式 写字的样子 笔锋 键盘上写字"),
+        SettingsSearchEntry("笔迹颜色", handwriting, SettingsRoutes.Handwriting, "笔迹 颜色 墨色 墨水 手写颜色 手写笔蓝 S Pen 蓝 朱砂 赭石 松绿 靛青 白 自定义 色相 明度"),
+        SettingsSearchEntry("笔迹粗细", handwriting, SettingsRoutes.Handwriting, "笔迹 粗细 笔画粗细 笔迹大小 笔画大小 倍率 百分比 手写粗细 键盘手写"),
         SettingsSearchEntry("键盘手写", handwriting, SettingsRoutes.Handwriting, "键盘手写 字母键手写 直接在键盘上写 键盘上写字 手写输入 手写开关 键盘里写字 关掉滑行 手写替代滑行"),
         SettingsSearchEntry("已安装的手写模型", handwriting, SettingsRoutes.Handwriting, "手写模型 公式 个人手写 下载 切换 删除"),
         SettingsSearchEntry("手写停顿识别", handwriting, SettingsRoutes.Handwriting, "手写 停顿 识别 延迟 时长 秒"),

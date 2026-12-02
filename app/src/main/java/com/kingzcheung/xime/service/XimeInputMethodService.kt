@@ -127,6 +127,7 @@ import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.inlineOffset
+import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.rime.shouldShowInExpanded
@@ -928,7 +929,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val (mergedCandidates, mergedActions) = mergeExpandedWithFirstPageTransform(current, candidates)
             // 拆字注音：位置是候选旁边或只在展开页时，展开页这批候选的注释换成读音（拆字词典里注释本来就是空串）。
             // 读音表还没读完时 commentsFor 给空列表，数量对不上就整批原样写入，这一帧只当没加读音。
-            val shownCandidates = if (shouldShowInExpanded(this@XimeInputMethodService, current.inputText)) {
+            val shownCandidates = if (shouldShowInExpanded(this@XimeInputMethodService, current.isRadicalLookup || isRadicalInput(current.inputText))) {
                 val readings = commentsFor(this@XimeInputMethodService, mergedCandidates.map { it.text })
                 if (readings.size == mergedCandidates.size)
                     mergedCandidates.mapIndexed { i, candidate -> candidate.copy(comment = readings[i]) }
@@ -2681,7 +2682,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     if (hardwareEnglish || shown.association ||
                                         state.inputProfile.language != com.kingzcheung.xime.settings.InputLanguage.CHINESE) shown
                                     // 拆字时注释里存的是读音（见 RadicalReading），不能被英文释义或 Shift 对调顶掉，原样返回。
-                                    else if (shouldShow(this@XimeInputMethodService, cand.inputText)) shown
+                                    else if (shouldShow(this@XimeInputMethodService, cand.isRadicalLookup || isRadicalInput(cand.inputText))) shown
                                     // 注音按住 Shift 是在选字（Shift+数字），不对调成英文，免得按下去整排候选变样。
                                     else if (com.kingzcheung.xime.gloss.CandidateGlossary.physicalShiftHeld.value &&
                                         !keyRouter.zhuyinHardwareActive()) {
@@ -2744,6 +2745,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     frostedGlass = glass,
                                     inputText = if (hardwareEnglish) "" else cand.inputText,
                                     preeditText = if (hardwareEnglish) "" else cand.shownPreedit(state.inputProfile),
+                                    // 拆字模式：编码栏里没有 uU 前缀，读音显示要另认这个标记（同屏幕候选栏）。
+                                    radicalLookup = !hardwareEnglish && cand.isRadicalLookup,
                                     showPreedit = keyboardPrefs.showCodeInCandidateBar,
                                     candidates = hardwareCandidates.windowWords(state.hardwareOptions.associationInWindow),
                                     hasNextPage = hardwareCandidates.hasNextPage,

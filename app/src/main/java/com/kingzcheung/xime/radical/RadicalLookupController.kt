@@ -1,12 +1,12 @@
 package com.kingzcheung.xime.radical
 
 import android.content.Context
+import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.XimeInputMethodService
+import com.kingzcheung.xime.settings.RadicalReadingPlace
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.util.FileLogger
-
-/** 拆字编码在候选栏里的前缀：和 Rime 方案里拆字的写法一致（见 [com.kingzcheung.xime.rime.isRadicalInput]）。 */
-private const val RADICAL_PREFIX = "uU"
 
 /**
  * 前缀查询一次取多少条：一两个字母的前缀底下能挂大半张表，查的时候就得给上限，
@@ -167,7 +167,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
      *
      * 精确码优先：同一个部件串（baishao）下的字按权重排好了，先给这一整段。
      * 精确查不到才按前缀找（打到一半 baish 也要能出候选），两条路都空就是没有候选，
-     * 候选栏只剩 uU 前缀。
+     * 候选栏只剩这段编码。
      */
     private fun refresh() {
         currentCandidates = if (currentCode.isEmpty()) emptyList() else query(currentCode)
@@ -190,23 +190,29 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     /**
      * 把这一帧的编码和候选写进候选状态。
      *
-     * 编码同时写进 inputText 和 preeditText，并且照 Rime 里的拆字写法带上 [RADICAL_PREFIX]：
-     * 候选栏显示的是它，[com.kingzcheung.xime.rime.isRadicalInput] 也认这个前缀，
-     * 读音那条判断因此不用为这里改一行。
+     * 编码栏只写用户实际按下的部件码：以前前面挂一段前缀，是为了让读音那几处「看输入串开头」的判断继续生效，
+     * 但那些接点全都挂在引擎返回结果之后，拆字不走引擎，根本没执行过；前缀唯一的作用只是让编码栏多出两个字母，
+     * 所以去掉了。
+     *
+     * 读音由这里自己填：拆字注音开着、位置是「候选旁边」时，注释位放 [commentsFor] 给的读音；
+     * 其余位置、开关关着都给空表。位置是候选行上方、展开页的那两处，界面自己按拼音那套画，不经注释这条通道。
+     * 规则一律用现有函数（单字列全部读音、多音字进词不显示、查不到留空），这里不重写。
      *
      * 从当前状态 copy 而不是新建一个 [CandidateState]：与输入无关的字段（英文回删能力、
      * 引擎修订号、硬件高亮等）照旧，只把这一组候选会用到、不该残留的字段清掉。
      */
     private fun publish() {
-        val shown = RADICAL_PREFIX + currentCode
         val next: CandidateState = service.candidateState.value.copy(
             candidates = currentCandidates,
-            // 注释位这一单空着：拆字读音的接入是下一单的事。
-            candidateComments = emptyList(),
+            // 读音只走「候选旁边」这个位置；开关关着或位置在别处时注释位留空（拆字词典本来也没注释）。
+            candidateComments = if (
+                SettingsPreferences.radicalReading(service) &&
+                SettingsPreferences.radicalReadingPlace(service) == RadicalReadingPlace.ROW
+            ) commentsFor(service, currentCandidates) else emptyList(),
             // 候选不来自引擎，没有可映射的引擎索引，插件候选那一套也就没有位置。
             candidateActions = emptyList(),
-            inputText = shown,
-            preeditText = shown,
+            inputText = currentCode,
+            preeditText = currentCode,
             // 必须为 true：候选栏只在「正在组字」时显示候选区（CandidateBarState.from 的分支条件），
             // 写成 false 会掉到 Idle，拆字候选和编码都不显示。
             isComposing = true,

@@ -36,8 +36,8 @@ enum class ToolbarButton(
     EMOJI("emoji", "表情", Icons.TwoTone.EmojiEmotions),
     CLIPBOARD("clipboard", "剪贴板", Icons.AutoMirrored.TwoTone.Assignment),
     // 拆字：进入 App 侧的拆字模式（字母累积成部件码，App 侧索引出候选，不切 Rime 方案）。
-    // 图标先用「手势」占位，等专用图标做好再换。
-    RADICAL_LOOKUP("radical_lookup", "拆字", Icons.Outlined.Gesture),
+    // 图标是自绘的拼图块（RadicalLookupIcon.kt，来自 CJIME），和手写、滑行用的「手势」分开。
+    RADICAL_LOOKUP("radical_lookup", "拆字", RadicalLookupIcon),
     OCR("ocr", "拍照识别", Icons.Default.DocumentScanner),
     SCHEMA("schema", "输入方式", Icons.TwoTone.KeyboardAlt),
     SYMBOL("symbol", "符号", Icons.TwoTone.Paid),

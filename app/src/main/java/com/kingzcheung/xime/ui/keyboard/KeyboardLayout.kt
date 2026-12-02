@@ -538,7 +538,7 @@ fun KeyboardLayout(
     val keyboardHandwritingTracker = remember(keyboardHandwritingOn, handwritingDensity) {
         if (!keyboardHandwritingOn) null else KeyboardHandwritingTracker(
             config = KeyboardHandwritingTracker.Config(
-                letterThresholdDp = 32f,
+                letterThresholdDp = 40f,
                 judgeWindowMs = 300L,
             ),
             density = handwritingDensity,
@@ -565,7 +565,7 @@ fun KeyboardLayout(
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
-    // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 100ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，
+    // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 125ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，
     // 不该被当成一个字的首笔（用户 12-02）。时间基准用 uptimeMillis，与触摸事件的 eventTime 一致。
     var wasComposing by remember { mutableStateOf(false) }
     LaunchedEffect(handwritingBlocked?.value) {

@@ -84,19 +84,19 @@ internal class KeyboardHandwritingTracker(
     /**
      * 判定参数。
      *
-     * @param letterThresholdDp 接管阈值：累计路程达到该值即接管。
+     * @param letterThresholdDp 接管阈值：累计路程达到该值即接管。40 是用户 12-02 从 32 调上来的。
      * @param judgeWindowMs 长按窗口：按下超过该时长仍未接管，整笔归按键（算长按或拖拽）。
      * @param candidateWindowMs 向下候选窗口：够竖直向下的笔画在这个时长内不进手写，留给按键的下滑。
      *   200 是键盘手写自己的值（用户 11-28）；滑行的 FLICK_HOLD_MS 仍是 260，两个不要混。
      * @param suppressAfterInputMs 候选上屏后的抑制窗口：这段时间内落下的笔画整笔归按键。
      *   用户 12-02 的要求：打完字、候选刚上屏时手指在键盘上轻微横滑，不该被当成一个字的第一笔。
-     *   100 是这个功能自己的值，与 [judgeWindowMs]、[candidateWindowMs] 及滑行的时长互不相关，不要混用。
+     *   125 是这个功能自己的值（同日从 100 调上来），与 [judgeWindowMs]、[candidateWindowMs] 及滑行的时长互不相关，不要混用。
      */
     data class Config(
-        val letterThresholdDp: Float = 32f,
+        val letterThresholdDp: Float = 40f,
         val judgeWindowMs: Long = 300L,
         val candidateWindowMs: Long = 200L,
-        val suppressAfterInputMs: Long = 100L,
+        val suppressAfterInputMs: Long = 125L,
         /** 起步跨度（几个键高）：纵向跨过这么多才轮得到计时，同滑行拿 spanY 比 MIN_SPAN_KEYS。 */
         val spanRows: Float = 0.75f,
         /** 下拉候选的上限（几个键高）：超过这么多行就是写字。同滑行的 MIN_ROWS。 */

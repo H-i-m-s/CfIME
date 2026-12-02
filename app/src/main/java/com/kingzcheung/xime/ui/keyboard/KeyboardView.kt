@@ -96,6 +96,7 @@ import com.kingzcheung.xime.handwriting.HandwritingCandidate
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.handwriting.StrokePathCache
+import com.kingzcheung.xime.handwriting.StrokeStyleParams
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.keyboard.GestureAction
@@ -2248,7 +2249,14 @@ fun KeyboardView(
             // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
             val candidateStrokeInk = remember { androidx.compose.runtime.mutableStateListOf<com.kingzcheung.xime.handwriting.StrokePoint>() }
             var candidateStrokeRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-            val candidateStrokeInkColor = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
+            // 「跟随主题」的墨色无论用户选没选颜色都要推导一次，不能放进条件分支，否则组合顺序会随偏好变。
+            val candidateStrokeThemeInk = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
+            // 选了颜色就原样用，不做对比度修正；没选才回到主题墨色。手写笔与手指共用一个墨色。
+            val candidateStrokeInkColor = inputPreferences.handwritingInkColor
+                ?.let { Color(it.toInt()) } ?: candidateStrokeThemeInk
+            // 样式与粗细倍率同样取偏好值。
+            val candidateStrokeStyle = inputPreferences.handwritingInkStyle
+            val candidateStrokeParams = StrokeStyleParams(widthScale = inputPreferences.handwritingInkWidth)
             // 这条路径上只有正在写的那一笔，已完成笔迹始终是空的；缓存照规矩由 composition 持有。
             val candidateStrokePaths = remember { StrokePathCache() }
             fun updateCandidateStrokeInk(point: androidx.compose.ui.geometry.Offset?) {
@@ -2358,7 +2366,8 @@ fun KeyboardView(
                     drawContent()
                     if (candidateStrokeInk.isNotEmpty()) {
                         renderStrokes(emptyList(), candidateStrokeInk,
-                            candidateStrokeInkColor, transparentPaper = true, cache = candidateStrokePaths)
+                            candidateStrokeInkColor, transparentPaper = true, cache = candidateStrokePaths,
+                            style = candidateStrokeStyle, params = candidateStrokeParams)
                     }
                 }) {
             val isMainKeyboard = underlyingPage is KeyboardPage.Main

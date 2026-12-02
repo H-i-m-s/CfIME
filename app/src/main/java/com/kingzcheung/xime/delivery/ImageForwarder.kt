@@ -3,6 +3,7 @@ package com.kingzcheung.xime.delivery
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.kingzcheung.xime.util.FileLogger
 
 sealed interface ForwardResult {
     /** 转发页已经拉起来了，接下来交给用户在那边选好友。 */
@@ -22,15 +23,23 @@ sealed interface ForwardResult {
  * 装没装这件事最后会以「起不来」的形式出现，由调用方决定要不要换一条路。
  */
 object ImageForwarder {
+    private const val TAG = "ImageForwarder"
+
     fun forward(context: Context, contentUri: Uri, packageName: String?): ForwardResult {
         val target = ImageForwardTarget.byPackage(packageName) ?: return ForwardResult.NoTarget
-        // 显式指定组件时系统不会替我们带授权，得自己先给；给不出去也不影响后面的启动尝试。
+        // 显式指定组件时系统不会替我们带授权，得自己先给；给不出去也不影响后面的启动尝试，
+        // 但转发页会拿到一张读不出来的图，界面只会表现为发送失败，所以这一行必须能看见。
         runCatching {
             context.grantUriPermission(target.packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.onFailure {
+            FileLogger.w(TAG, "读权限未授给 ${target.packageName}（$contentUri），转发页可能读不到这张图", it)
         }
         return runCatching { context.startActivity(ImageForwardIntent.create(contentUri, target)) }
             .fold(
-                onSuccess = { ForwardResult.Started(target) },
+                onSuccess = {
+                    FileLogger.d(TAG, "已把 $contentUri 交给 ${target.packageName}（${target.entryClass}）转发")
+                    ForwardResult.Started(target)
+                },
                 onFailure = { ForwardResult.LaunchFailed(target, it) },
             )
     }

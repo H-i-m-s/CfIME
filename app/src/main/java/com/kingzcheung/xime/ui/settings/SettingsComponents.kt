@@ -148,7 +148,8 @@ fun SettingsItem(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onClick: () -> Unit,
+    /** 空 = 这一行只用来告知，点不动（如加载失败的插件）。 */
+    onClick: (() -> Unit)? = null,
     showArrow: Boolean = false,
     /** 右侧状态小字，如「已设置」「未连接」或当前主题名；[statusTone] 决定颜色。 */
     status: String? = null,
@@ -160,7 +161,7 @@ fun SettingsItem(
         modifier = Modifier
             .settingsSearchAnchor(searchKey)
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = onClick != null) { onClick?.invoke() }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

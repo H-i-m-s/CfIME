@@ -143,6 +143,10 @@ class SpeechRecognitionManager(
     private var preStartedRecord: AudioRecord? = null
     private val preStartTimeoutRunnable = Runnable { releasePreStart() }
 
+    /** 本次说话要带给在线语音的上下文；由语音处理器在开始说话前写入。 */
+    @Volatile
+    internal var onlineSpeechInputContext: OnlineSpeechApi.SpeechInputContext? = null
+
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun startRecognition(language: InputLanguage = InputLanguage.CHINESE) {
         if (released) return
@@ -521,7 +525,10 @@ class SpeechRecognitionManager(
         OnlineSpeechApi.migrateFromPlugin(context)
         if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
             return OnlineApiAsrBackend(context, localFallback = { AsrBackendFactory.create(context) },
-                onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
+                onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
+                contextProvider = {
+                    onlineSpeechInputContext?.let { input -> OnlineSpeechApi.captureSpeechContext(context, input) }
+                })
         }
         val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
         if (enabledPlugins.isEmpty()) return null

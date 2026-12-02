@@ -161,7 +161,11 @@ class VoiceRecognitionHandler(
         recentDictation = ""
         dictationCaret = null
 
-        textBeforeVoiceInput = getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.IncognitoState.passwordField
+        // 私密或无痕输入框在读取之前就拦掉，绝不把光标前的正文拉进本地缓存或在线上下文。
+        textBeforeVoiceInput = if (privateSession) ""
+            else (getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: "")
         textLengthBeforeVoiceInput = textBeforeVoiceInput.length
         voiceStartCursor = cursorOf(getInputConnection())
 
@@ -174,6 +178,10 @@ class VoiceRecognitionHandler(
             Thread({ convert("语音") }, "voice-traditional-warm").start()
         }
 
+        speechRecognitionManager.onlineSpeechInputContext = com.kingzcheung.xime.speech.OnlineSpeechApi.SpeechInputContext(
+            textBeforeCursor = if (privateSession) "" else textBeforeVoiceInput,
+            privateSession = privateSession,
+        )
         speechRecognitionManager.startRecognition(language)
     }
 

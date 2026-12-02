@@ -40,8 +40,8 @@ class KeyboardHandwritingTrackerTest {
     }
 
     /** 慢慢写一竖：40dp（10 步 × 4dp），每步 30ms，越过 200ms 的候选窗口后接管。 */
-    private fun KeyboardHandwritingTracker.writeDownSlowly(): List<Decision> =
-        walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 30L)
+    private fun KeyboardHandwritingTracker.writeDownSlowly(startTime: Long = 0L): List<Decision> =
+        walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 30L, startTime = startTime)
 
     /** 快速向下一甩：同样 40dp，每步 16ms，全程都在候选窗口内。 */
     private fun KeyboardHandwritingTracker.flickDown(): List<Decision> =
@@ -158,6 +158,34 @@ class KeyboardHandwritingTrackerTest {
         // 删除键整笔归按兔，连笔画都不提交。
         assertEquals(Decision.Pass, tracker.down(450f, 150f, 600L))
         assertEquals(Decision.Pass, tracker.up(700L))
+        assertTrue(tracker.inSession)
+    }
+
+    @Test
+    fun strokeDuringSuppressionWindowIsAllKeys() {
+        val tracker = tracker()
+        // 候选上屏：t = 0 开抑制，抑制到 100ms。
+        tracker.suppressAfterInput(0L)
+        // 抑制期内落笔，横着走 40dp，每步 16ms、全程 160ms：路程早过了接管阈值，但这一笔已经归按键。
+        val decisions = tracker.walk(200f, 100f, -8f, 0f, steps = 10, stepMs = 16L)
+        assertTrue("抑制期内的一笔全程都不接管", decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        assertEquals(Decision.Pass, tracker.up(160L))
+        // 这一笔整个归按键（滑动符号照常），抬手时不能被补画成笔画；也不进下拉候选。
+        assertTrue(tracker.strokeToKeysOnUp)
+        assertFalse(tracker.candidateOnUp)
+        assertFalse(tracker.inSession)
+    }
+
+    @Test
+    fun strokeAfterSuppressionWindowClaimsAgain() {
+        val tracker = tracker()
+        // 抑制到 100ms；200ms 之后才落下的新的一笔按原有规则正常判定。
+        tracker.suppressAfterInput(0L)
+        val decisions = tracker.writeDownSlowly(startTime = 200L)
+        // 第 8 步路程满 64px：同一个位置，抑制期外照样接管。
+        assertEquals(Decision.Claim, decisions[7])
+        assertTrue(decisions.drop(7).all { it == Decision.Claim })
         assertTrue(tracker.inSession)
     }
 

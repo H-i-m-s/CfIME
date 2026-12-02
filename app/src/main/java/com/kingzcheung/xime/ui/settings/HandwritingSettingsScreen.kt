@@ -303,6 +303,7 @@ private fun InkSwatch(
 }
 
 /** 色相、明度共用一条滑杆：轨道整条按渐变自己画，拇指是当前笔色（白圈压边，彩虹上也看得见）。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InkSlider(
     tag: String,

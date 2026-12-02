@@ -122,7 +122,7 @@ internal object BrushStrokeRenderer : StrokeStyleRenderer {
 }
 
 /** 一帧里用到的 dp 长度先在这里换成像素，省得每个函数各自乘密度。 */
-private class BrushMetrics(density: Density) {
+private class BrushMetrics(private val density: Density) {
     private fun dp(value: Float): Float = with(density) { value.dp.toPx() }
 
     val step = dp(BrushInk.RESAMPLE_STEP_DP)

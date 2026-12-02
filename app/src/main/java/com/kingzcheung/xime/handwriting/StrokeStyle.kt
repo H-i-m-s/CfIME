@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 /** 笔迹样式。一条样式一套画法；后续的毛笔在这里加项，由 [renderer] 分发。 */
 enum class StrokeStyle {
     PEN,
+    BRUSH,
 }
 
 /** 样式参数。[widthScale] 是整体粗细倍率，1.0 就是原来的粗细。 */
@@ -32,4 +33,5 @@ interface StrokeStyleRenderer {
 
 internal fun StrokeStyle.renderer(): StrokeStyleRenderer = when (this) {
     StrokeStyle.PEN -> PenStrokeRenderer
+    StrokeStyle.BRUSH -> BrushStrokeRenderer
 }

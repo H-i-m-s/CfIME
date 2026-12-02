@@ -49,20 +49,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         return accepted
     }
     internal fun performUndo() {
-        val currentTextBeforeCursor = service.currentInputConnection?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
-        val currentLength = currentTextBeforeCursor.length
-        
-        val charsToDelete = currentLength - service.voiceRecognitionHandler.textLengthBeforeVoiceInput
-        
-        if (charsToDelete > 0) {
-            for (i in 0 until charsToDelete) {
-                service.currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                service.currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-            }
-        }
-        
-        service.voiceRecognitionHandler.textBeforeVoiceInput = ""
-        service.voiceRecognitionHandler.textLengthBeforeVoiceInput = 0
+        service.voiceRecognitionHandler.undoLastDictation()
     }
     
     internal fun performSearch() {

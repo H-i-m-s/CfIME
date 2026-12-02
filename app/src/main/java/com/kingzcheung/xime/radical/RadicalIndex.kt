@@ -81,7 +81,7 @@ object RadicalIndex {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 空闲到点就撤映射；还没到点（这中间又来查询了）就按剩余时间再排一次。 */
-    private val idleCheck = Runnable {
+    private val idleCheck: Runnable = Runnable {
         val idle = SystemClock.elapsedRealtime() - lastAccessAt
         if (idle >= IDLE_RELEASE_MS) {
             FileLogger.w(TAG, "拆字索引空闲 ${idle / 1000} 秒，撤掉映射")

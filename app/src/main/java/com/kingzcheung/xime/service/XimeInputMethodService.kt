@@ -6646,7 +6646,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             sessionId = commitSessionId,
                             confirmed = confirmedEdits,
                             nowMs = nowMs,
-                        )
+                        ) { feedback ->
+                            predictionManager.recordSentenceEditAssociationFeedback(
+                                feedback.leftCommittedCtx,
+                                feedback.sentenceBefore,
+                                feedback.start,
+                                feedback.end,
+                                feedback.originalWord,
+                                feedback.chosenWord,
+                                feedback.sentenceAfter,
+                            )
+                        }
                     }
                 }
             }

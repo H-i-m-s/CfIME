@@ -346,7 +346,7 @@ private fun sourceRejectText(reason: PluginSourceUpdate.Reason): String = when (
     PluginSourceUpdate.Reason.OFFICIAL_IMMUTABLE -> "官方源不能改，也不能删。"
     PluginSourceUpdate.Reason.BLANK_ADDRESS -> "地址不能空着，填一条 https 开头的地址。"
     PluginSourceUpdate.Reason.NOT_HTTPS -> "地址要以 https 开头，插件包要通过加密连接取回来。"
-    PluginSourceUpdate.Reason.DUPLICATE_ID -> "已经有一个同标识的源了，换个名字再试。"
-    PluginSourceUpdate.Reason.INVALID_ID -> "名字里不要有空格，换个名字再试。"
+    PluginSourceUpdate.Reason.DUPLICATE_ID -> "源的标识冲突了，稍后再试。"
+    PluginSourceUpdate.Reason.INVALID_ID -> "源的标识无效，稍后再试。"
     PluginSourceUpdate.Reason.NOT_FOUND -> "这个源已经不在了，返回上一页重新打开。"
 }

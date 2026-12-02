@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.kingzcheung.xime.handwriting.StrokeStyle
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.SchemaInfo
@@ -16,6 +17,10 @@ private const val DEFAULT_KEY_TEXT_SCALE = 1.2f
 
 internal fun normalizeHandwritingPause(value: Float): Float =
     ((value.takeIf { it.isFinite() } ?: 0.5f).coerceIn(0.1f, 2.5f) * 10).roundToInt() / 10f
+
+/** 手写笔迹的粗细倍率：0.6–2.0，每档 0.1，读不到或读坏了按 1（原来的粗细）。 */
+internal fun normalizeHandwritingInkWidth(value: Float): Float =
+    ((value.takeIf { it.isFinite() } ?: 1f).coerceIn(0.6f, 2.0f) * 10).roundToInt() / 10f
 
 internal fun normalizeCursorHoldSeconds(value: Float): Float =
     ((value.takeIf { it.isFinite() } ?: 0.2f).coerceIn(0.1f, 1f) * 10).roundToInt() / 10f
@@ -108,6 +113,12 @@ data class KeyboardInputPreferences(
     val handwritingRecognizeWhileWriting: Boolean = false,
     /** 手写笔迹随时间变淡（默认关）：停笔后所有笔迹一起变淡，落笔时冻结，见 HandwritingKeyboardLayout。 */
     val handwritingInkFade: Boolean = false,
+    /** 手写笔迹的样式：钢笔（默认，与原来一致）或毛笔，见 [com.kingzcheung.xime.handwriting.StrokeStyle]。 */
+    val handwritingInkStyle: StrokeStyle = StrokeStyle.PEN,
+    /** 手写笔迹的颜色（ARGB，存成 Long）；null 表示跟随键盘主题的墨色。 */
+    val handwritingInkColor: Long? = null,
+    /** 手写笔迹的粗细倍率 0.6–2.0，1 就是原来的粗细。 */
+    val handwritingInkWidth: Float = 1f,
     val showPressBubble: Boolean = false,
     val showPreeditPreview: Boolean = true,
     /** 候选滑到头回弹展开（默认关）：关着时展开页里左右划不收回，同 1.15.101，见 [SettingsPreferences.isCandidateSwipeExpand]。 */
@@ -491,6 +502,12 @@ data class KeyboardInputPreferences(
         const val EDGE_GESTURE_EXCLUSION_KEY = "keyboard_edge_gesture_exclusion"
         const val HANDWRITING_RECOGNIZE_EARLY_KEY = "handwriting_recognize_while_writing"
         const val HANDWRITING_INK_FADE_KEY = "handwriting_ink_fade"
+        /** 笔迹样式，存枚举名（[StrokeStyle]）。新键，读不到或不认识的都按钢笔。 */
+        const val HANDWRITING_INK_STYLE_KEY = "handwriting_ink_style"
+        /** 笔迹颜色（ARGB 存成 Long）；没有这个键就是「跟随键盘主题」。 */
+        const val HANDWRITING_INK_COLOR_KEY = "handwriting_ink_color"
+        /** 笔迹粗细倍率，见 [normalizeHandwritingInkWidth]。新键，读不到就是 1。 */
+        const val HANDWRITING_INK_WIDTH_KEY = "handwriting_ink_width"
         const val LANGUAGE_KEY_IME_PICKER_KEY = "language_key_ime_picker"
         /** 九键去掉 0 键合并大回车，见 [t9MergeZeroIntoEnter]。新键（11-15），读不到就是关。 */
         const val T9_MERGE_ZERO_ENTER_KEY = "t9_merge_zero_enter"
@@ -522,6 +539,7 @@ data class KeyboardInputPreferences(
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 BOTTOM_LIFT_CURSOR_KEY, VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY, HANDWRITING_INK_FADE_KEY,
+                HANDWRITING_INK_STYLE_KEY, HANDWRITING_INK_COLOR_KEY, HANDWRITING_INK_WIDTH_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
@@ -675,6 +693,12 @@ data class KeyboardInputPreferences(
                 handwritingPauseSeconds = normalizeHandwritingPause(pause),
                 handwritingRecognizeWhileWriting = prefs.getBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, false),
                 handwritingInkFade = prefs.getBoolean(HANDWRITING_INK_FADE_KEY, false),
+                // 枚举名不认识（改过名的旧版本、手改的偏好）就回到钢笔，与没存过一样。
+                handwritingInkStyle = StrokeStyle.entries.firstOrNull { it.name == prefs.getString(HANDWRITING_INK_STYLE_KEY, null) }
+                    ?: StrokeStyle.PEN,
+                // 没有这个键就是「跟随键盘主题」；不写默认值，写过的才读出来。
+                handwritingInkColor = if (prefs.contains(HANDWRITING_INK_COLOR_KEY)) prefs.getLong(HANDWRITING_INK_COLOR_KEY, 0L) else null,
+                handwritingInkWidth = normalizeHandwritingInkWidth(prefs.getFloat(HANDWRITING_INK_WIDTH_KEY, 1f)),
                 formulaDelimiter = FormulaDelimiter.entries.firstOrNull { it.name == prefs.getString("handwriting_formula_delimiter", null) }
                     ?: FormulaDelimiter.DOLLAR,
                 fixedSymbols = prefs.getString("fixed_symbols", "").orEmpty(),
@@ -705,7 +729,7 @@ data class KeyboardInputPreferences(
         val glideChinese = chineseGlideTyping && !keyboardHandwriting
         val strokeInputOn = strokeInput && !keyboardHandwriting && !glideTyping &&
             !chineseGlideTyping && !t9GlideTyping
-        SettingsPreferences.getPrefsPublic(context).edit()
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
             .putString("space_hold_action", spaceHold.name)
             .putString("cursor_gesture_mode", cursorGesture.name)
             .putFloat("cursor_hold_seconds", normalizeCursorHoldSeconds(cursorHoldSeconds))
@@ -785,6 +809,8 @@ data class KeyboardInputPreferences(
             .putFloat("handwriting_pause_seconds", normalizeHandwritingPause(handwritingPauseSeconds))
             .putBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, handwritingRecognizeWhileWriting)
             .putBoolean(HANDWRITING_INK_FADE_KEY, handwritingInkFade)
+            .putString(HANDWRITING_INK_STYLE_KEY, handwritingInkStyle.name)
+            .putFloat(HANDWRITING_INK_WIDTH_KEY, normalizeHandwritingInkWidth(handwritingInkWidth))
             .putString("handwriting_formula_delimiter", formulaDelimiter.name)
             .putString("fixed_symbols", fixedSymbols)
             .putString("qwerty_stagger_mode", qwertyStagger.name)
@@ -798,7 +824,11 @@ data class KeyboardInputPreferences(
             .putBoolean("shift_syllable_split", shiftSyllableSplit)
             .putBoolean(SHIFT_TAP_LOCKS_KEY, shiftTapLocks)
             .putString(JAPANESE_LONG_VOWEL_KEY, japaneseLongVowelKey.name)
-            .putBoolean("qwerty_period_key", qwertyPeriodKey).apply()
+            .putBoolean("qwerty_period_key", qwertyPeriodKey)
+        // 跟随主题（null）存成没有这个键，读回来还是 null。
+        val inkColor = handwritingInkColor
+        if (inkColor == null) editor.remove(HANDWRITING_INK_COLOR_KEY) else editor.putLong(HANDWRITING_INK_COLOR_KEY, inkColor)
+        editor.apply()
     }
 
     /** 某个固定栏的自定义内容；该栏未单独设置时沿用旧的共用列表，都没有则为 null（用默认）。 */

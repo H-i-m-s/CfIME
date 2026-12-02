@@ -70,10 +70,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -115,6 +112,11 @@ import com.kingzcheung.xime.handwriting.training.FormulaCsvParser
 import com.kingzcheung.xime.handwriting.HandwritingEngine
 import com.kingzcheung.xime.handwriting.HandwritingTemplates
 import com.kingzcheung.xime.handwriting.PenEraser
+import com.kingzcheung.xime.handwriting.StrokePathCache
+import com.kingzcheung.xime.handwriting.StrokePoint
+import com.kingzcheung.xime.handwriting.StrokeStyleParams
+import com.kingzcheung.xime.handwriting.rememberHandwritingInk
+import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.handwriting.training.TrainingInk
 import com.kingzcheung.xime.handwriting.training.TrainingMiss
 import com.kingzcheung.xime.model.ModelStorage
@@ -130,6 +132,7 @@ import com.kingzcheung.xime.service.FeedbackManager
 import com.kingzcheung.xime.ui.keyboard.StylusPresence
 import com.kingzcheung.xime.ui.keyboard.isErasing
 import com.kingzcheung.xime.ui.keyboard.isPen
+import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -140,6 +143,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.IdentityHashMap
 
 private const val TRAINING_TAG = "HandwritingTraining"
 
@@ -161,6 +165,16 @@ internal fun textPrompts(text: String): List<TrainingPrompt> {
 private fun TrainingBank.isExternal() =
     this == TrainingBank.MathFormula || this == TrainingBank.Japanese || this == TrainingBank.English ||
         this == TrainingBank.Chinese
+
+/**
+ * 训练点换成笔迹渲染的点：坐标、时间照搬，时间就是训练点自带的毫秒数（相对本样本首次落笔，
+ * 毛笔的速度提按就靠它）。
+ *
+ * 笔触标记一律按手指：[TrainingPoint] 没有压感，标成手写笔会让毛笔走「压力恒为满值」那条分支
+ * 一路粗到底，速度带来的提按就看不出来了；按手指才能看到按笔速变化的粗细。
+ */
+private fun TrainingPoint.toStrokePoint(): StrokePoint =
+    StrokePoint(x = x, y = y, timeMs = t, pen = false)
 
 /** 三星 S Pen 插拔广播（粘性），extra 为 true 表示笔已插回。 */
 private const val SPEN_INSERT_ACTION = "com.samsung.pen.INSERT"
@@ -858,6 +872,20 @@ private fun HandwritingTrainingBody(
     var canvasSize by remember { mutableStateOf(0 to 0) }
     val density = LocalDensity.current.density
     val eraserRadiusPx = with(LocalDensity.current) { PenEraser.Radius.toPx() }
+    // 笔迹和手写板同源：样式、颜色、粗细倍率都读同一份输入偏好。
+    val inkPrefs = rememberKeyboardInputPreferences()
+    // 画板的底是它自己的纸面（比页面更亮的那一块），主题墨色按它算，不拿键盘底色。
+    val paperColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    // 「跟随主题」的墨色这一句必须在外面无条件执行，不能放进「用户选没选颜色」的分支。
+    val themeInkColor = rememberHandwritingInk(paperColor)
+    // 用户选了颜色就原样用，不做对比度修正；没选（null）才落到主题墨色。
+    val inkColor = inkPrefs.handwritingInkColor?.let { Color(it.toInt()) } ?: themeInkColor
+    val inkStyle = inkPrefs.handwritingInkStyle
+    val inkParams = StrokeStyleParams(widthScale = inkPrefs.handwritingInkWidth)
+    // 已完成笔迹的路径缓存：DrawScope 里 remember 不了，在 composition 里拿着传进去。
+    val strokePaths = remember { StrokePathCache() }
+    // 训练点转成渲染点的结果，按训练笔对象引用记账，见画板里的用法。
+    val convertedStrokes = remember { IdentityHashMap<TrainingStroke, List<StrokePoint>>() }
     val stylusPresence = remember { StylusPresence() }
     // 用笔时手指不出墨迹（仍可点按钮）：本次进入后笔碰过画板才算在用笔；笔插回笔仓后恢复手指书写。
     // 笔只是拔出来、还没在画板上写过时不拦手指（和输入法手写板一样）：以前拔出就拦，用手指写什么都不出，
@@ -1226,15 +1254,16 @@ private fun HandwritingTrainingBody(
             }
 
             // 画板
-            val inkColor = MaterialTheme.colorScheme.onSurface
+            // 橡皮圈照旧用主题正文色，不跟笔迹颜色走。
+            val ringColor = MaterialTheme.colorScheme.onSurface
             val guideColor = MaterialTheme.colorScheme.outlineVariant
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             // 橡皮圈单独一层：只有这层随笔移动重画
             Canvas(Modifier.matchParentSize().zIndex(1f)) {
                 eraserAt.value?.let { c ->
-                    drawCircle(inkColor.copy(alpha = 0.10f), radius = eraserRadiusPx, center = c)
+                    drawCircle(ringColor.copy(alpha = 0.10f), radius = eraserRadiusPx, center = c)
                     drawCircle(Color.Black.copy(alpha = 0.5f), radius = eraserRadiusPx, center = c, style = Stroke(width = 3.dp.toPx()))
-                    drawCircle(inkColor, radius = eraserRadiusPx, center = c, style = Stroke(width = 1.5.dp.toPx()))
+                    drawCircle(ringColor, radius = eraserRadiusPx, center = c, style = Stroke(width = 1.5.dp.toPx()))
                 }
             }
             Canvas(
@@ -1242,7 +1271,7 @@ private fun HandwritingTrainingBody(
                     .matchParentSize()
                     .clip(RoundedCornerShape(12.dp))
                     // 画板跟页面分得开：浅色是白纸加一圈描边，深色是更深的底加描边（原来半透明 surfaceVariant 在浅色下灰底灰页看不清边）。
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .background(paperColor)
                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
                     .testTag("training-board")
                     .onSizeChanged { canvasSize = it.width to it.height }
@@ -1375,20 +1404,21 @@ private fun HandwritingTrainingBody(
                 // 一条浅色基线辅助对齐，不影响数据
                 val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f))
                 drawLine(guideColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), pathEffect = dash)
-                val width = 3.5.dp.toPx()
-                fun render(points: List<TrainingPoint>, color: Color) {
-                    if (points.isEmpty()) return
-                    if (points.size == 1) {
-                        drawCircle(color, radius = width / 2, center = Offset(points[0].x, points[0].y)); return
-                    }
-                    val path = Path().apply {
-                        moveTo(points[0].x, points[0].y)
-                        for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
-                    }
-                    drawPath(path, color, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // 已完成的笔按训练笔对象引用取转换结果：同一笔在多次重组里拿到同一个点列表对象，
+                // 缓存才能按引用认出「这一笔没动」；每帧新建列表会让缓存整体失效。
+                val done = strokes.map { stroke ->
+                    convertedStrokes.getOrPut(stroke) { stroke.points.map { it.toStrokePoint() } }
                 }
-                for (s in strokes) render(s.points, inkColor)
-                render(currentStroke, inkColor)
+                // 正在写的这一笔每帧都在长，现转即可，本来也缓存不住。
+                renderStrokes(
+                    strokes = done,
+                    currentStroke = currentStroke.map { it.toStrokePoint() },
+                    color = inkColor,
+                    strokeAlphas = null,
+                    cache = strokePaths,
+                    style = inkStyle,
+                    params = inkParams,
+                )
             }
             } // 画板 Box
 

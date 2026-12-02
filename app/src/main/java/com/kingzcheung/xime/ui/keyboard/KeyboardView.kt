@@ -1070,7 +1070,7 @@ fun KeyboardView(
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。
     val panelsSeeKeyboardBackground = panelSeesKeyboardBackground(inputPreferences.frostedGlass.enabled,
         themeScheme.keyboardBackground)
-    // 全屏手写时表情、编辑(方向)等面板回到平时键盘的大小（11-05），不再铺满整个屏幕。
+    // 全屏手写时表情、编辑(方向)等面板回到手写页非全屏时的大小（11-05），不再铺满整个屏幕。
     val handwritingOverlaySlot = handwritingPanelSlot(state.handwritingExpanded, state.handwritingNormalHeightDp,
         state.handwritingControlsWidthDp, state.handwritingControlsOffsetX, state.keyboardWidthDp, state.keyboardHeightDp)
     val floatingBottomClearance = remember(state.isFloatingMode) { mutableFloatStateOf(0f) }
@@ -1269,6 +1269,8 @@ fun KeyboardView(
         temporaryExtraHeightDp = clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
             state.clipboardSearchInline) + state.preeditStripDp,
+        // 拖角调的是键盘本身：面板多出来的这一截不参与拖动。
+        panelExtraHeightDp = state.keyboardPanelExtraHeightDp,
         bottomContentPaddingDp = renderedBottomPaddingDp,
         bottomKeyClearance = floatingBottomClearance,
         fixedWidthDp = state.fixedWidthDp,
@@ -1296,7 +1298,16 @@ fun KeyboardView(
         // 普通悬浮：亮着的四角角标拖动即调大小，点一下打开调节界面。剪贴板搜索临时撑高卡片时不调。
         onCornerResize = callbacks.onFloatingKeyboardResize?.takeIf {
             state.isFloatingMode && !resizeActive && !state.clipboardSearchVisible && !state.handwritingExpanded
-        }?.let { save -> { g: ResizeGeometry -> save(g.widthDp, g.heightDp, g.horizontalOffsetDp, g.bottomOffsetDp) } },
+        }?.let { save ->
+            { g: ResizeGeometry ->
+                // 拖动中卡片照旧画着面板那一截，几何里的高度也带着它；存下来的是主体高度，
+                // 所以先扣掉面板额外高度，再按主体高度的范围夹一次，免得收起面板后键盘还停在拖面板时的高度。
+                // 宽度与偏移照旧。
+                val bodyHeightDp = floatingCornerResizeBodyHeight(
+                    g.heightDp, state.keyboardPanelExtraHeightDp, hostHeightDp, hostLandscape)
+                save(g.widthDp, bodyHeightDp, g.horizontalOffsetDp, g.bottomOffsetDp)
+            }
+        },
         cornerResizeAspect = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind),
         cornerResizeHeightOnly = inputPreferences.splitKeyboardEnabled &&
             supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode),
@@ -1305,6 +1316,7 @@ fun KeyboardView(
         sidesFilled = inputPreferences.fillBlankAreas && !state.handwritingExpanded,
     ) {
         // 候选栏随键盘半速放大：按卡片实际尺寸算，调节尺寸时跟着预览走；剪贴板上拉和搜索时卡片临时变高，不跟。
+        // 放大基数的高度用「实测盒高」与主体键盘高度里较小的那个，见下面 onSizeChanged；面板撑高的那一截不算候选栏。
         val barScaleFrozen = LocalClipboardPanelExpansion.current != null || state.clipboardSearchVisible
         val candidateBarScaleState = remember {
             mutableFloatStateOf(candidateBarScale(
@@ -1323,8 +1335,14 @@ fun KeyboardView(
             .then(if (contentPaint == null) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
             .inlineQuickActionGestures(inlineEditor).onSizeChanged { size ->
             if (!barScaleFrozen && size.width > 0 && size.height > 0) {
+                val boxHeightDp = size.height / resizeControlDensity.density - renderedBottomPaddingDp
+                // 高度取实测盒高与主体键盘高度里较小的那个：手写、语音、数字页这些面板可以把盒子撑得比键盘本身高
+                // （最多到键盘的 160%，手写 200%），只按实测高度算候选栏就会跟着放大，候选栏一高又把面板起点往下推，
+                // 面板白白少一排。调节尺寸时实测盒高就是预览高度，主体高度也跟着预览走，取较小者两边都不误；
+                // 刚起来还没算出主体高度（0）时退回实测值。
+                val bodyHeightDp = state.keyboardBodyHeightDp.takeIf { it > 0 }?.toFloat()
                 candidateBarScaleState.floatValue = candidateBarScale(size.width / resizeControlDensity.density,
-                    size.height / resizeControlDensity.density - renderedBottomPaddingDp)
+                    if (bodyHeightDp != null) minOf(boxHeightDp, bodyHeightDp) else boxHeightDp)
             }
         }) {
         if (backgroundMotion != null && backgroundImageSlot != null) {
@@ -2862,6 +2880,8 @@ fun KeyboardView(
                             expanded = state.handwritingExpanded,
                             expandedControlsWidthDp = state.handwritingControlsWidthDp,
                             expandedControlsOffsetX = state.handwritingControlsOffsetX,
+                            // 底排按键按主体键盘高度算，不用现在这份（含面板额外高度）的可用高度。
+                            bodyHeightDp = state.keyboardBodyHeightDp,
                             expandedCandidateBar = {
                                 KeyboardCandidateBar(
                                     underlyingPage,

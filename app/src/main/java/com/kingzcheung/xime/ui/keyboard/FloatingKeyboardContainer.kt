@@ -123,6 +123,12 @@ internal fun FloatingKeyboardContainer(
     contentHeightDp: Int,
     /** [contentHeightDp] 里临时撑高的那截（剪贴板搜索、拼音条），算按比例缩小时不算它。 */
     temporaryExtraHeightDp: Int = 0,
+    /**
+     * 面板比主体键盘多出来的那一截（dp）：画在键盘上面，卡片总高含它。
+     * 拖角调的是键盘本身，起手和保存都要把它扣掉；面板关着、全屏手写、剪贴板拉满、实体键盘条、
+     * 语音收起、调节尺寸时为 0（这几种情况的高度各有各的来源）。
+     */
+    panelExtraHeightDp: Int = 0,
     backgroundColor: Color = Color.Transparent,
     /** 拖动条颜色；KeyboardView 按主题背景与文字色算好传入，未传时按调色板折中。 */
     dragIndicatorColor: Color? = null,
@@ -303,6 +309,10 @@ internal fun FloatingKeyboardContainer(
         val restingRotation = if (rotatedRect != null) rotationDegrees.coerceIn(
             -FLOATING_ROTATION_MAX_DEGREES, FLOATING_ROTATION_MAX_DEGREES) else 0f
         val baseRect = rotatedRect ?: normalRect
+        // 拖角调的是键盘本身：面板画在键盘上面，起手先把它从卡片顶边扣掉（底边不动，按键不挪位置）。
+        // 不扣的话初始高度就超过手柄的高度上限（宿主七成减拖条），第一像素被夹住，卡片当场矮一截。
+        val cornerPanelExtraPx = panelExtraHeightDp.coerceAtLeast(0) * density.density
+        val cornerBodyRect = baseRect.cornerResizeBodyRect(cornerPanelExtraPx)
         // 转着的卡片不参与贴底恢复固定：底部本来就允许略出屏，贴底不代表想变回固定。
         val destination = dockTarget?.takeIf { it.widthDp > 0 && it.contentHeightDp > 0 && rotatedRect == null }
             ?.rectInHost(maxWidth.value * density.density, maxHeight.value * density.density, density.density)
@@ -546,7 +556,8 @@ internal fun FloatingKeyboardContainer(
         DisposableEffect(Unit) { onDispose { currentOnCornerHandles(emptyList()) } }
         if (cornersActive) {
             val configuration = LocalConfiguration.current
-            val currentCardRect by rememberUpdatedState(baseRect)
+            val currentBodyRect by rememberUpdatedState(cornerBodyRect)
+            val currentPanelExtraPx by rememberUpdatedState(cornerPanelExtraPx)
             val currentOnCornerResize by rememberUpdatedState(onCornerResize)
             val currentOnCornerTap by rememberUpdatedState(onCornerTap)
             val currentAspect by rememberUpdatedState(cornerResizeAspect)
@@ -568,7 +579,7 @@ internal fun FloatingKeyboardContainer(
                                 val down = awaitFirstDown()
                                 down.consume()
                                 highlight.held = true
-                                val start = currentCardRect
+                                val start = currentBodyRect
                                 val limits = floatingCornerResizeLimits(start, hostWidthPx, hostHeightPx, bottomInsetPx,
                                     configuration.screenWidthDp, configuration.screenWidthDp > configuration.screenHeightDp,
                                     density.density, minOf(configuration.screenWidthDp, configuration.screenHeightDp),
@@ -580,7 +591,8 @@ internal fun FloatingKeyboardContainer(
                                     val (next, shown) = floatingCornerResizeStep(start, raw, handle, dx, dy, limits,
                                         currentAspect, currentHeightOnly, density.density)
                                     raw = next
-                                    cornerRect = shown
+                                    // 拖动中卡片照旧画着面板那一截，只有手指在调的是键盘本身。
+                                    cornerRect = shown.cornerResizeCardRect(currentPanelExtraPx)
                                     resized = true
                                 }
                                 try {

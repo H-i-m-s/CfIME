@@ -61,7 +61,18 @@ data class KeyboardUiState(
     val handwritingExpanded: Boolean = false,
     val handwritingControlsWidthDp: Int = 0,
     val handwritingControlsOffsetX: Int = 0,
-    /** 平时（不全屏）键盘的高度：全屏手写时表情、编辑等面板按这个高度放在底部。 */
+    /** 主体键盘的高度（不含面板多出来的那一截，拖动决定的那一个）：手写页底部按键行按它的比例算。 */
+    val keyboardBodyHeightDp: Int = 0,
+    /**
+     * 当前面板比主体键盘多出来的那一截（dp）：[keyboardHeightDp] 里含它，[keyboardBodyHeightDp] 里不含。
+     * 拖角调大小时按主体键盘高度起手与保存，用它把这一截扣掉。全屏手写、剪贴板拉满、实体键盘条、
+     * 语音收起、尺寸调节时为 0（这几种情况的高度各有各的来源，不能拿两个高度相减现算）。
+     */
+    val keyboardPanelExtraHeightDp: Int = 0,
+    /**
+     * 手写页在非全屏时的高度（手写面板按自己的百分比算，没调过就是主体高度）：
+     * 全屏手写时表情、编辑等面板按这个高度放在底部，从手写页切到别处时应用也让出这一层。
+     */
     val handwritingNormalHeightDp: Int = 0,
     val clipboardImagesExpanded: Boolean = false,
     val keyboardHeightDp: Int = 0,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.twotone.Dialpad
+import androidx.compose.material.icons.twotone.Height
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material.icons.twotone.FormatListNumbered
 import androidx.compose.material.icons.twotone.FormatColorFill
@@ -222,6 +223,11 @@ private fun LayoutDisplayPage(
                     SettingsItem(Icons.TwoTone.AspectRatio, keyboardPanelTitle(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.RESIZE),
                         "高度、宽度、悬浮、透明度",
                         onClick = { onOpenLayout(SettingsRoutes.KeyboardResize) }, showArrow = true)
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    // 面板高度（12-02）：手写、剪贴板、表情等页面各自比主体键盘高多少，按百分比跟着键盘高度走，
+                    // 所以放在「键盘尺寸与位置」旁边，调完键盘高度不用再进来重设。
+                    SettingsItem(Icons.TwoTone.Height, "面板高度", "手写、剪贴板、表情等面板各自的高度",
+                        onClick = { onOpenLayout(SettingsRoutes.PanelHeight) }, showArrow = true)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingsItem(Icons.TwoTone.VerticalAlignBottom, "底部留白校准", "调整键盘底排的高度",
                         onClick = { openPage("bottom_gap") }, showArrow = true)

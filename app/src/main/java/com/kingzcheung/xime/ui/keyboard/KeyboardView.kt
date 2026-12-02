@@ -1305,6 +1305,7 @@ fun KeyboardView(
         sidesFilled = inputPreferences.fillBlankAreas && !state.handwritingExpanded,
     ) {
         // 候选栏随键盘半速放大：按卡片实际尺寸算，调节尺寸时跟着预览走；剪贴板上拉和搜索时卡片临时变高，不跟。
+        // 放大基数的高度用「实测盒高」与主体键盘高度里较小的那个，见下面 onSizeChanged；面板撑高的那一截不算候选栏。
         val barScaleFrozen = LocalClipboardPanelExpansion.current != null || state.clipboardSearchVisible
         val candidateBarScaleState = remember {
             mutableFloatStateOf(candidateBarScale(
@@ -1323,8 +1324,14 @@ fun KeyboardView(
             .then(if (contentPaint == null) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
             .inlineQuickActionGestures(inlineEditor).onSizeChanged { size ->
             if (!barScaleFrozen && size.width > 0 && size.height > 0) {
+                val boxHeightDp = size.height / resizeControlDensity.density - renderedBottomPaddingDp
+                // 高度取实测盒高与主体键盘高度里较小的那个：手写、语音、数字页这些面板可以把盒子撑得比键盘本身高
+                // （最多到键盘的 160%，手写 200%），只按实测高度算候选栏就会跟着放大，候选栏一高又把面板起点往下推，
+                // 面板白白少一排。调节尺寸时实测盒高就是预览高度，主体高度也跟着预览走，取较小者两边都不误；
+                // 刚起来还没算出主体高度（0）时退回实测值。
+                val bodyHeightDp = state.keyboardBodyHeightDp.takeIf { it > 0 }?.toFloat()
                 candidateBarScaleState.floatValue = candidateBarScale(size.width / resizeControlDensity.density,
-                    size.height / resizeControlDensity.density - renderedBottomPaddingDp)
+                    if (bodyHeightDp != null) minOf(boxHeightDp, bodyHeightDp) else boxHeightDp)
             }
         }) {
         if (backgroundMotion != null && backgroundImageSlot != null) {

@@ -255,6 +255,9 @@ internal fun OnlineSpeechApiSection() {
     var appId by remember { mutableStateOf(saved.appId) }
     var bodyTemplate by remember { mutableStateOf(saved.bodyTemplate) }
     var textPath by remember { mutableStateOf(saved.textPath) }
+    var enableDdc by remember { mutableStateOf(saved.enableDdc) }
+    var useHotwords by remember { mutableStateOf(saved.useHotwords) }
+    var useDialogContext by remember { mutableStateOf(saved.useDialogContext) }
     var expanded by remember { mutableStateOf(saved.bodyTemplate.isNotBlank() || api.presets.none { it.url == saved.baseUrl && it.model == saved.model }) }
     var menu by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(api.presets.none { it.url == saved.baseUrl }) }
@@ -293,7 +296,20 @@ internal fun OnlineSpeechApiSection() {
             else !SettingsPreferences.isSttUseLocal(context) && routeReady(route))
     }
     fun save() {
-        api.save(context, com.kingzcheung.xime.speech.OnlineSpeechApi.Config(baseUrl, apiKey, model, appId, bodyTemplate, textPath))
+        api.save(
+            context,
+            com.kingzcheung.xime.speech.OnlineSpeechApi.Config(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                appId = appId,
+                bodyTemplate = bodyTemplate,
+                textPath = textPath,
+                useHotwords = useHotwords,
+                useDialogContext = useDialogContext,
+                enableDdc = enableDdc,
+            ),
+        )
         status = api.status(context)
         configured = api.isConfigured(context)
         if (route == api.BUILTIN_ID && !configured && preferOnline) {
@@ -427,6 +443,17 @@ internal fun OnlineSpeechApiSection() {
                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
+        }
+        if (volcengine) {
+            SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "口语顺滑（去口水词）",
+                subtitle = "清理「嗯、啊、那个」等口水词并顺滑口误；需要逐字听写时关闭",
+                checked = enableDdc, onCheckedChange = { enableDdc = it; save() })
+            SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "在线语音使用个人热词",
+                subtitle = "仅向火山官方接口随请求附带少量常用专名与纠错词（无痕与密码框自动关闭）",
+                checked = useHotwords, onCheckedChange = { useHotwords = it; save() })
+            SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "在线语音使用输入框前文",
+                subtitle = "附带光标前约一句（最多 64 字）辅助识别同音词（无痕与密码框自动关闭）",
+                checked = useDialogContext, onCheckedChange = { useDialogContext = it; save() })
         }
         if (routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
             subtitle = "在线识别失败或没有网络时改用本地模型",

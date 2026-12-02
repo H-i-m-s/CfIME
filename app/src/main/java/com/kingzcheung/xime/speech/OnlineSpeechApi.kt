@@ -53,6 +53,8 @@ object OnlineSpeechApi {
     private const val KEY_USE_HOTWORDS = "use_hotwords"
     /** 把输入框前文当对话上下文发给火山（默认开）。 */
     private const val KEY_USE_DIALOG_CONTEXT = "use_dialog_context"
+    /** 口语顺滑：让火山清掉口水词、顺滑口误（默认开）。 */
+    private const val KEY_ENABLE_DDC = "enable_ddc"
     private const val SAMPLE_RATE = 16000
     internal const val MAX_ONLINE_HOTWORDS = 16
     /** 粗略估算的总 token 预算，明显低于一遍流式接口 100 的上限。 */
@@ -61,7 +63,7 @@ object OnlineSpeechApi {
 
     data class Config(val baseUrl: String, val apiKey: String, val model: String, val appId: String = "",
         val bodyTemplate: String = "", val textPath: String = "", val useHotwords: Boolean = true,
-        val useDialogContext: Boolean = true)
+        val useDialogContext: Boolean = true, val enableDdc: Boolean = true)
 
     /**
      * 开口那一刻的输入态：光标前已经打的字、是不是隐私输入框，以及调用方已经备好的热词与对话上下文。
@@ -119,7 +121,8 @@ object OnlineSpeechApi {
             cleanToken(it?.getString(KEY_APP_ID, "").orEmpty()),
             it?.getString("body_template", "").orEmpty(), it?.getString("text_path", "").orEmpty(),
             it?.getBoolean(KEY_USE_HOTWORDS, true) ?: true,
-            it?.getBoolean(KEY_USE_DIALOG_CONTEXT, true) ?: true)
+            it?.getBoolean(KEY_USE_DIALOG_CONTEXT, true) ?: true,
+            it?.getBoolean(KEY_ENABLE_DDC, true) ?: true)
     }
 
     private val URL_IN_TEXT = Regex("(?i)(?:https?|wss?)://[^\\s•·，。、；;,\"'<>()（）]+")
@@ -140,6 +143,7 @@ object OnlineSpeechApi {
             ?.putString("body_template", config.bodyTemplate.trim())?.putString("text_path", config.textPath.trim())
             ?.putBoolean(KEY_USE_HOTWORDS, config.useHotwords)
             ?.putBoolean(KEY_USE_DIALOG_CONTEXT, config.useDialogContext)
+            ?.putBoolean(KEY_ENABLE_DDC, config.enableDdc)
             ?.remove(KEY_STATUS)?.apply()
     }
 
@@ -319,6 +323,7 @@ object OnlineSpeechApi {
         val personal = speechContext?.takeIf { !it.sensitive }
         return VolcengineSpeechApi.optionsForEndpoint(
             url = config.baseUrl,
+            enableDdc = config.enableDdc,
             hotwords = if (config.useHotwords) personal?.hotwords.orEmpty() else emptyList(),
             dialogContext = if (config.useDialogContext) personal?.dialogContext.orEmpty() else "",
         )

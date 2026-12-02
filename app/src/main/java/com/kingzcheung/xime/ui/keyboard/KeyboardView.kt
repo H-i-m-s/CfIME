@@ -95,6 +95,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
+import com.kingzcheung.xime.handwriting.StrokePathCache
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.keyboard.GestureAction
@@ -2248,6 +2249,8 @@ fun KeyboardView(
             val candidateStrokeInk = remember { androidx.compose.runtime.mutableStateListOf<com.kingzcheung.xime.handwriting.StrokePoint>() }
             var candidateStrokeRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             val candidateStrokeInkColor = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
+            // 这条路径上只有正在写的那一笔，已完成笔迹始终是空的；缓存照规矩由 composition 持有。
+            val candidateStrokePaths = remember { StrokePathCache() }
             fun updateCandidateStrokeInk(point: androidx.compose.ui.geometry.Offset?) {
                 if (point == null) candidateStrokeInk.clear()
                 else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
@@ -2355,7 +2358,7 @@ fun KeyboardView(
                     drawContent()
                     if (candidateStrokeInk.isNotEmpty()) {
                         renderStrokes(emptyList(), candidateStrokeInk,
-                            candidateStrokeInkColor, transparentPaper = true)
+                            candidateStrokeInkColor, transparentPaper = true, cache = candidateStrokePaths)
                     }
                 }) {
             val isMainKeyboard = underlyingPage is KeyboardPage.Main

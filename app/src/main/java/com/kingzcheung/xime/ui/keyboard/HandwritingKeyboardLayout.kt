@@ -50,6 +50,7 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.handwriting.HandwritingStrokeFx
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.renderStrokes
+import com.kingzcheung.xime.handwriting.StrokePathCache
 import com.kingzcheung.xime.handwriting.INK_FADE_FLOOR
 import com.kingzcheung.xime.handwriting.INK_FADE_MS
 import com.kingzcheung.xime.handwriting.INK_FADE_STEP
@@ -189,6 +190,8 @@ fun HandwritingKeyboardLayout(
     val currentVisualMetrics = LocalKeyboardKeyVisualMetrics.current
     val inkColor = rememberHandwritingInk(panelBackgroundColor)
     val penInkColor = rememberSPenInk(panelBackgroundColor)
+    // 已完成笔迹的路径缓存：画布在 DrawScope 里 remember 不了，得在 composition 里拿着再传进去。
+    val strokePaths = remember { StrokePathCache() }
     val scope = rememberCoroutineScope()
     val keyAction by rememberUpdatedState(onKeyPress)
     val newCharacter by rememberUpdatedState(onNewCharacter)
@@ -417,6 +420,7 @@ fun HandwritingKeyboardLayout(
                     color = inkColor,
                     transparentPaper = expanded,
                     penColor = penInkColor,
+                    cache = strokePaths,
                     strokeAlphas = if (fadeActive) {
                         val progress = inkFadeProgress.floatValue
                         session.strokes.indices.map { i ->

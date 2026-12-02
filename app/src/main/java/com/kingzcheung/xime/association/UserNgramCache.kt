@@ -69,6 +69,24 @@ class UserNgramCache(context: Context) {
         }
     }
 
+    /** 仅记录前文与本次上屏之间的跨边界 2/3-gram，避免对本次词内部字对重复计数。 */
+    fun recordBoundary(prefix: String, committed: String) {
+        val left = tokenize(prefix).takeLast(2)
+        val right = tokenize(committed).take(2)
+        if (left.isEmpty() || right.isEmpty()) return
+        synchronized(stateLock) {
+            bigramTrie.insert(listOf(left.last(), right.first()))
+            if (left.size >= 2) {
+                trigramTrie.insert(listOf(left[left.size - 2], left.last(), right.first()))
+            }
+            if (right.size >= 2) {
+                trigramTrie.insert(listOf(left.last(), right[0], right[1]))
+            }
+            dirty = true
+            if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+        }
+    }
+
     /** Keyboard hidden: write what was learned since the last save now instead of waiting. */
     fun flush() = synchronized(stateLock) {
         if (!dirty) return@synchronized

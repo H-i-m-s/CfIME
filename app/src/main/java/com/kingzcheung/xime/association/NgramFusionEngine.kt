@@ -75,6 +75,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     fun recordUserInput(text: String) {
         userNgramCache.recordInput(text)
     }
+
+    fun recordUserBoundary(prefix: String, committed: String) {
+        userNgramCache.recordBoundary(prefix, committed)
+    }
     
     /** [afterWholeWord]: see [BaseAssociationModel.predict]; only the corpus table depends on it. */
     fun fuseCandidates(

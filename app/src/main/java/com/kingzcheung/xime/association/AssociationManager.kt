@@ -112,6 +112,11 @@ object AssociationManager {
     
     fun isInitialized(): Boolean = fusionEngine != null
 
+    /** 光标前文与本次上屏词的跨边界字对：只记跨界组合，词内部字对交给整词记录；缓存懒建，没建就静默跳过。 */
+    fun recordBoundary(prefix: String, committed: String) {
+        synchronized(this) { learningCache }?.recordBoundary(prefix, committed)
+    }
+
     /** 个人联想学习落盘的目录：无痕（含密码框、不学习标记的输入框）与联想关闭时一律不记，返回 null。 */
     private fun personalAssociationDir(ctx: Context): java.io.File? {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return null

@@ -57,6 +57,20 @@ class EmojiCapabilitiesTest {
         assertTrue(!caps.supportsSearch)
         assertNull(caps.columns)
         assertNull(caps.itemHeightDp)
+        assertNull("老插件不声明 group 即不新开一级", caps.group)
+        assertEquals("emoji", caps.panel)
+    }
+
+    @Test
+    fun `group 与 panel 归一：空白组合并、panel 大小写不敏感并回落`() {
+        assertNull(PluginCapabilities.EmojiCapabilities.normalizeGroup(null))
+        assertNull(PluginCapabilities.EmojiCapabilities.normalizeGroup("  "))
+        assertEquals("表情包", PluginCapabilities.EmojiCapabilities.normalizeGroup(" 表情包 "))
+
+        assertEquals("emoji", PluginCapabilities.EmojiCapabilities.normalizePanel(null))
+        assertEquals("emoji", PluginCapabilities.EmojiCapabilities.normalizePanel("不认识"))
+        assertEquals("kaomoji", PluginCapabilities.EmojiCapabilities.normalizePanel("Kaomoji"))
+        assertEquals("emoji", PluginCapabilities.EmojiCapabilities.normalizePanel("EMOJI"))
     }
 
     @Test

@@ -76,7 +76,9 @@ sealed interface CandidateBarState {
                         extractedCount = clipboardExtractedCount.coerceIn(0, candidates.size))
                 isCalculatorActive && hasCandidates ->
                     Calculator(candidates = candidates, comments = candidateComments)
-                isComposing && (hasCandidates || hasInput) ->
+                // 拆字模式即使没有候选、编码也还空着，也算组字态：进入的那一帧两样都是空的，
+                // 掉到 Idle 就变成工具栏那一排图标，候选栏里连个「拆字」标签都没处画。
+                isComposing && (hasCandidates || hasInput || radicalLookup) ->
                     ChineseCandidates(
                         candidates = candidates,
                         comments = candidateComments,

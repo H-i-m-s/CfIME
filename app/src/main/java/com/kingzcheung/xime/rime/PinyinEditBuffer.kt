@@ -12,6 +12,11 @@ data class PinyinEditSession(
     val isT9: Boolean,
     val t9RemainingDigits: String = "",
     val t9SelectionCount: Long = 0,
+    /**
+     * 用户自己打的断点：第几个字母之后断开（0 是开头，等于字母数时是末尾），升序去重。
+     * 打开编辑框时文本里的 ' 全是引擎算出来的自动分隔，不在这里；只有用户插入的才算。
+     */
+    val userBoundaries: List<Int> = emptyList(),
 ) {
     private val active = java.util.concurrent.atomic.AtomicBoolean(true)
     internal fun invalidate() { active.set(false) }
@@ -180,6 +185,41 @@ internal fun merged14TapKey(group: String): String = if (group.length > 1) group
 
 /** Nine-key code and its displayed reading match key for key; syllable delimiters are not keys. */
 internal fun codeKeysBefore(text: String, caret: Int): Int = text.take(caret.coerceAtLeast(0)).count { it != '\'' }
+
+/** [text] 里 [offset] 前面有几个编码字母（分隔符不算）；用户断点就按这个序号记。 */
+internal fun codeLettersBefore(text: String, offset: Int): Int =
+    text.take(offset.coerceIn(0, text.length)).count { it != '\'' }
+
+/** [text] 里一共有几个编码字母（分隔符不算）。 */
+internal fun codeLetterCount(text: String): Int = text.count { it != '\'' }
+
+/**
+ * 只留用户断点的编码串：丢掉 [code] 里所有的分隔符，再在 [boundaries] 这些字母之后补回 '。
+ * 引擎按「字母 + 用户断点」整串重算，它自己算出来的自动分隔不再跟着编码一起送进去，
+ * 否则用户插入的断点和自动断点地位相同，插一个就多一个（siha → sih'a → si'h'a）。
+ */
+internal fun userBoundaryCode(code: String, boundaries: List<Int>): String = buildString {
+    if (0 in boundaries) append('\'')
+    var letters = 0
+    code.forEach { character ->
+        if (character == '\'') return@forEach
+        append(character)
+        letters++
+        if (letters in boundaries) append('\'')
+    }
+}
+
+/**
+ * 在 [offset] 处插一个字母时，位置正好等于它的断点要不要一起后移。
+ * 光标紧跟在分隔符后面，说明用户站在断点右边，插进去的字母在断点之后，断点不动；
+ * 光标贴在前一个字母后面，新字母落在断点之前，断点跟着后移。
+ */
+internal fun userBoundaryShiftPoint(text: String, offset: Int): Int =
+    codeLettersBefore(text, offset) + if (offset > 0 && text[offset - 1] == '\'') 1 else 0
+
+/** 字母数变了以后，序号不小于 [at] 的断点整体挪 [count] 位；越界的丢掉。 */
+internal fun shiftedUserBoundaries(boundaries: List<Int>, at: Int, count: Int, letters: Int): List<Int> =
+    boundaries.map { if (it >= at) it + count else it }.filter { it in 0..letters }.distinct().sorted()
 
 /** Offset just after the first [keys] keys of [text]; 0 for none, the end when it has fewer. */
 internal fun offsetAfterCodeKeys(text: String, keys: Int): Int {

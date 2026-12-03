@@ -1,9 +1,14 @@
 package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.rime.PinyinEditBuffer
+import com.kingzcheung.xime.rime.codeLetterCount
+import com.kingzcheung.xime.rime.codeLettersBefore
 import com.kingzcheung.xime.rime.editOffset
 import com.kingzcheung.xime.rime.PinyinEditSession
 import com.kingzcheung.xime.rime.PinyinEditDisplay
+import com.kingzcheung.xime.rime.shiftedUserBoundaries
+import com.kingzcheung.xime.rime.userBoundaryCode
+import com.kingzcheung.xime.rime.userBoundaryShiftPoint
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,6 +112,8 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     multiTap.reset()
                     liveOwner = session
                     liveSession = session
+                    // 编辑框自己打的断点：inline 光标帧（服务层）重建时要一起带上。
+                    service.preeditUserBoundaries = session?.userBoundaries.orEmpty()
                     if (movedResult != null && session != null) {
                         if (session.isT9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
                         service.sessionController.updateUIWithResult(movedResult, updateInputBoxComposition = false)
@@ -129,9 +136,15 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
             var text = session.text
             var caret = (selection ?: session.caret).coerceIn(0, text.length)
             if (selection != null && key == null && replacement == null) caret = snapDoublePinyin(session, caret, 0)
+            // 笔画编码里的 ' 就是编码（分词号，一个分词号一个未知字），不当分隔符用，也不记断点。
+            val stroke = PinyinEditBuffer.isStrokeCode(session.schemaId)
+            // 用户自己打的断点（字母序号）；打开时是空的，里面只有用户插入的那些。
+            var boundaries = if (session.isT9 || stroke) emptyList() else session.userBoundaries
             // 14 键：与编辑缓冲逐字对齐的按键（合并键大写），删改时跟着改，送进引擎的是它而不是显示的读音。
             val merged14 = !session.isT9 && com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout ==
                 com.kingzcheung.xime.settings.InputLayout.MERGED14
+            val groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(session.schemaId)?.rows?.flatten()
+                ?: if (merged14) com.kingzcheung.xime.rime.merged14Groups else emptyList()
             var keys = if (merged14) com.kingzcheung.xime.rime.merged14KeysOf(text,
                 session.expectedInput.drop(session.protectedInput.length)) ?: text else null
             // 编码中间点了 14 键的合并键（qw）：插在光标处，仍是合并键，不关掉编辑。
@@ -159,6 +172,10 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 }
             } else if (letters != null && replacement == null && selection == null) {
                 val edited = multiTap.press(text, caret, letters, eventTime)
+                // 多打一个字母：序号在插入点之后的断点跟着后移（替换掉原有字母时不动）。
+                if (!session.isT9 && !stroke && edited.first.length > text.length)
+                    boundaries = shiftedUserBoundaries(boundaries, userBoundaryShiftPoint(text, caret), 1,
+                        codeLetterCount(edited.first))
                 keys = keys?.let { it.take(edited.second - 1) + edited.first[edited.second - 1] + it.drop(caret) }
                 text = edited.first; caret = edited.second
             } else if (replacement != null) {
@@ -167,6 +184,8 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                         PinyinEditBuffer.keepsSemicolon(session.schemaId), PinyinEditBuffer.isStrokeCode(session.schemaId))
                 keys = keys?.let { text }
                 caret = text.length
+                // 整串换掉，字母序列全变了，旧的断点没有意义。
+                boundaries = emptyList()
             } else if (key?.startsWith("preedit_cursor:") == true) {
                 val movement = key.substringAfter(":")
                 caret = when (movement) {
@@ -189,8 +208,18 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     }
                 }
             } else if (key == "delete") {
-                if (caret > 0) { text = text.removeRange(caret - 1, caret); keys = keys?.removeRange(caret - 1, caret); caret-- }
-                else if (!session.isT9 && session.protectedInput.isEmpty()) {
+                if (caret > 0) {
+                    val removed = text[caret - 1]
+                    text = text.removeRange(caret - 1, caret); keys = keys?.removeRange(caret - 1, caret); caret--
+                    if (!session.isT9 && !stroke) boundaries =
+                        if (removed == '\'') {
+                            // 删的是分隔符：在集合里就是要断点（去掉）；不在集合里是引擎的自动分隔，本来就不进引擎串。
+                            boundaries - codeLettersBefore(text, caret)
+                        } else {
+                            // 删的是字母：序号在它之后的断点跟着前移。
+                            shiftedUserBoundaries(boundaries, codeLettersBefore(text, caret) + 1, -1, codeLetterCount(text))
+                        }
+                } else if (!session.isT9 && session.protectedInput.isEmpty()) {
                     // 光标在编码最前面：编码里没有可删的，删输入框里编码前面的字，编码留着接着打
                     // （11-09 平板：原来删除键在这里没反应）。
                     withContext(Dispatchers.Main) {
@@ -205,6 +234,11 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     else if (mergedTap) com.kingzcheung.xime.rime.merged14TapDisplay(key)
                     else if (PinyinEditBuffer.keepsCase(session.schemaId)) key else key.lowercase()
                 val pressed = if (mergedTap) com.kingzcheung.xime.rime.merged14TapKey(key) else insertion
+                if (!session.isT9 && !stroke) boundaries = if (insertion == "'")
+                    // 用户插入的断点：第几个字母之后（此时 text 还是插入前的）。
+                    (boundaries + codeLettersBefore(text, caret)).distinct().sorted()
+                else shiftedUserBoundaries(boundaries, userBoundaryShiftPoint(text, caret), 1,
+                    codeLetterCount(text) + 1)
                 keys = keys?.let { it.take(caret) + pressed + it.drop(caret) }
                 text = text.take(caret) + insertion + text.drop(caret)
                 caret += insertion.length
@@ -220,12 +254,22 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 if (!PinyinEditBuffer.keepsCase(session.schemaId)) {
                     val trimmed = PinyinEditBuffer.dropLeadingSeparators(text, caret)
                     keys = keys?.let { PinyinEditBuffer.dropLeadingSeparators(it, caret).first }
+                    // 开头的分隔符没了，开头的断点（0）也就没有对应的分隔符了。
+                    if (trimmed.first != text) boundaries = boundaries.filter { it != 0 }
                     text = trimmed.first
                     caret = trimmed.second
                 }
             }
             val engine = service.rimeEngine
-            val changed = text != session.text
+            // 文本没变但用户断点变了也算改了：断点变了送进引擎的编码串就不一样（sih'a 里插入 ' 不改变文本）。
+            val changed = text != session.text || boundaries != session.userBoundaries
+            // 光标前面有几个字母：编码串和重建后的光标都按这个序号换算。
+            val caretLetters = codeLettersBefore(text, caret)
+            // 送进引擎的编码串：字母序列 + 用户断点。文本里其余的 ' 都是引擎自己算的自动分隔，一个都不送，
+            // 否则用户插入的断点和它们地位相同，插一下就多一个（siha → sih'a → si'h'a）。
+            // 笔画编码的 ' 就是编码（分词号），原样留着。
+            val engineCode = if (!changed) null else (com.kingzcheung.xime.settings.CustomKeyboardLayouts.find(session.schemaId)?.encode(text)
+                ?: keys?.takeIf { it.length == text.length } ?: text).let { if (stroke) it else userBoundaryCode(it, boundaries) }
             val result = engine.editPinyinAndReadState {
                 // Candidates follow the caret. Merely moving it must not lock an ambiguous
                 // nine-key reading, so only the engine caret moves; an edit rebuilds the keys first.
@@ -234,16 +278,22 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                     engine.placeT9CodeCaret(com.kingzcheung.xime.rime.codeKeysBefore(text, caret),
                         if (changed) null else session.expectedInput, session.schemaId) { owner.isActive() && isOwnerCurrent(session) }
                 else {
-                    val engineText = if (changed) session.protectedInput + (com.kingzcheung.xime.settings.CustomKeyboardLayouts.find(session.schemaId)?.encode(text)
-                        ?: keys?.takeIf { it.length == text.length } ?: text) else session.expectedInput
-                    val engineCaret = if (changed) caret else PinyinEditDisplay(
-                        session.expectedInput.drop(session.protectedInput.length), session.text, isMerged14 = com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout == com.kingzcheung.xime.settings.InputLayout.MERGED14, groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(session.schemaId)?.rows?.flatten() ?: if (com.kingzcheung.xime.settings.InputProfiles.describe(session.schemaId).layout == com.kingzcheung.xime.settings.InputLayout.MERGED14) com.kingzcheung.xime.rime.merged14Groups else emptyList()).rawOffset(caret)
+                    val engineText = engineCode?.let { session.protectedInput + it } ?: session.expectedInput
+                    val engineCaret = if (engineCode != null) {
+                        if (stroke) caret else com.kingzcheung.xime.rime.offsetAfterCodeKeys(engineCode, caretLetters)
+                    } else PinyinEditDisplay(session.expectedInput.drop(session.protectedInput.length), session.text,
+                        isMerged14 = merged14, groups = groups).rawOffset(caret)
                     // 光标在编码最前面时，候选按整段编码给：Rime 的光标放在 0 时前面没有编码，
                     // 候选是空的，空格选不了字（11-09 平板）。显示的光标仍在最前面。
                     val placedCaret = if (engineCaret == 0) engineText.length - session.protectedInput.length else engineCaret
                     engine.applyPinyinEdit(session.expectedInput, engineText,
                         session.protectedInput.length + placedCaret, session.protectedInput.length,
-                        session.protectedText, session.schemaId, visibleReading = text) { owner.isActive() && isOwnerCurrent(session) }
+                        session.protectedText, session.schemaId,
+                        // 光标后那段的读音带的是「字母 + 用户断点」这一版，
+                        // 旧的自动分隔不能借 restorePreeditTailSeparators 再贴回光标后面。
+                        visibleReading = if (engineCode != null && !stroke) userBoundaryCode(text, boundaries) else text) {
+                        owner.isActive() && isOwnerCurrent(session)
+                    }
                 }
             }
             if (result == null) { withContext(Dispatchers.Main) { reply(null) }; return@enqueue }
@@ -252,10 +302,22 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 val display = PinyinEditDisplay(text, result.preeditText.removePrefix(session.protectedText).trim(), true)
                 caret = display.displayOffset(caret)
                 text = display.text
+            } else if (engineCode != null && !session.isT9 && !stroke) {
+                // 引擎按用户的断点整串重算，文本里原先物化出来的自动分隔已经过期：
+                // 用引擎返回的读音重建编辑文本（引擎这次的切分 + 用户的断点），光标按字母序号映射回来。
+                // 不重建的话编辑框会和引擎对不上，用户还得自己把旧分隔删掉。
+                val suffix = PinyinEditBuffer.normalized(result.inputText.drop(session.protectedInput.length),
+                    PinyinEditBuffer.keepsCase(session.schemaId), PinyinEditBuffer.keepsSemicolon(session.schemaId))
+                val display = PinyinEditDisplay(suffix, result.preeditText.removePrefix(session.protectedText).trim(),
+                    isMerged14 = merged14, groups = groups)
+                text = display.text
+                caret = display.displayOffset(com.kingzcheung.xime.rime.offsetAfterCodeKeys(suffix, caretLetters))
             }
             val next = session.copy(expectedInput = result.inputText, text = text, caret = caret,
+                userBoundaries = boundaries,
                 t9RemainingDigits = if (session.isT9) engine.t9GetRemainingDigits() else "")
             liveSession = next
+            service.preeditUserBoundaries = next.userBoundaries
             withContext(Dispatchers.Main) {
                 if (!owner.isActive() || !isOwnerCurrent(session)) return@withContext
                 if (session.isT9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()

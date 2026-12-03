@@ -295,6 +295,7 @@ internal fun rememberImeKeyboardCallbacks(
                 }
             },
             onDeleteKaomoji = service::deleteKaomojiBeforeCursor,
+            onExpressionSearchPick = service::commitExpressionSearchPick,
             onDeleteText = { count -> service.textCommit.deleteClipboardChars(count) },
             onKeyboardResize = resize@{
                 service.keyboardViewModel.closeOverlay()

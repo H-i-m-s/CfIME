@@ -4,14 +4,17 @@ import android.widget.EditText
 
 /**
  * Where typed and committed text goes: the host editor or one of the keyboard's own editors.
- * Clipboard search types through the tool-panel editor. When both internal flags are set, quick
- * send wins, as the commit and cursor paths always did.
+ * Clipboard search and the emoji panel's search bar both type through the tool-panel editor.
+ * When several internal flags are set, quick send wins, then emoji search, then the panel flags,
+ * as only one of them can be open (each opening drops the others).
  */
 internal sealed interface InputTarget {
     object Host : InputTarget
     data class QuickSend(val code: Boolean) : InputTarget
     object ToolPanel : InputTarget
     object ClipboardSearch : InputTarget
+    /** 表情面板的搜索条：主键盘打的字进搜索框，不上屏到背后的应用。 */
+    object EmojiSearch : InputTarget
 
     val isInternal: Boolean get() = this !== Host
 
@@ -19,19 +22,23 @@ internal sealed interface InputTarget {
     fun editText(): EditText? = when (this) {
         Host -> null
         is QuickSend -> if (code) QuickSendFormCodeEditTextHolder.editText else QuickSendFormEditTextHolder.editText
-        ToolPanel, ClipboardSearch -> ToolPanelEditTextHolder.editText
+        ToolPanel, ClipboardSearch, EmojiSearch -> ToolPanelEditTextHolder.editText
     }
 }
 
 /**
- * The tool-panel focus flag after its field gains or loses view focus. While clipboard search is
- * open its field is the only place keys go, so a lost view focus (switching layout from the
- * toolbar, 10-30) must not send typing to the app behind it; only closing search ends it.
+ * The tool-panel focus flag after its field gains or loses view focus. While clipboard search or
+ * emoji search is open its field is the only place keys go, so a lost view focus (switching layout
+ * from the toolbar, 10-30) must not send typing to the app behind it; only closing search ends it.
  */
-internal fun InputUIState.toolPanelFocusAfter(viewFocused: Boolean): Boolean = viewFocused || clipboardSearchVisible
+internal fun InputUIState.toolPanelFocusAfter(viewFocused: Boolean): Boolean =
+    viewFocused || clipboardSearchVisible || emojiSearchVisible
 
 internal val InputUIState.inputTarget: InputTarget get() = when {
     quickSendFormFocused -> InputTarget.QuickSend(code = quickSendCodeFocused)
+    // 表情搜索排在工具面板前面：它开着时工具面板一定已经关掉了（见 applyEmojiSearchInput），
+    // 这里多一层保险，免得两个开关同时为真时字去了别处。
+    emojiSearchVisible -> InputTarget.EmojiSearch
     toolPanelInputFocused -> if (clipboardSearchVisible) InputTarget.ClipboardSearch else InputTarget.ToolPanel
     else -> InputTarget.Host
 }

@@ -1402,19 +1402,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (service.uiState.value.toolPanelInputFocused) {
             val candState = service.candidateState.value
             val hasComposing = candState.isComposing || candState.inputText.isNotEmpty()
+            // 键盘自己的输入框有三种：剪贴板搜索、表情搜索、AI 工具面板。前两种框里只放筛选用的字，
+            // 回车只把在拼的拼音落成首字母，不提交、不生成；AI 面板的回车才是「提交并生成」。
+            val state = service.uiState.value
+            val filterField = state.clipboardSearchVisible || state.emojiSearchVisible
             when (key) {
                 "enter" -> {
                     if (hasComposing) {
-                        // 组合态：先把拼音提交进面板输入框，再触发生成。剪贴板搜索提交拼音首字母，
+                        // 组合态：先把拼音提交进面板输入框，再触发生成。搜索框（剪贴板、表情）提交拼音首字母，
                         // 与边打边筛同一口径（"di'zhi" → dz）。
                         // 编码以屏上显示的为准（九键高亮换了就是高亮候选的拼音；九键、双字母键不交原始键码）。
-                        val profile = service.uiState.value.inputProfile
+                        val profile = state.inputProfile
                         val shown = candState.shownPreedit(profile)
-                        val input = if (service.uiState.value.clipboardSearchVisible)
+                        val input = if (filterField)
                             com.kingzcheung.xime.clipboard.ClipboardSearch.composingInitials(shown,
                                 com.kingzcheung.xime.clipboard.AndroidPinyinInitials::initialOf)
                         else rawCompositionCommitText(candState.inputText, shown,
-                            isT9Schema(service.uiState.value.currentSchemaId), usesMergedLetterKeys(profile.layout))
+                            isT9Schema(state.currentSchemaId), usesMergedLetterKeys(profile.layout))
                         service.mainHandler.post {
                             if (!service.inputReadiness.accepts(admission)) return@post
                             ToolPanelEditTextHolder.editText?.let { et ->
@@ -1422,7 +1426,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 et.text?.replace(start, et.selectionEnd.coerceAtLeast(start), input)
                                 try { et.setSelection(start + input.length) } catch (_: Exception) {}
                             }
-                            service.rimeEngine.endComposition(isT9Schema(service.uiState.value.currentSchemaId))
+                            service.rimeEngine.endComposition(isT9Schema(state.currentSchemaId))
                             service.candidateState.value = service.candidateState.value.copy(
                                 inputText = "",
                                 preeditText = "",
@@ -1435,8 +1439,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             )
                         }
                     }
+                    // 表情搜索：回车只把在拼的拼音落下（上面那段），没在拼就什么也不做——不上屏、不退出、不生成。
+                    if (state.emojiSearchVisible) return
                     // 排在上面写入拼音的 post 之后：生成要带上最后这段还没上屏的编码（审计 F08）。
-                    if (service.uiState.value.clipboardSearchVisible) service.mainHandler.post { service.submitClipboardSearch() }
+                    if (state.clipboardSearchVisible) service.mainHandler.post { service.submitClipboardSearch() }
                     else service.mainHandler.post {
                         if (service.inputReadiness.accepts(admission)) service.triggerToolPanelGenerate()
                     }
@@ -1468,9 +1474,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     }
                 }
                 else -> {
-                    // The clipboard search field is one line: a hardware Tab (or other control
-                    // character) has nothing to insert there.
-                    if (key.length == 1 && key[0].isISOControl() && service.uiState.value.clipboardSearchVisible) return
+                    // 搜索框、面板输入框都只有一行：实体键盘的 Tab 之类控制字符没地方插。
+                    if (key.length == 1 && key[0].isISOControl() && filterField) return
                     if (key.length == 1) {
                         val isLetter = key.matches(Regex("[a-zA-Z]"))
                         val isChineseMode = !service.uiState.value.isAsciiMode

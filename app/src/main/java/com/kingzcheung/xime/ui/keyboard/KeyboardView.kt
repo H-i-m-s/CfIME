@@ -3514,6 +3514,15 @@ fun KeyboardView(
                         onHapticFeedback = onHapticFeedback,
                         searchOpen = state.emojiSearchVisible,
                         onSearchToggle = { viewModel.toggleEmojiSearch() },
+                        // 搜索态里正在拼的拼音：在结果区里才读，按一下键只重组结果区。
+                        searchComposing = { candidateState.value.let { if (it.isComposing) it.shownPreedit(state.inputProfile) else "" } },
+                        onSearchFocusChange = { focused -> callbacks.onToolPanelFocusChange?.invoke(focused) },
+                        onSearchPick = { text ->
+                            // 点搜索结果：出字的反馈和点表情格一样；字进应用，不进搜索框。
+                            val effect = callbacks.onKeyFeedbackEffect
+                            if (effect != null) effect(text) else onHapticFeedback?.invoke()
+                            callbacks.onExpressionSearchPick?.invoke(text)
+                        },
                     )
                     // 底栏「中文」「123」是 KeyButton，松手震动靠 LocalKeyReleaseFeedback（11-23 平板实测只震一下）；
                     // 符号格是点按（松手才出字、才震），不走这里，不会震两次。

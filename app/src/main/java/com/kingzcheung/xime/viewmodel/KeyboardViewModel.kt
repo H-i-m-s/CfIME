@@ -192,6 +192,11 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         _emojiSearchVisible.value = !_emojiSearchVisible.value
     }
 
+    /** 退出表情搜索（开关归位，不切页）：换面板、收起键盘、换成别的键盘自己的输入框时用。 */
+    fun closeEmojiSearch() {
+        _emojiSearchVisible.value = false
+    }
+
     /** 候选展开页：候选栏的在位展开态（非 Overlay——顶部保持真实候选栏，实时跟随编码/删除）。 */
     private val _candidatePageExpanded = MutableStateFlow(false)
     val candidatePageExpanded: StateFlow<Boolean> = _candidatePageExpanded.asStateFlow()

@@ -1441,6 +1441,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         serviceScope.launch {
             com.kingzcheung.xime.rime.SchemaChangeApplier.finished.collect { schemaController.deploymentFinished(it) }
         }
+        // 表情面板的搜索态：开关在面板那一层（放大镜、搜索条右端），这里跟着它决定按键进哪里。
+        // 也把其他退出路径一并收进来：换面板、收起键盘都会把那个开关关掉，于是只在这一处复原。
+        serviceScope.launch {
+            keyboardViewModel.emojiSearchVisible.collect { applyEmojiSearchInput(it) }
+        }
         initRimeEngine()
         
         serviceScope.launch(Dispatchers.IO) {
@@ -1822,6 +1827,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      */
     internal fun openToolPanel(pluginId: String, sourceText: String? = null, startAction: String? = null) {
         closeQuickSend()
+        // 键盘自己的输入框只有一个：表情搜索开着就先退出（它和面板共用一个输入框持有者），
+        // 退出后的清理走 applyEmojiSearchInput，那里不会把面板的焦点标志清掉。
+        keyboardViewModel.closeEmojiSearch()
         // 翻译栏开着又点了插件按钮：已经写进输入框的译文先定下来
         if (uiState.value.toolPanelDisplay == ToolResult.LIVE.name) liveToolBar.close()
         // 打开面板前清理宿主输入框残留输入态（未上屏的拼音/英文），
@@ -2123,6 +2131,69 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val stay = !com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste(this)
         closeClipboardSearch(openBoard = stay, keepQuery = stay)
         textCommit.selectClipboardItem(text)
+    }
+
+    /**
+     * 表情搜索开着时主键盘打的字进搜索条，不上屏到应用：输入目标切成 InputTarget.EmojiSearch，
+     * 和剪贴板搜索一样借 toolPanelInputFocused 这条路（丢了视图焦点也不把字漏给应用，见 toolPanelFocusAfter）。
+     *
+     * 进、出都在这一处收口：面板只切自己那个开关，关搜索、换面板、收起键盘最后都走到这里复原，
+     * 不会留下「界面上关了、字还在往输入框里走」的状态。
+     */
+    private fun applyEmojiSearchInput(searching: Boolean) {
+        val state = uiState.value
+        if (state.emojiSearchVisible == searching) return
+        if (searching) {
+            // 键盘自己的输入框只有一个：AI 工具面板（含翻译栏）开着就先收起来，两边共用一个输入框持有者。
+            if (state.toolPanelVisible) closeToolPanel()
+            // 进搜索前没打完的拼音属于应用输入框：先收掉，免得上屏一半进搜索框、一半进应用。
+            val pending = candidateState.value
+            if (pending.isComposing || pending.inputText.isNotEmpty() || pending.preeditText.isNotEmpty()) {
+                rimeEngine.endComposition(isT9Schema(uiState.value.currentSchemaId))
+                endComposingInputBox()
+                candidateState.value = candidateState.value.copy(
+                    candidates = emptyList(),
+                    candidateComments = emptyList(),
+                    associationCandidates = emptyList(),
+                    pendingEnglishText = "",
+                    inputText = "",
+                    preeditText = "",
+                    candidateActions = emptyList(),
+                    isComposing = false,
+                    isShowingRecentClipboard = false,
+                    hasNextPage = false,
+                    hasPrevPage = false
+                )
+            }
+            uiState.value = uiState.value.copy(emojiSearchVisible = true, toolPanelInputFocused = true)
+            return
+        }
+        // 关：没打完的拼音跟着收掉（它属于搜索框），输入目标还给应用或 AI 面板。
+        if (candidateState.value.isComposing) {
+            keyRouter.postRimeJob { keyRouter.endQueuedComposition(); withContext(Dispatchers.Main) { updateUI() } }
+        }
+        val latest = uiState.value
+        uiState.value = latest.copy(
+            emojiSearchVisible = false,
+            // 换成了 AI 面板就把焦点标志留在那儿由它自己设（它的输入框会再报一次焦点）。
+            toolPanelInputFocused = latest.toolPanelInputFocused && latest.toolPanelVisible,
+        )
+    }
+
+    /**
+     * 表情搜索里点了一条结果：字进应用，不进搜索框。
+     *
+     * 搜索开着时输入目标指着搜索框（主键盘打的字都进那里），所以这里像工具面板点结果一样直接交给
+     * InputConnection，不走 commitText 的重定向；搜索框的字和光标都不动，可以接着选下一条。
+     */
+    internal fun commitExpressionSearchPick(text: String) {
+        if (text.isEmpty() || inputReadiness.ticket() == null) return
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        if (isChineseMode) {
+            predictionManager.appendCommittedText(text)
+            predictionManager.recordInput(text)
+        }
     }
 
     /** 正对着键盘自己的框（翻译栏、剪贴板搜索）说话时把框关了：这次语音跟着结束，后面的字不再写进关掉的框。 */
@@ -5137,6 +5208,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!lockCompositionSuspended) discardInlinePinyinBeforeFrameworkFinish()
         // The search bar belongs to this keyboard session; leaving restores learning.
         closeClipboardSearch(openBoard = false)
+        // 表情搜索也属于这一次输入会话：收起键盘就退出，下次弹出不还停在搜索态。
+        keyboardViewModel.closeEmojiSearch()
         super.onFinishInputView(finishingInput)
         softEditorBoundsOnScreen = null
         runtimeObserver?.stop()

@@ -2,10 +2,12 @@ package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.util.FileLogger
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.delivery.DeliveryOutcome
+import com.kingzcheung.xime.delivery.ImageDelivery
+import com.kingzcheung.xime.clipboard.ClipboardImage
+import android.widget.Toast
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
-import android.util.Log
 import android.view.KeyEvent
-import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.provider.MediaStore
 import android.content.ContentValues
@@ -35,18 +37,29 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         val cached = service.clipboardManager.images.prepare(image)
         if (service.uiState.value.inputSessionId != session || service.currentInputConnection !== connection) return null
         val uri = Uri.parse(cached.uri)
-        runCatching { service.grantUriPermission(editor.packageName, uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val content = InputContentInfo(uri, android.content.ClipDescription("图片", arrayOf(cached.mimeType)), null)
-        val accepted = ImagePasteProtocol.commit(connection, editor, content)
-        if (accepted) {
-            service.clipboardManager.images.dismissPreview(image.uri)
-            service.clipboardManager.images.dismissPreview(cached.uri)
+        // 四档固定顺序交给编排：先让输入框收下，其次交给外部应用的转发页，再次写剪贴板并替用户粘一下。
+        // 走到最后一档说明都失败了，那时图片已经在系统剪贴板里，只需让面板把失败提示亮出来。
+        val result = ImageDelivery(ImeImageDeliveryPorts(service, cached)).deliver(content, editor.packageName)
+        FileLogger.d(XimeInputMethodService.TAG, "剪贴板图片投递：${result.channel} → ${result.outcome}")
+        val outcome = result.outcome
+        return when (outcome) {
+            DeliveryOutcome.Delivered -> {
+                service.clipboardManager.images.dismissPreview(image.uri)
+                service.clipboardManager.images.dismissPreview(cached.uri)
+                true
+            }
+            is DeliveryOutcome.HandedOff -> {
+                service.clipboardManager.images.dismissPreview(image.uri)
+                service.clipboardManager.images.dismissPreview(cached.uri)
+                Toast.makeText(service, "在 ${outcome.target.displayName} 里选择好友发送", Toast.LENGTH_SHORT).show()
+                true
+            }
+            DeliveryOutcome.Copied -> {
+                service.clipboardManager.images.reportPasteFailure(cached, editor.packageName)
+                false
+            }
         }
-        else {
-            service.clipboardManager.copyImageUriToSystemClipboard(cached)
-            service.clipboardManager.images.reportPasteFailure(cached, editor.packageName)
-        }
-        return accepted
     }
     internal fun performUndo() {
         val currentTextBeforeCursor = service.currentInputConnection?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
@@ -87,14 +100,6 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 else -> mimeType
             }
 
-            // 宿主未声明支持图片 MIME 时 commitContent 必然失败，
-            // 提前返回 false，由调用方降级为复制到剪贴板
-            val supportedMimeTypes = service.currentInputEditorInfo?.contentMimeTypes
-            if (!supportsMimeType(supportedMimeTypes, actualMimeType)) {
-                Log.i(XimeInputMethodService.TAG, "Host does not support image commit (contentMimeTypes=${supportedMimeTypes?.contentToString()}), falling back to clipboard")
-                return false
-            }
-
             val cacheDir = File(service.cacheDir, "emoji_cache")
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs()
@@ -114,27 +119,25 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 android.content.ClipDescription("emoji_image", arrayOf(actualMimeType)),
                 null
             )
-            
-            val flags = InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
-            
-            service.currentInputConnection?.commitContent(inputContentInfo, flags, null) ?: false
+            // 表情图片与剪贴板贴图走同一套四档编排：宿主没声明支持图片格式也不提前放弃，
+            // 它可能照样接收，那一档交给提交本身去试；不成再往转发、剪贴板走。
+            val emoji = ClipboardImage(
+                uri = uri.toString(),
+                mimeType = actualMimeType,
+                timestamp = System.currentTimeMillis(),
+                label = "表情",
+            )
+            return when (ImageDelivery(ImeImageDeliveryPorts(service, emoji))
+                .deliver(inputContentInfo, service.currentInputEditorInfo?.packageName).outcome) {
+                DeliveryOutcome.Delivered, is DeliveryOutcome.HandedOff -> true
+                DeliveryOutcome.Copied -> false
+            }
             
         } catch (e: Exception) {
             FileLogger.e(XimeInputMethodService.TAG, "Failed to commit image", e)
             false
         }
     }
-
-    /** 判断宿主声明的 contentMimeTypes 是否支持指定 MIME 类型（支持通配符匹配）。 */
-    private fun supportsMimeType(declaredMimeTypes: Array<String>?, mimeType: String): Boolean {
-        if (declaredMimeTypes.isNullOrEmpty()) return false
-        return declaredMimeTypes.any { declared ->
-            declared == "*/*" ||
-                declared.equals(mimeType, ignoreCase = true) ||
-                (declared.endsWith("/*") && mimeType.startsWith(declared.removeSuffix("/*"), ignoreCase = true))
-        }
-    }
-    
 
     /** [source] 是这一项来自的剪贴板原文（候选栏的干净链接、BV 号来自带链接的那条）；默认就是 [text]。 */
     internal fun selectClipboardItem(text: String, source: String = text) {

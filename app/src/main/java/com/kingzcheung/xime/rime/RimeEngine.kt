@@ -1491,6 +1491,7 @@ class RimeEngine {
     private external fun nativeDeleteCandidateOnCurrentPage(index: Int): Boolean
     private external fun nativeDeleteCandidateByGlobalIndex(index: Int): Boolean
     private external fun nativeForgetCandidate(index: Int, global: Boolean): Int
+    private external fun nativeForgetPersonalWord(text: String): Boolean
     private external fun nativeRefreshComposition(): Boolean
     private external fun nativeCandidatePinState(text: String): Int
     private external fun nativeSetCandidatePinned(text: String, pinned: Boolean): Boolean
@@ -1792,6 +1793,16 @@ class RimeEngine {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked 0
         candidateRevision.incrementAndGet()
         nativeForgetCandidate(index, global)
+    }
+
+    /**
+     * 长按删词时与引擎那份一起清：把词从个人词频表里永久删掉（重排加分用的那份），连已排队的上屏提交一起丢。
+     * 返回是否真的删到了（表里没这个词时为 false）。
+     */
+    @androidx.annotation.WorkerThread
+    fun forgetPersonalWord(text: String): Boolean = locked {
+        if (text.isEmpty() || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        nativeForgetPersonalWord(text)
     }
 
     /**

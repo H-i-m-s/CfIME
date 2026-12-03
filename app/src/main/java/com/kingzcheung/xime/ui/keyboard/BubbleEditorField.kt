@@ -75,11 +75,10 @@ internal class BubbleEditorField @JvmOverloads constructor(
     /** 装作这个框一直有焦点，同上。 */
     override fun hasFocus(): Boolean = isEnabled
 
-    private fun hasSelection(): Boolean = selectionStart != selectionEnd
-
     /**
      * 这一下该归编辑框自己：当前有选区（重新选词、拖选中手柄），或者按下后已经过了系统的长按判定时长。
      * 时间用事件自带的 eventTime - downTime 量，和系统判长按同一个时钟。
+     * 选区判定用父类自带的：子类再定义同名函数会遮蔽掉它，编译期就要报错。
      */
     private fun ownsGesture(event: MotionEvent): Boolean =
         hasSelection() || event.eventTime - event.downTime >= longPressTimeout

@@ -97,7 +97,7 @@ internal fun Modifier.keyboardPinnedUnderPanel(pinned: Boolean, reserveDp: Int):
         layout { measurable, constraints ->
             val height = (constraints.maxHeight - reservePx).coerceAtLeast(0)
             val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-            layout(constraints.constrainWidth(placeable.width), constraints.maxHeight) {
+            layout(placeable.width.coerceIn(constraints.minWidth, constraints.maxWidth), constraints.maxHeight) {
                 placeable.placeRelative(0, constraints.maxHeight - placeable.height)
             }
         }

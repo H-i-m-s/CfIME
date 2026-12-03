@@ -2673,8 +2673,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // PASSIVE 纯展示面板走 Overlay 全屏覆盖（键盘窗口内容区），不撑高。
                 val toolPanelExtra = toolPanelAboveBar + preeditStripExtra
                 // 表情面板的搜索态：面板不再铺满键盘，只占键盘上方那一截（容器总高减主键盘高度）。
-                // 这一截和剪贴板搜索一样是从下往上要来的：窗口长高一截，主键盘本身不动，
-                // 面板按「可用高度减主体键盘」取高，屏矮时压到屏幕能给的高度里。
+                // 这一截和剪贴板搜索一样是从下往上要来的：窗口长高一截，主键盘本身不动；
+                // 面板占多高跟用户的面板高度设置走，屏矮时压到「可用高度减主体键盘」（见 expressionSearchExtraHeight）。
                 val emojiSearchOpen = emojiSearchVisible &&
                     (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
                 val emojiSearchExtra = com.kingzcheung.xime.ui.keyboard.expressionSearchExtraHeight(

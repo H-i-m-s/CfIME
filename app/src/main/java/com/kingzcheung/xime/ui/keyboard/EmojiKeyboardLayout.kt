@@ -76,22 +76,27 @@ fun EmojiKeyboardLayout(
     val metrics = if (gridWidthDp > 0f && gridHeightDp > 0f)
         remember(gridWidthDp, gridHeightDp) { expressionFloatingMetrics(gridWidthDp, gridHeightDp) } else null
     val floatingBand = metrics?.band ?: 0.dp
-    val modeTabs: @Composable RowScope.() -> Unit = {
-        ExpressionTab("Emoji", !faces, textColor, accentColor, Modifier.testTag("expression-emoji")) {
-            onHapticFeedback?.invoke(); faces = false
-        }
-        ExpressionTab("颜文字", faces, textColor, accentColor, Modifier.testTag("expression-kaomoji")) {
-            onHapticFeedback?.invoke(); faces = true
-        }
-    }
     Box(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor).padding(bottom = bottomPaddingDp.dp)) {
-        if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
-            leadingTabs = modeTabs, onCategoryFeedback = onHapticFeedback,
-            picked = pickedKaomoji, floatingBand = floatingBand)
-        else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
-            accentColor, onHapticFeedback, modeTabs, floatingBand) { widthDp, heightDp ->
-            gridWidthDp = widthDp
-            gridHeightDp = heightDp
+        // 顶部一级行（模式页签 + 放大镜）两个页面共用，只画一次；二级的分类条由各页面自己画。
+        Column(Modifier.fillMaxSize()) {
+            ExpressionModeBar(
+                faces = faces,
+                textColor = textColor,
+                accentColor = accentColor,
+                onSelectEmoji = { onHapticFeedback?.invoke(); faces = false },
+                onSelectKaomoji = { onHapticFeedback?.invoke(); faces = true },
+            )
+            // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），两页共用这一块。
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
+                    onCategoryFeedback = onHapticFeedback,
+                    picked = pickedKaomoji, floatingBand = floatingBand)
+                else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
+                    accentColor, onHapticFeedback, floatingBand) { widthDp, heightDp ->
+                    gridWidthDp = widthDp
+                    gridHeightDp = heightDp
+                }
+            }
         }
         // 删除和换行叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
         metrics?.let { floating ->
@@ -119,7 +124,6 @@ private fun EmojiContent(
     textColor: Color,
     accentColor: Color,
     onHapticFeedback: (() -> Unit)?,
-    leadingTabs: @Composable RowScope.() -> Unit,
     /** 右下角两个浮键压住的高度：末尾留出这么高，内容和浮键才不打架。 */
     floatingBand: Dp,
     onGridArea: (Float, Float) -> Unit,
@@ -167,7 +171,7 @@ private fun EmojiContent(
         if (pager.settledPage != 0) recentEmojis = updated
     }
     Column(Modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
-        ExpressionPanelBar(textColor, leadingTabs) {
+        ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("emoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 itemsIndexed(categories) { index, category ->
@@ -179,13 +183,18 @@ private fun EmojiContent(
                     // always exposed for accessibility and multi-category plugins.
                     val asset = category.pluginIcon?.assetName.takeIf { category.isPlugin && !samePlugin }
                     if (asset != null) {
-                        Box(Modifier.size(32.dp).testTag("emoji-category:$index").clip(RoundedCornerShape(8.dp))
-                            .background(if (index == pager.currentPage) accentColor.copy(alpha = .22f) else Color.Transparent)
+                        // 只有图标的插件分类没有文字：选中照样用下方短横线，不再挂胶囊底。
+                        Column(Modifier.heightIn(min = PanelCategoryHeight).testTag("emoji-category:$index")
                             .tolerantClick { onHapticFeedback?.invoke(); scope.launch { pager.animateScrollToPage(index) } }
-                            .padding(4.dp)) {
-                            AsyncImage(asset, category.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            AsyncImage(asset, category.name, Modifier.size(24.dp), contentScale = ContentScale.Fit)
+                            Box(Modifier.padding(top = PanelCategoryUnderlineGap).width(24.dp)
+                                .height(PanelCategoryUnderlineHeight)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(if (index == pager.currentPage) accentColor else Color.Transparent))
                         }
-                    } else ExpressionTab(label, index == pager.currentPage, textColor, accentColor,
+                    } else ExpressionCategoryTab(label, index == pager.currentPage, textColor, accentColor,
                         Modifier.testTag("emoji-category:$index"), description = category.name) {
                         onHapticFeedback?.invoke()
                         scope.launch { pager.animateScrollToPage(index) }

@@ -5777,6 +5777,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (ic.setSelection(position, position)) inlineComposition.moveCaret(offset)
     }
 
+    /** 编辑框里用户自己打的断点（字母序号）；由编辑会话随会话写入，重建 inline 光标帧时一起带上。 */
+    @Volatile internal var preeditUserBoundaries: List<Int> = emptyList()
+
     /** Restore the displayed caret to the engine position after editing inside code. */
     internal fun showInlinePinyinCaret(snapshot: Array<String>, sessionId: Long, schema: String) {
         if (uiState.value.inputSessionId != sessionId || uiState.value.currentSchemaId != schema || snapshot.size < 5) return
@@ -5792,7 +5795,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             com.kingzcheung.xime.rime.merged14Groups else com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(schema)?.mergedGroups.orEmpty()
         val display = com.kingzcheung.xime.rime.PinyinEditDisplay(raw, snapshot[4].removePrefix(prefix).trim(), groups = groups)
         val frame = com.kingzcheung.xime.rime.PinyinEditSession(sessionId, schema, input,
-            input.take(confirmed), prefix, display.text, display.displayOffset(caret - confirmed), false)
+            input.take(confirmed), prefix, display.text, display.displayOffset(caret - confirmed), false,
+            userBoundaries = preeditUserBoundaries)
         showInlineEditCaret(frame)
     }
 

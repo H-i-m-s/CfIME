@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -318,6 +319,305 @@ class PersonalContextPairStore {
   vector<ContextPairRecord> records_;
 };
 
+// Personal Chinese word frequency, learned from what the user commits and kept in
+// `<user_data_dir>/cyime_zh_word_freq.txt`: the two-to-four-character Han words of every commit gain a count, and
+// T9RescoreSentences adds a measured part of it to a candidate's split, so a word the user picks again and again
+// (额度 against 恶毒) leads on his own keyboard. The same file is the third source of the online speech hotword list.
+constexpr size_t kMaxPersonalZhWords = 4000;
+constexpr uint32_t kMaxPersonalZhCount = 100;
+constexpr double kPersonalZhBonusScale = 0.65;
+constexpr double kPersonalZhBonusCap = 2.0;
+
+// A character of the two Han blocks the dictionaries' Han text lives in (a 4-byte codepoint says no).
+inline bool IsHanCodepoint(uint32_t cp) {
+  return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF);
+}
+
+// `i` moves past one codepoint of `s`, which is returned; an invalid byte gives 0 and moves one byte.
+uint32_t DecodeUtf8Codepoint(const string& s, size_t& i) {
+  const unsigned char c0 = static_cast<unsigned char>(s[i]);
+  if (c0 < 0x80) {
+    ++i;
+    return c0;
+  }
+  if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+    const uint32_t cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+    i += 2;
+    return cp;
+  }
+  if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+    const uint32_t cp = ((c0 & 0x0F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+    i += 3;
+    return cp;
+  }
+  if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+    const uint32_t cp = ((c0 & 0x07) << 18) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+    i += 4;
+    return cp;
+  }
+  ++i;
+  return 0;
+}
+
+// How many Han characters `text` is, or 0 when it holds anything else (a letter, a digit, punctuation).
+size_t CountHanCharsIfPureHan(const string& text) {
+  if (text.empty()) return 0;
+  size_t count = 0;
+  for (size_t i = 0; i < text.size();) {
+    if (!IsHanCodepoint(DecodeUtf8Codepoint(text, i))) return 0;
+    ++count;
+  }
+  return count;
+}
+
+// What a word's count adds to the score of a split that is exactly that word: 0.65 * ln(1 + count), at most 2.0
+// (reached at about 21 commits, so the words of a few days of chat already count for a lot).
+inline double PersonalWordBonus(uint32_t commits) {
+  if (commits == 0) return 0.0;
+  return std::min(kPersonalZhBonusCap, kPersonalZhBonusScale * std::log1p(static_cast<double>(commits)));
+}
+
+// The one reader and writer of the table. A commit only queues its text: the queue is drained, and the file
+// written, by a menu taking a snapshot (SyncSnapshot), so no key waits for a disk write. Each caller keeps a
+// thread-local copy of the counts plus the generation they came from, so a menu that builds many sentences parses
+// the file once.
+class PersonalZhWordFreq {
+ public:
+  static PersonalZhWordFreq& Instance() {
+    static PersonalZhWordFreq instance;
+    return instance;
+  }
+
+  // The Rime user directory the table lives in. Not set: everything below does nothing.
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    loaded_.store(false, std::memory_order_release);
+    counts_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // One commit, queued only: the text stays as it was committed, so the drain can split it into words.
+  void NoteCommitted(const string& text) {
+    if (text.size() < 6) return;  // At least two 3-byte UTF-8 Han characters.
+    std::lock_guard<std::mutex> lock(mu_);
+    if (pending_.size() >= 64) pending_.erase(pending_.begin());
+    pending_.push_back(text);
+    has_pending_.store(true, std::memory_order_release);
+  }
+
+  // Long-press delete on a word: the newest queued commit of it is cancelled before it is drained (so the count is
+  // given back without a write), otherwise one count is taken off the table.
+  bool Decrement(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    for (size_t i = pending_.size(); i > 0; --i) {
+      if (pending_[i - 1] != text) continue;
+      pending_.erase(pending_.begin() + (i - 1));
+      has_pending_.store(!pending_.empty(), std::memory_order_release);
+      return true;
+    }
+    EnsureLoadedLocked();
+    auto it = counts_.find(text);
+    if (it == counts_.end() || it->second == 0) return false;
+    if (it->second > 1) {
+      --it->second;
+    } else {
+      counts_.erase(it);
+    }
+    generation_.fetch_add(1, std::memory_order_release);
+    SaveLocked();
+    return true;
+  }
+
+  // Long-press forget: the word leaves the table, queued commits of it too (a drained one would bring it back).
+  bool Forget(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    bool removed_pending = false;
+    if (!pending_.empty()) {
+      const size_t before = pending_.size();
+      pending_.erase(std::remove(pending_.begin(), pending_.end(), text), pending_.end());
+      removed_pending = pending_.size() != before;
+      has_pending_.store(!pending_.empty(), std::memory_order_release);
+    }
+    EnsureLoadedLocked();
+    const bool erased = counts_.erase(text) > 0;
+    if (erased) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+    return erased || removed_pending;
+  }
+
+  // Taken at the top of a rescoring pass: the queue is drained (the only place the disk is written) and the counts
+  // are copied into the caller's thread-local map when their generation moved.
+  void SyncSnapshot(const T9NgramModel* ngram, uint64_t& local_gen,
+                    std::unordered_map<string, uint32_t>& local_counts) {
+    if (has_pending_.load(std::memory_order_acquire) && ngram) DrainPending(ngram);
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur && loaded_.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    local_counts = counts_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  // One row per word: `word` and its count, a tab between them. A word of anything but two to four Han characters,
+  // or a count of 0, is left out; a count above the cap comes in at the cap.
+  void EnsureLoadedLocked() {
+    if (loaded_.load(std::memory_order_relaxed)) return;
+    loaded_.store(true, std::memory_order_release);
+    if (dir_.empty()) return;
+    std::ifstream in(dir_ + "/cyime_zh_word_freq.txt");
+    if (!in.is_open()) return;
+    string line;
+    while (std::getline(in, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      const size_t tab = line.find('\t');
+      if (tab == string::npos || tab == 0) continue;
+      const string word = line.substr(0, tab);
+      const unsigned long c = std::strtoul(line.c_str() + tab + 1, nullptr, 10);
+      if (c == 0) continue;
+      const size_t han = CountHanCharsIfPureHan(word);
+      if (han < 2 || han > 4) continue;
+      counts_[word] = static_cast<uint32_t>(std::min<unsigned long>(kMaxPersonalZhCount, c));
+    }
+    if (!counts_.empty()) generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // Past the cap the least committed words go. Written to a temporary file that then takes the name of the table,
+  // so a reader never sees half a file; a rename that fails over an existing file is retried after removing it.
+  void SaveLocked() {
+    if (dir_.empty()) return;
+    vector<std::pair<uint32_t, string>> items;
+    items.reserve(counts_.size());
+    for (const auto& kv : counts_)
+      if (kv.second > 0) items.emplace_back(kv.second, kv.first);
+    std::sort(items.begin(), items.end(), [](const std::pair<uint32_t, string>& a, const std::pair<uint32_t, string>& b) {
+      if (a.first != b.first) return a.first > b.first;
+      return a.second < b.second;
+    });
+    if (items.size() > kMaxPersonalZhWords) {
+      for (size_t i = kMaxPersonalZhWords; i < items.size(); ++i) counts_.erase(items[i].second);
+      items.resize(kMaxPersonalZhWords);
+    }
+    const string path = dir_ + "/cyime_zh_word_freq.txt";
+    const string tmp = path + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out.is_open()) return;
+    for (const auto& item : items) out << item.second << '\t' << item.first << '\n';
+    out.close();
+    if (!out) return;
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+      std::remove(path.c_str());
+      std::rename(tmp.c_str(), path.c_str());
+    }
+  }
+
+  // The words one run of Han characters adds: the run itself at two to four characters; longer runs by the word
+  // model's best split into its words, the pieces of two to four characters among them. A run kept whole at five or
+  // more characters would be a key no candidate matches and the next load drops, and a sentence-length commit (the
+  // usual one) would teach nothing at all.
+  void CollectRunWords(const string& run, const T9NgramModel* ngram, std::unordered_set<string>& out) const {
+    vector<size_t> at{0};
+    for (size_t i = 0; i < run.size();) {
+      DecodeUtf8Codepoint(run, i);
+      at.push_back(i);
+    }
+    const size_t n = at.size() - 1;
+    if (n < 2) return;
+    if (n <= 4) {
+      out.insert(run);
+      return;
+    }
+    if (!ngram) return;
+    // Best split of the run into model words of up to four characters (the same bigram chain the sentence scorer
+    // uses), its two-to-four-character words counted. What the model does not know as a word is left to its pieces.
+    vector<double> dp(n + 1, -std::numeric_limits<double>::infinity());
+    vector<size_t> back(n + 1, 0);
+    vector<int32_t> prev_id(n + 1, ::T9NgramModel::kUnseen);
+    dp[0] = 0.0;
+    for (size_t end = 1; end <= n; ++end) {
+      const size_t min_start = end > 4 ? end - 4 : 0;
+      for (size_t start = min_start; start < end; ++start) {
+        if (!std::isfinite(dp[start])) continue;
+        const size_t len = end - start;
+        const string sub = run.substr(at[start], at[end] - at[start]);
+        const int32_t id = ngram->Id(sub);
+        if (len > 1 && id == ::T9NgramModel::kUnseen) continue;
+        const double step = start == 0 ? ngram->Start(id, false) : ngram->LogProb(prev_id[start], id);
+        const double cand = dp[start] + step;
+        if (cand > dp[end]) {
+          dp[end] = cand;
+          back[end] = start;
+          prev_id[end] = id;
+        }
+      }
+    }
+    if (!std::isfinite(dp[n])) return;
+    for (size_t end = n; end > 0;) {
+      const size_t start = back[end];
+      const size_t len = end - start;
+      if (len >= 2 && len <= 4) out.insert(run.substr(at[start], at[end] - at[start]));
+      end = start;
+    }
+  }
+
+  // The queued commits, made into words. One commit counts a word once, however often it says it.
+  void DrainPending(const T9NgramModel* ngram) {
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    if (pending_.empty()) {
+      has_pending_.store(false, std::memory_order_release);
+      return;
+    }
+    vector<string> batch;
+    batch.swap(pending_);
+    has_pending_.store(false, std::memory_order_release);
+    bool changed = false;
+    for (const string& text : batch) {
+      std::unordered_set<string> words;
+      size_t run_start = string::npos;
+      for (size_t i = 0; i < text.size();) {
+        const size_t pos = i;
+        const uint32_t cp = DecodeUtf8Codepoint(text, i);
+        if (IsHanCodepoint(cp)) {
+          if (run_start == string::npos) run_start = pos;
+        } else if (run_start != string::npos) {
+          CollectRunWords(text.substr(run_start, pos - run_start), ngram, words);
+          run_start = string::npos;
+        }
+      }
+      if (run_start != string::npos) CollectRunWords(text.substr(run_start), ngram, words);
+      for (const string& word : words) {
+        uint32_t& c = counts_[word];
+        if (c < kMaxPersonalZhCount) ++c;
+        changed = true;
+      }
+    }
+    if (changed) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+  }
+
+  std::mutex mu_;
+  string dir_;
+  std::atomic<bool> loaded_{false};
+  std::atomic<bool> has_pending_{false};
+  std::atomic<uint64_t> generation_{1};
+  vector<string> pending_;
+  std::unordered_map<string, uint32_t> counts_;
+};
+
 // Whether the typed letters read in full syllables without any correction, the last syllable included
 // (aniu reads a'niu, so the corrected 按钮 never leads 阿牛). Abbreviated or unreadable letters do not count,
 // except a mixed word's syllable typed whole (bzhan for B站), which is spelled as an abbreviation.
@@ -629,6 +929,24 @@ void T9MarkContextPairDirty() {
   PersonalContextPairStore::Instance().MarkDirty();
 }
 
+// The Rime user directory the personal word frequency lives in, and the commit that feeds it. Neither touches the
+// scoring here: the count a word carries is read by the snapshot T9RescoreSentences takes at its top.
+void T9SetPersonalWordFreqDir(const string& dir) {
+  PersonalZhWordFreq::Instance().SetDir(dir);
+}
+
+void T9NoteCommittedText(const string& text) {
+  PersonalZhWordFreq::Instance().NoteCommitted(text);
+}
+
+bool T9DecrementPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Decrement(text);
+}
+
+bool T9ForgetPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Forget(text);
+}
+
 bool T9InitialsOnly(const string& input) {
   if (input.size() < 2) return false;
   for (char ch : input)
@@ -654,6 +972,12 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   thread_local uint64_t pair_gen = 0;
   PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
   [[maybe_unused]] const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
+  // The personal word frequency, taken beside it and applied below: a split that is exactly one of the user's own
+  // words gains a part of its count. This pass is also where the queued commits are drained and written, so no key
+  // waits for that write.
+  thread_local uint64_t personal_gen = 0;
+  thread_local std::unordered_map<string, uint32_t> personal_counts;
+  PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
   auto corrected = [&](const an<Sentence>& sentence) {
     return q.enable_correction && q.IsCorrection(sentence->code(), sentence->end() - q.start);
   };
@@ -759,10 +1083,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       thread_local std::unordered_map<string, vector<State>> kept;
       thread_local const T9NgramModel* kept_model = nullptr;
       thread_local bool kept_start = false;
-      if (kept_model != ngram || kept_start != ngram_sentence_start || kept.size() > 2048) {
+      thread_local uint64_t kept_personal_gen = 0;
+      if (kept_model != ngram || kept_start != ngram_sentence_start || kept_personal_gen != personal_gen ||
+          kept.size() > 2048) {
         kept.clear();
         kept_model = ngram;
         kept_start = ngram_sentence_start;
+        kept_personal_gen = personal_gen;
       }
       const bool keep = wholes.empty();
       vector<vector<State>> states(n + 1);
@@ -779,13 +1106,22 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         auto& here = states[end];
         for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
           if (states[start].empty()) continue;
-          const int32_t id = word_id(text.substr(at[start], at[end] - at[start]));
+          const string sub = text.substr(at[start], at[end] - at[start]);
+          const int32_t id = word_id(sub);
           const auto whole = id == ::T9NgramModel::kUnseen
               ? std::find_if(wholes.begin(), wholes.end(), [&](const Whole& w) { return w.start == start && w.end == end; })
               : wholes.end();
           if (id == ::T9NgramModel::kUnseen && end - start > 1 && whole == wholes.end()) continue;
+          // A split that is exactly one of the words the user commits often gains a part of its count
+          // (0.65 * ln(1 + count), at most 2.0): 额度 over 恶毒 for someone who keeps typing 额度. The bonus belongs to
+          // the split, not to the state, so it is added to each transition that takes it.
+          double personal_word_boost = 0.0;
+          if (!personal_counts.empty() && end - start >= 2 && end - start <= 4) {
+            const auto found = personal_counts.find(sub);
+            if (found != personal_counts.end()) personal_word_boost = PersonalWordBonus(found->second);
+          }
           for (const State& from : states[start]) {
-            const double value = from.value + (whole != wholes.end() ? whole->weight : from.started
+            const double value = from.value + personal_word_boost + (whole != wholes.end() ? whole->weight : from.started
                 ? ngram->LogProb3(from.prev2, from.prev1, id) : ngram->Start(id, ngram_sentence_start));
             const State next{value, from.started ? from.prev1 : root, id, true};
             // One state per last word (it decides the next transition), the best kStates kept.

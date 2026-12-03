@@ -88,6 +88,24 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
 void T9SetContextPairDir(const string& dir);
 void T9MarkContextPairDirty();
 
+// Personal Chinese word frequency, kept in `<user_data_dir>/cyime_zh_word_freq.txt` and written by this file itself:
+// every commit adds the two-to-four-character Han words it holds, one count per word, and T9RescoreSentences adds
+// 0.65 * ln(1 + count), at most 2.0, to a candidate split that is one of them, so the words the user keeps picking
+// lead on his own keyboard (额度 over 恶毒). One row per word, UTF-8, the word and its count separated by a tab:
+//   额度\t12
+// Rows are written with the highest count first. The reader keeps words of two to four Han characters only, skips a
+// count of 0 and cuts one above 100; the file holds at most 4000 words, past which the least committed go. The same
+// file is the third source of the online speech hotword list, so the shape of a row stays as it is.
+// `dir` is the Rime user directory the file lives in: until it is set nothing is read or written, and a commit is only
+// queued, drained (and written) by the next pass of T9RescoreSentences, so no key waits for the disk.
+void T9SetPersonalWordFreqDir(const string& dir);
+// One commit (the text the user put in), queued for the next snapshot.
+void T9NoteCommittedText(const string& text);
+// Takes one count back from `text` (长按删词); the word goes at 0. False when it was not there.
+bool T9DecrementPersonalWord(const string& text);
+// Drops `text` from the table for good (长按忘记), queued commits of it included.
+bool T9ForgetPersonalWord(const string& text);
+
 }  // namespace rime
 
 #endif  // CYIME_T9_SENTENCE_RESCORE_H_

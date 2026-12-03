@@ -1,5 +1,6 @@
 #include "t9_script_options.h"
 #include "t9_cylm_sentence.h"
+#include "t9_sentence_rescore.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -35,6 +36,21 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
   if (context) t9_left_context_ = context->get_property("cyime_left_context");
   if (context) t9_neighbors_ = context->get_property("cyime_neighbors");
   if (!config) return;
+  // The personal word frequency (cyime_zh_word_freq.txt) lives in the Rime user directory. Set here, before every
+  // branch below, because it belongs to the directory and not to a feature: the CyLM branch sets its own learning
+  // file from the same directory but only when a package carries CyLM's files, and the words a user commits are
+  // learned whether or not it does. SetDir does nothing when the directory is unchanged.
+  T9SetPersonalWordFreqDir(Service::instance().deployer().user_data_dir.string());
+  // Every commit of this input context feeds the personal word frequency; connected once per context (marked by a
+  // property), here rather than in the CyLM branch because the words a user commits are learned whether or not a
+  // package carries CyLM's files. Incognito (the _cyime_incognito option, as Memory::OnCommit) records nothing.
+  if (context && context->get_property("cyime_wordfreq_learn").empty()) {
+    context->set_property("cyime_wordfreq_learn", "1");
+    context->commit_notifier().connect([](Context* ctx) {
+      if (ctx->get_option("_cyime_incognito")) return;
+      T9NoteCommittedText(ctx->GetCommitText());
+    });
+  }
   config->GetBool("t9/joint_decoder", &t9_joint_);
   config->GetBool("t9/decoded_cache", &t9_decoded_cache_);
   config->GetBool("t9/sentence_rescore", &t9_sentence_rescore_);
@@ -79,7 +95,9 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
         auto learner = t9_cylm_;
         // Incognito (the _cyime_incognito option, as Memory::OnCommit) teaches it nothing.
         context->commit_notifier().connect([learner](Context* ctx) {
-          if (!ctx->get_option("_cyime_incognito")) T9CylmLearn(learner.get(), ctx->GetCommitText());
+          if (ctx->get_option("_cyime_incognito")) return;
+          const string& committed = ctx->GetCommitText();
+          T9CylmLearn(learner.get(), committed);
         });
       }
     }

@@ -96,8 +96,8 @@ entry: main.lua
 capabilities:            # 插件身份与能力的唯一来源
   emoji:                 # 静态参数节点（现有，不变）
     supportsSearch: true
-    group: 表情包        # 可选：挂到（或新开）这个一级页签下
-    panel: kaomoji       # 可选：未写 group 时挂到哪个内置模式（emoji / kaomoji）
+    group: 表情包        # 可选：挂到（或新开）这个一级页签下；不写则按 panel 挂在内置模式下面
+    # panel: kaomoji     # 可选：未写 group 时挂到哪个内置模式（emoji / kaomoji），默认 emoji
   events:                # 事件订阅（现有，不变）
     - input_changed
   candidate_transform: true   # 布尔型能力（新增）

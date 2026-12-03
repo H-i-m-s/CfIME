@@ -169,7 +169,7 @@ private fun ExpressionFloatingKey(
     pressed: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 角标文字（删除键的「清空」）：位置在右上角，颜色、隐藏开关都跟主键盘功能键一致。 */
+    /** 角标文字（删除键的「清空」）：贴在键的顶部中间，颜色、隐藏开关都跟主键盘功能键一致。 */
     hint: String? = null,
     /** 上下滑的预览：跟着手指从起手一侧往键中央移、由小变大，图标同步淡出。 */
     preview: KeyFlickPreview? = null,
@@ -198,14 +198,14 @@ private fun ExpressionFloatingKey(
         // 和主键盘一样：滑到能触发的距离时，图标淡出，预览字移到键中间。
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress }, contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(metrics.iconSize), tint = tint)
-            // 键小，角标放右上角，不跟中间的图标抢位置。滑动预览已经写同一字时不再重画。
+            // 键小，角标放顶部中间、跟图标上下错开，不跟中间的图标抢位置。滑动预览已经写同一字时不再重画。
             if (hint != null && preview?.text != hint && !preferences.hideFunctionKeyHints) {
                 Text(hint,
                     color = keyHintColor(tint, preferences.frostedGlass, .5f, preferences.cornerHintOpacity),
                     fontSize = hintSizeSp.sp,
                     lineHeight = (hintSizeSp * 1.2f).sp,
                     maxLines = 1,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 1.dp)
                         .testTag("$tag-hint"))
             }
         }

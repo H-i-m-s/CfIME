@@ -122,13 +122,13 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertEquals("Both keys sit on the grid's right edge", pages.right - 4f, enter.right, 1f)
         org.junit.Assert.assertEquals("Enter is the bottom one", cell.gap.value, enter.top - delete.bottom, 1f)
         org.junit.Assert.assertEquals("Enter sits on the grid's bottom edge", pages.bottom, enter.bottom, 1f)
-        // 删除键的角标：写「清空」，跟在主键盘上的那个删除键一样；键小，放在右上角，不跟图标挤。
+        // 删除键的角标：写「清空」，跟在主键盘上的那个删除键一样；键小，放在顶部中间、压在图标的上一行。
         val hint = rule.onNodeWithTag("expression-delete-hint").fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag("expression-delete-hint").assertTextEquals("清空")
         org.junit.Assert.assertTrue("Hint stays inside the key", hint.left >= delete.left - 1f &&
             hint.right <= delete.right + 1f && hint.top >= delete.top - 1f && hint.bottom <= delete.bottom + 1f)
-        org.junit.Assert.assertTrue("Hint sits in the key's top-right corner",
-            hint.left >= delete.center.x - 1f && hint.center.y <= delete.center.y)
+        org.junit.Assert.assertTrue("Hint is centered on the key's vertical axis",
+            kotlin.math.abs(hint.center.x - delete.center.x) <= 1f && hint.center.y <= delete.center.y)
         org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)

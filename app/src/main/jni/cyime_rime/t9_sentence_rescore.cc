@@ -100,16 +100,15 @@ inline double ContextPairDecay(int64_t age_ms) {
 // only one did. Rows carrying a right context never answer a left-only query, and the row with the most context
 // characters wins within each kind.
 //
-// Data layer only: the snapshot it works on is taken at the top of T9RescoreSentences, and nothing applies it yet.
-// Applying it means weighing candidate replacement variants one by one, which is not the shape of the whole-sentence
-// scoring below, so it waits for a change that can be built and verified.
-[[maybe_unused]] PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
-                                           const string& schema_group,
-                                           const string& query_left,
-                                           const string& query_right,
-                                           const string& cand_word,
-                                           const string& base_word,
-                                           int64_t now_ms) {
+// Its caller is EvalVariantPairBias below, which asks it once per changed word of a typed variant, off the snapshot
+// T9RescoreSentences takes at its top.
+PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
+                          const string& schema_group,
+                          const string& query_left,
+                          const string& query_right,
+                          const string& cand_word,
+                          const string& base_word,
+                          int64_t now_ms) {
   PairBiasInfo empty;
   if (records.empty() || cand_word.empty() || base_word.empty() || cand_word == base_word) return empty;
   const bool cand_is_a = CompareUtf8Bytes(cand_word, base_word) < 0;
@@ -162,9 +161,92 @@ inline double ContextPairDecay(int64_t age_ms) {
   return empty;
 }
 
+// What the table lends a typed variant against the corrected sentence it was built from. Both sentences spell one
+// and the same code range from the same start, so a word of the variant lines up with the original's words by code
+// offset: the original's word, or the several words whose texts are joined, cover the same stretch of codes and are
+// the base side of the swap. The three Han characters at most before and after that stretch in the variant are the
+// context. Two kinds of row move the score, and neither is counted twice into the same word:
+//   strong: matched on both sides, 2.5 of decayed candidate score over two sessions, bias of at least 1.0 -> all of it
+//   weak:   0.8 of decayed candidate score that already outweighs the base side -> half of the (capped) bias
+// Everything else, an empty table, or a table of the other pinyin scheme adds nothing, and a variant that adds
+// nothing scores exactly as it did before this existed.
+double EvalVariantPairBias(const Sentence& variant, const Sentence& base,
+                           const vector<ContextPairRecord>& records, const string& schema_group, int64_t now_ms) {
+  if (records.empty() || schema_group.empty()) return 0.0;
+  if (variant.start() != base.start() || variant.end() != base.end()) return 0.0;
+  const auto& v_words = variant.components();
+  const auto& v_lens = variant.word_lengths();
+  const auto& b_words = base.components();
+  const auto& b_lens = base.word_lengths();
+  if (v_words.empty() || v_lens.size() != v_words.size()) return 0.0;
+  if (b_words.empty() || b_lens.size() != b_words.size()) return 0.0;
+  // Where each word sits on the codes: word i runs from at[i] to at[i + 1], the same numbers on both sides.
+  vector<size_t> v_at{0};
+  for (size_t length : v_lens) v_at.push_back(v_at.back() + length);
+  vector<size_t> b_at{0};
+  for (size_t length : b_lens) b_at.push_back(b_at.back() + length);
+  if (v_at.back() != b_at.back()) return 0.0;
+  // The variant's characters, one string each, and the character each word starts at.
+  const string text = variant.text();
+  vector<string> chars;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    const size_t n = std::min<size_t>(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4, text.size() - i);
+    chars.push_back(text.substr(i, n));
+    i += n;
+  }
+  vector<size_t> v_char_at{0};
+  for (const auto& word : v_words) {
+    size_t count = 0;
+    for (size_t i = 0; i < word.text.size();) {
+      const unsigned char c = static_cast<unsigned char>(word.text[i]);
+      i += std::min<size_t>(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4, word.text.size() - i);
+      ++count;
+    }
+    v_char_at.push_back(v_char_at.back() + count);
+  }
+  if (v_char_at.back() != chars.size()) return 0.0;
+
+  double bias_sum = 0.0;
+  size_t b_word = 0;  // the original's word the current variant word starts in
+  for (size_t i = 0; i < v_words.size(); ++i) {
+    const size_t from = v_at[i], to = v_at[i + 1];
+    while (b_word < b_words.size() && b_at[b_word + 1] <= from) ++b_word;
+    if (b_word >= b_words.size() || b_at[b_word] != from) continue;
+    string base_text;
+    size_t end_word = b_word;
+    while (end_word < b_words.size() && b_at[end_word] < to) base_text += b_words[end_word++].text;
+    if (b_at[end_word] != to) continue;
+    const string& cand_text = v_words[i].text;
+    if (base_text == cand_text) continue;
+    // At most three Han characters each side, the windows the table itself was written from.
+    string left;
+    for (size_t k = v_char_at[i]; k > 0 && left.size() < 9;) {
+      const string& ch = chars[--k];
+      if (!IsSingleHanChar(ch)) continue;
+      left.insert(0, ch);
+    }
+    string right;
+    for (size_t k = v_char_at[i + 1]; k < chars.size() && right.size() < 9; ++k) {
+      if (!IsSingleHanChar(chars[k])) continue;
+      right += chars[k];
+    }
+    if (left.empty() && right.empty()) continue;
+    const PairBiasInfo info =
+        EvalPairBias(records, schema_group, left, right, cand_text, base_text, now_ms);
+    if (info.both_sides && info.cand_score >= kContextPairTier2MinScore &&
+        info.cand_sessions >= kContextPairTier2MinSessions && info.bias >= kContextPairTier2MinBias) {
+      bias_sum += info.bias;
+    } else if (info.cand_score >= kContextPairTier1MinScore && info.cand_score > info.base_score) {
+      bias_sum += 0.5 * info.bias;
+    }
+  }
+  return bias_sum;
+}
+
 // One-character words this context has replaced: every single Han character a confirmed row put in place of
 // `base_char` beside a matching context, once its decayed score reached kContextPairTier1MinScore and beat the
-// original word's. Same status as EvalPairBias above: read, not applied.
+// original word's. Read, not applied.
 [[maybe_unused]] std::unordered_set<string> CollectSingleCharPairTargets(const vector<ContextPairRecord>& records,
                                                                         const string& schema_group,
                                                                         const string& query_left,
@@ -966,12 +1048,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         const vector<int>* built_fuzzy, double fuzzy_penalty) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
-  // The personal edit pairs are read here and not applied: a later change takes this snapshot instead of parsing
-  // the table again. "dp" and "full" keep double pinyin and full pinyin scores apart, as Kotlin does.
+  // The personal edit pairs are read here and applied to the typed variants of the slip branch below, from this
+  // snapshot rather than by parsing the table again. "dp" and "full" keep the two pinyin schemes' scores apart,
+  // as Kotlin does.
   thread_local vector<ContextPairRecord> pair_records;
   thread_local uint64_t pair_gen = 0;
   PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
-  [[maybe_unused]] const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
+  const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
   // The personal word frequency, taken beside it and applied below: a split that is exactly one of the user's own
   // words gains a part of its count. This pass is also where the queued commits are drained and written, so no key
   // waits for that write.
@@ -1376,11 +1459,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0);
       };
       const bool chosen_fuzzy = needs_fuzzy(chosen);
+      const int64_t pair_now_ms = NowEpochMs();
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence) || total(*sentence) - slip_margin * slips_of(sentence) <= chosen_score) continue;
         for (const auto& typed : TypedCounterparts(q, *sentence, sentence_graph)) {
           if (corrected(typed) || (!chosen_fuzzy && needs_fuzzy(typed))) continue;
-          const double value = total(*typed);
+          const double value =
+              total(*typed) + EvalVariantPairBias(*typed, *sentence, pair_records, pair_schema_group, pair_now_ms);
           if (value > chosen_score) { chosen_score = value; chosen = typed; }
         }
       }

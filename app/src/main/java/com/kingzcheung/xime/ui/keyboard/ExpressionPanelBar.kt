@@ -1,5 +1,12 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.content.Context
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -31,10 +39,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kingzcheung.xime.expression.ExpressionKind
+import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 
 /** 一级行（模式页签 + 右端放大镜）的高度。 */
 internal val PanelModeHeight = 36.dp
@@ -95,14 +105,21 @@ internal class ExpressionDeleteActions(
     val onRelease: (() -> Unit)? = null,
 )
 
+/** 搜索条的提示语：没打字时在输入框里淡色显示。 */
+internal const val EXPRESSION_SEARCH_HINT = "搜索 Emoji、颜文字、表情包"
+
 /**
  * 顶部第一行：模式页签（Emoji、颜文字）单独排一行，两个页面共用，只画一次。
  * 页签占左边那段可横向滚动的区域，右端固定一个放大镜；页签再多也只挤自己的滚动区，不会把放大镜压变形。
+ *
+ * 搜索态里两个页签是「收窄到哪一类」（[chosenKind]）：都不选就是全部，所以两个都不亮。
  */
 @Composable
 internal fun ExpressionModeBar(
     faces: Boolean,
     searchOpen: Boolean,
+    /** 搜索态里收窄到的类型；null = 都没选。不在搜索态时不用。 */
+    chosenKind: ExpressionKind?,
     textColor: Color,
     accentColor: Color,
     onSelectEmoji: () -> Unit,
@@ -115,12 +132,12 @@ internal fun ExpressionModeBar(
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically) {
             item {
-                ExpressionModeTab("Emoji", !faces, textColor, accentColor,
-                    Modifier.testTag("expression-emoji"), onClick = onSelectEmoji)
+                ExpressionModeTab("Emoji", if (searchOpen) chosenKind == ExpressionKind.Emoji else !faces,
+                    textColor, accentColor, Modifier.testTag("expression-emoji"), onClick = onSelectEmoji)
             }
             item {
-                ExpressionModeTab("颜文字", faces, textColor, accentColor,
-                    Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
+                ExpressionModeTab("颜文字", if (searchOpen) chosenKind == ExpressionKind.Kaomoji else faces,
+                    textColor, accentColor, Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
             }
         }
         // 放大镜：点一下进搜索态，搜索态里再点一下退回。圆角、按下反馈都和一级页签一致。
@@ -135,15 +152,37 @@ internal fun ExpressionModeBar(
 }
 
 /**
- * 搜索态的搜索条：贴在主键盘正上方一行，左端一行淡色提示，右端关闭。
- * 这一单只是外观：整条不接键盘输入、不拿焦点、不弹输入法，只有右端那个键可点。
+ * 搜索态的搜索条：贴在主键盘正上方一行，左端是搜索框（没字时一行淡色提示），右端关闭。
+ *
+ * 搜索框就是键盘自己的输入框：主键盘打的字经 [ToolPanelEditTextHolder] 打进来，不上屏到背后的应用
+ * （输入目标见 InputTarget.EmojiSearch）。做法照工具面板那个输入框：同一个持有者、同一个焦点回调、
+ * 同样单行不换行；没字时提示就用原生 hint。
  */
 @Composable
-internal fun ExpressionSearchBar(textColor: Color, onClose: () -> Unit) {
+internal fun ExpressionSearchBar(
+    textColor: Color,
+    onTextChange: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    // 输入框只建一次，回调后来换了也照着最新的走。
+    val change = rememberUpdatedState(onTextChange)
+    val focus = rememberUpdatedState(onFocusChange)
     Row(Modifier.fillMaxWidth().height(PanelSearchBarHeight).testTag("expression-search-bar")
         .padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("搜索 Emoji、颜文字、表情包", color = quietColor(textColor), fontSize = 14.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        AndroidView(
+            factory = { context -> expressionSearchField(context, textColor,
+                onFocusChange = { focus.value(it) }, onTextChange = { change.value(it) }) },
+            update = { field ->
+                // 焦点跑去了别处（点了结果格、点了应用输入框）：拿回来，接着打的字还进这里。
+                if (!field.hasFocus()) field.post { field.requestFocus() }
+            },
+            onRelease = { field ->
+                // 这一行拆掉时把自己的输入框从按键路由上摘下来；输入框已经换成别人的就别动。
+                if (ToolPanelEditTextHolder.editText === field) ToolPanelEditTextHolder.editText = null
+            },
+            modifier = Modifier.weight(1f).height(PanelSearchBarHeight),
+        )
         // 关闭：和一级页签、放大镜同一份圆角与按下反馈。
         Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search-close")
             .clip(RoundedCornerShape(8.dp))
@@ -155,13 +194,33 @@ internal fun ExpressionSearchBar(textColor: Color, onClose: () -> Unit) {
     }
 }
 
-/** 搜索态的结果区：吃掉二级行下面剩下的高度，现在只放一句淡色提示。 */
-@Composable
-internal fun ExpressionSearchResults(textColor: Color, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().testTag("expression-search-results"),
-        contentAlignment = Alignment.Center) {
-        Text("搜索还没上线", color = quietColor(textColor), fontSize = 14.sp)
-    }
+/** 搜索条的输入框：无底、单行、没字时显示淡色提示。 */
+private fun expressionSearchField(
+    context: Context,
+    textColor: Color,
+    onFocusChange: (Boolean) -> Unit,
+    onTextChange: (String) -> Unit,
+): EditText = DragScrollEditText(context).apply {
+    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    setTextColor(textColor.toArgb())
+    setHintTextColor(quietColor(textColor).toArgb())
+    hint = EXPRESSION_SEARCH_HINT
+    textSize = 14f
+    // 搜索框只有一行：换行不由这个框接（按键路由那边也把控制字符挡了）。
+    isSingleLine = true
+    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    setPadding(0, 0, 0, 0)
+    // 不要编辑器动作：这一行的回车由按键路由自己处理（有拼音时把首字母落进来）。
+    imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
+    onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> onFocusChange(hasFocus) }
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        override fun afterTextChanged(s: Editable?) { onTextChange(s?.toString().orEmpty()) }
+    })
+    ToolPanelEditTextHolder.editText = this
+    // 进搜索就等在这儿：立刻拿到焦点，键盘打的第一个字就进框。
+    post { requestFocus() }
 }
 
 /** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */

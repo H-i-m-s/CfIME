@@ -268,6 +268,11 @@ data class KeyboardCallbacks(
     val onJapaneseKanaAction: ((JapaneseKanaAction) -> Unit)? = null,
     /** Explicit symbol categories commit the chosen glyph without width conversion. */
     val onCommitExactText: ((String) -> Unit)? = null,
+    /**
+     * 表情搜索里点了一条结果：字进应用输入框。搜索开着时键盘自己的输入框占着输入目标（打的字都进去），
+     * 所以这一条不能走 [onCommitExactText]（那会落进搜索框），由服务层直接交给 InputConnection。
+     */
+    val onExpressionSearchPick: ((String) -> Unit)? = null,
     val onDeleteKaomoji: ((String?) -> String?)? = null,
     /** Create a gesture-local editor; its argument is the net number of characters to remove
      *  before the caret, or minus the number to remove after it (right swipe = forward delete). */

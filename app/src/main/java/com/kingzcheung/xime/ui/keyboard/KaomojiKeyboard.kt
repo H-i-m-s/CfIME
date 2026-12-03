@@ -64,12 +64,13 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
     }
     Column(modifier.fillMaxSize()) {
-        // 搜索态 pager 不在组合里：这时点分类不切（搜索还没接，各分类结果都一样），退出后还是进来前那个分类。
+        // 搜索态 pager 不在组合里：这时点分类不切，退出后还是进来前那个分类。
         val chooseCategory: (Int) -> Unit = { page ->
             onCategoryFeedback?.invoke()
             scope.launch { if (!searching.value) pager.animateScrollToPage(page) }
         }
-        ExpressionPanelBar {
+        // 搜索态：分类条画在面板上（两页共用一条，按收窄到的那一类列分类），这一页只留着自己的状态。
+        if (!searchOpen) ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
@@ -84,8 +85,9 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                 }
             }
         }
-        if (searchOpen) ExpressionSearchResults(textColor, Modifier.weight(1f))
-        else HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
+        // 搜索态：网格不在组合里（结果区盖在面板上，见 EmojiKeyboardLayout），
+        // 滚到哪儿先记下，退出搜索回到原处。
+        if (!searchOpen) HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
         val faces = if (page == 0) recent else categories[page - 1].faces
         if (faces.isEmpty()) PanelEmptyHint("暂无颜文字记录", textColor, Modifier.fillMaxSize())
         else BoxWithConstraints(Modifier.fillMaxSize()) {

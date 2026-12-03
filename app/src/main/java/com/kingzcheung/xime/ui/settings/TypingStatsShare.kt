@@ -27,6 +27,9 @@ internal object TypingStatsShare {
     private const val DIR = "stats_share"
     private const val FILE = "typing-speed.png"
 
+    /** 不允许出现在行首的标点：遇到时断点前移，让上一行末尾的字跟到下一行。 */
+    private const val NO_LINE_START = "，。、；：？！）》」』】…·%,.;:?!"
+
     data class CardColors(val background: Int, val onBackground: Int, val muted: Int, val accent: Int)
 
     fun deviceName(context: Context): String =
@@ -74,17 +77,10 @@ internal object TypingStatsShare {
         val rowHeight = 168f
         val headerHeight = 200f
         val sectionHeight = 56f
-        val captionHeight = 76f
         val emptyHeight = 84f
         val footerHeight = 110f
-        val bodyHeight = if (rows.isEmpty()) emptyHeight else sectionHeight + rowHeight * rows.size + captionHeight
-        val height = (pad * 2 + headerHeight + bodyHeight + footerHeight).toInt()
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        // 玻璃、图片主题的 surface 可能是半透明的；分享出去的图必须是实底，按文字深浅补一个底色。
-        val textIsLight = android.graphics.Color.luminance(colors.onBackground) > 0.5f
-        canvas.drawColor(if (textIsLight) 0xFF1C1B1F.toInt() else 0xFFFFFFFF.toInt())
-        canvas.drawColor(colors.background)
+        val captionLineHeight = 46f
+        val captionTopGap = 18f
 
         val title = paint(colors.onBackground, 60f, bold = true)
         val sub = paint(colors.muted, 34f)
@@ -93,6 +89,18 @@ internal object TypingStatsShare {
         val speed = paint(colors.accent, 54f, bold = true)
         val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.accent }
         val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.muted; alpha = 40 }
+
+        // 口径说明按行宽折行，行数决定它在图上占的高度。
+        val captionLines = wrapLines(speedRowsCaption(mode), detail, width - pad * 2)
+        val captionHeight = captionTopGap + captionLineHeight * captionLines.size
+        val bodyHeight = if (rows.isEmpty()) emptyHeight else sectionHeight + rowHeight * rows.size + captionHeight
+        val height = (pad * 2 + headerHeight + bodyHeight + footerHeight).toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        // 玻璃、图片主题的 surface 可能是半透明的；分享出去的图必须是实底，按文字深浅补一个底色。
+        val textIsLight = android.graphics.Color.luminance(colors.onBackground) > 0.5f
+        canvas.drawColor(if (textIsLight) 0xFF1C1B1F.toInt() else 0xFFFFFFFF.toInt())
+        canvas.drawColor(colors.background)
 
         var y = pad + 64f
         canvas.drawText("我的 CfIME 打字速度", pad, y, title)
@@ -117,7 +125,9 @@ internal object TypingStatsShare {
                 canvas.drawRoundRect(RectF(pad, barTop, pad + w, barTop + 12f), 6f, 6f, bar)
                 y += rowHeight
             }
-            canvas.drawText(ellipsize(speedRowsCaption(mode), detail, right - pad), pad, y + 30f, detail)
+            captionLines.forEachIndexed { i, line ->
+                canvas.drawText(line, pad, y + captionTopGap + 32f + i * captionLineHeight, detail)
+            }
         }
         canvas.drawText("仅含统计数字，不含输入内容 · CfIME $version", pad, height - pad - 10f, sub)
         return bitmap
@@ -134,5 +144,24 @@ internal object TypingStatsShare {
         var end = text.length
         while (end > 0 && paint.measureText(text, 0, end) + paint.measureText("…") > maxWidth) end--
         return text.substring(0, end) + "…"
+    }
+
+    /** 按宽度折行。中文没有空格可断，逐字累积；标点不当行首，断点前移一个字。 */
+    private fun wrapLines(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val lines = ArrayList<String>()
+        var start = 0
+        var end = 0
+        while (end < text.length) {
+            end++
+            if (paint.measureText(text, start, end) <= maxWidth) continue
+            var cut = end - 1
+            while (cut > start + 1 && NO_LINE_START.indexOf(text[cut]) >= 0) cut--
+            // 单个字符就超宽时让它独占一行，不留下空行也不停在原地。
+            if (cut <= start) cut = end
+            lines += text.substring(start, cut)
+            start = cut
+        }
+        if (start < text.length) lines += text.substring(start)
+        return lines
     }
 }

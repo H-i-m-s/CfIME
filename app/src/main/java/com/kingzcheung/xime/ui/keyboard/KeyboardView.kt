@@ -1075,6 +1075,10 @@ fun KeyboardView(
             imageSlot = backgroundImageSlot)
         .splitGapCutout(splitKeyboardGap)
     val panelMaterial = Modifier.inheritKeyboardBackground(!state.handwritingExpanded)
+    // 搜索态表情面板的高度：容器总高减去主键盘高度，也就是键盘上方这一整截。面板自己已有的那一截
+    // （表情面板能按百分比放大）加上搜索向上要来的那一截（见 ExpressionSearchHeight）。
+    // 覆盖页按它缩到键盘上方，主键盘按它预留的高度贴着底边，两边正好接上。
+    val emojiSearchPanelHeightDp = state.keyboardPanelExtraHeightDp + state.emojiSearchExtraHeightDp
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。
     val panelsSeeKeyboardBackground = panelSeesKeyboardBackground(inputPreferences.frostedGlass.enabled,
         themeScheme.keyboardBackground)
@@ -1273,10 +1277,10 @@ fun KeyboardView(
         // the results squeezed the keys.
         contentHeightDp = state.keyboardHeightDp + clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
-            state.clipboardSearchInline) + state.preeditStripDp,
+            state.clipboardSearchInline) + state.emojiSearchExtraHeightDp + state.preeditStripDp,
         temporaryExtraHeightDp = clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
-            state.clipboardSearchInline) + state.preeditStripDp,
+            state.clipboardSearchInline) + state.emojiSearchExtraHeightDp + state.preeditStripDp,
         // 拖角调的是键盘本身：面板多出来的这一截不参与拖动。
         panelExtraHeightDp = state.keyboardPanelExtraHeightDp,
         bottomContentPaddingDp = renderedBottomPaddingDp,
@@ -1303,9 +1307,11 @@ fun KeyboardView(
         previewRotationState = if (resizeActive && state.isFloatingMode) resizeRotation else null,
         previewRectState = if (resizeActive) resizePreviewRect else null,
         onCardPositioned = onCardPositioned,
-        // 普通悬浮：亮着的四角角标拖动即调大小，点一下打开调节界面。剪贴板搜索临时撑高卡片时不调。
+        // 普通悬浮：亮着的四角角标拖动即调大小，点一下打开调节界面。剪贴板搜索临时撑高卡片时不调，
+        // 表情搜索也一样：撑高的那一截不归键盘本体。
         onCornerResize = callbacks.onFloatingKeyboardResize?.takeIf {
-            state.isFloatingMode && !resizeActive && !state.clipboardSearchVisible && !state.handwritingExpanded
+            state.isFloatingMode && !resizeActive && !state.clipboardSearchVisible && !state.handwritingExpanded &&
+                !state.emojiSearchVisible
         }?.let { save ->
             { g: ResizeGeometry ->
                 // 拖动中卡片照旧画着面板那一截，几何里的高度也带着它；存下来的是主体高度，
@@ -3028,7 +3034,10 @@ fun KeyboardView(
                 is KeyboardPage.Panel -> listOf(underlyingPage.type, symbolPageShown)
                 else -> null
             }
-            Column(Modifier.clipboardUnderlaySize(clipboardPanel, state.keyboardHeightDp).fillMaxSize()
+            Column(Modifier.clipboardUnderlaySize(clipboardPanel, state.keyboardHeightDp)
+                // 搜索态主键盘按原来的高度贴着底边，上面那一截留给面板；露出多少就是键盘自己多高。
+                .keyboardPinnedUnderPanel(state.emojiSearchVisible, emojiSearchPanelHeightDp)
+                .fillMaxSize()
                 .then(if (state.themeId == com.kingzcheung.xime.ui.theme.TransparentGlassTheme.ID) Modifier
                     else Modifier.cySwapFadeIn(underlaySwapKey, instantKey = listOf(state.isAsciiMode, state.inputProfile.language)))
                 // 展开候选页和按键是同一格、同样大（剪贴板拉高、全屏手写除外）：按它的进度在本层坐标里挖，铺满时整层不画，不靠量出来的窗口位置。
@@ -3701,13 +3710,18 @@ fun KeyboardView(
         }
 
         // A route change replaces only the panel content, never restarts the reveal host.
+            val overlayBarHeight = (candidateBarHeightDp(candidateBarScaleState.floatValue * candidateZoom) +
+                state.preeditStripDp).dp
             KeyboardPanelReveal(
                 visible = page is KeyboardPage.Overlay,
                 modifier = (handwritingOverlaySlot?.let { slot ->
                     Modifier.align(Alignment.BottomCenter).absoluteOffset(x = slot.offsetXDp.dp).width(slot.widthDp.dp)
                         .height((slot.heightDp - candidateBarHeightDp(candidateBarScaleState.floatValue * candidateZoom)).coerceAtLeast(0f).dp)
-                } ?: Modifier.fillMaxSize().belowCandidateBar(aboveCandidateBarPx,
-                    (candidateBarHeightDp(candidateBarScaleState.floatValue * candidateZoom) + state.preeditStripDp).dp))
+                } ?: if (state.emojiSearchVisible) {
+                    // 搜索态：覆盖页只占键盘上方那一截，底下露出来的主键盘就不在它的触摸挡板下面了。
+                    Modifier.fillMaxWidth().belowCandidateBar(aboveCandidateBarPx, overlayBarHeight)
+                        .height(emojiSearchPanelHeightDp.dp)
+                } else Modifier.fillMaxSize().belowCandidateBar(aboveCandidateBarPx, overlayBarHeight))
                     .testTag("keyboard-overlay"),
                 visibility = overlayVisibility,
                 revealState = overlayReveal,
@@ -3878,9 +3892,12 @@ fun KeyboardView(
                         backgroundColor = keyboardBgColor,
                         textColor = keyTextColor,
                         accentColor = accentColor,
-                        bottomPaddingDp = renderedBottomPaddingDp,
+                        // 搜索态面板在键盘上方，不盖着底部那条导航留白，不再往里缩。
+                        bottomPaddingDp = if (state.emojiSearchVisible) 0 else renderedBottomPaddingDp,
                         modifier = panelMaterial.fillMaxWidth().fillMaxHeight(),
                         onHapticFeedback = onHapticFeedback,
+                        searchOpen = state.emojiSearchVisible,
+                        onSearchToggle = { viewModel.toggleEmojiSearch() },
                     )
                     // 底栏「中文」「123」是 KeyButton，松手震动靠 LocalKeyReleaseFeedback（11-23 平板实测只震一下）；
                     // 符号格是点按（松手才出字、才震），不走这里，不会震两次。

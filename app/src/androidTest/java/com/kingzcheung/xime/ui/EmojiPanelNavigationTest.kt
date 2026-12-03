@@ -161,9 +161,9 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertEquals("Search is pinned to the row's right end", modes.right, search.right, 1f)
         org.junit.Assert.assertEquals("Search keeps a fixed slot", 40f, search.width, 1f)
         org.junit.Assert.assertTrue("Search stays above the category row", search.bottom <= categories.top + .5f)
-        // 这一单只画不响应：没有点击动作。
+        // 放大镜这一单起可点：点它进出搜索态。
         val node = rule.onNodeWithTag("expression-search").fetchSemanticsNode()
-        org.junit.Assert.assertFalse("Search must not take clicks yet",
+        org.junit.Assert.assertTrue("Search toggles the search state",
             node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick))
     }
 

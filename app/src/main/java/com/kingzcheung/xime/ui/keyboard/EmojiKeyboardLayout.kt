@@ -68,6 +68,10 @@ fun EmojiKeyboardLayout(
     onKeyPressDown: ((String) -> Unit)? = null,
     onKeyRelease: ((String) -> Unit)? = null,
     pickedKaomoji: ArrayDeque<String> = remember { ArrayDeque() },
+    /** 搜索态：面板只留一级行、二级行、结果区、搜索条，主键盘露在下面。进出由面板外面的状态管。 */
+    searchOpen: Boolean = false,
+    /** 放大镜和搜索条右端的关闭都走它：开着的关、关着的开。 */
+    onSearchToggle: (() -> Unit)? = null,
 ) {
     var faces by remember { mutableStateOf(false) }
     // 浮键跟表情格一样大：网格区域的宽高由表情页量到后报上来（切页不变），浮键和末尾留白都照它算。
@@ -81,25 +85,32 @@ fun EmojiKeyboardLayout(
         Column(Modifier.fillMaxSize()) {
             ExpressionModeBar(
                 faces = faces,
+                searchOpen = searchOpen,
                 textColor = textColor,
                 accentColor = accentColor,
                 onSelectEmoji = { onHapticFeedback?.invoke(); faces = false },
                 onSelectKaomoji = { onHapticFeedback?.invoke(); faces = true },
+                onSearchToggle = { onHapticFeedback?.invoke(); onSearchToggle?.invoke() },
             )
             // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），两页共用这一块。
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
                     onCategoryFeedback = onHapticFeedback,
-                    picked = pickedKaomoji, floatingBand = floatingBand)
+                    picked = pickedKaomoji, floatingBand = floatingBand, searchOpen = searchOpen)
                 else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
-                    accentColor, onHapticFeedback, floatingBand) { widthDp, heightDp ->
+                    accentColor, onHapticFeedback, floatingBand, searchOpen) { widthDp, heightDp ->
                     gridWidthDp = widthDp
                     gridHeightDp = heightDp
                 }
             }
+            // 搜索条贴在面板最下面，也就是主键盘上沿：上面是结果区，再上面是二级、一级。
+            if (searchOpen) ExpressionSearchBar(textColor) {
+                onHapticFeedback?.invoke(); onSearchToggle?.invoke()
+            }
         }
         // 删除和换行叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
-        metrics?.let { floating ->
+        // 搜索态面板底下是搜索条，浮键没地方待，收起来。
+        if (!searchOpen) metrics?.let { floating ->
             ExpressionFloatingKeys(
                 textColor = textColor,
                 metrics = floating,
@@ -126,10 +137,16 @@ private fun EmojiContent(
     onHapticFeedback: (() -> Unit)?,
     /** 右下角两个浮键压住的高度：末尾留出这么高，内容和浮键才不打架。 */
     floatingBand: Dp,
+    /** 搜索态：这一页换成结果区；滚到哪儿先记下（见 gridScroll），退出搜索回到原处。 */
+    searchOpen: Boolean,
     onGridArea: (Float, Float) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboardManager = remember { ClipboardManager.getInstance(context) }
+    // 搜索态网格会离开组合：搜索前滚到哪儿先记在这里（内容页不被搜索销毁），退出搜索回到原处。
+    // 左右切页被回收时不记，和原来一样从头开始。
+    val gridScroll = remember { mutableMapOf<Int, Pair<Int, Int>>() }
+    val searching = rememberUpdatedState(searchOpen)
     val allCategories by ExtensionManager.emojiCategoriesFlow.collectAsStateWithLifecycle()
     var recentEmojis by remember {
         mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_EMOJIS))
@@ -170,6 +187,11 @@ private fun EmojiContent(
         val updated = RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_EMOJIS, emoji)
         if (pager.settledPage != 0) recentEmojis = updated
     }
+    // 搜索态 pager 不在组合里：这时点分类不切（搜索还没接，各分类结果都一样），退出后还是进来前那个分类。
+    val chooseCategory: (Int) -> Unit = { index ->
+        onHapticFeedback?.invoke()
+        scope.launch { if (!searching.value) pager.animateScrollToPage(index) }
+    }
     Column(Modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
         ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("emoji-categories"), state = tabs,
@@ -185,7 +207,7 @@ private fun EmojiContent(
                     if (asset != null) {
                         // 只有图标的插件分类没有文字：选中照样用下方短横线，不再挂胶囊底。
                         Column(Modifier.heightIn(min = PanelCategoryUnderlineItemHeight).testTag("emoji-category:$index")
-                            .tolerantClick { onHapticFeedback?.invoke(); scope.launch { pager.animateScrollToPage(index) } }
+                            .tolerantClick { chooseCategory(index) }
                             .padding(horizontal = 4.dp, vertical = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             AsyncImage(asset, category.name, Modifier.size(24.dp), contentScale = ContentScale.Fit)
@@ -196,13 +218,14 @@ private fun EmojiContent(
                         }
                     } else ExpressionCategoryTab(label, index == pager.currentPage, textColor, accentColor,
                         Modifier.testTag("emoji-category:$index"), description = category.name) {
-                        onHapticFeedback?.invoke()
-                        scope.launch { pager.animateScrollToPage(index) }
+                        chooseCategory(index)
                     }
                 }
             }
         }
-        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("emoji-pages")) { page ->
+        // 搜索态：网格不在组合里，换成结果区（当前滚到哪儿记在下面那份记录里，退出搜索回到原处）。
+        if (searchOpen) ExpressionSearchResults(textColor, Modifier.weight(1f))
+        else HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("emoji-pages")) { page ->
             val category = categories[page]
             BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
                 val gridWidthDp = maxWidth.value
@@ -210,6 +233,15 @@ private fun EmojiContent(
                 // 浮键要知道一格表情多大：把量到的网格区域报上去，面板那边只算一次，切页不变。
                 SideEffect { onGridArea(gridWidthDp, gridHeightDp) }
                 val grid = emojiGridGeometry(gridWidthDp, gridHeightDp)
+                // 这一页滚到哪儿：搜索态这一页会离开组合，退出搜索照它回来（见 gridScroll）。
+                val listState = rememberLazyListState(
+                    gridScroll[page]?.first ?: 0, gridScroll[page]?.second ?: 0)
+                DisposableEffect(listState) {
+                    onDispose {
+                        if (searching.value) gridScroll[page] =
+                            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                    }
+                }
                 val pluginItems = category.emojiItems
                 if (category.isPlugin && pluginItems != null) {
                     val hasImages = pluginItems.any { it.imageUrl != null }
@@ -219,7 +251,7 @@ private fun EmojiContent(
                         else if (hasImages) 60 else 40
                     val rows = remember(pluginItems, columns) { pluginItems.chunked(columns) }
                     // 插件页格子高矮由插件自己定，末尾让位算不准：改为末尾留出浮键那么高，最后一排不会藏在键下面。
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = floatingBand),
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = floatingBand),
                         verticalArrangement = Arrangement.spacedBy(if (hasImages) 6.dp else 2.dp)) {
                         items(rows, key = { it.firstOrNull()?.id ?: it.hashCode() }) { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -254,7 +286,6 @@ private fun EmojiContent(
                     val plainRowCount = remember(category.emojis, grid.columns) {
                         if (grid.columns <= 0) 0 else (category.emojis.size + grid.columns - 1) / grid.columns
                     }
-                    val listState = rememberLazyListState()
                     var notch by remember(category.emojis.size, grid.columns, covered) { mutableStateOf(false) }
                     // 用户自己滑过没有：打开面板、左右切页、让位自己的滚动都不算。
                     var scrolled by remember(category.emojis.size, grid.columns) { mutableStateOf(false) }

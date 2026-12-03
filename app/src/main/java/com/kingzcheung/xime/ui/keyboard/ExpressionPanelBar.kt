@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,9 +50,15 @@ internal val PanelCategoryUnderlineItemHeight = 34.dp
 internal val PanelCategoryUnderlineGap = 2.dp
 internal val PanelCategoryUnderlineHeight = 2.dp
 
-/** 一级行右端放大镜：占位宽度固定，图标居中。 */
+/** 一级行右端放大镜：占位宽度固定，图标居中。搜索条的关闭键用同一份尺寸，两个位置按起来一样大。 */
 internal val PanelSearchSlotWidth = 40.dp
 internal val PanelSearchIconSize = 20.dp
+
+/** 搜索条的高度：一行，和一行键差不多（见 [EXPRESSION_SEARCH_BAR_HEIGHT]）。 */
+internal val PanelSearchBarHeight = EXPRESSION_SEARCH_BAR_HEIGHT.dp
+
+/** 搜索态里那句提示、「最近」为空时那句提示用的都是主题字色的一半，这里说的是同一个色。 */
+private fun quietColor(textColor: Color): Color = textColor.copy(alpha = .5f)
 
 /** 表情、颜文字页右下角的两个浮键：删除在上、换行在下，叠成网格最右一列里的两格。 */
 internal val ExpressionFloatingKeyGap = 2.dp
@@ -94,10 +102,12 @@ internal class ExpressionDeleteActions(
 @Composable
 internal fun ExpressionModeBar(
     faces: Boolean,
+    searchOpen: Boolean,
     textColor: Color,
     accentColor: Color,
     onSelectEmoji: () -> Unit,
     onSelectKaomoji: () -> Unit,
+    onSearchToggle: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = PanelModeHeight)
         .padding(horizontal = 4.dp).testTag("expression-modes"),
@@ -113,12 +123,44 @@ internal fun ExpressionModeBar(
                     Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
             }
         }
-        // 放大镜这一单只画不响应：不挂点击，也不挂手势。
-        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search"),
+        // 放大镜：点一下进搜索态，搜索态里再点一下退回。圆角、按下反馈都和一级页签一致。
+        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search")
+            .clip(RoundedCornerShape(8.dp))
+            .semantics { contentDescription = if (searchOpen) "退出搜索" else "搜索表情" }
+            .clickable(role = Role.Button, onClick = onSearchToggle),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Search, null, Modifier.size(PanelSearchIconSize),
+            Icon(Icons.Default.Search, null, Modifier.size(PanelSearchIconSize), tint = textColor.copy(alpha = .6f))
+        }
+    }
+}
+
+/**
+ * 搜索态的搜索条：贴在主键盘正上方一行，左端一行淡色提示，右端关闭。
+ * 这一单只是外观：整条不接键盘输入、不拿焦点、不弹输入法，只有右端那个键可点。
+ */
+@Composable
+internal fun ExpressionSearchBar(textColor: Color, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(PanelSearchBarHeight).testTag("expression-search-bar")
+        .padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("搜索 Emoji、颜文字、表情包", color = quietColor(textColor), fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        // 关闭：和一级页签、放大镜同一份圆角与按下反馈。
+        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search-close")
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClose),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Close, "关闭搜索", Modifier.size(PanelSearchIconSize),
                 tint = textColor.copy(alpha = .6f))
         }
+    }
+}
+
+/** 搜索态的结果区：吃掉二级行下面剩下的高度，现在只放一句淡色提示。 */
+@Composable
+internal fun ExpressionSearchResults(textColor: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().testTag("expression-search-results"),
+        contentAlignment = Alignment.Center) {
+        Text("搜索还没上线", color = quietColor(textColor), fontSize = 14.sp)
     }
 }
 

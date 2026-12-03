@@ -1,8 +1,9 @@
 ﻿name: CfIME Nightly Build
 
+# 定时触发已移除。GitHub 对公开仓库的定时任务会大幅延迟，设定在北京时间凌晨一点，
+# 实际常在下午或深夜才跑，而且总是拿分支最新提交来构建，看起来像"推送触发的构建"。
+# 现在只保留手动运行：Actions 页选这个 workflow 点 Run workflow，或 gh workflow run "CfIME Nightly Build"。
 on:
-  schedule:
-    - cron: '0 17 * * *'
   workflow_dispatch:
 
 permissions:

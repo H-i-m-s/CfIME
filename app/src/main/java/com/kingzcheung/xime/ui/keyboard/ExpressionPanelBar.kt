@@ -37,9 +37,12 @@ import androidx.compose.ui.unit.sp
 /** 一级行（模式页签 + 右端放大镜）的高度。 */
 internal val PanelModeHeight = 36.dp
 
-/** 二级分类项的最小高度：放得下文字和它下面那条短横线。 */
-internal val PanelCategoryHeight = 34.dp
+/** 分类胶囊的最小高度：一级页签（表情、颜文字）和剪贴板的分类条都用它。 */
+internal val PanelCategoryHeight = 32.dp
 internal val PanelCategoryVerticalPadding = 4.dp
+
+/** 表情二级分类项的最小高度：比胶囊高，给文字下面那条短横线留位置。 */
+internal val PanelCategoryUnderlineItemHeight = 34.dp
 
 /** 二级选中项的短横线：离文字底部 2dp、高 2dp，宽度跟文字一样。 */
 internal val PanelCategoryUnderlineGap = 2.dp
@@ -277,7 +280,7 @@ internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color,
 @Composable
 internal fun ExpressionCategoryTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
     modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
-    Column(modifier.heightIn(min = PanelCategoryHeight).width(IntrinsicSize.Max)
+    Column(modifier.heightIn(min = PanelCategoryUnderlineItemHeight).width(IntrinsicSize.Max)
         .semantics { selected = chosen; contentDescription = description }
         .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,

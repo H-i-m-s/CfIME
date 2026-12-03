@@ -25,15 +25,16 @@ import org.junit.Test
 class ResourceAndCategoryConsistencyTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun clipboardAndEmojiCategoryBarsMatchAtNormalAndLargeFonts() {
+    @Test fun clipboardAndEmojiCategoryBarsStayOneCompactRowAtNormalAndLargeFonts() {
         val scale = mutableFloatStateOf(1f)
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, scale.floatValue)) {
                 MaterialTheme(darkColorScheme()) {
                     Column(Modifier.requiredSize(360.dp, 260.dp).background(MaterialTheme.colorScheme.surface).testTag("category-comparison")) {
-                        ExpressionPanelBar(Color.White, leadingTabs = {
-                            ExpressionTab("Emoji", true, Color.White, Color.Cyan, onClick = {})
-                        }, categories = { Spacer(Modifier.weight(1f)) })
+                        ExpressionPanelBar {
+                            ExpressionCategoryTab("最近", true, Color.White, Color.Cyan, onClick = {})
+                            Spacer(Modifier.weight(1f))
+                        }
                         ClipboardBoardView(textItems = emptyList(), images = emptyList(), initialImages = false,
                             expanded = false, pins = emptySet(), photoAccess = false, failure = null,
                             onBack = {}, onQuickSend = {}, onSelectText = {}, onSelectImage = {}, onSplit = { _, _ -> },
@@ -47,7 +48,12 @@ class ResourceAndCategoryConsistencyTest {
             rule.runOnIdle { scale.floatValue = font }
             val expression = rule.onNodeWithTag("expression-controls", true).fetchSemanticsNode().boundsInRoot
             val clipboard = rule.onNodeWithTag("clipboard-controls", true).fetchSemanticsNode().boundsInRoot
-            assertEquals("Both menus at font scale $font", expression.height, clipboard.height, 1f)
+            // 两个都是分类条：表情那行多了文字下面那条短横线，比剪贴板高出的不超过一条横线，
+            // 两行都仍是一行的高度，不因字号变大摔成两行。
+            assertTrue("Emoji categories never shorter than clipboard at font scale $font",
+                expression.height >= clipboard.height - 1f)
+            assertTrue("Emoji categories stay within one underline of clipboard at font scale $font",
+                expression.height <= clipboard.height + 4.5f)
             if (font == 1f) saveUiEvidence("clipboard-expression-same-height", rule.onNodeWithTag("category-comparison"))
         }
     }

@@ -5,10 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -32,8 +34,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val PanelCategoryHeight = 32.dp
+/** 一级行（模式页签 + 右端放大镜）的高度。 */
+internal val PanelModeHeight = 36.dp
+
+/** 二级分类项的最小高度：放得下文字和它下面那条短横线。 */
+internal val PanelCategoryHeight = 34.dp
 internal val PanelCategoryVerticalPadding = 4.dp
+
+/** 二级选中项的短横线：离文字底部 2dp、高 2dp，宽度跟文字一样。 */
+internal val PanelCategoryUnderlineGap = 2.dp
+internal val PanelCategoryUnderlineHeight = 2.dp
+
+/** 一级行右端放大镜：占位宽度固定，图标居中。 */
+internal val PanelSearchSlotWidth = 40.dp
+internal val PanelSearchIconSize = 20.dp
 
 /** 表情、颜文字页右下角的两个浮键：删除在上、换行在下，叠成网格最右一列里的两格。 */
 internal val ExpressionFloatingKeyGap = 2.dp
@@ -70,19 +84,46 @@ internal class ExpressionDeleteActions(
     val onRelease: (() -> Unit)? = null,
 )
 
-/** One content bar, like the clipboard filters: modes, scrollable categories. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/**
+ * 顶部第一行：模式页签（Emoji、颜文字）单独排一行，两个页面共用，只画一次。
+ * 页签占左边那段可横向滚动的区域，右端固定一个放大镜；页签再多也只挤自己的滚动区，不会把放大镜压变形。
+ */
 @Composable
-internal fun ExpressionPanelBar(
+internal fun ExpressionModeBar(
+    faces: Boolean,
     textColor: Color,
-    leadingTabs: @Composable RowScope.() -> Unit,
-    categories: @Composable RowScope.() -> Unit,
+    accentColor: Color,
+    onSelectEmoji: () -> Unit,
+    onSelectKaomoji: () -> Unit,
 ) {
+    Row(Modifier.fillMaxWidth().heightIn(min = PanelModeHeight)
+        .padding(horizontal = 4.dp).testTag("expression-modes"),
+        verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            item {
+                ExpressionModeTab("Emoji", !faces, textColor, accentColor,
+                    Modifier.testTag("expression-emoji"), onClick = onSelectEmoji)
+            }
+            item {
+                ExpressionModeTab("颜文字", faces, textColor, accentColor,
+                    Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
+            }
+        }
+        // 放大镜这一单只画不响应：不挂点击，也不挂手势。
+        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search"),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Search, null, Modifier.size(PanelSearchIconSize),
+                tint = textColor.copy(alpha = .6f))
+        }
+    }
+}
+
+/** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */
+@Composable
+internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().testTag("expression-controls").padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        leadingTabs()
-        Box(Modifier.width(1.dp).height(16.dp).background(textColor.copy(alpha = .16f)))
+        verticalAlignment = Alignment.CenterVertically) {
         categories()
     }
 }
@@ -216,8 +257,9 @@ private fun ExpressionFloatingKey(
     }
 }
 
+/** 一级页签：还是原来的胶囊底，选中半透明强调色，未选中透明。 */
 @Composable
-internal fun ExpressionTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
+internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
     modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
     Box(modifier.heightIn(min = PanelCategoryHeight).widthIn(min = 28.dp).clip(RoundedCornerShape(8.dp))
         .background(if (chosen) accentColor.copy(alpha = .22f) else Color.Transparent)
@@ -225,6 +267,28 @@ internal fun ExpressionTab(label: String, chosen: Boolean, textColor: Color, acc
         .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
         contentAlignment = Alignment.Center) {
         Text(label, color = textColor, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
+    }
+}
+
+/**
+ * 二级分类：选中时文字用强调色，文字下面一条跟文字等宽的短横线；未选中只有文字。
+ * 外层按文字宽度收紧，横线铺满就是文字的宽度，选中与否都不跳位。
+ */
+@Composable
+internal fun ExpressionCategoryTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
+    modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
+    Column(modifier.heightIn(min = PanelCategoryHeight).width(IntrinsicSize.Max)
+        .semantics { selected = chosen; contentDescription = description }
+        .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Text(label, color = if (chosen) accentColor else textColor,
+            fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
+        // 外层已经按文字宽度收紧，横线铺满就是跟文字一样长；上边距 2dp 就是跟文字的距离。
+        Box(Modifier.padding(top = PanelCategoryUnderlineGap).fillMaxWidth()
+            .height(PanelCategoryUnderlineHeight)
+            .clip(RoundedCornerShape(1.dp))
+            .background(if (chosen) accentColor else Color.Transparent))
     }
 }
 

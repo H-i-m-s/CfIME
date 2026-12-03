@@ -36,8 +36,16 @@ class EmojiPanelNavigationTest {
     private val recentPrefs = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         .getSharedPreferences("recent_usage", android.content.Context.MODE_PRIVATE)
     private val savedRecent = recentPrefs.getString(RecentUsageStore.KEY_RECENT_EMOJIS, null)
-    @Before fun clearRecent() { recentPrefs.edit().remove(RecentUsageStore.KEY_RECENT_EMOJIS).commit() }
-    @After fun restoreRecent() { recentPrefs.edit().putString(RecentUsageStore.KEY_RECENT_EMOJIS, savedRecent).commit() }
+    // 切到颜文字页时它也会先看自己的记录：两个都清空，打开停在哪一页才是定的。
+    private val savedKaomojiRecent = recentPrefs.getString(RecentUsageStore.KEY_RECENT_KAOMOJI, null)
+    @Before fun clearRecent() {
+        recentPrefs.edit().remove(RecentUsageStore.KEY_RECENT_EMOJIS)
+            .remove(RecentUsageStore.KEY_RECENT_KAOMOJI).commit()
+    }
+    @After fun restoreRecent() {
+        recentPrefs.edit().putString(RecentUsageStore.KEY_RECENT_EMOJIS, savedRecent)
+            .putString(RecentUsageStore.KEY_RECENT_KAOMOJI, savedKaomojiRecent).commit()
+    }
 
     @Test fun opensOnRecentWhenThereIsHistory() {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
@@ -62,15 +70,27 @@ class EmojiPanelNavigationTest {
         } } }
     }
 
-    @Test fun builtinEmojiStartsBelowExpressionSelectorWithoutASingleGroupTab() {
+    @Test fun emojiStartsBelowAModeRowAndACategoryRowWithoutASingleGroupTab() {
         show(com.kingzcheung.xime.data.EmojiData.categories)
         rule.onNodeWithTag("emoji-groups").assertDoesNotExist()
         val panel = rule.onNodeWithTag("emoji-panel").fetchSemanticsNode().boundsInRoot
-        val selector = rule.onNodeWithTag("expression-emoji").fetchSemanticsNode().boundsInRoot
+        val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
+        val categories = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
-        org.junit.Assert.assertTrue(selector.top >= panel.top)
-        org.junit.Assert.assertTrue(pages.top >= selector.bottom)
+        // 顶部拆成两行：模式页签一行，分类条一行，内容区接在分类条底下。
+        org.junit.Assert.assertTrue(modes.top >= panel.top)
+        org.junit.Assert.assertTrue(categories.top >= modes.bottom)
+        org.junit.Assert.assertTrue(pages.top >= categories.bottom)
         org.junit.Assert.assertTrue(pages.bottom <= panel.bottom)
+        // 模式页签只落在第一行，分类标签只落在第二行，两边不再挤在同一行里。
+        val emojiTab = rule.onNodeWithTag("expression-emoji").fetchSemanticsNode().boundsInRoot
+        val firstCategory = rule.onNodeWithTag("emoji-category:0").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Mode tab stays inside the mode row",
+            emojiTab.top >= modes.top - .5f && emojiTab.bottom <= modes.bottom + .5f)
+        org.junit.Assert.assertTrue("First category stays inside the category row",
+            firstCategory.top >= categories.top - .5f && firstCategory.bottom <= categories.bottom + .5f)
+        // 两行的左内边距对齐：首项左边在同一条竖线上。
+        org.junit.Assert.assertEquals("Both rows start on the same vertical line", emojiTab.left, firstCategory.left, 1f)
         rule.onAllNodesWithText("😀").onLast().performClick()
         rule.waitForIdle()
         val bitmap = rule.onNodeWithTag("emoji-panel").captureToImage().asAndroidBitmap()
@@ -97,21 +117,69 @@ class EmojiPanelNavigationTest {
     @Test fun pluginTabsRemainReachableWhenThereAreMoreThanThePanelCanFit() {
         show((0..11).map { i -> EmojiCategory("分类$i", "P$i", emojis = listOf("结果$i"),
             isPlugin = true, pluginId = "plugin$i") })
+        val search = rule.onNodeWithTag("expression-search").fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag("emoji-categories").performScrollToIndex(12)
+        // 分类条滚到底，右端的放大镜也不动位置、不变形。
+        val scrolledSearch = rule.onNodeWithTag("expression-search").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(search.left, scrolledSearch.left, 1f)
+        org.junit.Assert.assertEquals(40f, scrolledSearch.width, 1f)
         rule.onNodeWithText("P11").assertIsDisplayed().performClick()
         rule.onNodeWithText("结果11").assertIsDisplayed()
     }
 
-    @Test fun minimumPanelUsesOneControlRowAndKeepsTheSameBottomInsetInBothModes() {
+    @Test fun theModeRowHoldsOnlyEmojiAndKaomojiAndSwitchesPages() {
+        show(com.kingzcheung.xime.data.EmojiData.categories)
+        val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
+        // 一级行只有这两项，全键盘也就画了这一份：不是两个页面各画一份。
+        rule.onAllNodesWithTag("expression-emoji").assertCountEquals(1)
+        rule.onAllNodesWithTag("expression-kaomoji").assertCountEquals(1)
+        val emoji = rule.onNodeWithTag("expression-emoji").fetchSemanticsNode().boundsInRoot
+        val kaomoji = rule.onNodeWithTag("expression-kaomoji").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Both modes sit in the first row",
+            emoji.bottom <= modes.bottom + .5f && kaomoji.bottom <= modes.bottom + .5f)
+        org.junit.Assert.assertTrue("Emoji comes first", emoji.left < kaomoji.left)
+        rule.onNodeWithTag("expression-emoji").assertIsSelected()
+        rule.onNodeWithTag("emoji-pages").assertExists()
+        rule.onNodeWithTag("expression-kaomoji").performClick()
+        rule.onNodeWithTag("expression-kaomoji").assertIsSelected()
+        rule.onNodeWithTag("expression-emoji").assertIsNotSelected()
+        rule.onNodeWithTag("kaomoji-pages").assertExists()
+        rule.onNodeWithTag("emoji-pages").assertDoesNotExist()
+        // 二级回到这一页自己的初始分类（没有记录就第一个内置分类），不停在上一页选中的那个。
+        rule.onNodeWithTag("kaomoji-category:0").assertIsSelected()
+        rule.onNodeWithTag("expression-emoji").performClick()
+        rule.onNodeWithTag("emoji-category:1").assertIsSelected()
+    }
+
+    @Test fun theModeRowEndsWithASearchIconThatDoesNothingYet() {
+        show(com.kingzcheung.xime.data.EmojiData.categories)
+        val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
+        val categories = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
+        val search = rule.onNodeWithTag("expression-search").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Search sits in the mode row",
+            search.top >= modes.top - .5f && search.bottom <= modes.bottom + .5f)
+        org.junit.Assert.assertEquals("Search is pinned to the row's right end", modes.right, search.right, 1f)
+        org.junit.Assert.assertEquals("Search keeps a fixed slot", 40f, search.width, 1f)
+        org.junit.Assert.assertTrue("Search stays above the category row", search.bottom <= categories.top + .5f)
+        // 这一单只画不响应：没有点击动作。
+        val node = rule.onNodeWithTag("expression-search").fetchSemanticsNode()
+        org.junit.Assert.assertFalse("Search must not take clicks yet",
+            node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+    }
+
+    @Test fun minimumPanelUsesTwoControlRowsAndKeepsTheSameBottomInsetInBothModes() {
         show(com.kingzcheung.xime.data.EmojiData.categories, width = 380, height = 184, bottomPadding = 20)
         // 浮键尺寸要等表情页把网格区域报上来：先等一帧再量。
         rule.waitForIdle()
         val panel = rule.onNodeWithTag("emoji-panel").fetchSemanticsNode().boundsInRoot
+        val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
         val bar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val delete = rule.onNodeWithTag("expression-delete").fetchSemanticsNode().boundsInRoot
         val enter = rule.onNodeWithTag("expression-enter").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
-        org.junit.Assert.assertTrue("Controls consume at most one compact row", bar.height <= 40f)
+        org.junit.Assert.assertTrue("Mode row keeps a compact height", modes.height >= 36f && modes.height <= 40f)
+        org.junit.Assert.assertTrue("Category row stays one compact row", bar.height <= 40f)
+        org.junit.Assert.assertTrue("The two rows stack without overlapping", bar.top >= modes.bottom)
         // 删除和换行都在右下角、压在表情页上，不再占顶部控制行；各占一格表情的地方，右边缘、底边贴网格。
         val cell = expressionFloatingMetrics(pages.width - 8f, pages.height)
         org.junit.Assert.assertTrue("Delete floats over the grid", delete.top >= bar.bottom)
@@ -132,10 +200,15 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)
-        org.junit.Assert.assertTrue("Most space is content", pages.height >= 120f)
+        // 两行占去 36 + 38dp，剩下的仍是内容的：184 - 20 - 74 = 90。
+        org.junit.Assert.assertTrue("Content keeps the larger share", pages.height >= 89f)
+        org.junit.Assert.assertTrue("Content is taller than both control rows together",
+            pages.height >= modes.height + bar.height)
         rule.onNodeWithTag("expression-kaomoji").performClick()
+        val kaomojiModes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
         val kaomojiBar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val grid = rule.onNodeWithTag("kaomoji-grid").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals("The mode row is shared, one height for both pages", modes.height, kaomojiModes.height, 1f)
         org.junit.Assert.assertEquals(bar.height, kaomojiBar.height, 1f)
         org.junit.Assert.assertEquals(pages.top, grid.top, 1f)
         org.junit.Assert.assertEquals(pages.bottom, grid.bottom, 1f)

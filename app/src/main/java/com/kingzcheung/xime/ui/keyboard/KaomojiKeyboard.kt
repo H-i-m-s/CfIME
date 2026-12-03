@@ -35,7 +35,6 @@ import kotlin.math.ceil
 internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Modifier,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     accentColor: Color = MaterialTheme.colorScheme.primary,
-    leadingTabs: @Composable RowScope.() -> Unit = {},
     onCategoryFeedback: (() -> Unit)? = null,
     picked: ArrayDeque<String> = remember { ArrayDeque() },
     /** 右下角两个浮键压住的高度：列表末尾留出这么高，最后一排颜文字不会藏在键下面。 */
@@ -60,16 +59,16 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
     }
     Column(modifier.fillMaxSize()) {
-        ExpressionPanelBar(textColor, leadingTabs) {
+        ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
-                    ExpressionTab("最近", pager.currentPage == 0, textColor, accentColor, Modifier.testTag("kaomoji-recent")) {
+                    ExpressionCategoryTab("最近", pager.currentPage == 0, textColor, accentColor, Modifier.testTag("kaomoji-recent")) {
                         onCategoryFeedback?.invoke(); scope.launch { pager.animateScrollToPage(0) }
                     }
                 }
                 itemsIndexed(categories) { index, item ->
-                    ExpressionTab(item.name, pager.currentPage == index + 1, textColor, accentColor, Modifier.testTag("kaomoji-category:$index")) {
+                    ExpressionCategoryTab(item.name, pager.currentPage == index + 1, textColor, accentColor, Modifier.testTag("kaomoji-category:$index")) {
                         onCategoryFeedback?.invoke(); scope.launch { pager.animateScrollToPage(index + 1) }
                     }
                 }

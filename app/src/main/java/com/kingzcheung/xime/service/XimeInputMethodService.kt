@@ -2475,6 +2475,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 尺寸调整中的透明度控制整块键盘；玻璃表面参数仍由独立设置管理。
                 val keyboardLayerOpacity = state.keyboardOpacity
                 val page by keyboardViewModel.page.collectAsState(com.kingzcheung.xime.keyboard.KeyboardPage.Main(com.kingzcheung.xime.keyboard.MainType.FULL))
+                // 表情面板的搜索态：面板只占键盘上方那一截，主键盘整块露在下面（见 expressionSearchExtraHeight）。
+                val emojiSearchVisible by keyboardViewModel.emojiSearchVisible.collectAsState()
                 LaunchedEffect(page) {
                     if ((page as? KeyboardPage.Overlay)?.route !is OverlayRoute.Clipboard && clipboardKeyboard.active) {
                         clipboardKeyboard.reset()
@@ -2670,9 +2672,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 与面板实际高度同一来源（toolPanelExtraHeight），否则容器比面板多/少一截，键盘被拉高。
                 // PASSIVE 纯展示面板走 Overlay 全屏覆盖（键盘窗口内容区），不撑高。
                 val toolPanelExtra = toolPanelAboveBar + preeditStripExtra
+                // 表情面板的搜索态：面板不再铺满键盘，只占键盘上方那一截（容器总高减主键盘高度）。
+                // 这一截和剪贴板搜索一样是从下往上要来的：窗口长高一截，主键盘本身不动，
+                // 面板按「可用高度减主体键盘」取高，屏矮时压到屏幕能给的高度里。
+                val emojiSearchOpen = emojiSearchVisible &&
+                    (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
+                val emojiSearchExtra = com.kingzcheung.xime.ui.keyboard.expressionSearchExtraHeight(
+                    visible = emojiSearchOpen, keyboardHeight = keyboardHeight,
+                    available = imeAvailableHeightDp, panelExtra = panelExtra)
                 // Clipboard search adds its results and search panel above the keyboard like the tool panel.
                 val overlayPanelExtra = toolPanelExtra + com.kingzcheung.xime.ui.keyboard.clipboardSearchExtraHeight(
-                    state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline)
+                    state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline) + emojiSearchExtra
 
                 val isDark = isDarkTheme
                 val hardwarePalette = com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, isDark)
@@ -3094,6 +3104,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 // Without this key the keyboard view kept a stale results height (0) and the keys
                                 // stretched into the results.
                                 clipboardSearchResultsHeight, clipboardSearchInline, toolPanelCompact, preeditStripExtra,
+                                emojiSearchOpen, emojiSearchExtra,
                                 handwritingExpanded, handwritingWidth, handwritingOffsetX,
                                 protectedSize,
                                 floatingMinY,
@@ -3175,6 +3186,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     toolPanelVisible = state.toolPanelVisible,
                                     toolPanelInputFocused = state.toolPanelInputFocused,
                                     clipboardSearchVisible = state.clipboardSearchVisible,
+                                    emojiSearchVisible = emojiSearchOpen,
+                                    emojiSearchExtraHeightDp = emojiSearchExtra,
                                     clipboardSearchResultsHeight = clipboardSearchResultsHeight,
                                     clipboardSearchInline = clipboardSearchInline,
                                     toolPanelCompact = toolPanelCompact,

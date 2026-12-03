@@ -39,9 +39,14 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     picked: ArrayDeque<String> = remember { ArrayDeque() },
     /** 右下角两个浮键压住的高度：列表末尾留出这么高，最后一排颜文字不会藏在键下面。 */
     floatingBand: Dp = 0.dp,
+    /** 搜索态：网格不在组合里，换成结果区（滚到哪儿先记下，退出搜索回到原处）。 */
+    searchOpen: Boolean = false,
 ) {
     val context = LocalContext.current
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
+    // 搜索前每一页滚到哪儿：内容页不被搜索销毁，记在这一层，退出搜索照它回来。
+    val gridScroll = remember { mutableMapOf<Int, Pair<Int, Int>>() }
+    val searching = rememberUpdatedState(searchOpen)
     // Same as the emoji panel: page 0 is 最近, page i + 1 is category i, in tab order;
     // swiping the grid left/right moves between categories and the tab strip follows.
     val categories = KaomojiData.categories
@@ -59,22 +64,28 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
     }
     Column(modifier.fillMaxSize()) {
+        // 搜索态 pager 不在组合里：这时点分类不切（搜索还没接，各分类结果都一样），退出后还是进来前那个分类。
+        val chooseCategory: (Int) -> Unit = { page ->
+            onCategoryFeedback?.invoke()
+            scope.launch { if (!searching.value) pager.animateScrollToPage(page) }
+        }
         ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
                     ExpressionCategoryTab("最近", pager.currentPage == 0, textColor, accentColor, Modifier.testTag("kaomoji-recent")) {
-                        onCategoryFeedback?.invoke(); scope.launch { pager.animateScrollToPage(0) }
+                        chooseCategory(0)
                     }
                 }
                 itemsIndexed(categories) { index, item ->
                     ExpressionCategoryTab(item.name, pager.currentPage == index + 1, textColor, accentColor, Modifier.testTag("kaomoji-category:$index")) {
-                        onCategoryFeedback?.invoke(); scope.launch { pager.animateScrollToPage(index + 1) }
+                        chooseCategory(index + 1)
                     }
                 }
             }
         }
-        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
+        if (searchOpen) ExpressionSearchResults(textColor, Modifier.weight(1f))
+        else HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
         val faces = if (page == 0) recent else categories[page - 1].faces
         if (faces.isEmpty()) PanelEmptyHint("暂无颜文字记录", textColor, Modifier.fillMaxSize())
         else BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -88,7 +99,17 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             val gridWidth = with(density) { (maxWidth - 8.dp).toPx() }
             val gap = with(density) { 4.dp.toPx() }
             val padding = with(density) { 14.dp.toPx() }
+            // 搜索态这一页会离开组合：搜索前滚到哪儿先记下，退出搜索照它回来（见 gridScroll）。
+            val gridState = rememberLazyGridState(
+                gridScroll[page]?.first ?: 0, gridScroll[page]?.second ?: 0)
+            DisposableEffect(gridState) {
+                onDispose {
+                    if (searching.value) gridScroll[page] =
+                        gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                }
+            }
             LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().testTag("kaomoji-grid"),
+            state = gridState,
             // 右下角两个浮键压住的底部：末尾留出那么高，最后一排颜文字不会藏在键下面。
             contentPadding = PaddingValues(start = 4.dp, top = 2.dp, end = 4.dp, bottom = 2.dp + floatingBand), verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {

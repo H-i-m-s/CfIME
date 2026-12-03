@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import android.net.Uri
 import com.kingzcheung.xime.BuildConfig
+import com.kingzcheung.xime.service.SentenceEditPairLearning
 import java.io.File
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -72,6 +73,12 @@ object BackupManager {
     private val HANDWRITING_FILES = setOf(
         "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
 
+    /** filesDir 根下的本机学习数据：滑行校准（落点偏移、词组、混淆对、样本、调优参数）与联想加降权表，只在勾选个人数据时备份。 */
+    private val PERSONAL_LEARNING_FILES = setOf(
+        "personal_assoc_boosts.tsv", "personal_assoc_penalties.tsv",
+        "personal_glide_offsets.tsv", "personal_glide_phrases.tsv", "personal_glide_confusions.tsv",
+        "personal_glide_samples.tsv", "personal_glide_params.properties")
+
     /** filesDir 下允许经 `_xime_backup/files/` 往返的文件。 */
     internal fun isFilesEntry(relative: String, personal: Boolean): Boolean = when {
         relative == "custom-keyboard-layouts.json" -> true
@@ -81,6 +88,8 @@ object BackupManager {
             relative.count { it == '/' } == 1 -> personal
         // 手写：边写边学的模板和训练页录的样本
         relative in HANDWRITING_FILES -> personal
+        // 滑行与联想在本机学到的偏移、搭配、混淆对、样本与调优参数
+        relative in PERSONAL_LEARNING_FILES -> personal
         else -> false
     }
 
@@ -157,6 +166,12 @@ object BackupManager {
             relative == EnglishWordMemory.FILE_NAME || relative == EnglishWordMemory.DEMOTED_FILE_NAME ||
             // 设置页「删掉的候选」：旧版本长按删掉、现在还屏蔽着的候选（九键、26 键各一份）
             relative == "t9-suppressed-v1.txt" || relative == "cyime-hidden-candidates.txt" ||
+            // 句内改字搭配表：改字后记下的上下文搭配，本轮新增
+            relative == SentenceEditPairLearning.FILE_NAME ||
+            // 候选固定：长按固定 / 短语固定落到的位置表
+            relative == "cyime_pins.txt" ||
+            // 本机学习到的语言模型增量层，删了回到随安装包带的那层
+            relative == "cylm_learned.tsv" ||
             // 补充词库生成的 user_cyime_cells_* 由补充词库设置重建，不算个人词库
             (relative.startsWith("user_") && !relative.startsWith("user_cyime_cells_") && relative.endsWith(".dict.yaml"))
     }

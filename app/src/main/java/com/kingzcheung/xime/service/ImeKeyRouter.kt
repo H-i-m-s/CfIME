@@ -2891,6 +2891,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val autoSpace = (state.pendingEnglishText.isNotEmpty() || nextWordPick) && !emailSuffix &&
             service.uiState.value.let { (it.isAsciiMode || it.inputProfile.typesLettersDirectly) && !it.inputTarget.isInternal } &&
             SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
+        val leftCtxBeforeAssoc = service.predictionManager.lastCommittedText
+        val shownAssocSnapshot = state.associationCandidates
+        val pickedAssocWord = associationWordAt(state, index)
+        val isChineseAssocPick = !service.uiState.value.isAsciiMode && state.pendingEnglishText.isEmpty() &&
+            !emailSuffix && !state.isDigitPhraseList
         val accepted = commitAssociationSelection(state, index,
             commit = { text ->
                 service.commitTextAndPredict(if (nextWordPick && autoSpace) "$text " else text, isPaste = false,
@@ -2903,6 +2908,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             },
             suffix = if (autoSpace) " " else "")
         if (!accepted) return false
+        if (isChineseAssocPick && !pickedAssocWord.isNullOrEmpty()) {
+            service.predictionManager.recordPickedChineseAssociation(
+                service.uiState.value.inputSessionId, leftCtxBeforeAssoc, pickedAssocWord, shownAssocSnapshot
+            )
+        }
         associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         val picked = associationWordAt(state, index)
@@ -3209,6 +3219,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.sendDeleteKey()
                     word
                 }
+                if (deletedBefore != null) {
+                    AssociationManager.noteAssociationDeleted(service, owner, deletedBefore?.first)
+                }
                 rejected?.let(::unlearnRejectedCommit)
 
                 val recovery = deletedBefore?.let { (deleted, remaining) ->
@@ -3442,7 +3455,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (outcome.accepted) {
                     if (pending.learnSelection && previousText.isNotEmpty() && service.isChineseMode &&
                         SettingsPreferences.isSmartPredictionEnabled(service) && AssociationManager.isInitialized()) {
-                        service.predictionManager.recordInputPair(previousText.last().toString(), text)
+                        service.predictionManager.recordInputPair(previousText.last().toString(), text, previousText)
                     }
                 }
                 outcome
@@ -3527,6 +3540,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 输入框模式清 composing 区；T9 方案重置左侧候选区（其他键盘无左栏，跳过）。
      */
     private suspend fun clearInputStateForKeys(keepInlineText: Boolean = false) {
+        // 取消组合、清候选态：当前会话里还没上屏的句内改字记录一并丢掉。
+        SentenceEditPairLearning.discardSession(service.uiState.value.inputSessionId)
         service.predictionManager.invalidatePendingPredictions()
         service.calculatorEngine.clear()
         updateCalculatorCandidates()
@@ -3895,12 +3910,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "ForgetCandidate: text='$text' display=$displayIndex engine=$engineIndex result=$result"
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
-            if (result != 0) {
-                withEditor {
-                    service.updateUI()
-                }
-                showForgetResult(text, result)
+            if (result == 0) return@postRimeJob
+            val auxForgot = forgetAuxiliaryLearning(text)
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
+            withEditor {
+                service.updateUI()
             }
+            showForgetResult(text, effectiveResult)
         }
     }
     
@@ -4090,10 +4106,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
             if (result == 0) return@postRimeJob
+            val auxForgot = forgetAuxiliaryLearning(text)
+            val effectiveResult = if (result == 2 && auxForgot) 1 else result
             withEditor {
                 service.updateUI()
             }
-            showForgetResult(text, result)
+            showForgetResult(text, effectiveResult)
         }
     }
 
@@ -4135,6 +4153,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             }
         }
+    }
+
+    /**
+     * 长按删词要把散在五处的学习数据一起清掉。引擎那份由调用方清（forgetCandidateAtRevision），
+     * 另外四处在这里清：句内改字搭配（落在 rime 用户目录下）、个人联想正负表与滑行短语偏好
+     * （都在应用文件目录根下）、词频表（重排加分用的那份）。只清引擎那份时，另外四份还在，
+     * 下次打同样的字同一个词又冒出来，用户会觉得「我明明删过」。
+     *
+     * 返回是否真的清掉了东西：引擎说没有学习记录、但辅助存储里确实删到了，调用方据此把提示语改准。
+     */
+    private fun forgetAuxiliaryLearning(text: String): Boolean {
+        val rimeDir = com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service)
+        val filesDir = service.filesDir
+        val pairForgot = runCatching { SentenceEditPairLearning.forgetWord(rimeDir, text) }.getOrDefault(false)
+        val associationForgot = runCatching {
+            com.kingzcheung.xime.association.PersonalAssociationBooster.forgetWord(filesDir, text)
+        }.getOrDefault(false)
+        val glideForgot = runCatching {
+            com.kingzcheung.xime.glide.PersonalGlideCalibration.forgetWord(filesDir, text)
+        }.getOrDefault(false)
+        val wordFreqForgot = runCatching { service.rimeEngine.forgetPersonalWord(text) }.getOrDefault(false)
+        return pairForgot || associationForgot || glideForgot || wordFreqForgot
     }
 
     /** A remembered hand-typed English word (lua/cyime_en_memory.lua) has no Rime record: forget it from its file. */

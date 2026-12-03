@@ -111,6 +111,70 @@ object AssociationManager {
     fun getCacheSize(): Int = fusionEngine?.getCacheSize() ?: 0
     
     fun isInitialized(): Boolean = fusionEngine != null
+
+    /** 光标前文与本次上屏词的跨边界字对：只记跨界组合，词内部字对交给整词记录；缓存懒建，没建就静默跳过。 */
+    fun recordBoundary(prefix: String, committed: String) {
+        synchronized(this) { learningCache }?.recordBoundary(prefix, committed)
+    }
+
+    /** 个人联想学习落盘的目录：无痕（含密码框、不学习标记的输入框）与联想关闭时一律不记，返回 null。 */
+    private fun personalAssociationDir(ctx: Context): java.io.File? {
+        if (com.kingzcheung.xime.settings.IncognitoState.active) return null
+        if (!SettingsPreferences.isSmartPredictionEnabled(ctx)) return null
+        return (ctx.applicationContext ?: ctx).filesDir
+    }
+
+    /** 用户从联想里点了某个词：记下当时的上文、点中的词与展示过的词，下次同上文优先出它。 */
+    fun recordPickedAssociation(
+        ctx: Context,
+        sessionId: Long,
+        contextText: String,
+        pickedWord: String,
+        shownWords: List<String>,
+    ) {
+        val dir = personalAssociationDir(ctx) ?: return
+        PersonalAssociationBooster.recordSelection(dir, sessionId, contextText, pickedWord, shownWords)
+    }
+
+    /** 展示了联想但用户选了别的：这批展示过的词在同上文下降权。 */
+    fun recordIgnoredAssociation(
+        ctx: Context,
+        shownContext: String,
+        shownWords: List<String>,
+        actualCommittedWord: String,
+    ) {
+        val dir = personalAssociationDir(ctx) ?: return
+        PersonalAssociationBooster.onShownAndCommittedOther(dir, shownContext, shownWords, actualCommittedWord)
+    }
+
+    /** 用户没点联想，自己接着打出了这个词：同下文按权重记录，越常打权重越高。 */
+    fun recordPersonalContinuation(ctx: Context, contextText: String, committedWord: String, weight: Float = 1.0f) {
+        val dir = personalAssociationDir(ctx) ?: return
+        PersonalAssociationBooster.recordContinuation(dir, contextText, committedWord, weight)
+    }
+
+    /** 刚点选的联想词又被删了：撤销这次选择，并把该词在同上文下降权。 */
+    fun noteAssociationDeleted(ctx: Context, sessionId: Long, deletedChar: String? = null) {
+        val dir = personalAssociationDir(ctx) ?: return
+        PersonalAssociationBooster.noteAssociationUndone(dir, sessionId, deletedChar)
+    }
+
+    /** 句内改字纠正：原词在该上文下降权，改后的词提权。 */
+    fun recordSentenceEditFeedback(
+        ctx: Context,
+        leftContext: String,
+        sentenceBefore: String,
+        start: Int,
+        end: Int,
+        badWord: String,
+        goodWord: String,
+        sentenceAfter: String,
+    ) {
+        val dir = personalAssociationDir(ctx) ?: return
+        PersonalAssociationBooster.onSentenceEditCorrection(
+            dir, leftContext, sentenceBefore, start, end, badWord, goodWord, sentenceAfter
+        )
+    }
     
     @Synchronized fun release() {
         generation.incrementAndGet()

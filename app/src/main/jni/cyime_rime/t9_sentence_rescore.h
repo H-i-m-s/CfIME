@@ -69,6 +69,43 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, double margin,
                             const an<DictEntry>& word, deque<an<Sentence>>* sentences);
 
+// Personal bilateral-context word-pair learning, kept by Kotlin in `<user_data_dir>/cyime_context_pairs.tsv` after
+// confirmed sentence-edit commits: what the user changed a word into inside a sentence, with the characters around
+// it. The file is UTF-8, tab separated, one row per swap, headed by a line starting with `#` (other `#` lines are
+// skipped too):
+//   schema  left  right  word_a  word_b  score_a  score_b  sess_a  sess_b  updated_ms  last_sess_a  last_sess_b
+// `schema` is "dp" for double pinyin and "full" for full pinyin, and scores never cross the two. `left` / `right`
+// hold up to three Han characters of context before and after the swap, one side may be empty. `word_a` / `word_b`
+// are the two words in byte order (so the same swap is one row), whatever order the edit made them in; `score_a` /
+// `score_b` weigh each side's confirmations with age, `sess_a` / `sess_b` count the sessions that confirmed them,
+// `updated_ms` is epoch milliseconds of the last write. The last three columns may be missing: the reader takes the
+// first ten and ignores them.
+//
+// The reader only reads, for now: T9RescoreSentences takes a snapshot at its top and applies nothing from it, and
+// the scoring rules that would use it (EvalPairBias, CollectSingleCharPairTargets) sit beside it unused.
+// `dir` is the Rime user directory the table lives in; T9MarkContextPairDirty asks the next snapshot to re-read it
+// after a write (without it a change is still noticed within half a second by the file's own timestamp).
+void T9SetContextPairDir(const string& dir);
+void T9MarkContextPairDirty();
+
+// Personal Chinese word frequency, kept in `<user_data_dir>/cyime_zh_word_freq.txt` and written by this file itself:
+// every commit adds the two-to-four-character Han words it holds, one count per word, and T9RescoreSentences adds
+// 0.65 * ln(1 + count), at most 2.0, to a candidate split that is one of them, so the words the user keeps picking
+// lead on his own keyboard (额度 over 恶毒). One row per word, UTF-8, the word and its count separated by a tab:
+//   额度\t12
+// Rows are written with the highest count first. The reader keeps words of two to four Han characters only, skips a
+// count of 0 and cuts one above 100; the file holds at most 4000 words, past which the least committed go. The same
+// file is the third source of the online speech hotword list, so the shape of a row stays as it is.
+// `dir` is the Rime user directory the file lives in: until it is set nothing is read or written, and a commit is only
+// queued, drained (and written) by the next pass of T9RescoreSentences, so no key waits for the disk.
+void T9SetPersonalWordFreqDir(const string& dir);
+// One commit (the text the user put in), queued for the next snapshot.
+void T9NoteCommittedText(const string& text);
+// Takes one count back from `text` (长按删词); the word goes at 0. False when it was not there.
+bool T9DecrementPersonalWord(const string& text);
+// Drops `text` from the table for good (长按忘记), queued commits of it included.
+bool T9ForgetPersonalWord(const string& text);
+
 }  // namespace rime
 
 #endif  // CYIME_T9_SENTENCE_RESCORE_H_

@@ -30,6 +30,8 @@
 namespace rime {
 // cyime_rime/t9_cylm_sentence.h (in rime-static; that header needs cylm.h, not on this target's include path).
 int T9CylmForget(const std::string& text, int wait_ms);
+// cyime_rime/t9_sentence_rescore.h (in rime-static; that header is not on this target's include path either).
+bool T9ForgetPersonalWord(const std::string& text);
 }
 #include <android/log.h>
 #include <algorithm>
@@ -2815,6 +2817,13 @@ JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeForgetCandidate(
     JNIEnv*, jobject, jint index, jboolean global) {
     return Rime::Instance().forgetCandidate(index, global);
+}
+
+// 长按忘记：把词从个人词频表里永久删掉（重排加分用的那份），已排队的上屏提交一起丢，删完即落盘。
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeForgetPersonalWord(JNIEnv* env, jobject, jstring text) {
+    if (!text) return JNI_FALSE;
+    return rime::T9ForgetPersonalWord(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL

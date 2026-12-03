@@ -14,6 +14,9 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         const val USER_WEIGHT = 0.15f
         /** Typed observations reach full weight after this many events on the same context. */
         const val USER_CONFIDENCE_EVENTS = 8f
+        /** 复用 rime/t9_ngram.lm 的三元残差增益与 3–4 字整词二元补齐权重。 */
+        const val TRIGRAM_RESIDUAL_WEIGHT = 0.042f
+        const val WHOLE_WORD_BIGRAM_WEIGHT = 0.032f
     }
     
     private var lambda = DEFAULT_LAMBDA
@@ -75,6 +78,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     fun recordUserInput(text: String) {
         userNgramCache.recordInput(text)
     }
+
+    fun recordUserBoundary(prefix: String, committed: String) {
+        userNgramCache.recordBoundary(prefix, committed)
+    }
     
     /** [afterWholeWord]: see [BaseAssociationModel.predict]; only the corpus table depends on it. */
     fun fuseCandidates(
@@ -90,9 +97,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         baseModel?.predict(context, BaseAssociationModel.MAX_PER_CONTEXT, afterWholeWord)?.forEach {
             allCandidates[it.text] = BASE_WEIGHT * it.score
         }
+        val baseCtxLen = baseModel?.contextLength(context) ?: 0
         // The corpus table knows the last one or two characters only. When the context ends with a longer
         // dictionary word (厄尔尼诺), what follows that whole word (现象) joins on the same scale.
-        mergeWordContinuations(allCandidates, baseModel?.contextLength(context) ?: 0, wordTable?.lookup(context), BASE_WEIGHT)
+        mergeWordContinuations(allCandidates, baseCtxLen, wordTable?.lookup(context), BASE_WEIGHT)
         // Imported personal corpora carry their own counts (0.4·share); typed observations are
         // shares over few events, so they earn weight gradually (n/USER_CONFIDENCE_EVENTS).
         userNgramCache.profileCandidates(context).forEach { candidate ->
@@ -100,13 +108,76 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         }
         val userCandidates = userNgramCache.getUserCandidates(context, 10)
         val confidence = minOf(1f, userNgramCache.observationCount(context) / USER_CONFIDENCE_EVENTS)
+        val tailCjkLen = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.length
         userCandidates.forEach { (word, userScore) ->
-            allCandidates[word] = (allCandidates[word] ?: 0f) + USER_WEIGHT * confidence * userScore
+            // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
+            val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
+            allCandidates[word] = (allCandidates[word] ?: 0f) + USER_WEIGHT * confidence * userScore * singleFactor
+        }
+
+        // 本机个人联想的加权：点过的、接着打过的、句内改对的词在这里提权，展示过却被换掉的降权。
+        // 就地改 [allCandidates] 的分数，所以要在排序和取候选之前完成；无痕只停止学习，已学到的权重照常归一。
+        val filesDir = (this.context.applicationContext ?: this.context).filesDir
+        // 复用现成内存映射词组 Trigram 模型（rime/t9_ngram.lm）：
+        // 1) 叠加「trigram(h2, h1, w) - bigram(h1, w)」纯三元残差，把 1–2 字眼界扩展到整句前两词；
+        // 2) 对 3–4 字整词（baseModel 只看到末 1–2 字）补齐整词 bigram 提升。
+        applyWordNgramRerank(filesDir, context, baseCtxLen, allCandidates)
+
+        if (com.kingzcheung.xime.settings.SettingsPreferences.isSmartPredictionEnabled(this.context)) {
+            runCatching {
+                PersonalAssociationBooster.applyToCandidates(filesDir, context, allCandidates, afterWholeWord)
+            }
         }
 
         return allCandidates.map { (word, score) ->
             AssociationCandidate(word, score)
         }.sortedByDescending { it.score }
+    }
+
+    private fun applyWordNgramRerank(
+        filesDir: java.io.File,
+        context: String,
+        baseCtxLen: Int,
+        candidates: MutableMap<String, Float>,
+    ) {
+        if (candidates.size < 2) return
+        val lm = com.kingzcheung.xime.glide.ChineseGlideContext.model(filesDir) ?: return
+        val cjkTail = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.takeLast(12)
+        if (cjkTail.length < 2) return
+        val words = com.kingzcheung.xime.glide.ChineseSentenceGlideScorer.segmentWords(cjkTail, lm)
+        if (words.isEmpty()) return
+        val h1Word = words.last()
+        val h1 = lm.id(h1Word)
+        if (h1 < 0) return
+        val h2Word = words.getOrNull(words.size - 2)
+        val h2 = h2Word?.let(lm::id) ?: -1
+        val needsWholeWordBoost = h1Word.length >= 3 && baseCtxLen < h1Word.length
+        if (h2 < 0 && !needsWholeWordBoost) return
+
+        for (entry in candidates.entries) {
+            val word = entry.key
+            val wid = lm.id(word)
+            if (wid < 0) continue
+            var delta = 0f
+            if (h2 >= 0) {
+                // 仅对模型显式命中的三元计算残差，避免未命中三元时用共享回退常量相对压低 OOV 候选。
+                val tri = lm.explicitTrigramOrNull(h2, h1, wid)
+                if (tri != null) {
+                    val residual = (tri - lm.bigram(h1, wid)).coerceIn(-1.5, 4.0)
+                    delta += (residual * TRIGRAM_RESIDUAL_WEIGHT).toFloat()
+                }
+            }
+            if (needsWholeWordBoost) {
+                val bi = lm.explicitBigramOrNull(h1, wid)
+                if (bi != null) {
+                    val wholeLift = (bi - lm.unigram(wid)).coerceIn(-1.0, 5.0)
+                    delta += (wholeLift * WHOLE_WORD_BIGRAM_WEIGHT).toFloat()
+                }
+            }
+            if (delta != 0f) {
+                entry.setValue((entry.value + delta).coerceAtLeast(0.0001f))
+            }
+        }
     }
     
     suspend fun saveCache() {

@@ -1,22 +1,720 @@
 #include "t9_sentence_rescore.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include <sys/stat.h>
 
 #include <rime/gear/poet.h>
 #include <rime/gear/script_translator.h>
 #include <rime/gear/translator_commons.h>
 #include <t9_ngram_model.h>
+#include <t9_string_utils.h>
 
 namespace rime {
 
 namespace {
+// Personal bilateral-context word-pair learning, written by Kotlin into `<user_data_dir>/cyime_context_pairs.tsv`
+// after confirmed sentence-edit commits. One row is one swap the user made inside a sentence: `word_a` and `word_b`
+// (kept in byte order, so the same swap is one row) with up to three Han characters of context on each side, one
+// side allowed to be empty. `score_a` / `score_b` weigh the two sides, growing with every confirmed session and
+// shrinking with age; `sessions_a` / `sessions_b` count the sessions that confirmed each side.
+constexpr double kContextPairHalfLifeMs = 45.0 * 86400.0 * 1000.0;
+constexpr double kContextPairBiasCapBoth = 2.0;
+constexpr double kContextPairBiasCapSingle = 0.6;
+constexpr double kContextPairTier1MinScore = 0.8;
+constexpr double kContextPairTier1MaxDeficit = -3.0;
+constexpr double kContextPairTier2MinScore = 2.5;
+constexpr int kContextPairTier2MinSessions = 2;
+constexpr double kContextPairTier2MinBias = 1.0;
+
+struct ContextPairRecord {
+  string schema_group;  // "dp" for double pinyin, "full" for full pinyin; the two never share scores.
+  string left_ctx;
+  string right_ctx;
+  string word_a;
+  string word_b;
+  double score_a = 0.0;
+  double score_b = 0.0;
+  int sessions_a = 0;
+  int sessions_b = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct PairBiasInfo {
+  double bias = 0.0;
+  double cand_score = 0.0;
+  double base_score = 0.0;
+  int cand_sessions = 0;
+  bool both_sides = false;
+};
+
+inline int64_t NowEpochMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+// Byte order of the two words: it decides which of them the A column of a row holds (the smaller one).
+inline int CompareUtf8Bytes(const string& a, const string& b) {
+  const size_t n = std::min(a.size(), b.size());
+  const int cmp = n > 0 ? std::memcmp(a.data(), b.data(), n) : 0;
+  if (cmp != 0) return cmp;
+  return a.size() < b.size() ? -1 : (a.size() > b.size() ? 1 : 0);
+}
+
+// Whether `text` is exactly one Han character: three UTF-8 bytes of one codepoint inside the CJK blocks (a
+// two-character word, a letter, a digit or a 4-byte codepoint all say no).
+bool IsSingleHanChar(const string& text) {
+  if (text.size() != 3) return false;
+  const auto b0 = static_cast<unsigned char>(text[0]);
+  const auto b1 = static_cast<unsigned char>(text[1]);
+  const auto b2 = static_cast<unsigned char>(text[2]);
+  if ((b0 & 0xF0) != 0xE0 || (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) return false;
+  const uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+  return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF);
+}
+
+// A row loses half its weight every `kContextPairHalfLifeMs` (45 days) of age; an unreadable timestamp counts as new.
+inline double ContextPairDecay(int64_t age_ms) {
+  if (age_ms <= 0) return 1.0;
+  static const double kLn2 = std::log(2.0);
+  return std::exp(-kLn2 * (static_cast<double>(age_ms) / kContextPairHalfLifeMs));
+}
+
+// What the table says about swapping `base_word` for `cand_word` in this context: the decayed score of both sides,
+// how many sessions confirmed the candidate, and a bias capped at 2.0 when both sides of a row matched, 0.6 when
+// only one did. Rows carrying a right context never answer a left-only query, and the row with the most context
+// characters wins within each kind.
+//
+// Its caller is EvalVariantPairBias below, which asks it once per changed word of a typed variant, off the snapshot
+// T9RescoreSentences takes at its top.
+PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
+                          const string& schema_group,
+                          const string& query_left,
+                          const string& query_right,
+                          const string& cand_word,
+                          const string& base_word,
+                          int64_t now_ms) {
+  PairBiasInfo empty;
+  if (records.empty() || cand_word.empty() || base_word.empty() || cand_word == base_word) return empty;
+  const bool cand_is_a = CompareUtf8Bytes(cand_word, base_word) < 0;
+  const string& word_a = cand_is_a ? cand_word : base_word;
+  const string& word_b = cand_is_a ? base_word : cand_word;
+
+  bool has_both = false;
+  PairBiasInfo best_both;
+  size_t best_both_len = 0;
+
+  bool has_single = false;
+  PairBiasInfo best_single;
+  size_t best_single_len = 0;
+
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group || rec.word_a != word_a || rec.word_b != word_b) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_a = rec.score_a * decay;
+    const double n_b = rec.score_b * decay;
+    const double n_cand = cand_is_a ? n_a : n_b;
+    const double n_base = cand_is_a ? n_b : n_a;
+    const int sess_cand = cand_is_a ? rec.sessions_a : rec.sessions_b;
+    const double raw_bias = std::log((1.0 + n_cand) / (1.0 + n_base));
+    const size_t ctx_len = rec.left_ctx.size() + rec.right_ctx.size();
+
+    if (rec_left && rec_right) {
+      const double capped = std::max(-kContextPairBiasCapBoth, std::min(kContextPairBiasCapBoth, raw_bias));
+      if (!has_both || ctx_len > best_both_len) {
+        has_both = true;
+        best_both_len = ctx_len;
+        best_both = {capped, n_cand, n_base, sess_cand, true};
+      }
+    } else {
+      const double capped = std::max(-kContextPairBiasCapSingle, std::min(kContextPairBiasCapSingle, raw_bias));
+      if (!has_single || ctx_len > best_single_len) {
+        has_single = true;
+        best_single_len = ctx_len;
+        best_single = {capped, n_cand, n_base, sess_cand, false};
+      }
+    }
+  }
+  if (has_both) return best_both;
+  if (has_single) return best_single;
+  return empty;
+}
+
+// What the table lends a typed variant against the corrected sentence it was built from. Both sentences spell one
+// and the same code range from the same start, so a word of the variant lines up with the original's words by code
+// offset: the original's word, or the several words whose texts are joined, cover the same stretch of codes and are
+// the base side of the swap. The three Han characters at most before and after that stretch in the variant are the
+// context. Two kinds of row move the score, and neither is counted twice into the same word:
+//   strong: matched on both sides, 2.5 of decayed candidate score over two sessions, bias of at least 1.0 -> all of it
+//   weak:   0.8 of decayed candidate score that already outweighs the base side -> half of the (capped) bias
+// Everything else, an empty table, or a table of the other pinyin scheme adds nothing, and a variant that adds
+// nothing scores exactly as it did before this existed.
+double EvalVariantPairBias(const Sentence& variant, const Sentence& base,
+                           const vector<ContextPairRecord>& records, const string& schema_group, int64_t now_ms) {
+  if (records.empty() || schema_group.empty()) return 0.0;
+  if (variant.start() != base.start() || variant.end() != base.end()) return 0.0;
+  const auto& v_words = variant.components();
+  const auto& v_lens = variant.word_lengths();
+  const auto& b_words = base.components();
+  const auto& b_lens = base.word_lengths();
+  if (v_words.empty() || v_lens.size() != v_words.size()) return 0.0;
+  if (b_words.empty() || b_lens.size() != b_words.size()) return 0.0;
+  // Where each word sits on the codes: word i runs from at[i] to at[i + 1], the same numbers on both sides.
+  vector<size_t> v_at{0};
+  for (size_t length : v_lens) v_at.push_back(v_at.back() + length);
+  vector<size_t> b_at{0};
+  for (size_t length : b_lens) b_at.push_back(b_at.back() + length);
+  if (v_at.back() != b_at.back()) return 0.0;
+  // The variant's characters, one string each, and the character each word starts at.
+  const string text = variant.text();
+  vector<string> chars;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    const size_t n = std::min<size_t>(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4, text.size() - i);
+    chars.push_back(text.substr(i, n));
+    i += n;
+  }
+  vector<size_t> v_char_at{0};
+  for (const auto& word : v_words) {
+    size_t count = 0;
+    for (size_t i = 0; i < word.text.size();) {
+      const unsigned char c = static_cast<unsigned char>(word.text[i]);
+      i += std::min<size_t>(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4, word.text.size() - i);
+      ++count;
+    }
+    v_char_at.push_back(v_char_at.back() + count);
+  }
+  if (v_char_at.back() != chars.size()) return 0.0;
+
+  double bias_sum = 0.0;
+  size_t b_word = 0;  // the original's word the current variant word starts in
+  for (size_t i = 0; i < v_words.size(); ++i) {
+    const size_t from = v_at[i], to = v_at[i + 1];
+    while (b_word < b_words.size() && b_at[b_word + 1] <= from) ++b_word;
+    if (b_word >= b_words.size() || b_at[b_word] != from) continue;
+    string base_text;
+    size_t end_word = b_word;
+    while (end_word < b_words.size() && b_at[end_word] < to) base_text += b_words[end_word++].text;
+    if (b_at[end_word] != to) continue;
+    const string& cand_text = v_words[i].text;
+    if (base_text == cand_text) continue;
+    // At most three Han characters each side, the windows the table itself was written from. The window stops at the
+    // first character that is not Han: Kotlin takes the context the same way when it writes a row, so a window that
+    // stepped over a letter (我站 beside 我上|B|站) would name characters no row was ever written from.
+    string left;
+    for (size_t k = v_char_at[i]; k > 0 && left.size() < 9;) {
+      const string& ch = chars[--k];
+      if (!IsSingleHanChar(ch)) break;
+      left.insert(0, ch);
+    }
+    string right;
+    for (size_t k = v_char_at[i + 1]; k < chars.size() && right.size() < 9; ++k) {
+      if (!IsSingleHanChar(chars[k])) break;
+      right += chars[k];
+    }
+    if (left.empty() && right.empty()) continue;
+    const PairBiasInfo info =
+        EvalPairBias(records, schema_group, left, right, cand_text, base_text, now_ms);
+    if (info.both_sides && info.cand_score >= kContextPairTier2MinScore &&
+        info.cand_sessions >= kContextPairTier2MinSessions && info.bias >= kContextPairTier2MinBias) {
+      bias_sum += info.bias;
+    } else if (info.cand_score >= kContextPairTier1MinScore && info.cand_score > info.base_score) {
+      bias_sum += 0.5 * info.bias;
+    }
+  }
+  return bias_sum;
+}
+
+// One-character words this context has replaced: every single Han character a confirmed row put in place of
+// `base_char` beside a matching context, once its decayed score reached kContextPairTier1MinScore and beat the
+// original word's. Read, not applied.
+[[maybe_unused]] std::unordered_set<string> CollectSingleCharPairTargets(const vector<ContextPairRecord>& records,
+                                                                        const string& schema_group,
+                                                                        const string& query_left,
+                                                                        const string& query_right,
+                                                                        const string& base_char,
+                                                                        int64_t now_ms) {
+  std::unordered_set<string> targets;
+  if (records.empty() || base_char.empty()) return targets;
+  for (const auto& rec : records) {
+    if (rec.schema_group != schema_group) continue;
+    const bool base_is_a = (rec.word_a == base_char);
+    const bool base_is_b = (!base_is_a && rec.word_b == base_char);
+    if (!base_is_a && !base_is_b) continue;
+    const string& other = base_is_a ? rec.word_b : rec.word_a;
+    if (!IsSingleHanChar(other)) continue;
+    const bool rec_left = !rec.left_ctx.empty();
+    const bool rec_right = !rec.right_ctx.empty();
+    if (!rec_left && !rec_right) continue;
+    if (rec_left && !EndsWith(query_left, rec.left_ctx)) continue;
+    if (rec_right && !StartsWith(query_right, rec.right_ctx)) continue;
+    const double decay = ContextPairDecay(now_ms - rec.updated_at_ms);
+    const double n_other = (base_is_a ? rec.score_b : rec.score_a) * decay;
+    const double n_base = (base_is_a ? rec.score_a : rec.score_b) * decay;
+    if (n_other >= kContextPairTier1MinScore && n_other > n_base) {
+      targets.insert(other);
+    }
+  }
+  return targets;
+}
+
+// The one reader of the table. Each caller keeps a thread-local copy of the rows plus the generation they came
+// from; SyncSnapshot re-reads the file only when its stat changed (or after MarkDirty), then hands over the rows
+// once, so a menu that builds many sentences does not parse the file again.
+class PersonalContextPairStore {
+ public:
+  static PersonalContextPairStore& Instance() {
+    static PersonalContextPairStore instance;
+    return instance;
+  }
+
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    last_mtime_ = 0;
+    last_mtime_nsec_ = 0;
+    last_ino_ = 0;
+    last_size_ = -1;
+    last_stat_ms_.store(0, std::memory_order_release);
+    records_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // The file was written beside us (a new session, a forgotten word): re-stat it on the next snapshot.
+  void MarkDirty() {
+    last_stat_ms_.store(0, std::memory_order_release);
+  }
+
+  void SyncSnapshot(vector<ContextPairRecord>& local_records, uint64_t& local_gen) {
+    const int64_t now_ms = NowEpochMs();
+    const int64_t prev_stat = last_stat_ms_.load(std::memory_order_acquire);
+    if (prev_stat == 0 || now_ms - prev_stat >= 400) {
+      CheckReload(now_ms);
+    }
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    local_records = records_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  void CheckReload(int64_t now_ms) {
+    std::lock_guard<std::mutex> lock(mu_);
+    last_stat_ms_.store(now_ms, std::memory_order_release);
+    if (dir_.empty()) return;
+    const string path = dir_ + "/cyime_context_pairs.tsv";
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+      if (!records_.empty() || last_size_ != -1) {
+        records_.clear();
+        last_mtime_ = 0;
+        last_mtime_nsec_ = 0;
+        last_ino_ = 0;
+        last_size_ = -1;
+        generation_.fetch_add(1, std::memory_order_release);
+      }
+      return;
+    }
+    const int64_t mtime = static_cast<int64_t>(st.st_mtime);
+#if defined(__ANDROID__) || defined(__linux__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+#elif defined(__APPLE__)
+    const int64_t mtime_nsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#else
+    const int64_t mtime_nsec = 0;
+#endif
+    const uint64_t ino = static_cast<uint64_t>(st.st_ino);
+    const int64_t size = static_cast<int64_t>(st.st_size);
+    if (mtime == last_mtime_ && mtime_nsec == last_mtime_nsec_ && ino == last_ino_ && size == last_size_) return;
+    last_mtime_ = mtime;
+    last_mtime_nsec_ = mtime_nsec;
+    last_ino_ = ino;
+    last_size_ = size;
+    vector<ContextPairRecord> parsed;
+    std::ifstream in(path);
+    if (in.is_open()) {
+      string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        vector<string> cols;
+        size_t start = 0;
+        while (start <= line.size()) {
+          const size_t tab = line.find('\t', start);
+          if (tab == string::npos) {
+            cols.push_back(line.substr(start));
+            break;
+          }
+          cols.push_back(line.substr(start, tab - start));
+          start = tab + 1;
+        }
+        if (cols.size() < 10) continue;
+        if (cols[3].empty() || cols[4].empty() || cols[3] == cols[4]) continue;
+        ContextPairRecord rec;
+        rec.schema_group = std::move(cols[0]);
+        rec.left_ctx = std::move(cols[1]);
+        rec.right_ctx = std::move(cols[2]);
+        rec.word_a = std::move(cols[3]);
+        rec.word_b = std::move(cols[4]);
+        rec.score_a = std::strtod(cols[5].c_str(), nullptr);
+        rec.score_b = std::strtod(cols[6].c_str(), nullptr);
+        rec.sessions_a = static_cast<int>(std::strtol(cols[7].c_str(), nullptr, 10));
+        rec.sessions_b = static_cast<int>(std::strtol(cols[8].c_str(), nullptr, 10));
+        rec.updated_at_ms = static_cast<int64_t>(std::strtoll(cols[9].c_str(), nullptr, 10));
+        if (!std::isfinite(rec.score_a) || !std::isfinite(rec.score_b)) continue;
+        parsed.push_back(std::move(rec));
+      }
+    }
+    records_.swap(parsed);
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  std::mutex mu_;
+  string dir_;
+  int64_t last_mtime_ = 0;
+  int64_t last_mtime_nsec_ = 0;
+  uint64_t last_ino_ = 0;
+  int64_t last_size_ = -1;
+  std::atomic<int64_t> last_stat_ms_{0};
+  std::atomic<uint64_t> generation_{1};
+  vector<ContextPairRecord> records_;
+};
+
+// Personal Chinese word frequency, learned from what the user commits and kept in
+// `<user_data_dir>/cyime_zh_word_freq.txt`: the two-to-four-character Han words of every commit gain a count, and
+// T9RescoreSentences adds a measured part of it to a candidate's split, so a word the user picks again and again
+// (额度 against 恶毒) leads on his own keyboard. The same file is the third source of the online speech hotword list.
+constexpr size_t kMaxPersonalZhWords = 4000;
+constexpr uint32_t kMaxPersonalZhCount = 100;
+constexpr double kPersonalZhBonusScale = 0.65;
+constexpr double kPersonalZhBonusCap = 2.0;
+
+// A character of the two Han blocks the dictionaries' Han text lives in (a 4-byte codepoint says no).
+inline bool IsHanCodepoint(uint32_t cp) {
+  return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF);
+}
+
+// `i` moves past one codepoint of `s`, which is returned; an invalid byte gives 0 and moves one byte.
+uint32_t DecodeUtf8Codepoint(const string& s, size_t& i) {
+  const unsigned char c0 = static_cast<unsigned char>(s[i]);
+  if (c0 < 0x80) {
+    ++i;
+    return c0;
+  }
+  if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+    const uint32_t cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+    i += 2;
+    return cp;
+  }
+  if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+    const uint32_t cp = ((c0 & 0x0F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+    i += 3;
+    return cp;
+  }
+  if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+    const uint32_t cp = ((c0 & 0x07) << 18) |
+                        ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                        ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                        (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+    i += 4;
+    return cp;
+  }
+  ++i;
+  return 0;
+}
+
+// How many Han characters `text` is, or 0 when it holds anything else (a letter, a digit, punctuation).
+size_t CountHanCharsIfPureHan(const string& text) {
+  if (text.empty()) return 0;
+  size_t count = 0;
+  for (size_t i = 0; i < text.size();) {
+    if (!IsHanCodepoint(DecodeUtf8Codepoint(text, i))) return 0;
+    ++count;
+  }
+  return count;
+}
+
+// What a word's count adds to the score of a split that is exactly that word: 0.65 * ln(1 + count), at most 2.0
+// (reached at about 21 commits, so the words of a few days of chat already count for a lot).
+inline double PersonalWordBonus(uint32_t commits) {
+  if (commits == 0) return 0.0;
+  return std::min(kPersonalZhBonusCap, kPersonalZhBonusScale * std::log1p(static_cast<double>(commits)));
+}
+
+// The one reader and writer of the table. A commit only queues its text: the queue is drained, and the file
+// written, by a menu taking a snapshot (SyncSnapshot), so no key waits for a disk write. Each caller keeps a
+// thread-local copy of the counts plus the generation they came from, so a menu that builds many sentences parses
+// the file once.
+class PersonalZhWordFreq {
+ public:
+  static PersonalZhWordFreq& Instance() {
+    static PersonalZhWordFreq instance;
+    return instance;
+  }
+
+  // The Rime user directory the table lives in. Not set: everything below does nothing.
+  void SetDir(const string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dir_ == dir) return;
+    dir_ = dir;
+    loaded_.store(false, std::memory_order_release);
+    counts_.clear();
+    generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // One commit, queued only: the text stays as it was committed, so the drain can split it into words.
+  void NoteCommitted(const string& text) {
+    if (text.size() < 6) return;  // At least two 3-byte UTF-8 Han characters.
+    std::lock_guard<std::mutex> lock(mu_);
+    if (pending_.size() >= 64) pending_.erase(pending_.begin());
+    pending_.push_back(text);
+    has_pending_.store(true, std::memory_order_release);
+  }
+
+  // Long-press delete on a word: the newest queued commit of it is cancelled before it is drained (so the count is
+  // given back without a write), otherwise one count is taken off the table.
+  bool Decrement(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    for (size_t i = pending_.size(); i > 0; --i) {
+      if (pending_[i - 1] != text) continue;
+      pending_.erase(pending_.begin() + (i - 1));
+      has_pending_.store(!pending_.empty(), std::memory_order_release);
+      return true;
+    }
+    EnsureLoadedLocked();
+    auto it = counts_.find(text);
+    if (it == counts_.end() || it->second == 0) return false;
+    if (it->second > 1) {
+      --it->second;
+    } else {
+      counts_.erase(it);
+    }
+    generation_.fetch_add(1, std::memory_order_release);
+    SaveLocked();
+    return true;
+  }
+
+  // Long-press forget: the word leaves the table, queued commits of it too (a drained one would bring it back).
+  bool Forget(const string& text) {
+    if (text.empty()) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    bool removed_pending = false;
+    if (!pending_.empty()) {
+      const size_t before = pending_.size();
+      pending_.erase(std::remove(pending_.begin(), pending_.end(), text), pending_.end());
+      removed_pending = pending_.size() != before;
+      has_pending_.store(!pending_.empty(), std::memory_order_release);
+    }
+    EnsureLoadedLocked();
+    const bool erased = counts_.erase(text) > 0;
+    if (erased) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+    return erased || removed_pending;
+  }
+
+  // Taken at the top of a rescoring pass: the queue is drained (the only place the disk is written) and the counts
+  // are copied into the caller's thread-local map when their generation moved.
+  void SyncSnapshot(const T9NgramModel* ngram, uint64_t& local_gen,
+                    std::unordered_map<string, uint32_t>& local_counts) {
+    if (has_pending_.load(std::memory_order_acquire) && ngram) DrainPending(ngram);
+    const uint64_t cur = generation_.load(std::memory_order_acquire);
+    if (local_gen == cur && loaded_.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    local_counts = counts_;
+    local_gen = generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  // One row per word: `word` and its count, a tab between them. A word of anything but two to four Han characters,
+  // or a count of 0, is left out; a count above the cap comes in at the cap.
+  void EnsureLoadedLocked() {
+    if (loaded_.load(std::memory_order_relaxed)) return;
+    loaded_.store(true, std::memory_order_release);
+    if (dir_.empty()) return;
+    std::ifstream in(dir_ + "/cyime_zh_word_freq.txt");
+    if (!in.is_open()) return;
+    string line;
+    while (std::getline(in, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+      const size_t tab = line.find('\t');
+      if (tab == string::npos || tab == 0) continue;
+      const string word = line.substr(0, tab);
+      const unsigned long c = std::strtoul(line.c_str() + tab + 1, nullptr, 10);
+      if (c == 0) continue;
+      const size_t han = CountHanCharsIfPureHan(word);
+      if (han < 2 || han > 4) continue;
+      counts_[word] = static_cast<uint32_t>(std::min<unsigned long>(kMaxPersonalZhCount, c));
+    }
+    if (!counts_.empty()) generation_.fetch_add(1, std::memory_order_release);
+  }
+
+  // Past the cap the least committed words go. Written to a temporary file that then takes the name of the table,
+  // so a reader never sees half a file; a rename that fails over an existing file is retried after removing it.
+  void SaveLocked() {
+    if (dir_.empty()) return;
+    vector<std::pair<uint32_t, string>> items;
+    items.reserve(counts_.size());
+    for (const auto& kv : counts_)
+      if (kv.second > 0) items.emplace_back(kv.second, kv.first);
+    std::sort(items.begin(), items.end(), [](const std::pair<uint32_t, string>& a, const std::pair<uint32_t, string>& b) {
+      if (a.first != b.first) return a.first > b.first;
+      return a.second < b.second;
+    });
+    if (items.size() > kMaxPersonalZhWords) {
+      for (size_t i = kMaxPersonalZhWords; i < items.size(); ++i) counts_.erase(items[i].second);
+      items.resize(kMaxPersonalZhWords);
+    }
+    const string path = dir_ + "/cyime_zh_word_freq.txt";
+    const string tmp = path + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out.is_open()) return;
+    for (const auto& item : items) out << item.second << '\t' << item.first << '\n';
+    out.close();
+    if (!out) return;
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+      std::remove(path.c_str());
+      std::rename(tmp.c_str(), path.c_str());
+    }
+  }
+
+  // The words one run of Han characters adds: the run itself at two to four characters; longer runs by the word
+  // model's best split into its words, the pieces of two to four characters among them. A run kept whole at five or
+  // more characters would be a key no candidate matches and the next load drops, and a sentence-length commit (the
+  // usual one) would teach nothing at all.
+  //
+  // `whole_commit` says the run is the whole commit, which is the only case a two-to-four-character run counts on its
+  // own merit. A run cut out of a longer commit is a fragment of what was written (我上 of 我上B站看了), and counting
+  // it teaches a word the person never picked; it goes in only when the word model knows it as a word.
+  void CollectRunWords(const string& run, bool whole_commit, const T9NgramModel* ngram,
+                       std::unordered_set<string>& out) const {
+    vector<size_t> at{0};
+    for (size_t i = 0; i < run.size();) {
+      DecodeUtf8Codepoint(run, i);
+      at.push_back(i);
+    }
+    const size_t n = at.size() - 1;
+    if (n < 2) return;
+    if (n <= 4) {
+      if (whole_commit || (ngram && ngram->Id(run) != ::T9NgramModel::kUnseen)) out.insert(run);
+      return;
+    }
+    if (!ngram) return;
+    // Best split of the run into model words of up to four characters (the same bigram chain the sentence scorer
+    // uses), its two-to-four-character words counted. What the model does not know as a word is left to its pieces.
+    vector<double> dp(n + 1, -std::numeric_limits<double>::infinity());
+    vector<size_t> back(n + 1, 0);
+    vector<int32_t> prev_id(n + 1, ::T9NgramModel::kUnseen);
+    dp[0] = 0.0;
+    for (size_t end = 1; end <= n; ++end) {
+      const size_t min_start = end > 4 ? end - 4 : 0;
+      for (size_t start = min_start; start < end; ++start) {
+        if (!std::isfinite(dp[start])) continue;
+        const size_t len = end - start;
+        const string sub = run.substr(at[start], at[end] - at[start]);
+        const int32_t id = ngram->Id(sub);
+        if (len > 1 && id == ::T9NgramModel::kUnseen) continue;
+        const double step = start == 0 ? ngram->Start(id, false) : ngram->LogProb(prev_id[start], id);
+        const double cand = dp[start] + step;
+        if (cand > dp[end]) {
+          dp[end] = cand;
+          back[end] = start;
+          prev_id[end] = id;
+        }
+      }
+    }
+    if (!std::isfinite(dp[n])) return;
+    for (size_t end = n; end > 0;) {
+      const size_t start = back[end];
+      const size_t len = end - start;
+      if (len >= 2 && len <= 4) out.insert(run.substr(at[start], at[end] - at[start]));
+      end = start;
+    }
+  }
+
+  // The queued commits, made into words. One commit counts a word once, however often it says it. A commit that is
+  // nothing but a short word (额度, 谢谢) is that word; any other commit is cut into its runs of Han characters, and
+  // each run stands on its own only if the model knows it as a word (see CollectRunWords).
+  void DrainPending(const T9NgramModel* ngram) {
+    std::lock_guard<std::mutex> lock(mu_);
+    EnsureLoadedLocked();
+    if (pending_.empty()) {
+      has_pending_.store(false, std::memory_order_release);
+      return;
+    }
+    vector<string> batch;
+    batch.swap(pending_);
+    has_pending_.store(false, std::memory_order_release);
+    bool changed = false;
+    for (const string& text : batch) {
+      std::unordered_set<string> words;
+      // Nothing but Han characters, two to four of them: the commit is one word, and the whole of it.
+      const size_t whole_han = CountHanCharsIfPureHan(text);
+      if (whole_han >= 2 && whole_han <= 4) {
+        CollectRunWords(text, true, ngram, words);
+      } else {
+        size_t run_start = string::npos;
+        for (size_t i = 0; i < text.size();) {
+          const size_t pos = i;
+          const uint32_t cp = DecodeUtf8Codepoint(text, i);
+          if (IsHanCodepoint(cp)) {
+            if (run_start == string::npos) run_start = pos;
+          } else if (run_start != string::npos) {
+            CollectRunWords(text.substr(run_start, pos - run_start), false, ngram, words);
+            run_start = string::npos;
+          }
+        }
+        if (run_start != string::npos) CollectRunWords(text.substr(run_start), false, ngram, words);
+      }
+      for (const string& word : words) {
+        uint32_t& c = counts_[word];
+        if (c < kMaxPersonalZhCount) ++c;
+        changed = true;
+      }
+    }
+    if (changed) {
+      generation_.fetch_add(1, std::memory_order_release);
+      SaveLocked();
+    }
+  }
+
+  std::mutex mu_;
+  string dir_;
+  std::atomic<bool> loaded_{false};
+  std::atomic<bool> has_pending_{false};
+  std::atomic<uint64_t> generation_{1};
+  vector<string> pending_;
+  std::unordered_map<string, uint32_t> counts_;
+};
+
 // Whether the typed letters read in full syllables without any correction, the last syllable included
 // (aniu reads a'niu, so the corrected 按钮 never leads 阿牛). Abbreviated or unreadable letters do not count,
 // except a mixed word's syllable typed whole (bzhan for B站), which is spelled as an abbreviation.
@@ -318,6 +1016,45 @@ bool CorrectedOnlyAtTail(const T9ScriptQuery& q, const Sentence& sentence) {
 }
 }  // namespace
 
+// The directory the reader takes the table from, and a note that it was just written. Neither decides anything
+// about a menu yet: the snapshot they feed is taken in T9RescoreSentences and only read there.
+void T9SetContextPairDir(const string& dir) {
+  PersonalContextPairStore::Instance().SetDir(dir);
+}
+
+void T9MarkContextPairDirty() {
+  PersonalContextPairStore::Instance().MarkDirty();
+}
+
+// The Rime user directory the personal word frequency lives in, and the commit that feeds it. Neither touches the
+// scoring here: the count a word carries is read by the snapshot T9RescoreSentences takes at its top.
+void T9SetPersonalWordFreqDir(const string& dir) {
+  PersonalZhWordFreq::Instance().SetDir(dir);
+}
+
+void T9NoteCommittedText(const string& text) {
+  PersonalZhWordFreq::Instance().NoteCommitted(text);
+}
+
+bool T9DecrementPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Decrement(text);
+}
+
+bool T9ForgetPersonalWord(const string& text) {
+  return PersonalZhWordFreq::Instance().Forget(text);
+}
+
+// The same snapshot T9RescoreSentences takes at its top, for the nine-key decoder: it never runs a rescoring pass, so
+// without this the queue of commits of a nine-key-only keyboard would fill to its bound of 64 and never reach the
+// file. The counts copied into the thread-local map are dropped; the drain, its write and the generation step are
+// what this call is after. Without a queued commit it costs two atomic loads: has_pending_ answers no and neither the
+// mutex nor the file is touched, so no key pays a disk read.
+void T9DrainPersonalWordFreq(const T9NgramModel* ngram) {
+  thread_local uint64_t personal_gen = 0;
+  thread_local std::unordered_map<string, uint32_t> personal_counts;
+  PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
+}
+
 bool T9InitialsOnly(const string& input) {
   if (input.size() < 2) return false;
   for (char ch : input)
@@ -337,6 +1074,19 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         const vector<int>* built_fuzzy, double fuzzy_penalty) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
+  // The personal edit pairs are read here and applied to the typed variants of the slip branch below, from this
+  // snapshot rather than by parsing the table again. "dp" and "full" keep the two pinyin schemes' scores apart,
+  // as Kotlin does.
+  thread_local vector<ContextPairRecord> pair_records;
+  thread_local uint64_t pair_gen = 0;
+  PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
+  const string pair_schema_group = keys_per_syllable > 0 ? "dp" : "full";
+  // The personal word frequency, taken beside it and applied below: a split that is exactly one of the user's own
+  // words gains a part of its count. This pass is also where the queued commits are drained and written, so no key
+  // waits for that write.
+  thread_local uint64_t personal_gen = 0;
+  thread_local std::unordered_map<string, uint32_t> personal_counts;
+  PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
   auto corrected = [&](const an<Sentence>& sentence) {
     return q.enable_correction && q.IsCorrection(sentence->code(), sentence->end() - q.start);
   };
@@ -442,10 +1192,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
       thread_local std::unordered_map<string, vector<State>> kept;
       thread_local const T9NgramModel* kept_model = nullptr;
       thread_local bool kept_start = false;
-      if (kept_model != ngram || kept_start != ngram_sentence_start || kept.size() > 2048) {
+      thread_local uint64_t kept_personal_gen = 0;
+      if (kept_model != ngram || kept_start != ngram_sentence_start || kept_personal_gen != personal_gen ||
+          kept.size() > 2048) {
         kept.clear();
         kept_model = ngram;
         kept_start = ngram_sentence_start;
+        kept_personal_gen = personal_gen;
       }
       const bool keep = wholes.empty();
       vector<vector<State>> states(n + 1);
@@ -462,13 +1215,22 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
         auto& here = states[end];
         for (size_t start = end > 8 ? end - 8 : 0; start < end; ++start) {
           if (states[start].empty()) continue;
-          const int32_t id = word_id(text.substr(at[start], at[end] - at[start]));
+          const string sub = text.substr(at[start], at[end] - at[start]);
+          const int32_t id = word_id(sub);
           const auto whole = id == ::T9NgramModel::kUnseen
               ? std::find_if(wholes.begin(), wholes.end(), [&](const Whole& w) { return w.start == start && w.end == end; })
               : wholes.end();
           if (id == ::T9NgramModel::kUnseen && end - start > 1 && whole == wholes.end()) continue;
+          // A split that is exactly one of the words the user commits often gains a part of its count
+          // (0.65 * ln(1 + count), at most 2.0): 额度 over 恶毒 for someone who keeps typing 额度. The bonus belongs to
+          // the split, not to the state, so it is added to each transition that takes it.
+          double personal_word_boost = 0.0;
+          if (!personal_counts.empty() && end - start >= 2 && end - start <= 4) {
+            const auto found = personal_counts.find(sub);
+            if (found != personal_counts.end()) personal_word_boost = PersonalWordBonus(found->second);
+          }
           for (const State& from : states[start]) {
-            const double value = from.value + (whole != wholes.end() ? whole->weight : from.started
+            const double value = from.value + personal_word_boost + (whole != wholes.end() ? whole->weight : from.started
                 ? ngram->LogProb3(from.prev2, from.prev1, id) : ngram->Start(id, ngram_sentence_start));
             const State next{value, from.started ? from.prev1 : root, id, true};
             // One state per last word (it decides the next transition), the best kStates kept.
@@ -723,11 +1485,13 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                (needs_fuzzy(sentence) && !needs_fuzzy(chosen) ? 1 : 0);
       };
       const bool chosen_fuzzy = needs_fuzzy(chosen);
+      const int64_t pair_now_ms = NowEpochMs();
       for (const auto& sentence : *sentences) {
         if (!corrected(sentence) || total(*sentence) - slip_margin * slips_of(sentence) <= chosen_score) continue;
         for (const auto& typed : TypedCounterparts(q, *sentence, sentence_graph)) {
           if (corrected(typed) || (!chosen_fuzzy && needs_fuzzy(typed))) continue;
-          const double value = total(*typed);
+          const double value =
+              total(*typed) + EvalVariantPairBias(*typed, *sentence, pair_records, pair_schema_group, pair_now_ms);
           if (value > chosen_score) { chosen_score = value; chosen = typed; }
         }
       }

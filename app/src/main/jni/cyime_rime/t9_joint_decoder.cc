@@ -32,6 +32,11 @@
 
 namespace rime {
 
+// t9_sentence_rescore.cc: takes the personal word-frequency snapshot (which drains the queued commits and writes
+// them) and throws the counts away. Defined there, beside the queue it drains; nine-key decoding below is the only
+// path a commit takes on a nine-key-only keyboard, and it never reaches the rescoring pass that drains the queue.
+void T9DrainPersonalWordFreq(const T9NgramModel* ngram);
+
 // System graphs and versioned, detached decoded results have separate caches.
 namespace {
 struct T9Line {
@@ -170,6 +175,11 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
   const size_t total = syllables.interpreted_length;
   if (!total) return false;
   T9_WORK_COUNT(joint_decodes);
+  // Place for the word frequency to catch up: this decoder never runs the rescoring pass that otherwise drains the
+  // queue of commits, so on a nine-key-only keyboard every commit would sit there and never reach the file. The
+  // snapshot is dropped; only its drain and write matter here. With nothing queued it is a pair of atomic loads, so
+  // no key touches the disk, and it stays above the decoded-result cache so a cached key drains too.
+  T9DrainPersonalWordFreq(o.t9_ngram_.get());
   const auto& input = q.input;
   const bool single_t9_key = input.size() == 1 &&
                              input.front() >= '2' && input.front() <= '9';

@@ -219,16 +219,18 @@ double EvalVariantPairBias(const Sentence& variant, const Sentence& base,
     if (b_at[end_word] != to) continue;
     const string& cand_text = v_words[i].text;
     if (base_text == cand_text) continue;
-    // At most three Han characters each side, the windows the table itself was written from.
+    // At most three Han characters each side, the windows the table itself was written from. The window stops at the
+    // first character that is not Han: Kotlin takes the context the same way when it writes a row, so a window that
+    // stepped over a letter (我站 beside 我上|B|站) would name characters no row was ever written from.
     string left;
     for (size_t k = v_char_at[i]; k > 0 && left.size() < 9;) {
       const string& ch = chars[--k];
-      if (!IsSingleHanChar(ch)) continue;
+      if (!IsSingleHanChar(ch)) break;
       left.insert(0, ch);
     }
     string right;
     for (size_t k = v_char_at[i + 1]; k < chars.size() && right.size() < 9; ++k) {
-      if (!IsSingleHanChar(chars[k])) continue;
+      if (!IsSingleHanChar(chars[k])) break;
       right += chars[k];
     }
     if (left.empty() && right.empty()) continue;
@@ -608,7 +610,12 @@ class PersonalZhWordFreq {
   // model's best split into its words, the pieces of two to four characters among them. A run kept whole at five or
   // more characters would be a key no candidate matches and the next load drops, and a sentence-length commit (the
   // usual one) would teach nothing at all.
-  void CollectRunWords(const string& run, const T9NgramModel* ngram, std::unordered_set<string>& out) const {
+  //
+  // `whole_commit` says the run is the whole commit, which is the only case a two-to-four-character run counts on its
+  // own merit. A run cut out of a longer commit is a fragment of what was written (我上 of 我上B站看了), and counting
+  // it teaches a word the person never picked; it goes in only when the word model knows it as a word.
+  void CollectRunWords(const string& run, bool whole_commit, const T9NgramModel* ngram,
+                       std::unordered_set<string>& out) const {
     vector<size_t> at{0};
     for (size_t i = 0; i < run.size();) {
       DecodeUtf8Codepoint(run, i);
@@ -617,7 +624,7 @@ class PersonalZhWordFreq {
     const size_t n = at.size() - 1;
     if (n < 2) return;
     if (n <= 4) {
-      out.insert(run);
+      if (whole_commit || (ngram && ngram->Id(run) != ::T9NgramModel::kUnseen)) out.insert(run);
       return;
     }
     if (!ngram) return;
@@ -653,7 +660,9 @@ class PersonalZhWordFreq {
     }
   }
 
-  // The queued commits, made into words. One commit counts a word once, however often it says it.
+  // The queued commits, made into words. One commit counts a word once, however often it says it. A commit that is
+  // nothing but a short word (额度, 谢谢) is that word; any other commit is cut into its runs of Han characters, and
+  // each run stands on its own only if the model knows it as a word (see CollectRunWords).
   void DrainPending(const T9NgramModel* ngram) {
     std::lock_guard<std::mutex> lock(mu_);
     EnsureLoadedLocked();
@@ -667,18 +676,24 @@ class PersonalZhWordFreq {
     bool changed = false;
     for (const string& text : batch) {
       std::unordered_set<string> words;
-      size_t run_start = string::npos;
-      for (size_t i = 0; i < text.size();) {
-        const size_t pos = i;
-        const uint32_t cp = DecodeUtf8Codepoint(text, i);
-        if (IsHanCodepoint(cp)) {
-          if (run_start == string::npos) run_start = pos;
-        } else if (run_start != string::npos) {
-          CollectRunWords(text.substr(run_start, pos - run_start), ngram, words);
-          run_start = string::npos;
+      // Nothing but Han characters, two to four of them: the commit is one word, and the whole of it.
+      const size_t whole_han = CountHanCharsIfPureHan(text);
+      if (whole_han >= 2 && whole_han <= 4) {
+        CollectRunWords(text, true, ngram, words);
+      } else {
+        size_t run_start = string::npos;
+        for (size_t i = 0; i < text.size();) {
+          const size_t pos = i;
+          const uint32_t cp = DecodeUtf8Codepoint(text, i);
+          if (IsHanCodepoint(cp)) {
+            if (run_start == string::npos) run_start = pos;
+          } else if (run_start != string::npos) {
+            CollectRunWords(text.substr(run_start, pos - run_start), false, ngram, words);
+            run_start = string::npos;
+          }
         }
+        if (run_start != string::npos) CollectRunWords(text.substr(run_start), false, ngram, words);
       }
-      if (run_start != string::npos) CollectRunWords(text.substr(run_start), ngram, words);
       for (const string& word : words) {
         uint32_t& c = counts_[word];
         if (c < kMaxPersonalZhCount) ++c;
@@ -1027,6 +1042,17 @@ bool T9DecrementPersonalWord(const string& text) {
 
 bool T9ForgetPersonalWord(const string& text) {
   return PersonalZhWordFreq::Instance().Forget(text);
+}
+
+// The same snapshot T9RescoreSentences takes at its top, for the nine-key decoder: it never runs a rescoring pass, so
+// without this the queue of commits of a nine-key-only keyboard would fill to its bound of 64 and never reach the
+// file. The counts copied into the thread-local map are dropped; the drain, its write and the generation step are
+// what this call is after. Without a queued commit it costs two atomic loads: has_pending_ answers no and neither the
+// mutex nor the file is touched, so no key pays a disk read.
+void T9DrainPersonalWordFreq(const T9NgramModel* ngram) {
+  thread_local uint64_t personal_gen = 0;
+  thread_local std::unordered_map<string, uint32_t> personal_counts;
+  PersonalZhWordFreq::Instance().SyncSnapshot(ngram, personal_gen, personal_counts);
 }
 
 bool T9InitialsOnly(const string& input) {

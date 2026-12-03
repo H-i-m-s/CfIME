@@ -1076,7 +1076,8 @@ fun KeyboardView(
         .splitGapCutout(splitKeyboardGap)
     val panelMaterial = Modifier.inheritKeyboardBackground(!state.handwritingExpanded)
     // 搜索态表情面板的高度：容器总高减去主键盘高度，也就是键盘上方这一整截。面板自己已有的那一截
-    // （表情面板能按百分比放大）加上搜索向上要来的那一截（见 ExpressionSearchHeight）。
+    // （表情面板能按百分比放大）加上搜索向上要来的那一截（见 ExpressionSearchHeight）；面板调得很高、
+    // 上面已经没地方可长时那一截是 0，面板就还是它自己那一截。
     // 覆盖页按它缩到键盘上方，主键盘按它预留的高度贴着底边，两边正好接上。
     val emojiSearchPanelHeightDp = state.keyboardPanelExtraHeightDp + state.emojiSearchExtraHeightDp
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。

@@ -65,6 +65,8 @@ object Credits {
             CreditItem("小麦注音", "OpenVanilla", "台湾词和读音", "MIT", "https://github.com/openvanilla/McBopomofo"),
             CreditItem("ECDICT、CC-CEDICT", "skywind3000；MDBG", "候选中英释义", "MIT、CC BY-SA 4.0",
                 "https://github.com/skywind3000/ECDICT"),
+            CreditItem("Unicode CLDR 表情标注", "Unicode Consortium", "表情搜索的中文名称和关键词",
+                "Unicode License V3", "https://github.com/unicode-org/cldr"),
         ),
         "模型" to listOf(
             CreditItem("SenseVoice", "阿里巴巴 FunAudioLLM", "语音识别", "FunASR 模型许可",

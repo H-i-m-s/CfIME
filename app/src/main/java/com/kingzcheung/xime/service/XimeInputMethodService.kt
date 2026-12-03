@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.kingzcheung.xime.ui.keyboard.LocalStretchFactor
+import com.kingzcheung.xime.ui.keyboard.revealPanelTopClip
 import com.kingzcheung.xime.ui.keyboard.LocalClipboardPanelExpansion
 import com.kingzcheung.xime.ui.keyboard.clipboardPanelBounds
 import com.kingzcheung.xime.ui.keyboard.clipboardPanelCanExpand
@@ -2637,20 +2638,25 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val clipboardSearchInline = state.clipboardSearchVisible && com.kingzcheung.xime.ui.keyboard.clipboardSearchInline(
                     clipboardPanelHeightDp, effectiveScreenH - clipboardBottomSpace)
                 // 面板比主体键盘多出来的那一截。全屏手写、剪贴板拉满、实体键盘条、语音收起、调节尺寸时都算 0：
-                // 这几种情况的高度各有各的来源，再加一截就成了两层。只有换页才播动画（见 rememberPanelExtraHeight）。
+                // 这几种情况的高度各有各的来源，再加一截就成了两层。
                 val panelExtraTarget = if (handwritingExpanded || clipboardExpansion != null || state.isCompact ||
                     state.voiceCollapsed || state.showKeyboardResize) 0
                     else (pagePanelHeightDp - keyboardHeight).coerceAtLeast(0)
-                val panelExtra = com.kingzcheung.xime.ui.keyboard.rememberPanelExtraHeight(
+                // 高度只改一次：窗口与内容在换页当帧就按最终高度排好，动画只留在下面那道绘制裁剪上。
+                val panelExtraMotion = com.kingzcheung.xime.ui.keyboard.rememberPanelExtraHeight(
                     target = panelExtraTarget, page = page,
                     // 视图从隐藏到显示时直接到位：藏起来的那几帧里没画动画，接着播就成了重见键盘时忽然长高。
                     instant = state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
                         !imeWindowShownForUi.value)
+                // 已经露出的那一截：进度到 1 就等于目标，变高时从旧值逐帧涨上来。
+                val revealedExtra = (panelExtraMotion.target * panelExtraMotion.fraction).roundToInt()
+                // 内容顶部要盖住的那一截：进度走完归零，静止时与变矮时恒为 0（那时没有尚未露出的部分）。
+                val revealClipTopDp = (panelExtraTarget - revealedExtra).coerceAtLeast(0)
                 // 浮动只收窄宽度，不再压缩按键行高或带入普通模式的底部留白。
                 val effectiveKeyboardHeight = when {
                     handwritingExpanded -> handwritingSize(keyboardHeight, (effectiveScreenH - floatingMinY).coerceAtLeast(1))
                     clipboardExpansion != null -> clipboardExpansion.height.roundToInt()
-                    else -> keyboardHeight + panelExtra
+                    else -> keyboardHeight + panelExtraTarget
                 }
                 val floatingCardContentHeight = effectiveKeyboardHeight + floatingDragBarHeight
                 
@@ -2721,6 +2727,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         // 内容总高不能超过这一屏能给的高度：面板拉到 160%、200% 时键盘比屏幕还高，
                         // 容器跟着长会被裁掉，上报给应用的高度也跟着错。封顶在可用高度加底部留白与导航，
                         // 也就是「内容区不超过这一屏」（固定模式下 effectiveScreenH 就是配置屏高）。
+                        // 窗口总高只认内容这一个值：换页当帧就到位，动画期间不再变。
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode) effectiveScreenH
                             else (contentHeight + contentBottomPaddingDp + activeBottomDp)
                                 .coerceAtMost(effectiveScreenH + contentBottomPaddingDp + activeBottomDp)
@@ -3072,9 +3079,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             } else {
                                 Modifier
                                     .fillMaxWidth()
+                                    // 高度按面板的最终值排，换页当帧就位，动画期间不再变。
                                     .height((floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
                                     .align(androidx.compose.ui.Alignment.BottomCenter)
                                     .then(if (state.isFloatingMode) Modifier else Modifier.offset(y = (-activeBottomDp).dp))
+                                    // 多出来的那一截先在绘制上盖住，再按揭示进度逐帧放开：高度已经在最终值上，
+                                    // 裁剪只影响画面，不触发重排。被盖住的位置露出的是键盘背景（背景铺满窗口），不另补色块。
+                                    .revealPanelTopClip(revealClipTopDp)
                             }
                         ) {
                         CompositionLocalProvider(
@@ -3120,8 +3131,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     handwritingControlsOffsetX = handwritingNormalX - handwritingOffsetX,
                                     keyboardBodyHeightDp = keyboardHeight,
                                     // 拖角调大小时要把面板这一截排除在外（见 KeyboardView 的 onCornerResize）：
-                                    // 这里是这一截的唯一来源，和下面 effectiveKeyboardHeight 用同一个值。
-                                    keyboardPanelExtraHeightDp = panelExtra,
+                                    // 这里是这一截的唯一来源，和下面 effectiveKeyboardHeight 用同一个值（面板的最终高度，不跟动画）。
+                                    keyboardPanelExtraHeightDp = panelExtraTarget,
                                     handwritingNormalHeightDp = handwritingNormalBaseDp,
                                     keyboardHeightDp = effectiveKeyboardHeight,
                                     keyboardWidthDp = if (handwritingExpanded) handwritingWidth else protectedSize.width,

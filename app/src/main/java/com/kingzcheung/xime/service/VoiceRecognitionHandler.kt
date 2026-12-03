@@ -161,7 +161,11 @@ class VoiceRecognitionHandler(
         recentDictation = ""
         dictationCaret = null
 
-        textBeforeVoiceInput = getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+        val privateSession = com.kingzcheung.xime.settings.IncognitoState.active ||
+            com.kingzcheung.xime.settings.IncognitoState.passwordField
+        // 私密或无痕输入框在读取之前就拦掉，绝不把光标前的正文拉进本地缓存或在线上下文。
+        textBeforeVoiceInput = if (privateSession) ""
+            else (getInputConnection()?.getTextBeforeCursor(1000, 0)?.toString() ?: "")
         textLengthBeforeVoiceInput = textBeforeVoiceInput.length
         voiceStartCursor = cursorOf(getInputConnection())
 
@@ -174,6 +178,10 @@ class VoiceRecognitionHandler(
             Thread({ convert("语音") }, "voice-traditional-warm").start()
         }
 
+        speechRecognitionManager.onlineSpeechInputContext = com.kingzcheung.xime.speech.OnlineSpeechApi.SpeechInputContext(
+            textBeforeCursor = if (privateSession) "" else textBeforeVoiceInput,
+            privateSession = privateSession,
+        )
         speechRecognitionManager.startRecognition(language)
     }
 
@@ -350,6 +358,37 @@ class VoiceRecognitionHandler(
             } finally { ic.endBatchEdit() }
         }
         abandonSession()
+    }
+
+    /**
+     * 工具栏语音的「撤销」：把本次听写写进输入框的那一段一次删掉。
+     *
+     * 严格绑定本次听写的目标输入框：会话已经失效（[acceptsInputSession] 为假）、本次是隔空输入、
+     * 或者当前在终端里，就一个字都不删。删多少交给 [spokenLength] 现算，它核对说话前后的光标位移，
+     * 并要求删掉这一段后光标前正好接回说话前的尾文；核对不上它返回 0，这里也就不删。
+     * 所以目标输入框换了、说话途中用户挪了光标、或者正文被别人改过，都不会按长度差去删掉别人的正文，
+     * 宁可把听写的字留在原处。清组合区临时结果和删字放在同一个批编辑里，宿主只看到一次事务，
+     * 不会一格一格地退。
+     */
+    fun undoLastDictation() {
+        val ic = if (acceptsInputSession()) getInputConnection() else null
+        if (ic != null && remoteSink == null && !TerminalEditor.active) {
+            ic.beginBatchEdit()
+            try {
+                // 非工具栏会话边说边写的是组合区里的临时结果，先清掉，免得它留在正文里。
+                if (!toolbarSession && lastPartialText.isNotEmpty()) {
+                    ic.setComposingText("", 1)
+                    ic.finishComposingText()
+                }
+                spokenLength(ic).takeIf { it > 0 }?.let { ic.deleteSurroundingText(it, 0) }
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
+        lastPartialText = ""
+        textBeforeVoiceInput = ""
+        textLengthBeforeVoiceInput = 0
+        voiceStartCursor = null
     }
 
     /** 这次说话写进输入框的字数；核对不上就返回 0，宁可留下字也不误删说话前的内容。 */

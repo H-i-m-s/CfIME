@@ -52,6 +52,10 @@ class SpeechRecognitionManager(
         private const val PRE_START_BUFFER_SECS = 6f
         /** 加载中停止时，松手之后再多留这么长的音，最后一个字的尾音不被剪掉。 */
         private const val STOP_TAIL_MS = 300L
+        /** 常规长按松手尾音缓冲，避免抬指瞬间吞掉末尾语气词；取消或重按立即截断。 */
+        private const val RELEASE_TAIL_MS = 120L
+        /** 尾音期间改用 20 毫秒小片读取，避免 100 毫秒阻塞读过冲拖长停录时间。 */
+        private const val TAIL_READ_SHORTS = SAMPLE_RATE / 50
 
         /** 相邻音频块的间隔超过这个时长就当用户停了一下，不计入说话时长。 */
         private const val VOICE_ACTIVE_GAP_MS = 2_000L
@@ -139,9 +143,17 @@ class SpeechRecognitionManager(
     private var preStartedRecord: AudioRecord? = null
     private val preStartTimeoutRunnable = Runnable { releasePreStart() }
 
+    /** 本次说话要带给在线语音的上下文；由语音处理器在开始说话前写入。 */
+    @Volatile
+    internal var onlineSpeechInputContext: OnlineSpeechApi.SpeechInputContext? = null
+
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun startRecognition(language: InputLanguage = InputLanguage.CHINESE) {
         if (released) return
+        // 上一轮的尾音还在排空就又按下了：立刻断麦，不能挡住新的一轮。
+        recordingThread?.let { previous ->
+            if (previous.stopDeadlineNs != 0L && !previous.stopRequested) previous.forceStopAudio()
+        }
         // Never wait for model initialization on the UI thread: hiding the IME must be able to cancel.
         if (recordingThread?.stopRequested == false) {
             FileLogger.w(TAG, "Recognition already running, ignoring start request")
@@ -317,9 +329,8 @@ class SpeechRecognitionManager(
             return
         }
         if (thread.stopRequested) return
-        thread.stopRequested = true
-        // End capture immediately, but let delivery drain captured PCM and finish normally.
-        thread.forceStopAudio()
+        // 常规松手：再收 120 毫秒尾音，末尾语气词不被剪掉；delivery 照常排空已采的 PCM。
+        thread.requestGracefulStop(RELEASE_TAIL_MS)
     }
 
     fun cancelRecognition() {
@@ -514,7 +525,10 @@ class SpeechRecognitionManager(
         OnlineSpeechApi.migrateFromPlugin(context)
         if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
             return OnlineApiAsrBackend(context, localFallback = { AsrBackendFactory.create(context) },
-                onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } })
+                onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
+                contextProvider = {
+                    onlineSpeechInputContext?.let { input -> OnlineSpeechApi.captureSpeechContext(context, input) }
+                })
         }
         val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
         if (enabledPlugins.isEmpty()) return null
@@ -593,6 +607,8 @@ class SpeechRecognitionManager(
         @Volatile
         var stopRequested = false
         @Volatile var cancelRequested = false
+        /** 非 0：尾音窗口的截止时刻（nanoTime），读到点就收尾。 */
+        @Volatile var stopDeadlineNs: Long = 0L
 
         // Own the pre-started microphone before Thread.start(): stop may arrive before run().
         private val microphone = RecordingAudioOwner(preStarted)
@@ -828,11 +844,19 @@ class SpeechRecognitionManager(
                 val maxPreSpeechChunks = 4  // 0.4s 语音前缓冲
 
                 while (!interrupted() && !stopRequested) {
-                    val want = if (draining) minOf(buffer.size.toLong(), (drainBytes - drained) / 2).toInt() else buffer.size
+                    // 尾音窗口到点：这一轮读满，直接收尾
+                    val deadline = stopDeadlineNs
+                    if (deadline != 0L && System.nanoTime() >= deadline) break
+                    val want = when {
+                        draining -> minOf(buffer.size.toLong(), (drainBytes - drained) / 2).toInt()
+                        // 尾音期间小块读，停录时刻不被 100 毫秒阻塞读拖长
+                        deadline != 0L -> minOf(buffer.size, TAIL_READ_SHORTS)
+                        else -> buffer.size
+                    }
                     if (want <= 0) break
                     // 收尾：不等新声音，存着的读完（或读到松手那一刻）就停
                     val nread = if (draining) audioRecord.read(buffer, 0, want, AudioRecord.READ_NON_BLOCKING)
-                        else audioRecord.read(buffer, 0, buffer.size)
+                        else audioRecord.read(buffer, 0, want)
                     if (nread > 0) {
                         drained += nread * 2L
                         levels?.add(buffer, nread)
@@ -904,7 +928,27 @@ class SpeechRecognitionManager(
             }
         }
 
+        /**
+         * 优雅停止：先让采集继续读 [tailMs] 这么久，到点再关麦克风。
+         * 取消、已停止、或本来就在排空缓冲时直接硬停。
+         */
+        fun requestGracefulStop(tailMs: Long) {
+            if (cancelRequested || stopRequested) return
+            if (tailMs <= 0L || drainBytes >= 0) {
+                forceStopAudio()
+                return
+            }
+            if (stopDeadlineNs == 0L) {
+                stopDeadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(tailMs)
+                // 兜底：底层读取万一阻塞超过尾音窗口，到点也强制关麦，不让它一直占着。
+                mainHandler.postDelayed({
+                    if (stopDeadlineNs != 0L && !stopRequested) forceStopAudio()
+                }, tailMs + 40)
+            }
+        }
+
         fun forceStopAudio() {
+            stopDeadlineNs = 0L
             stopRequested = true
             microphone.close()
             audioFocus.release(otherAudioOwner)

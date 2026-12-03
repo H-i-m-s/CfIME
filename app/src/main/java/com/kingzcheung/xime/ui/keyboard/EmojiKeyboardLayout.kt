@@ -184,7 +184,7 @@ private fun EmojiContent(
                     val asset = category.pluginIcon?.assetName.takeIf { category.isPlugin && !samePlugin }
                     if (asset != null) {
                         // 只有图标的插件分类没有文字：选中照样用下方短横线，不再挂胶囊底。
-                        Column(Modifier.heightIn(min = PanelCategoryHeight).testTag("emoji-category:$index")
+                        Column(Modifier.heightIn(min = PanelCategoryUnderlineItemHeight).testTag("emoji-category:$index")
                             .tolerantClick { onHapticFeedback?.invoke(); scope.launch { pager.animateScrollToPage(index) } }
                             .padding(horizontal = 4.dp, vertical = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {

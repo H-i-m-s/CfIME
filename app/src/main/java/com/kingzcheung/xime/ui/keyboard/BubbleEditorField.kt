@@ -20,6 +20,11 @@ import kotlin.math.abs
  * - 手指纵向移动超过触摸阈值以后，MOVE 一律交给父级 Compose（返回 false，不消费），跟手和惯性都在外层；
  *   这一下也不再移动光标（先给 super 一个 CANCEL，把「点按放光标」收干净）。
  * 点按（DOWN/UP 没超过阈值）照旧交给 EditText 放光标。
+ * 让路有两条例外：当前有选区（长按选中、正要拖选中手柄），或者这一下已经按过系统的长按判定时长，
+ * 这一下完全归编辑框自己，不再交给外层滚动、也不给自身 CANCEL（否则长按选中的字还没看清就被拉走）。
+ *
+ * 另外，承载它的浮层刻意不抢焦点（11-24 真机：抢了焦点输入法窗口收不到按键，键盘卡住），这个框自己也就没有窗口焦点，
+ * 长按的选中高亮和系统那条浮动菜单都不出来。这里照 AOSP ExtractEditText 的办法装作一直有焦点（见下面三个覆写）。
  *
  * 不用 Compose 的 BasicTextField：那个在输入法自己的窗口里会请求输入会话，有把系统输入法唤起来、
  * 或者和当前输入法打架的风险，现在这个 EditText + `showSoftInputOnFocus = false` 是刻意选的。
@@ -36,11 +41,18 @@ internal class BubbleEditorField @JvmOverloads constructor(
     var onPressed: (() -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** 系统的长按判定时长，不写死数字：按下后超过这么久，这一下就算长按，编辑框要自己拿住。 */
+    private val longPressTimeout = ViewConfiguration.getLongPressTimeout()
+
     private var downX = 0f
     private var downY = 0f
 
     /** 这一下已经判成纵向拖动、交给外层滚了：之后的 MOVE/UP 都不再自己处理，也不动光标。 */
     private var yieldedToParent = false
+
+    /** 上一次告诉父级别拦的结果，只在变的时候真去改一次（MOVE 每个都要问，不能每条都发一遍）。 */
+    private var disallowedIntercept = false
 
     init {
         // 自己不滚：滚动只有外层那一份，这里再留滚动条就成两套了。
@@ -48,6 +60,34 @@ internal class BubbleEditorField @JvmOverloads constructor(
         overScrollMode = View.OVER_SCROLL_NEVER
         // 高度跟着内容走；最小高度由面板给（空的时候仍占原来那么大一块）。
         maxLines = Int.MAX_VALUE
+    }
+
+    // 装作有焦点，平台才会画光标、画选中高亮、弹系统那条浮动菜单（复制/剪切/粘贴/全选）。
+    // 写法照 AOSP 的 ExtractEditText：输入法自己的窗口没有窗口焦点，全屏提取编辑区也是靠这一手让编辑框「以为」自己有焦点。
+    // 注意刻意不重写 isInputMethodTarget()：那是给输入法自己的全屏提取编辑框用的，让系统把这个框当成输入目标，副作用不明。
+
+    /** 装作这个框所在窗口一直有焦点，选中高亮和光标才会画出来。 */
+    override fun hasWindowFocus(): Boolean = isEnabled
+
+    /** 装作这个框一直被选中，同上。 */
+    override fun isFocused(): Boolean = isEnabled
+
+    /** 装作这个框一直有焦点，同上。 */
+    override fun hasFocus(): Boolean = isEnabled
+
+    private fun hasSelection(): Boolean = selectionStart != selectionEnd
+
+    /**
+     * 这一下该归编辑框自己：当前有选区（重新选词、拖选中手柄），或者按下后已经过了系统的长按判定时长。
+     * 时间用事件自带的 eventTime - downTime 量，和系统判长按同一个时钟。
+     */
+    private fun ownsGesture(event: MotionEvent): Boolean =
+        hasSelection() || event.eventTime - event.downTime >= longPressTimeout
+
+    private fun disallowParentIntercept(disallow: Boolean) {
+        if (disallowedIntercept == disallow) return
+        disallowedIntercept = disallow
+        parent?.requestDisallowInterceptTouchEvent(disallow)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -58,10 +98,17 @@ internal class BubbleEditorField @JvmOverloads constructor(
                 yieldedToParent = false
                 onPressed?.invoke()
                 // 不拦外层：需要时让 Compose 的滚动把这一根手指拿走。
+                disallowedIntercept = false
                 parent?.requestDisallowInterceptTouchEvent(false)
+                // 按下时已经有选区：这一下是冲着选中的字来的（重新选、拖手柄），从按下就不让外层抢。
+                if (hasSelection()) disallowParentIntercept(true)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!yieldedToParent) {
+                // 有选区、或者已经按过系统长按时长：这一下完全归编辑框自己，
+                // 既不交给外层滚动，也不给自身 CANCEL（一 CANCEL，长按选中的字和之后拖手柄都断了）。
+                val own = !yieldedToParent && ownsGesture(event)
+                disallowParentIntercept(own)
+                if (!yieldedToParent && !own) {
                     val dx = event.x - downX
                     val dy = event.y - downY
                     if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
@@ -74,10 +121,11 @@ internal class BubbleEditorField @JvmOverloads constructor(
                     }
                 }
                 if (yieldedToParent) return false
-                // 还没判成滚动：照旧让 EditText 记着这次按下（按压反馈），但不消费——
-                // 一消费，外层 Compose 的滚动就收不到这段位移，起手那几个像素被吞掉。
                 super.onTouchEvent(event)
-                return false
+                // 归编辑框自己时要吃掉这一下：不消费，外层 Compose 的滚动又会把这段位移当成自己的拖动。
+                // 还没判成滚动时照旧让 EditText 记着这次按下（按压反馈）但不消费——
+                // 一消费，外层的滚动就收不到这段位移，起手那几个像素被吞掉。
+                return own
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (yieldedToParent) return false

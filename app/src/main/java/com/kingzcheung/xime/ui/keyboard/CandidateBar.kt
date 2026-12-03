@@ -254,6 +254,34 @@ private fun CandidateStrokeCell(label: String, color: Color, onClick: (() -> Uni
     }
 }
 
+/**
+ * 拆字模式的入口标签「〔拆字〕」：只在还没有候选可看的时候出现。
+ *
+ * 进入拆字时编码是空的，候选栏整片空着，唯一能说明模式的是空格键上的方案名，视线在候选区注意不到。
+ * 一有候选它就该让开：淡出的同时把宽度也收回去，候选从最左开始排；编码打错了没候选时它继续留着，
+ * 至少还能说明“你还在拆字，只是这个码没有字”。
+ */
+@Composable
+private fun RadicalEntryBadge(visible: Boolean, color: Color) {
+    // 宽度跟着同一个进度收：只淡不缩的话，那四十多 dp 会一直白占着，候选排不到最左。
+    val progress by animateFloatAsState(if (visible) 1f else 0f, tween(150), label = "radicalEntryBadge")
+    Box(
+        modifier = Modifier.width(46.dp * progress).fillMaxHeight().testTag("radical-entry-badge"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress > 0f) {
+            Text(
+                text = "〔拆字〕",
+                color = color.copy(alpha = color.alpha * progress),
+                fontSize = 10.sp,
+                lineHeight = 11.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 /** 空间充足时均匀排布，项目溢出时保留完整触控尺寸并允许滚动。 */
 @Composable
 internal fun ToolbarItemsRow(
@@ -780,6 +808,11 @@ fun CandidateBar(
                     restingFill = edgeButtonFill, slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true)
                 // 同上：点在「<」和第一个候选之间算点候选，不算取消输入（#274）；后面是候选行时放进拉动区。
                 if (pullLeadingGap == 0.dp) Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
+            }
+            // 拆字模式：进入时编码是空的，候选一行里什么都没有，能说明当前模式的只有空格键上那两个小字。
+            // 在最左留一个「〔拆字〕」，一有候选就淡出并把宽度收回，候选照常从最左开始排。
+            (state as? CandidateBarState.ChineseCandidates)?.takeIf { it.radicalLookup }?.let { radical ->
+                RadicalEntryBadge(visible = radical.candidates.isEmpty(), color = protectedVisuals.textColor)
             }
             if (showLeftIcon) {
                 when (state) {

@@ -2637,27 +2637,20 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // Too short for the two-row bar (phone landscape): one-row bar, no category row in the results.
                 val clipboardSearchInline = state.clipboardSearchVisible && com.kingzcheung.xime.ui.keyboard.clipboardSearchInline(
                     clipboardPanelHeightDp, effectiveScreenH - clipboardBottomSpace)
-                // 面板比主体键盘多出来的那一截。全屏手写、剪贴板拉满、实体键盘条、语音收起、调节尺寸这几种情况
-                // 的高度各有各的来源，再算一截就成了两层，所以面板这一截只对普通固定键盘有意义。
-                val panelExtraApplies = !(handwritingExpanded || clipboardExpansion != null || state.isCompact ||
-                    state.voiceCollapsed || state.showKeyboardResize)
-                val panelExtraTarget = if (panelExtraApplies) (pagePanelHeightDp - keyboardHeight).coerceAtLeast(0) else 0
-                // 换页引起的高度变化不再逐帧改窗口：内容当帧就按最终高度排好，多出来的那一截先用绘制裁掉，
-                // 再按进度一帧帧放开（见 revealPanelTopClip）。窗口只在「变高」时当帧跟上，「变矮」等内容收完再落回。
+                // 面板比主体键盘多出来的那一截。全屏手写、剪贴板拉满、实体键盘条、语音收起、调节尺寸时都算 0：
+                // 这几种情况的高度各有各的来源，再加一截就成了两层。
+                val panelExtraTarget = if (handwritingExpanded || clipboardExpansion != null || state.isCompact ||
+                    state.voiceCollapsed || state.showKeyboardResize) 0
+                    else (pagePanelHeightDp - keyboardHeight).coerceAtLeast(0)
+                // 高度只改一次：窗口与内容在换页当帧就按最终高度排好，动画只留在下面那道绘制裁剪上。
                 val panelExtraMotion = com.kingzcheung.xime.ui.keyboard.rememberPanelExtraHeight(
                     target = panelExtraTarget, page = page,
                     // 视图从隐藏到显示时直接到位：藏起来的那几帧里没画动画，接着播就成了重见键盘时忽然长高。
                     instant = state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
                         !imeWindowShownForUi.value)
-                // 已经露出的那一截：进度到 1 就等于目标，动画期间从旧高度走到新高度。
+                // 已经露出的那一截：进度到 1 就等于目标，变高时从旧值逐帧涨上来。
                 val revealedExtra = (panelExtraMotion.target * panelExtraMotion.fraction).roundToInt()
-                // 窗口那一侧的高度：变高当帧就等于目标，变矮留在原处，等揭示收完才落回主体高度。
-                val windowExtra = maxOf(panelExtraMotion.target, revealedExtra)
-                // 窗口比内容多留的那一截（只为收起动画留位置，静止时为 0）。悬浮的卡片自己按内容高度画、
-                // 手写全屏与剪贴板拉满各有各的高度来源，都不留这一截，免得上报给应用的高度和卡片对不上。
-                val windowSlack = if (panelExtraApplies && !state.isFloatingMode)
-                    (windowExtra - panelExtraTarget).coerceAtLeast(0) else 0
-                // 内容顶部要盖住的那一截：进度走完归零，静止时恒为 0。
+                // 内容顶部要盖住的那一截：进度走完归零，静止时与变矮时恒为 0（那时没有尚未露出的部分）。
                 val revealClipTopDp = (panelExtraTarget - revealedExtra).coerceAtLeast(0)
                 // 浮动只收窄宽度，不再压缩按键行高或带入普通模式的底部留白。
                 val effectiveKeyboardHeight = when {
@@ -2693,9 +2686,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val keyboardBgColor = com.kingzcheung.xime.ui.theme.KeyboardThemes.getKeyboardBackgroundColor(state.themeId, isDark)
                 val rootTheme = com.kingzcheung.xime.ui.theme.KeyboardThemes.getRenderingScheme(state.themeId)
                 val contentHeight = if (state.showKeyboardResize) state.resizePreviewHeightDp else floatingCardContentHeight + overlayPanelExtra
-                // 窗口那一侧的高度：内容高度加上收起动画期间多留的那一截。窗口高度、容器高度、上报给应用的
-                // 可见高度都只从这里取，动画期间它不变。
-                val windowContentHeight = contentHeight + windowSlack
                 val navigationStripCard = remember(state.isFloatingMode, state.isCompact, state.voiceCollapsed, state.showKeyboardResize) {
                     mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
                 }
@@ -2726,7 +2716,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         enabled = frostedGlass.enabled && !state.isCompact && !state.voiceCollapsed && !state.isFloatingMode && !roundedKeyboardBottom,
                         background = rootTheme.keyboardBackground, isDark = isDark,
                         fallback = cardBg, glass = frostedGlass,
-                        backdropHeight = (windowContentHeight + contentBottomPaddingDp + activeBottomDp).dp,
+                        backdropHeight = (contentHeight + contentBottomPaddingDp + activeBottomDp).dp,
                         modifier = Modifier.fillMaxSize(),
                         clipboardInMotion = clipboardExpansion?.isInMotion == true,
                         topFeather = glassTopFeatherTop,
@@ -2737,9 +2727,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         // 内容总高不能超过这一屏能给的高度：面板拉到 160%、200% 时键盘比屏幕还高，
                         // 容器跟着长会被裁掉，上报给应用的高度也跟着错。封顶在可用高度加底部留白与导航，
                         // 也就是「内容区不超过这一屏」（固定模式下 effectiveScreenH 就是配置屏高）。
-                        // 窗口总高只认窗口那一侧的高度（windowContentHeight）：换页当帧就到位，动画期间不再变。
+                        // 窗口总高只认内容这一个值：换页当帧就到位，动画期间不再变。
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode) effectiveScreenH
-                            else (windowContentHeight + contentBottomPaddingDp + activeBottomDp)
+                            else (contentHeight + contentBottomPaddingDp + activeBottomDp)
                                 .coerceAtMost(effectiveScreenH + contentBottomPaddingDp + activeBottomDp)
                         SideEffect {
                             val editingPreview = (settingsPreviewPanel == KeyboardPanelLaunch.Panel.RESIZE && state.showKeyboardResize) ||
@@ -2757,11 +2747,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             handwritingNormalInsetDp = handwritingNormalBaseDp + state.keyboardBottomPaddingDp + activeBottomDp
                             handwritingOverlayActive = handwritingExpanded
                             keyboardContainer.updateHeight(totalDp)
-                            // 应用让出的高度也跟着窗口那一侧走：变矮时要等揭示收完才减，免得应用跟着
-                            // 动画逐帧重排（那正是逐帧改窗口高度带来的开销）。
                             currentEffectiveKeyboardHeight = if (state.isFloatingMode) floatingCardContentHeight + overlayPanelExtra
                                 else if (state.isCompact) HARDWARE_CANDIDATE_BAR_HEIGHT
-                                else effectiveKeyboardHeight + overlayPanelExtra + windowSlack
+                                else effectiveKeyboardHeight + overlayPanelExtra
                         }
                         if (state.isCompact) {
                           androidx.compose.runtime.CompositionLocalProvider(

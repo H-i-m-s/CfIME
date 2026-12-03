@@ -2756,7 +2756,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
                 val emojiSearchExtra = com.kingzcheung.xime.ui.keyboard.expressionSearchExtraHeight(
                     visible = emojiSearchOpen, keyboardHeight = keyboardHeight,
-                    available = imeAvailableHeightDp, panelExtra = panelExtra)
+                    available = imeAvailableHeightDp, panelExtra = panelExtraTarget)
                 // Clipboard search adds its results and search panel above the keyboard like the tool panel.
                 val overlayPanelExtra = toolPanelExtra + com.kingzcheung.xime.ui.keyboard.clipboardSearchExtraHeight(
                     state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline) + emojiSearchExtra

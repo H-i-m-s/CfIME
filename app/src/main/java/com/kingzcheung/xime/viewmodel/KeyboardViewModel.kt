@@ -130,6 +130,13 @@ data class KeyboardUiState(
     val toolPanelVisible: Boolean = false,
     val toolPanelInputFocused: Boolean = false,
     val clipboardSearchVisible: Boolean = false,
+    /**
+     * 表情面板的搜索态：面板只占键盘上方那一截（[emojiSearchExtraHeightDp] 就是向上多要的高度），
+     * 主键盘整块露在下面。见 ExpressionSearchHeight。
+     */
+    val emojiSearchVisible: Boolean = false,
+    /** 搜索态为面板向上多要的高度（dp）；不搜索时为 0。 */
+    val emojiSearchExtraHeightDp: Int = 0,
     /** Height of the clipboard results above the search bar: the board's pulled-up height minus keyboard and bar. */
     val clipboardSearchResultsHeight: Int = 0,
     /** Search bar on one row and results without their category row (short screens). */
@@ -173,6 +180,22 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     private val _page = MutableStateFlow<KeyboardPage>(KeyboardPage.Main(MainType.FULL))
     val page: StateFlow<KeyboardPage> = _page.asStateFlow()
+
+    /**
+     * 表情面板的搜索态：面板只占键盘上方那一截，主键盘露在下面。放大镜切进切出，搜索条右端的关闭也退出。
+     * 放在这一层是因为窗口要为面板加高（服务层也要读），换一级页签、重组面板内容都不能把它清掉。
+     */
+    private val _emojiSearchVisible = MutableStateFlow(false)
+    val emojiSearchVisible: StateFlow<Boolean> = _emojiSearchVisible.asStateFlow()
+
+    fun toggleEmojiSearch() {
+        _emojiSearchVisible.value = !_emojiSearchVisible.value
+    }
+
+    /** 退出表情搜索（开关归位，不切页）：换面板、收起键盘、换成别的键盘自己的输入框时用。 */
+    fun closeEmojiSearch() {
+        _emojiSearchVisible.value = false
+    }
 
     /** 候选展开页：候选栏的在位展开态（非 Overlay——顶部保持真实候选栏，实时跟随编码/删除）。 */
     private val _candidatePageExpanded = MutableStateFlow(false)
@@ -654,6 +677,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     /** Both secondary modes return directly to the original text keyboard. */
     fun returnToTextKeyboard() {
+        _emojiSearchVisible.value = false
         val mainType = _page.value.textMainType()
         _keyboardState.value = _savedKbStateBeforePanel ?: _lastMainLayout.value
         _savedKbStateBeforePanel = null
@@ -665,6 +689,8 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     /** Level 3: 打开覆盖页面，可从任意页面进入 */
     fun showOverlay(route: OverlayRoute, initialBackStack: List<OverlayRoute> = emptyList()) {
+        // 换了别的面板，表情搜索就结束了：面板收起再打开时不还停在搜索态。
+        if (route != OverlayRoute.Emoji) _emojiSearchVisible.value = false
         leaveHandwritingForClipboard(route)
         // Keep the current input surface in place while the tool reveals over it.
         // Symbols still return to text, but only when leaving the symbol panel.
@@ -750,6 +776,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     /** Level 3: 关闭覆盖页面，回到背后页面 */
     fun closeOverlay() {
+        _emojiSearchVisible.value = false
         val current = _page.value
         if (current is KeyboardPage.Overlay) {
             if (current.returnToTextOnClose) {

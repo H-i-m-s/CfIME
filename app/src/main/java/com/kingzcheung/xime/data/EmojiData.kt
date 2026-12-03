@@ -13,7 +13,14 @@ data class EmojiCategory(
     val emojiItems: List<PluginResultItem>? = null,
     /** 插件分类网格布局（manifest.capabilities.emoji 声明，缺省用宿主默认）。 */
     val layoutColumns: Int = 8,
-    val layoutItemHeightDp: Int = 40
+    val layoutItemHeightDp: Int = 40,
+    /**
+     * 插件声明的一级页签名（manifest.capabilities.emoji group）：null 表示不新开一级，按 [panel] 挂到内置模式。
+     * 多个插件写同一个名字时宿主合并成一个页签。内置分类恒为 null。
+     */
+    val group: String? = null,
+    /** 插件声明的内置模式名（未声明 emoji / kaomoji），仅在 [group] 为 null 时有意义。 */
+    val panel: String = "emoji"
 )
 
 object EmojiData {

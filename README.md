@@ -166,7 +166,8 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 
 | 项目 | 作者 | 用途 | 许可证 |
 | --- | --- | --- | --- |
-| [雾凇拼音](https://github.com/iDvel/rime-ice) | iDvel（Dvel） | 全拼、小鹤双拼、九键、14 键的词库和方案 | GPL-3.0 |
+| [雾凇拼音](https://github.com/iDvel/rime-ice) | iDvel（Dvel） | 全拼、小鹤双拼、九键、14 键的词库和方案；表情搜索的口语别名 | GPL-3.0 |
+| [Unicode CLDR](https://github.com/unicode-org/cldr) | Unicode Consortium | 表情搜索的中文名称和关键词 | Unicode License V3 |
 | [万象语言模型](https://github.com/amzxyz/RIME-LMDG) | amzxyz | 九键语法增强（可下载） | CC BY 4.0 |
 | [rime-wubi](https://github.com/kingzcheung/rime-wubi)（fork 自 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)） | kingzcheung；KyleBing | 五笔 86 方案、手写的五笔反查 | Apache-2.0 |
 | [rime-wubi98](https://github.com/cz-archive/rime-wubi98) | cz-archive | 五笔 98（可下载） | GPL-3.0 |

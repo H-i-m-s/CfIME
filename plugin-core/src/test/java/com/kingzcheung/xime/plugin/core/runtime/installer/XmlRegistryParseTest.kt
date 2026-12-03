@@ -108,6 +108,22 @@ class XmlRegistryParseTest {
     }
 
     @Test
+    fun `emoji 挂载位置重启后还在，未声明时回落默认`() {
+        val xml = registryXml(
+            "{&quot;emoji&quot;:{&quot;supportsSearch&quot;:true," +
+                "&quot;group&quot;:&quot;表情包&quot;,&quot;panel&quot;:&quot;KAOMOJI&quot;}}"
+        )
+        val emoji = XmlManager.parsePluginsXmlContent(xml).single().capabilities!!.emoji!!
+        assertEquals("表情包", emoji.group)
+        assertEquals("kaomoji", emoji.panel)
+
+        val old = XmlManager.parsePluginsXmlContent(registryXml("{&quot;emoji&quot;:{&quot;supportsSearch&quot;:true}}"))
+            .single().capabilities!!.emoji!!
+        assertNull(old.group)
+        assertEquals("emoji", old.panel)
+    }
+
+    @Test
     fun `旧注册表无 capabilities 节点时为 null`() {
         val plugin = XmlManager.parsePluginsXmlContent(registryXml(null)).single()
         assertNull(plugin.capabilities)

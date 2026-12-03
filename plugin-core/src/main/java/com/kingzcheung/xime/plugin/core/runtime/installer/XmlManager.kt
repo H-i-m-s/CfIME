@@ -153,7 +153,9 @@ class XmlManager(private val context: Application) {
                 root["emoji"] = mapOf(
                     "supportsSearch" to it.supportsSearch,
                     "columns" to it.columns,
-                    "itemHeightDp" to it.itemHeightDp
+                    "itemHeightDp" to it.itemHeightDp,
+                    "group" to it.group,
+                    "panel" to it.panel
                 )
             }
             cap.speech?.let {
@@ -211,7 +213,11 @@ class XmlManager(private val context: Application) {
                         com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities(
                             supportsSearch = (m["supportsSearch"] as? Boolean) ?: false,
                             columns = (m["columns"] as? Number)?.toInt(),
-                            itemHeightDp = (m["itemHeightDp"] as? Number)?.toInt()
+                            itemHeightDp = (m["itemHeightDp"] as? Number)?.toInt(),
+                            group = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
+                                .normalizeGroup(m["group"] as? String),
+                            panel = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
+                                .normalizePanel(m["panel"] as? String)
                         )
                     },
                     speech = (root["speech"] as? Map<*, *>)?.let { m ->

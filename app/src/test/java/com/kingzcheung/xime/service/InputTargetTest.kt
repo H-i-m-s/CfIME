@@ -45,6 +45,18 @@ class InputTargetTest {
             quickSendFormFocused = true, toolPanelInputFocused = true, clipboardSearchVisible = true).inputTarget)
     }
 
+    /** 表情搜索开着：主键盘打的字进搜索条，不上屏到应用；丢了视图焦点也不漏出去（和剪贴板搜索一条规矩）。 */
+    @Test fun emojiSearchTypesIntoTheSameToolPanelField() {
+        assertEquals(InputTarget.EmojiSearch, InputUIState(emojiSearchVisible = true).inputTarget)
+        assertEquals(InputTarget.EmojiSearch,
+            InputUIState(toolPanelInputFocused = true, emojiSearchVisible = true).inputTarget)
+        assertTrue(InputTarget.EmojiSearch.isInternal)
+        assertTrue(InputUIState(emojiSearchVisible = true, toolPanelInputFocused = true).toolPanelFocusAfter(false))
+        // 两个都开着时也轮不到 AI 面板（正常不会同时开，这里只钉住优先级）。
+        assertEquals(InputTarget.EmojiSearch, InputUIState(toolPanelInputFocused = true, emojiSearchVisible = true,
+            clipboardSearchVisible = true).inputTarget)
+    }
+
     @Test fun hostHasNoInternalEditor() {
         assertEquals(null, InputTarget.Host.editText())
     }

@@ -96,6 +96,8 @@ entry: main.lua
 capabilities:            # 插件身份与能力的唯一来源
   emoji:                 # 静态参数节点（现有，不变）
     supportsSearch: true
+    group: 表情包        # 可选：挂到（或新开）这个一级页签下；不写则按 panel 挂在内置模式下面
+    # panel: kaomoji     # 可选：未写 group 时挂到哪个内置模式（emoji / kaomoji），默认 emoji
   events:                # 事件订阅（现有，不变）
     - input_changed
   candidate_transform: true   # 布尔型能力（新增）
@@ -107,6 +109,11 @@ type: tool               # 过渡期保留：仅作插件管理页分组展示�
 - `capabilities` 未声明的能力，宿主**不建立通道、不分发调用**（未声明零开销，沿用事件系统模式）。
 - 布尔型能力（无参数）用 `true`；带静态参数的能力用节点（现有 emoji/speech/tool/clipboard_sync 模式不变）。
 - 未知能力字段：解析期忽略（沿用现有 sanitize），注册表校验时对"已注册但未声明"的能力静默跳过。
+
+表情分类的挂载位置（emoji 节点下的两个可选字段）：
+- `group`：一级页签名。声明后插件分类挂到这个页签下面，没有同名页签就新开一个；多个插件写同一个名字合并成一个页签。空串按未声明处理。
+- `panel`：仅在未声明 `group` 时有意义，取 `emoji` 或 `kaomoji`，大小写不敏感；写错或没写都按 `emoji`。
+- 两者都不声明时行为与以前完全一致：分类平铺在表情面板里。
 
 ## 4. 交互模型与安全策略矩阵
 

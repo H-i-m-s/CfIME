@@ -1,14 +1,24 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.content.Context
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -18,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -31,9 +42,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kingzcheung.xime.expression.ExpressionKind
+import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 
+/** 一级行（模式页签 + 右端放大镜）的高度。 */
+internal val PanelModeHeight = 36.dp
+
+/** 分类胶囊的最小高度：一级页签（表情、颜文字）和剪贴板的分类条都用它。 */
 internal val PanelCategoryHeight = 32.dp
 internal val PanelCategoryVerticalPadding = 4.dp
+
+/** 表情二级分类项的最小高度：比胶囊高，给文字下面那条短横线留位置。 */
+internal val PanelCategoryUnderlineItemHeight = 34.dp
+
+/** 二级选中项的短横线：离文字底部 2dp、高 2dp，宽度跟文字一样。 */
+internal val PanelCategoryUnderlineGap = 2.dp
+internal val PanelCategoryUnderlineHeight = 2.dp
+
+/** 一级行右端放大镜：占位宽度固定，图标居中。搜索条的关闭键用同一份尺寸，两个位置按起来一样大。 */
+internal val PanelSearchSlotWidth = 40.dp
+internal val PanelSearchIconSize = 20.dp
+
+/** 搜索条的高度：一行，和一行键差不多（见 [EXPRESSION_SEARCH_BAR_HEIGHT]）。 */
+internal val PanelSearchBarHeight = EXPRESSION_SEARCH_BAR_HEIGHT.dp
+
+/** 搜索态里那句提示、「最近」为空时那句提示用的都是主题字色的一半，这里说的是同一个色。 */
+private fun quietColor(textColor: Color): Color = textColor.copy(alpha = .5f)
 
 /** 表情、颜文字页右下角的两个浮键：删除在上、换行在下，叠成网格最右一列里的两格。 */
 internal val ExpressionFloatingKeyGap = 2.dp
@@ -70,19 +105,129 @@ internal class ExpressionDeleteActions(
     val onRelease: (() -> Unit)? = null,
 )
 
-/** One content bar, like the clipboard filters: modes, scrollable categories. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** 搜索条的提示语：没打字时在输入框里淡色显示。 */
+internal const val EXPRESSION_SEARCH_HINT = "搜索 Emoji、颜文字、表情包"
+
+/**
+ * 顶部第一行：模式页签（Emoji、颜文字）单独排一行，两个页面共用，只画一次。
+ * 页签占左边那段可横向滚动的区域，右端固定一个放大镜；页签再多也只挤自己的滚动区，不会把放大镜压变形。
+ *
+ * 搜索态里两个页签是「收窄到哪一类」（[chosenKind]）：都不选就是全部，所以两个都不亮。
+ */
 @Composable
-internal fun ExpressionPanelBar(
+internal fun ExpressionModeBar(
+    faces: Boolean,
+    searchOpen: Boolean,
+    /** 搜索态里收窄到的类型；null = 都没选。不在搜索态时不用。 */
+    chosenKind: ExpressionKind?,
     textColor: Color,
-    leadingTabs: @Composable RowScope.() -> Unit,
-    categories: @Composable RowScope.() -> Unit,
+    accentColor: Color,
+    onSelectEmoji: () -> Unit,
+    onSelectKaomoji: () -> Unit,
+    onSearchToggle: () -> Unit,
 ) {
+    Row(Modifier.fillMaxWidth().heightIn(min = PanelModeHeight)
+        .padding(horizontal = 4.dp).testTag("expression-modes"),
+        verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            item {
+                ExpressionModeTab("Emoji", if (searchOpen) chosenKind == ExpressionKind.Emoji else !faces,
+                    textColor, accentColor, Modifier.testTag("expression-emoji"), onClick = onSelectEmoji)
+            }
+            item {
+                ExpressionModeTab("颜文字", if (searchOpen) chosenKind == ExpressionKind.Kaomoji else faces,
+                    textColor, accentColor, Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
+            }
+        }
+        // 放大镜：点一下进搜索态，搜索态里再点一下退回。圆角、按下反馈都和一级页签一致。
+        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search")
+            .clip(RoundedCornerShape(8.dp))
+            .semantics { contentDescription = if (searchOpen) "退出搜索" else "搜索表情" }
+            .clickable(role = Role.Button, onClick = onSearchToggle),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Search, null, Modifier.size(PanelSearchIconSize), tint = textColor.copy(alpha = .6f))
+        }
+    }
+}
+
+/**
+ * 搜索态的搜索条：贴在主键盘正上方一行，左端是搜索框（没字时一行淡色提示），右端关闭。
+ *
+ * 搜索框就是键盘自己的输入框：主键盘打的字经 [ToolPanelEditTextHolder] 打进来，不上屏到背后的应用
+ * （输入目标见 InputTarget.EmojiSearch）。做法照工具面板那个输入框：同一个持有者、同一个焦点回调、
+ * 同样单行不换行；没字时提示就用原生 hint。
+ */
+@Composable
+internal fun ExpressionSearchBar(
+    textColor: Color,
+    onTextChange: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    // 输入框只建一次，回调后来换了也照着最新的走。
+    val change = rememberUpdatedState(onTextChange)
+    val focus = rememberUpdatedState(onFocusChange)
+    Row(Modifier.fillMaxWidth().height(PanelSearchBarHeight).testTag("expression-search-bar")
+        .padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        AndroidView(
+            factory = { context -> expressionSearchField(context, textColor,
+                onFocusChange = { focus.value(it) }, onTextChange = { change.value(it) }) },
+            update = { field ->
+                // 焦点跑去了别处（点了结果格、点了应用输入框）：拿回来，接着打的字还进这里。
+                if (!field.hasFocus()) field.post { field.requestFocus() }
+            },
+            onRelease = { field ->
+                // 这一行拆掉时把自己的输入框从按键路由上摘下来；输入框已经换成别人的就别动。
+                if (ToolPanelEditTextHolder.editText === field) ToolPanelEditTextHolder.editText = null
+            },
+            modifier = Modifier.weight(1f).height(PanelSearchBarHeight),
+        )
+        // 关闭：和一级页签、放大镜同一份圆角与按下反馈。
+        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search-close")
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClose),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Close, "关闭搜索", Modifier.size(PanelSearchIconSize),
+                tint = textColor.copy(alpha = .6f))
+        }
+    }
+}
+
+/** 搜索条的输入框：无底、单行、没字时显示淡色提示。 */
+private fun expressionSearchField(
+    context: Context,
+    textColor: Color,
+    onFocusChange: (Boolean) -> Unit,
+    onTextChange: (String) -> Unit,
+): EditText = DragScrollEditText(context).apply {
+    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    setTextColor(textColor.toArgb())
+    setHintTextColor(quietColor(textColor).toArgb())
+    hint = EXPRESSION_SEARCH_HINT
+    textSize = 14f
+    // 搜索框只有一行：换行不由这个框接（按键路由那边也把控制字符挡了）。
+    isSingleLine = true
+    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    setPadding(0, 0, 0, 0)
+    // 不要编辑器动作：这一行的回车由按键路由自己处理（有拼音时把首字母落进来）。
+    imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
+    onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus -> onFocusChange(hasFocus) }
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        override fun afterTextChanged(s: Editable?) { onTextChange(s?.toString().orEmpty()) }
+    })
+    ToolPanelEditTextHolder.editText = this
+    // 进搜索就等在这儿：立刻拿到焦点，键盘打的第一个字就进框。
+    post { requestFocus() }
+}
+
+/** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */
+@Composable
+internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().testTag("expression-controls").padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        leadingTabs()
-        Box(Modifier.width(1.dp).height(16.dp).background(textColor.copy(alpha = .16f)))
+        verticalAlignment = Alignment.CenterVertically) {
         categories()
     }
 }
@@ -169,7 +314,7 @@ private fun ExpressionFloatingKey(
     pressed: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 角标文字（删除键的「清空」）：位置在右上角，颜色、隐藏开关都跟主键盘功能键一致。 */
+    /** 角标文字（删除键的「清空」）：贴在键的顶部中间，颜色、隐藏开关都跟主键盘功能键一致。 */
     hint: String? = null,
     /** 上下滑的预览：跟着手指从起手一侧往键中央移、由小变大，图标同步淡出。 */
     preview: KeyFlickPreview? = null,
@@ -198,14 +343,14 @@ private fun ExpressionFloatingKey(
         // 和主键盘一样：滑到能触发的距离时，图标淡出，预览字移到键中间。
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress }, contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(metrics.iconSize), tint = tint)
-            // 键小，角标放右上角，不跟中间的图标抢位置。滑动预览已经写同一字时不再重画。
+            // 键小，角标放顶部中间、跟图标上下错开，不跟中间的图标抢位置。滑动预览已经写同一字时不再重画。
             if (hint != null && preview?.text != hint && !preferences.hideFunctionKeyHints) {
                 Text(hint,
                     color = keyHintColor(tint, preferences.frostedGlass, .5f, preferences.cornerHintOpacity),
                     fontSize = hintSizeSp.sp,
                     lineHeight = (hintSizeSp * 1.2f).sp,
                     maxLines = 1,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp, top = 1.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 1.dp)
                         .testTag("$tag-hint"))
             }
         }
@@ -216,8 +361,9 @@ private fun ExpressionFloatingKey(
     }
 }
 
+/** 一级页签：还是原来的胶囊底，选中半透明强调色，未选中透明。 */
 @Composable
-internal fun ExpressionTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
+internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
     modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
     Box(modifier.heightIn(min = PanelCategoryHeight).widthIn(min = 28.dp).clip(RoundedCornerShape(8.dp))
         .background(if (chosen) accentColor.copy(alpha = .22f) else Color.Transparent)
@@ -225,6 +371,28 @@ internal fun ExpressionTab(label: String, chosen: Boolean, textColor: Color, acc
         .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
         contentAlignment = Alignment.Center) {
         Text(label, color = textColor, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
+    }
+}
+
+/**
+ * 二级分类：选中时文字用强调色，文字下面一条跟文字等宽的短横线；未选中只有文字。
+ * 外层按文字宽度收紧，横线铺满就是文字的宽度，选中与否都不跳位。
+ */
+@Composable
+internal fun ExpressionCategoryTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
+    modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
+    Column(modifier.heightIn(min = PanelCategoryUnderlineItemHeight).width(IntrinsicSize.Max)
+        .semantics { selected = chosen; contentDescription = description }
+        .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Text(label, color = if (chosen) accentColor else textColor,
+            fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
+        // 外层已经按文字宽度收紧，横线铺满就是跟文字一样长；上边距 2dp 就是跟文字的距离。
+        Box(Modifier.padding(top = PanelCategoryUnderlineGap).fillMaxWidth()
+            .height(PanelCategoryUnderlineHeight)
+            .clip(RoundedCornerShape(1.dp))
+            .background(if (chosen) accentColor else Color.Transparent))
     }
 }
 

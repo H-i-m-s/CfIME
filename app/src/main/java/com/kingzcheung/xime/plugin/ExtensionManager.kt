@@ -8,6 +8,7 @@ import com.kingzcheung.xime.plugin.core.api.EmojiPlugin
 import com.kingzcheung.xime.plugin.core.api.IPluginEntryClass
 import com.kingzcheung.xime.plugin.core.api.PluginIcon
 import com.kingzcheung.xime.plugin.core.lua.ws.NetworkPolicy
+import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.plugin.core.model.PluginCategory
 import com.kingzcheung.xime.plugin.core.model.PluginInfo
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
@@ -181,19 +182,38 @@ object ExtensionManager {
                         )
                         if (emojiItems.isNotEmpty()) {
                             val emojiCap = pluginInfo?.capabilities?.emoji
-                            pluginCategories.add(
-                                EmojiCategory(
-                                    name = subCatName,
-                                    icon = "🎭",
-                                    pluginIcon = pluginIcon,
-                                    emojis = emptyList(),
-                                    isPlugin = true,
-                                    pluginId = pluginId,
-                                    emojiItems = emojiItems,
-                                    layoutColumns = emojiCap?.columns ?: 8,
-                                    layoutItemHeightDp = emojiCap?.itemHeightDp ?: 40
+                            val panel = emojiCap?.panel ?: PluginCapabilities.EmojiCapabilities.PANEL_EMOJI
+                            // 声明挂到颜文字面板却回了图片项：这个面板不渲染图片，带图片地址的逐项丢弃，只留文字项。
+                            val usableItems = if (panel == PluginCapabilities.EmojiCapabilities.PANEL_KAOMOJI) {
+                                val kept = emojiItems.filter { it.imageUrl.isNullOrBlank() }
+                                val dropped = emojiItems.size - kept.size
+                                if (dropped > 0) {
+                                    Log.w(
+                                        TAG,
+                                        "Plugin $pluginId declared panel=kaomoji but returned $dropped image item(s), dropped"
+                                    )
+                                }
+                                kept
+                            } else {
+                                emojiItems
+                            }
+                            if (usableItems.isNotEmpty()) {
+                                pluginCategories.add(
+                                    EmojiCategory(
+                                        name = subCatName,
+                                        icon = "🎭",
+                                        pluginIcon = pluginIcon,
+                                        emojis = emptyList(),
+                                        isPlugin = true,
+                                        pluginId = pluginId,
+                                        emojiItems = usableItems,
+                                        layoutColumns = emojiCap?.columns ?: 8,
+                                        layoutItemHeightDp = emojiCap?.itemHeightDp ?: 40,
+                                        group = emojiCap?.group,
+                                        panel = panel
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 } catch (e: Exception) {

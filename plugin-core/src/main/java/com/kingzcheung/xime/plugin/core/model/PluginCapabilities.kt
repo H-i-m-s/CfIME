@@ -56,7 +56,30 @@ data class PluginCapabilities(
         val columns: Int? = null,
         /** 单行高度 dp。 */
         val itemHeightDp: Int? = null,
-    )
+        /**
+         * 一级页签名（manifest `group`）：声明后插件分类挂到这个页签下面，没有同名页签就新建一个，
+         * 多个插件写同一个名字合并成一个。null 表示不新开一级，按 [panel] 挂到内置模式下面。
+         * 空白字符串按未声明处理。
+         */
+        val group: String? = null,
+        /**
+         * 内置模式名（manifest `panel`）：仅在 [group] 为 null 时有意义，取值 [PANEL_EMOJI] / [PANEL_KAOMOJI]，
+         * 大小写不敏感，无法识别时回落 [PANEL_EMOJI]。用字符串而非枚举，后续加模式不必改枚举。
+         */
+        val panel: String = PANEL_EMOJI,
+    ) {
+        companion object {
+            const val PANEL_EMOJI = "emoji"
+            const val PANEL_KAOMOJI = "kaomoji"
+
+            /** 一级页签名归一：空白字符串视作未声明。 */
+            fun normalizeGroup(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }
+
+            /** 内置模式名归一：大小写不敏感，无法识别回落 emoji。 */
+            fun normalizePanel(raw: String?): String =
+                if (raw?.trim()?.lowercase() == PANEL_KAOMOJI) PANEL_KAOMOJI else PANEL_EMOJI
+        }
+    }
 
     /** speech 语音识别能力声明。 */
     data class SpeechCapabilities(

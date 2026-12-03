@@ -117,6 +117,7 @@ import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.resolveToolbarButtonItem
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.isRadicalSession
+import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.CandidateStrokePick

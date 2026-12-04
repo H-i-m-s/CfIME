@@ -110,6 +110,10 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
       t9_ngram_ = T9NgramModel::Open(T9ResolveOnce("t9_ngram", ".lm", ngram_model));
     config->GetBool("t9/ngram_sentence_start", &t9_ngram_sentence_start_);
     config->GetDouble("t9/merged_tail_word_margin", &t9_merged_tail_word_margin_);
+    // t9/left_context, t9/context_history_margin: the host's text before the composition as the first word's history
+    // (see T9RescoreSentences). A schema that names neither keeps defaults (true, 1.0).
+    config->GetBool("t9/left_context", &t9_use_left_context_);
+    config->GetDouble("t9/context_history_margin", &t9_context_history_margin_);
     config->GetDouble("t9/rescore_rime_weight", &t9_rescore_rime_weight_);
     config->GetDouble("t9/tail_correction_margin", &t9_tail_correction_margin_);
     config->GetDouble("t9/slip_correction_margin", &t9_slip_correction_margin_);

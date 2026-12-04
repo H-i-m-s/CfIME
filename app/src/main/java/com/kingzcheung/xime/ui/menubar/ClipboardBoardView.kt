@@ -276,7 +276,20 @@ internal fun ConnectedClipboardBoard(
         onToggleFavorite = { card ->
             if (favoriteStore.isFavorited(card)) favoriteStore.removeMatching(card) else favoriteStore.addCard(card)
         },
-        // 新增与编辑的表单在下一单接；这一单只把移出、排序与图片加载失败接上。
+        // 常用语的新增与编辑复用键盘上的剪贴板输入表单：点开之前先把来源记进常用语存储
+        // （新增，或编辑哪一条）并标记「保存后回到常用语」，表单据这份标记决定标题与保存去向。
+        onAddFavorite = onAddPinned?.let { open ->
+            {
+                favoriteStore.beginAdd(returnToFavorites = true)
+                open()
+            }
+        },
+        onEditFavoriteText = onEditText?.let { edit ->
+            { id: Long, text: String, code: String ->
+                favoriteStore.beginEditText(id, returnToFavorites = true)
+                edit(id, text, code)
+            }
+        },
         onRemoveFavorites = favoriteStore::removeCards,
         onReorderFavorites = favoriteStore::reorder,
         onImageLoadFailed = { uri ->
@@ -426,9 +439,9 @@ internal fun ClipboardBoardView(
     isFavorited: (ClipboardCard) -> Boolean = { false },
     /** 加入或移出常用语；null 时菜单不显示这一项。 */
     onToggleFavorite: ((ClipboardCard) -> Unit)? = null,
-    /** 「新增常用语」的表单（下一单接）：null 时只显示文案，点了不做事。 */
+    /** 打开「新增常用语」的表单（复用键盘上的剪贴板输入表单）；null 时这个入口不出现。 */
     onAddFavorite: (() -> Unit)? = null,
-    /** 编辑一条常用语文本（下一单接表单）。 */
+    /** 打开「编辑常用语」的表单（同样复用那个输入表单）；null 时长按菜单里不出现「编辑」。 */
     onEditFavoriteText: ((Long, String, String) -> Unit)? = null,
     /** 从常用语里移出这几条（删除确认用）。 */
     onRemoveFavorites: ((List<ClipboardCard>) -> Unit)? = null,
@@ -763,7 +776,6 @@ internal fun ClipboardBoardView(
                             "常用语", toggle, "clipboard-favorites", selected = favoritesMode)
                     }
                     if (favoritesMode) {
-                        // 新增常用语的表单在下一单接，这一单先把文案换过来。
                         CompactClipboardAction(Icons.Default.Add, "新增常用语",
                             { onAddFavorite?.invoke() }, "clipboard-add-favorite")
                     } else addPinned?.let {
@@ -1001,8 +1013,14 @@ internal fun ClipboardBoardView(
                         ClipboardManager.getInstance(appContext).markNotSensitive(card.item.id, card.item.text)
                     })
                 } else if (card is ClipboardCard.Text) {
-                    // 分词与编辑写的是历史记录；常用语这边的编辑表单在下一单接。
-                    if (!favoritesMode) {
+                    // 分词与编辑写的是历史记录；常用语模式换成改常用语自己的那一条，历史那边的菜单原样不动。
+                    if (favoritesMode) {
+                        onEditFavoriteText?.let { edit ->
+                            add(LongPressMenuEntry(Icons.Default.Edit, "编辑", tag = "clipboard-item-favorite-edit") {
+                                edit(card.item.id, card.item.text, card.item.code)
+                            })
+                        }
+                    } else {
                         add(LongPressMenuEntry(Icons.Default.ContentCut, "分词") { onSplit(card.item.text, card.item.id) })
                         editText?.let { edit -> add(LongPressMenuEntry(Icons.Default.Edit, "编辑") {
                             edit(card.item.id, card.item.text, card.item.code)
@@ -1053,7 +1071,6 @@ internal fun ClipboardBoardView(
                 })
                 // Same words as the + button: on a group's tab the new record goes into the group, not fixed.
                 if (favoritesMode) {
-                    // 新增常用语的表单在下一单接。
                     add(CompactActionMenuEntry(Icons.Default.Edit, "新增常用语", tag = "clipboard-add-favorite-text") {
                         onAddFavorite?.invoke()
                     })

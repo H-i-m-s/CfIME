@@ -48,6 +48,8 @@ internal fun XimeInputMethodService.openQuickSend(itemId: Long? = null, text: St
 internal fun XimeInputMethodService.closeQuickSend() {
     val state = uiState.value
     if (!state.showQuickSendForm && !state.quickSendFormFocused) return
+    // 常用语的待处理表单跟着表单一起清：返回键、收起键盘、被别的面板顶掉都不经过表单的取消按钮。
+    com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(this).clearPendingForm()
     uiState.value = QuickSendTransitions.close(state, editorEnterKeyText())
     QuickSendFormEditTextHolder.editText = null
     QuickSendFormCodeEditTextHolder.editText = null

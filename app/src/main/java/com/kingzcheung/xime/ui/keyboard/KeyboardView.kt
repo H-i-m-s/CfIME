@@ -1123,8 +1123,15 @@ fun KeyboardView(
     com.kingzcheung.xime.settings.KeysConfigHelper.cornerFullWidth = punctuationFull
     // 按住空格说话滑到右上角锁定：空格和键区右上角浮出的锁按钮共用这一份状态（SpaceVoiceLock）。
     val spaceVoiceLock = remember { SpaceVoiceLockState() }
+    // 工具栏剪贴板图标的当前位置与它的一次性长按提示：图标真画出来了才知道锚到哪儿，也才提示。
+    var toolbarClipboardBounds by remember { mutableStateOf(Rect.Zero) }
+    var toolbarClipboardHint by remember { mutableStateOf<String?>(null) }
+    val reportToolbarBounds: (String, Rect) -> Unit = { id, rect ->
+        if (id == ToolbarButton.CLIPBOARD.id && toolbarClipboardBounds != rect) toolbarClipboardBounds = rect
+    }
     CompositionLocalProvider(
         LocalInlineQuickActionEditor provides inlineEditor,
+        LocalToolbarActionBounds provides reportToolbarBounds,
         LocalSpaceVoiceLock provides spaceVoiceLock,
         LocalKeyGapLightVoice provides gapLightVoice,
         LocalKeyboardUndockFollow provides undockFollow,
@@ -1805,6 +1812,14 @@ fun KeyboardView(
             state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.PINYIN,
                 com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN, com.kingzcheung.xime.settings.InputScheme.CANGJIE,
                 com.kingzcheung.xime.settings.InputScheme.ZHUYIN)
+        // 长按剪贴板（留白按钮、工具栏图标）：面板直接落在常用语。常用语还空着就照常落在历史，
+        // 免得把人送进一个空页面；面板本来就开着时不置标记，免得下次点开又跳回常用语。
+        val clipboardFavorites = remember(quickContext) { ClipboardFavoriteStore.getInstance(quickContext) }
+        fun openClipboardOnFavorites() {
+            val panelOpen = (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+            if (!panelOpen && clipboardFavorites.items.value.isNotEmpty()) clipboardFavorites.setReturnToFavorites(true)
+            viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
+        }
         fun quickAction(id: String): ToolbarAction? {
             val item = resolveToolbarButtonItem(id, state.toolbarPluginButtons) ?: return null
             val widthSwitch = if (state.isAsciiMode) null else state.schemaSwitches.firstOrNull { it.name == "full_shape" }
@@ -1932,9 +1947,47 @@ fun KeyboardView(
             }
         }
         // 无痕只在它自己的位置（工具栏或菜单）显示开启状态，不额外插入图标。
-        val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::quickAction)
+        // 工具栏上的剪贴板按钮长按进常用语（onLongPress）；菜单里那一条仍是长按进设置页（onLongClick）。
+        fun toolbarAction(id: String): ToolbarAction? = quickAction(id)?.let { action ->
+            if ((action.item as? ToolbarButtonItem.Builtin)?.button == ToolbarButton.CLIPBOARD)
+                action.copy(onLongPress = {
+                    toolbarFeedback()
+                    openClipboardOnFavorites()
+                })
+            else action
+        }
+        val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
         val menuQuickActions = (if (inlineEditor.active) inlineEditor.menu else state.menuButtons).mapNotNull(::quickAction)
         val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
+        // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
+        // 调节尺寸、悬浮、英文页也都有工具栏，但提示只给平时的固定键盘。
+        LaunchedEffect(
+            page is KeyboardPage.Main,
+            resizeActive,
+            state.isFloatingMode,
+            toolbarClipboardBounds,
+            toolbarQuickActions.any { it.item.id == ToolbarButton.CLIPBOARD.id },
+            state.inputSessionId,
+        ) {
+            val iconShown = page is KeyboardPage.Main && !resizeActive && !state.isFloatingMode &&
+                toolbarClipboardBounds != Rect.Zero &&
+                toolbarQuickActions.any { it.item.id == ToolbarButton.CLIPBOARD.id }
+            if (!iconShown) {
+                toolbarClipboardHint = null
+                return@LaunchedEffect
+            }
+            val hintPrefs = SettingsPreferences.getPrefsPublic(keyboardContext)
+            if (hintPrefs.getBoolean(KeyboardInputPreferences.CLIPBOARD_FAVORITES_HINT_SEEN_KEY, false)) {
+                return@LaunchedEffect
+            }
+            hintPrefs.edit().putBoolean(KeyboardInputPreferences.CLIPBOARD_FAVORITES_HINT_SEEN_KEY, true).apply()
+            toolbarClipboardHint = "长按进入常用语"
+            try {
+                kotlinx.coroutines.delay(3000L)
+            } finally {
+                toolbarClipboardHint = null
+            }
+        }
         val startInlineEditing: (() -> Unit)? = callbacks.onUpdateQuickActions?.takeIf { inlineEditingEnabled }?.let { {
             toolbarFeedback()
             inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons),
@@ -2003,6 +2056,11 @@ fun KeyboardView(
                 onHapticFeedback?.invoke()
                 viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
             }
+            // 长按剪贴板按钮：和工具栏那一枚同一套做法，面板直接落在常用语。
+            val openFavoritesFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                openClipboardOnFavorites()
+            }
             val toggleVoiceFromBottomLift: () -> Unit = {
                 onHapticFeedback?.invoke()
                 if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
@@ -2043,6 +2101,7 @@ fun KeyboardView(
                     onSwitchLanguage = switchLanguageFromBottomLift,
                     onOpenLanguageList = openLanguageListFromBottomLift,
                     onOpenClipboard = openClipboardFromBottomLift,
+                    onOpenFavorites = openFavoritesFromBottomLift,
                     onToggleVoice = toggleVoiceFromBottomLift,
                     onHideKeyboard = hideKeyboardFromBottomLift,
                     onLeftButtonBounds = { bounds ->
@@ -3779,11 +3838,12 @@ fun KeyboardView(
             val isLandscapeBottom = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         }
 
-        // 留白快捷按钮的长按提示：和下面几块覆盖层并列，画在面板之上、锚在按钮上方（位置回调给的是 root 坐标）。
+        // 长按提示气泡：留白快捷按钮与工具栏剪贴板图标共用这一层，画在面板之上、锚在按钮上方（位置回调给的是 root 坐标）。
         BottomLiftHintPills(
             hints = listOfNotNull(
                 bottomLiftLeftHint?.let { BottomLiftHint(it, bottomLiftLeftBounds, "hint-bottom-lift-left-long-press") },
                 bottomLiftRightHint?.let { BottomLiftHint(it, bottomLiftRightBounds, "hint-bottom-lift-right-long-press") },
+                toolbarClipboardHint?.let { BottomLiftHint(it, toolbarClipboardBounds, "hint-toolbar-clipboard-long-press") },
             ),
             hostBoundsInRoot = bottomLiftHintHostBounds,
             textColor = keyTextColor,

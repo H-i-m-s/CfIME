@@ -46,8 +46,8 @@ object BackupManager {
     /** 设置项 SharedPreferences 文件名（SettingsPreferences.PREFS_NAME，此处避免依赖私有常量）。 */
     private const val PREFS_NAME_SETTINGS = "kime_settings"
 
-    /** 除 kime_settings 外随备份保存的设置文件（字幕显示、手写公式模式、模型下载源）。 */
-    internal val SETTINGS_PREFS = listOf("caption_mode", "handwriting", "model_download_source")
+    /** 除 kime_settings 外随备份保存的设置文件（字幕显示、手写公式模式、模型下载源、常用语）。 */
+    internal val SETTINGS_PREFS = listOf("caption_mode", "handwriting", "model_download_source", "clipboard_favorites")
 
     /** 只带其中几个键的设置文件：clipboard_board 里还存着固定条目（pins），备份只带卡片行数、图片高度、图片张数、平铺/列表和图片占用上限。 */
     internal val PARTIAL_PREFS = mapOf("clipboard_board" to setOf("card_max_lines", "image_height", "recent_image_count", "list_layout", "image_cache_mb"))
@@ -286,6 +286,9 @@ object BackupManager {
                     .importItems(com.kingzcheung.xime.clipboard.ClipboardImport.parse(json))
             }
         }.onFailure { Log.w(TAG, "restore clipboard failed", it) }
+        // 常用语从磁盘重新加载：单例里还是恢复前的内存数据，不重读的话面板里看到的还是旧内容。
+        runCatching { com.kingzcheung.xime.clipboard.ClipboardFavoriteStore.getInstance(context).reload() }
+            .onFailure { Log.w(TAG, "reload clipboard favorites failed", it) }
         runCatching { CustomKeyboardLayouts.load(context) }
             .onFailure { Log.w(TAG, "reload custom layouts failed", it) }
         // 自定义双拼只备份键位表，方案文件按它重新生成。

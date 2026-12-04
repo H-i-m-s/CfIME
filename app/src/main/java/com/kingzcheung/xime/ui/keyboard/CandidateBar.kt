@@ -1237,6 +1237,8 @@ internal fun ToolbarActionButton(
     // 液态玻璃：胶囊露出来时（开启常亮，按下随底色淡出）加按键同款细亮边；听写音量光圈不加。
     val liquidEdge = com.kingzcheung.xime.ui.theme.LiquidGlass.surfacesOn() && !listening
     val pressMenu = action.pressMenu
+    // 按住不放直接做一件事（剪贴板长按进常用语）：没有列表，和长按列表那一类互斥。
+    val holdAction = action.onLongPress
     val pressMenuState = remember { ToolbarPressMenuState() }
     val pressMenuScope = rememberCoroutineScope()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -1253,6 +1255,9 @@ internal fun ToolbarActionButton(
             }
             .then(if (inlineEditor?.active == true) Modifier else if (pressMenu != null) Modifier.toolbarPressMenu({ currentPressMenu }, pressMenuState, source, pressMenuScope,
                 onLongPress = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                onClick = { currentClick() })
+            else if (holdAction != null) Modifier.toolbarHoldAction(source,
+                onHold = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); holdAction.invoke() },
                 onClick = { currentClick() })
             else Modifier.clickable(interactionSource = source, indication = null, onClick = action.onClick)),
         contentAlignment = Alignment.Center,

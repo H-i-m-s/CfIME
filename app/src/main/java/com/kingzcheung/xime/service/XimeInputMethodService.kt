@@ -4203,9 +4203,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             if (event?.isCanceled != true) closeClipboardSearch(openBoard = true)
             return true
         }
-        // 表情搜索一样：返回等同于搜索条右端的关闭，回到表情面板（页签、分类、滚到哪儿都还在）。
+        // 表情搜索：返回只退出搜索，回到主键盘。不顺手打开表情面板。
+        // 点搜索条右端的关闭、再点一次放大镜，那两个是「回面板」（页签、分类、滚到哪儿都还在）；
+        // 返回键是「退一层」：整块搜索区没了，底下就是键盘。两者混在一起时，按一次看起来没退回键盘，
+        // 还得再按一次，而且面板背后要是还压着别的层，多少次都说不准。
         if (keyCode == KeyEvent.KEYCODE_BACK && uiState.value.emojiSearchVisible) {
-            if (event?.isCanceled != true) keyboardViewModel.toggleEmojiSearch()
+            if (event?.isCanceled != true) keyboardViewModel.closeEmojiSearch()
             return true
         }
         val overlay = keyboardViewModel.page.value as? KeyboardPage.Overlay

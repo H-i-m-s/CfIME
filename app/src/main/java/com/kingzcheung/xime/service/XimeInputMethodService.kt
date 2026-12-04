@@ -1376,6 +1376,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.apply = highRefreshVote
         // 键盘开着换到九键（14 键、注音）：补读新方案的词组模型，不等头几键读盘。
         rimeEngine.onSchemaSwitched = schemaSwitchPrefetch
+        // 26 键、双拼、14 键开始一段输入时也要读光标前的文字：指给引擎同一份实现，不用另写一套判断。
+        rimeEngine.leftContextProvider = compositionLeftContext
         // 记录与打字速度有关的本机状态（用户词库体积、可选模型、内存余量），只记数量不记内容。
         serviceScope.launch(Dispatchers.IO) {
             delay(5_000)
@@ -3928,6 +3930,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         DictionaryPrefetch.onSchemaSwitched(this, serviceScope, rimeEngine, schemaId)
     }
 
+    /** 引擎要左侧上下文时读的那一份（见 onCreate）：与九键共用一个函数，不另写条件。 */
+    private val compositionLeftContext: () -> String? = { readCompositionLeftContext() }
+
     private var hardwareCursorImmediateOnly = false
     private var cursorLinePending = false
     // 移光标开始时要一次输入框排版；实体键盘模式已常驻监听，等下一次更新即可。输入法内部输入框不向宿主要。
@@ -5975,6 +5980,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     internal fun isSecretEditor(): Boolean = editorSecret
 
+    /**
+     * 光标前的文字，作为当前这段组合的语言模型历史。九键、26 键、双拼、14 键共用这一份判断：
+     * 键盘自己的输入框（剪贴板搜索等）不读宿主的字；输入区还留着没上屏的编码、九键还有没决的数字段、
+     * 密码框，一律不给；宿主读不到也返回 null，由引擎按「没有历史」算，不能拿上一次的值顶替。
+     */
+    internal fun readCompositionLeftContext(length: Int = 16): String? {
+        // 键盘自己的输入框：字符进的是键盘内部的编辑器，宿主的正文与这里无关。
+        if (uiState.value.inputTarget.isInternal) return null
+        if (candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() || isSecretEditor()) return null
+        return runCatching { currentInputConnection?.getTextBeforeCursor(length, 0)?.toString() }.getOrNull()
+    }
+
     /** 宿主输入框是终端（见 [TerminalEditor]）；键盘自己的输入框（剪贴板搜索等）不算。 */
     internal fun isTerminalEditor(): Boolean = TerminalEditor.active && !uiState.value.inputTarget.isInternal
 
@@ -6033,6 +6050,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 只放自己那一票：拖动中拖着的票不归这里管。
         if (hadKeyboardVote) com.kingzcheung.xime.ui.keyboard.ImeHighRefresh.release()
         if (rimeEngine.onSchemaSwitched === schemaSwitchPrefetch) rimeEngine.onSchemaSwitched = null
+        if (rimeEngine.leftContextProvider === compositionLeftContext) rimeEngine.leftContextProvider = null
         KeyboardPanelLaunch.previewVisible = false
         com.kingzcheung.xime.runtime.adaptation.CpuBenchmarkRunner.keyboardShown = false
         if (com.kingzcheung.xime.ui.keyboard.HandwritingGlassRegion.reporter === handwritingGlassRegionReporter)

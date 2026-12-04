@@ -47,10 +47,18 @@ class Sentence;
 // `built_fuzzy` (beside `built`, t9/model_sentences_fuzzy_penalty): the syllables of each built sentence read only
 // through a fuzzy spelling; each costs `fuzzy_penalty`. When such a sentence leads, the one that leads without them
 // follows it, before the typed choice.
+// `left_context` (t9/left_context, default on): the text the host held before the composition, as the app set it on the
+// engine ("\x1e" + the Han text before the cursor). Its last two model words are the first word's history: the first
+// word is scored after them (LogProb3) instead of as a sentence start (Start), as the nine-key decoder already does.
+// Nothing usable (no "\x1e", no Han character, no model word) leaves every sentence scored as before. The history
+// only reorders when it wins by a margin: the whole choice is made again without it, and that result stands unless the
+// history's first choice is another sentence and beats it by more than `context_history_margin` (ln units) under the
+// scoring with the history. `left_context_on` false: no history read, the single pass that was there before.
 // T9InitialsOnly: every letter of `input` is a consonant (no key of it can be a whole syllable of pinyin letters).
 bool T9InitialsOnly(const string& input);
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
+                        const string& left_context, bool left_context_on, double context_history_margin,
                         size_t keys_per_syllable, double rime_weight, double tail_correction_margin,
                         double slip_margin, int initials_choices, double initials_margin,
                         const string& initials_first, double near_penalty, Poet* poet,

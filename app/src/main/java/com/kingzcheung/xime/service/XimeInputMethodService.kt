@@ -1444,7 +1444,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
         // 表情面板的搜索态：开关在面板那一层（放大镜、搜索条右端），这里跟着它决定按键进哪里。
         // 也把其他退出路径一并收进来：换面板、收起键盘都会把那个开关关掉，于是只在这一处复原。
-        serviceScope.launch {
+        // 表情搜索的开关放在 ViewModel（窗口高度、界面都要读），由这里同步到服务层自己的输入状态。
+        // 必须用 Main.immediate：默认调度下这个 collect 要等下一次主线程轮转才能把开关写进输入状态，
+        // 中间会空出一小段时间——在这段时间里侧滑返回会判成「没在搜索」，返回键被交给别的分支，
+        // 表现出来就是同一个手势有时一次就退出、有时要按好几次。剪贴板搜索是开的那一刻直接写输入状态的，
+        // 所以它一直很稳。
+        serviceScope.launch(Dispatchers.Main.immediate) {
             keyboardViewModel.emojiSearchVisible.collect { applyEmojiSearchInput(it) }
         }
         initRimeEngine()
@@ -4006,7 +4011,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             (keyboardViewModel.page.value is KeyboardPage.Overlay || keyboardCallbacks?.onDismissPreeditEditor != null ||
                 keyboardViewModel.candidatePageExpanded.value ||
                 uiState.value.showKeyboardResize || uiState.value.handwritingExpanded || uiState.value.clipboardSearchVisible ||
-                uiState.value.emojiSearchVisible ||
+                // 读 ViewModel 里的开关，不读输入状态里那份慢一拍的副本：漏判这一下会把返回键放给系统，
+                // 表现为“刚进搜索就侧滑”时搜索区没收、只收掉了键盘。
+                keyboardViewModel.emojiSearchVisible.value ||
                 (hasHardwareKeyboard && hardwareKeyboardDisplay.screenKeyboardRequested))) {
             event?.startTracking()
             return true
@@ -4214,12 +4221,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             if (event?.isCanceled != true) closeClipboardSearch(openBoard = true)
             return true
         }
-        // 表情搜索：返回只退出搜索，回到主键盘。不顺手打开表情面板。
-        // 点搜索条右端的关闭、再点一次放大镜，那两个是「回面板」（页签、分类、滚到哪儿都还在）；
-        // 返回键是「退一层」：整块搜索区没了，底下就是键盘。两者混在一起时，按一次看起来没退回键盘，
-        // 还得再按一次，而且面板背后要是还压着别的层，多少次都说不准。
-        if (keyCode == KeyEvent.KEYCODE_BACK && uiState.value.emojiSearchVisible) {
-            if (event?.isCanceled != true) keyboardViewModel.closeEmojiSearch()
+        // 表情搜索：返回退出搜索、重新打开表情面板——和剪贴板搜索退出后打开剪贴板板同一个语义。
+        // 判断读 ViewModel 里的开关（改了就生效），不读输入状态里那份同步过来的副本：
+        // 副本比开关慢一拍，读它的话刚进搜索那一下就漏判（见上面 collect 处的注释）。
+        if (keyCode == KeyEvent.KEYCODE_BACK && keyboardViewModel.emojiSearchVisible.value) {
+            if (event?.isCanceled != true) keyboardViewModel.toggleEmojiSearch()
             return true
         }
         val overlay = keyboardViewModel.page.value as? KeyboardPage.Overlay

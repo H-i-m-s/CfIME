@@ -16,6 +16,8 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.data.EmojiData
 import com.kingzcheung.xime.data.PluginEmojiTab
+import com.kingzcheung.xime.data.PluginEmojiTabDraft
+import com.kingzcheung.xime.data.assemblePluginEmojiTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,7 +163,7 @@ object ExtensionManager {
     suspend fun loadEmojiDataFromPlugins(context: Context) {
         val pluginCategories = mutableListOf<EmojiCategory>()
         // 页签的中间态：标识 + 这个插件给页签起的名字 + 挂上去的分类，顺序就是声明顺序。
-        val tabDrafts = mutableListOf<PluginTabDraft>()
+        val tabDrafts = mutableListOf<PluginEmojiTabDraft>()
         
         try {
             val emojiPlugins = getEnabledEmojiPlugins(context)
@@ -240,7 +242,7 @@ object ExtensionManager {
                                 )
                                 pluginCategories.add(category)
                                 if (declaredGroup != null) {
-                                    tabDrafts.add(PluginTabDraft(declaredGroup, declaredGroupName, category))
+                                    tabDrafts.add(PluginEmojiTabDraft(declaredGroup, declaredGroupName, category))
                                 }
                             }
                         }
@@ -250,37 +252,12 @@ object ExtensionManager {
                 }
             }
             _emojiCategoriesFlow.value = pluginCategories + EmojiData.drawableCategories
-            _pluginTabsFlow.value = assemblePluginTabs(tabDrafts)
+            _pluginTabsFlow.value = assemblePluginEmojiTabs(tabDrafts)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to preload emoji data", e)
         }
     }
 
-    /** 组装页签时的中间态：一个分类、它挂的页签标识，以及这个插件给页签起的名字。 */
-    private data class PluginTabDraft(val id: String, val name: String?, val category: EmojiCategory)
-
-    /**
-     * 把分类归到页签下：标识相同的合并成一个（分类按声明顺序排），页签顺序按标识第一次出现的顺序。
-     * 显示名取组内第一个写了名字的分类，都没写就用标识；图标取组内第一个分类的插件图标，
-     * 插件没给图标就用分类图标。
-     */
-    private fun assemblePluginTabs(drafts: List<PluginTabDraft>): List<PluginEmojiTab> {
-        val grouped = LinkedHashMap<String, MutableList<PluginTabDraft>>()
-        drafts.forEach { draft ->
-            val attached = grouped.getOrPut(draft.id) { mutableListOf() }
-            attached += draft
-        }
-        return grouped.map { (id, group) ->
-            val first = group.first().category
-            PluginEmojiTab(
-                id = id,
-                name = group.mapNotNull { it.name }.firstOrNull() ?: id,
-                icon = first.pluginIcon ?: PluginIcon(text = first.icon),
-                categories = group.map { it.category },
-            )
-        }
-    }
-    
     fun reload(context: Context): Boolean {
         return try {
             managerScope.launch {

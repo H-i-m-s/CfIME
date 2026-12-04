@@ -31,3 +31,32 @@ data class PluginEmojiTab(
         )
     }
 }
+
+/** 组装页签时的中间态：一个分类、它挂的页签标识，以及这个插件给页签起的名字（没写就是 null）。 */
+internal data class PluginEmojiTabDraft(
+    val id: String,
+    val name: String?,
+    val category: EmojiCategory,
+)
+
+/**
+ * 把分类归到页签下：标识相同的合并成一个（分类按输入顺序排），页签顺序按标识第一次出现的顺序。
+ * 显示名取组内第一个写了名字的分类，都没写就用标识；图标取组内第一个分类的插件图标，
+ * 插件没给图标就用分类图标兜底。
+ */
+internal fun assemblePluginEmojiTabs(drafts: List<PluginEmojiTabDraft>): List<PluginEmojiTab> {
+    val grouped = LinkedHashMap<String, MutableList<PluginEmojiTabDraft>>()
+    drafts.forEach { draft ->
+        val attached = grouped.getOrPut(draft.id) { mutableListOf() }
+        attached += draft
+    }
+    return grouped.map { (id, group) ->
+        val first = group.first().category
+        PluginEmojiTab(
+            id = id,
+            name = group.mapNotNull { it.name }.firstOrNull() ?: id,
+            icon = first.pluginIcon ?: PluginIcon(text = first.icon),
+            categories = group.map { it.category },
+        )
+    }
+}

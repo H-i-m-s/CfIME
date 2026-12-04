@@ -6,7 +6,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * 表情搜索的纯逻辑与加载/释放：不碰 assets，不碰 android.*，假 initialOf 自己写。
+ * 表情搜索的纯逻辑与加载/释放：不碰 assets，不碰 android.*，假的取首字母、取全拼自己写。
  */
 class ExpressionSearchTest {
 
@@ -17,11 +17,23 @@ class ExpressionSearchTest {
         '猫' to 'm', '咪' to 'm', '生' to 's', '日' to 'r',
         '不' to 'b', '得' to 'd', '每' to 'm', '天' to 't',
         '一' to 'y', '点' to 'd', '想' to 'x', '果' to 'g', '微' to 'w',
+        '酷' to 'k', '啊' to 'a', '行' to 'h',
     )
     private val initialOf: (Char) -> Char? = { initials[it] }
 
+    /** 假的取全拼：同一个字集，一个字给一整段拼音；没列的字当取不到。 */
+    private val fullPinyin = mapOf(
+        '开' to "kai", '心' to "xin", '笑' to "xiao", '脸' to "lian",
+        '大' to "da", '哭' to "ku", '伤' to "shang", '难' to "nan", '过' to "guo",
+        '猫' to "mao", '咪' to "mi", '生' to "sheng", '日' to "ri",
+        '不' to "bu", '得' to "de", '每' to "mei", '天' to "tian",
+        '一' to "yi", '点' to "dian", '想' to "xiang", '果' to "guo", '微' to "wei",
+        '酷' to "ku", '啊' to "a", '行' to "hang",
+    )
+    private val fullPinyinOf: (Char) -> String? = { fullPinyin[it] }
+
     private fun tableOf(vararg emoji: String): ExpressionTable =
-        ExpressionIndex.build(emoji.asSequence(), emptySequence(), initialOf)
+        ExpressionIndex.build(emoji.asSequence(), emptySequence(), initialOf, fullPinyinOf)
 
     // ---- 解析与建表 ----
 
@@ -37,17 +49,21 @@ class ExpressionSearchTest {
             ExpressionKind.Emoji,
             firstOrder = 0,
             initialOf = initialOf,
+            fullPinyinOf = fullPinyinOf,
         )
         assertEquals(3, entries.size)
         assertEquals("😀", entries[0].text)
         assertEquals(listOf("开心", "笑脸"), entries[0].labels)
         assertEquals(listOf("kx", "xl"), entries[0].initials)
+        assertEquals(listOf("kaixin", "xiaolian"), entries[0].fullPinyin)
         assertEquals("🀄", entries[1].text)
         assertEquals(emptyList<String>(), entries[1].labels)
         assertEquals(emptyList<String>(), entries[1].initials)
+        assertEquals(emptyList<String>(), entries[1].fullPinyin)
         assertEquals("😭", entries[2].text)
         assertEquals(listOf("大哭", "伤心"), entries[2].labels)
         assertEquals(listOf("dk", "sx"), entries[2].initials)
+        assertEquals(listOf("daku", "shangxin"), entries[2].fullPinyin)
         assertEquals(listOf(0, 1, 2), entries.map { it.order })
     }
 
@@ -56,6 +72,7 @@ class ExpressionSearchTest {
             emoji = sequenceOf("😀\t开心", "😊\t微笑"),
             kaomoji = sequenceOf("(´・ω・`)\t难过"),
             initialOf = initialOf,
+            fullPinyinOf = fullPinyinOf,
         )
         assertEquals(listOf(0, 1, 2), table.entries.map { it.order })
         assertEquals(
@@ -64,9 +81,9 @@ class ExpressionSearchTest {
         )
     }
 
-    // ---- 四档匹配 ----
+    // ---- 五档匹配 ----
 
-    @Test fun hitsComeInFourTiersFromTightToLoose() {
+    @Test fun hitsComeInTiersFromTightToLoose() {
         val table = tableOf("😀\t开心", "😊\t开心果", "😄\t每天开心一点", "😁\t哭笑不得")
 
         val hits = ExpressionIndex.search(table, "开心")
@@ -80,6 +97,72 @@ class ExpressionSearchTest {
         val byInitials = ExpressionIndex.search(table, "kbd")
         assertEquals(listOf("😁"), byInitials.map { it.text })
         assertEquals(ExpressionTier.Initials, byInitials[0].tier)
+    }
+
+    // ---- 全拼档 ----
+
+    @Test fun fullPinyinFindsLabelsTheInitialsCannot() {
+        val table = tableOf("😀\t开心", "😊\t每天")
+        // 整段拼音：开心 = kaixin
+        assertEquals(listOf("😀"), ExpressionIndex.search(table, "kaixin").map { it.text })
+        assertEquals(ExpressionTier.FullPinyin, ExpressionIndex.search(table, "kaixin")[0].tier)
+        // 只打到一截也算命中，和原文那几档一样越打越窄
+        assertEquals(listOf("😊"), ExpressionIndex.search(table, "mei").map { it.text })
+        assertEquals(ExpressionTier.FullPinyin, ExpressionIndex.search(table, "mei")[0].tier)
+    }
+
+    @Test fun fullPinyinRanksAfterTheLiteralAndInitialHits() {
+        // 打 ka：原文相同（标签"ka"）最前，其次首字母（酷啊 = ka），最后才是全拼（开心 = kaixin）
+        val table = tableOf("😀\t开心", "😊\t酷啊", "😄\tka")
+        val hits = ExpressionIndex.search(table, "ka")
+        assertEquals(listOf("😄", "😊", "😀"), hits.map { it.text })
+        assertEquals(
+            listOf(ExpressionTier.Exact, ExpressionTier.Initials, ExpressionTier.FullPinyin),
+            hits.map { it.tier },
+        )
+    }
+
+    @Test fun twoLettersStillRelyOnTheInitials() {
+        val table = tableOf("😀\t开心", "😊\t每天")
+        // kx 是「开心」的首字母，全拼 kaixin 并不以 kx 开头：两字母时命中只该来自首字母档
+        val hits = ExpressionIndex.search(table, "kx")
+        assertEquals(listOf("😀"), hits.map { it.text })
+        assertEquals(listOf(ExpressionTier.Initials), hits.map { it.tier })
+        assertTrue(hits.none { it.tier == ExpressionTier.FullPinyin })
+    }
+
+    @Test fun oneLetterNeverUsesTheFullPinyinTier() {
+        val table = tableOf("😀\t开心", "😊\t酷啊")
+        // 一个字母能开头的拼音太多，全拼档不放开，命中只可能来自首字母串的开头
+        val single = ExpressionIndex.search(table, "k")
+        assertEquals(listOf("😀", "😊"), single.map { it.text })
+        assertTrue(single.all { it.tier == ExpressionTier.Initials })
+
+        // 打到两个字母才放开：ku 是「酷啊」全拼 kua 的开头
+        val two = ExpressionIndex.search(table, "ku")
+        assertEquals(listOf("😊"), two.map { it.text })
+        assertEquals(ExpressionTier.FullPinyin, two[0].tier)
+    }
+
+    @Test fun aPolyphoneKeepsTheOneReadingItWasGiven() {
+        val table = tableOf("😀\t一行")
+        // 行：注入方给的是 hang，索引就只存这一份，不自己展开别的读音
+        assertEquals("yihang", table.entries.single().fullPinyin.single())
+        assertEquals(listOf("😀"), ExpressionIndex.search(table, "yihang").map { it.text })
+        assertTrue(ExpressionIndex.search(table, "yixing").isEmpty())
+    }
+
+    @Test fun theFullSpellingFollowsTheSameRuleAsTheInitials() {
+        val spelled = mapOf('开' to "kai", '心' to "xin", '快' to "kuai", '乐' to "le")
+        val of: (Char) -> String? = { spelled[it] }
+        // 汉字换成整段拼音直接拼上，ASCII 字母与数字原样小写
+        assertEquals("a1kaixin", ExpressionIndex.fullPinyinKey("A1开心", of))
+        assertEquals("cloud", ExpressionIndex.fullPinyinKey("Cloud", of))
+        // 其余字符记空格，连续空格压成一个、去首尾
+        assertEquals("kaixin kuaile", ExpressionIndex.fullPinyinKey("（开心） 快乐", of))
+        assertEquals("kai xin", ExpressionIndex.fullPinyinKey("  开 心  ", of))
+        // 取不到拼音的汉字也记空格
+        assertEquals("kai", ExpressionIndex.fullPinyinKey("开椰", of))
     }
 
     @Test fun insideOneTierTheShorterLabelWins() {
@@ -140,6 +223,7 @@ class ExpressionSearchTest {
             emoji = sequenceOf("😀\t猫", "😊\t猫咪", "😄\t猫猫"),
             kaomoji = sequenceOf("(=^･ω･^=)\t猫"),
             initialOf = initialOf,
+            fullPinyinOf = fullPinyinOf,
         )
         // 两条「猫」都是完全命中，按源文件先后（表情表在前）；两条前缀按标签长度、再按先后
         val expected = listOf("😀", "(=^･ω･^=)", "😊", "😄")
@@ -154,7 +238,7 @@ class ExpressionSearchTest {
     // ---- 加载、释放 ----
 
     @Test fun releaseDropsTheTableAtOnce() {
-        val search = ExpressionSearch(initialOf, schedule = { _, _ -> })
+        val search = ExpressionSearch(initialOf, fullPinyinOf, schedule = { _, _ -> })
         search.loadUntil { tableOf("😀\t开心") }
         assertEquals(listOf("😀"), search.search("开心").map { it.text })
 
@@ -163,7 +247,7 @@ class ExpressionSearchTest {
     }
 
     @Test fun revisionMovesForwardEveryTimeTheTableIsRead() {
-        val search = ExpressionSearch(initialOf, schedule = { _, _ -> })
+        val search = ExpressionSearch(initialOf, fullPinyinOf, schedule = { _, _ -> })
         assertEquals(0, search.revision)
 
         search.loadUntil { tableOf("😀\t开心") }
@@ -176,7 +260,7 @@ class ExpressionSearchTest {
 
     @Test fun aLaterLoadCancelsThePendingRelease() {
         val pending = ArrayList<() -> Unit>()
-        val search = ExpressionSearch(initialOf) { _, action -> pending += action }
+        val search = ExpressionSearch(initialOf, fullPinyinOf) { _, action -> pending += action }
         search.loadUntil { tableOf("😀\t开心") }
 
         search.scheduleRelease(5_000)
@@ -188,7 +272,7 @@ class ExpressionSearchTest {
 
     @Test fun theScheduledReleaseTakesEffectWhenNothingLoadsAgain() {
         val pending = ArrayList<() -> Unit>()
-        val search = ExpressionSearch(initialOf) { _, action -> pending += action }
+        val search = ExpressionSearch(initialOf, fullPinyinOf) { _, action -> pending += action }
         search.loadUntil { tableOf("😀\t开心") }
 
         search.scheduleRelease(5_000)
@@ -198,7 +282,7 @@ class ExpressionSearchTest {
     }
 
     @Test fun theDefaultSchedulerReleasesAfterTheDelay() {
-        val search = ExpressionSearch(initialOf)
+        val search = ExpressionSearch(initialOf, fullPinyinOf)
         search.loadUntil { tableOf("😀\t开心") }
 
         search.scheduleRelease(20)
@@ -208,7 +292,7 @@ class ExpressionSearchTest {
     }
 
     @Test fun aFailedReadCanBeTriedAgain() {
-        val search = ExpressionSearch(initialOf, schedule = { _, _ -> })
+        val search = ExpressionSearch(initialOf, fullPinyinOf, schedule = { _, _ -> })
         search.loadTable { error("表读不到") }
 
         search.loadUntil { tableOf("😀\t开心") }

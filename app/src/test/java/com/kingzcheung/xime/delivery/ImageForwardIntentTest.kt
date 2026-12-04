@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,21 +29,21 @@ class ImageForwardIntentTest {
     }
 
     @Suppress("DEPRECATION")
-    @Test fun theImageTravelsAsBothAStreamAndAClip() {
+    @Test fun theImageTravelsAsAStreamAndNothingElse() {
         val intent = ImageForwardIntent.create(uri, ImageForwardTarget.QQ)
 
         assertEquals(uri, intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
-        val clip = requireNotNull(intent.clipData)
-        assertEquals("图片", clip.description.label)
-        assertEquals(1, clip.itemCount)
-        assertEquals(uri, clip.getItemAt(0).uri)
+        // 附了剪贴板数据，QQ 会当成收件人已指定，跳进一个发送不出去的确认页。
+        assertNull(intent.clipData)
     }
 
-    @Test fun itCarriesBothTheReadGrantAndTheNewTaskFlag() {
+    @Test fun itCarriesTheReadGrantAndTheFlagsThatReuseTheRunningApp() {
         val flags = ImageForwardIntent.create(uri, ImageForwardTarget.TIM).flags
 
         assertTrue(flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         assertTrue(flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertTrue(flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
+        assertTrue(flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
     }
 
     @Test fun everyTargetGetsItsOwnComponent() {

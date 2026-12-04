@@ -37,7 +37,8 @@ object ImageForwarder {
         return runCatching { context.startActivity(ImageForwardIntent.create(contentUri, target)) }
             .fold(
                 onSuccess = {
-                    FileLogger.d(TAG, "已把 $contentUri 交给 ${target.packageName}（${target.entryClass}）转发")
+                    // 警告级：正式包里调试级日志不落盘，这几行是排查转发停在哪一步的唯一依据。
+                    FileLogger.w(TAG, "已把 $contentUri 交给 ${target.packageName}（${target.entryClass}）转发")
                     ForwardResult.Started(target)
                 },
                 onFailure = { ForwardResult.LaunchFailed(target, it) },

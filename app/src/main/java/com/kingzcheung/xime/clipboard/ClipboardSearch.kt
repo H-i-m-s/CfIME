@@ -96,13 +96,32 @@ internal object ClipboardSearch {
 /** Pinyin initials from Android's ICU (Han-Latin); cached per character. */
 internal object AndroidPinyinInitials {
     private val cache = HashMap<Char, Char?>()
-    private val transliterator by lazy {
+
+    /** 和 [AndroidPinyinFull] 共用一份转写器：Han-Latin 的实例不轻，进程里只留一个。 */
+    internal val transliterator by lazy {
         runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
     }
 
     @Synchronized
     fun initialOf(c: Char): Char? = cache.getOrPut(c) {
         transliterator?.transliterate(c.toString())?.firstOrNull { it.isLetter() }?.lowercaseChar()
+    }
+}
+
+/**
+ * Full pinyin of one Han character from the same Android ICU translator (Han-Latin; Latin-ASCII),
+ * cached per character. Tone marks are already stripped by the Latin-ASCII pass; a character with
+ * several readings keeps the one the translator returns.
+ */
+internal object AndroidPinyinFull {
+    private val cache = HashMap<Char, String?>()
+
+    @Synchronized
+    fun fullOf(c: Char): String? = cache.getOrPut(c) {
+        AndroidPinyinInitials.transliterator?.transliterate(c.toString())
+            ?.lowercase()
+            ?.filter { it in 'a'..'z' }
+            ?.takeIf { it.isNotEmpty() }
     }
 }
 

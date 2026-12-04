@@ -2,6 +2,7 @@ package com.kingzcheung.xime.expression
 
 import android.content.Context
 import androidx.compose.runtime.mutableIntStateOf
+import com.kingzcheung.xime.clipboard.AndroidPinyinFull
 import com.kingzcheung.xime.clipboard.AndroidPinyinInitials
 import com.kingzcheung.xime.util.FileLogger
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,13 +13,15 @@ import kotlin.concurrent.thread
  * 表情面板的搜索：两张标签表在打开面板时后台读进来，查询在界面线程上跑，不加锁。
  *
  * 解析、建表、匹配、排序都在 [ExpressionIndex] 里，这个类只管加载、发布和释放。
- * 汉字取首字母由构造时传进来的 [initialOf] 提供：界面层传 `AndroidPinyinInitials::initialOf`，
- * 单测给假实现，那样不碰 android.icu，表就能在纯 JVM 上建起来。
+ * 汉字取首字母、取整段拼音由构造时传进来的 [initialOf] 与 [fullPinyinOf] 提供：界面层传
+ * `AndroidPinyinInitials::initialOf` 与 `AndroidPinyinFull::fullOf`，单测给假实现，
+ * 那样不碰 android.icu，表就能在纯 JVM 上建起来。
  *
  * @param schedule 延迟释放的调度。默认是一条守候线程，单测可以换成手动触发的假调度。
  */
 class ExpressionSearch(
     private val initialOf: (Char) -> Char?,
+    private val fullPinyinOf: (Char) -> String?,
     private val schedule: (delayMs: Long, action: () -> Unit) -> Unit = ::scheduleOnDaemonThread,
 ) {
     /** 表发布之后就不再改动：查询读到的永远是一份自洽的快照。 */
@@ -96,7 +99,7 @@ class ExpressionSearch(
     private fun readAssets(context: Context): ExpressionTable {
         val emoji = readLines(context, EMOJI_ASSET)
         val kaomoji = readLines(context, KAOMOJI_ASSET)
-        return ExpressionIndex.build(emoji.asSequence(), kaomoji.asSequence(), initialOf)
+        return ExpressionIndex.build(emoji.asSequence(), kaomoji.asSequence(), initialOf, fullPinyinOf)
     }
 
     private fun readLines(context: Context, asset: String): List<String> =
@@ -107,7 +110,9 @@ class ExpressionSearch(
          * 键盘进程里就这一个：面板关掉以后表还要留着，等延迟到点才释放。
          * 跟着界面的重组一起重建，就谈不上「先留着、过一会再丢」了。
          */
-        val shared: ExpressionSearch by lazy { ExpressionSearch(AndroidPinyinInitials::initialOf) }
+        val shared: ExpressionSearch by lazy {
+            ExpressionSearch(AndroidPinyinInitials::initialOf, AndroidPinyinFull::fullOf)
+        }
 
         private const val TAG = "ExpressionSearch"
         private const val EMOJI_ASSET = "expression/emoji_labels.tsv"

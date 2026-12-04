@@ -29,8 +29,14 @@ import com.kingzcheung.xime.data.KaomojiData
 import com.kingzcheung.xime.data.RecentUsageStore
 import kotlinx.coroutines.launch
 
-/** 自适应列数的基准格：一列至少这么宽，列数跟系统自适应网格一个式子算。 */
-private const val KAOMOJI_GRID_CELL_DP = 112f
+/**
+ * 自适应列数的基准格：一列至少这么宽，列数跟系统自适应网格一个式子算。
+ *
+ * 从 112 减到 56：一格 112dp 时长颜文字要占两格、两格留白三分之一，而一行只排得下三格，
+ * 于是一行只能放一条。减半之后同一屏排六列，长的一条占三格、留白不到一成，一行正好两条；
+ * 短的也从「一格一百多 dp 空一大半」变成贴近内容。整格量化在长条目上的浪费随基准格变小而变小。
+ */
+private const val KAOMOJI_GRID_CELL_DP = 56f
 
 /** 网格左右各留 4dp，格与格、行与行之间也是 4dp。 */
 private const val KAOMOJI_GRID_EDGE_DP = 4f

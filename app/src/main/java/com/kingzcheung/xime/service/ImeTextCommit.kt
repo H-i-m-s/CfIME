@@ -41,7 +41,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         // 四档固定顺序交给编排：先让输入框收下，其次交给外部应用的转发页，再次写剪贴板并替用户粘一下。
         // 走到最后一档说明都失败了，那时图片已经在系统剪贴板里，只需让面板把失败提示亮出来。
         val result = ImageDelivery(ImeImageDeliveryPorts(service, cached)).deliver(content, editor.packageName)
-        FileLogger.w(XimeInputMethodService.TAG, "剪贴板图片投递：${result.channel} → ${result.outcome}")
+        FileLogger.d(XimeInputMethodService.TAG, "剪贴板图片投递：${result.channel} → ${result.outcome}")
         val outcome = result.outcome
         return when (outcome) {
             DeliveryOutcome.Delivered -> {
@@ -129,7 +129,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             )
             val emojiOutcome = ImageDelivery(ImeImageDeliveryPorts(service, emoji))
                 .deliver(inputContentInfo, service.currentInputEditorInfo?.packageName).outcome
-            FileLogger.w(XimeInputMethodService.TAG, "表情图片投递：$emojiOutcome")
+            FileLogger.d(XimeInputMethodService.TAG, "表情图片投递：$emojiOutcome")
             return when (emojiOutcome) {
                 DeliveryOutcome.Delivered, is DeliveryOutcome.HandedOff -> true
                 DeliveryOutcome.Copied -> false

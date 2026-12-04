@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -60,17 +63,18 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit, onManageSourc
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { MarketSectionLabel("插件市场") }
-            // 源的数量与入口放在列表最上面：想知道「为什么只有这些插件」的人，第一步是看有几个源。
-            item(key = "source-summary") {
-                MarketSourceSummaryRow(count = state.groups.size, onManage = onManageSources)
+            // 分组名、源的数量、管理入口是同一件事的三个角度：这是什么、从几个地方取、去哪改。
+            // 排成一行读起来才连得上；拆成两行会让页首看起来有四五道空行。
+            item(key = "market-header") {
+                MarketHeadRow(count = state.groups.size, onManage = onManageSources)
             }
             if (state.groups.isEmpty() && !state.refreshing) item {
                 TextButton(onClick = model::refresh) { Text("目录暂不可用，点击重试") }
             }
-            state.groups.forEach { group ->
+            state.groups.forEachIndexed { index, group ->
                 item(key = "source-group:${group.sourceId}") {
-                    MarketSourceGroupHeader(name = group.sourceName, count = group.count)
+                    // 第一条源标题紧跟页首那一行，不用再撑间距；后面的组之间才需要隔开。
+                    MarketSourceGroupHeader(name = group.sourceName, count = group.count, first = index == 0)
                 }
                 // 一个源失败只影响这一组：标题照留，下面是原因；别的组的条目照常显示。
                 // 官方源失败时随包插件还在，所以先列条目，再把原因放到这一组末尾。
@@ -130,30 +134,52 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit, onManageSourc
     }
 }
 
-/** 源摘要：左边几个源，右边去管理。一行文字按钮的量，不占一张卡片。 */
+/**
+ * 页首一行：分组名、源的数量、管理入口。
+ *
+ * 数量紧跟分组名，用点隔开；管理贴右边缘。管理不再是带最小高度的按钮，
+ * 否则它会把这一行撑到比文字高一倍，页首又会显得空。
+ */
 @Composable
-private fun MarketSourceSummaryRow(count: Int, onManage: () -> Unit) {
+private fun MarketHeadRow(count: Int, onManage: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Text(
+            "插件市场",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("market-section:插件市场"),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("•", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.width(8.dp))
         Text(
             if (count > 0) "$count 个源" else "插件源",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
+            maxLines = 1,
         )
-        TextButton(onClick = onManage, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-            Text("管理", style = MaterialTheme.typography.labelMedium)
-        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "管理",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onManage)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("market-manage-sources"),
+        )
     }
 }
 
 /** 分组标题：源的显示名在左，这一组的条目数在右；样式沿用列表里的小标题。 */
 @Composable
-private fun MarketSourceGroupHeader(name: String, count: Int) {
+private fun MarketSourceGroupHeader(name: String, count: Int, first: Boolean = false) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = if (first) 0.dp else 10.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

@@ -3521,7 +3521,9 @@ fun KeyboardView(
             }
             // Expanded handwriting has its own bottom candidate bar. Tool navigation floats
             // above its canvas, so opening and closing a tool leave its geometry unchanged.
-            if (state.handwritingExpanded && !candidatePageExpanded && overlayVisible) {
+            // 只画当前真的在覆盖页上的那一栏：面板收起后这里若还留着，画布中间会空悬一条点不动的工具栏（12-04）。
+            // 用当前页判断，不用「保留的覆盖页」，后者在收起后按设计仍然存在。
+            if (state.handwritingExpanded && !candidatePageExpanded && overlayVisible && page is KeyboardPage.Overlay) {
                 retainedOverlay?.let { toolbarPage ->
                     // 面板的工具栏放在平时键盘的顶边（面板回到平时大小，上面留着全屏手写区）。
                     val toolbarSlot = handwritingOverlaySlot

@@ -36,8 +36,9 @@ internal fun ExpressionSearchArea(
     heightDp: Int,
     /** 屏矮：二级行收起，只留一级行和搜索框（高度里已经算过了）。 */
     compact: Boolean,
-    /** 一级还没选时，二级行列哪一类的分类：进来前面板停在哪一页就列哪一页。 */
-    pageKind: ExpressionKind,
+    /** 一级还没选时，二级行列哪一类的分类：进来前面板停在哪一页就列哪一页。
+     *  插件页签传 null：不按类型收窄，也不列某一类的分类（搜索结果照全部列出）。 */
+    pageKind: ExpressionKind?,
     textColor: Color,
     accentColor: Color,
     /** 正在拼的拼音（回显串）：在结果区里读，按一下键只重组结果区。 */
@@ -59,6 +60,8 @@ internal fun ExpressionSearchArea(
     }
     // 搜什么、收窄到哪一类：进搜索新建一份，退出即丢（搜索框的文字、一级二级的收窄都跟着清掉）。
     val query = remember { ExpressionSearchQuery() }
+    // 一级行搜索态只有内置两页：插件页签不进搜索。
+    val modeEntries = remember { expressionModeEntries(emptyList()) }
     // 字符 → 内置分类的反查表：进搜索建一次，不跟着每次查询重建。
     val categoryOf = remember { expressionCategoryTable() }
     // 键盘为搜索区长高的这一截是一次到位的（和剪贴板搜索一样，见服务层那段注释）：
@@ -89,20 +92,20 @@ internal fun ExpressionSearchArea(
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
-            // 一级行：搜索态里两个页签是「收窄到哪一类」，都不选就是全部；右端放大镜退出搜索。
+            // 一级行：搜索态里内置两个页签是「收窄到哪一类」，都不选就是全部；右端放大镜退出搜索。
             ExpressionModeBar(
-                faces = pageKind == ExpressionKind.Kaomoji,
+                entries = modeEntries,
+                selectedTabId = null,
                 searchOpen = true,
                 chosenKind = query.kind,
                 textColor = textColor,
                 accentColor = accentColor,
-                onSelectEmoji = {
-                    onHapticFeedback?.invoke()
-                    query.toggleKind(ExpressionKind.Emoji)
-                },
-                onSelectKaomoji = {
-                    onHapticFeedback?.invoke()
-                    query.toggleKind(ExpressionKind.Kaomoji)
+                onSelect = { entry ->
+                    val kind = entry.kind
+                    if (kind != null) {
+                        onHapticFeedback?.invoke()
+                        query.toggleKind(kind)
+                    }
                 },
                 onSearchToggle = { onHapticFeedback?.invoke(); onClose() },
             )

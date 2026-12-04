@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -43,7 +45,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import com.kingzcheung.xime.data.PluginEmojiTab
 import com.kingzcheung.xime.expression.ExpressionKind
+import com.kingzcheung.xime.plugin.core.api.PluginIcon
 import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 
 // 面板控件的尺寸不在这里写：一级行、二级行、分类项、字号、短横线、图标都在 PanelControlMetrics.kt 那一处定，
@@ -91,21 +96,43 @@ internal class ExpressionDeleteActions(
 internal const val EXPRESSION_SEARCH_HINT = "搜索 Emoji、颜文字、表情包"
 
 /**
- * 顶部第一行：模式页签（Emoji、颜文字）单独排一行，两个页面共用，只画一次。
+ * 一级行里的一项：内置两页带类型（搜索态靠它判断收窄到哪一类），插件页签带图标。
+ * [tag] 是给仪器测试找节点用的固定标签，内置两页跟以前一模一样。
+ */
+internal data class ExpressionModeEntry(
+    val id: String,
+    val label: String,
+    val tag: String,
+    val kind: ExpressionKind? = null,
+    val icon: PluginIcon? = null,
+)
+
+/** 一级行的页签：内置两页在前，插件声明的页签按它们的顺序接在后面；没插件时就是原来那两个。 */
+internal fun expressionModeEntries(pluginTabs: List<PluginEmojiTab>): List<ExpressionModeEntry> =
+    listOf(
+        ExpressionModeEntry(EXPRESSION_TAB_EMOJI, "Emoji", "expression-emoji", kind = ExpressionKind.Emoji),
+        ExpressionModeEntry(EXPRESSION_TAB_KAOMOJI, "颜文字", "expression-kaomoji", kind = ExpressionKind.Kaomoji),
+    ) + pluginTabs.map { tab ->
+        ExpressionModeEntry(tab.id, tab.name, "expression-plugin-tab:${tab.id}", icon = tab.icon)
+    }
+
+/**
+ * 顶部第一行：一级页签（内置的表情、颜文字，后面接插件声明的页签）单独排一行，各页共用，只画一次。
  * 页签占左边那段可横向滚动的区域，右端固定一个放大镜；页签再多也只挤自己的滚动区，不会把放大镜压变形。
  *
- * 搜索态里两个页签是「收窄到哪一类」（[chosenKind]）：都不选就是全部，所以两个都不亮。
+ * 搜索态里内置两个页签是「收窄到哪一类」（[chosenKind]）：都不选就是全部，所以两个都不亮。
  */
 @Composable
 internal fun ExpressionModeBar(
-    faces: Boolean,
+    entries: List<ExpressionModeEntry>,
+    /** 不在搜索态时选中的页签标识；搜索态按 [chosenKind] 亮，这个值不用。 */
+    selectedTabId: String?,
     searchOpen: Boolean,
     /** 搜索态里收窄到的类型；null = 都没选。不在搜索态时不用。 */
     chosenKind: ExpressionKind?,
     textColor: Color,
     accentColor: Color,
-    onSelectEmoji: () -> Unit,
-    onSelectKaomoji: () -> Unit,
+    onSelect: (ExpressionModeEntry) -> Unit,
     onSearchToggle: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = PANEL_TOP_ROW_HEIGHT_DP.dp)
@@ -113,13 +140,11 @@ internal fun ExpressionModeBar(
         verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            item {
-                ExpressionModeTab("Emoji", if (searchOpen) chosenKind == ExpressionKind.Emoji else !faces,
-                    textColor, accentColor, Modifier.testTag("expression-emoji"), onClick = onSelectEmoji)
-            }
-            item {
-                ExpressionModeTab("颜文字", if (searchOpen) chosenKind == ExpressionKind.Kaomoji else faces,
-                    textColor, accentColor, Modifier.testTag("expression-kaomoji"), onClick = onSelectKaomoji)
+            items(entries, key = { it.id }) { entry ->
+                val chosen = if (searchOpen) entry.kind != null && entry.kind == chosenKind
+                    else entry.id == selectedTabId
+                ExpressionModeTab(entry.label, chosen, textColor, accentColor,
+                    Modifier.testTag(entry.tag), icon = entry.icon) { onSelect(entry) }
             }
         }
         // 放大镜：点一下进搜索态，搜索态里再点一下退回。圆角、按下反馈都和一级页签一致。
@@ -344,17 +369,39 @@ private fun ExpressionFloatingKey(
     }
 }
 
-/** 一级页签：还是原来的胶囊底，选中半透明强调色，未选中透明。 */
+/** 一级页签：还是原来的胶囊底，选中半透明强调色，未选中透明。插件页签多了个图标，内置两页跟以前一样。 */
 @Composable
 internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
-    modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
+    modifier: Modifier = Modifier, description: String = label, icon: PluginIcon? = null, onClick: () -> Unit) {
     Box(modifier.heightIn(min = PANEL_CAPSULE_MIN_HEIGHT_DP.dp).widthIn(min = 28.dp).clip(RoundedCornerShape(8.dp))
         .background(if (chosen) accentColor.copy(alpha = .22f) else Color.Transparent)
         .semantics { selected = chosen; contentDescription = description }
         .clickable(role = Role.Tab, onClick = onClick)
         .padding(horizontal = PANEL_LABEL_HORIZONTAL_PADDING_DP.dp, vertical = PANEL_CATEGORY_ROW_PADDING_DP.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, color = textColor, fontSize = PANEL_LABEL_SIZE_SP.sp,
+        if (icon == null) {
+            Text(label, color = textColor, fontSize = PANEL_LABEL_SIZE_SP.sp,
+                lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp, maxLines = 1)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                ExpressionModeTabIcon(icon, textColor)
+                Text(label, color = textColor, fontSize = PANEL_LABEL_SIZE_SP.sp,
+                    lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** 插件页签的图标：有图片资源就用图片，没有就用插件给的文字图标；两者都没有就不画。 */
+@Composable
+private fun ExpressionModeTabIcon(icon: PluginIcon, textColor: Color) {
+    val asset = icon.assetName
+    val glyph = icon.text
+    when {
+        asset != null -> AsyncImage(asset, null, Modifier.size(PANEL_TOOL_ICON_DP.dp),
+            contentScale = ContentScale.Fit)
+        glyph != null -> Text(glyph, color = textColor, fontSize = PANEL_LABEL_SIZE_SP.sp,
             lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp, maxLines = 1)
     }
 }

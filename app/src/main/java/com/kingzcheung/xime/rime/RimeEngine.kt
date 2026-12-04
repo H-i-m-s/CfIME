@@ -493,6 +493,11 @@ class RimeEngine {
     /** 后台按键队列必须等待引擎锁，不能把短暂繁忙伪装成未处理并直接上屏字母。 */
     @androidx.annotation.WorkerThread
     fun processQueuedKeyAndGetResult(keycode: Int, mask: Int): RimeProcessResult = locked {
+        // 判断一段新组合的开始，与九键同一套（见 startsNewComposition）：这时光标前的文字才是这段输入的
+        // 模型历史，同一段组合的后续按键不再读，也不重复下发。
+        if (isInitialized && nativeHasSession() && !nativeIsMaintaining() && startsNewComposition(keycode)) {
+            applyLeftContext()
+        }
         processKeyAndGetResult(keycode, mask)
     }
 
@@ -775,13 +780,17 @@ class RimeEngine {
 
     /** 用户取消输入从后台按键队列调用：等待引擎锁，不能把清空操作静默丢掉。 */
     internal fun clearQueuedComposition() = mutateLocked {
-        if (nativeHasSession()) nativeClearComposition()
+        if (nativeHasSession()) {
+            nativeClearComposition()
+            clearLeftContext()
+        }
     }
 
     fun clearComposition() {
         if (!nativeHasSession()) return
         tryMutating(Unit) {
             nativeClearComposition()
+            clearLeftContext()
         }
     }
 
@@ -795,6 +804,7 @@ class RimeEngine {
         if (!nativeHasSession()) return@mutateLocked
         if (t9 && isInitialized) nativeT9ClearComposition(1)
         nativeClearComposition()
+        clearLeftContext()
     }
 
     /** [endQueuedComposition] for Main-thread callers: skipped, like [clearComposition], while the engine is busy. */
@@ -803,6 +813,7 @@ class RimeEngine {
         tryMutating(Unit) {
             if (t9 && isInitialized) nativeT9ClearComposition(1)
             nativeClearComposition()
+            clearLeftContext()
         }
     }
 
@@ -1667,6 +1678,40 @@ class RimeEngine {
     /** Text committed before the current T9 composition plus its partial choices; null = unknown. */
     private var t9LeftContext: String? = null
 
+    /**
+     * 光标前的文字，服务在创建时指向读宿主输入框的那一份实现（九键、26 键、双拼、14 键共用），
+     * 销毁时清空。返回 null 表示这段组合没有可用历史：读不到、密码框、输入区还留着编码。
+     */
+    @Volatile
+    var leftContextProvider: (() -> String?)? = null
+
+    /** 一段新组合开始时取一次：读一次、下发一次；同一次组合的后续按键不再走这里。 */
+    private fun applyLeftContext() {
+        val context = runCatching { leftContextProvider?.invoke() }.getOrNull()
+        t9LeftContext = context
+        nativeSetT9LeftContext(context)
+    }
+
+    /**
+     * 这一下按键是不是一段新组合的第一下：退格不算；九键要自己的数字串也空了才算
+     * （部分上屏后引擎不再从空输入复位，只看 Rime 的输入会把同一段组合当成新的一段）。
+     */
+    private fun startsNewComposition(keycode: Int): Boolean =
+        keycode != 0xff08 && nativeGetInput().isNullOrEmpty() && nativeT9GetRemainingDigits().isNullOrEmpty()
+
+    /**
+     * 组合清空、换输入框：左侧上下文不再属于眼下这段输入，下次开始组合时重新读。
+     * 九键还有自己的数字串时不清：清 Rime 组合并不清 T9 的缓冲区（partial commit 后引擎不再从
+     * 空输入复位），那一段输入没结束，历史要留到它真结束。换方案、撤销的清理另有出处（见
+     * switchSchemaLocked 与 processQueuedT9KeyAndGetResult），那里照旧立即清。
+     */
+    private fun clearLeftContext() {
+        if (t9LeftContext == null) return
+        if (isInitialized && !nativeT9GetRemainingDigits().isNullOrEmpty()) return
+        t9LeftContext = null
+        nativeSetT9LeftContext(null)
+    }
+
     internal data class T9KeyResult(
         val state: RimeProcessResult,
         val composingBefore: Boolean,
@@ -1679,7 +1724,7 @@ class RimeEngine {
         // Only backspace needs the pre-key composition to decide whether the host may delete.
         val before = keycode == 0xff08 &&
             (!nativeGetInput().isNullOrEmpty() || !nativeT9GetRemainingDigits().isNullOrEmpty())
-        if (keycode != 0xff08 && nativeGetInput().isNullOrEmpty() && nativeT9GetRemainingDigits().isNullOrEmpty()) {
+        if (startsNewComposition(keycode)) {
             // A new composition: committed text before it is the phrase model's history.
             t9LeftContext = leftContext
             nativeSetT9LeftContext(leftContext)

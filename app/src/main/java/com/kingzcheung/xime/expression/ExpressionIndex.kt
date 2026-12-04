@@ -53,6 +53,10 @@ internal class ExpressionTable(val entries: List<ExpressionEntry>)
  *
  * 汉字取首字母、取整段拼音是唯一的平台依赖，分别由 [initialOf] 与 [fullPinyinOf] 传进来
  * （生产用 Android 的 ICU，单测给假实现）；取不到时按空格记，和剪贴板搜索的规则一致。
+ *
+ * 全拼还有一份更好的来源：[parseLabelPinyin] 读进来的「标签 → 全拼」表（随包的
+ * expression/label_pinyin.tsv，按词标音，多音字认得对）。表里有这条标签就直接用它，
+ * 没有才回到逐字的 [fullPinyinOf]：逐字不知道词的边界，「银行」的「行」只能拿到最常见那个读音。
  */
 internal object ExpressionIndex {
 
@@ -67,7 +71,9 @@ internal object ExpressionIndex {
     }
 
     /**
-     * 标签的全拼串：和 [ClipboardSearch.key] 同一条规则，只是汉字取整段拼音而不是只取首字母。
+     * 标签的全拼串，逐字算：和 [ClipboardSearch.key] 同一条规则，只是汉字取整段拼音而不是只取首字母。
+     *
+     * [parseLines] 只在「标签 → 全拼」表里没有这条标签时才走到这里，是兜底那一层。
      *
      * 汉字换成 [fullPinyinOf] 给的拼音（原样拼上，音节之间不加分隔），ASCII 字母与数字原样小写，
      * 其余字符记空格，连续空格压成一个、去首尾；取不到拼音的汉字也记空格。
@@ -94,9 +100,28 @@ internal object ExpressionIndex {
     private fun isHan(c: Char) = c in '一'..'鿿' || c in '㐀'..'䶿' || c in '豈'..'﫿'
 
     /**
+     * 「标签 → 全拼」表：一行一条，制表符分隔，左边标签、右边连写的全拼。
+     * 左边或右边为空的行跳过；重复的标签后出现的覆盖先出现的（产物理应没有重复）。
+     * 只保存条目里用得上的那两列，别的一概不管。
+     */
+    fun parseLabelPinyin(lines: Sequence<String>): Map<String, String> {
+        val map = HashMap<String, String>()
+        for (line in lines) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) continue
+            val label = line.substring(0, tab).trim()
+            val pinyin = line.substring(tab + 1).trim()
+            if (label.isEmpty() || pinyin.isEmpty()) continue
+            map[label] = pinyin
+        }
+        return map
+    }
+
+    /**
      * 一份 TSV 解析成条目：一行一项，制表符分隔，第一列是上屏字符，后面全是标签。
      * 第一列为空的行（空行、只剩标签的行）跳过；标签去首尾空白，空串丢掉。
      * [firstOrder] 是这份文件里第一项的顺序号，颜文字表接在表情表后面。
+     * [labelPinyin] 是「标签 → 全拼」表：标签在里面就照它填，不在才逐字算。
      */
     fun parseLines(
         lines: Sequence<String>,
@@ -104,6 +129,7 @@ internal object ExpressionIndex {
         firstOrder: Int,
         initialOf: (Char) -> Char?,
         fullPinyinOf: (Char) -> String?,
+        labelPinyin: Map<String, String> = emptyMap(),
     ): List<ExpressionEntry> {
         val entries = ArrayList<ExpressionEntry>()
         var order = firstOrder
@@ -120,23 +146,30 @@ internal object ExpressionIndex {
                 labels += label
                 // 和 ClipboardSearch.key 同一条规则，直接复用，免得两边哪天分叉。
                 initials += ClipboardSearch.key(label, initialOf)
-                fullPinyin += fullPinyinKey(label, fullPinyinOf)
+                // 表里有这条标签就按词的读音来（多音字认得对），没有才逐字兜底。
+                fullPinyin += labelPinyin[label] ?: fullPinyinKey(label, fullPinyinOf)
             }
             entries += ExpressionEntry(text, kind, labels, initials, fullPinyin, order++)
         }
         return entries
     }
 
-    /** 两份表合成一张：先表情、后颜文字，顺序号接着往下排。 */
+    /**
+     * 两份表合成一张：先表情、后颜文字，顺序号接着往下排。
+     * [labelPinyin] 是 [parseLabelPinyin] 读出来的「标签 → 全拼」，两张表共用一份。
+     */
     fun build(
         emoji: Sequence<String>,
         kaomoji: Sequence<String>,
         initialOf: (Char) -> Char?,
         fullPinyinOf: (Char) -> String?,
+        labelPinyin: Map<String, String> = emptyMap(),
     ): ExpressionTable {
         val entries = ArrayList<ExpressionEntry>()
-        entries += parseLines(emoji, ExpressionKind.Emoji, 0, initialOf, fullPinyinOf)
-        entries += parseLines(kaomoji, ExpressionKind.Kaomoji, entries.size, initialOf, fullPinyinOf)
+        entries += parseLines(emoji, ExpressionKind.Emoji, 0, initialOf, fullPinyinOf, labelPinyin)
+        entries += parseLines(
+            kaomoji, ExpressionKind.Kaomoji, entries.size, initialOf, fullPinyinOf, labelPinyin,
+        )
         return ExpressionTable(entries)
     }
 

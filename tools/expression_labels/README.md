@@ -6,13 +6,26 @@
 | --- | --- | --- |
 | `app/src/main/assets/expression/emoji_labels.tsv` | 2122 个表情，12329 个标签 | 125KB |
 | `app/src/main/assets/expression/kaomoji_labels.tsv` | 611 个颜文字，3561 个标签 | 34KB |
+| `app/src/main/assets/expression/label_pinyin.tsv` | 8157 个标签的全拼 | 161KB |
 
-两类都是一种格式：一行一项，制表符分隔，第一列是要上屏的字符，后面全是标签。
+前两份都是一种格式：一行一项，制表符分隔，第一列是要上屏的字符，后面全是标签。
 
 ```
 😭	放声大哭	大哭	哭	眼泪
 (╯°□°）╯︵ ┻━┻	掀桌子	翻桌	生气	暴躁	愤怒	气炸
 ```
+
+第三份是搜拼音用的「标签 → 全拼」，一行一条，制表符分隔，全拼音节连写、小写、不带声调：
+
+```
+快乐	kuaile
+银行	yinhang
+重庆	chongqing
+```
+
+它替掉的是「一个字一个字取拼音」。逐字取不知道词在哪儿断，「银行」的「行」会拿到 xing，打
+yinhang 反而搜不到。这份表按词标音，多音字认得对。索引优先用它，表里没有的标签才回到逐字兜底
+（见 `ExpressionIndex` / `ExpressionSearch`）。
 
 第一列的字符是权威的：项目里已经有的，取面板里那个写法（带不带可变选择符以此为准）；
 官方标注里有、项目里还没有的新表情，按官方原样留着。
@@ -42,11 +55,15 @@
 ```
 conda run -n Agent python tools/expression_labels/build_emoji_labels.py
 conda run -n Agent python tools/expression_labels/build_kaomoji_labels.py
+conda run -n Agent python tools/expression_labels/build_label_pinyin.py
 ```
 
-两个脚本都只读本地文件，不联网，只用 Python 标准库。跑完打印统计，表情那份还会报一遍和项目表情的交叉命中率。
+三个脚本都只读本地文件，不联网。前两个只用 Python 标准库；第三个要 **pypinyin 0.55.0**，它的
+词组库（47111 条）和分词决定产物，换版本输出会变，脚本里做了版本校验，对不上直接报错退出。
+换版本要同时改脚本头的版本号、这一节的版本号，重跑后再看 diff 判断哪部分变了。三个脚本的输出都稳定：
+同样的输入跑两遍，产物字节一致，所以 diff 只反映真改动。
 
-换源数据时（比如官方标注升级），源文件和改动一起提交。两个脚本的输出都稳定：同样的输入跑两遍，产物字节一致，所以 diff 只反映真改动。
+换源数据时（比如官方标注升级），源文件和改动一起提交。
 
 ## 想加一个词
 

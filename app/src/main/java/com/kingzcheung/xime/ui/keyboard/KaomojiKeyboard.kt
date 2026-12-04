@@ -39,21 +39,23 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     picked: ArrayDeque<String> = remember { ArrayDeque() },
     /** 右下角两个浮键压住的高度：列表末尾留出这么高，最后一排颜文字不会藏在键下面。 */
     floatingBand: Dp = 0.dp,
-    /** 搜索态：网格不在组合里，换成结果区（滚到哪儿先记下，退出搜索回到原处）。 */
-    searchOpen: Boolean = false,
+    /** 停在哪个分类、每页滚到哪儿：面板为搜索让位时整块离开界面，这份记忆存在面板外面。 */
+    memory: ExpressionPanelMemory = remember { ExpressionPanelMemory() },
 ) {
     val context = LocalContext.current
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
-    // 搜索前每一页滚到哪儿：内容页不被搜索销毁，记在这一层，退出搜索照它回来。
-    val gridScroll = remember { mutableMapOf<Int, Pair<Int, Int>>() }
-    val searching = rememberUpdatedState(searchOpen)
     // Same as the emoji panel: page 0 is 最近, page i + 1 is category i, in tab order;
     // swiping the grid left/right moves between categories and the tab strip follows.
     val categories = KaomojiData.categories
-    // 打开时有记录就停在「最近」，没有记录才去第一个分类（和表情面板一样）。
-    val pager = rememberPagerState(initialPage = if (recent.isEmpty()) 1 else 0, pageCount = { categories.size + 1 })
+    // 打开时停在上次那一页（页数按现在的分类夹一次）；没记过时有记录就停在「最近」，没有记录才去第一个分类
+    // （和表情面板一样）。
+    val restoredPage = memory.kaomojiPage.takeIf { it in 0..categories.size }
+    val pager = rememberPagerState(initialPage = restoredPage ?: if (recent.isEmpty()) 1 else 0,
+        pageCount = { categories.size + 1 })
     val tabs = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 停在哪一页随时记回去：进搜索时面板要离开界面，回来还停在原来那个分类。
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { memory.kaomojiPage = it } }
     LaunchedEffect(pager.currentPage) {
         if (tabs.layoutInfo.visibleItemsInfo.isNotEmpty() &&
             tabs.layoutInfo.visibleItemsInfo.none { it.index == pager.currentPage })
@@ -64,13 +66,11 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
     }
     Column(modifier.fillMaxSize()) {
-        // 搜索态 pager 不在组合里：这时点分类不切，退出后还是进来前那个分类。
         val chooseCategory: (Int) -> Unit = { page ->
             onCategoryFeedback?.invoke()
-            scope.launch { if (!searching.value) pager.animateScrollToPage(page) }
+            scope.launch { pager.animateScrollToPage(page) }
         }
-        // 搜索态：分类条画在面板上（两页共用一条，按收窄到的那一类列分类），这一页只留着自己的状态。
-        if (!searchOpen) ExpressionPanelBar {
+        ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
@@ -85,9 +85,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                 }
             }
         }
-        // 搜索态：网格不在组合里（结果区盖在面板上，见 EmojiKeyboardLayout），
-        // 滚到哪儿先记下，退出搜索回到原处。
-        if (!searchOpen) HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
         val faces = if (page == 0) recent else categories[page - 1].faces
         if (faces.isEmpty()) PanelEmptyHint("暂无颜文字记录", textColor, Modifier.fillMaxSize())
         else BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -101,13 +99,14 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             val gridWidth = with(density) { (maxWidth - 8.dp).toPx() }
             val gap = with(density) { 4.dp.toPx() }
             val padding = with(density) { 14.dp.toPx() }
-            // 搜索态这一页会离开组合：搜索前滚到哪儿先记下，退出搜索照它回来（见 gridScroll）。
+            // 这一页滚到哪儿：从 memory 里接上，离开组合时记回去（面板让位给搜索时整块都会离开）。
+            val rememberedScroll = memory.kaomojiScrollAt(page)
             val gridState = rememberLazyGridState(
-                gridScroll[page]?.first ?: 0, gridScroll[page]?.second ?: 0)
+                rememberedScroll?.first ?: 0, rememberedScroll?.second ?: 0)
             DisposableEffect(gridState) {
                 onDispose {
-                    if (searching.value) gridScroll[page] =
-                        gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                    memory.rememberKaomojiScroll(page, gridState.firstVisibleItemIndex,
+                        gridState.firstVisibleItemScrollOffset)
                 }
             }
             LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().testTag("kaomoji-grid"),

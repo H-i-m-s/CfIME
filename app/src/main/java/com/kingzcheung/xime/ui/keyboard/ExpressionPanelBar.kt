@@ -47,7 +47,10 @@ import com.kingzcheung.xime.expression.ExpressionKind
 import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 
 /** 一级行（模式页签 + 右端放大镜）的高度。 */
-internal val PanelModeHeight = 36.dp
+internal val PanelModeHeight = EXPRESSION_SEARCH_KIND_ROW_HEIGHT.dp
+
+/** 二级行的高度：分类项 34dp 加上下各 2dp，搜索区那边按同一个数算高度（见 ExpressionSearchHeight）。 */
+internal val PanelCategoryRowHeight = EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT.dp
 
 /** 分类胶囊的最小高度：一级页签（表情、颜文字）和剪贴板的分类条都用它。 */
 internal val PanelCategoryHeight = 32.dp
@@ -226,7 +229,8 @@ private fun expressionSearchField(
 /** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */
 @Composable
 internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag("expression-controls").padding(horizontal = 4.dp, vertical = 2.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = PanelCategoryRowHeight).testTag("expression-controls")
+        .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         categories()
     }

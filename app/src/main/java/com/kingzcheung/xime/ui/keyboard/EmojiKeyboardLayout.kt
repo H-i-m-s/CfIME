@@ -43,7 +43,6 @@ import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.data.EmojiSkinTone
 import com.kingzcheung.xime.data.RecentUsageStore
-import com.kingzcheung.xime.expression.ExpressionKind
 import com.kingzcheung.xime.expression.ExpressionSearch
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.plugin.core.api.PluginResultItem
@@ -70,18 +69,19 @@ fun EmojiKeyboardLayout(
     onKeyPressDown: ((String) -> Unit)? = null,
     onKeyRelease: ((String) -> Unit)? = null,
     pickedKaomoji: ArrayDeque<String> = remember { ArrayDeque() },
-    /** 搜索态：面板只留一级行、二级行、结果区、搜索条，主键盘露在下面。进出由面板外面的状态管。 */
-    searchOpen: Boolean = false,
-    /** 放大镜和搜索条右端的关闭都走它：开着的关、关着的开。 */
+    /**
+     * 面板停在哪儿（页签、分类、滚动位置）。面板为搜索让位时会整个离开界面，
+     * 这份记忆存在面板外面，回来照它复原；不传就是只有这一份面板自己的临时记忆。
+     */
+    memory: ExpressionPanelMemory = remember { ExpressionPanelMemory() },
+    /** 放大镜：进搜索区（搜索区画在键盘主体上方，面板这时收起来，见 ExpressionSearchArea）。 */
     onSearchToggle: (() -> Unit)? = null,
-    /** 搜索态里正在拼的拼音（回显串）；没在拼时返回空串。在结果区里读，只让结果区跟着重组。 */
-    searchComposing: () -> String = { "" },
-    /** 搜索条输入框的焦点变化：交给服务层，和工具面板那个输入框同一条路。 */
-    onSearchFocusChange: ((Boolean) -> Unit)? = null,
-    /** 搜索里点了一条结果：字进应用（这时按键还指着搜索框，得走专路）。 */
-    onSearchPick: (String) -> Unit = {},
 ) {
-    var faces by remember { mutableStateOf(false) }
+    // 复位（收起键盘、换输入框）之后重新读一遍：面板可能还没离开界面，remember 不会自己重来。
+    val revision = memory.revision
+    var faces by remember(revision) { mutableStateOf(memory.faces) }
+    // 页签随时记回去：进搜索时面板要离开界面，回来还停在原来那一页。
+    SideEffect { memory.faces = faces }
     // 浮键跟表情格一样大：网格区域的宽高由表情页量到后报上来（切页不变），浮键和末尾留白都照它算。
     var gridWidthDp by remember { mutableStateOf(0f) }
     var gridHeightDp by remember { mutableStateOf(0f) }
@@ -89,86 +89,48 @@ fun EmojiKeyboardLayout(
         remember(gridWidthDp, gridHeightDp) { expressionFloatingMetrics(gridWidthDp, gridHeightDp) } else null
     val floatingBand = metrics?.band ?: 0.dp
     val context = LocalContext.current
-    // 搜索索引跟着面板走：面板出现时后台读表，离开一分钟后丢掉。搜索态进出、两页切换都不离开面板，
-    // 所以这里不会被一次搜索往复误触发（见 ExpressionSearch.scheduleRelease）。
+    // 搜索索引跟着面板预读：面板一出现就后台读表，进搜索时结果通常立刻就有。
+    // 搜索区自己守着它（ExpressionSearchArea），离开一分钟后丢掉。
     DisposableEffect(Unit) {
         ExpressionSearch.shared.load(context)
         onDispose { ExpressionSearch.shared.scheduleRelease(EXPRESSION_SEARCH_RELEASE_MS) }
     }
-    // 搜索态那一份状态：进搜索新建一份，退出即丢——搜索框的文字、一级二级的收窄都跟着清掉。
-    val search = remember(searchOpen) { ExpressionSearchQuery() }
-    // 字符 → 内置分类的反查表：面板打开时建一次，不跟着每次查询重建。
-    val categoryOf = remember { expressionCategoryTable() }
     Box(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor).padding(bottom = bottomPaddingDp.dp)) {
-        // 顶部一级行（模式页签 + 放大镜）两个页面共用，只画一次；二级的分类条由各页面自己画。
-        Column(Modifier.fillMaxSize()) {
-            ExpressionModeBar(
-                faces = faces,
-                searchOpen = searchOpen,
-                chosenKind = search.kind,
-                textColor = textColor,
-                accentColor = accentColor,
-                // 搜索态里页签是收窄、不是切页：切页会把另一页的分类与滚动位置弄丢（退出搜索要回得去）。
-                onSelectEmoji = {
-                    onHapticFeedback?.invoke()
-                    if (searchOpen) search.toggleKind(ExpressionKind.Emoji) else faces = false
-                },
-                onSelectKaomoji = {
-                    onHapticFeedback?.invoke()
-                    if (searchOpen) search.toggleKind(ExpressionKind.Kaomoji) else faces = true
-                },
-                onSearchToggle = { onHapticFeedback?.invoke(); onSearchToggle?.invoke() },
-            )
-            // 搜索态的二级行画在面板上：两页共用一条，跟着收窄到的那一类列分类（页自己的分类条这时不画）。
-            if (searchOpen) ExpressionSearchCategoryBar(
-                query = search,
-                pageKind = if (faces) ExpressionKind.Kaomoji else ExpressionKind.Emoji,
-                textColor = textColor,
-                accentColor = accentColor,
-                onPick = { onHapticFeedback?.invoke() },
-            )
-            // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），两页共用这一块。
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
-                    onCategoryFeedback = onHapticFeedback,
-                    picked = pickedKaomoji, floatingBand = floatingBand, searchOpen = searchOpen)
-                else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
-                    accentColor, onHapticFeedback, floatingBand, searchOpen) { widthDp, heightDp ->
-                    gridWidthDp = widthDp
-                    gridHeightDp = heightDp
-                }
-                // 结果盖在页上：两页都留着（分类、滚动位置回来才好复原），搜索态里它们什么都不画。
-                if (searchOpen) ExpressionSearchResults(
-                    query = search,
-                    composing = searchComposing,
-                    categoryOf = categoryOf,
+        // 复位（收起键盘、换输入框）之后从头开：页签、分类、滚到哪儿都重新读一遍。
+        key(revision) {
+            // 顶部一级行（模式页签 + 放大镜）两个页面共用，只画一次；二级的分类条由各页面自己画。
+            Column(Modifier.fillMaxSize()) {
+                ExpressionModeBar(
+                    faces = faces,
+                    searchOpen = false,
+                    chosenKind = null,
                     textColor = textColor,
-                    onPick = { result ->
-                        // 只有点到的这一条记进最近使用（和面板里直接点一样），搜到多少都不写回去。
-                        RecentUsageStore.record(context,
-                            if (result.kind == ExpressionKind.Emoji) RecentUsageStore.KEY_RECENT_EMOJIS
-                            else RecentUsageStore.KEY_RECENT_KAOMOJI, result.text)
-                        // 颜文字还记下刚上屏的这一串：删除时整串一起删。
-                        if (result.kind == ExpressionKind.Kaomoji) {
-                            if (pickedKaomoji.size >= 32) pickedKaomoji.removeFirst()
-                            pickedKaomoji.addLast(result.text)
-                        }
-                        onSearchPick(result.text)
+                    accentColor = accentColor,
+                    onSelectEmoji = {
+                        onHapticFeedback?.invoke()
+                        faces = false
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    onSelectKaomoji = {
+                        onHapticFeedback?.invoke()
+                        faces = true
+                    },
+                    onSearchToggle = { onHapticFeedback?.invoke(); onSearchToggle?.invoke() },
                 )
+                // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），两页共用这一块。
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
+                        onCategoryFeedback = onHapticFeedback, memory = memory,
+                        picked = pickedKaomoji, floatingBand = floatingBand)
+                    else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
+                        accentColor, onHapticFeedback, floatingBand, memory) { widthDp, heightDp ->
+                        gridWidthDp = widthDp
+                        gridHeightDp = heightDp
+                    }
+                }
             }
-            // 搜索条贴在面板最下面，也就是主键盘上沿：上面是结果区，再上面是二级、一级。
-            if (searchOpen) ExpressionSearchBar(
-                textColor = textColor,
-                onTextChange = { search.typed = it },
-                onFocusChange = { focused -> onSearchFocusChange?.invoke(focused) },
-                onClose = { onHapticFeedback?.invoke(); onSearchToggle?.invoke() },
-            )
         }
         // 删除和换行叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
-        // 搜索态面板底下是搜索条，浮键没地方待，收起来。
-        if (!searchOpen) metrics?.let { floating ->
+        metrics?.let { floating ->
             ExpressionFloatingKeys(
                 textColor = textColor,
                 metrics = floating,
@@ -195,16 +157,12 @@ private fun EmojiContent(
     onHapticFeedback: (() -> Unit)?,
     /** 右下角两个浮键压住的高度：末尾留出这么高，内容和浮键才不打架。 */
     floatingBand: Dp,
-    /** 搜索态：这一页换成结果区；滚到哪儿先记下（见 gridScroll），退出搜索回到原处。 */
-    searchOpen: Boolean,
+    /** 面板停在哪个分类、每页滚到哪儿：面板离开界面（进搜索）之前存在这里，回来照它复原。 */
+    memory: ExpressionPanelMemory,
     onGridArea: (Float, Float) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboardManager = remember { ClipboardManager.getInstance(context) }
-    // 搜索态网格会离开组合：搜索前滚到哪儿先记在这里（内容页不被搜索销毁），退出搜索回到原处。
-    // 左右切页被回收时不记，和原来一样从头开始。
-    val gridScroll = remember { mutableMapOf<Int, Pair<Int, Int>>() }
-    val searching = rememberUpdatedState(searchOpen)
     val allCategories by ExtensionManager.emojiCategoriesFlow.collectAsStateWithLifecycle()
     var recentEmojis by remember {
         mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_EMOJIS))
@@ -215,13 +173,17 @@ private fun EmojiContent(
         listOf(EmojiCategory(name = "最近使用", icon = "🕘", emojis = recentEmojis)) +
             allCategories.filter { !it.isPlugin } + allCategories.filter { it.isPlugin }
     }
-    // 打开时有最近使用就停在「最近使用」；还没有记录时才去第一个内置分类（笑脸）。
+    // 打开时停在上次那一页（分类可能被插件增减，按现在的页数夹一次）；没记过时有最近使用就停在「最近使用」，
+    // 还没有记录时才去第一个内置分类（笑脸）。
     val startOnRecent = remember { recentEmojis.isNotEmpty() }
-    val pager = rememberPagerState(initialPage = if (!startOnRecent && categories.size > 1) 1 else 0,
+    val restoredPage = memory.emojiPage.takeIf { it in categories.indices }
+    val pager = rememberPagerState(initialPage = restoredPage ?: if (!startOnRecent && categories.size > 1) 1 else 0,
         pageCount = { categories.size })
     var initialCategoryChosen by remember { mutableStateOf(startOnRecent || categories.size > 1) }
     val tabs = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 停在哪一页随时记回去：进搜索时面板要离开界面，回来还停在原来那个分类。
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { memory.emojiPage = it } }
     LaunchedEffect(categories.size) {
         if (!initialCategoryChosen && categories.size > 1) {
             pager.scrollToPage(1)
@@ -245,14 +207,12 @@ private fun EmojiContent(
         val updated = RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_EMOJIS, emoji)
         if (pager.settledPage != 0) recentEmojis = updated
     }
-    // 搜索态 pager 不在组合里：这时点分类不切，退出后还是进来前那个分类。
     val chooseCategory: (Int) -> Unit = { index ->
         onHapticFeedback?.invoke()
-        scope.launch { if (!searching.value) pager.animateScrollToPage(index) }
+        scope.launch { pager.animateScrollToPage(index) }
     }
     Column(Modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
-        // 搜索态：分类条画在面板上（两页共用一条，按收窄到的那一类列分类），这一页只留着自己的状态。
-        if (!searchOpen) ExpressionPanelBar {
+        ExpressionPanelBar {
             LazyRow(Modifier.weight(1f).testTag("emoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 itemsIndexed(categories) { index, category ->
@@ -282,9 +242,8 @@ private fun EmojiContent(
                 }
             }
         }
-        // 搜索态：网格不在组合里（结果区盖在面板上，见 EmojiKeyboardLayout），
-        // 当前滚到哪儿记在下面那份记录里，退出搜索回到原处。
-        if (!searchOpen) HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("emoji-pages")) { page ->
+        // 当前的分类页：进搜索时面板会离开界面，每页滚到哪儿都记在 memory 里，回来照它复原。
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("emoji-pages")) { page ->
             val category = categories[page]
             BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
                 val gridWidthDp = maxWidth.value
@@ -292,13 +251,14 @@ private fun EmojiContent(
                 // 浮键要知道一格表情多大：把量到的网格区域报上去，面板那边只算一次，切页不变。
                 SideEffect { onGridArea(gridWidthDp, gridHeightDp) }
                 val grid = emojiGridGeometry(gridWidthDp, gridHeightDp)
-                // 这一页滚到哪儿：搜索态这一页会离开组合，退出搜索照它回来（见 gridScroll）。
+                // 这一页滚到哪儿：从 memory 里接上，离开组合时记回去（面板让位给搜索时整块都会离开）。
+                val rememberedScroll = memory.emojiScrollAt(page)
                 val listState = rememberLazyListState(
-                    gridScroll[page]?.first ?: 0, gridScroll[page]?.second ?: 0)
+                    rememberedScroll?.first ?: 0, rememberedScroll?.second ?: 0)
                 DisposableEffect(listState) {
                     onDispose {
-                        if (searching.value) gridScroll[page] =
-                            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                        memory.rememberEmojiScroll(page, listState.firstVisibleItemIndex,
+                            listState.firstVisibleItemScrollOffset)
                     }
                 }
                 val pluginItems = category.emojiItems

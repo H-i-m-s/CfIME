@@ -30,6 +30,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/**
+ * 工具栏每一格在 root 坐标里的位置，按 item id 报出去：第一次长按提示要锚在剪贴板图标上方。
+ * 只读位置，不改外观；没人在意时为 null。
+ */
+internal val LocalToolbarActionBounds =
+    staticCompositionLocalOf<((String, Rect) -> Unit)?> { null }
+
 /** 长按两秒后拖动换位，松手保存；普通点按与横向浏览沿用原行为。 */
 @Composable
 internal fun ReorderableToolbar(
@@ -37,6 +44,7 @@ internal fun ReorderableToolbar(
     modifier: Modifier = Modifier, content: @Composable (ToolbarAction) -> Unit,
 ) {
     val ids = actions.map { it.item.id }
+    val reportBounds = LocalToolbarActionBounds.current
     var order by remember { mutableStateOf(ids) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var pointer by remember { mutableStateOf(Offset.Zero) }
@@ -134,7 +142,11 @@ internal fun ReorderableToolbar(
                 val action = actions.firstOrNull { it.item.id == id } ?: return@forEach
                 key(id) {
                     Box((if (needsScroll) Modifier.width(36.dp) else Modifier.weight(1f)).testTag("toolbar-slot")
-                        .onGloballyPositioned { bounds[id] = Rect(it.positionInRoot(), Size(it.size.width.toFloat(), it.size.height.toFloat())) },
+                        .onGloballyPositioned {
+                            val rect = Rect(it.positionInRoot(), Size(it.size.width.toFloat(), it.size.height.toFloat()))
+                            bounds[id] = rect
+                            reportBounds?.invoke(id, rect)
+                        },
                         contentAlignment = Alignment.Center) {
                         content(action)
                         // 拖动外框沿按钮胶囊描边，与按下、开启时的底色同尺寸。

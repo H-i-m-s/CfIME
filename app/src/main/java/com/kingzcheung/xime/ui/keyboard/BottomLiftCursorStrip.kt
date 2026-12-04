@@ -69,11 +69,12 @@ private const val BOTTOM_LIFT_ICON_MAX_DP = 24f
 
 /**
  * 这个动作有没有「长按另做一件事」，有的话提示气泡写什么。
- * 只有语言键有长按（弹系统输入法或语言方案列表）；剪贴板、语音、收起键盘在本仓库都没有长按。
+ * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；语音、收起键盘没有长按。
  */
 internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): String? = when (this) {
     BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
-    BottomLiftAction.CLIPBOARD, BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
+    BottomLiftAction.CLIPBOARD -> "长按进入常用语"
+    BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
 }
 
 /** 一个已经确定画在哪一侧的按钮：图标、无障碍描述、测试标记和要做的事。 */
@@ -110,6 +111,8 @@ internal fun BottomLiftSpacer(
     onSwitchLanguage: (() -> Unit)? = null,
     onOpenLanguageList: (() -> Unit)? = null,
     onOpenClipboard: (() -> Unit)? = null,
+    /** 剪贴板按钮长按：打开面板并落在常用语；null 时剪贴板没有长按。 */
+    onOpenFavorites: (() -> Unit)? = null,
     onToggleVoice: (() -> Unit)? = null,
     onHideKeyboard: (() -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
@@ -126,7 +129,7 @@ internal fun BottomLiftSpacer(
         }
         BottomLiftAction.CLIPBOARD -> onOpenClipboard?.let { click ->
             BottomLiftSlot(ToolbarButton.CLIPBOARD.icon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
-                onClick = click, onLongClick = null)
+                onClick = click, onLongClick = onOpenFavorites)
         }
         BottomLiftAction.VOICE -> onToggleVoice?.let { click ->
             BottomLiftSlot(ToolbarButton.VOICE.icon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",

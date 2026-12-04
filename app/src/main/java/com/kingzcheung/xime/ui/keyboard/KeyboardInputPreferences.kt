@@ -527,6 +527,8 @@ data class KeyboardInputPreferences(
         /** 左右槽位换了功能就各自加一，理由同上。 */
         const val BOTTOM_LIFT_LEFT_HINT_GEN_KEY = "bottom_lift_left_hint_gen"
         const val BOTTOM_LIFT_RIGHT_HINT_GEN_KEY = "bottom_lift_right_hint_gen"
+        /** 工具栏剪贴板图标的一次性长按提示看过没有；全局只提一次，读过就记下。 */
+        const val CLIPBOARD_FAVORITES_HINT_SEEN_KEY = "clipboard_favorites_hint_seen"
         /** 按住说话上滑取消，见 [voiceSwipeCancel]。 */
         const val VOICE_SWIPE_CANCEL_KEY = "voice_swipe_cancel"
         /** 按键区挡住屏幕边缘手势，见 [edgeGestureExclusion]。新键（11-20），读不到就是关。 */

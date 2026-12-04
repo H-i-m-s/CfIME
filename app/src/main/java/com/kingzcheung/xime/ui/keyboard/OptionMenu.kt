@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -273,6 +274,36 @@ internal fun Modifier.toolbarPressMenu(
             }
         }
     }
+
+/**
+ * 工具栏按钮按住不放直接做一件事（剪贴板长按进常用语）：点按照常，按住到长按时间就执行，松手才结束。
+ * 按住期间把工具栏两秒换位置的手势挡住（和长按列表同一个闸）；面板打开、这一层被换掉时
+ * 手势会被取消，闸也要在取消时放开（不然工具栏再也拖不动了）。
+ */
+internal fun Modifier.toolbarHoldAction(
+    source: androidx.compose.foundation.interaction.MutableInteractionSource,
+    onHold: () -> Unit,
+    onClick: () -> Unit,
+): Modifier = this.pointerInput(Unit) {
+    detectTapGestures(
+        onPress = { offset ->
+            val press = androidx.compose.foundation.interaction.PressInteraction.Press(offset)
+            source.tryEmit(press)
+            try {
+                val released = tryAwaitRelease()
+                source.tryEmit(if (released) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+                    else androidx.compose.foundation.interaction.PressInteraction.Cancel(press))
+            } finally {
+                ToolbarPressMenuGate.open = false
+            }
+        },
+        onLongPress = {
+            ToolbarPressMenuGate.open = true
+            onHold()
+        },
+        onTap = { onClick() },
+    )
+}
 
 /** 长按列表本身：插件的选项回来以后画在按钮下面，不接触摸（选哪行由按钮那里的手势算）。 */
 @Composable

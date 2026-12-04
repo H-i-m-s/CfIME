@@ -62,7 +62,8 @@ class VolcengineLiveSessionTest {
             }
         }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key",
-            "volc.seedasr.sauc.duration", { code, detail -> "HTTP $code $detail" }) { partials += it; firstPartial.countDown() }
+            "volc.seedasr.sauc.duration", { code, detail -> "HTTP $code $detail" },
+            onPartial = { partials += it; firstPartial.countDown() })
 
         val chunk = 3200 // 键盘 100 ms 一块
         val pcm = ByteArray(chunk * 7) { (it % 251).toByte() }
@@ -91,7 +92,7 @@ class VolcengineLiveSessionTest {
         server.replies = { index, _ -> if (index == 0) errorFrame(45000001L, """{"error":"invalid resource id"}""") else null }
         val partials = CopyOnWriteArrayList<String>()
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "key", "x",
-            { code, detail -> "HTTP $code $detail" }) { partials += it }
+            { code, detail -> "HTTP $code $detail" }, onPartial = { partials += it })
         repeat(4) { session.feed(ByteArray(3200)) }
         try {
             session.finish(5_000)
@@ -104,7 +105,7 @@ class VolcengineLiveSessionTest {
 
     @Test fun `没开口就取消不连服务器`() {
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key", "x",
-            { code, _ -> "HTTP $code" }) { }
+            { code, _ -> "HTTP $code" }, onPartial = { })
         session.feed(ByteArray(0))
         session.cancel()
         assertFalse(server.connected.await(300, TimeUnit.MILLISECONDS))

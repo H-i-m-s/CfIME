@@ -151,7 +151,7 @@ class SpeechRecognitionLanguageSessionTest {
 
     private class Fixture(preload: Boolean = true, initialKeepAlive: Boolean = true, duckMedia: Boolean = false) : AutoCloseable {
         val queue = LinkedBlockingQueue<Runnable>()
-        val delayed = CopyOnWriteArrayList<Pair<Runnable, Long>>()
+        val delayed = CopyOnWriteArrayList<Triple<Runnable, Long, Long>>()
         val backend = Backend()
         val onlineBackend = Backend()
         val anotherOnlineBackend = Backend()
@@ -189,7 +189,10 @@ class SpeechRecognitionLanguageSessionTest {
             val handler = mock<Handler>()
             whenever(handler.post(any())).thenAnswer { queue.put(it.getArgument(0)); true }
             whenever(handler.postDelayed(any(), any())).thenAnswer {
-                delayed += it.getArgument<Runnable>(0) to it.getArgument<Long>(1)
+                val delay = it.getArgument<Long>(1)
+                // 记下到期时刻：测试里没人替主线程的钟表跑，由下面的 runDueDelayed 推进。
+                delayed += Triple(it.getArgument<Runnable>(0), delay,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay))
                 true
             }
             doAnswer {
@@ -206,10 +209,26 @@ class SpeechRecognitionLanguageSessionTest {
                 onStateChange = {}, onError = { text, _ -> errors += text })
             if (preload) assertTrue(manager.preload())
         }
-        fun drain() { while (true) (queue.poll() ?: return).run() }
+        /** 推进已到点的延时任务：主线程在这里替 Robolectric 走一遍 postDelayed。 */
+        fun runDueDelayed() {
+            val now = System.nanoTime()
+            val due = delayed.filter { it.third <= now }
+            if (due.isEmpty()) return
+            delayed.removeAll(due)
+            due.forEach { it.first.run() }
+        }
+        fun drain() {
+            while (true) {
+                runDueDelayed()
+                (queue.poll() ?: return).run()
+            }
+        }
         fun await(timeoutSeconds: Long = 5, condition: () -> Boolean) {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-            while (!condition() && System.nanoTime() < deadline) queue.poll(20, TimeUnit.MILLISECONDS)?.run()
+            while (!condition() && System.nanoTime() < deadline) {
+                queue.poll(20, TimeUnit.MILLISECONDS)?.run()
+                runDueDelayed()
+            }
             drain()
             assertTrue("Timed out waiting for recording lifecycle", condition())
         }
@@ -349,7 +368,8 @@ class SpeechRecognitionLanguageSessionTest {
         f.session()
         assertEquals(listOf(3), f.mediaVolumes.toList())
         f.manager.stopRecognition()
-        assertEquals(listOf(3, 10), f.mediaVolumes.toList())
+        // 新语义：松手后再收 120 毫秒尾音才关麦、恢复媒体音量，声音要等它自己回来。
+        f.await { f.mediaVolumes.toList() == listOf(3, 10) }
     }
 
     private fun ByteArray.toShortSample(): Short = ((this[1].toInt() shl 8) or (this[0].toInt() and 0xFF)).toShort()
@@ -626,7 +646,7 @@ class SpeechRecognitionLanguageSessionTest {
         f.microphones.single().feed(801)
         f.await { f.microphones.single().reads.get() == 1 }
         f.manager.stopRecognition()
-        assertTrue(f.microphones.single().released.get())
+        f.await { f.microphones.single().released.get() }
         blockedStart.countDown()
         f.await { f.errors.isNotEmpty() && f.backend.completedStops.get() == 1 }
 

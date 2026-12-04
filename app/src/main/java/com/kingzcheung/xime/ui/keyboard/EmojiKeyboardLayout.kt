@@ -68,6 +68,10 @@ fun EmojiKeyboardLayout(
     /** 按下、抬起的音效与振动，同主键盘删除键。 */
     onKeyPressDown: ((String) -> Unit)? = null,
     onKeyRelease: ((String) -> Unit)? = null,
+    /** 右下角回车键的键面文字（发送、搜索、完成……）：跟主键盘回车取自同一处。 */
+    enterKeyText: String = "换行",
+    /** 回车键长按做的事：键面写着发送时换行，其余时候为空（长按不算点一下），同主键盘回车。 */
+    onEnterLongPress: (() -> Unit)? = null,
     pickedKaomoji: ArrayDeque<String> = remember { ArrayDeque() },
     /**
      * 面板停在哪儿（页签、分类、滚动位置）。面板为搜索让位时会整个离开界面，
@@ -151,7 +155,7 @@ fun EmojiKeyboardLayout(
                 }
             }
         }
-        // 删除和换行叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
+        // 删除和回车叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
         ExpressionFloatingKeys(
             textColor = textColor,
             metrics = metrics,
@@ -160,7 +164,12 @@ fun EmojiKeyboardLayout(
                 onPressDown = onKeyPressDown?.let { down -> { down("delete") } },
                 onRelease = onKeyRelease?.let { up -> { up("delete") } },
             ),
+            enterKeyText = enterKeyText,
             onEnter = { onEmojiSelect("enter") },
+            // 回车键跟主键盘回车同源：键面文字、按下抬起、长按换行都照那一套，动作名也是 "enter"。
+            enterPressDown = onKeyPressDown?.let { down -> { down("enter") } },
+            enterRelease = onKeyRelease?.let { up -> { up("enter") } },
+            enterLongPress = onEnterLongPress,
             // 网格左右各留 4dp，键的右边缘跟网格右边缘对齐；底边贴着网格底边。
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp),
         )

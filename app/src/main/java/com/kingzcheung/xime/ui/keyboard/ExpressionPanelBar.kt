@@ -7,10 +7,14 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,7 +61,7 @@ import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 /** 搜索态里那句提示、「最近」为空时那句提示用的都是主题字色的一半，这里说的是同一个色。 */
 private fun quietColor(textColor: Color): Color = textColor.copy(alpha = .5f)
 
-/** 表情、颜文字页右下角的两个浮键：删除在上、换行在下，叠成网格最右一列里的两格。 */
+/** 表情、颜文字页右下角的两个浮键：删除在上、回车在下，叠成网格最右一列里的两格。 */
 internal val ExpressionFloatingKeyGap = 2.dp
 
 /** 一列表情格的宽高：宽是一格的宽，高是网格的行高，键间距就是网格的行间距。 */
@@ -241,22 +245,30 @@ internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
 }
 
 /**
- * 表情、颜文字页右下角的浮键：删除在上、换行在下，贴网格区域的右下角，各占一格表情的地方。
+ * 表情、颜文字页右下角的浮键：删除在上、回车在下，贴网格区域的右下角，各占一格表情的地方。
  * 删除键跟主键盘那个删除键同源：点按、按住连删、左右拖滑删、上下滑清空/撤回都用同一套手势和同一份设置，
  * 上下滑绑哪个动作也读同一份判定（[deleteSwipeKey]），角标文字、隐藏开关、角标不透明度照主键盘。
- * 换行走 Shift+回车那条路（永远换行，不会因为「回车发送」把消息发出去）。
+ * 回车键跟主键盘那个回车同源：[enterKeyText] 就是主键盘键面上的那份文字（发送、搜索、完成……），
+ * 点一下按输入框动作走，「回车发送」开着、键面写着发送时就发送；那时长按才换行（[enterLongPress] 为空时长按不算点一下）。
  */
 @Composable
 internal fun ExpressionFloatingKeys(
     textColor: Color,
     metrics: ExpressionFloatingMetrics,
     delete: ExpressionDeleteActions,
+    /** 回车键的键面文字与无障碍描述，跟主键盘回车取自同一处。 */
+    enterKeyText: String,
     onEnter: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 回车键按下、抬起的音效与振动，同主键盘回车（动作名 "enter"）。 */
+    enterPressDown: (() -> Unit)? = null,
+    enterRelease: (() -> Unit)? = null,
+    /** 回车键长按做的事（键面写发送时换行）；为空时长按不做事。 */
+    enterLongPress: (() -> Unit)? = null,
 ) {
     Column(modifier.width(metrics.keyWidth), verticalArrangement = Arrangement.spacedBy(metrics.gap)) {
         ExpressionDeleteKey(metrics, textColor, delete)
-        ExpressionEnterKey(metrics, textColor, onEnter)
+        ExpressionEnterKey(metrics, textColor, enterKeyText, onEnter, enterPressDown, enterRelease, enterLongPress)
     }
 }
 
@@ -300,16 +312,39 @@ private fun ExpressionDeleteKey(
 /** 角标、预览上写的动作名：清空、撤回。 */
 private fun deleteSwipeActionName(key: String): String = if (key == "clear_all") "清空" else "撤回"
 
+/**
+ * 回车键：键面文字、按下反馈、长按换行都由调用方按主键盘回车那套给过来，这里只管画和收手势。
+ * 按下时底色变深（跟主键盘一样手指按着就是按下的样子），音效与振动也只在按下、抬起各给一次。
+ */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExpressionEnterKey(
     metrics: ExpressionFloatingMetrics,
     textColor: Color,
+    enterKeyText: String,
     onEnter: () -> Unit,
+    onPressDown: (() -> Unit)?,
+    onRelease: (() -> Unit)?,
+    onLongPress: (() -> Unit)?,
 ) {
-    ExpressionFloatingKey(metrics, Icons.AutoMirrored.Filled.KeyboardReturn, "换行", "expression-enter", textColor,
-        pressed = false, onClick = onEnter,
-        modifier = Modifier.combinedClickable(role = Role.Button, onClick = onEnter))
+    // 按下、抬起靠这个交互源报上来：按着是按下，抬起或取消都算松开。
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressDown by rememberUpdatedState(onPressDown)
+    val release by rememberUpdatedState(onRelease)
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { event ->
+            when (event) {
+                is PressInteraction.Press -> pressDown?.invoke()
+                is PressInteraction.Release, is PressInteraction.Cancel -> release?.invoke()
+            }
+        }
+    }
+    ExpressionFloatingKey(metrics, Icons.AutoMirrored.Filled.KeyboardReturn, enterKeyText, "expression-enter", textColor,
+        pressed = pressed, onClick = onEnter,
+        hint = enterKeyText,
+        modifier = Modifier.combinedClickable(interactionSource = interaction, indication = LocalIndication.current,
+            role = Role.Button, onLongClick = onLongPress, onClick = onEnter))
 }
 
 @Composable

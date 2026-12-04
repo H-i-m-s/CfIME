@@ -4131,11 +4131,9 @@ fun KeyboardView(
                         onKeyRelease = callbacks.onKeyRelease,
                         onEmojiSelect = { emoji ->
                             when (emoji) {
-                                // 表情面板右下角的换行键：和按住 Shift 点回车同一条路，永远换行，不会因为「回车发送」把消息发出去。
-                                "enter" -> {
-                                    onHapticFeedback?.invoke()
-                                    callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
-                                }
+                                // 表情面板右下角的回车键：走主键盘回车同一个按键入口、同一套判定，
+                                // 按输入框动作决定发送、换行还是搜索，也会受「回车发送」设置影响。
+                                "enter" -> callbacks.onKeyPress("enter", false)
                                 else -> {
                                     // 点表情、颜文字同点符号格子：出字时给按键音和振动，走主键盘同一套反馈
                                     // （开关、强度、厂商曲线一致）；以前这里只震不响（11-29「有的没有音效、有的没有震动」）。
@@ -4154,6 +4152,12 @@ fun KeyboardView(
                         bottomPaddingDp = renderedBottomPaddingDp,
                         modifier = panelMaterial.fillMaxWidth().fillMaxHeight(),
                         onHapticFeedback = onHapticFeedback,
+                        // 回车键的键面文字跟主键盘回车取自同一处：输入框动作决定它是发送、搜索还是换行。
+                        enterKeyText = state.enterKeyText,
+                        // 和主键盘回车一样：键面写着「发送」时长按换行（#169），其余时候长按不算点一下。
+                        onEnterLongPress = enterLongPressNewline(state.enterKeyText) {
+                            callbacks.onGestureAction?.invoke(GestureAction.COMMAND, CtrlShortcuts.SHIFT_ENTER_COMMAND)
+                        },
                         // 面板停在哪儿（页签、分类、滚动位置）存在面板外面：进搜索时面板要离开界面，回来照它复原。
                         memory = viewModel.expressionPanel,
                         // 放大镜：进搜索区（搜索区画在键盘主体上方，面板这时收起来）。

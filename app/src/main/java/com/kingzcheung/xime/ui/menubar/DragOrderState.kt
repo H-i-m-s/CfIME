@@ -32,17 +32,44 @@ internal class DragOrderState(val list: LazyListState, initial: List<String>, va
         original = order; hasMoved = false; dragging = id; top = item.offset.toFloat(); grabOffset = localY ?: item.size / 2f
     }
     fun drag(delta: Float) { hasMoved = hasMoved || delta != 0f; top += delta; moveAcrossCards() }
+
+    /** 换位判定用的锚点：手指在列表里的位置，夹到可视区内。
+     * 手指越过上下边界后锚点停在边界上，还能命中首尾那一行，换位不会因为手指出界而中断。
+     * edgeSpeed 用的是未夹紧的真实位置，滚动曲线不受影响。 */
+    private fun anchorY(): Float {
+        val info = list.layoutInfo
+        return (top + grabOffset).coerceIn(info.viewportStartOffset.toFloat(), info.viewportEndOffset.toFloat())
+    }
+
     private fun moveAcrossCards() {
         val id = dragging ?: return
-        val pointer = top + grabOffset
-        val item = list.layoutInfo.visibleItemsInfo.firstOrNull {
-            it.key != id && it.key in order && pointer >= it.offset && pointer <= it.offset + it.size
-        } ?: return
-        val from = order.indexOf(id); val to = order.indexOf(item.key)
-        if (from >= 0 && to >= 0 && (to > from && pointer >= item.offset + item.size / 2f ||
-                    to < from && pointer <= item.offset + item.size / 2f)) {
-            order = order.toMutableList().apply { add(to, removeAt(from)) }
-        }
+        val from = order.indexOf(id)
+        if (from < 0) return
+        val rows = list.layoutInfo.visibleItemsInfo.filter { it.key != id && it.key in order }
+        if (rows.isEmpty()) return
+        val anchor = anchorY()
+        // 锚点压在哪一行，就一帧把被拖行整段搬到那一行的位置，不逐格推进，手指走得快也不掉队。
+        // 锚点落在被拖行自己留下的空档里时，退到离它最近的一行。
+        val hit = rows.firstOrNull { anchor >= it.offset && anchor <= it.offset + it.size }
+            ?: rows.minByOrNull { if (anchor < it.offset) it.offset - anchor else anchor - it.offset - it.size }
+            ?: return
+        val to = order.indexOf(hit.key)
+        if (to < 0 || to == from) return
+        // 越过目标行中线才换，免得在两家交界处来回抖。
+        val middle = hit.offset + hit.size / 2f
+        val crossed = if (to > from) anchor >= middle else anchor <= middle
+        // 被拖行自己的槽一旦离开可视区就会被回收，指针手势随之作废、顺序被打回原样。
+        // 到这一步不再等中线，先把它挪回可见区。
+        if (!crossed && heldSlotVisible()) return
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    /** 被拖行此刻的槽位是否还和可视区相交。读的是实时布局：槽位已不在列表里，说明它被滚出了视口。 */
+    private fun heldSlotVisible(): Boolean {
+        val id = dragging ?: return true
+        val info = list.layoutInfo
+        val slot = info.visibleItemsInfo.firstOrNull { it.key == id } ?: return false
+        return slot.offset < info.viewportEndOffset && slot.offset + slot.size > info.viewportStartOffset
     }
     fun edgeSpeed(edge: Float): Float {
         if (dragging == null || !hasMoved) return 0f

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.delivery
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,6 +28,7 @@ object ImageForwarder {
 
     fun forward(context: Context, contentUri: Uri, packageName: String?): ForwardResult {
         val target = ImageForwardTarget.byPackage(packageName) ?: return ForwardResult.NoTarget
+        probeEntry(context, target)
         // 显式指定组件时系统不会替我们带授权，得自己先给；给不出去也不影响后面的启动尝试，
         // 但转发页会拿到一张读不出来的图，界面只会表现为发送失败，所以这一行必须能看见。
         runCatching {
@@ -41,7 +43,23 @@ object ImageForwarder {
                     FileLogger.w(TAG, "已把 $contentUri 交给 ${target.packageName}（${target.entryClass}）转发")
                     ForwardResult.Started(target)
                 },
-                onFailure = { ForwardResult.LaunchFailed(target, it) },
+                onFailure = {
+                    // 起不来时要能分清是类不存在、没导出权限，还是别的原因，否则只能干猜。
+                    FileLogger.w(TAG, "转发启动失败：${target.packageName}/${target.entryClass}", it)
+                    ForwardResult.LaunchFailed(target, it)
+                },
             )
+    }
+
+    /** 启动前先看一眼目标入口在不在、能不能被外部拉起，结果只写日志，不改变任何行为。 */
+    private fun probeEntry(context: Context, target: ImageForwardTarget) {
+        val name = ComponentName(target.packageName, target.entryClass)
+        val info = runCatching { context.packageManager.getActivityInfo(name, 0) }.getOrNull()
+        val verdict = when {
+            info == null -> "查不到（没装、类已改名，或清单里没声明对该包的可见性）"
+            !info.exported -> "存在但未导出，外部应用无法直接启动"
+            else -> "存在且可外部启动"
+        }
+        FileLogger.w(TAG, "转发入口探测：${target.packageName}/${target.entryClass} → $verdict")
     }
 }

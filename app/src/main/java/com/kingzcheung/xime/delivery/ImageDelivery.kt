@@ -55,7 +55,10 @@ internal interface DeliveryPorts {
  */
 internal class ImageDelivery(private val ports: DeliveryPorts) {
     fun deliver(content: InputContentInfo, packageName: String?): DeliveryResult {
-        if (ports.commit(content)) {
+        // QQ 系宿主对「提交内容」的回应是弹一张发不出去的确认页（它收下图片却停在那里），
+        // 对「外部分享」才是正常的选人流程。所以对在册宿主把转发提到最前面。
+        val forwardFirst = ImageForwardTarget.byPackage(packageName) != null
+        if (!forwardFirst && ports.commit(content)) {
             return DeliveryResult(DeliveryOutcome.Delivered, DeliveryChannel.COMMIT_CONTENT)
         }
         when (val forwarded = ports.forward(content.contentUri, packageName)) {
@@ -63,6 +66,10 @@ internal class ImageDelivery(private val ports: DeliveryPorts) {
                 return DeliveryResult(DeliveryOutcome.HandedOff(forwarded.target), DeliveryChannel.FORWARD)
             // 没装、没入口、起不来，对用户是同一件事：这一档过不去，接着往下试。
             ForwardResult.NoTarget, is ForwardResult.LaunchFailed -> Unit
+        }
+        // 转发都没成，再回头试提交：那是最后一根稻草，总比什么都不做要好。
+        if (forwardFirst && ports.commit(content)) {
+            return DeliveryResult(DeliveryOutcome.Delivered, DeliveryChannel.COMMIT_CONTENT)
         }
         // 先写再粘，且只写这一次：粘贴失败也不用重写，剪贴板里那张图还是好的。
         ports.copyToClipboard()

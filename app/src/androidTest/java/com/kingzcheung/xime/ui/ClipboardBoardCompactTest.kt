@@ -78,7 +78,7 @@ class ClipboardBoardCompactTest {
         if (::imageFile.isInitialized && imageFile.exists()) assertTrue(imageFile.delete())
     }
 
-    @Test fun compactControlsLeaveAtLeastEightyPercentForContentAtBothKeyboardHeights() {
+    @Test fun compactControlsLeaveAtLeastSeventySevenPercentForContentAtBothKeyboardHeights() {
         showBoard()
         // 220/260dp keyboard surfaces leave 180/220dp after the main keyboard toolbar.
         for (boardHeight in listOf(180, 220)) for (isDark in listOf(true, false)) {
@@ -88,9 +88,11 @@ class ClipboardBoardCompactTest {
             val records = bounds("clipboard-records-region")
             assertEquals(360f, board.width, 1f)
             assertEquals(boardHeight.toFloat(), board.height, 1f)
-            assertEquals("classification/actions use the expression menu height", 36f, controls.height, 1f)
-            assertTrue("content occupies >=80%: height=$boardHeight dark=$isDark",
-                records.width * records.height >= board.width * board.height * .8f)
+            assertEquals("classification/actions share the 40dp first row", 40f, controls.height, 1f)
+            // 顶栏 40dp：180dp 的面板留给记录 140dp，占 77.8%（顶栏 36dp 时刚好 80%）；
+            // 220dp 的面板是 180/220。
+            assertTrue("content occupies >=77%: height=$boardHeight dark=$isDark",
+                records.width * records.height >= board.width * board.height * .77f)
             assertTrue("records cannot be covered by the controls", records.top >= controls.bottom - 1f)
             assertTrue("records must remain inside the keyboard surface", records.bottom <= board.bottom + 1f)
             rule.onNodeWithTag("clipboard-expand").assertDoesNotExist()

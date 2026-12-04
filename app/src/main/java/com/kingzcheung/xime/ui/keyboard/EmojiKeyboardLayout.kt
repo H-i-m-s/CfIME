@@ -225,13 +225,14 @@ private fun EmojiContent(
                     val asset = category.pluginIcon?.assetName.takeIf { category.isPlugin && !samePlugin }
                     if (asset != null) {
                         // 只有图标的插件分类没有文字：选中照样用下方短横线，不再挂胶囊底。
-                        Column(Modifier.heightIn(min = PanelCategoryUnderlineItemHeight).testTag("emoji-category:$index")
+                        Column(Modifier.heightIn(min = PANEL_CATEGORY_ITEM_HEIGHT_DP.dp).testTag("emoji-category:$index")
                             .tolerantClick { chooseCategory(index) }
-                            .padding(horizontal = 4.dp, vertical = 3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            .padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center) {
                             AsyncImage(asset, category.name, Modifier.size(24.dp), contentScale = ContentScale.Fit)
-                            Box(Modifier.padding(top = PanelCategoryUnderlineGap).width(24.dp)
-                                .height(PanelCategoryUnderlineHeight)
+                            Box(Modifier.padding(top = PANEL_UNDERLINE_GAP_DP.dp).width(24.dp)
+                                .height(PANEL_UNDERLINE_THICKNESS_DP.dp)
                                 .clip(RoundedCornerShape(1.dp))
                                 .background(if (index == pager.currentPage) accentColor else Color.Transparent))
                         }

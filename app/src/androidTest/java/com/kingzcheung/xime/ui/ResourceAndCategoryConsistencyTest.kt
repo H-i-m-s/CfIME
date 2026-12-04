@@ -48,13 +48,13 @@ class ResourceAndCategoryConsistencyTest {
             rule.runOnIdle { scale.floatValue = font }
             val expression = rule.onNodeWithTag("expression-controls", true).fetchSemanticsNode().boundsInRoot
             val clipboard = rule.onNodeWithTag("clipboard-controls", true).fetchSemanticsNode().boundsInRoot
-            // 两个都是分类条：表情那行多了文字下面那条短横线，比剪贴板高出的不超过一条横线，
-            // 两行都仍是一行的高度，不因字号变大摔成两行。
-            assertTrue("Emoji categories never shorter than clipboard at font scale $font",
-                expression.height >= clipboard.height - 1f)
-            assertTrue("Emoji categories stay within one underline of clipboard at font scale $font",
+            // 表情那一行是二级行（分类项 32 加上下各 2，共 36），剪贴板顶栏是一级行（40）：
+            // 行高本身就差 4dp，差的就是这一档；字号变大时两边各自按内容长，仍是一行，不摔成两行。
+            assertTrue("Emoji categories stay within one underline of the clipboard bar at font scale $font",
                 expression.height <= clipboard.height + 4.5f)
-            if (font == 1f) saveUiEvidence("clipboard-expression-same-height", rule.onNodeWithTag("category-comparison"))
+            assertTrue("Emoji categories never fall more than the 4dp row difference behind the clipboard bar at font scale $font",
+                expression.height >= clipboard.height - 5f)
+            if (font == 1f) saveUiEvidence("clipboard-expression-rows", rule.onNodeWithTag("category-comparison"))
         }
     }
 

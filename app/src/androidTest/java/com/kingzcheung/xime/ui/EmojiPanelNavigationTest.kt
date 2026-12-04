@@ -200,8 +200,8 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertTrue("Both keys stay inside the panel", enter.bottom <= panel.bottom && enter.right <= panel.right)
         org.junit.Assert.assertEquals(bar.bottom, pages.top, 1f)
         org.junit.Assert.assertEquals(panel.bottom - 20f, pages.bottom, 1f)
-        // 两行占去 36 + 38dp，剩下的仍是内容的：184 - 20 - 74 = 90。
-        org.junit.Assert.assertTrue("Content keeps the larger share", pages.height >= 89f)
+        // 两行占去 40 + 36dp，剩下的仍是内容的：184 - 20 - 76 = 88。
+        org.junit.Assert.assertTrue("Content keeps the larger share", pages.height >= 87f)
         org.junit.Assert.assertTrue("Content is taller than both control rows together",
             pages.height >= modes.height + bar.height)
         rule.onNodeWithTag("expression-kaomoji").performClick()

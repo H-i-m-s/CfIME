@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -24,9 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.clipboard.AndroidPinyinInitials
@@ -50,6 +51,12 @@ internal const val EXPRESSION_SEARCH_DEBOUNCE_MS = 120L
 
 /** 面板离开组合后索引还留这么久：一分钟内再打开面板就不用重读表。 */
 internal const val EXPRESSION_SEARCH_RELEASE_MS = 60_000L
+
+/** 颜文字左右各留多少：量宽度时算进去，渲染时留出来，字不贴着格的边。 */
+private const val EXPRESSION_FACE_INSET_DP = 6f
+
+/** 颜文字缩字号的底：8sp 是还能看清的下限，缩到底仍放不下才交给省略号。 */
+private const val EXPRESSION_FACE_MIN_FONT_SIZE_SP = 8f
 
 /**
  * 搜索态里的那一份状态：搜索框已上屏的字、收窄到哪一类、哪个分类。
@@ -212,7 +219,7 @@ internal fun expressionSearchMerge(typed: String, letters: String): List<Express
     }
 }
 
-/** 结果的网格：列数、行高跟表情网格同一套算法，格子大小一致才好往下滚。 */
+/** 结果区：Emoji 一条一格，颜文字按量出来的宽占整数格；格宽、行高跟表情网格同一套算法。 */
 @Composable
 private fun SearchResultGrid(
     results: List<ExpressionResult>,
@@ -222,46 +229,79 @@ private fun SearchResultGrid(
 ) {
     BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 4.dp)) {
         val grid = emojiGridGeometry(maxWidth.value, maxHeight.value)
-        val gap = 2f
-        val cellWidth = ((maxWidth.value - gap * (grid.columns - 1)) / grid.columns).coerceAtLeast(1f)
-        LazyVerticalGrid(GridCells.Fixed(grid.columns),
-            modifier = Modifier.fillMaxSize().testTag("expression-search-results"),
-            verticalArrangement = Arrangement.spacedBy(gap.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap.dp)) {
-            items(results, key = { "${it.kind}:${it.text}" }) { result ->
-                SearchResultCell(result, cellWidth, grid.rowHeightDp, textColor) { onPick(result) }
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val faceStyle = remember(PANEL_LABEL_SIZE_SP, PANEL_LABEL_LINE_HEIGHT_SP) {
+            TextStyle(fontSize = PANEL_LABEL_SIZE_SP.sp, lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp)
+        }
+        // 每条颜文字在固定 15sp 下量一次宽，表情不量（固定一格）。
+        // 结果上千条，这几项不变就不重量：换输入（结果变了）、改字号、改密度才重测。
+        val faceWidths = remember(results, faceStyle, density) {
+            results.map { result ->
+                if (result.kind == ExpressionKind.Kaomoji)
+                    measurer.measure(result.text, faceStyle, softWrap = false, maxLines = 1).size.width
+                else 0
             }
+        }
+        val gapPx = with(density) { EXPRESSION_FLOW_GAP_DP.dp.toPx() }
+        val insetPx = with(density) { (EXPRESSION_FACE_INSET_DP * 2f).dp.toPx() }
+        val cellWidthDp = ((maxWidth.value - EXPRESSION_FLOW_GAP_DP * (grid.columns - 1)) / grid.columns)
+            .coerceAtLeast(1f)
+        val cellPx = with(density) { cellWidthDp.dp.toPx() }
+        val spans = remember(faceWidths, cellPx, gapPx, insetPx, grid.columns) {
+            faceWidths.map { width -> expressionFlowSpan(width.toFloat(), cellPx, gapPx, insetPx, grid.columns) }
+        }
+        ExpressionFlowGrid(results, spans, grid.columns, cellWidthDp, grid.rowHeightDp,
+            modifier = Modifier.fillMaxSize().testTag("expression-search-results"),
+            key = { "${it.kind}:${it.text}" }) { cellModifier, index, result, span ->
+            // 这一格占 span 格：格宽乘格数，加上自己盖住的那几道缝，扣掉两侧内边距才是字能用的宽。
+            // 和网格算格宽用的是同一个式子，量好能放下的宽不会凭空少一两像素。
+            val availablePx = (with(density) {
+                (cellWidthDp * span + EXPRESSION_FLOW_GAP_DP * (span - 1)).dp.toPx()
+            } - insetPx).coerceAtLeast(1f)
+            SearchResultCell(cellModifier, result, span >= grid.columns, availablePx,
+                faceWidths[index], grid.rowHeightDp, textColor) { onPick(result) }
         }
     }
 }
 
-/** 一格结果：点一下上屏。表情不铺底，一串符号（颜文字）铺一层淡底，长串看得出是一块。 */
+/** 一条结果：点一下上屏。表情不铺底；颜文字铺一层淡底，占了几格也看得出是一块。 */
 @Composable
 private fun SearchResultCell(
+    modifier: Modifier,
     result: ExpressionResult,
-    cellWidthDp: Float,
+    /** 已经占满整行：到这一步还宽不下，才允许缩字号。 */
+    fullWidth: Boolean,
+    /** 这条能用的宽（已扣掉两侧内边距），像素。 */
+    availableWidthPx: Float,
+    /** 15sp 下量出来的宽，像素。 */
+    measuredWidthPx: Int,
     rowHeightDp: Float,
     textColor: Color,
     onClick: () -> Unit,
 ) {
     val face = result.kind == ExpressionKind.Kaomoji
-    Box(Modifier.height(rowHeightDp.dp).clip(RoundedCornerShape(4.dp))
+    // 表情沿用表情面板那套：格高的 0.45，夹在 22..36sp。
+    val emojiFontSize = (rowHeightDp * 0.45f).coerceIn(22f, 36f)
+    // 颜文字固定 15sp，宽了靠多占格子；只有占满整行仍宽不下时，才按「能用的宽 / 量出来的宽」等比缩。
+    val fitted = PANEL_LABEL_SIZE_SP * availableWidthPx / measuredWidthPx.coerceAtLeast(1)
+    val shrink = face && fullWidth && fitted < PANEL_LABEL_SIZE_SP
+    val fontSize = when {
+        !face -> emojiFontSize
+        shrink -> fitted.coerceAtLeast(EXPRESSION_FACE_MIN_FONT_SIZE_SP)
+        else -> PANEL_LABEL_SIZE_SP
+    }
+    // 缩到 8sp 这一底仍然宽不下，才用省略号。
+    val truncated = shrink && fitted < EXPRESSION_FACE_MIN_FONT_SIZE_SP
+    Box(modifier.height(rowHeightDp.dp).clip(RoundedCornerShape(4.dp))
         .background(if (face) textColor.copy(alpha = .08f) else Color.Transparent)
         .tolerantClick(onClick = onClick)
-        .padding(horizontal = 2.dp).testTag("expression-result:${result.text}"),
+        .padding(horizontal = if (face) EXPRESSION_FACE_INSET_DP.dp else 2.dp)
+        .testTag("expression-result:${result.text}"),
         contentAlignment = Alignment.Center) {
-        Text(result.text, color = textColor,
-            fontSize = expressionCellFontSize(result.text, cellWidthDp, rowHeightDp).sp,
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(result.text, color = textColor, fontSize = fontSize.sp,
+            lineHeight = if (face) PANEL_LABEL_LINE_HEIGHT_SP.sp else TextUnit.Unspecified,
+            maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+            overflow = if (truncated) TextOverflow.Ellipsis else TextOverflow.Clip)
     }
-}
-
-/**
- * 一格放多大的字：按字数估，一个字的宽算字号的一半——一格放得下这么多字的字号就是格宽乘二除以字数。
- * 短的（表情）封顶到表情格那么大，长的（颜文字）一路收到 8sp，再放不下就交给省略号。不量字宽、不反复排版。
- */
-internal fun expressionCellFontSize(text: String, cellWidthDp: Float, rowHeightDp: Float): Float {
-    val fitted = cellWidthDp * 2f / text.length.coerceAtLeast(1)
-    val biggest = (rowHeightDp * 0.5f).coerceIn(18f, 34f)
-    return fitted.coerceIn(8f, biggest)
 }

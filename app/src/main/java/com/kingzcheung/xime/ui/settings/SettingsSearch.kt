@@ -389,6 +389,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 智能 › 智能联想
         SettingsSearchEntry("启用智能联想", prediction, SettingsRoutes.SmartPrediction, "联想 开关 预测 基础联想"),
         SettingsSearchEntry("候选跟着前文排", prediction, SettingsRoutes.SmartPrediction, "前文 上文 上下文 上一个词 候选排序 排序 句子中间 光标前 接上文 关掉", section = "功能开关"),
+        SettingsSearchEntry("候选跟着我的选择变", prediction, SettingsRoutes.SmartPrediction, "选择 选词 学我的 常用词 排序 搭配 习惯 学习 偏好 改过 往前提 关掉", section = "功能开关"),
         SettingsSearchEntry("空格上屏联想候选", prediction, SettingsRoutes.SmartPrediction, "空格 联想 上屏", section = "功能开关"),
         SettingsSearchEntry("退格直接删字", gestures, gesturePage, "退格 删除 删除键 删字 联想 收起联想 按两下 清空 正文 上滑 下滑 滑动清空时跳过联想 跳过联想", section = "删除键"),
         SettingsSearchEntry("删字后给同音字", gestures, gesturePage, "退格 删除 删除键 删错 恢复 撤销 同音字 纠错", section = "删除键"),

@@ -647,6 +647,28 @@ internal object SentenceEditPairLearning {
     fun forgetWord(rimeUserDir: File, word: String): Boolean =
         defaultStore.forgetWord(rimeUserDir, word)
 
+    /**
+     * 文件里选择证据（`:sel` 组）的行数，供设置页显示「已学搭配」：只数字段，不建记录。文件不存在或读不了返回 null。
+     * 可能正在被原子替换，读到旧文件或新文件都是完整的一份。放 IO 线程调。
+     */
+    fun selectionRowCount(rimeUserDir: File): Int? {
+        val file = File(rimeUserDir, FILE_NAME)
+        if (!file.isFile) return null
+        return runCatching {
+            file.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+                var count = 0
+                for (raw in lines) {
+                    val line = raw.trimEnd('\r', '\n')
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val at = line.indexOf('\t')
+                    // 第一列是组名：`:sel` 结尾的是选择证据，改字行是 full / dp。
+                    if (at > 0 && line.substring(0, at).endsWith(SELECTION_GROUP_SUFFIX)) count++
+                }
+                count
+            }
+        }.getOrNull()
+    }
+
     fun takeConfirmedEdits(
         sessionId: Long,
         committedText: String,

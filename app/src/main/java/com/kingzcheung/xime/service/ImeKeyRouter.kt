@@ -3276,6 +3276,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      */
     private fun recordCandidateSelectionEvidence(index: Int, snapshot: CandidateState, chosenWord: String, isT9: Boolean) {
         if (isT9) return
+        // 「候选跟着我的选择变」关着就什么都不记：连待确认项也不留，下次上屏不会凭空多出一行。
+        if (!SettingsPreferences.isCandidateSelectionBiasEnabled(service)) return
         if (index <= 0 || chosenWord.isEmpty()) return
         if (!service.isChineseMode) return
         if (com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()) return

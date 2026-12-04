@@ -129,6 +129,8 @@ object SettingsPreferences {
     const val KEY_SMART_PREDICTION_ENABLED = "smart_prediction_enabled"
     /** 候选跟着前文排（默认开）：26 键、双拼、14 键用光标前的文字排序，见 isCandidateLeftContextEnabled。 */
     const val KEY_CANDIDATE_LEFT_CONTEXT = "cyime_candidate_left_context"
+    /** 候选跟着我的选择变（默认开）：同上文下常选的词提前，见 isCandidateSelectionBiasEnabled。 */
+    const val KEY_CANDIDATE_SELECTION_BIAS = "cyime_candidate_selection_bias"
     private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     internal const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
     /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 迁移旧值。 */
@@ -1125,6 +1127,18 @@ object SettingsPreferences {
 
     fun setCandidateLeftContextEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_LEFT_CONTEXT, enabled).apply()
+    }
+
+    /**
+     * 候选跟着我的选择变（默认开）：同一个上文下、用户没选首选词而选过的那个词，排候选时往前靠（至少选过两次才生效）。
+     * 关掉只是停用：写入端不再记新的，引擎也不再读；已经学到的搭配留在文件里，重新打开继续生效。
+     */
+    fun isCandidateSelectionBiasEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_CANDIDATE_SELECTION_BIAS, true)
+    }
+
+    fun setCandidateSelectionBiasEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_SELECTION_BIAS, enabled).apply()
     }
     
     

@@ -115,9 +115,12 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     config->GetBool("t9/left_context", &t9_use_left_context_);
     config->GetDouble("t9/context_history_margin", &t9_context_history_margin_);
     config->GetBool("t9/selection_bias", &t9_selection_bias_);
-    // The app's setting 候选跟着前文排 (the session option _cyime_left_context_off): t9/left_context stays the schema's
-    // master switch, and the setting can only turn the history off; both off means off. Read after the schema's value,
-    // so that what the app writes is never overturned by a schema that names t9/left_context.
+    // Two settings of the app can only turn things off, never on, and are read after the schema's own value so that a
+    // schema naming the key cannot overturn them.
+    // 候选跟着我的选择变 (_cyime_selection_bias_off): t9/selection_bias stays the schema's switch; the rows themselves
+    // stay in the file, so turning the setting back on picks them up again.
+    if (context && context->get_option("_cyime_selection_bias_off")) t9_selection_bias_ = false;
+    // 候选跟着前文排 (_cyime_left_context_off): t9/left_context stays the schema's master switch; both off means off.
     if (context && context->get_option("_cyime_left_context_off")) t9_use_left_context_ = false;
     config->GetDouble("t9/rescore_rime_weight", &t9_rescore_rime_weight_);
     config->GetDouble("t9/tail_correction_margin", &t9_tail_correction_margin_);

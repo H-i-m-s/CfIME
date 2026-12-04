@@ -20,6 +20,8 @@ data class SmartPredictionUiState(
     val cacheSize: Int = 0,
     val observations: Long = 0,
     val profileSize: Int = 0,
+    /** 已学到的搭配（配对文件里 `:sel` 组的行数）；null = 还没读到 / 读不了，界面显示「—」。 */
+    val selectionPairs: Int? = null,
     val learningStatus: String = "",
     val isSaving: Boolean = false,
     val isLoading: Boolean = false,
@@ -53,8 +55,15 @@ class SmartPredictionSettingsViewModel(application: Application) : AndroidViewMo
 
     private suspend fun updateLearningCounts() {
         val data = withContext(Dispatchers.IO) { AssociationManager.learningData(context) }
+        // 已学搭配：读配对文件里选择证据的行数。异步（IO）、失败算「不知道」，界面显示「—」，不卡设置页。
+        val selectionPairs = withContext(Dispatchers.IO) {
+            runCatching {
+                com.kingzcheung.xime.service.SentenceEditPairLearning.selectionRowCount(
+                    com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context))
+            }.getOrNull()
+        }
         _uiState.update { it.copy(cacheSize = data.uniqueSequences, observations = data.observations,
-            profileSize = data.continuations.size) }
+            profileSize = data.continuations.size, selectionPairs = selectionPairs) }
     }
 
     /** 操作自己要换成功提示时写这里（比如导入的是文字文件），null 用 learningOperation 的默认提示。 */

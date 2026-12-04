@@ -155,6 +155,7 @@ class XmlManager(private val context: Application) {
                     "columns" to it.columns,
                     "itemHeightDp" to it.itemHeightDp,
                     "group" to it.group,
+                    "groupName" to it.groupName,
                     "panel" to it.panel
                 )
             }
@@ -216,6 +217,8 @@ class XmlManager(private val context: Application) {
                             itemHeightDp = (m["itemHeightDp"] as? Number)?.toInt(),
                             group = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
                                 .normalizeGroup(m["group"] as? String),
+                            groupName = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
+                                .normalizeGroup(m["groupName"] as? String),
                             panel = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
                                 .normalizePanel(m["panel"] as? String)
                         )

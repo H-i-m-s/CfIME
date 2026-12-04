@@ -42,6 +42,11 @@ constexpr double kContextPairTier1MaxDeficit = -3.0;
 constexpr double kContextPairTier2MinScore = 2.5;
 constexpr int kContextPairTier2MinSessions = 2;
 constexpr double kContextPairTier2MinBias = 1.0;
+// What one selection row may lend a word (t9/selection_bias): the single-side cap, so one context's preference never
+// outweighs a clear word-model difference. `kSelectionMinSessions`: a selection row needs the table's session gate
+// (the same two confirmations Tier 2 asks for), so one pick is not yet a habit.
+constexpr double kSelectionBiasCap = kContextPairBiasCapSingle;
+constexpr int kSelectionMinSessions = kContextPairTier2MinSessions;
 
 struct ContextPairRecord {
   string schema_group;  // "dp" for double pinyin, "full" for full pinyin; the two never share scores.
@@ -160,6 +165,39 @@ PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
   if (has_both) return best_both;
   if (has_single) return best_single;
   return empty;
+}
+
+// What the selection rows say about `word` after `left`: the app writes a row when the user picked a word over the
+// one the menu put first, with the text before that word as its left side and nothing on the right. A row answers when
+// this text ends with its left side and this word is the side with the higher decayed score, confirmed in at least
+// kSelectionMinSessions sessions; the answer is the log of the two sides' scores, capped at the single-side cap. The
+// longest matching left side wins, as in EvalPairBias above, and rows of the other pinyin scheme never answer.
+//
+// Only the rows selected from a snapshot by the caller are looked at (see T9RescoreSentencesWith): every word of
+// every sentence asks, so the group is filtered once per pass instead of per word.
+double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
+                         int64_t now_ms) {
+  double best_bias = 0.0;
+  size_t best_len = 0;
+  bool found = false;
+  for (const ContextPairRecord* rec : rows) {
+    const bool word_is_a = rec->word_a == word;
+    if (!word_is_a && rec->word_b != word) continue;
+    if (!EndsWith(left, rec->left_ctx)) continue;
+    const int sessions = word_is_a ? rec->sessions_a : rec->sessions_b;
+    if (sessions < kSelectionMinSessions) continue;
+    const double decay = ContextPairDecay(now_ms - rec->updated_at_ms);
+    const double n_word = (word_is_a ? rec->score_a : rec->score_b) * decay;
+    const double n_other = (word_is_a ? rec->score_b : rec->score_a) * decay;
+    if (!(n_word > n_other)) continue;
+    const double bias = std::min(kSelectionBiasCap, std::log((1.0 + n_word) / (1.0 + n_other)));
+    if (!found || rec->left_ctx.size() > best_len) {
+      found = true;
+      best_len = rec->left_ctx.size();
+      best_bias = bias;
+    }
+  }
+  return found ? best_bias : 0.0;
 }
 
 // What the table lends a typed variant against the corrected sentence it was built from. Both sentences spell one
@@ -1111,6 +1149,25 @@ T9StartState T9LeftContextStart(const T9NgramModel* ngram, const string& context
   return {prev2, prev1, true};
 }
 
+// The last three Han characters of what the app put on the engine ("\x1e" + the text before the cursor), stopping at
+// the first character that is not one; nothing usable is empty. The window a selection row is written from on the
+// Kotlin side (three characters, same stop rule).
+string T9LeftContextTail(const string& context) {
+  if (context.empty() || context[0] != '\x1e') return string();
+  const string text = context.substr(1);
+  auto run = text.end();
+  size_t chars = 0;
+  while (chars < 3) {
+    if (run == text.begin()) break;
+    auto at = run;
+    const uint32_t c = utf8::unchecked::prior(at);
+    if (!((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3007)) break;
+    run = at;
+    ++chars;
+  }
+  return string(run, text.end());
+}
+
 // How far the history's first choice is ahead of the one the same scoring makes without it: the difference of their
 // word-model scores (ln P(text), the value the chain ends at, poet positions included), the quantity
 // t9/context_history_margin is a threshold on. A sentence this pass never scored says nothing either way.
@@ -1123,9 +1180,12 @@ double T9HistoryGap(const std::unordered_map<string, double>& scores, const stri
 
 // The body of both passes below: one choice among `sentences`, every sentence scored with `begin` as the first
 // word's history. With `trace`, each sentence it scores is recorded there by its text, which is where the margin reads
-// the two first choices from.
+// the two first choices from. `selection_bias_on` (t9/selection_bias) and `host_left` (the three Han characters before
+// the composition, empty when unknown) are the pair the selection rows are matched with; with either missing the
+// bias is never computed and the scoring is the one there was before it existed.
 void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
-                            const T9StartState& begin, size_t keys_per_syllable, double rime_weight,
+                            const T9StartState& begin, bool selection_bias_on, const string& host_left,
+                            size_t keys_per_syllable, double rime_weight,
                             double tail_correction_margin, double slip_margin, int initials_choices,
                             double initials_margin, const string& initials_first, double near_penalty, Poet* poet,
                             const WordGraph* sentence_graph, int max_sentences, double cutoff,
@@ -1381,8 +1441,55 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
       const auto& words = sentence.components();
       return std::count_if(words.begin(), words.end(), [](const DictEntry& word) { return word.near_homophone; });
     };
+    // Selection evidence (t9/selection_bias): the words the user picked over the first candidate in the same context.
+    // The rows of this scheme's selection group are gathered once (every word of every sentence asks), and each word of
+    // a sentence asks about the three Han characters right before it: inside the sentence, or for the first word the
+    // text the host held before the composition. The sum is capped at the single-side bias, so a sentence full of such
+    // words still cannot outweigh a clear difference of the word model. It is part of `total`, so the typed choice, the
+    // built sentences and the correction margins all read one and the same number.
+    vector<const ContextPairRecord*> selection_rows;
+    if (selection_bias_on) {
+      const string selection_group = pair_schema_group + ":sel";
+      for (const auto& rec : pair_records)
+        if (!rec.left_ctx.empty() && rec.schema_group == selection_group) selection_rows.push_back(&rec);
+    }
+    const int64_t selection_now_ms = selection_rows.empty() ? 0 : NowEpochMs();
+    auto selection_bias = [&](const Sentence& sentence) {
+      if (selection_rows.empty()) return 0.0;
+      const string& text = sentence.text();
+      double sum = 0.0;
+      size_t byte = 0;
+      bool first = true;
+      for (const auto& word : sentence.components()) {
+        const size_t from = byte;
+        byte += word.text.size();
+        const bool at_start = first;
+        first = false;
+        if (word.text.empty()) continue;
+        string left;
+        if (at_start) {
+          left = host_left;
+        } else {
+          for (size_t i = from; i > 0 && left.size() < 9;) {
+            auto at = text.begin() + static_cast<std::ptrdiff_t>(i);
+            utf8::unchecked::prior(at);
+            const size_t begin = static_cast<size_t>(at - text.begin());
+            const string ch = text.substr(begin, i - begin);
+            // The window stops at the first character that is not a single Han character, as the row was written.
+            if (!IsSingleHanChar(ch)) break;
+            left.insert(0, ch);
+            i = begin;
+          }
+        }
+        if (left.empty()) continue;
+        sum += EvalSelectionBias(selection_rows, left, word.text, selection_now_ms);
+        if (sum >= kSelectionBiasCap) return kSelectionBiasCap;
+      }
+      return sum;
+    };
     auto total = [&](const Sentence& sentence) {
-      return score(sentence) + rime_weight * sentence.weight() - near_penalty * near_words(sentence);
+      return score(sentence) + rime_weight * sentence.weight() - near_penalty * near_words(sentence) +
+             selection_bias(sentence);
     };
     deque<an<Sentence>> pool;
     for (const auto& sentence : *sentences)
@@ -1606,7 +1713,8 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
 }  // namespace
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
-                        const string& left_context, bool left_context_on, double context_history_margin,
+                        const string& left_context, bool left_context_on, bool selection_bias_on,
+                        double context_history_margin,
                         size_t keys_per_syllable, double rime_weight, double tail_correction_margin,
                         double slip_margin, int initials_choices, double initials_margin,
                         const string& initials_first, double near_penalty, Poet* poet,
@@ -1626,14 +1734,20 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   const T9StartState start = left_context_on && q.start == 0
                                  ? T9LeftContextStart(ngram, left_context, ngram_sentence_start)
                                  : none;
+  // Selection evidence (t9/selection_bias) is matched against the text before the composition, so it needs the same
+  // history this function is already given: with either switch off, or a sentence that does not start at the beginning
+  // of the input, it is never looked at.
+  const bool selection_bias = selection_bias_on && left_context_on && q.start == 0;
+  const string host_left = selection_bias ? T9LeftContextTail(left_context) : string();
   // The n-best is judged first without any history: that pass is what this function did before the history existed,
   // and its result stands unless the history wins by more than `context_history_margin`. Without a usable history
   // there is only that pass, so every exit below runs the same code on the same numbers as before.
   const deque<an<Sentence>> nbest = *sentences;
-  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, none, keys_per_syllable, rime_weight, tail_correction_margin,
-                         slip_margin, initials_choices, initials_margin, initials_first, near_penalty, poet,
-                         sentence_graph, max_sentences, cutoff, exact_sentence, rime_best, sentences, slip_only,
-                         runners_up, built, built_rime_weight, stray_decided, built_fuzzy, fuzzy_penalty, nullptr);
+  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, none, selection_bias, host_left, keys_per_syllable, rime_weight,
+                         tail_correction_margin, slip_margin, initials_choices, initials_margin, initials_first,
+                         near_penalty, poet, sentence_graph, max_sentences, cutoff, exact_sentence, rime_best, sentences,
+                         slip_only, runners_up, built, built_rime_weight, stray_decided, built_fuzzy, fuzzy_penalty,
+                         nullptr);
   if (!start.started || sentences->empty()) return;
   const deque<an<Sentence>> reference = *sentences;
   const bool reference_stray = stray_decided ? *stray_decided : false;
@@ -1642,11 +1756,11 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   vector<std::pair<double, an<Sentence>>> history_runners;
   std::unordered_map<string, double> history_scores;
   *sentences = nbest;
-  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, start, keys_per_syllable, rime_weight, tail_correction_margin,
-                         slip_margin, initials_choices, initials_margin, initials_first, near_penalty, poet,
-                         sentence_graph, max_sentences, cutoff, exact_sentence, rime_best, sentences, slip_only,
-                         runners_up ? &history_runners : nullptr, built, built_rime_weight, stray_decided, built_fuzzy,
-                         fuzzy_penalty, &history_scores);
+  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, start, selection_bias, host_left, keys_per_syllable,
+                         rime_weight, tail_correction_margin, slip_margin, initials_choices, initials_margin,
+                         initials_first, near_penalty, poet, sentence_graph, max_sentences, cutoff, exact_sentence,
+                         rime_best, sentences, slip_only, runners_up ? &history_runners : nullptr, built,
+                         built_rime_weight, stray_decided, built_fuzzy, fuzzy_penalty, &history_scores);
   // Only another first choice, ahead of the one above by more than the margin under this pass's own scoring, may move
   // the result. Everything else is the pass without history, unchanged.
   const bool moved = !sentences->empty() && sentences->front()->text() != reference.front()->text() &&

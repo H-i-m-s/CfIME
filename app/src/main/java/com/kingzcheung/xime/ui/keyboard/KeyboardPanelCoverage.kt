@@ -6,17 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 
 /**
  * Fullscreen handwriting reports its control footer here (window coordinates, null when hidden)
@@ -85,20 +81,3 @@ internal fun Modifier.excludeRevealedKeyboardPanels(
  */
 internal fun Modifier.blockCoveredKeyboardTouches(covered: Boolean): Modifier =
     if (covered) clipToBounds() else this
-
-/**
- * 搜索态的表情面板只占键盘上方那一截：[reserveDp] 就是那一截，主键盘连同它的候选栏按原来的高度
- * 贴着底边往下摆。不这么做，窗口为面板长高的那一截会把按键一起拉长（和剪贴板搜索结果那处注释说的
- * 「键被拉进结果里」是同一件事）。面板比键盘矮时，露出来的正好是主键盘自己。
- */
-internal fun Modifier.keyboardPinnedUnderPanel(pinned: Boolean, reserveDp: Int): Modifier =
-    if (!pinned) this else composed {
-        val reservePx = with(LocalDensity.current) { reserveDp.dp.roundToPx() }
-        layout { measurable, constraints ->
-            val height = (constraints.maxHeight - reservePx).coerceAtLeast(0)
-            val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-            layout(constraints.constrainWidth(placeable.width), constraints.maxHeight) {
-                placeable.placeRelative(0, constraints.maxHeight - placeable.height)
-            }
-        }
-    }

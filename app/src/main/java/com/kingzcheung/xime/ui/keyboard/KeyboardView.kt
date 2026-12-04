@@ -96,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kingzcheung.xime.expression.ExpressionKind
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
@@ -1076,11 +1077,6 @@ fun KeyboardView(
             imageSlot = backgroundImageSlot)
         .splitGapCutout(splitKeyboardGap)
     val panelMaterial = Modifier.inheritKeyboardBackground(!state.handwritingExpanded)
-    // 搜索态表情面板的高度：容器总高减去主键盘高度，也就是键盘上方这一整截。面板自己已有的那一截
-    // （表情面板能按百分比放大）加上搜索向上要来的那一截（见 ExpressionSearchHeight）；面板调得很高、
-    // 上面已经没地方可长时那一截是 0，面板就还是它自己那一截。
-    // 覆盖页按它缩到键盘上方，主键盘按它预留的高度贴着底边，两边正好接上。
-    val emojiSearchPanelHeightDp = state.keyboardPanelExtraHeightDp + state.emojiSearchExtraHeightDp
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。
     val panelsSeeKeyboardBackground = panelSeesKeyboardBackground(inputPreferences.frostedGlass.enabled,
         themeScheme.keyboardBackground)
@@ -1279,10 +1275,10 @@ fun KeyboardView(
         // the results squeezed the keys.
         contentHeightDp = state.keyboardHeightDp + clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
-            state.clipboardSearchInline) + state.emojiSearchExtraHeightDp + state.preeditStripDp,
+            state.clipboardSearchInline) + state.emojiSearchAreaHeightDp + state.preeditStripDp,
         temporaryExtraHeightDp = clipboardSearchExtraHeight(
             state.isFloatingMode && state.clipboardSearchVisible, state.clipboardSearchResultsHeight,
-            state.clipboardSearchInline) + state.emojiSearchExtraHeightDp + state.preeditStripDp,
+            state.clipboardSearchInline) + state.emojiSearchAreaHeightDp + state.preeditStripDp,
         // 拖角调的是键盘本身：面板多出来的这一截不参与拖动。
         panelExtraHeightDp = state.keyboardPanelExtraHeightDp,
         bottomContentPaddingDp = renderedBottomPaddingDp,
@@ -1836,7 +1832,8 @@ fun KeyboardView(
                 item.action == "open_panel" && toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId)
                 else item is ToolbarButtonItem.Builtin && when (item.button) {
                 ToolbarButton.EDIT -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Edit
-                ToolbarButton.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
+                ToolbarButton.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji ||
+                    state.emojiSearchVisible
                 ToolbarButton.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
                 ToolbarButton.OCR -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Ocr
                 ToolbarButton.SYMBOL -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Symbol
@@ -2180,6 +2177,28 @@ fun KeyboardView(
                 preeditOrigin = preeditOrigin,
                 sentenceDragOwnerState = sentenceDragOwnerState,
                 candidateBarScaleState = candidateBarScaleState,
+            )
+            // 表情搜索区：和剪贴板搜索同一个位置——候选栏上方的一块，键盘主体（候选栏、工具栏、主键盘）
+            // 整个留在下面。它算在「候选栏上面那一截」里（下面的标记量得到），面板照旧只盖按键。
+            if (state.emojiSearchVisible) ExpressionSearchArea(
+                heightDp = state.emojiSearchAreaHeightDp,
+                compact = state.emojiSearchCompact,
+                // 一级还没选时二级行列哪一类：进来前面板停在哪一页就列哪一页。
+                pageKind = if (viewModel.expressionPanel.faces) ExpressionKind.Kaomoji else ExpressionKind.Emoji,
+                textColor = keyTextColor,
+                accentColor = accentColor,
+                // 正在拼的拼音在结果区里才读：按一下键只重组结果区。
+                composing = { candidateState.value.let { if (it.isComposing) it.shownPreedit(state.inputProfile) else "" } },
+                pickedKaomoji = pickedKaomoji,
+                onPick = { text ->
+                    // 点搜索结果：出字的反馈和点表情格一样；字进应用，不进搜索框。
+                    val effect = callbacks.onKeyFeedbackEffect
+                    if (effect != null) effect(text) else onHapticFeedback?.invoke()
+                    callbacks.onExpressionSearchPick?.invoke(text)
+                },
+                onHapticFeedback = onHapticFeedback,
+                onFocusChange = { focused -> callbacks.onToolPanelFocusChange?.invoke(focused) },
+                onClose = { toolbarFeedback(); viewModel.toggleEmojiSearch() },
             )
             // 量候选栏的顶边：不占地方的标记，位置就是上面各栏加起来的高度。
             Spacer(Modifier.onPlaced { aboveCandidateBarPx.intValue = it.positionInParent().y.roundToInt() })
@@ -2610,8 +2629,6 @@ fun KeyboardView(
                 else -> null
             }
             Column(Modifier.clipboardUnderlaySize(clipboardPanel, state.keyboardHeightDp)
-                // 搜索态主键盘按原来的高度贴着底边，上面那一截留给面板；露出多少就是键盘自己多高。
-                .keyboardPinnedUnderPanel(state.emojiSearchVisible, emojiSearchPanelHeightDp)
                 .fillMaxSize()
                 .then(if (state.themeId == com.kingzcheung.xime.ui.theme.TransparentGlassTheme.ID) Modifier
                     else Modifier.cySwapFadeIn(underlaySwapKey, instantKey = listOf(state.isAsciiMode, state.inputProfile.language)))
@@ -3333,11 +3350,7 @@ fun KeyboardView(
                 modifier = (handwritingOverlaySlot?.let { slot ->
                     Modifier.align(Alignment.BottomCenter).absoluteOffset(x = slot.offsetXDp.dp).width(slot.widthDp.dp)
                         .height((slot.heightDp - candidateBarHeightDp(candidateBarScaleState.floatValue * candidateZoom)).coerceAtLeast(0f).dp)
-                } ?: if (state.emojiSearchVisible) {
-                    // 搜索态：覆盖页只占键盘上方那一截，底下露出来的主键盘就不在它的触摸挡板下面了。
-                    Modifier.fillMaxWidth().belowCandidateBar(aboveCandidateBarPx, overlayBarHeight)
-                        .height(emojiSearchPanelHeightDp.dp)
-                } else Modifier.fillMaxSize().belowCandidateBar(aboveCandidateBarPx, overlayBarHeight))
+                } ?: Modifier.fillMaxSize().belowCandidateBar(aboveCandidateBarPx, overlayBarHeight))
                     .testTag("keyboard-overlay"),
                 visibility = overlayVisibility,
                 revealState = overlayReveal,
@@ -3508,21 +3521,13 @@ fun KeyboardView(
                         backgroundColor = keyboardBgColor,
                         textColor = keyTextColor,
                         accentColor = accentColor,
-                        // 搜索态面板在键盘上方，不盖着底部那条导航留白，不再往里缩。
-                        bottomPaddingDp = if (state.emojiSearchVisible) 0 else renderedBottomPaddingDp,
+                        bottomPaddingDp = renderedBottomPaddingDp,
                         modifier = panelMaterial.fillMaxWidth().fillMaxHeight(),
                         onHapticFeedback = onHapticFeedback,
-                        searchOpen = state.emojiSearchVisible,
+                        // 面板停在哪儿（页签、分类、滚动位置）存在面板外面：进搜索时面板要离开界面，回来照它复原。
+                        memory = viewModel.expressionPanel,
+                        // 放大镜：进搜索区（搜索区画在键盘主体上方，面板这时收起来）。
                         onSearchToggle = { viewModel.toggleEmojiSearch() },
-                        // 搜索态里正在拼的拼音：在结果区里才读，按一下键只重组结果区。
-                        searchComposing = { candidateState.value.let { if (it.isComposing) it.shownPreedit(state.inputProfile) else "" } },
-                        onSearchFocusChange = { focused -> callbacks.onToolPanelFocusChange?.invoke(focused) },
-                        onSearchPick = { text ->
-                            // 点搜索结果：出字的反馈和点表情格一样；字进应用，不进搜索框。
-                            val effect = callbacks.onKeyFeedbackEffect
-                            if (effect != null) effect(text) else onHapticFeedback?.invoke()
-                            callbacks.onExpressionSearchPick?.invoke(text)
-                        },
                     )
                     // 底栏「中文」「123」是 KeyButton，松手震动靠 LocalKeyReleaseFeedback（11-23 平板实测只震一下）；
                     // 符号格是点按（松手才出字、才震），不走这里，不会震两次。

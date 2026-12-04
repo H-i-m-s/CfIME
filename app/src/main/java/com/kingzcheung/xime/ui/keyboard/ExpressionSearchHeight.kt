@@ -1,35 +1,69 @@
 package com.kingzcheung.xime.ui.keyboard
 
-/** 搜索条的高度：一行，和一行键差不多。界面按它画，面板高度也已经把它算进去了。 */
+/**
+ * 表情搜索区的高度：搜索区画在键盘主体上方（候选栏、工具栏、主键盘整个留在下面），
+ * 由三部分组成——结果区、一级二级两行、搜索框那一行。
+ *
+ * 结果区的算法照剪贴板搜索（见 [clipboardSearchResultsTarget]）：搜索区占「面板拉满时键盘上方那一块」，
+ * 也就是 [clipboardPanelBounds] 的 expanded 减去主体键盘高度；这一块去掉两行和搜索框，剩下的是结果区。
+ * 两边用同一个基数，同一块屏幕上两个搜索的结果区一样高。
+ *
+ * 屏矮时先去掉二级行（和剪贴板搜索横屏改成一行同一处理），再不够就把结果区压到还能拿到的那点高度，
+ * 整块搜索区不把键盘顶出屏幕。
+ */
+
+/** 一级行（表情 / 颜文字 + 放大镜）：和面板上那一行同高（PanelModeHeight）。 */
+internal const val EXPRESSION_SEARCH_KIND_ROW_HEIGHT = 36
+
+/** 二级行：分类项 34dp 加上下各 2dp（见 ExpressionCategoryTab 与 ExpressionPanelBar 的内边距）。 */
+internal const val EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT = 38
+
+/** 搜索框一行：和面板上的搜索条同高（PanelSearchBarHeight）。 */
 internal const val EXPRESSION_SEARCH_BAR_HEIGHT = 48
 
-/**
- * 搜索态面板的保底高度：再矮结果区就放不下一句提示了。
- * 它只是不让面板缩得太矮；上限（可用高度减主体键盘）比它还紧时按上限来。
- */
-internal const val EXPRESSION_SEARCH_MIN_PANEL_HEIGHT = 200
+/** 完整的两行加搜索框。 */
+internal const val EXPRESSION_SEARCH_PANEL_HEIGHT =
+    EXPRESSION_SEARCH_KIND_ROW_HEIGHT + EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT + EXPRESSION_SEARCH_BAR_HEIGHT
+
+/** 屏矮时只留一级行和搜索框：分类条让位给结果区，一级行留着（还要靠它退出搜索）。 */
+internal const val EXPRESSION_SEARCH_COMPACT_PANEL_HEIGHT =
+    EXPRESSION_SEARCH_KIND_ROW_HEIGHT + EXPRESSION_SEARCH_BAR_HEIGHT
+
+internal fun expressionSearchPanelHeight(compact: Boolean): Int =
+    if (compact) EXPRESSION_SEARCH_COMPACT_PANEL_HEIGHT else EXPRESSION_SEARCH_PANEL_HEIGHT
+
+/** 结果区保底：和剪贴板搜索的 CLIPBOARD_SEARCH_MIN_RESULTS 同一个数，两个搜索占的比例才一致。 */
+internal const val EXPRESSION_SEARCH_MIN_RESULTS = 120
 
 /**
- * 搜索时窗口要向上多长出来的那一截。
- *
- * 面板占多高跟着用户的面板高度设置走：目标就是平时表情面板的高度（主体键盘高度加 [panelExtra]，
- * 默认设置下与键盘等高，调到 130% 就跟着到 130%）。上限是「可用高度减主体键盘高度」，
- * 也就是主键盘整块留着以后上面还剩多少，屏矮时压到它，绝不把面板顶出屏幕。
- * 下限是 [EXPRESSION_SEARCH_MIN_PANEL_HEIGHT]，上限更紧时听上限的。
- *
- * 界面那边用 [panelExtra] 加上返回值还原面板占的高度，两边同一个来源。
- * 面板自己那一截要是已经占满了上面这块地方，返回 0：不再往上长。
+ * 屏矮（手机横屏、键盘调得很高）：两行加搜索框之后留给结果区的不够 [EXPRESSION_SEARCH_MIN_RESULTS]，
+ * 二级行收起，只留一级行和搜索框。
  */
-internal fun expressionSearchExtraHeight(
+internal fun expressionSearchCompact(keyboardHeight: Int, available: Int): Boolean =
+    available - keyboardHeight - EXPRESSION_SEARCH_PANEL_HEIGHT < EXPRESSION_SEARCH_MIN_RESULTS
+
+/**
+ * 结果区高度：搜索区整块（[bounds] 拉满时那一块）减去主体键盘、再减去两行和搜索框。
+ *
+ * 保底 [EXPRESSION_SEARCH_MIN_RESULTS]，屏矮到连它都放不下时就拿还能拿到的那点（[available] 减主体键盘与各行），
+ * 至少留一行结果的位置；0 表示搜索没开。和 [clipboardSearchResultsTarget] 是同一套算法。
+ */
+internal fun expressionSearchResultsTarget(
     visible: Boolean,
+    bounds: ClipboardPanelBounds,
     keyboardHeight: Int,
-    available: Int,
-    panelExtra: Int,
+    available: Int = bounds.expanded,
 ): Int {
     if (!visible) return 0
-    val room = (available - keyboardHeight).coerceAtLeast(0)
-    val target = keyboardHeight + panelExtra
-    val floor = EXPRESSION_SEARCH_MIN_PANEL_HEIGHT.coerceAtMost(room)
-    val panel = target.coerceAtLeast(floor).coerceAtMost(room)
-    return (panel - panelExtra).coerceAtLeast(0)
+    val panel = expressionSearchPanelHeight(expressionSearchCompact(keyboardHeight, available))
+    val room = (available - keyboardHeight - panel).coerceAtLeast(0)
+    return (bounds.expanded - keyboardHeight - panel)
+        .coerceAtLeast(minOf(EXPRESSION_SEARCH_MIN_RESULTS, room)).coerceAtMost(room)
 }
+
+/**
+ * 搜索区整体占的高度：结果区加两行加搜索框，也就是窗口要向上多长出来的那一截。
+ * 界面按它画，主键盘按同样的高度贴着底边，两边正好接上。
+ */
+internal fun expressionSearchAreaHeight(visible: Boolean, results: Int, compact: Boolean): Int =
+    if (!visible) 0 else results + expressionSearchPanelHeight(compact)

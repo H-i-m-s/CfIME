@@ -299,6 +299,8 @@ internal fun rememberImeKeyboardCallbacks(
             onDeleteText = { count -> service.textCommit.deleteClipboardChars(count) },
             onKeyboardResize = resize@{
                 service.keyboardViewModel.closeOverlay()
+                // 调节尺寸调的是键盘本体：搜索区那一截不参与拖动，留着会把预览顶掉一截。
+                service.keyboardViewModel.closeEmojiSearch()
                 val config = service.resources.configuration
                 val s = service.uiState.value
                 if (s.isFloatingMode && SettingsPreferences.floatingGeometryLocked(service)) {

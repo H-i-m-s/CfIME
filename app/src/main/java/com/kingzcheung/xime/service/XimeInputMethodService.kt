@@ -2038,6 +2038,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      */
     internal fun openClipboardSearch() {
         if (uiState.value.toolPanelVisible) closeToolPanel()
+        // 键盘自己的输入框只有一个：表情搜索开着就先退出（两边共用 ToolPanelEditTextHolder），
+        // 不让两个搜索框叠在同一块屏上。
+        keyboardViewModel.closeEmojiSearch()
         // One keyboard editor at a time: an open edit form would take the chosen candidates, and
         // closing it later reopened the board under the search (two clipboards, user 10-23).
         closeQuickSend()
@@ -2146,6 +2149,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (searching) {
             // 键盘自己的输入框只有一个：AI 工具面板（含翻译栏）开着就先收起来，两边共用一个输入框持有者。
             if (state.toolPanelVisible) closeToolPanel()
+            // 剪贴板搜索也不能同时开：同一块屏、同一个输入框，两个搜索区叠起来就没地方落脚了。
+            if (state.clipboardSearchVisible) closeClipboardSearch(openBoard = false)
             // 进搜索前没打完的拼音属于应用输入框：先收掉，免得上屏一半进搜索框、一半进应用。
             val pending = candidateState.value
             if (pending.isComposing || pending.inputText.isNotEmpty() || pending.preeditText.isNotEmpty()) {
@@ -2546,7 +2551,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 尺寸调整中的透明度控制整块键盘；玻璃表面参数仍由独立设置管理。
                 val keyboardLayerOpacity = state.keyboardOpacity
                 val page by keyboardViewModel.page.collectAsState(com.kingzcheung.xime.keyboard.KeyboardPage.Main(com.kingzcheung.xime.keyboard.MainType.FULL))
-                // 表情面板的搜索态：面板只占键盘上方那一截，主键盘整块露在下面（见 expressionSearchExtraHeight）。
+                // 表情搜索：搜索区画在键盘主体上方，主键盘整块露在下面（见 ExpressionSearchArea / ExpressionSearchHeight）。
                 val emojiSearchVisible by keyboardViewModel.emojiSearchVisible.collectAsState()
                 LaunchedEffect(page) {
                     if ((page as? KeyboardPage.Overlay)?.route !is OverlayRoute.Clipboard && clipboardKeyboard.active) {
@@ -2743,17 +2748,23 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 与面板实际高度同一来源（toolPanelExtraHeight），否则容器比面板多/少一截，键盘被拉高。
                 // PASSIVE 纯展示面板走 Overlay 全屏覆盖（键盘窗口内容区），不撑高。
                 val toolPanelExtra = toolPanelAboveBar + preeditStripExtra
-                // 表情面板的搜索态：面板不再铺满键盘，只占键盘上方那一截（容器总高减主键盘高度）。
-                // 这一截和剪贴板搜索一样是从下往上要来的：窗口长高一截，主键盘本身不动；
-                // 面板占多高跟用户的面板高度设置走，屏矮时压到「可用高度减主体键盘」（见 expressionSearchExtraHeight）。
-                val emojiSearchOpen = emojiSearchVisible &&
-                    (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji
-                val emojiSearchExtra = com.kingzcheung.xime.ui.keyboard.expressionSearchExtraHeight(
-                    visible = emojiSearchOpen, keyboardHeight = keyboardHeight,
-                    available = imeAvailableHeightDp, panelExtra = panelExtra)
+                // 表情搜索区：和剪贴板搜索同一个位置、同一套高度算法（见 ExpressionSearchHeight）——
+                // 占「面板拉满时键盘上方那一块」，结果区去掉一级二级和搜索框剩下的就是它。
+                // 这一截是从下往上要来的：窗口长高一截，主键盘连同候选栏、工具栏整个留在下面。
+                // 高度一次到位，搜索区自己在里面滑上来（和剪贴板搜索一样：逐帧长高会在手机上卡）。
+                val emojiSearchOpen = emojiSearchVisible
+                val emojiSearchSpace = effectiveScreenH - clipboardBottomSpace
+                val emojiSearchCompact = emojiSearchOpen &&
+                    com.kingzcheung.xime.ui.keyboard.expressionSearchCompact(keyboardHeight, emojiSearchSpace)
+                val emojiSearchHeight = com.kingzcheung.xime.ui.keyboard.expressionSearchAreaHeight(
+                    emojiSearchOpen,
+                    com.kingzcheung.xime.ui.keyboard.expressionSearchResultsTarget(emojiSearchOpen,
+                        clipboardPanelBounds(keyboardHeight, effectiveScreenH, clipboardBottomSpace),
+                        keyboardHeight, emojiSearchSpace),
+                    emojiSearchCompact)
                 // Clipboard search adds its results and search panel above the keyboard like the tool panel.
                 val overlayPanelExtra = toolPanelExtra + com.kingzcheung.xime.ui.keyboard.clipboardSearchExtraHeight(
-                    state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline) + emojiSearchExtra
+                    state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline) + emojiSearchHeight
 
                 val isDark = isDarkTheme
                 val hardwarePalette = com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, isDark)
@@ -3175,7 +3186,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 // Without this key the keyboard view kept a stale results height (0) and the keys
                                 // stretched into the results.
                                 clipboardSearchResultsHeight, clipboardSearchInline, toolPanelCompact, preeditStripExtra,
-                                emojiSearchOpen, emojiSearchExtra,
+                                emojiSearchOpen, emojiSearchHeight, emojiSearchCompact,
                                 handwritingExpanded, handwritingWidth, handwritingOffsetX,
                                 protectedSize,
                                 floatingMinY,
@@ -3258,7 +3269,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     toolPanelInputFocused = state.toolPanelInputFocused,
                                     clipboardSearchVisible = state.clipboardSearchVisible,
                                     emojiSearchVisible = emojiSearchOpen,
-                                    emojiSearchExtraHeightDp = emojiSearchExtra,
+                                    emojiSearchAreaHeightDp = emojiSearchHeight,
+                                    emojiSearchCompact = emojiSearchCompact,
                                     clipboardSearchResultsHeight = clipboardSearchResultsHeight,
                                     clipboardSearchInline = clipboardSearchInline,
                                     toolPanelCompact = toolPanelCompact,
@@ -3983,6 +3995,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             (keyboardViewModel.page.value is KeyboardPage.Overlay || keyboardCallbacks?.onDismissPreeditEditor != null ||
                 keyboardViewModel.candidatePageExpanded.value ||
                 uiState.value.showKeyboardResize || uiState.value.handwritingExpanded || uiState.value.clipboardSearchVisible ||
+                uiState.value.emojiSearchVisible ||
                 (hasHardwareKeyboard && hardwareKeyboardDisplay.screenKeyboardRequested))) {
             event?.startTracking()
             return true
@@ -4190,6 +4203,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             if (event?.isCanceled != true) closeClipboardSearch(openBoard = true)
             return true
         }
+        // 表情搜索一样：返回等同于搜索条右端的关闭，回到表情面板（页签、分类、滚到哪儿都还在）。
+        if (keyCode == KeyEvent.KEYCODE_BACK && uiState.value.emojiSearchVisible) {
+            if (event?.isCanceled != true) keyboardViewModel.toggleEmojiSearch()
+            return true
+        }
         val overlay = keyboardViewModel.page.value as? KeyboardPage.Overlay
         if (keyCode == KeyEvent.KEYCODE_BACK && overlay != null) {
             if (event?.isCanceled != true) {
@@ -4392,6 +4410,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         lastEditorIdentity = identity
         // Search belongs to the field it was opened in; another field starts without it.
         if (!sameField) closeClipboardSearch(openBoard = false)
+        // 表情搜索（连同面板停在哪儿）也属于那一个输入框：换了输入框就退出，新的一处从干净的面板开始。
+        if (!sameField) {
+            keyboardViewModel.closeEmojiSearch()
+            keyboardViewModel.forgetExpressionPanel()
+        }
         // 换了输入框：上一处刚上屏的词不再跟着退格减学习。
         if (!sameField) rimeEngine.rejectedCommit.clear()
         val detachedComposition = inlineComposition.detach()
@@ -4865,6 +4888,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
         // Its results were sized for the old screen; rotating closes search like other panels.
         closeClipboardSearch(openBoard = false)
+        // 表情搜索区的高度也是按这块屏算的，转屏后要重算；和剪贴板搜索一样先收起（回到主键盘），不在错的高度上摆一帧。
+        keyboardViewModel.closeEmojiSearch()
         applyCompactMode()
         loadDarkModePreference()
         applyWindowBackground()
@@ -4972,6 +4997,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 keyboardCallbacks?.onDismissPreeditEditor?.invoke()
                 // The compact toolbar has no search bar: search would stay open but unseen.
                 closeClipboardSearch(openBoard = false)
+                // 实体键盘小条上没有表情搜索区，搜索留着就成了看不见的输入目标。
+                keyboardViewModel.closeEmojiSearch()
                 if (uiState.value.isVoiceMode) endVoiceSession()
                 closeToolPanel()
                 closeQuickSend()
@@ -5210,6 +5237,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         closeClipboardSearch(openBoard = false)
         // 表情搜索也属于这一次输入会话：收起键盘就退出，下次弹出不还停在搜索态。
         keyboardViewModel.closeEmojiSearch()
+        // 面板的页签、分类、滚到哪儿一并复位：下次弹出是干净的面板，不是上次停的那一页。
+        keyboardViewModel.forgetExpressionPanel()
         super.onFinishInputView(finishingInput)
         softEditorBoundsOnScreen = null
         runtimeObserver?.stop()
@@ -5493,6 +5522,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 即使 Compose 在隐藏时尚未销毁，旧手写回调也不能再写入宿主。
         uiState.value = uiState.value.copy(inputSessionId = System.nanoTime())
         closeToolPanel()
+        // 表情搜索也属于上一个输入会话：搜索区与面板状态一并收回去（见 onFinishInputView 同一句）。
+        keyboardViewModel.closeEmojiSearch()
+        keyboardViewModel.forgetExpressionPanel()
         // 输入会话结束：关闭残留的面板页面（表情/符号等 overlay），
         // 避免下次键盘弹出时在候选栏上方渲染上次的面板背景
         var page = keyboardViewModel.page.value

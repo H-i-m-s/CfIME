@@ -22,12 +22,16 @@ internal object SentenceEditPairLearning {
     internal const val HALF_LIFE_MS = HALF_LIFE_DAYS * 86_400_000.0
     internal const val MAX_CONTEXT_CHARS = 3
     internal const val MAX_WORD_CHARS = 4
+    /** 选择证据只认 2 到 4 个汉字的词：单字候选不算“打词”，整句候选不是词（见 [Store.recordSelection]）。 */
+    internal const val MIN_SELECTION_WORD_CHARS = 2
     internal const val MAX_ENTRIES = 2000
     internal const val BIAS_CAP_BOTH = 2.0
     internal const val BIAS_CAP_SINGLE = 0.6
 
     internal const val SCHEMA_FULL = "full"
     internal const val SCHEMA_DP = "dp"
+    /** 选择证据的组名后缀（`full:sel` / `dp:sel`）：引擎只认 `full` / `dp`，新数据先写入不参与打分。 */
+    internal const val SELECTION_GROUP_SUFFIX = ":sel"
 
     internal data class AssociationFeedbackPayload(
         val leftCommittedCtx: String,
@@ -50,6 +54,33 @@ internal object SentenceEditPairLearning {
         val currentSentence: String,
         val leftCommittedCtx: String,
     )
+
+    /**
+     * 一条待确认的选择证据：用户没选首选词，而选了这个词；上文是上屏前光标前的字。
+     * 只在内存里等，确认上屏时才与改字一起写入同一个文件（见 [Store.takeConfirmedSelections]）。
+     */
+    internal data class PendingSelection(
+        val schemaGroup: String,
+        val leftCtx: String,
+        val firstWord: String,
+        val chosenWord: String,
+    ) {
+        /**
+         * 当成一条改字记录累加：两边只是同一个（上文，首选词，选中词）的分数，累积规则（衰减、选中一侧加一、
+         * 同一会话只计一个会话数）完全用改字那条路。偏移与句子字段累加时不会读到，填占位值。
+         */
+        fun asPendingEdit(): PendingEdit = PendingEdit(
+            schemaGroup = schemaGroup,
+            start = 0,
+            originalWord = firstWord,
+            currentWord = chosenWord,
+            leftCtx = leftCtx,
+            rightCtx = "",
+            sentenceBeforeInitial = "",
+            currentSentence = "",
+            leftCommittedCtx = "",
+        )
+    }
 
     internal data class PairRecord(
         val schemaGroup: String,
@@ -81,9 +112,36 @@ internal object SentenceEditPairLearning {
             SCHEMA_FULL
         }
 
+    /** 选择证据的组名：现有组名加后缀，与改字数据（`full` / `dp`）分开。 */
+    internal fun selectionGroupFor(schemaGroup: String): String = schemaGroup + SELECTION_GROUP_SUFFIX
+
     internal class Store {
         private val lock = Any()
         private val pendingBySession = LinkedHashMap<Long, MutableList<PendingEdit>>()
+        private val pendingSelectionsBySession = LinkedHashMap<Long, MutableList<PendingSelection>>()
+
+        /**
+         * 记一条选择证据（点了第 2 位及以后的词）：只进内存，不碰磁盘。是否可记由调用方把关（候选位置、
+         * 中文、2 到 4 个汉字、非无痕/内部输入框/密码框）；这里只挡会写出无用行的基本情形。
+         */
+        fun recordSelection(
+            sessionId: Long,
+            schemaGroup: String,
+            leftCtx: String,
+            firstWord: String,
+            chosenWord: String,
+        ) {
+            if (leftCtx.isEmpty() || firstWord.isEmpty() || chosenWord.isEmpty()) return
+            if (firstWord == chosenWord) return
+            synchronized(lock) {
+                if (pendingSelectionsBySession.size > 16 && !pendingSelectionsBySession.containsKey(sessionId)) {
+                    val oldest = pendingSelectionsBySession.keys.firstOrNull()
+                    if (oldest != null) pendingSelectionsBySession.remove(oldest)
+                }
+                pendingSelectionsBySession.getOrPut(sessionId) { mutableListOf() }
+                    .add(PendingSelection(schemaGroup, leftCtx, firstWord, chosenWord))
+            }
+        }
 
         fun onSentenceEditApplied(
             sessionId: Long,
@@ -188,12 +246,14 @@ internal object SentenceEditPairLearning {
         fun discardSession(sessionId: Long) {
             synchronized(lock) {
                 pendingBySession.remove(sessionId)
+                pendingSelectionsBySession.remove(sessionId)
             }
         }
 
         fun discardAll() {
             synchronized(lock) {
                 pendingBySession.clear()
+                pendingSelectionsBySession.clear()
             }
         }
 
@@ -275,6 +335,47 @@ internal object SentenceEditPairLearning {
         ): Int {
             val confirmed = takeConfirmedEdits(sessionId, committedText, incognito)
             return persistConfirmedEdits(rimeUserDir, sessionId, confirmed, nowMs, onAssociationFeedback)
+        }
+
+        /**
+         * 同步取出并筛选出这次上屏确认了的选择证据（与 [takeConfirmedEdits] 同时机、同语义）：无论能不能确认，
+         * 待确认的都已从内存取走，旧项不会被下一次上屏误认。确认标准是上屏文本里确实有这个选中的词。
+         */
+        fun takeConfirmedSelections(
+            sessionId: Long,
+            committedText: String,
+            incognito: Boolean,
+        ): List<PendingSelection> {
+            val selections: List<PendingSelection> = synchronized(lock) {
+                pendingSelectionsBySession.remove(sessionId)?.toList() ?: emptyList()
+            }
+            if (selections.isEmpty() || incognito || committedText.isEmpty()) return emptyList()
+            return selections.filter { committedText.contains(it.chosenWord) }
+        }
+
+        /**
+         * 把 [takeConfirmedSelections] 取出的确认项写入 `cyime_context_pairs.tsv`（可在 IO 线程执行）：
+         * 读、累加、剪枝、原子落盘都与改字那条同一份实现，只是组名带 `:sel` 后缀，引擎不读。
+         */
+        fun persistConfirmedSelections(
+            rimeUserDir: File,
+            sessionId: Long,
+            confirmed: List<PendingSelection>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Int {
+            if (confirmed.isEmpty()) return 0
+            val persistable = confirmed.filter { isPersistablePair(it.asPendingEdit()) }
+            if (persistable.isEmpty()) return 0
+            val file = File(rimeUserDir, FILE_NAME)
+            synchronized(lock) {
+                val records = loadRecordsLocked(file)
+                for (selection in persistable) {
+                    applyConfirmedEditLocked(records, selection.asPendingEdit(), sessionId, nowMs)
+                }
+                pruneRecordsLocked(records, nowMs)
+                saveRecordsLocked(file, records)
+            }
+            return persistable.size
         }
 
         fun loadRecords(rimeUserDir: File): List<PairRecord> = synchronized(lock) {
@@ -521,8 +622,52 @@ internal object SentenceEditPairLearning {
 
     fun discardAll() = defaultStore.discardAll()
 
+    /** 记一条「选了非首选词」的待确认证据：只进内存，随这次上屏的确认一起落盘。 */
+    fun recordSelection(
+        sessionId: Long,
+        schemaGroup: String,
+        leftCtx: String,
+        firstWord: String,
+        chosenWord: String,
+    ) = defaultStore.recordSelection(sessionId, schemaGroup, leftCtx, firstWord, chosenWord)
+
+    fun takeConfirmedSelections(
+        sessionId: Long,
+        committedText: String,
+        incognito: Boolean,
+    ): List<PendingSelection> = defaultStore.takeConfirmedSelections(sessionId, committedText, incognito)
+
+    fun persistConfirmedSelections(
+        rimeUserDir: File,
+        sessionId: Long,
+        confirmed: List<PendingSelection>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int = defaultStore.persistConfirmedSelections(rimeUserDir, sessionId, confirmed, nowMs)
+
     fun forgetWord(rimeUserDir: File, word: String): Boolean =
         defaultStore.forgetWord(rimeUserDir, word)
+
+    /**
+     * 文件里选择证据（`:sel` 组）的行数，供设置页显示「已学搭配」：只数字段，不建记录。文件不存在或读不了返回 null。
+     * 可能正在被原子替换，读到旧文件或新文件都是完整的一份。放 IO 线程调。
+     */
+    fun selectionRowCount(rimeUserDir: File): Int? {
+        val file = File(rimeUserDir, FILE_NAME)
+        if (!file.isFile) return null
+        return runCatching {
+            file.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+                var count = 0
+                for (raw in lines) {
+                    val line = raw.trimEnd('\r', '\n')
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val at = line.indexOf('\t')
+                    // 第一列是组名：`:sel` 结尾的是选择证据，改字行是 full / dp。
+                    if (at > 0 && line.substring(0, at).endsWith(SELECTION_GROUP_SUFFIX)) count++
+                }
+                count
+            }
+        }.getOrNull()
+    }
 
     fun takeConfirmedEdits(
         sessionId: Long,

@@ -99,11 +99,8 @@ internal fun rememberImeKeyboardCallbacks(
                     ?: null.also { service.noteInputDropped("t9_no_ticket") }
             },
             captureInputContext = service.keyRouter::captureInputContext,
-            t9LeftContext = {
-                if (service.candidateState.value.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty() ||
-                    service.isSecretEditor()) null
-                else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-            },
+            // 九键的左侧上下文与 26 键、双拼、14 键共用同一份读取条件，见 readCompositionLeftContext。
+            t9LeftContext = { service.readCompositionLeftContext() },
             t9GlideComposition = {
                 // 九键的 inputText 是回显的拼音，数字要看引擎原始输入；组合已清空时不用上一次的。
                 if (service.t9PartialSegments.isNotEmpty() || service.candidateState.value.inputText.isEmpty()) ""

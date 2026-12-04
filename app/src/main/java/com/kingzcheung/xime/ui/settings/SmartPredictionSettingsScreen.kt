@@ -30,7 +30,9 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.twotone.FiberManualRecord
+import androidx.compose.material.icons.twotone.History
 import androidx.compose.material.icons.twotone.Lock
+import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material.icons.twotone.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -152,6 +154,46 @@ fun SmartPredictionSettingsContent(
                             )
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    // 「候选跟着前文排」（默认开）：26 键、双拼、14 键开始一段输入时，用宿主光标前的文字给这一段的第一句排序。
+                    // 九键与滑行本来就这么排，不受这个开关管；开关只写引擎选项，不换方案、不清正在打的编码。
+                    var followContext by remember {
+                        mutableStateOf(SettingsPreferences.isCandidateLeftContextEnabled(context))
+                    }
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.History,
+                        title = "候选跟着前文排",
+                        subtitle = "26 键、双拼、14 键用光标前的字帮你排候选，只在句子中间打字时生效；关掉就只看当前这段输入",
+                        checked = followContext,
+                        onCheckedChange = {
+                            followContext = it
+                            SettingsPreferences.setCandidateLeftContextEnabled(context, it)
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    // 「候选跟着我的选择变」（默认开）：同上文下他没选首选词而选过的词，排候选时往前靠。
+                    // 关掉只是停用：不再记新的，引擎也不再读；已学到的搭配留在文件里，重新打开继续生效。
+                    var followChoice by remember {
+                        mutableStateOf(SettingsPreferences.isCandidateSelectionBiasEnabled(context))
+                    }
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.TouchApp,
+                        title = "候选跟着我的选择变",
+                        subtitle = "你常选的词往前排，改过的词往后让；只在同一个上文下、选过两次以上才生效",
+                        checked = followChoice,
+                        onCheckedChange = {
+                            followChoice = it
+                            SettingsPreferences.setCandidateSelectionBiasEnabled(context, it)
+                        },
+                    )
                 })
             }
 
@@ -383,6 +425,7 @@ fun SmartPredictionSettingsContent(
                     unique = uiState.cacheSize, observations = uiState.observations,
                     profileSize = uiState.profileSize, busy = uiState.isSaving,
                     status = uiState.learningStatus,
+                    selectionPairs = uiState.selectionPairs?.toString() ?: "—",
                     onSave = viewModel::saveUserData, onRefresh = viewModel::refreshCacheSize,
                     onExport = { exportFile.launch("CfIME-personal-learning.json") },
                     // 不按类型筛：md、srt 等在很多手机上没有 text/plain 类型，选了再看内容是不是文字（用户 11-15：md 都选不了）
@@ -428,12 +471,15 @@ private fun AssociationModeRow(
 @Composable
 internal fun LearningDataControls(
     unique: Int, observations: Long, profileSize: Int, busy: Boolean, status: String,
+    /** 已学搭配条数，读不到时是「—」：异步读，不堵设置页。 */
+    selectionPairs: String = "—",
     onSave: () -> Unit, onRefresh: () -> Unit, onExport: () -> Unit, onImport: () -> Unit,
 ) {
     SettingsSection(title = "用户学习数据") {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("本机学习：$unique 种组合 · 累计 $observations 次")
             Text("个人语料方案：$profileSize 条联想", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("已学搭配 $selectionPairs 条", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("打字时自动学习，可导入导出。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // Stack actions so large fonts and narrow keyboards cannot clip labels.

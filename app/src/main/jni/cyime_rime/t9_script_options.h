@@ -145,6 +145,18 @@ struct T9ScriptOptions {
   double t9_final_g_word_margin_ = 0;
   bool t9_ngram_merge_segmentations_ = false;
   string t9_left_context_;
+  // t9/left_context (default true): what the host held before the composition is the word model's history for the
+  // first word of the sentence rescoring (26 keys, double pinyin, 14 keys), as it already is for the nine-key
+  // decoder. Off: T9RescoreSentences is called without history and runs exactly as before. Absent from the schema:
+  // this default stands.
+  bool t9_use_left_context_ = true;
+  // t9/context_history_margin (ln units, default 1.0): the history reorders the first choice only when it beats the
+  // sentence the same scoring puts first without any history by more than this (see T9RescoreSentences).
+  double t9_context_history_margin_ = 1.0;
+  // t9/selection_bias (default true): the words the user picked over the first candidate in the same context (the
+  // `:sel` rows) add to a sentence's score, capped at 0.6 (see T9RescoreSentences). Only with t9/left_context on: the
+  // rows are matched against the text before the composition.
+  bool t9_selection_bias_ = true;
   string t9_neighbors_;
   size_t t9_more_sentences_min_keys_ = 0;
   bool t9_cache_with_correction_ = false;

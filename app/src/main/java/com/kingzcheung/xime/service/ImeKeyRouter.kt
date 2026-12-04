@@ -3267,6 +3267,44 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
+    /**
+     * 用户选了非首选词：记一条选择证据，供以后的候选排序学「这个上文下他更常选哪个词」。
+     *
+     * 全满足才记：点了第 2 位及以后、中文输入、首选词与选中词都是 2 到 4 个汉字且不同、上屏前有汉字上文；
+     * 无痕、键盘自己的输入框、密码框不记。只进内存，不碰磁盘（落盘跟改字同一节奏，见 commitTextSilently）。
+     * 九键不记：那个组名会落到全拼或双拼的 `:sel` 组里，九键的选择会把全拼的数据带偏；九键照旧走自己的选词学习。
+     */
+    private fun recordCandidateSelectionEvidence(index: Int, snapshot: CandidateState, chosenWord: String, isT9: Boolean) {
+        if (isT9) return
+        // 「候选跟着我的选择变」关着就什么都不记：连待确认项也不留，下次上屏不会凭空多出一行。
+        if (!SettingsPreferences.isCandidateSelectionBiasEnabled(service)) return
+        if (index <= 0 || chosenWord.isEmpty()) return
+        if (!service.isChineseMode) return
+        if (com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()) return
+        if (service.uiState.value.inputTarget.isInternal) return
+        // 只认正在打字的这一组候选：剪贴板胶囊、联想词、打数字给的短语、删字后放回的同音字都不是当前这段编码的词，
+        // 分别走自己的上屏路径（拆字、插件候选、表情同理，在调到这里之前就分流了）。
+        if (!snapshot.isComposing || snapshot.isShowingRecentClipboard) return
+        // 首选词取这次点击校验过的那份快照：与屏上看到的第一条是同一份，不是引擎当前页。
+        val firstWord = snapshot.candidates.getOrNull(0).orEmpty()
+        if (firstWord == chosenWord) return
+        val wordRange = SentenceEditPairLearning.MIN_SELECTION_WORD_CHARS..SentenceEditPairLearning.MAX_WORD_CHARS
+        if (SentenceEditPairLearning.countHanIfPureHan(firstWord) !in wordRange) return
+        if (SentenceEditPairLearning.countHanIfPureHan(chosenWord) !in wordRange) return
+        // 上文取这次上屏之前已经上屏的字，和句内改字学习取的是同一份，不包含还在组合区里的编码。
+        val leftCtx = SentenceEditPairLearning.trailingHan(
+            service.predictionManager.lastCommittedText, SentenceEditPairLearning.MAX_CONTEXT_CHARS)
+        if (leftCtx.isEmpty()) return
+        SentenceEditPairLearning.recordSelection(
+            sessionId = service.uiState.value.inputSessionId,
+            schemaGroup = SentenceEditPairLearning.selectionGroupFor(
+                SentenceEditPairLearning.schemaGroupFor(service.uiState.value.currentSchemaId, currentGlideLearningKey())),
+            leftCtx = leftCtx,
+            firstWord = firstWord,
+            chosenWord = chosenWord,
+        )
+    }
+
     suspend fun selectCandidateAsync(index: Int, expandedCandidate: RimeCandidate? = null, snapshot: CandidateState = service.candidateState.value) {
         InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
         if (usesDirectFieldInput) return
@@ -3396,6 +3434,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
+            // 选择证据：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
+            // 这次上屏真的把词交上去时，由提交那条路和改字一起确认落盘。
+            recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty(), isT9)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))

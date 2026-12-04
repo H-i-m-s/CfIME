@@ -52,6 +52,12 @@ yinhang 反而搜不到。这份表按词标音，多音字认得对。索引优
 
 ## 怎么重跑
 
+构建时会自动检测源文件变化并重跑：`preBuild` 之前三个任务各自比对输入（源数据、脚本、相关的 Kotlin 数据文件）
+和产物的内容哈希，变了就跑对应的那一个，没变化直接跳过（控制台会留一行说明用的是已有产物）。所以改完源数据
+正常构建就行，产物会一起更新。
+
+手动跑仍然可以，适合只想看看 diff、不想启动 Gradle 的时候：
+
 ```
 conda run -n Agent python tools/expression_labels/build_emoji_labels.py
 conda run -n Agent python tools/expression_labels/build_kaomoji_labels.py

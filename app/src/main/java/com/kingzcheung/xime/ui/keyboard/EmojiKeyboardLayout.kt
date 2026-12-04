@@ -79,9 +79,16 @@ fun EmojiKeyboardLayout(
 ) {
     // 复位（收起键盘、换输入框）之后重新读一遍：面板可能还没离开界面，remember 不会自己重来。
     val revision = memory.revision
-    var faces by remember(revision) { mutableStateOf(memory.faces) }
-    // 页签随时记回去：进搜索时面板要离开界面，回来还停在原来那一页。
-    SideEffect { memory.faces = faces }
+    // 面板停在哪个页签：内置两页按标识记，插件页签也记标识。
+    var tabId by remember(revision) { mutableStateOf(memory.tabId) }
+    // 一级行：内置两页在前，插件声明的页签按它们的顺序接在后面。
+    val pluginTabs by ExtensionManager.pluginTabsFlow.collectAsStateWithLifecycle()
+    val modeEntries = remember(pluginTabs) { expressionModeEntries(pluginTabs) }
+    // 记住的页签可能已经不在了（插件卸了）：退回内置表情页。
+    val activeTabId = tabId.takeIf { id -> modeEntries.any { it.id == id } } ?: EXPRESSION_TAB_EMOJI
+    // 页签随时记回去（退回内置表情页的那个也算）：进搜索时面板要离开界面，回来还停在原来那一页。
+    SideEffect { memory.tabId = activeTabId }
+    val pluginTab = pluginTabs.firstOrNull { it.id == activeTabId }
     // 浮键跟表情格一样大：网格区域的宽高由表情页量到后报上来（切页不变），浮键和末尾留白都照它算。
     var gridWidthDp by remember { mutableStateOf(0f) }
     var gridHeightDp by remember { mutableStateOf(0f) }
@@ -98,33 +105,35 @@ fun EmojiKeyboardLayout(
     Box(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor).padding(bottom = bottomPaddingDp.dp)) {
         // 复位（收起键盘、换输入框）之后从头开：页签、分类、滚到哪儿都重新读一遍。
         key(revision) {
-            // 顶部一级行（模式页签 + 放大镜）两个页面共用，只画一次；二级的分类条由各页面自己画。
+            // 顶部一级行（内置两页 + 插件页签 + 放大镜）各页共用，只画一次；二级的分类条由各页面自己画。
             Column(Modifier.fillMaxSize()) {
                 ExpressionModeBar(
-                    faces = faces,
+                    entries = modeEntries,
+                    selectedTabId = activeTabId,
                     searchOpen = false,
                     chosenKind = null,
                     textColor = textColor,
                     accentColor = accentColor,
-                    onSelectEmoji = {
+                    onSelect = { entry ->
                         onHapticFeedback?.invoke()
-                        faces = false
-                    },
-                    onSelectKaomoji = {
-                        onHapticFeedback?.invoke()
-                        faces = true
+                        tabId = entry.id
                     },
                     onSearchToggle = { onHapticFeedback?.invoke(); onSearchToggle?.invoke() },
                 )
-                // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），两页共用这一块。
+                // 内容区吃掉一级行剩下的高度（二级的分类条在页面自己的 Column 里），各页共用这一块。
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (faces) KaomojiKeyboard(onEmojiSelect, textColor = textColor, accentColor = accentColor,
-                        onCategoryFeedback = onHapticFeedback, memory = memory,
-                        picked = pickedKaomoji, floatingBand = floatingBand)
-                    else EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
-                        accentColor, onHapticFeedback, floatingBand, memory) { widthDp, heightDp ->
-                        gridWidthDp = widthDp
-                        gridHeightDp = heightDp
+                    val plugin = pluginTab
+                    when {
+                        plugin != null -> PluginEmojiTabPanel(plugin, textColor, accentColor, backgroundColor,
+                            floatingBand, memory, onEmojiSelect, onImageEmojiSelect, onHapticFeedback)
+                        activeTabId == EXPRESSION_TAB_KAOMOJI -> KaomojiKeyboard(onEmojiSelect, textColor = textColor,
+                            accentColor = accentColor, onCategoryFeedback = onHapticFeedback, memory = memory,
+                            picked = pickedKaomoji, floatingBand = floatingBand)
+                        else -> EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
+                            accentColor, onHapticFeedback, floatingBand, memory) { widthDp, heightDp ->
+                            gridWidthDp = widthDp
+                            gridHeightDp = heightDp
+                        }
                     }
                 }
             }

@@ -1,12 +1,15 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -58,16 +61,18 @@ internal fun expressionFlowRows(spans: List<Int>, columns: Int): List<IntRange> 
  * 一条结果占几格：量的宽加上左右内边距，除以「一格加一道缝」，向上取整。
  * 多算一道缝是因为跨 s 格之间只有 s-1 道缝，不补这一道就会差出不到一格、把最后一个字切掉。
  * 一律占整数格，格数夹在 1..[columns]：宽了自己多占，窄了也不会缩到半格。
+ *
+ * 四个宽度只要同一单位即可（像素或 dp 都行），比值与单位无关。
  */
 internal fun expressionFlowSpan(
-    measuredWidthPx: Float,
-    cellWidthPx: Float,
-    gapPx: Float,
-    insetPx: Float,
+    measuredWidth: Float,
+    cellWidth: Float,
+    gap: Float,
+    inset: Float,
     columns: Int,
 ): Int {
-    val step = (cellWidthPx + gapPx).coerceAtLeast(1f)
-    val span = ceil((measuredWidthPx + insetPx + gapPx) / step).toInt()
+    val step = (cellWidth + gap).coerceAtLeast(1f)
+    val span = ceil((measuredWidth + inset + gap) / step).toInt()
     return span.coerceIn(1, columns.coerceAtLeast(1))
 }
 
@@ -75,11 +80,13 @@ internal fun expressionFlowSpan(
  * 按 [spans] 的格数把 [items] 流式排成网格：一条接一条往行里塞，塞不下换行，行尾剩余留白。
  *
  * [spans] 与 [items] 一一对应；越界的格数按 1..[columns] 夹住，和 [expressionFlowRows] 同一个口径。
- * [cellWidthDp] 是一格的宽（不含缝），这几项一起定死了每条占多宽：跨行对得齐，同行不因为行尾有
- * 空位而各格宽窄不一。
+ * [cellWidthDp] 是一格的宽（不含缝），这几个数一起定死了每条占多宽：跨行对得齐，同行不因为
+ * 行尾有空位而各格宽窄不一。
  *
  * [itemContent] 拿到的是这一条的占位修饰（宽 = 格数 × 格宽 + 中间几道缝，高 = 行高），
  * 加在自己的根节点上就是那一格；[index] 是它在 [items] 里的下标，需要配上量好的宽度时用。
+ *
+ * [state] 和 [contentPadding] 原样交给 [LazyColumn]：要不要记住滚到哪儿、四周留多少空，由调用方定。
  */
 @Composable
 internal fun <T> ExpressionFlowGrid(
@@ -89,12 +96,15 @@ internal fun <T> ExpressionFlowGrid(
     cellWidthDp: Float,
     rowHeightDp: Float,
     modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     gapDp: Float = EXPRESSION_FLOW_GAP_DP,
     key: (T) -> Any,
     itemContent: @Composable (modifier: Modifier, index: Int, item: T, span: Int) -> Unit,
 ) {
     val rows = remember(spans, columns) { expressionFlowRows(spans, columns) }
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
+    LazyColumn(modifier, state = state, contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
         // 一行的身份取这一行第一条：结果里同一条只出现一次，行首也就各不相同。
         items(rows.size, key = { index -> key(items[rows[index].first]) }) { rowIndex ->
             val row = rows[rowIndex]

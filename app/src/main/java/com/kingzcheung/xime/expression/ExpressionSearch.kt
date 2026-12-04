@@ -2,6 +2,7 @@ package com.kingzcheung.xime.expression
 
 import android.content.Context
 import androidx.compose.runtime.mutableIntStateOf
+import com.kingzcheung.xime.clipboard.AndroidPinyinFull
 import com.kingzcheung.xime.clipboard.AndroidPinyinInitials
 import com.kingzcheung.xime.util.FileLogger
 import java.util.concurrent.atomic.AtomicBoolean
@@ -9,16 +10,20 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
- * 表情面板的搜索：两张标签表在打开面板时后台读进来，查询在界面线程上跑，不加锁。
+ * 表情面板的搜索：三份表（两张标签表加一份标签全拼表）在打开面板时后台读进来，
+ * 查询在界面线程上跑，不加锁。
  *
  * 解析、建表、匹配、排序都在 [ExpressionIndex] 里，这个类只管加载、发布和释放。
- * 汉字取首字母由构造时传进来的 [initialOf] 提供：界面层传 `AndroidPinyinInitials::initialOf`，
- * 单测给假实现，那样不碰 android.icu，表就能在纯 JVM 上建起来。
+ * 汉字取首字母、取整段拼音由构造时传进来的 [initialOf] 与 [fullPinyinOf] 提供：界面层传
+ * `AndroidPinyinInitials::initialOf` 与 `AndroidPinyinFull::fullOf`，单测给假实现，
+ * 那样不碰 android.icu，表就能在纯 JVM 上建起来。全拼优先用随包的标签全拼表（[LABEL_PINYIN_ASSET]，
+ * 按词标音，多音字认得对），表里没有的标签才回到逐字的 [fullPinyinOf]。
  *
  * @param schedule 延迟释放的调度。默认是一条守候线程，单测可以换成手动触发的假调度。
  */
 class ExpressionSearch(
     private val initialOf: (Char) -> Char?,
+    private val fullPinyinOf: (Char) -> String?,
     private val schedule: (delayMs: Long, action: () -> Unit) -> Unit = ::scheduleOnDaemonThread,
 ) {
     /** 表发布之后就不再改动：查询读到的永远是一份自洽的快照。 */
@@ -47,7 +52,7 @@ class ExpressionSearch(
         return ExpressionIndex.search(loaded, query)
     }
 
-    /** 后台读两份 assets 并建表；重复调用幂等，加载中不会重复启动。 */
+    /** 后台读三份 assets 并建表；重复调用幂等，加载中不会重复启动。 */
     fun load(context: Context) {
         val app = context.applicationContext
         loadTable { readAssets(app) }
@@ -96,7 +101,17 @@ class ExpressionSearch(
     private fun readAssets(context: Context): ExpressionTable {
         val emoji = readLines(context, EMOJI_ASSET)
         val kaomoji = readLines(context, KAOMOJI_ASSET)
-        return ExpressionIndex.build(emoji.asSequence(), kaomoji.asSequence(), initialOf)
+        // 标签全拼表跟两份标签表同一个线程、同一个时机读：建表时就只要它，不能分两次加载。
+        // 它读不到（旧包、打包漏了）就当没有：全拼退回逐字，不能让整个索引跟着一起没。
+        val labelPinyin = runCatching {
+            ExpressionIndex.parseLabelPinyin(readLines(context, LABEL_PINYIN_ASSET).asSequence())
+        }.getOrElse { error ->
+            FileLogger.w(TAG, "标签全拼表读不到，全拼退回逐字：${error.message}")
+            emptyMap()
+        }
+        return ExpressionIndex.build(
+            emoji.asSequence(), kaomoji.asSequence(), initialOf, fullPinyinOf, labelPinyin,
+        )
     }
 
     private fun readLines(context: Context, asset: String): List<String> =
@@ -107,11 +122,16 @@ class ExpressionSearch(
          * 键盘进程里就这一个：面板关掉以后表还要留着，等延迟到点才释放。
          * 跟着界面的重组一起重建，就谈不上「先留着、过一会再丢」了。
          */
-        val shared: ExpressionSearch by lazy { ExpressionSearch(AndroidPinyinInitials::initialOf) }
+        val shared: ExpressionSearch by lazy {
+            ExpressionSearch(AndroidPinyinInitials::initialOf, AndroidPinyinFull::fullOf)
+        }
 
         private const val TAG = "ExpressionSearch"
         private const val EMOJI_ASSET = "expression/emoji_labels.tsv"
         private const val KAOMOJI_ASSET = "expression/kaomoji_labels.tsv"
+
+        /** 标签 → 全拼，由 tools/expression_labels/build_label_pinyin.py 生成。 */
+        private const val LABEL_PINYIN_ASSET = "expression/label_pinyin.tsv"
     }
 }
 

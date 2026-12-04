@@ -152,6 +152,79 @@ class ExpressionSearchTest {
         assertTrue(ExpressionIndex.search(table, "yixing").isEmpty())
     }
 
+    // ---- 标签全拼表（按词标音，修多音字） ----
+
+    /** 逐字取音：只见树木不见林，「行」只能拿到最常见那个读音。 */
+    private val charByChar = mapOf(
+        '银' to "yin", '行' to "xing", '开' to "kai", '心' to "xin",
+    )
+    private val charByCharOf: (Char) -> String? = { charByChar[it] }
+
+    @Test fun aMappedLabelTakesItsSpellingFromTheTableNotTheCharFunction() {
+        val table = ExpressionIndex.build(
+            emoji = sequenceOf("🏦\t银行"),
+            kaomoji = emptySequence(),
+            initialOf = initialOf,
+            fullPinyinOf = charByCharOf,
+            labelPinyin = mapOf("银行" to "yinhang"),
+        )
+        // 逐字会给 yinxing，表里给的是 yinhang：以表为准
+        assertEquals("yinhang", table.entries.single().fullPinyin.single())
+        assertEquals(listOf("🏦"), ExpressionIndex.search(table, "yinhang").map { it.text })
+        assertTrue(ExpressionIndex.search(table, "yinxing").isEmpty())
+        // 档位不变：拼音命中仍然只有全拼那一档，且要两个字母以上才放开
+        assertEquals(ExpressionTier.FullPinyin, ExpressionIndex.search(table, "yinhang")[0].tier)
+        assertTrue(ExpressionIndex.search(table, "y").none { it.tier == ExpressionTier.FullPinyin })
+    }
+
+    @Test fun aLabelMissingFromTheTableStillUsesTheCharFunction() {
+        val table = ExpressionIndex.build(
+            emoji = sequenceOf("😀\t开心"),
+            kaomoji = emptySequence(),
+            initialOf = initialOf,
+            fullPinyinOf = fullPinyinOf,
+            labelPinyin = mapOf("银行" to "yinhang"),
+        )
+        // 「开心」不在表里：逐字照旧，兜底没丢
+        assertEquals("kaixin", table.entries.single().fullPinyin.single())
+        assertEquals(listOf("😀"), ExpressionIndex.search(table, "kaixin").map { it.text })
+    }
+
+    @Test fun oneEntryCanMixMappedAndUnmappedLabels() {
+        // 映射是整条标签对整条全拼，一条标签不会一半靠表一半靠逐字；
+        // 混合出现在同一个词条的多条标签之间，两条都要对，命中的档位都要正常。
+        val table = ExpressionIndex.build(
+            emoji = sequenceOf("🏦\t银行\t开心"),
+            kaomoji = emptySequence(),
+            initialOf = initialOf,
+            fullPinyinOf = charByCharOf,
+            labelPinyin = mapOf("银行" to "yinhang"),
+        )
+        assertEquals(listOf("yinhang", "kaixin"), table.entries.single().fullPinyin)
+        val byMapped = ExpressionIndex.search(table, "yinhang")
+        assertEquals(listOf("🏦"), byMapped.map { it.text })
+        assertEquals("银行", byMapped[0].label)
+        assertEquals(ExpressionTier.FullPinyin, byMapped[0].tier)
+        val byFallback = ExpressionIndex.search(table, "kaixin")
+        assertEquals(listOf("🏦"), byFallback.map { it.text })
+        assertEquals("开心", byFallback[0].label)
+        assertEquals(ExpressionTier.FullPinyin, byFallback[0].tier)
+    }
+
+    @Test fun theTableIsReadAsLabelToFullSpelling() {
+        val map = ExpressionIndex.parseLabelPinyin(
+            sequenceOf(
+                "银行\tyinhang",
+                "重庆\tchongqing",
+                "",
+                "半行",
+                "\t空标签",
+                " 快乐 \t kuaile",
+            ),
+        )
+        assertEquals(mapOf("银行" to "yinhang", "重庆" to "chongqing", "快乐" to "kuaile"), map)
+    }
+
     @Test fun theFullSpellingFollowsTheSameRuleAsTheInitials() {
         val spelled = mapOf('开' to "kai", '心' to "xin", '快' to "kuai", '乐' to "le")
         val of: (Char) -> String? = { spelled[it] }

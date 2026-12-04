@@ -3272,8 +3272,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      *
      * 全满足才记：点了第 2 位及以后、中文输入、首选词与选中词都是 2 到 4 个汉字且不同、上屏前有汉字上文；
      * 无痕、键盘自己的输入框、密码框不记。只进内存，不碰磁盘（落盘跟改字同一节奏，见 commitTextSilently）。
+     * 九键不记：那个组名会落到全拼或双拼的 `:sel` 组里，九键的选择会把全拼的数据带偏；九键照旧走自己的选词学习。
      */
-    private fun recordCandidateSelectionEvidence(index: Int, snapshot: CandidateState, chosenWord: String) {
+    private fun recordCandidateSelectionEvidence(index: Int, snapshot: CandidateState, chosenWord: String, isT9: Boolean) {
+        if (isT9) return
         if (index <= 0 || chosenWord.isEmpty()) return
         if (!service.isChineseMode) return
         if (com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()) return
@@ -3432,7 +3434,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
             // 选择证据：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
             // 这次上屏真的把词交上去时，由提交那条路和改字一起确认落盘。
-            recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty())
+            recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty(), isT9)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))

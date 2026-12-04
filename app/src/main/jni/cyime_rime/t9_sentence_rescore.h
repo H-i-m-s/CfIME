@@ -54,11 +54,16 @@ class Sentence;
 // only reorders when it wins by a margin: the whole choice is made again without it, and that result stands unless the
 // history's first choice is another sentence and beats it by more than `context_history_margin` (ln units) under the
 // scoring with the history. `left_context_on` false: no history read, the single pass that was there before.
+// `selection_bias_on` (t9/selection_bias, default on, and only when the history above is used): the words the user
+// picked over the first candidate in this context (the `:sel` rows) add to a sentence's score, each word matched by
+// the three Han characters before it and the sum capped at 0.6 (ln units). It moves only the order of words: the
+// correction rules below and t9/context_history_margin are untouched. Off: the score is the one without it.
 // T9InitialsOnly: every letter of `input` is a consonant (no key of it can be a whole syllable of pinyin letters).
 bool T9InitialsOnly(const string& input);
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
-                        const string& left_context, bool left_context_on, double context_history_margin,
+                        const string& left_context, bool left_context_on, bool selection_bias_on,
+                        double context_history_margin,
                         size_t keys_per_syllable, double rime_weight, double tail_correction_margin,
                         double slip_margin, int initials_choices, double initials_margin,
                         const string& initials_first, double near_penalty, Poet* poet,

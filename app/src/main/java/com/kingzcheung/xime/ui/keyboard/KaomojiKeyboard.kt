@@ -36,8 +36,12 @@ private const val KAOMOJI_GRID_CELL_DP = 112f
 private const val KAOMOJI_GRID_EDGE_DP = 4f
 private const val KAOMOJI_GRID_GAP_DP = 4f
 
-/** 一格里字的高度：单行字撑不到更高，固定这一行高，每格一样高。 */
-private const val KAOMOJI_CELL_HEIGHT_DP = 40f
+/** 一格最低多高：默认字号下单行字加不上内边距，就是它起作用。 */
+private const val KAOMOJI_CELL_MIN_HEIGHT_DP = 40f
+
+/** 一格里的行高与上下内边距：行高乘上字体缩放再加上下内边距，就是行高的底。 */
+private const val KAOMOJI_LABEL_LINE_HEIGHT_SP = 22f
+private const val KAOMOJI_CELL_VERTICAL_PADDING_DP = 4f
 
 /** 量宽之外预留的余量：格子左右各 6dp 内边距，再多让一点，长颜文字不贴着格边。 */
 private const val KAOMOJI_CELL_INSET_DP = 14f
@@ -115,6 +119,11 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             // 列数跟系统的自适应网格同一个式子：一列至少一格宽，塞得下几列就是几列。
             val columns = ((available + gap) / (KAOMOJI_GRID_CELL_DP + gap)).toInt().coerceAtLeast(1)
             val cellWidth = ((available - gap * (columns - 1)) / columns).coerceAtLeast(1f)
+            // 行高：单行字按当前字体缩放算出来的行高，加得上下一圈内边距，至少 40dp。
+            // 字号放大时行高跟着长，跟原来 heightIn(min = 40.dp) 一样不会被裁；
+            // 行高只管行，不参与上面的列数与格宽。一页算一次，每行都用这一个值。
+            val rowHeight = (KAOMOJI_LABEL_LINE_HEIGHT_SP * density.fontScale +
+                KAOMOJI_CELL_VERTICAL_PADDING_DP * 2).coerceAtLeast(KAOMOJI_CELL_MIN_HEIGHT_DP)
             val spans = remember(faces, widths, cellWidth, columns) {
                 faces.map { face ->
                     expressionFlowSpan(widths[face] ?: 0f, cellWidth, gap, KAOMOJI_CELL_INSET_DP, columns)
@@ -131,7 +140,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                         listState.firstVisibleItemScrollOffset)
                 }
             }
-            ExpressionFlowGrid(faces, spans, columns, cellWidth, KAOMOJI_CELL_HEIGHT_DP,
+            ExpressionFlowGrid(faces, spans, columns, cellWidth, rowHeight,
             modifier = Modifier.fillMaxSize().testTag("kaomoji-grid"),
             state = listState,
             // 右下角两个浮键压住的底部：末尾留出那么高，最后一排颜文字不会藏在键下面。
@@ -146,8 +155,8 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                         if (picked.size >= 32) picked.removeFirst()
                         picked.addLast(face)
                         onSelect(face)
-                    }.padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-                    Text(face, color = textColor, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+                    }.padding(horizontal = 6.dp, vertical = KAOMOJI_CELL_VERTICAL_PADDING_DP.dp), contentAlignment = Alignment.Center) {
+                    Text(face, color = textColor, fontSize = 16.sp, lineHeight = KAOMOJI_LABEL_LINE_HEIGHT_SP.sp, textAlign = TextAlign.Center)
                 }
             }
         }

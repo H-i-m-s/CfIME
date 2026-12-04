@@ -25,6 +25,7 @@ apply(from = "build-logic/tasks-stroke.gradle.kts")
 apply(from = "build-logic/tasks-cangjie.gradle.kts")
 apply(from = "build-logic/tasks-t9-grammar.gradle.kts")
 apply(from = "build-logic/tasks-rime-manifest.gradle.kts")
+apply(from = "build-logic/tasks-expression-labels.gradle.kts")
 
 val preparePluginMarket by tasks.registering(Sync::class) {
     from(rootProject.file("store/plugins")) { into("plugin-market") }

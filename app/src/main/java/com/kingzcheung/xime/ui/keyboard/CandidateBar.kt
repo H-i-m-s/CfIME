@@ -262,19 +262,20 @@ private fun CandidateStrokeCell(label: String, color: Color, onClick: (() -> Uni
  * 至少还能说明“你还在拆字，只是这个码没有字”。
  */
 @Composable
-private fun RadicalEntryBadge(visible: Boolean, color: Color) {
-    // 宽度跟着同一个进度收：只淡不缩的话，那四十多 dp 会一直白占着，候选排不到最左。
+private fun RadicalEntryBadge(visible: Boolean, color: Color, fontSize: androidx.compose.ui.unit.TextUnit) {
+    // 宽度跟着同一个进度收：只淡不缩的话，那几十 dp 会一直白占着，候选排不到最左。
     val progress by animateFloatAsState(if (visible) 1f else 0f, tween(150), label = "radicalEntryBadge")
+    // 宽度按字号算：四个全角字符加一点余量。字号在设置里可调，这里跟着候选字同一套参数走，不另写死数。
+    val badgeWidth = with(LocalDensity.current) { (fontSize.value * 4.6f * fontScale).dp }
     Box(
-        modifier = Modifier.width(46.dp * progress).fillMaxHeight().testTag("radical-entry-badge"),
+        modifier = Modifier.width(badgeWidth * progress).fillMaxHeight().testTag("radical-entry-badge"),
         contentAlignment = Alignment.Center,
     ) {
         if (progress > 0f) {
             Text(
                 text = "〔拆字〕",
                 color = color.copy(alpha = color.alpha * progress),
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
+                fontSize = fontSize,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
@@ -792,7 +793,8 @@ fun CandidateBar(
             // 拆字模式：进入时编码是空的，候选一行里什么都没有，能说明当前模式的只有空格键上那两个小字。
             // 在最左留一个「〔拆字〕」，一有候选就淡出并把宽度收回，候选照常从最左开始排。
             (state as? CandidateBarState.ChineseCandidates)?.takeIf { it.radicalLookup }?.let { radical ->
-                RadicalEntryBadge(visible = radical.candidates.isEmpty(), color = protectedVisuals.textColor)
+                RadicalEntryBadge(visible = radical.candidates.isEmpty(), color = protectedVisuals.textColor,
+                    fontSize = candidateTextSize.sp)
             }
             if (showLeftIcon) {
                 when (state) {

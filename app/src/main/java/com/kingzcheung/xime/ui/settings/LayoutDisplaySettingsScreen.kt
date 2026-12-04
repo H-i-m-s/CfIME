@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,7 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.twotone.Dialpad
 import androidx.compose.material.icons.twotone.Height
@@ -63,6 +66,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.BottomLiftAction
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 
 /** 「键盘布局」里各布局一行的图标：26 键用键盘，九键与 14 键用拨号盘，滑行输入用手势。 */
 private val LayoutInputCategory.icon: androidx.compose.ui.graphics.vector.ImageVector
@@ -1001,6 +1006,22 @@ private fun FixedBottomCalibrationSettings() {
     var bottomPosition by remember(context) { mutableStateOf(SettingsPreferences.keyboardBottomPosition(context)) }
     var adjustment by remember(context) { mutableIntStateOf(SettingsPreferences.getKeyboardBottomAdjustmentDp(context)) }
     var diagnostic by remember(context) { mutableStateOf(SettingsPreferences.getKeyboardBottomDiagnostic(context)) }
+    var bottomLiftActions by remember(context) {
+        mutableStateOf(SettingsPreferences.getPrefsPublic(context)
+            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true))
+    }
+    var bottomLiftLeftAction by remember(context) {
+        mutableStateOf(BottomLiftAction.fromId(
+            SettingsPreferences.getPrefsPublic(context)
+                .getString(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, null),
+            BottomLiftAction.LANGUAGE))
+    }
+    var bottomLiftRightAction by remember(context) {
+        mutableStateOf(BottomLiftAction.fromId(
+            SettingsPreferences.getPrefsPublic(context)
+                .getString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null),
+            BottomLiftAction.CLIPBOARD))
+    }
     DisposableEffect(context) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -1009,6 +1030,18 @@ private fun FixedBottomCalibrationSettings() {
                 bottomPosition = SettingsPreferences.keyboardBottomPosition(context)
                 adjustment = SettingsPreferences.getKeyboardBottomAdjustmentDp(context)
                 diagnostic = SettingsPreferences.getKeyboardBottomDiagnostic(context)
+            }
+            // 留白按钮的开关与左右功能可能在别处改（恢复备份、性能项），这一页跟着刷新。
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
+                bottomLiftActions = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true)
+            }
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY) {
+                bottomLiftLeftAction = BottomLiftAction.fromId(
+                    prefs.getString(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, null), BottomLiftAction.LANGUAGE)
+            }
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY) {
+                bottomLiftRightAction = BottomLiftAction.fromId(
+                    prefs.getString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -1056,6 +1089,65 @@ private fun FixedBottomCalibrationSettings() {
                 modifier = Modifier.testTag("bottom-calibration-reset"),
                 enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0) { Text("恢复默认") }
         }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth()
+            .settingsSearchAnchor("底部留白快捷按钮", bleed = 16.dp, bleedVertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("底部留白快捷按钮", style = MaterialTheme.typography.titleSmall)
+                Text("底部留白足够高时，在左右两侧显示可自定义的快捷按钮",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = bottomLiftActions,
+                modifier = Modifier.testTag("bottom-lift-actions-switch"),
+                onCheckedChange = { enabled ->
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    val editor = prefs.edit().putBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, enabled)
+                    // 从关到开记一代；键盘进主键盘时据此把长按用法提醒一次，同一代只提醒一次。
+                    if (enabled && !bottomLiftActions) {
+                        editor.putInt(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY,
+                            prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, 0) + 1)
+                    }
+                    editor.apply()
+                    bottomLiftActions = enabled
+                },
+            )
+        }
+        if (bottomLiftActions) {
+            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+            BottomLiftActionPicker(
+                title = "左侧按钮功能",
+                anchor = "底部留白左侧按钮功能",
+                selected = bottomLiftLeftAction,
+                tagPrefix = "bottom-lift-left-action",
+                onSelect = { action ->
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    prefs.edit()
+                        .putString(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, action.id)
+                        .putInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY,
+                            prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0) + 1)
+                        .apply()
+                    bottomLiftLeftAction = action
+                },
+            )
+            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+            BottomLiftActionPicker(
+                title = "右侧按钮功能",
+                anchor = "底部留白右侧按钮功能",
+                selected = bottomLiftRightAction,
+                tagPrefix = "bottom-lift-right-action",
+                onSelect = { action ->
+                    val prefs = SettingsPreferences.getPrefsPublic(context)
+                    prefs.edit()
+                        .putString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, action.id)
+                        .putInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY,
+                            prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0) + 1)
+                        .apply()
+                    bottomLiftRightAction = action
+                },
+            )
+        }
         // 底部诊断（11-19）：反馈「被挡住」「底下有缝」时把这一行一起发来，就知道是哪种手机、系统报了什么、按哪一步判断的。
         diagnostic?.let { line ->
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -1068,6 +1160,47 @@ private fun FixedBottomCalibrationSettings() {
                 }
                 val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                 OutlinedButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(line)) }) { Text("复制") }
+            }
+        }
+    }
+}
+
+/** 「底部留白校准」里左右两个按钮的功能：四个圆角胶囊，选中的用主色填充、文字用主色上的前景色。 */
+@Composable
+private fun BottomLiftActionPicker(
+    title: String,
+    anchor: String,
+    selected: BottomLiftAction,
+    tagPrefix: String,
+    onSelect: (BottomLiftAction) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().settingsSearchAnchor(anchor, bleed = 16.dp, bleedVertical = 6.dp)
+            .padding(start = 32.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BottomLiftAction.entries.forEach { action ->
+                val active = selected == action
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (active) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f).testTag("$tagPrefix:${action.id}")
+                        .clickable { if (!active) onSelect(action) },
+                ) {
+                    Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            action.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

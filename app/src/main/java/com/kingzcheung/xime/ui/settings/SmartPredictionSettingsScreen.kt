@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.twotone.FiberManualRecord
+import androidx.compose.material.icons.twotone.History
 import androidx.compose.material.icons.twotone.Lock
 import androidx.compose.material.icons.twotone.VisibilityOff
 import androidx.compose.material3.Button
@@ -152,6 +153,26 @@ fun SmartPredictionSettingsContent(
                             )
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    // 「候选跟着前文排」（默认开）：26 键、双拼、14 键开始一段输入时，用宿主光标前的文字给这一段的第一句排序。
+                    // 九键与滑行本来就这么排，不受这个开关管；开关只写引擎选项，不换方案、不清正在打的编码。
+                    var followContext by remember {
+                        mutableStateOf(SettingsPreferences.isCandidateLeftContextEnabled(context))
+                    }
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.History,
+                        title = "候选跟着前文排",
+                        subtitle = "26 键、双拼、14 键用光标前的字帮你排候选，只在句子中间打字时生效；关掉就只看当前这段输入",
+                        checked = followContext,
+                        onCheckedChange = {
+                            followContext = it
+                            SettingsPreferences.setCandidateLeftContextEnabled(context, it)
+                        },
+                    )
                 })
             }
 

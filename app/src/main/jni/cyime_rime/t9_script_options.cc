@@ -114,6 +114,10 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     // (see T9RescoreSentences). A schema that names neither keeps defaults (true, 1.0).
     config->GetBool("t9/left_context", &t9_use_left_context_);
     config->GetDouble("t9/context_history_margin", &t9_context_history_margin_);
+    // The app's setting 候选跟着前文排 (the session option _cyime_left_context_off): t9/left_context stays the schema's
+    // master switch, and the setting can only turn the history off; both off means off. Read after the schema's value,
+    // so that what the app writes is never overturned by a schema that names t9/left_context.
+    if (context && context->get_option("_cyime_left_context_off")) t9_use_left_context_ = false;
     config->GetDouble("t9/rescore_rime_weight", &t9_rescore_rime_weight_);
     config->GetDouble("t9/tail_correction_margin", &t9_tail_correction_margin_);
     config->GetDouble("t9/slip_correction_margin", &t9_slip_correction_margin_);

@@ -127,6 +127,8 @@ object SettingsPreferences {
     private const val KEY_KEYBOARD_THEME = "keyboard_theme"
     
     const val KEY_SMART_PREDICTION_ENABLED = "smart_prediction_enabled"
+    /** 候选跟着前文排（默认开）：26 键、双拼、14 键用光标前的文字排序，见 isCandidateLeftContextEnabled。 */
+    const val KEY_CANDIDATE_LEFT_CONTEXT = "cyime_candidate_left_context"
     private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     internal const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
     /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 迁移旧值。 */
@@ -1166,6 +1168,19 @@ object SettingsPreferences {
     
     fun setSmartPredictionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SMART_PREDICTION_ENABLED, enabled).apply()
+    }
+
+    /**
+     * 候选跟着前文排（默认开）：26 键、双拼、14 键开始一段输入时，把宿主光标前的文字当作语言模型的历史，
+     * 让这一段输入的第一句“接着上文”算分。只在这三种键盘上生效，九键本来就这么排，不受这个开关管。
+     * 关掉后引擎只管当前这段输入（选项 `_cyime_left_context_off` 一路传到打分）。
+     */
+    fun isCandidateLeftContextEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_CANDIDATE_LEFT_CONTEXT, true)
+    }
+
+    fun setCandidateLeftContextEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_LEFT_CONTEXT, enabled).apply()
     }
     
     

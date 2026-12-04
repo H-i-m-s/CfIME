@@ -6794,12 +6794,19 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // 改完又取消、或改了别的句子都不会留下脏记录。
             if (!isPaste) {
                 val commitSessionId = uiState.value.inputSessionId
+                val incognito = com.kingzcheung.xime.settings.IncognitoState.active
                 val confirmedEdits = SentenceEditPairLearning.takeConfirmedEdits(
                     sessionId = commitSessionId,
                     committedText = delivered,
-                    incognito = com.kingzcheung.xime.settings.IncognitoState.active,
+                    incognito = incognito,
                 )
-                if (confirmedEdits.isNotEmpty()) {
+                // 「选了非首选词」的选择证据：点击时只记在内存里，这里与改字同时机确认、同一条落盘路。
+                val confirmedSelections = SentenceEditPairLearning.takeConfirmedSelections(
+                    sessionId = commitSessionId,
+                    committedText = delivered,
+                    incognito = incognito,
+                )
+                if (confirmedEdits.isNotEmpty() || confirmedSelections.isNotEmpty()) {
                     val rimeDir = SchemaManager.getRimeDir(this)
                     val nowMs = System.currentTimeMillis()
                     serviceScope.launch(Dispatchers.IO) {
@@ -6819,6 +6826,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 feedback.sentenceAfter,
                             )
                         }
+                        SentenceEditPairLearning.persistConfirmedSelections(
+                            rimeUserDir = rimeDir,
+                            sessionId = commitSessionId,
+                            confirmed = confirmedSelections,
+                            nowMs = nowMs,
+                        )
                     }
                 }
             }

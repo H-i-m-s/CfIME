@@ -6,28 +6,23 @@ package com.kingzcheung.xime.ui.keyboard
  *
  * 结果区的算法照剪贴板搜索（见 [clipboardSearchResultsTarget]）：搜索区占「面板拉满时键盘上方那一块」，
  * 也就是 [clipboardPanelBounds] 的 expanded 减去主体键盘高度；这一块去掉两行和搜索框，剩下的是结果区。
- * 两边用同一个基数，同一块屏幕上两个搜索的结果区一样高。
+ * 两层行高、搜索框高度都从 [PANEL_TOP_ROW_HEIGHT_DP] / [PANEL_CATEGORY_ROW_HEIGHT_DP] 取，
+ * 不和面板上的实际尺寸分家；两个搜索用的又是同一个基数（拉满时那一块、同一个保底），同一块屏上两边差的就是各自控制行的总高。
  *
  * 屏矮时先去掉二级行（和剪贴板搜索横屏改成一行同一处理），再不够就把结果区压到还能拿到的那点高度，
  * 整块搜索区不把键盘顶出屏幕。
  */
 
-/** 一级行（表情 / 颜文字 + 放大镜）：和面板上那一行同高（PanelModeHeight）。 */
-internal const val EXPRESSION_SEARCH_KIND_ROW_HEIGHT = 36
-
-/** 二级行：分类项 34dp 加上下各 2dp（见 ExpressionCategoryTab 与 ExpressionPanelBar 的内边距）。 */
-internal const val EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT = 38
-
-/** 搜索框一行：和面板上的搜索条同高（PanelSearchBarHeight）。 */
+/** 搜索框一行：和面板上的搜索条同高（ExpressionSearchBar 那一行）。 */
 internal const val EXPRESSION_SEARCH_BAR_HEIGHT = 48
 
-/** 完整的两行加搜索框。 */
+/** 完整的两行加搜索框：一级行 40 + 二级行 36 + 搜索框 48 = 124。 */
 internal const val EXPRESSION_SEARCH_PANEL_HEIGHT =
-    EXPRESSION_SEARCH_KIND_ROW_HEIGHT + EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT + EXPRESSION_SEARCH_BAR_HEIGHT
+    PANEL_TOP_ROW_HEIGHT_DP + PANEL_CATEGORY_ROW_HEIGHT_DP + EXPRESSION_SEARCH_BAR_HEIGHT
 
 /** 屏矮时只留一级行和搜索框：分类条让位给结果区，一级行留着（还要靠它退出搜索）。 */
 internal const val EXPRESSION_SEARCH_COMPACT_PANEL_HEIGHT =
-    EXPRESSION_SEARCH_KIND_ROW_HEIGHT + EXPRESSION_SEARCH_BAR_HEIGHT
+    PANEL_TOP_ROW_HEIGHT_DP + EXPRESSION_SEARCH_BAR_HEIGHT
 
 internal fun expressionSearchPanelHeight(compact: Boolean): Int =
     if (compact) EXPRESSION_SEARCH_COMPACT_PANEL_HEIGHT else EXPRESSION_SEARCH_PANEL_HEIGHT

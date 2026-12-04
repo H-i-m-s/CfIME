@@ -580,8 +580,11 @@ internal fun ClipboardBoardView(
         }
 
         Column(Modifier.fillMaxSize()) {
+            // 顶栏就是一级行：和表情页签那一行同高 40dp，分类胶囊 32dp 竖着居中，
+            // 右侧几个按钮的点击区铺满这一行（不小于 40×40）。
             if (showControls) Row(Modifier.fillMaxWidth().clipboardPanelExpandGesture()
-                .testTag("clipboard-controls").padding(horizontal = 6.dp, vertical = 2.dp),
+                .testTag("clipboard-controls").heightIn(min = PANEL_TOP_ROW_HEIGHT_DP.dp)
+                .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (selecting) {
                     CompactClipboardAction(Icons.Default.Close, "退出多选", {
@@ -619,7 +622,7 @@ internal fun ClipboardBoardView(
                         }
                     }
                     if (content.pinsCollapsible) {
-                        Box(Modifier.heightIn(min = PanelCategoryHeight).clip(RoundedCornerShape(50))
+                        Box(Modifier.heightIn(min = PANEL_CAPSULE_MIN_HEIGHT_DP.dp).clip(RoundedCornerShape(50))
                             .semantics { stateDescription = if (pinsActuallyExpanded) "已展开" else "已收起" }
                             .clickable(role = Role.Button,
                                 onClickLabel = if (pinsActuallyExpanded) "收起" else "展开全部 ${content.pinnedCount} 条固定内容") {
@@ -637,7 +640,9 @@ internal fun ClipboardBoardView(
                             if (listLayout) "切换为平铺" else "切换为列表", { change(!listLayout) }, "clipboard-layout")
                     }
                     onOpenSearch?.let {
-                        CompactClipboardAction(Icons.Default.Search, "搜索剪贴板", it, "clipboard-search")
+                        // 放大镜和表情面板那一枚一样大（24），两个面板的搜索入口看起来才是同一个东西。
+                        CompactClipboardAction(Icons.Default.Search, "搜索剪贴板", it, "clipboard-search",
+                            iconSize = PANEL_ICON_DP.dp)
                     }
                     addPinned?.let {
                         CompactClipboardAction(Icons.Default.Add,
@@ -943,13 +948,16 @@ private fun CompactClipboardFilter(label: String, isSelected: Boolean, onClick: 
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val bringIntoView = remember { BringIntoViewRequester() }
     LaunchedEffect(isSelected) { if (isSelected) bringIntoView.bringIntoView() }
-    Box(modifier.bringIntoViewRequester(bringIntoView).heightIn(min = PanelCategoryHeight).clip(RoundedCornerShape(6.dp))
+    Box(modifier.bringIntoViewRequester(bringIntoView).heightIn(min = PANEL_CAPSULE_MIN_HEIGHT_DP.dp)
+        .clip(RoundedCornerShape(6.dp))
         .background(if (isSelected) frostedKeyColor(colors.secondaryContainer, colors.onSurface, glass) else Color.Transparent)
         .semantics { selected = isSelected }
         .clickable(role = Role.Tab, onClick = onClick)
-        .padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding), contentAlignment = Alignment.Center) {
+        .padding(horizontal = PANEL_LABEL_HORIZONTAL_PADDING_DP.dp, vertical = PANEL_CATEGORY_ROW_PADDING_DP.dp),
+        contentAlignment = Alignment.Center) {
         Text(label, color = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-            fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+            fontSize = PANEL_LABEL_SIZE_SP.sp, lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp,
+            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1)
     }
 }
@@ -1054,13 +1062,16 @@ private fun ClipboardRecordCard(
 
 @Composable
 private fun CompactClipboardAction(icon: ImageVector, description: String, onClick: () -> Unit, tag: String,
-    enabled: Boolean = true, label: String? = null, modifier: Modifier = Modifier) {
+    enabled: Boolean = true, label: String? = null, modifier: Modifier = Modifier,
+    /** 图标大小：顶栏那几个是 20，放大镜是 24（和表情面板一致）。 */
+    iconSize: Dp = PANEL_TOOL_ICON_DP.dp) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)
-    Row(modifier.heightIn(min = PanelCategoryHeight).widthIn(min = 28.dp).clip(RoundedCornerShape(6.dp))
+    Row(modifier.heightIn(min = PANEL_TOUCH_TARGET_DP.dp).widthIn(min = PANEL_TOUCH_TARGET_DP.dp)
+        .clip(RoundedCornerShape(6.dp))
         .testTag(tag).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = 4.dp), horizontalArrangement = Arrangement.Center,
+        .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, description, Modifier.size(16.dp), tint = color)
+        Icon(icon, description, Modifier.size(iconSize), tint = color)
         if (label != null) Text(label, color = color, fontSize = 12.sp, lineHeight = 18.sp,
             maxLines = 1, modifier = Modifier.padding(start = 2.dp))
     }

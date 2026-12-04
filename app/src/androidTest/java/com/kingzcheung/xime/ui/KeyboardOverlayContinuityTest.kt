@@ -90,8 +90,8 @@ class KeyboardOverlayContinuityTest {
         val board = bounds("clipboard-board")
         assertEquals("clipboard keeps the original toolbar button height", 40f, leading.height, 1f)
         assertTrue("the board stays below the original 44dp toolbar", board.top - leading.top in 42f..45f)
-        // Shared 32dp category items plus 2dp vertical padding, the same row height as the emoji bar.
-        assertEquals("classification and actions use a single row", 36f, bounds("clipboard-controls").height, 1f)
+        // Shared 40dp first row: the same row height as the emoji mode tab bar.
+        assertEquals("classification and actions use a single row", 40f, bounds("clipboard-controls").height, 1f)
         assertBoundsEqual(enter, bounds("qwerty-enter-key", unmerged = true))
         java.io.File(app.cacheDir, "clipboard-compact-keyboard.png").outputStream().use {
             assertTrue(screenshot().compress(Bitmap.CompressFormat.PNG, 100, it))

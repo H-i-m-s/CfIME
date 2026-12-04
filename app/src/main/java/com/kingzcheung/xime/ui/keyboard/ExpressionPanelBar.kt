@@ -46,29 +46,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.kingzcheung.xime.expression.ExpressionKind
 import com.kingzcheung.xime.service.ToolPanelEditTextHolder
 
-/** 一级行（模式页签 + 右端放大镜）的高度。 */
-internal val PanelModeHeight = EXPRESSION_SEARCH_KIND_ROW_HEIGHT.dp
-
-/** 二级行的高度：分类项 34dp 加上下各 2dp，搜索区那边按同一个数算高度（见 ExpressionSearchHeight）。 */
-internal val PanelCategoryRowHeight = EXPRESSION_SEARCH_CATEGORY_ROW_HEIGHT.dp
-
-/** 分类胶囊的最小高度：一级页签（表情、颜文字）和剪贴板的分类条都用它。 */
-internal val PanelCategoryHeight = 32.dp
-internal val PanelCategoryVerticalPadding = 4.dp
-
-/** 表情二级分类项的最小高度：比胶囊高，给文字下面那条短横线留位置。 */
-internal val PanelCategoryUnderlineItemHeight = 34.dp
-
-/** 二级选中项的短横线：离文字底部 2dp、高 2dp，宽度跟文字一样。 */
-internal val PanelCategoryUnderlineGap = 2.dp
-internal val PanelCategoryUnderlineHeight = 2.dp
-
-/** 一级行右端放大镜：占位宽度固定，图标居中。搜索条的关闭键用同一份尺寸，两个位置按起来一样大。 */
-internal val PanelSearchSlotWidth = 40.dp
-internal val PanelSearchIconSize = 20.dp
-
-/** 搜索条的高度：一行，和一行键差不多（见 [EXPRESSION_SEARCH_BAR_HEIGHT]）。 */
-internal val PanelSearchBarHeight = EXPRESSION_SEARCH_BAR_HEIGHT.dp
+// 面板控件的尺寸不在这里写：一级行、二级行、分类项、字号、短横线、图标都在 PanelControlMetrics.kt 那一处定，
+// 表情面板和剪贴板面板读同一份，用到的地方换成 dp / sp。
 
 /** 搜索态里那句提示、「最近」为空时那句提示用的都是主题字色的一半，这里说的是同一个色。 */
 private fun quietColor(textColor: Color): Color = textColor.copy(alpha = .5f)
@@ -129,7 +108,7 @@ internal fun ExpressionModeBar(
     onSelectKaomoji: () -> Unit,
     onSearchToggle: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = PanelModeHeight)
+    Row(Modifier.fillMaxWidth().heightIn(min = PANEL_TOP_ROW_HEIGHT_DP.dp)
         .padding(horizontal = 4.dp).testTag("expression-modes"),
         verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -144,12 +123,12 @@ internal fun ExpressionModeBar(
             }
         }
         // 放大镜：点一下进搜索态，搜索态里再点一下退回。圆角、按下反馈都和一级页签一致。
-        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search")
+        Box(Modifier.width(PANEL_TOUCH_TARGET_DP.dp).height(PANEL_TOP_ROW_HEIGHT_DP.dp).testTag("expression-search")
             .clip(RoundedCornerShape(8.dp))
             .semantics { contentDescription = if (searchOpen) "退出搜索" else "搜索表情" }
             .clickable(role = Role.Button, onClick = onSearchToggle),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Search, null, Modifier.size(PanelSearchIconSize), tint = textColor.copy(alpha = .6f))
+            Icon(Icons.Default.Search, null, Modifier.size(PANEL_ICON_DP.dp), tint = textColor.copy(alpha = .6f))
         }
     }
 }
@@ -171,7 +150,7 @@ internal fun ExpressionSearchBar(
     // 输入框只建一次，回调后来换了也照着最新的走。
     val change = rememberUpdatedState(onTextChange)
     val focus = rememberUpdatedState(onFocusChange)
-    Row(Modifier.fillMaxWidth().height(PanelSearchBarHeight).testTag("expression-search-bar")
+    Row(Modifier.fillMaxWidth().height(EXPRESSION_SEARCH_BAR_HEIGHT.dp).testTag("expression-search-bar")
         .padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         AndroidView(
             factory = { context -> expressionSearchField(context, textColor,
@@ -184,14 +163,14 @@ internal fun ExpressionSearchBar(
                 // 这一行拆掉时把自己的输入框从按键路由上摘下来；输入框已经换成别人的就别动。
                 if (ToolPanelEditTextHolder.editText === field) ToolPanelEditTextHolder.editText = null
             },
-            modifier = Modifier.weight(1f).height(PanelSearchBarHeight),
+            modifier = Modifier.weight(1f).height(EXPRESSION_SEARCH_BAR_HEIGHT.dp),
         )
         // 关闭：和一级页签、放大镜同一份圆角与按下反馈。
-        Box(Modifier.width(PanelSearchSlotWidth).height(PanelModeHeight).testTag("expression-search-close")
+        Box(Modifier.width(PANEL_TOUCH_TARGET_DP.dp).height(PANEL_TOP_ROW_HEIGHT_DP.dp).testTag("expression-search-close")
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClose),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Close, "关闭搜索", Modifier.size(PanelSearchIconSize),
+            Icon(Icons.Default.Close, "关闭搜索", Modifier.size(PANEL_ICON_DP.dp),
                 tint = textColor.copy(alpha = .6f))
         }
     }
@@ -229,8 +208,8 @@ private fun expressionSearchField(
 /** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */
 @Composable
 internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = PanelCategoryRowHeight).testTag("expression-controls")
-        .padding(horizontal = 4.dp, vertical = 2.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = PANEL_CATEGORY_ROW_HEIGHT_DP.dp).testTag("expression-controls")
+        .padding(horizontal = 4.dp, vertical = PANEL_CATEGORY_ROW_PADDING_DP.dp),
         verticalAlignment = Alignment.CenterVertically) {
         categories()
     }
@@ -369,12 +348,14 @@ private fun ExpressionFloatingKey(
 @Composable
 internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
     modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = PanelCategoryHeight).widthIn(min = 28.dp).clip(RoundedCornerShape(8.dp))
+    Box(modifier.heightIn(min = PANEL_CAPSULE_MIN_HEIGHT_DP.dp).widthIn(min = 28.dp).clip(RoundedCornerShape(8.dp))
         .background(if (chosen) accentColor.copy(alpha = .22f) else Color.Transparent)
         .semantics { selected = chosen; contentDescription = description }
-        .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
+        .clickable(role = Role.Tab, onClick = onClick)
+        .padding(horizontal = PANEL_LABEL_HORIZONTAL_PADDING_DP.dp, vertical = PANEL_CATEGORY_ROW_PADDING_DP.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, color = textColor, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
+        Text(label, color = textColor, fontSize = PANEL_LABEL_SIZE_SP.sp,
+            lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp, maxLines = 1)
     }
 }
 
@@ -385,16 +366,17 @@ internal fun ExpressionModeTab(label: String, chosen: Boolean, textColor: Color,
 @Composable
 internal fun ExpressionCategoryTab(label: String, chosen: Boolean, textColor: Color, accentColor: Color,
     modifier: Modifier = Modifier, description: String = label, onClick: () -> Unit) {
-    Column(modifier.heightIn(min = PanelCategoryUnderlineItemHeight).width(IntrinsicSize.Max)
+    Column(modifier.heightIn(min = PANEL_CATEGORY_ITEM_HEIGHT_DP.dp).width(IntrinsicSize.Max)
         .semantics { selected = chosen; contentDescription = description }
-        .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding),
+        .clickable(role = Role.Tab, onClick = onClick)
+        .padding(horizontal = PANEL_LABEL_HORIZONTAL_PADDING_DP.dp, vertical = PANEL_CATEGORY_ROW_PADDING_DP.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Text(label, color = if (chosen) accentColor else textColor,
-            fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
-        // 外层已经按文字宽度收紧，横线铺满就是跟文字一样长；上边距 2dp 就是跟文字的距离。
-        Box(Modifier.padding(top = PanelCategoryUnderlineGap).fillMaxWidth()
-            .height(PanelCategoryUnderlineHeight)
+            fontSize = PANEL_LABEL_SIZE_SP.sp, lineHeight = PANEL_LABEL_LINE_HEIGHT_SP.sp, maxLines = 1)
+        // 外层已经按文字宽度收紧，横线铺满就是跟文字一样长；上边距就是跟文字的距离（跟字号等比）。
+        Box(Modifier.padding(top = PANEL_UNDERLINE_GAP_DP.dp).fillMaxWidth()
+            .height(PANEL_UNDERLINE_THICKNESS_DP.dp)
             .clip(RoundedCornerShape(1.dp))
             .background(if (chosen) accentColor else Color.Transparent))
     }

@@ -52,4 +52,25 @@ class VersionUtilTest {
         assertTrue(VersionUtil.isHostSupported("2.7.0", "2.6.0", "2.9.0"))
         assertFalse(VersionUtil.isHostSupported("3.0.0", "2.6.0", "2.9.0"))
     }
+
+    @Test
+    fun `compare should treat missing fourth segment as zero`() {
+        // 1.15.109 vs 1.15.109.1：前者第四段缺位取 0，比后者小
+        assertTrue(VersionUtil.compare("1.15.109", "1.15.109.1") < 0)
+        assertTrue(VersionUtil.compare("1.15.109.2", "1.15.109.1") > 0)
+        assertTrue(VersionUtil.compare("1.15.108.1", "1.15.109") < 0)
+        // 第三段优先于第四段
+        assertTrue(VersionUtil.compare("1.15.110.1", "1.15.109.9") > 0)
+    }
+
+    @Test
+    fun `compare should not be limited to four segments`() {
+        assertTrue(VersionUtil.compare("1.15.109.1.2", "1.15.109.1") > 0)
+    }
+
+    @Test
+    fun `min range should reject host with fewer segments than required`() {
+        assertFalse(VersionUtil.isHostSupported("1.15.109", "1.15.109.1", null))
+        assertTrue(VersionUtil.isHostSupported("1.15.109.1", "1.15.109.1", null))
+    }
 }

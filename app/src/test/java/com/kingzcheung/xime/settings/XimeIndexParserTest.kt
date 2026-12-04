@@ -197,6 +197,14 @@ class XimeIndexParserTest {
     }
 
     @Test
+    fun `isCompatible honours the fourth version segment`() {
+        // 与插件 manifest 的 minHostVersion 同一套比较：1.15.109 不满足 >=1.15.109.1
+        assertFalse(XimeIndexParser.isCompatible("1.15.109", ">=1.15.109.1"))
+        assertTrue(XimeIndexParser.isCompatible("1.15.109.1", ">=1.15.109.1"))
+        assertFalse(XimeIndexParser.isCompatible("1.15.108.1", ">=1.15.109"))
+    }
+
+    @Test
     fun `minAppVersionLabel strips operator`() {
         assertEquals("2.3.0", XimeIndexParser.minAppVersionLabel(">=2.3.0"))
         assertEquals("9.9.9", XimeIndexParser.minAppVersionLabel(">=9.9.9"))

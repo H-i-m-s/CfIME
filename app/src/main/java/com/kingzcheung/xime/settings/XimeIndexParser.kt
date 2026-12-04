@@ -61,19 +61,18 @@ object XimeIndexParser {
         return segs.joinToString("/")
     }
 
-    /** appVersion 兼容性：空→true；>=X.Y.Z 取数值核心比较；无法解析→fail-open true。 */
+    /**
+     * appVersion 兼容性：空约束→true；非 `>=` 操作符→fail-open true；
+     * 其余交给 [com.kingzcheung.xime.plugin.core.util.VersionUtil.compare] 判定，宿主版本不低于约束版本即兼容。
+     * 与插件 manifest 的 minHostVersion 走同一套比较，段数不限（如 1.15.109 与 1.15.109.1 不相等）。
+     * 比较器解析不出版本号时返回相等，此处因此放行（nightly-日期-commit、master 等非语义化版本号）。
+     */
     fun isCompatible(appVersion: String, constraint: String): Boolean {
         val c = constraint.trim()
         if (c.isEmpty()) return true
         if (!c.startsWith(">=")) return true // 不支持的操作符 → fail-open
-        val min = numericCore(c.removePrefix(">=").trim())
-        val app = numericCore(appVersion)
-        // 任一无法解析（如 nightly-日期-commit、master 等非语义化版本号）→ fail-open
-        if (min == null || app == null) return true
-        for (i in 0..2) {
-            if (app[i] != min[i]) return app[i] > min[i]
-        }
-        return true
+        val min = c.removePrefix(">=").trim()
+        return com.kingzcheung.xime.plugin.core.util.VersionUtil.compare(appVersion.trim(), min) >= 0
     }
 
     /** 供"需 App ≥ x.y.z"文案。 */
@@ -112,13 +111,5 @@ object XimeIndexParser {
             installed = installedVersion != null,
             installedVersion = installedVersion,
         )
-    }
-
-    /** 取版本号的数值核心 major.minor.patch（忽略 -beta/+build 后缀，缺位补 0）；无法解析返回 null。 */
-    private fun numericCore(v: String): List<Int>? {
-        val core = v.trim().takeWhile { it != '-' && it != '+' }
-        if (core.isEmpty()) return null
-        val parts = core.split('.').map { it.toIntOrNull() ?: return null }
-        return (parts + listOf(0, 0, 0)).take(3)
     }
 }

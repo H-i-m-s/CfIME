@@ -92,9 +92,6 @@ fun EmojiKeyboardLayout(
     // 浮键跟表情格一样大：网格区域的宽高由表情页量到后报上来（切页不变），浮键和末尾留白都照它算。
     var gridWidthDp by remember { mutableStateOf(0f) }
     var gridHeightDp by remember { mutableStateOf(0f) }
-    val metrics = if (gridWidthDp > 0f && gridHeightDp > 0f)
-        remember(gridWidthDp, gridHeightDp) { expressionFloatingMetrics(gridWidthDp, gridHeightDp) } else null
-    val floatingBand = metrics?.band ?: 0.dp
     val context = LocalContext.current
     // 搜索索引跟着面板预读：面板一出现就后台读表，进搜索时结果通常立刻就有。
     // 搜索区自己守着它（ExpressionSearchArea），离开一分钟后丢掉。
@@ -102,7 +99,20 @@ fun EmojiKeyboardLayout(
         ExpressionSearch.shared.load(context)
         onDispose { ExpressionSearch.shared.scheduleRelease(EXPRESSION_SEARCH_RELEASE_MS) }
     }
-    Box(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor).padding(bottom = bottomPaddingDp.dp)) {
+    BoxWithConstraints(modifier.fillMaxSize().keyboardPanelBackground(backgroundColor)
+        .padding(bottom = bottomPaddingDp.dp)) {
+        // 浮键的尺寸两级来源：表情页量到网格区域会报上来，有报就用报的，切页也不变。
+        // 没报（等于 0，一进来就停在插件页签或颜文字页）就按面板自身尺寸估：
+        // 宽去掉两侧各 4dp，高去掉一级行和二级分类行；插件页签只有一个分类时不画分类条，就不减它。
+        // 判据只看「报上来的值大于零」：表情页第一次组合就报，不会从精确切回估算。
+        val reported = gridWidthDp > 0f && gridHeightDp > 0f
+        val categoryRowDp = if (pluginTab != null && pluginTab.categories.size <= 1) 0f
+            else PANEL_CATEGORY_ROW_HEIGHT_DP.toFloat()
+        val keyWidth = if (reported) gridWidthDp else (maxWidth.value - 8f).coerceAtLeast(1f)
+        val keyHeight = if (reported) gridHeightDp
+            else (maxHeight.value - PANEL_TOP_ROW_HEIGHT_DP - categoryRowDp).coerceAtLeast(1f)
+        val metrics = remember(keyWidth, keyHeight) { expressionFloatingMetrics(keyWidth, keyHeight) }
+        val floatingBand = metrics.band
         // 复位（收起键盘、换输入框）之后从头开：页签、分类、滚到哪儿都重新读一遍。
         key(revision) {
             // 顶部一级行（内置两页 + 插件页签 + 放大镜）各页共用，只画一次；二级的分类条由各页面自己画。
@@ -131,28 +141,29 @@ fun EmojiKeyboardLayout(
                             picked = pickedKaomoji, floatingBand = floatingBand)
                         else -> EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
                             accentColor, onHapticFeedback, floatingBand, memory) { widthDp, heightDp ->
-                            gridWidthDp = widthDp
-                            gridHeightDp = heightDp
+                            // 只收正数：量到 0 的那一帧不覆盖已有的精确值，免得浮键在精确与估算之间来回跳。
+                            if (widthDp > 0f && heightDp > 0f) {
+                                gridWidthDp = widthDp
+                                gridHeightDp = heightDp
+                            }
                         }
                     }
                 }
             }
         }
         // 删除和换行叠在网格最右一列的最后两格上，右边缘、底边都贴网格；网格末尾给它们让位（见 [EmojiGridReflow]）。
-        metrics?.let { floating ->
-            ExpressionFloatingKeys(
-                textColor = textColor,
-                metrics = floating,
-                delete = ExpressionDeleteActions(
-                    onKey = onDeleteKey,
-                    onPressDown = onKeyPressDown?.let { down -> { down("delete") } },
-                    onRelease = onKeyRelease?.let { up -> { up("delete") } },
-                ),
-                onEnter = { onEmojiSelect("enter") },
-                // 网格左右各留 4dp，键的右边缘跟网格右边缘对齐；底边贴着网格底边。
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp),
-            )
-        }
+        ExpressionFloatingKeys(
+            textColor = textColor,
+            metrics = metrics,
+            delete = ExpressionDeleteActions(
+                onKey = onDeleteKey,
+                onPressDown = onKeyPressDown?.let { down -> { down("delete") } },
+                onRelease = onKeyRelease?.let { up -> { up("delete") } },
+            ),
+            onEnter = { onEmojiSelect("enter") },
+            // 网格左右各留 4dp，键的右边缘跟网格右边缘对齐；底边贴着网格底边。
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp),
+        )
     }
 }
 

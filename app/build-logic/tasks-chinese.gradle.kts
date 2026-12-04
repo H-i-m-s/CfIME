@@ -179,6 +179,10 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.file(finalParticles)
     val measureWords = file("data/sentence_measure_words.txt")
     inputs.file(measureWords)
+    // 人工补的表情别名（面板搜索和候选侧共用一份）。它在 tools 下，不在 assets 里；裁剪过的检出可能没有，
+    // 所以声明成 optional：缺了照样能构建。
+    val extraEmojiAliases = rootProject.file("tools/expression_labels/sources/cyime-extra-aliases.tsv")
+    inputs.file(extraEmojiAliases).optional(true)
     outputs.dir(chineseRoot)
     outputs.dir(radicalSourceRoot)
     doLast {
@@ -241,6 +245,47 @@ val prepareChineseDictionaries by tasks.registering {
             if (kept.size < 2) null else line.substring(0, tab + 1) + kept.joinToString(" ")
         }.joinToString("\n", postfix = "\n"))
         check(droppedSymbols in 1..100) { "Upstream emoji table changed: $droppedSymbols non-emoji values" }
+        // 人工补充的口语词也喂给候选侧（tools/expression_labels/sources/cyime-extra-aliases.tsv）：它以前只进面板
+        // 搜索，打「破防」「躺平」出不来对应的表情。表里是「词<TAB>表情 表情」，转成 emoji.txt 的
+        // 「词<TAB>词 表情」——第二列写词本身，OpenCC 靠它留住原词，表情接在后面，与上游同格式。
+        // 上游已有的词并进那一行（上游的排前面、补充的排后面、重复的去掉），没有的词新增一行；值同样过
+        // isEmoji，符号和文字丢掉，一个表情都不剩的不加。文件不在时整段跳过，不改上游表。
+        if (extraEmojiAliases.isFile) {
+            val lines = emojiTable.readLines().toMutableList()
+            val lineOf = HashMap<String, Int>()
+            lines.forEachIndexed { index, line ->
+                val tab = line.indexOf('\t')
+                if (tab > 0) lineOf.getOrPut(line.substring(0, tab)) { index }
+            }
+            var words = 0
+            var emoji = 0
+            var newWords = 0
+            extraEmojiAliases.forEachLine { line ->
+                val text = line.trim()
+                if (text.isEmpty() || text.startsWith("#")) return@forEachLine
+                val tab = text.indexOf('\t')
+                if (tab <= 0) return@forEachLine
+                val word = text.substring(0, tab).trim()
+                val values = text.substring(tab + 1).split(' ').map { it.trim() }
+                    .filter { it.isNotEmpty() && isEmoji(it) }.distinct()
+                if (word.isEmpty() || values.isEmpty()) return@forEachLine
+                words++
+                val index = lineOf[word]
+                if (index == null) {
+                    newWords++
+                    lineOf[word] = lines.size
+                    lines.add(word + "\t" + (listOf(word) + values).joinToString(" "))
+                    emoji += values.size
+                } else {
+                    val at = lines[index].indexOf('\t')
+                    val kept = lines[index].substring(at + 1).split(' ').toMutableList()
+                    for (value in values) if (value !in kept) { kept.add(value); emoji++ }
+                    lines[index] = lines[index].substring(0, at + 1) + kept.joinToString(" ")
+                }
+            }
+            if (words > 0) emojiTable.writeText(lines.joinToString("\n", postfix = "\n"))
+            logger.lifecycle("[表情别名] 补充表 $words 个词、$emoji 个表情，其中新增 $newWords 个词")
+        }
         fun reweight(name: String, table: File) {
             val estimated = java.util.zip.GZIPInputStream(table.inputStream()).bufferedReader().useLines { lines ->
                 lines.associate { line -> line.substringBeforeLast('\t') to line.substringAfterLast('\t') }

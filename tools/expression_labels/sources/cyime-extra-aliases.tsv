@@ -8,7 +8,7 @@
 #   * 表情写裸字符即可，不用管可变选择符，生成时会按项目里的写法对齐。
 #   * 一个词最多给五个表情，给最能代表它的那几个，不要凑数。
 #   * 表情要重复给别的词用是可以的。
-#   * 加完重跑：conda run -n Agent python tools/emoji_labels/build_emoji_labels.py
+#   * 加完重跑：conda run -n Agent python tools/expression_labels/build_emoji_labels.py
 
 破防	😭 😢 💔
 躺平	😪 🛌

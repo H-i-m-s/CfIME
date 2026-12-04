@@ -341,27 +341,38 @@ private fun EmojiContent(
                             listState.animateScrollBy((pitchPx * grownRows).toFloat())
                         }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), state = listState,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        items(rows) { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                row.forEach { emoji ->
-                                    val tones = remember(emoji) { EmojiSkinTone.variants(emoji) }
-                                    EmojiButton(emoji, {
-                                        recordRecent(emoji)
-                                        onEmojiSelect(emoji)
-                                    }, Modifier.weight(1f).height(grid.rowHeightDp.dp), grid.rowHeightDp,
-                                        onLongClick = tones.takeIf { it.isNotEmpty() }?.let { { cell: LayoutCoordinates ->
-                                            val panel = panelCoords[0]
-                                            if (panel != null && panel.isAttached && cell.isAttached) {
-                                                onHapticFeedback?.invoke()
-                                                tonePicker = SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false))
-                                            }
-                                        } })
-                                }
-                                repeat(grid.columns - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
+                    // 让位后的行摊平成一条条，顺序就是让位后的顺序；行界自己交给组件，
+                    // 不让它贪心补位：让位后末尾那几排「最右一列空着」正是让位本身。
+                    val flatEmojis = remember(rows) { rows.flatten() }
+                    val rowRanges = remember(rows) {
+                        var start = 0
+                        rows.map { row ->
+                            val range = start until start + row.size
+                            start += row.size
+                            range
                         }
+                    }
+                    // 表情每条一格，不用量宽。
+                    val unitSpans = remember(flatEmojis.size) { List(flatEmojis.size) { 1 } }
+                    // 格子尺寸跟满行时一致：行不满也不撑开，剩下的空着（浮键就压在那里）。
+                    val cellWidthDp = ((gridWidthDp - 2f * (grid.columns - 1)) / grid.columns)
+                        .coerceAtLeast(1f)
+                    // 不在表情上做 key：万一某个分类里有重复项，按位置排不会撞。
+                    ExpressionFlowGrid(flatEmojis, unitSpans, grid.columns, cellWidthDp, grid.rowHeightDp,
+                    modifier = Modifier.fillMaxSize(), state = listState, gapDp = 2f,
+                    rowRanges = rowRanges) { cellModifier, _, emoji, _ ->
+                        val tones = remember(emoji) { EmojiSkinTone.variants(emoji) }
+                        EmojiButton(emoji, {
+                            recordRecent(emoji)
+                            onEmojiSelect(emoji)
+                        }, cellModifier, grid.rowHeightDp,
+                            onLongClick = tones.takeIf { it.isNotEmpty() }?.let { { cell: LayoutCoordinates ->
+                                val panel = panelCoords[0]
+                                if (panel != null && panel.isAttached && cell.isAttached) {
+                                    onHapticFeedback?.invoke()
+                                    tonePicker = SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false))
+                                }
+                            } })
                     }
                 }
             }

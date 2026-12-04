@@ -87,6 +87,11 @@ internal fun expressionFlowSpan(
  * 加在自己的根节点上就是那一格；[index] 是它在 [items] 里的下标，需要配上量好的宽度时用。
  *
  * [state] 和 [contentPadding] 原样交给 [LazyColumn]：要不要记住滚到哪儿、四周留多少空，由调用方定。
+ *
+ * 行怎么切默认按 [spans] 贪心排；[rowRanges] 非空时直接用它，不再自己切。表情面板末尾要给浮键让位，
+ * 让出来的那几排本来就「最右一列空着」，贪心排会把下一排补上去，所以那里自己把行界传进来。
+ *
+ * [key] 是给 [LazyColumn] 的行身份（取这一行第一条），null 时按位置认：条目可能重复的分类就这样用。
  */
 @Composable
 internal fun <T> ExpressionFlowGrid(
@@ -99,14 +104,16 @@ internal fun <T> ExpressionFlowGrid(
     state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     gapDp: Float = EXPRESSION_FLOW_GAP_DP,
-    key: (T) -> Any,
+    rowRanges: List<IntRange>? = null,
+    key: ((T) -> Any)? = null,
     itemContent: @Composable (modifier: Modifier, index: Int, item: T, span: Int) -> Unit,
 ) {
-    val rows = remember(spans, columns) { expressionFlowRows(spans, columns) }
+    val rows = remember(spans, columns, rowRanges) { rowRanges ?: expressionFlowRows(spans, columns) }
+    // 行的身份取这一行第一条：同一条只出现一次时行首也就各不相同；没传 key 就交给位置排序。
+    val rowKey: ((Int) -> Any)? = key?.let { keyOf -> { index: Int -> keyOf(items[rows[index].first]) } }
     LazyColumn(modifier, state = state, contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(gapDp.dp)) {
-        // 一行的身份取这一行第一条：结果里同一条只出现一次，行首也就各不相同。
-        items(rows.size, key = { index -> key(items[rows[index].first]) }) { rowIndex ->
+        items(rows.size, key = rowKey) { rowIndex ->
             val row = rows[rowIndex]
             Row(Modifier.fillMaxWidth().height(rowHeightDp.dp),
                 horizontalArrangement = Arrangement.spacedBy(gapDp.dp)) {

@@ -159,15 +159,15 @@ fun SmartPredictionSettingsContent(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
-                    // 「候选跟着前文排」（默认开）：26 键、双拼、14 键开始一段输入时，用宿主光标前的文字给这一段的第一句排序。
+                    // 「候选按前文排序」（默认开）：26 键、双拼、14 键开始一段输入时，用宿主光标前的文字给这一段的第一句排序。
                     // 九键与滑行本来就这么排，不受这个开关管；开关只写引擎选项，不换方案、不清正在打的编码。
                     var followContext by remember {
                         mutableStateOf(SettingsPreferences.isCandidateLeftContextEnabled(context))
                     }
                     SettingsToggleItem(
                         icon = Icons.TwoTone.History,
-                        title = "候选跟着前文排",
-                        subtitle = "26 键、双拼、14 键用光标前的字帮你排候选，只在句子中间打字时生效；关掉就只看当前这段输入",
+                        title = "候选按前文排序",
+                        subtitle = "按光标前的文字为该段候选排序；仅句中输入时生效，关闭后只看当前输入",
                         checked = followContext,
                         onCheckedChange = {
                             followContext = it
@@ -179,15 +179,15 @@ fun SmartPredictionSettingsContent(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
-                    // 「候选跟着我的选择变」（默认开）：同上文下他没选首选词而选过的词，排候选时往前靠。
+                    // 「候选随选择调整」（默认开）：同上文下他没选首选词而选过的词，排候选时往前靠。
                     // 关掉只是停用：不再记新的，引擎也不再读；已学到的搭配留在文件里，重新打开继续生效。
                     var followChoice by remember {
                         mutableStateOf(SettingsPreferences.isCandidateSelectionBiasEnabled(context))
                     }
                     SettingsToggleItem(
                         icon = Icons.TwoTone.TouchApp,
-                        title = "候选跟着我的选择变",
-                        subtitle = "你常选的词往前排，改过的词往后让；只在同一个上文下、选过两次以上才生效",
+                        title = "候选随选择调整",
+                        subtitle = "同一上文中选过的词前移、改过的词后移；累计两次后生效",
                         checked = followChoice,
                         onCheckedChange = {
                             followChoice = it

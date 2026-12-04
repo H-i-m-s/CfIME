@@ -655,10 +655,10 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 add("zhuyin_simplified" to !traditional) // 注音也跟「繁体输出」：关时转简体。
             }
             add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, false))
-            // 「候选跟着前文排」（默认开）：关时让重排不用左侧上下文。这是运行时选项，不写 user.yaml，不换方案，
+            // 「候选按前文排序」（默认开）：关时让重排不用左侧上下文。这是运行时选项，不写 user.yaml，不换方案，
             // 也不动正在进行的组合；下一段翻译就按新值算（见 T9ScriptOptions::LoadT9Options）。
             add("_cyime_left_context_off" to !SettingsPreferences.isCandidateLeftContextEnabled(service))
-            // 「候选跟着我的选择变」（默认开）：关时引擎不再读选择证据；已有的行留在文件里，重新打开就继续生效。
+            // 「候选随选择调整」（默认开）：关时引擎不再读选择证据；已有的行留在文件里，重新打开就继续生效。
             add("_cyime_selection_bias_off" to !SettingsPreferences.isCandidateSelectionBiasEnabled(service))
             add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, false))
             add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))

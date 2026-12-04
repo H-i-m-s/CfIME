@@ -110,31 +110,36 @@ internal fun expressionCategoryTable(): Map<String, String> {
 @Composable
 internal fun ExpressionSearchCategoryBar(
     query: ExpressionSearchQuery,
-    /** 一级没选时照哪一页列：面板上现在显示的是表情还是颜文字。 */
-    pageKind: ExpressionKind,
+    /** 一级没选时照哪一页列：面板上现在显示的是表情还是颜文字。
+     *  插件页签传 null：不按类型收窄，这一行不列任何一类的分类（搜索结果照全部列出）。 */
+    pageKind: ExpressionKind?,
     textColor: Color,
     accentColor: Color,
     onPick: () -> Unit,
 ) {
     val kind = query.kind ?: pageKind
     ExpressionPanelBar {
-        LazyRow(Modifier.weight(1f).testTag("expression-search-categories"),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            when (kind) {
-                // 表情的分类项是图标，名字只给无障碍和长按提示用。
-                ExpressionKind.Emoji -> items(EmojiData.categories, key = { it.name }) { category ->
-                    ExpressionCategoryTab(category.icon, query.category == category.name, textColor, accentColor,
-                        Modifier.testTag("expression-search-category:${category.name}"),
-                        description = category.name) {
-                        onPick()
-                        query.toggleCategory(ExpressionKind.Emoji, category.name)
+        // 插件页签进来时两类都没选：这一行空着、高度不变，选了一类才列出来。
+        kind?.let { shown ->
+            LazyRow(Modifier.weight(1f).testTag("expression-search-categories"),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                when (shown) {
+                    // 表情的分类项是图标，名字只给无障碍和长按提示用。
+                    ExpressionKind.Emoji -> items(EmojiData.categories, key = { it.name }) { category ->
+                        ExpressionCategoryTab(category.icon, query.category == category.name, textColor, accentColor,
+                            Modifier.testTag("expression-search-category:${category.name}"),
+                            description = category.name) {
+                            onPick()
+                            query.toggleCategory(ExpressionKind.Emoji, category.name)
+                        }
                     }
-                }
-                ExpressionKind.Kaomoji -> items(KaomojiData.categories, key = { it.name }) { category ->
-                    ExpressionCategoryTab(category.name, query.category == category.name, textColor, accentColor,
-                        Modifier.testTag("expression-search-category:${category.name}")) {
-                        onPick()
-                        query.toggleCategory(ExpressionKind.Kaomoji, category.name)
+                    ExpressionKind.Kaomoji -> items(KaomojiData.categories, key = { it.name }) { category ->
+                        ExpressionCategoryTab(category.name, query.category == category.name, textColor, accentColor,
+                            Modifier.testTag("expression-search-category:${category.name}")) {
+                            onPick()
+                            query.toggleCategory(ExpressionKind.Kaomoji, category.name)
+                        }
                     }
                 }
             }

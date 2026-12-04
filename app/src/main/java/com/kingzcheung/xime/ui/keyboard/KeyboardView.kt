@@ -96,7 +96,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kingzcheung.xime.expression.ExpressionKind
 import com.kingzcheung.xime.handwriting.HandwritingCandidate
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
@@ -2184,8 +2183,8 @@ fun KeyboardView(
             if (state.emojiSearchVisible) ExpressionSearchArea(
                 heightDp = state.emojiSearchAreaHeightDp,
                 compact = state.emojiSearchCompact,
-                // 一级还没选时二级行列哪一类：进来前面板停在哪一页就列哪一页。
-                pageKind = if (viewModel.expressionPanel.faces) ExpressionKind.Kaomoji else ExpressionKind.Emoji,
+                // 一级还没选时二级行列哪一类：进来前面板停在哪个页签就列哪一类；插件页签不按类型收窄。
+                pageKind = expressionKindOfTab(viewModel.expressionPanel.tabId),
                 textColor = keyTextColor,
                 accentColor = accentColor,
                 // 正在拼的拼音在结果区里才读：按一下键只重组结果区。

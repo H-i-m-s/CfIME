@@ -109,8 +109,10 @@ internal data class EmojiCapabilitiesConfig(
     val supportsSearch: Boolean = false,
     val columns: Int? = null,
     val itemHeightDp: Int? = null,
-    /** 一级页签名（空串按未声明处理）。 */
+    /** 一级页签标识（空串按未声明处理）。 */
     val group: String? = null,
+    /** 一级页签显示名（选填，空串按未声明处理）。 */
+    val groupName: String? = null,
     /** 内置模式名：emoji / kaomoji，大小写不敏感，无法识别回落 emoji；未写或写成 null 同回落。 */
     val panel: String? = null
 )
@@ -154,6 +156,8 @@ private fun CapabilitiesConfig.toModel(): com.kingzcheung.xime.plugin.core.model
                 itemHeightDp = it.itemHeightDp?.takeIf { h -> h > 0 },
                 group = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
                     .normalizeGroup(it.group),
+                groupName = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
+                    .normalizeGroup(it.groupName),
                 panel = com.kingzcheung.xime.plugin.core.model.PluginCapabilities.EmojiCapabilities
                     .normalizePanel(it.panel)
             )

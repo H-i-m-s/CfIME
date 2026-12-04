@@ -15,6 +15,7 @@ import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.data.EmojiData
+import com.kingzcheung.xime.data.PluginEmojiTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +36,14 @@ object ExtensionManager {
     private val managerScope get() = CoroutineScope(managerJob + Dispatchers.IO)
     private val _emojiCategoriesFlow = MutableStateFlow<List<EmojiCategory>>(EmojiData.categories)
     val emojiCategoriesFlow: StateFlow<List<EmojiCategory>> = _emojiCategoriesFlow.asStateFlow()
+
+    private val _pluginTabsFlow = MutableStateFlow<List<PluginEmojiTab>>(emptyList())
+
+    /**
+     * 插件声明的一级页签（manifest `group`），按插件加载顺序排，同标识的合并成一个。
+     * 内置的 Emoji、颜文字两页不在这里；没插件声明标识时是空列表。
+     */
+    val pluginTabsFlow: StateFlow<List<PluginEmojiTab>> = _pluginTabsFlow.asStateFlow()
     
     fun initialize(context: Context) {
         if (initialized) {
@@ -151,6 +160,8 @@ object ExtensionManager {
 
     suspend fun loadEmojiDataFromPlugins(context: Context) {
         val pluginCategories = mutableListOf<EmojiCategory>()
+        // 页签的中间态：标识 + 这个插件给页签起的名字 + 挂上去的分类，顺序就是声明顺序。
+        val tabDrafts = mutableListOf<PluginTabDraft>()
         
         try {
             val emojiPlugins = getEnabledEmojiPlugins(context)
@@ -158,6 +169,19 @@ object ExtensionManager {
             emojiPlugins.forEach { (pluginId, plugin) ->
                 val pluginInfo = getAllInstalledPlugins().firstOrNull { it.id == pluginId }
                 try {
+                    val emojiCap = pluginInfo?.capabilities?.emoji
+                    val panel = emojiCap?.panel ?: PluginCapabilities.EmojiCapabilities.PANEL_EMOJI
+                    // 内置两页的标识不许插件占用：当没声明处理，只留一条 warn。
+                    val declaredGroup = emojiCap?.group?.let { group ->
+                        if (group in PluginEmojiTab.reservedIds) {
+                            Log.w(TAG, "Plugin $pluginId declared built-in emoji tab \"$group\", ignored")
+                            null
+                        } else {
+                            group
+                        }
+                    }
+                    val declaredGroupName = emojiCap?.groupName
+
                     val subCategoryNames = try {
                         plugin.getCategories()
                     } catch (e: Exception) {
@@ -165,14 +189,18 @@ object ExtensionManager {
                         listOf(pluginInfo?.name ?: "表情")
                     }
 
-                    if (subCategoryNames.isEmpty()) {
+                    // 一个分类都不给、也没声明页签：和以前一样整个插件跳过。
+                    // 声明了页签的，下面用「不分分类」问一次（category = null，Lua 适配器发的是空串）。
+                    if (subCategoryNames.isEmpty() && declaredGroup == null) {
                         Log.w(TAG, "No categories from ${pluginInfo?.name}, skipping")
                         return@forEach
                     }
 
                     val pluginIcon = extractPluginIcon(context, pluginId, plugin, pluginInfo)
+                    val queries: List<String?> =
+                        if (subCategoryNames.isEmpty()) listOf(null) else subCategoryNames
 
-                    for (subCatName in subCategoryNames) {
+                    for (subCatName in queries) {
                         val emojiItems = plugin.getEmojis(
                             com.kingzcheung.xime.plugin.core.api.EmojiQuery(
                                 category = subCatName,
@@ -181,8 +209,6 @@ object ExtensionManager {
                             )
                         )
                         if (emojiItems.isNotEmpty()) {
-                            val emojiCap = pluginInfo?.capabilities?.emoji
-                            val panel = emojiCap?.panel ?: PluginCapabilities.EmojiCapabilities.PANEL_EMOJI
                             // 声明挂到颜文字面板却回了图片项：这个面板不渲染图片，带图片地址的逐项丢弃，只留文字项。
                             val usableItems = if (panel == PluginCapabilities.EmojiCapabilities.PANEL_KAOMOJI) {
                                 val kept = emojiItems.filter { it.imageUrl.isNullOrBlank() }
@@ -198,21 +224,24 @@ object ExtensionManager {
                                 emojiItems
                             }
                             if (usableItems.isNotEmpty()) {
-                                pluginCategories.add(
-                                    EmojiCategory(
-                                        name = subCatName,
-                                        icon = "🎭",
-                                        pluginIcon = pluginIcon,
-                                        emojis = emptyList(),
-                                        isPlugin = true,
-                                        pluginId = pluginId,
-                                        emojiItems = usableItems,
-                                        layoutColumns = emojiCap?.columns ?: 8,
-                                        layoutItemHeightDp = emojiCap?.itemHeightDp ?: 40,
-                                        group = emojiCap?.group,
-                                        panel = panel
-                                    )
+                                // 不分分类问回来的那一次没有分类名：用页签的名字当分类名。
+                                val category = EmojiCategory(
+                                    name = subCatName ?: declaredGroupName ?: declaredGroup ?: "表情",
+                                    icon = "🎭",
+                                    pluginIcon = pluginIcon,
+                                    emojis = emptyList(),
+                                    isPlugin = true,
+                                    pluginId = pluginId,
+                                    emojiItems = usableItems,
+                                    layoutColumns = emojiCap?.columns ?: 8,
+                                    layoutItemHeightDp = emojiCap?.itemHeightDp ?: 40,
+                                    group = declaredGroup,
+                                    panel = panel
                                 )
+                                pluginCategories.add(category)
+                                if (declaredGroup != null) {
+                                    tabDrafts.add(PluginTabDraft(declaredGroup, declaredGroupName, category))
+                                }
                             }
                         }
                     }
@@ -221,8 +250,34 @@ object ExtensionManager {
                 }
             }
             _emojiCategoriesFlow.value = pluginCategories + EmojiData.drawableCategories
+            _pluginTabsFlow.value = assemblePluginTabs(tabDrafts)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to preload emoji data", e)
+        }
+    }
+
+    /** 组装页签时的中间态：一个分类、它挂的页签标识，以及这个插件给页签起的名字。 */
+    private data class PluginTabDraft(val id: String, val name: String?, val category: EmojiCategory)
+
+    /**
+     * 把分类归到页签下：标识相同的合并成一个（分类按声明顺序排），页签顺序按标识第一次出现的顺序。
+     * 显示名取组内第一个写了名字的分类，都没写就用标识；图标取组内第一个分类的插件图标，
+     * 插件没给图标就用分类图标。
+     */
+    private fun assemblePluginTabs(drafts: List<PluginTabDraft>): List<PluginEmojiTab> {
+        val grouped = LinkedHashMap<String, MutableList<PluginTabDraft>>()
+        drafts.forEach { draft ->
+            val attached = grouped.getOrPut(draft.id) { mutableListOf() }
+            attached += draft
+        }
+        return grouped.map { (id, group) ->
+            val first = group.first().category
+            PluginEmojiTab(
+                id = id,
+                name = group.mapNotNull { it.name }.firstOrNull() ?: id,
+                icon = first.pluginIcon ?: PluginIcon(text = first.icon),
+                categories = group.map { it.category },
+            )
         }
     }
     

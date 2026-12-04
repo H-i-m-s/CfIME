@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -29,7 +28,19 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.data.KaomojiData
 import com.kingzcheung.xime.data.RecentUsageStore
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
+
+/** 自适应列数的基准格：一列至少这么宽，列数跟系统自适应网格一个式子算。 */
+private const val KAOMOJI_GRID_CELL_DP = 112f
+
+/** 网格左右各留 4dp，格与格、行与行之间也是 4dp。 */
+private const val KAOMOJI_GRID_EDGE_DP = 4f
+private const val KAOMOJI_GRID_GAP_DP = 4f
+
+/** 一格里字的高度：单行字撑不到更高，固定这一行高，每格一样高。 */
+private const val KAOMOJI_CELL_HEIGHT_DP = 40f
+
+/** 量宽之外预留的余量：格子左右各 6dp 内边距，再多让一点，长颜文字不贴着格边。 */
+private const val KAOMOJI_CELL_INSET_DP = 14f
 
 @Composable
 internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Modifier,
@@ -89,37 +100,46 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         val faces = if (page == 0) recent else categories[page - 1].faces
         if (faces.isEmpty()) PanelEmptyHint("暂无颜文字记录", textColor, Modifier.fillMaxSize())
         else BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Long faces span several cells instead of wrapping onto a second line.
+            // 长颜文字占几格：按 16sp 下的实测宽度算，宽了就多占格子，不折行也不缩字。
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
             val style = LocalTextStyle.current.merge(TextStyle(fontSize = 16.sp))
+            // 同一页的 faces 不变就不重量；换页、改字号、改密度才重测。
             val widths = remember(faces, density, style) {
-                faces.associateWith { measurer.measure(it, style, softWrap = false).size.width }
-            }
-            val gridWidth = with(density) { (maxWidth - 8.dp).toPx() }
-            val gap = with(density) { 4.dp.toPx() }
-            val padding = with(density) { 14.dp.toPx() }
-            // 这一页滚到哪儿：从 memory 里接上，离开组合时记回去（面板让位给搜索时整块都会离开）。
-            val rememberedScroll = memory.kaomojiScrollAt(page)
-            val gridState = rememberLazyGridState(
-                rememberedScroll?.first ?: 0, rememberedScroll?.second ?: 0)
-            DisposableEffect(gridState) {
-                onDispose {
-                    memory.rememberKaomojiScroll(page, gridState.firstVisibleItemIndex,
-                        gridState.firstVisibleItemScrollOffset)
+                faces.associateWith { face ->
+                    with(density) { measurer.measure(face, style, softWrap = false).size.width.toDp().value }
                 }
             }
-            LazyVerticalGrid(GridCells.Adaptive(112.dp), Modifier.fillMaxSize().testTag("kaomoji-grid"),
-            state = gridState,
+            val gap = KAOMOJI_GRID_GAP_DP
+            val available = maxWidth.value - KAOMOJI_GRID_EDGE_DP * 2
+            // 列数跟系统的自适应网格同一个式子：一列至少一格宽，塞得下几列就是几列。
+            val columns = ((available + gap) / (KAOMOJI_GRID_CELL_DP + gap)).toInt().coerceAtLeast(1)
+            val cellWidth = ((available - gap * (columns - 1)) / columns).coerceAtLeast(1f)
+            val spans = remember(faces, widths, cellWidth, columns) {
+                faces.map { face ->
+                    expressionFlowSpan(widths[face] ?: 0f, cellWidth, gap, KAOMOJI_CELL_INSET_DP, columns)
+                }
+            }
+            // 这一页滚到哪儿：从 memory 里接上，离开组合时记回去（面板让位给搜索时整块都会离开）。
+            // 记的是行下标：网格换成列表后一行可能放好几条，取值口径跟着变。
+            val rememberedScroll = memory.kaomojiScrollAt(page)
+            val listState = rememberLazyListState(
+                rememberedScroll?.first ?: 0, rememberedScroll?.second ?: 0)
+            DisposableEffect(listState) {
+                onDispose {
+                    memory.rememberKaomojiScroll(page, listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset)
+                }
+            }
+            ExpressionFlowGrid(faces, spans, columns, cellWidth, KAOMOJI_CELL_HEIGHT_DP,
+            modifier = Modifier.fillMaxSize().testTag("kaomoji-grid"),
+            state = listState,
             // 右下角两个浮键压住的底部：末尾留出那么高，最后一排颜文字不会藏在键下面。
-            contentPadding = PaddingValues(start = 4.dp, top = 2.dp, end = 4.dp, bottom = 2.dp + floatingBand), verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(faces, key = { it }, span = { face ->
-                val cell = (gridWidth - gap * (maxLineSpan - 1)) / maxLineSpan
-                val needed = (widths[face] ?: 0) + padding
-                GridItemSpan(ceil((needed + gap) / (cell + gap)).toInt().coerceIn(1, maxLineSpan))
-            }) { face ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
+            contentPadding = PaddingValues(start = KAOMOJI_GRID_EDGE_DP.dp, top = 2.dp,
+                end = KAOMOJI_GRID_EDGE_DP.dp, bottom = 2.dp + floatingBand),
+            gapDp = gap,
+            key = { it }) { cellModifier, _, face, _ ->
+                Box(cellModifier.clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
                     .background(textColor.copy(alpha = .08f)).testTag("kaomoji:$face").clickable {
                         val updated = RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_KAOMOJI, face)
                         if (pager.settledPage != 0) recent = updated
@@ -129,7 +149,6 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                     }.padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
                     Text(face, color = textColor, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
                 }
-            }
             }
         }
         }

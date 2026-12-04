@@ -1283,8 +1283,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.KOREAN_HANJA_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY,
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.MIXED_INPUT_KEY,
-                // 「候选跟着前文排」：拨一下就写进引擎选项，正在打的这一段不清，下一段翻译就按新值排。
-                SettingsPreferences.KEY_CANDIDATE_LEFT_CONTEXT -> inputCommands.submit {
+                // 「候选跟着前文排」「候选跟着我的选择变」：拨一下就写进引擎选项，正在打的这一段不清，下一段翻译就按新值排。
+                SettingsPreferences.KEY_CANDIDATE_LEFT_CONTEXT,
+                SettingsPreferences.KEY_CANDIDATE_SELECTION_BIAS -> inputCommands.submit {
                     if (sessionController.applyCandidateOptions(persist = true)) withContext(Dispatchers.Main) { updateUI() }
                 }
                 SettingsPreferences.KEY_KEY_SHAPE -> {

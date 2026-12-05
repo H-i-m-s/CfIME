@@ -125,8 +125,10 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         if (isT9Schema(service.uiState.value.currentSchemaId)) return null
         val transformed = transformByPlugin(inputText, preedit, engineCandidates, asciiMode)
         val state = service.uiState.value
-        return glideAlternatives.inject(withContacts(transformed, inputText, preedit, engineCandidates, firstPage),
-            inputText, engineCandidates, firstPage, state.currentSchemaId, state.inputSessionId)
+        val contacts = withContacts(transformed, inputText, preedit, engineCandidates, firstPage)
+        val glide = glideAlternatives.inject(contacts, inputText, engineCandidates, firstPage,
+            state.currentSchemaId, state.inputSessionId)
+        return withChinesePhrases(glide, inputText, preedit, engineCandidates, firstPage, asciiMode)
     }
 
     /** 中文滑行这一笔的备选，见 [GlideAlternatives]。 */
@@ -160,6 +162,46 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
             }
         }
         return CandidateTransformResult(candidates, merged.actions)
+    }
+
+    /**
+     * 「我的短语」里编码是拼音的中文短语（见 [ChinesePhrases]）：拼音打到一半时按编码开头放在首选之后
+     * （index 1），点了上屏短语并清掉已打的拼音。
+     * 只在首页、中文键盘、非密码框里给；计算器、最近剪贴板、拆字这些别的候选来源不插。
+     * 首选位置绝不让出来：空格上屏取首项、标点提交、数字键选词都还按原来那一条走。
+     */
+    private fun withChinesePhrases(
+        transformed: CandidateTransformResult?,
+        inputText: String,
+        preedit: String,
+        engineCandidates: List<RimeCandidate>,
+        firstPage: Boolean,
+        asciiMode: Boolean,
+    ): CandidateTransformResult? {
+        if (asciiMode || !firstPage) return transformed
+        val code = ChinesePhrases.codeOf(preedit, inputText) ?: return transformed
+        if (service.isSecretEditor()) return transformed
+        val state = service.uiState.value
+        val profile = state.inputProfile
+        if (profile.language != com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
+            profile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD) return transformed
+        val displayed = service.candidateState.value
+        if (displayed.isShowingRecentClipboard || displayed.showsCalculator || displayed.isRadicalLookup) return transformed
+        val base = transformed?.candidates ?: engineCandidates
+        if (base.isEmpty()) return transformed
+        val phrases = ChinesePhrases.matching(
+            code, ChinesePhrases.phrases(service, state.currentSchemaId), ChinesePhrases.threshold(service),
+            base.mapTo(HashSet(base.size)) { it.text },
+        )
+        if (phrases.isEmpty()) return transformed
+        // 候选与动作必须等长：没有变换时按引擎原索引补齐。有变换但动作对不上（不该发生）就不插，
+        // 不拿猜测的引擎索引去代替它。插进去的这几条是插件候选（engineIndex = -1）。
+        val actions = transformed?.actions ?: base.indices.map { CandidateAction.engine(it) }
+        if (actions.size != base.size) return transformed
+        return CandidateTransformResult(
+            base.take(1) + phrases.map { RimeCandidate(it, "") } + base.drop(1),
+            actions.take(1) + phrases.map { CandidateAction.plugin(it) } + actions.drop(1),
+        )
     }
 
     private fun contactItems(inputText: String, preedit: String, firstPage: Boolean, t9: Boolean): List<ContactItem> {

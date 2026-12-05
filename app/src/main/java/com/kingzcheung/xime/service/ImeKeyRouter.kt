@@ -3936,13 +3936,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /**
      * 长按删除 = 忘掉这条候选的学习记录（所有方案一致）：词库里本来有的词回到原位，
      * 自造词消失，整句忘掉句里学过的词；没有学习记录时只提示，排序不变。
-     * 显示索引经 resolveRimeCandidateIndex 映射回引擎原始索引（插件候选
+     * 插件候选（短语、通讯录、滑行备选）引擎里没有对应条目，长按什么都不做。
+     * 其余候选的显示索引经 resolveRimeCandidateIndex 映射回引擎原始索引（插件候选
      * 注入会使两者错位，与 selectCandidateAsync 同口径），之后刷新候选。
      */
     internal fun deleteCandidate(displayIndex: Int) {
         val snapshot = service.candidateState.value
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
+            // 插件候选（短语、通讯录、滑行备选）在引擎里没有对应条目：按文字回查会落到同位置的别的词上，
+            // 不上屏也不删（与展开页 deleteCandidateGlobal 同口径）。
+            if (snapshot.candidateActions.getOrNull(displayIndex)?.isPluginCandidate == true) return@postRimeJob
             val text = snapshot.candidates.getOrNull(displayIndex)
             if (text.isNullOrEmpty()) return@postRimeJob
             if (forgetEnglishWord(text)) return@postRimeJob

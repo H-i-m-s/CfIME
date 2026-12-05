@@ -1281,7 +1281,7 @@ private fun BottomLiftStripSettings(
         BottomLiftActionBubble(
             side = side,
             selected = if (side == BottomLiftSide.LEFT) leftAction else rightAction,
-            anchorBounds = if (side == BottomLiftSide.LEFT) bubble.leftBounds else bubble.rightBounds,
+            circleBounds = if (side == BottomLiftSide.LEFT) bubble.leftBounds else bubble.rightBounds,
             onPick = { action ->
                 onSelect(side, action)
                 bubble.dismiss()
@@ -1356,26 +1356,35 @@ private fun BottomLiftStripCircle(
 }
 
 /**
- * 气泡的定位：尖角对着圆心，卡片往屏内那一侧伸；左右不出屏，竖直不出屏。
- * 放在圆的上面还是下面由调用方算好传进来（卡片高度是定值，算得准）。
+ * 气泡落在哪儿：只按被点那颗圆的实测矩形算（窗口坐标），不掺弹窗系统给的 anchorBounds——
+ * 那是「调用气泡的那一层」（整段设置内容）的矩形，页面一滚就和圆没关系了。
+ * 尖角朝哪、卡片贴圆的上边还是下边，都由这里同一个判断给出，外面不再单独算一遍。
  */
 private class BottomLiftBubblePosition(
+    private val circleBounds: Rect,
+    cardHeightPx: Int,
+    arrowHeightPx: Int,
     private val gapPx: Int,
     private val marginPx: Int,
     private val arrowInsetPx: Float,
-    private val placedAbove: Boolean,
 ) : PopupPositionProvider {
+    /** 圆上方放得下整张卡片（含尖角与间距）就放上面，否则翻到圆下面。圆还没量到时先当放得下。 */
+    val placedAbove: Boolean = circleBounds == Rect.Zero ||
+        circleBounds.top - gapPx - (cardHeightPx + arrowHeightPx) >= marginPx
+
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
-        val anchorCenterX = (anchorBounds.left + anchorBounds.right) / 2f
+        // 参数 anchorBounds 有意不用：它指的是调用气泡的那一层（整段设置内容），不是那颗圆。
+        // 水平对着圆心（再把它钳在屏幕边距内），竖直就贴在圆的上边或下边。
         val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
-        val x = (anchorCenterX - arrowInsetPx).roundToInt().coerceIn(marginPx, maxX)
+        val x = (circleBounds.center.x - arrowInsetPx).roundToInt().coerceIn(marginPx, maxX)
+        val y = if (placedAbove) circleBounds.top - popupContentSize.height - gapPx
+        else circleBounds.bottom + gapPx
         val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
-        val y = if (placedAbove) anchorBounds.top - popupContentSize.height - gapPx else anchorBounds.bottom + gapPx
         return IntOffset(x, y.coerceIn(marginPx, maxY))
     }
 }
@@ -1474,7 +1483,7 @@ private fun BottomLiftBubbleArrow(pointingDown: Boolean, color: Color, centerXPx
 }
 
 /**
- * 选功能的气泡：只画那张卡片，按锚点（那颗圆）的实测位置摆。
+ * 选功能的气泡：只画那张卡片，按被点那颗圆的实测矩形摆（尖角对圆心、不出屏、上方放不下翻到下面）。
  * 关不关、换不换边全由页面那一处状态说了算；它不碰卡片以外的触摸，页面才滚得动。
  * 窗口不抢焦点：抢了就成了触摸模态，页面上的滑动全被它截走。
  */
@@ -1482,23 +1491,24 @@ private fun BottomLiftBubbleArrow(pointingDown: Boolean, color: Color, centerXPx
 private fun BottomLiftActionBubble(
     side: BottomLiftSide,
     selected: BottomLiftAction,
-    anchorBounds: Rect,
+    circleBounds: Rect,
     onPick: (BottomLiftAction) -> Unit,
 ) {
     val density = LocalDensity.current
+    val cardHeight = bottomLiftBubbleHeight(BottomLiftAction.entries.size)
+    val cardHeightPx = with(density) { cardHeight.roundToPx() }
+    val arrowHeightPx = with(density) { BUBBLE_ARROW_HEIGHT.roundToPx() }
     val gapPx = with(density) { BUBBLE_GAP.roundToPx() }
     val marginPx = with(density) { BUBBLE_SCREEN_MARGIN.roundToPx() }
-    // 尖角对着圆心：圆在左侧就靠气泡左端，在右侧就靠右端，气泡往屏内伸，不会伸到屏外。
+    // 尖角对着圆心：圆在左侧就靠卡片左端，在右侧就靠右端，卡片往屏内伸，不会伸到屏外。
     val arrowInsetPx = with(density) {
         (if (side == BottomLiftSide.LEFT) BUBBLE_ARROW_INSET else BOTTOM_LIFT_BUBBLE_WIDTH - BUBBLE_ARROW_INSET).toPx()
     }
-    // 卡片高度按行数算（项数变了高度跟着变），上方放不下就放到圆下面。锚点还没量到时先按上方放。
-    val cardHeight = bottomLiftBubbleHeight(BottomLiftAction.entries.size)
-    val bubbleHeightPx = with(density) { (cardHeight + BUBBLE_ARROW_HEIGHT).toPx() }
-    val placedAbove = anchorBounds == Rect.Zero || anchorBounds.top - gapPx - bubbleHeightPx >= marginPx
-    val position = remember(gapPx, marginPx, arrowInsetPx, placedAbove) {
-        BottomLiftBubblePosition(gapPx, marginPx, arrowInsetPx, placedAbove)
+    // 位置只从圆的矩形算一次，尖角方向也从同一份结果里拿。
+    val position = remember(circleBounds, cardHeightPx, arrowHeightPx, gapPx, marginPx, arrowInsetPx) {
+        BottomLiftBubblePosition(circleBounds, cardHeightPx, arrowHeightPx, gapPx, marginPx, arrowInsetPx)
     }
+    val placedAbove = position.placedAbove
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     Popup(
         popupPositionProvider = position,

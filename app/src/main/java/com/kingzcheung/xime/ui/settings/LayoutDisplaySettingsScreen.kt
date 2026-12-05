@@ -2,8 +2,6 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,16 +65,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -140,9 +141,16 @@ private fun LayoutDisplayPage(
     val pageTitle = LayoutDisplayPages.firstOrNull { it.first == page }?.second
     // 「左右滑展开候选」放在这一层：「候选栏按钮」里开关它，「候选样式」里的「每页候选词数」跟着改说法（11-22 他：两个要配套）。
     var swipeExpand by remember { mutableStateOf(SettingsPreferences.isCandidateSwipeExpand(context)) }
-    // 候选栏两种用法（11-24 他定）：默认 = 上游 1.15.106 的样子；经典 = 左边不放「‹」、上屏出联想时右边那格换成 ⊗。
-    // 两张卡和「左右滑展开候选」互不影响（选经典不再锁滑）。
-    var classic by remember { mutableStateOf(SettingsPreferences.isCandidateClassicLayout(context)) }
+    // 候选栏两种用法：默认（1.15.101）／经典（右边一格关）。存的还是两个旧开关，名字不改：经典 = 左右滑展开 + 关闭键放右边。
+    // 11-24 加第三种「收键盘」（= 1.15.103）。
+    var rightKey by remember { mutableStateOf(SettingsPreferences.candidateRightKey(context)) }
+    val rightKeyCloses = rightKey == com.kingzcheung.xime.settings.CandidateRightKey.CLOSE
+    // 底部留白气泡的状态放在这一层：气泡画在列表项里，但关闭它、认它那两枚圆的命中区都得挂在列表上。
+    val bottomLiftBubble = remember { BottomLiftBubbleState() }
+    // 气泡不抢焦点（抢了会把页面上的触摸全截走），返回键就落在这里接。
+    if (LocalOnBackPressedDispatcherOwner.current != null && bottomLiftBubble.isOpen) {
+        BackHandler { bottomLiftBubble.dismiss() }
+    }
 
     KeyboardSettingsScaffold(pageTitle ?: "键盘布局", { if (page != null) closePage() else onBack() },
         preview = true, example = if (page == "candidates") com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Example.Candidates
@@ -150,7 +158,8 @@ private fun LayoutDisplayPage(
         val listState = rememberSettingsSearchListState()
         LazyColumn(
             state = listState,
-            modifier = modifier.settingsGutterScroll(listState)
+            // 气泡开着时的判断挂在列表自己身上：它只是看，不拦，所以列表照常滚。
+            modifier = modifier.bottomLiftBubbleTouches(bottomLiftBubble).settingsGutterScroll(listState)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = keyboardPreviewContentPadding()
@@ -166,7 +175,7 @@ private fun LayoutDisplayPage(
                 })
             }
             if (page == "bottom_gap") item {
-                FixedBottomCalibrationSettings()
+                FixedBottomCalibrationSettings(bottomLiftBubble)
             }
             if (page == null) item {
                 SettingsSection(title = "布局与符号", content = {
@@ -1031,7 +1040,7 @@ private fun LayoutDisplayPage(
 
 /** 普通 Activity 中的校准入口，底边手势被系统拦走时仍可点按。 */
 @Composable
-private fun FixedBottomCalibrationSettings() {
+private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     val context = LocalContext.current
     var bottomPosition by remember(context) { mutableStateOf(SettingsPreferences.keyboardBottomPosition(context)) }
     var adjustment by remember(context) { mutableIntStateOf(SettingsPreferences.getKeyboardBottomAdjustmentDp(context)) }
@@ -1159,6 +1168,7 @@ private fun FixedBottomCalibrationSettings() {
             // 两组胶囊换成「留白条预览 + 气泡 + 两侧边距滑条」：预览里的两枚圆就是选功能的入口，
             // 边距滑条拖哪里，预览里的圆就在哪里。
             BottomLiftStripSettings(
+                bubble = bubble,
                 leftAction = bottomLiftLeftAction,
                 rightAction = bottomLiftRightAction,
                 sidePadding = bottomLiftSidePadding,
@@ -1242,6 +1252,7 @@ private val BUBBLE_ARROW_INSET = 30.dp
  */
 @Composable
 private fun BottomLiftStripSettings(
+    bubble: BottomLiftBubbleState,
     leftAction: BottomLiftAction,
     rightAction: BottomLiftAction,
     sidePadding: Int,
@@ -1249,13 +1260,8 @@ private fun BottomLiftStripSettings(
     onSidePaddingCommit: () -> Unit,
     onSelect: (BottomLiftSide, BottomLiftAction) -> Unit,
 ) {
-    // 开合只由这一个状态说了算：两枚圆的点击（同一颗再点关、换一颗换边）、点气泡外面、按返回、
-    // 选中一项，全部落到它上面；弹窗自己不判断开合，也就不会再出现「先被关掉又被点开」的闪。
-    var openSide by remember { mutableStateOf<BottomLiftSide?>(null) }
-    // 两枚圆在窗口里的实测位置：气泡据此定位，遮罩据此认出手指落在哪颗圆上。
-    var leftBounds by remember { mutableStateOf(Rect.Zero) }
-    var rightBounds by remember { mutableStateOf(Rect.Zero) }
-    val toggleSide: (BottomLiftSide) -> Unit = { side -> openSide = if (openSide == side) null else side }
+    // 开合只由 [bubble] 这一个状态说了算：两枚圆的点击（同一颗再点关、换一颗换边）、点外面、按返回、
+    // 选中一项，全部落到它上面；气泡自己不判断开合，也就不会再出现「先被关掉又被点开」的闪。
     Column(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1264,26 +1270,22 @@ private fun BottomLiftStripSettings(
             leftAction = leftAction,
             rightAction = rightAction,
             sidePadding = sidePadding,
-            onCircleClick = toggleSide,
-            onLeftBounds = { leftBounds = it },
-            onRightBounds = { rightBounds = it },
+            onCircleClick = bubble::toggle,
+            onLeftBounds = { bubble.leftBounds = it },
+            onRightBounds = { bubble.rightBounds = it },
         )
         BottomLiftSidePaddingSlider(sidePadding, onSidePaddingChange, onSidePaddingCommit)
     }
-    val side = openSide
+    val side = bubble.openSide
     if (side != null) {
         BottomLiftActionBubble(
             side = side,
             selected = if (side == BottomLiftSide.LEFT) leftAction else rightAction,
-            anchorBounds = if (side == BottomLiftSide.LEFT) leftBounds else rightBounds,
-            leftCircleBounds = leftBounds,
-            rightCircleBounds = rightBounds,
-            onToggleSide = toggleSide,
+            anchorBounds = if (side == BottomLiftSide.LEFT) bubble.leftBounds else bubble.rightBounds,
             onPick = { action ->
                 onSelect(side, action)
-                openSide = null
+                bubble.dismiss()
             },
-            onDismiss = { openSide = null },
         )
     }
 }
@@ -1325,7 +1327,7 @@ private fun BottomLiftStripPreview(
     }
 }
 
-/** 预览里的一枚圆：画图标，点一下交给页面切换；位置报上去给气泡和遮罩用。 */
+/** 预览里的一枚圆：画图标，点一下交给页面切换；位置报上去给气泡定位、给列表上的手势层认命中。 */
 @Composable
 private fun BottomLiftStripCircle(
     action: BottomLiftAction,
@@ -1354,21 +1356,100 @@ private fun BottomLiftStripCircle(
 }
 
 /**
- * 把整层气泡摆到窗口原点上：返回父布局位置的相反数。这样内容里的坐标就是窗口坐标，
- * 卡片、尖角、两枚圆的命中区都能直接用圆的实测位置算，不用另做一套坐标假设。
+ * 气泡的定位：尖角对着圆心，卡片往屏内那一侧伸；左右不出屏，竖直不出屏。
+ * 放在圆的上面还是下面由调用方算好传进来（卡片高度是定值，算得准）。
  */
-private object WindowOriginPosition : PopupPositionProvider {
+private class BottomLiftBubblePosition(
+    private val gapPx: Int,
+    private val marginPx: Int,
+    private val arrowInsetPx: Float,
+    private val placedAbove: Boolean,
+) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
-    ): IntOffset = IntOffset(-anchorBounds.left, -anchorBounds.top)
+    ): IntOffset {
+        val anchorCenterX = (anchorBounds.left + anchorBounds.right) / 2f
+        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        val x = (anchorCenterX - arrowInsetPx).roundToInt().coerceIn(marginPx, maxX)
+        val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+        val y = if (placedAbove) anchorBounds.top - popupContentSize.height - gapPx else anchorBounds.bottom + gapPx
+        return IntOffset(x, y.coerceIn(marginPx, maxY))
+    }
 }
 
 /** 窗口坐标下这个点算不算落在矩形里；还没量到（全零）的矩形一律不算命中。 */
 private fun Rect.containsPoint(x: Float, y: Float): Boolean =
     this != Rect.Zero && x >= left && x < right && y >= top && y < bottom
+
+/**
+ * 底部留白气泡的状态：住在页面那一层。气泡本身画在列表项里，但关闭和那两枚圆的命中区
+ * 挂在列表上，两边共用这一份状态。
+ */
+private class BottomLiftBubbleState {
+    var openSide by mutableStateOf<BottomLiftSide?>(null)
+    /** 两枚圆在窗口里的位置（圆的实测值）。 */
+    var leftBounds by mutableStateOf(Rect.Zero)
+    var rightBounds by mutableStateOf(Rect.Zero)
+    /** 列表自己在窗口里的左上角：手势层拿到的是列表内的坐标，比圆的实测位置前要先加上它。 */
+    var listOrigin by mutableStateOf(Offset.Zero)
+    val isOpen: Boolean get() = openSide != null
+
+    /** 同一颗圆再点关掉，另一颗直接换过去。 */
+    fun toggle(side: BottomLiftSide) { openSide = if (openSide == side) null else side }
+    fun dismiss() { openSide = null }
+}
+
+/**
+ * 气泡开着时挂在列表上的一层判断。不盖一层遮罩：盖住就把事件全截走，页面就滚不动了。
+ * - 落在两枚圆的矩形里：交给开关，并吃掉这次按下，免得下面的按钮再收一次
+ * - 手指挪过触摸阈值：这是一次滑动，收起气泡但不消费，列表照常滚
+ * - 几乎没动就抬起：这是一次点击，收起气泡并吃掉抬起，免得顺手切换下面的开关
+ * 气泡卡片在另一个窗口里，这里的判断碰不到它。
+ */
+private fun Modifier.bottomLiftBubbleTouches(bubble: BottomLiftBubbleState): Modifier = this
+    // 记下列表在窗口里的原点：圆的矩形是窗口坐标，手势坐标是列表内的。
+    .onGloballyPositioned { bubble.listOrigin = it.boundsInWindow().topLeft }
+    .pointerInput(bubble) {
+        val slop = viewConfiguration.touchSlop
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitPointerEvent(PointerEventPass.Initial)
+                    .changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                if (!bubble.isOpen) continue
+                val x = down.position.x + bubble.listOrigin.x
+                val y = down.position.y + bubble.listOrigin.y
+                val onCircle = when {
+                    bubble.leftBounds.containsPoint(x, y) -> BottomLiftSide.LEFT
+                    bubble.rightBounds.containsPoint(x, y) -> BottomLiftSide.RIGHT
+                    else -> null
+                }
+                if (onCircle != null) {
+                    bubble.toggle(onCircle)
+                    // 吃掉这次按下：底下那颗圆自己的点击不再触发，开合只在开关这一处发生。
+                    down.consume()
+                }
+                var dragged = false
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                        .firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (onCircle == null && !dragged) {
+                            bubble.dismiss()
+                            change.consume()
+                        }
+                        break
+                    }
+                    if (onCircle == null && !dragged && (change.position - down.position).getDistance() > slop) {
+                        dragged = true
+                        bubble.dismiss()
+                    }
+                }
+            }
+        }
+    }
 
 /** 气泡尖角：朝下就是气泡在圆上方，朝上就是放到了下方。 */
 @Composable
@@ -1393,31 +1474,20 @@ private fun BottomLiftBubbleArrow(pointingDown: Boolean, color: Color, centerXPx
 }
 
 /**
- * 选功能的气泡：铺满整个窗口的一层。最下面是接「点外面」的遮罩（顺带认出落点是不是压在那两枚圆上），
- * 最上面才是气泡卡片，所以卡片里的选项照常点得到。
- * 哪一边开着由页面那个状态说了算：这里只把点击报回去，自己不判断该不该关。
- * 窗口开焦点：返回键只送到有焦点的窗上，非焦点时 dismissOnBackPress 等于摆设。
+ * 选功能的气泡：只画那张卡片，按锚点（那颗圆）的实测位置摆。
+ * 关不关、换不换边全由页面那一处状态说了算；它不碰卡片以外的触摸，页面才滚得动。
+ * 窗口不抢焦点：抢了就成了触摸模态，页面上的滑动全被它截走。
  */
 @Composable
 private fun BottomLiftActionBubble(
     side: BottomLiftSide,
     selected: BottomLiftAction,
     anchorBounds: Rect,
-    leftCircleBounds: Rect,
-    rightCircleBounds: Rect,
-    onToggleSide: (BottomLiftSide) -> Unit,
     onPick: (BottomLiftAction) -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val root = LocalView.current.rootView
-    val windowWidthPx = root.width.coerceAtLeast(1)
-    val windowHeightPx = root.height.coerceAtLeast(1)
-    val windowWidth = with(density) { windowWidthPx.toDp() }
-    val windowHeight = with(density) { windowHeightPx.toDp() }
-    val gapPx = with(density) { BUBBLE_GAP.toPx() }
-    val marginPx = with(density) { BUBBLE_SCREEN_MARGIN.toPx() }
-    val bubbleWidthPx = with(density) { BOTTOM_LIFT_BUBBLE_WIDTH.toPx() }
+    val gapPx = with(density) { BUBBLE_GAP.roundToPx() }
+    val marginPx = with(density) { BUBBLE_SCREEN_MARGIN.roundToPx() }
     // 尖角对着圆心：圆在左侧就靠气泡左端，在右侧就靠右端，气泡往屏内伸，不会伸到屏外。
     val arrowInsetPx = with(density) {
         (if (side == BottomLiftSide.LEFT) BUBBLE_ARROW_INSET else BOTTOM_LIFT_BUBBLE_WIDTH - BUBBLE_ARROW_INSET).toPx()
@@ -1426,88 +1496,68 @@ private fun BottomLiftActionBubble(
     val cardHeight = bottomLiftBubbleHeight(BottomLiftAction.entries.size)
     val bubbleHeightPx = with(density) { (cardHeight + BUBBLE_ARROW_HEIGHT).toPx() }
     val placedAbove = anchorBounds == Rect.Zero || anchorBounds.top - gapPx - bubbleHeightPx >= marginPx
-    val cardX = (anchorBounds.center.x - arrowInsetPx)
-        .coerceIn(marginPx, (windowWidthPx - bubbleWidthPx - marginPx).coerceAtLeast(marginPx))
-    val cardY = (if (placedAbove) anchorBounds.top - gapPx - bubbleHeightPx else anchorBounds.bottom + gapPx)
-        .coerceIn(marginPx, (windowHeightPx - bubbleHeightPx - marginPx).coerceAtLeast(marginPx))
+    val position = remember(gapPx, marginPx, arrowInsetPx, placedAbove) {
+        BottomLiftBubblePosition(gapPx, marginPx, arrowInsetPx, placedAbove)
+    }
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     Popup(
-        popupPositionProvider = WindowOriginPosition,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true, dismissOnBackPress = true,
+        popupPositionProvider = position,
+        // 这个窗只负责画：不抢焦点、不管点外面、也不管返回键（返回在页面上接），
+        // 关不关全由页面那个状态决定。
+        onDismissRequest = null,
+        properties = PopupProperties(focusable = false, dismissOnBackPress = false,
             dismissOnClickOutside = false, clippingEnabled = false),
     ) {
-        Box(Modifier.size(windowWidth, windowHeight)) {
-            // 遮罩：铺满整窗，点哪儿都先落到它这儿。落在圆上的交给开关，落在别处就关掉；
-            // 它不吃卡片里的点击，卡片是后画的兄弟节点，压在它上面。
-            Box(
-                Modifier.matchParentSize().pointerInput(leftCircleBounds, rightCircleBounds) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val x = down.position.x
-                        val y = down.position.y
-                        when {
-                            leftCircleBounds.containsPoint(x, y) -> onToggleSide(BottomLiftSide.LEFT)
-                            rightCircleBounds.containsPoint(x, y) -> onToggleSide(BottomLiftSide.RIGHT)
-                            else -> onDismiss()
-                        }
-                    }
-                },
-            )
-            Column(
-                Modifier.offset { IntOffset(cardX.roundToInt(), cardY.roundToInt()) }
-                    .width(BOTTOM_LIFT_BUBBLE_WIDTH),
+        Column(Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH)) {
+            if (!placedAbove) BottomLiftBubbleArrow(pointingDown = false, color = surfaceColor, centerXPx = arrowInsetPx)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = surfaceColor,
+                shadowElevation = 6.dp,
+                modifier = Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH).height(cardHeight)
+                    .testTag("bottom-lift-action-bubble"),
             ) {
-                if (!placedAbove) BottomLiftBubbleArrow(pointingDown = false, color = surfaceColor, centerXPx = arrowInsetPx)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = surfaceColor,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH).height(cardHeight)
-                        .testTag("bottom-lift-action-bubble"),
-                ) {
-                    Column(Modifier.padding(horizontal = 6.dp, vertical = BUBBLE_VERTICAL_PADDING)) {
-                        BottomLiftAction.entries.forEach { action ->
-                            val isSelected = action == selected
-                            Row(
-                                Modifier.fillMaxWidth().weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .then(if (isSelected) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier)
-                                    .clickable(role = Role.Button) { onPick(action) }
-                                    .testTag("bottom-lift-bubble:${action.id}")
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                Column(Modifier.padding(horizontal = 6.dp, vertical = BUBBLE_VERTICAL_PADDING)) {
+                    BottomLiftAction.entries.forEach { action ->
+                        val isSelected = action == selected
+                        Row(
+                            Modifier.fillMaxWidth().weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(if (isSelected) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier)
+                                .clickable(role = Role.Button) { onPick(action) }
+                                .testTag("bottom-lift-bubble:${action.id}")
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = action.bottomLiftIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                action.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            if (isSelected) {
                                 Icon(
-                                    imageVector = action.bottomLiftIcon,
+                                    imageVector = Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    action.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
                             }
                         }
                     }
                 }
-                if (placedAbove) BottomLiftBubbleArrow(pointingDown = true, color = surfaceColor, centerXPx = arrowInsetPx)
             }
+            if (placedAbove) BottomLiftBubbleArrow(pointingDown = true, color = surfaceColor, centerXPx = arrowInsetPx)
         }
     }
 }

@@ -54,3 +54,14 @@
 -keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.T9KeyboardLayoutKt {
     *** T9KeyboardContent*(...);
 }
+
+# 键盘主体拆出来的组合函数，同样钉住，不让 R8 再内联回父方法。
+# 拆了不钉住等于没拆：第一次拆分后实测，五段里只有留白按钮独立成方法（父方法 313 降到 282），
+# 另外四段全被内联回去。钉住之后父方法才能继续往下降。
+-keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.KeyboardViewKt {
+    *** KeyboardBottomLiftStrip(...);
+    *** KeyboardQuickSendFormArea(...);
+    *** KeyboardToolPanelArea(...);
+    *** KeyboardClipboardSearchArea(...);
+    *** KeyboardDeployOverlay(...);
+}

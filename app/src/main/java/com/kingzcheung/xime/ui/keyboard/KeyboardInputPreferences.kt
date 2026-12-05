@@ -97,11 +97,17 @@ internal const val DEFAULT_BOTTOM_LIFT_SIDE_PADDING = 15
 internal fun normalizeBottomLiftSidePadding(value: Int): Int =
     if (value in BOTTOM_LIFT_SIDE_PADDING_MIN..BOTTOM_LIFT_SIDE_PADDING_MAX) value else DEFAULT_BOTTOM_LIFT_SIDE_PADDING
 
-/** 固定键盘底部留白左右两个快捷按钮各自能做的事。id 存进偏好，改名不影响已选的项。 */
+/**
+ * 固定键盘底部留白左右两个快捷按钮各自能做的事。id 存进偏好，改名不影响已选的项。
+ * 顺序只决定设置页气泡里怎么排：存的是 id，调换顺序不会让老用户的选择变成另一项。
+ */
 enum class BottomLiftAction(val id: String, val label: String) {
     LANGUAGE("language", "语言切换"),
+    IME_SWITCH("ime_switch", "切换输入法"),
     CLIPBOARD("clipboard", "剪贴板"),
+    FAVORITES("favorites", "常用语"),
     VOICE("voice", "语音"),
+    EMOJI("emoji", "表情"),
     HIDE_KEYBOARD("hide_keyboard", "收起键盘");
 
     companion object {

@@ -67,19 +67,33 @@ internal fun horizontalKeyFlickPreview(
  * finger re-aims, the previous direction's label shrinks back to its side instead of vanishing.
  * Ending the gesture clears everything at once, as before.
  */
-internal class KeyFlickFade(private val texts: Map<KeyFlickOrigin, String>, private val progress: List<State<Float>>) {
+internal class KeyFlickFade(
+    private val texts: State<Map<KeyFlickOrigin, String>>,
+    private val progress: List<State<Float>>,
+) {
     val strongest: Float get() = progress.maxOf { it.value }
-    fun labels(): List<KeyFlickPreview> = KeyFlickOrigin.entries.mapIndexedNotNull { index, origin ->
-        val value = progress[index].value
-        texts[origin]?.takeIf { value > 0.001f }?.let { KeyFlickPreview(it, value, origin) }
+    fun labels(): List<KeyFlickPreview> {
+        val current = texts.value
+        return KeyFlickOrigin.entries.mapIndexedNotNull { index, origin ->
+            val value = progress[index].value
+            current[origin]?.takeIf { value > 0.001f }?.let { KeyFlickPreview(it, value, origin) }
+        }
     }
 }
 
 @Composable
 internal fun rememberKeyFlickFade(preview: KeyFlickPreview?): KeyFlickFade {
     // The preview itself drives recomposition; this only remembers each side's last text.
-    val texts = remember { HashMap<KeyFlickOrigin, String>() }
-    if (preview == null) texts.clear() else texts[preview.origin] = preview.text
+    //
+    // 文字包在 State 里、实例本身只建一次。这个对象会被键的内容 lambda 捕获，而键外面那层带约束查询的
+    // 容器靠「内容 lambda 身份不变」来保住它内部的子组合；以前它每次组合都新建一个（连同里面的 Map），
+    // lambda 身份跟着变，整个键的子组合就被拆掉重搭一遍，宏观上就是按一下键整屏重画。
+    val texts = remember { mutableStateOf<Map<KeyFlickOrigin, String>>(emptyMap()) }
+    if (preview == null) {
+        if (texts.value.isNotEmpty()) texts.value = emptyMap()
+    } else if (texts.value[preview.origin] != preview.text) {
+        texts.value = texts.value + (preview.origin to preview.text)
+    }
     // 换方向时新方向不再一下子整个跳出来（用户 11-22「上下左右拖动老是跳变」）：从原来那一角用 90 ms 追上手指，
     // 追上以后照旧紧跟手指；旧方向照旧 120 ms 缩回去。同一方向里来回拖始终紧跟，不加延迟。
     val entering = remember { HashSet<KeyFlickOrigin>() }
@@ -87,7 +101,9 @@ internal fun rememberKeyFlickFade(preview: KeyFlickPreview?): KeyFlickFade {
     if (preview == null) entering.clear()
     else if (previous[0] != null && previous[0] != preview.origin) entering.add(preview.origin)
     previous[0] = preview?.origin
-    val progress = KeyFlickOrigin.entries.map { origin ->
+    // 每个方向的进度状态也存进固定数组，列表本身不再每次新建；动画状态由 animateFloatAsState 自己 remember。
+    val progress = remember { arrayOfNulls<State<Float>>(KeyFlickOrigin.entries.size) }
+    KeyFlickOrigin.entries.forEachIndexed { index, origin ->
         val active = preview?.origin == origin
         val target = if (active) preview!!.progress else 0f
         val catchingUp = active && origin in entering
@@ -98,9 +114,9 @@ internal fun rememberKeyFlickFade(preview: KeyFlickPreview?): KeyFlickFade {
             else -> tween(120)
         }, label = "flick-${origin.name}")
         if (catchingUp && abs(state.value - target) < 0.02f) entering.remove(origin)
-        state
+        progress[index] = state
     }
-    return KeyFlickFade(texts.toMap(), progress)
+    return remember { KeyFlickFade(texts, progress.map { it!! }) }
 }
 
 /**

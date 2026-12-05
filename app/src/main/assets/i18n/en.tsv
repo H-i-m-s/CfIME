@@ -3800,7 +3800,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 打开「语音转文本」后可用	Available after turning on “Speech to text”
 打拼音时 Shift 键变成分词键	Shift becomes the syllable separator while typing Pinyin
 打拼音时在逗号键上{0}插入分词符 '	While typing Pinyin, {0} on the comma key to insert the ' separator
-打数字时，候选里给出编码相符的「我的短语」	Typing digits suggests matching entries from “My phrases”
+打两位数字起，候选里给出编码开头相符的「我的短语」	Typing two or more digits suggests entries from “My phrases” whose code starts the same
 打过的常用长数字，打开头时直接给出	Suggest long numbers you've typed before
 打错时也给出想打的词，原来的候选还在	Suggest the intended word when you mistype; your own input stays in the list
 打长句时多给一个整句候选	Offer one more whole-sentence candidate for long input

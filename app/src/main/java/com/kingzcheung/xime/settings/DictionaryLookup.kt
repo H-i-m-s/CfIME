@@ -24,13 +24,19 @@ object DictionaryLookup {
                 hits += DictionaryHit("导入的词库「${entry.name}」" + if (entry.id in state.applied) "" else "（未开启）", target, it)
             }
         }
-        PersonalDictManager.loadCustomPhrases(context, null).filter { it.word == target }
-            .takeIf { it.isNotEmpty() }?.let { phrases -> hits += DictionaryHit("我的短语", target, phrases.map { it.code }) }
+        val phraseCodeList = phraseCodes(PersonalDictManager.loadCustomPhrases(context, null), target)
+        if (phraseCodeList.isNotEmpty()) hits += DictionaryHit("我的短语", target, phraseCodeList)
         // Several built-in tables may hold the same word: one row with all its codes.
         return hits.groupBy { it.source }.map { (source, rows) ->
             DictionaryHit(source, target, rows.flatMap { it.codes }.distinct())
         }
     }
+
+    /**
+     * 这个词在「我的短语」里的全部编码：短语表一行一个编码，同内容多行就是多个编码，全列出来（保持表里的先后）。
+     */
+    internal fun phraseCodes(entries: List<DictEntry>, word: String): List<String> =
+        entries.filter { it.word == word && it.code.isNotBlank() }.map { it.code }.distinct()
 
     /** rime_ice.dict.yaml and the tables it imports (cn_dicts/base …), as listed in its import_tables. */
     internal fun builtInTables(rimeDir: File, main: String = "rime_ice"): List<File> {

@@ -21,4 +21,17 @@ class DictionaryLookupTest {
         assertEquals(listOf("ni hao"), DictionaryLookup.codes(tables[1], "你好"))
         assertEquals(emptyList<String>(), DictionaryLookup.codes(tables[1], "你们"))
     }
+
+    @Test
+    fun `a phrase with several codes lists them all`() {
+        val entries = listOf(
+            DictEntry("地址", "dz"),
+            DictEntry("地址", "dizhi"),
+            DictEntry("地址", ""),
+            DictEntry("电话", "dh"),
+        )
+        assertEquals(listOf("dz", "dizhi"), DictionaryLookup.phraseCodes(entries, "地址"))
+        assertEquals(listOf("dh"), DictionaryLookup.phraseCodes(entries, "电话"))
+        assertEquals(emptyList<String>(), DictionaryLookup.phraseCodes(entries, "没有"))
+    }
 }

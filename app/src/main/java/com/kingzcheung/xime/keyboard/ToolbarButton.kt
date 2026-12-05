@@ -116,6 +116,8 @@ data class ToolbarAction(
     val active: Boolean = false,
     /** 菜单里长按：打开这一项在设置里的对应页；没有对应设置时为 null。 */
     val onLongClick: (() -> Unit)? = null,
+    /** 工具栏上长按：直接做一件事（不弹列表，松手结束）；null 时工具栏上这一枚没有长按。 */
+    val onLongPress: (() -> Unit)? = null,
     /** 工具栏上长按弹出、滑到一项松手就选它的列表（插件按钮，如「翻译」选目标语言）；null 时没有。 */
     val pressMenu: ToolbarPressMenu? = null,
     val onClick: () -> Unit

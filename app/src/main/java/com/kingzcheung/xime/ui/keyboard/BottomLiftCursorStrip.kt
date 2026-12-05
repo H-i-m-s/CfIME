@@ -1,42 +1,265 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardHide
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.kingzcheung.xime.keyboard.ToolbarButton
+import com.kingzcheung.xime.ui.theme.LocalMaterialPalette
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** 留白高到这个程度才放得下左右快捷按钮（再矮就还是纯留白）。 */
+internal const val BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP = 28
+/** 按钮离键盘左右两侧的边距。 */
+private const val BOTTOM_LIFT_SIDE_PADDING_DP = 15f
+/** 按钮热区宽度；高度占满整条留白。 */
+private const val BOTTOM_LIFT_BUTTON_WIDTH_DP = 54f
+/** 图标最大边长；留白更矮时按留白高度的 72% 缩。 */
+private const val BOTTOM_LIFT_ICON_MAX_DP = 24f
+
+/**
+ * 这个动作有没有「长按另做一件事」，有的话提示气泡写什么。
+ * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；语音、收起键盘没有长按。
+ */
+internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): String? = when (this) {
+    BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
+    BottomLiftAction.CLIPBOARD -> "长按进入常用语"
+    BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
+}
+
+/** 一个已经确定画在哪一侧的按钮：图标、无障碍描述、测试标记和要做的事。 */
+private class BottomLiftSlot(
+    val icon: ImageVector,
+    val contentDescription: String,
+    val testTag: String,
+    val onClick: () -> Unit,
+    val onLongClick: (() -> Unit)?,
+)
 
 /**
  * 固定键盘的底部留白（「调节键盘」里往上拖出来的那一条）。
- * 打开「底部留白滑动移动光标」后，在这一条上左右滑动移动光标，按住 Shift 滑是扩选（同长按空格）；
- * 点一下或竖着滑什么都不做，和以前一样。关着时就是原来的空白（用户 10-31 要求，默认关）。
+ * - 高度达到 [BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP] 且开关开着、左右两个动作都有回调时，左右各显示一个轻按钮，
+ *   直接沿用键盘底色，不加额外背景色块。
+ * - 打开「底部留白滑动移动光标」后，在这一条上左右滑动移动光标，按住 Shift 滑是扩选（同长按空格）；
+ *   点一下或竖着滑什么都不做，和以前一样。关着时就是原来的空白（用户 10-31 要求，默认关）。
+ *   按钮显示时，左右两头各让出「边距 + 按钮宽」，从按钮上起手的滑动交给按钮自己。
  * 每一格走的是和空格同一条移光标路径（拖动中只读一次输入框，排着的格子合并执行）。
  */
 @Composable
-internal fun BottomLiftSpacer(heightDp: Int, cursorEnabled: Boolean, onCursorMove: ((Int) -> Unit)?) {
-    if (heightDp <= 0) return
-    val base = Modifier.fillMaxWidth().height(heightDp.dp)
-    if (!cursorEnabled || onCursorMove == null) {
-        Spacer(base)
+internal fun BottomLiftSpacer(
+    heightDp: Int,
+    cursorEnabled: Boolean,
+    onCursorMove: ((Int) -> Unit)?,
+    actionsVisible: Boolean = false,
+    actionsEnabled: Boolean = true,
+    leftAction: BottomLiftAction = BottomLiftAction.LANGUAGE,
+    rightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
+    leftActive: Boolean = false,
+    rightActive: Boolean = false,
+    textColor: Color = Color.Unspecified,
+    accentColor: Color = Color.Unspecified,
+    onSwitchLanguage: (() -> Unit)? = null,
+    onOpenLanguageList: (() -> Unit)? = null,
+    onOpenClipboard: (() -> Unit)? = null,
+    /** 剪贴板按钮长按：打开面板并落在常用语；null 时剪贴板没有长按。 */
+    onOpenFavorites: (() -> Unit)? = null,
+    onToggleVoice: (() -> Unit)? = null,
+    onHideKeyboard: (() -> Unit)? = null,
+    onLeftButtonBounds: ((Rect) -> Unit)? = null,
+    onRightButtonBounds: ((Rect) -> Unit)? = null,
+) {
+    if (heightDp <= 0) {
+        ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
         return
     }
+    fun resolveSlot(action: BottomLiftAction, side: String): BottomLiftSlot? = when (action) {
+        BottomLiftAction.LANGUAGE -> onSwitchLanguage?.let { click ->
+            BottomLiftSlot(Icons.Default.Language, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
+                onClick = click, onLongClick = onOpenLanguageList)
+        }
+        BottomLiftAction.CLIPBOARD -> onOpenClipboard?.let { click ->
+            BottomLiftSlot(ToolbarButton.CLIPBOARD.icon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
+                onClick = click, onLongClick = onOpenFavorites)
+        }
+        BottomLiftAction.VOICE -> onToggleVoice?.let { click ->
+            BottomLiftSlot(ToolbarButton.VOICE.icon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
+                onClick = click, onLongClick = null)
+        }
+        BottomLiftAction.HIDE_KEYBOARD -> onHideKeyboard?.let { click ->
+            BottomLiftSlot(Icons.Default.KeyboardHide, BottomLiftAction.HIDE_KEYBOARD.label, "bottom-lift-$side-hide",
+                onClick = click, onLongClick = null)
+        }
+    }
+    val leftSlot = resolveSlot(leftAction, "left")
+    val rightSlot = resolveSlot(rightAction, "right")
+    // 三个条件一起才算「有按钮」：留白够高、开关开着、左右两个动作都有可执行的回调。
+    val showButtons = actionsVisible && heightDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP &&
+        leftSlot != null && rightSlot != null
+    val base = Modifier.fillMaxWidth().height(heightDp.dp)
+    val excludedSideDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
+    val cursorModifier = rememberBottomLiftCursorModifier(cursorEnabled, excludedSideDp, onCursorMove)
+    if (!showButtons) {
+        ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
+        Spacer(base.then(cursorModifier))
+        return
+    }
+    val inactiveTint = (if (textColor.isSpecified) textColor else LocalContentColor.current).copy(alpha = 0.78f)
+    val accent = if (accentColor.isSpecified) accentColor
+        else LocalMaterialPalette.current?.accent ?: MaterialTheme.colorScheme.primary
+    val iconSize = minOf(BOTTOM_LIFT_ICON_MAX_DP, heightDp * 0.72f).dp
+    // 按键区底缘自己还有约 10dp 留白（键盘栅格底距加键帽内边距），按钮下侧补同样的量，
+    // 图标才落在底排按键和屏幕底边中间；留白本来就矮时不能把它挤出按钮之外。
+    val bottomInset = minOf(KeyboardGridBottomMargin.value + 2f,
+        (heightDp - iconSize.value - 4f).coerceAtLeast(0f)).dp
+    Box(base.then(cursorModifier)) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(
+                start = BOTTOM_LIFT_SIDE_PADDING_DP.dp, end = BOTTOM_LIFT_SIDE_PADDING_DP.dp, bottom = bottomInset),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomLiftActionButton(leftSlot, leftActive, actionsEnabled, iconSize, inactiveTint, accent,
+                onLeftButtonBounds)
+            BottomLiftActionButton(rightSlot, rightActive, actionsEnabled, iconSize, inactiveTint, accent,
+                onRightButtonBounds)
+        }
+    }
+}
+
+/** 没有按钮时把两侧位置报成空矩形：键盘那边据此不弹提示、也不给按钮让出滑动区间。 */
+@Composable
+private fun ClearBottomLiftButtonBounds(
+    onLeftButtonBounds: ((Rect) -> Unit)?,
+    onRightButtonBounds: ((Rect) -> Unit)?,
+) {
+    // 用 SideEffect 而不是 DisposableEffect：位置回调每次重组都是新实例，拿它当键会反复重启、
+    // 与按钮回写的真实位置来回覆盖。这里只负责把位置拨回空值，值相同就不会再引发重组。
+    SideEffect {
+        onLeftButtonBounds?.invoke(Rect.Zero)
+        onRightButtonBounds?.invoke(Rect.Zero)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BottomLiftActionButton(
+    slot: BottomLiftSlot,
+    active: Boolean,
+    enabled: Boolean,
+    iconSize: Dp,
+    tint: Color,
+    accentColor: Color,
+    onBounds: ((Rect) -> Unit)?,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    // 亮着时图标底下垫一圈主色圆环，图标本身换主色；没亮就只有图标，不留色块。
+    val rippleSize = (iconSize.value + 12f).dp
+    Box(
+        modifier = Modifier
+            .testTag(slot.testTag)
+            .width(BOTTOM_LIFT_BUTTON_WIDTH_DP.dp)
+            .fillMaxHeight()
+            .onGloballyPositioned { coords -> onBounds?.invoke(coords.boundsInRoot()) }
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = null,
+                onLongClick = slot.onLongClick,
+                onClick = slot.onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(rippleSize)
+                .clip(CircleShape)
+                .then(if (active) Modifier.background(accentColor.copy(alpha = 0.20f)) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = slot.icon,
+                contentDescription = slot.contentDescription,
+                tint = if (active) accentColor else tint,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberBottomLiftCursorModifier(
+    cursorEnabled: Boolean,
+    excludedSideDp: Dp,
+    onCursorMove: ((Int) -> Unit)?,
+): Modifier {
+    if (!cursorEnabled || onCursorMove == null) return Modifier
     val prefs = LocalKeyboardInputPreferences.current
     val currentMove by rememberUpdatedState(onCursorMove)
     val cursorUnitPx = rememberCursorUnitPx()
     val rootView = LocalView.current.rootView
-    Spacer(base.testTag("bottom-lift-cursor").pointerInput(prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx) {
+    return Modifier.testTag("bottom-lift-cursor").pointerInput(
+        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp
+    ) {
         val fallbackStepPx = prefs.cursorStepDp * cursorUnitPx
+        val excludedSidePx = excludedSideDp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            // 按钮占着左右两头：从按钮上起手的滑动归按钮自己，这里整段不接。
+            if (excludedSidePx > 0f &&
+                (down.position.x < excludedSidePx || down.position.x > size.width - excludedSidePx)) {
+                return@awaitEachGesture
+            }
             val slop = viewConfiguration.touchSlop
             var active = false
             val steps = CursorStepAccumulator(fallbackStepPx)
@@ -78,5 +301,69 @@ internal fun BottomLiftSpacer(heightDp: Int, cursorEnabled: Boolean, onCursorMov
                 if (active) SpaceCursorShift.end()
             }
         }
-    })
+    }
+}
+
+/** 一条留白按钮的提示：写什么、锚在哪个按钮上（root 坐标）、测试标记。 */
+internal class BottomLiftHint(
+    val text: String,
+    val anchorInRoot: Rect,
+    val testTag: String,
+)
+
+/**
+ * 留白按钮上方的提示气泡：每条按锚点矩形中心水平居中、锚点上方 4dp 排布，
+ * 超出左右边界就在 6dp 边距内钳制，竖直方向同样钳制。铺满所在的那一层覆盖盒，层级压在面板之上。
+ */
+@Composable
+internal fun BottomLiftHintPills(
+    hints: List<BottomLiftHint>,
+    hostBoundsInRoot: Rect,
+    textColor: Color,
+) {
+    val shown = hints.filter { it.text.isNotEmpty() && it.anchorInRoot != Rect.Zero }
+    if (shown.isEmpty() || hostBoundsInRoot == Rect.Zero) return
+    val density = LocalDensity.current
+    val gapPx = with(density) { 4.dp.toPx() }
+    val marginPx = with(density) { 6.dp.toPx() }
+    // 底色是键盘文字色，文字就按它的亮度取黑或白，深浅主题都看得清。
+    val fgColor = if (textColor.luminance() > 0.5f) Color.Black else Color.White
+    val bgColor = textColor.copy(alpha = 0.95f)
+    Layout(
+        // 不依赖调用处的 Box 接收者：自己铺满所在的那一层，父盒是什么就画在什么范围内。
+        modifier = Modifier.fillMaxSize().zIndex(22f),
+        content = {
+            shown.forEach { hint ->
+                Text(
+                    text = hint.text,
+                    color = fgColor,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .shadow(4.dp, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(bgColor)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag(hint.testTag),
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val maxWidth = (constraints.maxWidth - (marginPx * 2f).roundToInt()).coerceAtLeast(1)
+        val childConstraints = Constraints(maxWidth = maxWidth, maxHeight = constraints.maxHeight)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val minX = marginPx.roundToInt()
+            placeables.forEachIndexed { index, placeable ->
+                val anchor = shown[index].anchorInRoot
+                val centerX = anchor.left + anchor.width / 2f - hostBoundsInRoot.left
+                val anchorTop = anchor.top - hostBoundsInRoot.top
+                val maxX = (constraints.maxWidth - placeable.width - minX).coerceAtLeast(minX)
+                val x = (centerX - placeable.width / 2f).roundToInt().coerceIn(minX, maxX)
+                val y = (anchorTop - placeable.height - gapPx).roundToInt()
+                    .coerceIn(minX, (constraints.maxHeight - placeable.height - minX).coerceAtLeast(minX))
+                placeable.place(x, y)
+            }
+        }
+    }
 }

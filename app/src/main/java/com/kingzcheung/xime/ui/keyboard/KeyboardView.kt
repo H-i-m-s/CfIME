@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 
 import android.content.res.Configuration
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
+import com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
 import com.kingzcheung.xime.clipboard.submitClipboardDraft
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
 import androidx.compose.animation.core.MutableTransitionState
@@ -74,6 +75,8 @@ import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -150,6 +153,14 @@ internal val LocalDeleteDrag = staticCompositionLocalOf<(() -> DeleteDragSession
 
 /** How long startup may take before the loading panel shows "正在加载词库" and its progress bar. */
 internal const val DEPLOY_NOTICE_DELAY_MS = 600L
+
+/**
+ * 留白快捷按钮的长按提示弹过哪一代：和业务代数（谁改的设置、存在设置页那三个键里）分开存，
+ * 两边互不覆盖，升级、恢复备份也不会把业务代数当成已看过。
+ */
+private const val BOTTOM_LIFT_ENABLE_HINT_SEEN_KEY = "bottom_lift_actions_hint_seen_gen"
+private const val BOTTOM_LIFT_LEFT_HINT_SEEN_KEY = "bottom_lift_left_hint_seen_gen"
+private const val BOTTOM_LIFT_RIGHT_HINT_SEEN_KEY = "bottom_lift_right_hint_seen_gen"
 
 /**
  * 首选上拖选改局部（PR #363）：26 键全拼和双拼都有（11-18 全拼也接上，原来只有双拼，全拼上找不到）；
@@ -1114,8 +1125,15 @@ fun KeyboardView(
     com.kingzcheung.xime.settings.KeysConfigHelper.cornerFullWidth = punctuationFull
     // 按住空格说话滑到右上角锁定：空格和键区右上角浮出的锁按钮共用这一份状态（SpaceVoiceLock）。
     val spaceVoiceLock = remember { SpaceVoiceLockState() }
+    // 工具栏剪贴板图标的当前位置与它的一次性长按提示：图标真画出来了才知道锚到哪儿，也才提示。
+    var toolbarClipboardBounds by remember { mutableStateOf(Rect.Zero) }
+    var toolbarClipboardHint by remember { mutableStateOf<String?>(null) }
+    val reportToolbarBounds: (String, Rect) -> Unit = { id, rect ->
+        if (id == ToolbarButton.CLIPBOARD.id && toolbarClipboardBounds != rect) toolbarClipboardBounds = rect
+    }
     CompositionLocalProvider(
         LocalInlineQuickActionEditor provides inlineEditor,
+        LocalToolbarActionBounds provides reportToolbarBounds,
         LocalSpaceVoiceLock provides spaceVoiceLock,
         LocalKeyGapLightVoice provides gapLightVoice,
         LocalKeyboardUndockFollow provides undockFollow,
@@ -1187,6 +1205,12 @@ fun KeyboardView(
             voiceSticky = state.voiceSticky,
         ),
     ) {
+    // 留白快捷按钮在屏幕上的位置（root 坐标）：用来判断按钮是否真的画出来、提示气泡锚到哪儿。
+    var bottomLiftLeftBounds by remember { mutableStateOf(Rect.Zero) }
+    var bottomLiftRightBounds by remember { mutableStateOf(Rect.Zero) }
+    var bottomLiftHintHostBounds by remember { mutableStateOf(Rect.Zero) }
+    var bottomLiftLeftHint by remember { mutableStateOf<String?>(null) }
+    var bottomLiftRightHint by remember { mutableStateOf<String?>(null) }
     // 调节态的坐标宿主。Service 在“悬浮 + 调节”时把这一层扩成整个可用 IME 区域；
     // 因而这里的 (0,0) 就是卡片与调节框共同使用的唯一坐标原点。
     BoxWithConstraints(modifier = Modifier.undockFollowTracker(undockFollow).then(modifier).fillMaxSize()) {
@@ -1260,6 +1284,60 @@ fun KeyboardView(
             previewPaddingDp.intValue else state.keyboardBottomPaddingDp
         // 调节键盘时底部留白在被拖动改高度，不当移光标区。
         val bottomLiftCursorOn = inputPreferences.bottomLiftCursor && !resizeActive && !state.isFloatingMode
+        // 留白快捷按钮：调节尺寸、悬浮时都不响应（与移光标同一套禁用条件）。
+        val bottomLiftActionsOn = inputPreferences.bottomLiftActions && !resizeActive && !state.isFloatingMode
+        // 快捷按钮刚打开、或左右换了功能：进主键盘且按钮真画出来时，在有长按意义的按钮上方各提醒 3 秒，一代只提醒一次。
+        LaunchedEffect(
+            page is KeyboardPage.Main,
+            inputPreferences.bottomLiftActions,
+            inputPreferences.bottomLiftLeftAction,
+            inputPreferences.bottomLiftRightAction,
+            inputPreferences.languageKeyImePicker,
+            renderedBottomPaddingDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP,
+            bottomLiftLeftBounds,
+            bottomLiftRightBounds,
+            bottomLiftActionsOn,
+            state.inputSessionId,
+        ) {
+            val buttonsVisible = page is KeyboardPage.Main && bottomLiftActionsOn &&
+                renderedBottomPaddingDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP &&
+                bottomLiftLeftBounds != Rect.Zero && bottomLiftRightBounds != Rect.Zero
+            if (!buttonsVisible) {
+                bottomLiftLeftHint = null
+                bottomLiftRightHint = null
+                return@LaunchedEffect
+            }
+            val hintPrefs = SettingsPreferences.getPrefsPublic(keyboardContext)
+            val enableGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, 0)
+            val seenEnableGen = hintPrefs.getInt(BOTTOM_LIFT_ENABLE_HINT_SEEN_KEY, 0)
+            val leftGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0)
+            val seenLeftGen = hintPrefs.getInt(BOTTOM_LIFT_LEFT_HINT_SEEN_KEY, 0)
+            val rightGen = hintPrefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0)
+            val seenRightGen = hintPrefs.getInt(BOTTOM_LIFT_RIGHT_HINT_SEEN_KEY, 0)
+            val fromSwitch = enableGen > seenEnableGen
+            val changedLeft = leftGen > seenLeftGen
+            val changedRight = rightGen > seenRightGen
+            if (!fromSwitch && !changedLeft && !changedRight) return@LaunchedEffect
+            val leftText = if (fromSwitch || changedLeft)
+                inputPreferences.bottomLiftLeftAction.longPressHint(inputPreferences.languageKeyImePicker) else null
+            val rightText = if (fromSwitch || changedRight)
+                inputPreferences.bottomLiftRightAction.longPressHint(inputPreferences.languageKeyImePicker) else null
+            // 代数先记下：这一轮没得弹（两个动作都没有长按）也要记，免得下次进来又白算一遍。
+            hintPrefs.edit()
+                .putInt(BOTTOM_LIFT_ENABLE_HINT_SEEN_KEY, enableGen)
+                .putInt(BOTTOM_LIFT_LEFT_HINT_SEEN_KEY, leftGen)
+                .putInt(BOTTOM_LIFT_RIGHT_HINT_SEEN_KEY, rightGen)
+                .apply()
+            if (leftText == null && rightText == null) return@LaunchedEffect
+            bottomLiftLeftHint = leftText
+            bottomLiftRightHint = rightText
+            try {
+                kotlinx.coroutines.delay(3000L)
+            } finally {
+                bottomLiftLeftHint = null
+                bottomLiftRightHint = null
+            }
+        }
 
     FloatingKeyboardContainer(
         isFloatingMode = state.isFloatingMode,
@@ -1343,9 +1421,16 @@ fun KeyboardView(
         val backgroundBleed = LocalFloatingBackgroundBleed.current?.takeIf { state.isFloatingMode }
         val bleedPx = if (contentPaint != null) backgroundBleed?.px ?: 0 else 0
         SideEffect { backgroundBleed?.consumed = contentPaint != null }
-        Box(modifier = Modifier.fillMaxSize().then(contentModifier)
+        Box(modifier = Modifier.fillMaxSize()
+            // 提示气泡就画在这一层里，位置基准也从这一层量：锚点是 root 坐标，靠它换算成盒内位置。
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInRoot()
+                if (bounds != bottomLiftHintHostBounds) bottomLiftHintHostBounds = bounds
+            }
+            .then(contentModifier)
             .then(if (contentPaint == null) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
-            .inlineQuickActionGestures(inlineEditor).onSizeChanged { size ->
+            .inlineQuickActionGestures(inlineEditor)
+            .onSizeChanged { size ->
             if (!barScaleFrozen && size.width > 0 && size.height > 0) {
                 val boxHeightDp = size.height / resizeControlDensity.density - renderedBottomPaddingDp
                 // 高度取实测盒高与主体键盘高度里较小的那个：手写、语音、数字页这些面板可以把盒子撑得比键盘本身高
@@ -1729,6 +1814,14 @@ fun KeyboardView(
             state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.PINYIN,
                 com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN, com.kingzcheung.xime.settings.InputScheme.CANGJIE,
                 com.kingzcheung.xime.settings.InputScheme.ZHUYIN)
+        // 长按剪贴板（留白按钮、工具栏图标）：面板直接落在常用语。常用语还空着就照常落在历史，
+        // 免得把人送进一个空页面；面板本来就开着时不置标记，免得下次点开又跳回常用语。
+        val clipboardFavorites = remember(quickContext) { ClipboardFavoriteStore.getInstance(quickContext) }
+        fun openClipboardOnFavorites() {
+            val panelOpen = (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+            if (!panelOpen && clipboardFavorites.items.value.isNotEmpty()) clipboardFavorites.setReturnToFavorites(true)
+            viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
+        }
         fun quickAction(id: String): ToolbarAction? {
             val item = resolveToolbarButtonItem(id, state.toolbarPluginButtons) ?: return null
             val widthSwitch = if (state.isAsciiMode) null else state.schemaSwitches.firstOrNull { it.name == "full_shape" }
@@ -1856,9 +1949,47 @@ fun KeyboardView(
             }
         }
         // 无痕只在它自己的位置（工具栏或菜单）显示开启状态，不额外插入图标。
-        val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::quickAction)
+        // 工具栏上的剪贴板按钮长按进常用语（onLongPress）；菜单里那一条仍是长按进设置页（onLongClick）。
+        fun toolbarAction(id: String): ToolbarAction? = quickAction(id)?.let { action ->
+            if ((action.item as? ToolbarButtonItem.Builtin)?.button == ToolbarButton.CLIPBOARD)
+                action.copy(onLongPress = {
+                    toolbarFeedback()
+                    openClipboardOnFavorites()
+                })
+            else action
+        }
+        val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
         val menuQuickActions = (if (inlineEditor.active) inlineEditor.menu else state.menuButtons).mapNotNull(::quickAction)
         val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
+        // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
+        // 调节尺寸、悬浮、英文页也都有工具栏，但提示只给平时的固定键盘。
+        LaunchedEffect(
+            page is KeyboardPage.Main,
+            resizeActive,
+            state.isFloatingMode,
+            toolbarClipboardBounds,
+            toolbarQuickActions.any { it.item.id == ToolbarButton.CLIPBOARD.id },
+            state.inputSessionId,
+        ) {
+            val iconShown = page is KeyboardPage.Main && !resizeActive && !state.isFloatingMode &&
+                toolbarClipboardBounds != Rect.Zero &&
+                toolbarQuickActions.any { it.item.id == ToolbarButton.CLIPBOARD.id }
+            if (!iconShown) {
+                toolbarClipboardHint = null
+                return@LaunchedEffect
+            }
+            val hintPrefs = SettingsPreferences.getPrefsPublic(keyboardContext)
+            if (hintPrefs.getBoolean(KeyboardInputPreferences.CLIPBOARD_FAVORITES_HINT_SEEN_KEY, false)) {
+                return@LaunchedEffect
+            }
+            hintPrefs.edit().putBoolean(KeyboardInputPreferences.CLIPBOARD_FAVORITES_HINT_SEEN_KEY, true).apply()
+            toolbarClipboardHint = "长按进入常用语"
+            try {
+                kotlinx.coroutines.delay(3000L)
+            } finally {
+                toolbarClipboardHint = null
+            }
+        }
         val startInlineEditing: (() -> Unit)? = callbacks.onUpdateQuickActions?.takeIf { inlineEditingEnabled }?.let { {
             toolbarFeedback()
             inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons),
@@ -1906,6 +2037,82 @@ fun KeyboardView(
             DisposableEffect(handwritingPending) {
                 viewModel.confirmPendingHandwriting = { if (handwritingPending.size > 0) confirmHandwriting() }
                 onDispose { viewModel.confirmPendingHandwriting = null }
+            }
+            // 底部留白的快捷按钮：字母/九键、手写、面板三处画的是同一条留白，参数在这里配一次，
+            // 调用点只留一行，不在三处各写十几行。
+            val switchLanguageFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                // 先把还没上屏的手写清掉，或者把打了一半的编码交上去，然后再切语言。
+                val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
+                    handwritingPending.size > 0
+                if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
+                callbacks.onKeyPress("ime_switch", false)
+            }
+            val openLanguageListFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                // 「语言键弹系统输入法」开着就走系统原生选择器，关着开语言方案列表浮层。
+                if (inputPreferences.languageKeyImePicker) callbacks.onSwitchKeyboard?.invoke()
+                else viewModel.toggleOverlay(OverlayRoute.SchemaList)
+            }
+            val openClipboardFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
+            }
+            // 长按剪贴板按钮：和工具栏那一枚同一套做法，面板直接落在常用语。
+            val openFavoritesFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                openClipboardOnFavorites()
+            }
+            val toggleVoiceFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
+                    if (!state.isVoiceMode) {
+                        if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                        else callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                    }
+                    callbacks.onVoiceStickyToggle?.invoke()
+                } else {
+                    android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                    PermissionHelper.requestRecordAudioPermission(quickContext)
+                }
+            }
+            val hideKeyboardFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                callbacks.onHideKeyboard?.invoke()
+                viewModel.resetKeyboard(state.isAsciiMode, state.currentSchemaId)
+            }
+            fun bottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
+                BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+                BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
+                BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList
+                BottomLiftAction.HIDE_KEYBOARD -> false
+            }
+            val bottomLiftStrip: @Composable () -> Unit = {
+                BottomLiftSpacer(
+                    heightDp = renderedBottomPaddingDp,
+                    cursorEnabled = bottomLiftCursorOn,
+                    onCursorMove = callbacks.onCursorMove,
+                    actionsVisible = inputPreferences.bottomLiftActions,
+                    actionsEnabled = bottomLiftActionsOn,
+                    leftAction = inputPreferences.bottomLiftLeftAction,
+                    rightAction = inputPreferences.bottomLiftRightAction,
+                    leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
+                    rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
+                    textColor = keyTextColor,
+                    accentColor = accentColor,
+                    onSwitchLanguage = switchLanguageFromBottomLift,
+                    onOpenLanguageList = openLanguageListFromBottomLift,
+                    onOpenClipboard = openClipboardFromBottomLift,
+                    onOpenFavorites = openFavoritesFromBottomLift,
+                    onToggleVoice = toggleVoiceFromBottomLift,
+                    onHideKeyboard = hideKeyboardFromBottomLift,
+                    onLeftButtonBounds = { bounds ->
+                        if (bottomLiftLeftBounds != bounds) bottomLiftLeftBounds = bounds
+                    },
+                    onRightButtonBounds = { bounds ->
+                        if (bottomLiftRightBounds != bounds) bottomLiftRightBounds = bounds
+                    },
+                )
             }
 
             // 数据源（展开与否即切换点）：展开态下候选栏与展开页同吃全量列表
@@ -1963,11 +2170,20 @@ fun KeyboardView(
                     onRetake = { callbacks.onHideQuickSendForm?.invoke(); viewModel.showOverlay(OverlayRoute.Ocr) },
                 )
             } else if (state.showQuickSendForm) {
-                val clipboardGroups = com.kingzcheung.xime.clipboard.ClipboardGroupStore.getInstance(LocalContext.current)
+                val clipboardContext = LocalContext.current
+                val clipboardGroups = com.kingzcheung.xime.clipboard.ClipboardGroupStore.getInstance(clipboardContext)
+                val favoriteStore = remember(clipboardContext) { ClipboardFavoriteStore.getInstance(clipboardContext) }
+                // 历史那边的标题原样保留（同一份文案与同一套缓存）：编辑中看 id，新增时看是不是从某个分组的标签页点开。
                 // Opened from a group's tab: the record goes into that group and is not fixed, so the title says so.
-                val formTitle = remember(state.quickSendEditingItemId) {
+                val historyTitle = remember(state.quickSendEditingItemId) {
                     if (state.quickSendEditingItemId != null) "编辑剪贴板"
                     else clipboardGroups.addTargetGroup()?.let { "新增到「${it.name}」" } ?: "新增固定"
+                }
+                // 常用语来源由待处理表单决定；没有标记时这次就是历史表单。
+                val formTitle = when (favoriteStore.peekPendingForm()) {
+                    is ClipboardFavoriteStore.PendingForm.Add -> "新增常用语"
+                    is ClipboardFavoriteStore.PendingForm.EditText -> "编辑常用语"
+                    null -> historyTitle
                 }
                 QuickSendFormArea(
                     title = formTitle,
@@ -1981,13 +2197,26 @@ fun KeyboardView(
                     editingItemId = state.quickSendEditingItemId,
                     onClose = { text: String, code: String ->
                         android.util.Log.d("QuickSendForm", "onClose: textLen=${text.length}, editingId=${state.quickSendEditingItemId}, showForm=${state.showQuickSendForm}")
-                        val result = submitClipboardDraft(
-                            text, code, state.quickSendEditingItemId,
-                            // Added from a group's tab: the new record goes into that group (not fixed).
-                            add = { newText, newCode -> viewModel.addPinnedText(newText, newCode, clipboardGroups.takeAddTarget()) },
-                            update = viewModel::updateClipboardItem,
-                        )
+                        val pendingFavoriteForm = favoriteStore.peekPendingForm()
+                        val result = when (pendingFavoriteForm) {
+                            // 常用语表单只写常用语存储：新增走加入接口，编辑按它自己的负编号改，不碰历史的更新。
+                            is ClipboardFavoriteStore.PendingForm.Add -> {
+                                if (favoriteStore.addText(text, code)) ClipboardDraftSaveResult.ACCEPTED
+                                else ClipboardDraftSaveResult.EMPTY_TEXT
+                            }
+                            is ClipboardFavoriteStore.PendingForm.EditText -> {
+                                if (favoriteStore.updateText(pendingFavoriteForm.id, text, code)) ClipboardDraftSaveResult.ACCEPTED
+                                else ClipboardDraftSaveResult.MISSING_ITEM
+                            }
+                            null -> submitClipboardDraft(
+                                text, code, state.quickSendEditingItemId,
+                                // Added from a group's tab: the new record goes into that group (not fixed).
+                                add = { newText, newCode -> viewModel.addPinnedText(newText, newCode, clipboardGroups.takeAddTarget()) },
+                                update = viewModel::updateClipboardItem,
+                            )
+                        }
                         if (result == ClipboardDraftSaveResult.ACCEPTED) {
+                            favoriteStore.clearPendingForm()
                             callbacks.onHideQuickSendForm?.invoke()
                         } else {
                             QuickSendFormEditTextHolder.editText?.apply {
@@ -1996,7 +2225,11 @@ fun KeyboardView(
                             }
                         }
                     },
-                    onCancel = { clipboardGroups.takeAddTarget(); callbacks.onHideQuickSendForm?.invoke() },
+                    onCancel = {
+                        clipboardGroups.takeAddTarget()
+                        favoriteStore.clearPendingForm()
+                        callbacks.onHideQuickSendForm?.invoke()
+                    },
                     onFocusChange = { focused: Boolean ->
                         callbacks.onQuickSendFormFocusChange?.invoke(focused)
                     },
@@ -2905,7 +3138,7 @@ fun KeyboardView(
                                     }
                                 },
                             )
-                            BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)
+                            bottomLiftStrip()
                         }
                     }
 
@@ -3019,7 +3252,7 @@ fun KeyboardView(
                             specialKeyTextColor = specialKeyTextColor,
                             modifier = Modifier.weight(1f),
                         )
-                        BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)
+                        bottomLiftStrip()
                     }
 
                     MainType.STROKE -> {
@@ -3133,7 +3366,7 @@ fun KeyboardView(
 
                 }
                 }
-                BottomLiftSpacer(renderedBottomPaddingDp, bottomLiftCursorOn, callbacks.onCursorMove)
+                bottomLiftStrip()
             }
             } // Full candidate panel reveals over the complete keyboard body.
             KeyboardPanelReveal(
@@ -3220,6 +3453,17 @@ fun KeyboardView(
             val configuration = LocalConfiguration.current
             val isLandscapeBottom = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         }
+
+        // 长按提示气泡：留白快捷按钮与工具栏剪贴板图标共用这一层，画在面板之上、锚在按钮上方（位置回调给的是 root 坐标）。
+        BottomLiftHintPills(
+            hints = listOfNotNull(
+                bottomLiftLeftHint?.let { BottomLiftHint(it, bottomLiftLeftBounds, "hint-bottom-lift-left-long-press") },
+                bottomLiftRightHint?.let { BottomLiftHint(it, bottomLiftRightBounds, "hint-bottom-lift-right-long-press") },
+                toolbarClipboardHint?.let { BottomLiftHint(it, toolbarClipboardBounds, "hint-toolbar-clipboard-long-press") },
+            ),
+            hostBoundsInRoot = bottomLiftHintHostBounds,
+            textColor = keyTextColor,
+        )
 
         state.voiceNotice?.let { notice ->
             Box(Modifier.matchParentSize().then(Modifier.zIndex(21f)), contentAlignment = Alignment.TopCenter) {

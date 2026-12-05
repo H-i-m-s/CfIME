@@ -239,23 +239,10 @@ private data class CandidateBarSources(
     val deletePendingState: MutableState<DeletePendingWord?>,
     val preeditEditSessionState: MutableState<com.kingzcheung.xime.rime.PinyinEditSession?>,
     val handwritingCandidatesState: MutableState<List<String>>,
-    val visibleBarCandidatesState: MutableState<List<String>>,
-    val visibleBarAssociationsState: MutableState<List<String>>,
-    val visibleBarCandidateRevisionState: MutableLongState,
-    val visibleBarUsesExpandedState: MutableState<Boolean>,
-    val sentenceEditState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
-    val sentenceCodeState: MutableState<String>,
-    val sentenceWordState: MutableState<String>,
-    val sentenceWordCodeState: MutableState<String>,
-    val sentenceConfirmedState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
-    val sentenceWordsState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
-    val sentenceWordsCodeState: MutableState<String?>,
-    val sentenceWordsSelectionState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
-    val sentenceSelectedState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
-    val sentenceReplaceOnTypeState: MutableState<Boolean>,
-    val sentenceJustSelectedState: MutableState<Boolean>,
+    // 句内编辑与候选栏可见状态整包放进一个载体（见 [SentenceEditState]）。
+    // 载体按字段做结构相等，里面装的是同一批 MutableState，所以这一层的「引用没变就算没变」照旧成立。
+    val sentence: SentenceEditState,
     val preeditOrigin: MutableState<PreeditOrigin?>,
-    val sentenceDragOwnerState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
     val candidateBarScaleState: MutableFloatState,
 )
 
@@ -329,23 +316,23 @@ private fun KeyboardCandidateBar(
     var deletePending by sources.deletePendingState
     var preeditEditSession by sources.preeditEditSessionState
     var handwritingCandidates by sources.handwritingCandidatesState
-    var visibleBarCandidates by sources.visibleBarCandidatesState
-    var visibleBarAssociations by sources.visibleBarAssociationsState
-    var visibleBarCandidateRevision by sources.visibleBarCandidateRevisionState
-    var visibleBarUsesExpanded by sources.visibleBarUsesExpandedState
-    var sentenceEdit by sources.sentenceEditState
-    var sentenceCode by sources.sentenceCodeState
-    var sentenceWord by sources.sentenceWordState
-    var sentenceWordCode by sources.sentenceWordCodeState
-    var sentenceConfirmed by sources.sentenceConfirmedState
-    var sentenceWords by sources.sentenceWordsState
-    var sentenceWordsCode by sources.sentenceWordsCodeState
-    var sentenceWordsSelection by sources.sentenceWordsSelectionState
-    var sentenceSelected by sources.sentenceSelectedState
-    var sentenceReplaceOnType by sources.sentenceReplaceOnTypeState
-    var sentenceJustSelected by sources.sentenceJustSelectedState
+    var visibleBarCandidates by sources.sentence.visibleBarCandidatesState
+    var visibleBarAssociations by sources.sentence.visibleBarAssociationsState
+    var visibleBarCandidateRevision by sources.sentence.visibleBarCandidateRevisionState
+    var visibleBarUsesExpanded by sources.sentence.visibleBarUsesExpandedState
+    var sentenceEdit by sources.sentence.editState
+    var sentenceCode by sources.sentence.codeState
+    var sentenceWord by sources.sentence.wordState
+    var sentenceWordCode by sources.sentence.wordCodeState
+    var sentenceConfirmed by sources.sentence.confirmedState
+    var sentenceWords by sources.sentence.wordsState
+    var sentenceWordsCode by sources.sentence.wordsCodeState
+    var sentenceWordsSelection by sources.sentence.wordsSelectionState
+    var sentenceSelected by sources.sentence.selectedState
+    var sentenceReplaceOnType by sources.sentence.replaceOnTypeState
+    var sentenceJustSelected by sources.sentence.justSelectedState
     val preeditOrigin = sources.preeditOrigin
-    val sentenceDragOwnerState = sources.sentenceDragOwnerState
+    val sentenceDragOwnerState = sources.sentence.dragOwnerState
     val candidateBarScaleState = sources.candidateBarScaleState
 
     // 收起的候选栏滑到后面接上展开列表时，数据源同展开态（不打开展开页）。
@@ -1460,171 +1447,43 @@ fun KeyboardView(
             mutableStateOf<com.kingzcheung.xime.rime.PinyinEditSession?>(null)
         }
         var preeditEditSession by preeditEditSessionState
-        val sentenceEditState = remember(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) {
-            mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null)
-        }
-        var sentenceEdit by sentenceEditState
-        // 拖选范围只给拼音条读：把 State 本身交下去，拖动每换一个字只重绘拼音条，不重绘整块键盘（1.15.100 放大镜卡）。
-        val sentenceDragOwnerState = remember { mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null) }
-        var sentenceDragOwner by sentenceDragOwnerState
-        var sentenceDragRange by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-        var sentenceDragRequest by remember { mutableIntStateOf(0) }
-        var sentenceDragLoading by remember { mutableStateOf(false) }
-        fun showSentenceDrag(owner: com.kingzcheung.xime.service.SentenceEditSession) {
-            val range = sentenceDragRange ?: return
-            val current = candidateState.value
-            if (current.engineRevision != owner.snapshot.revision || current.candidates.firstOrNull() != owner.snapshot.sentence ||
-                range.first < 0 || range.first >= range.second || range.second >= owner.snapshot.boundaries.size) return
-            val next = owner.copy(start = range.first, end = range.second)
-            sentenceDragOwner = next
-            callbacks.onSentenceDragPreview?.invoke(next)
-        }
-        fun updateSentenceDrag(start: Int, end: Int, revision: Long) {
-            sentenceDragRange = start to end
-            val owner = sentenceDragOwner
-            if (owner != null) { showSentenceDrag(owner); return }
-            if (sentenceDragLoading) return
-            sentenceDragLoading = true
-            val request = ++sentenceDragRequest
-            callbacks.onOpenSentenceEdit?.invoke(start, end, revision) { result ->
-                if (request == sentenceDragRequest) {
-                    sentenceDragLoading = false
-                    if (result != null && sentenceDragRange != null) showSentenceDrag(result)
-                }
-            } ?: run { sentenceDragLoading = false }
-        }
-        fun endSentenceDrag() {
-            sentenceDragRequest++
-            sentenceDragLoading = false
-            sentenceDragRange = null
-            sentenceDragOwner = null
-            callbacks.onSentenceDragPreview?.invoke(null)
-        }
-        val sentenceCodeState = remember { mutableStateOf("") }
-        var sentenceCode by sentenceCodeState
-        val sentenceWordState = remember { mutableStateOf("") }
-        var sentenceWord by sentenceWordState
-        val sentenceWordCodeState = remember { mutableStateOf("") }
-        var sentenceWordCode by sentenceWordCodeState
-        val sentenceConfirmedState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>()) }
-        var sentenceConfirmed by sentenceConfirmedState
-        val sentenceWordsState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>()) }
-        var sentenceWords by sentenceWordsState
-        val sentenceWordsCodeState = remember { mutableStateOf<String?>(null) }
-        var sentenceWordsCode by sentenceWordsCodeState
-        val sentenceWordsSelectionState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) }
-        var sentenceWordsSelection by sentenceWordsSelectionState
-        var sentenceOptions by remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) }
-        val sentenceSelectedState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) }
-        var sentenceSelected by sentenceSelectedState
-        var sentenceChoicesCode by remember { mutableStateOf("") }
-        val sentenceReplaceOnTypeState = remember { mutableStateOf(false) }
-        var sentenceReplaceOnType by sentenceReplaceOnTypeState
-        val sentenceJustSelectedState = remember { mutableStateOf(false) }
-        var sentenceJustSelected by sentenceJustSelectedState
-        var sentenceRequest by remember { mutableIntStateOf(0) }
-        var sentenceApplying by remember { mutableStateOf(false) }
-        fun sentenceReplacement(owner: com.kingzcheung.xime.service.SentenceEditSession): String =
-            if (sentenceConfirmed.isNotEmpty()) sentenceConfirmed.joinToString("") { it.text } + sentenceWord
-            else if (sentenceCode.isEmpty()) "" else sentenceWord.ifEmpty {
-                if (sentenceCode == owner.originalCode) owner.originalWord else ""
-            }
+        // 句内编辑（拖选改局部、逐词重选）整套状态与操作，连同候选栏可见状态，收进一个载体（见 [SentenceEditState]）。
+        // 收之前它们是十几个长期存活的状态加七个局部函数，在方法余下范围内都算存活值，每个都要占一个寄存器；
+        // 收之后父方法里只剩 `sentence` 一个引用。各状态仍然由下面的 remember 创建，key 与创建时机一点没动，
+        // 载体只是把这些对象装在一起（它本身不带状态），所以每次重组新建一份不影响任何状态的生命周期。
+        val sentence = SentenceEditState(
+            // 换输入会话、换方案、进出英文时会话重开；其余状态不跟这三个 key 走，各自的寿命不变。
+            editState = remember(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) {
+                mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null)
+            },
+            codeState = remember { mutableStateOf("") },
+            wordState = remember { mutableStateOf("") },
+            wordCodeState = remember { mutableStateOf("") },
+            confirmedState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>()) },
+            wordsState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>()) },
+            wordsCodeState = remember { mutableStateOf<String?>(null) },
+            wordsSelectionState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) },
+            optionsState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) },
+            selectedState = remember { mutableStateOf(emptyList<com.kingzcheung.xime.rime.PinyinSyllableOption>()) },
+            choicesCodeState = remember { mutableStateOf("") },
+            replaceOnTypeState = remember { mutableStateOf(false) },
+            justSelectedState = remember { mutableStateOf(false) },
+            requestState = remember { mutableIntStateOf(0) },
+            applyingState = remember { mutableStateOf(false) },
+            // 拖选范围只给拼音条读：把 State 本身交下去，拖动每换一个字只重绘拼音条，不重绘整块键盘（1.15.100 放大镜卡）。
+            dragOwnerState = remember { mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null) },
+            dragRangeState = remember { mutableStateOf<Pair<Int, Int>?>(null) },
+            dragRequestState = remember { mutableIntStateOf(0) },
+            dragLoadingState = remember { mutableStateOf(false) },
+            // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。
+            // 几项都由候选栏写、展开页读，重开时机跟着单字筛选走，和句内编辑一包交下去。
+            visibleBarCandidatesState = remember(singleCharFilter) { mutableStateOf(emptyList<String>()) },
+            visibleBarAssociationsState = remember(singleCharFilter) { mutableStateOf(emptyList<String>()) },
+            visibleBarCandidateRevisionState = remember(singleCharFilter) { mutableLongStateOf(Long.MIN_VALUE) },
+            visibleBarUsesExpandedState = remember(singleCharFilter) { mutableStateOf(false) },
+        )
+        // 选词应用失败时的提示用（只在用户看得见的那一次失败里弹）。
         val sentenceContext = LocalContext.current
-        fun refreshSentenceWords(owner: com.kingzcheung.xime.service.SentenceEditSession) {
-            val code = sentenceCode
-            if (sentenceChoicesCode != code) {
-                sentenceChoicesCode = code
-                sentenceSelected = emptyList()
-            }
-            val selected = sentenceSelected
-            val request = ++sentenceRequest
-            callbacks.onSentenceCandidates?.invoke(owner, code, selected, sentenceConfirmed.joinToString("") { it.code }) { result ->
-                if (sentenceEdit === owner && request == sentenceRequest) {
-                    sentenceWords = result.words
-                    sentenceWordsCode = code
-                    sentenceWordsSelection = selected
-                    sentenceOptions = result.options
-                    if (code != owner.originalCode || selected.isNotEmpty()) {
-                        val preferred = result.words.firstOrNull { it.code == code } ?: result.words.firstOrNull()
-                        sentenceWord = preferred?.text.orEmpty()
-                        sentenceWordCode = preferred?.code.orEmpty()
-                    }
-                }
-            }
-        }
-        fun closeSentenceEdit() {
-            sentenceEdit?.let { callbacks.onEndSentencePreview?.invoke(it) }
-            sentenceEdit = null
-            callbacks.onSentenceHorizontalDelete = null
-            sentenceWords = emptyList()
-            sentenceWordsCode = null
-            sentenceWordsSelection = emptyList()
-            sentenceConfirmed = emptyList()
-            sentenceOptions = emptyList()
-            sentenceSelected = emptyList()
-            sentenceChoicesCode = ""
-            sentenceJustSelected = false
-            sentenceRequest++
-            sentenceApplying = false
-        }
-        fun previewSentenceCode(owner: com.kingzcheung.xime.service.SentenceEditSession) {
-            callbacks.onSentencePreview?.invoke(owner, sentenceConfirmed.joinToString("") { it.code } + sentenceCode)
-        }
-        fun finishSentenceEdit(commit: Boolean, segments: List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>) {
-            val owner = sentenceEdit ?: return
-            if (sentenceApplying) return
-            val code = segments.joinToString("") { it.code }
-            val word = segments.joinToString("") { it.text }
-            if (code == owner.originalCode && word == owner.originalWord) {
-                closeSentenceEdit()
-                viewModel.setCandidatePageExpanded(false)
-                if (commit) callbacks.onCandidateSelect(0)
-                return
-            }
-            sentenceApplying = true
-            callbacks.onApplySentenceEdit?.invoke(owner, segments, commit) { success ->
-                if (sentenceEdit === owner) {
-                    sentenceApplying = false
-                    if (success) { closeSentenceEdit(); viewModel.setCandidatePageExpanded(false) }
-                    else android.widget.Toast.makeText(sentenceContext, "选词状态已变化，请重试", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            } ?: run { sentenceApplying = false }
-        }
-        fun selectSentenceCandidate(candidate: com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate, commit: Boolean = false) {
-            val owner = sentenceEdit ?: return
-            if (sentenceApplying || candidate.code.isEmpty() || !sentenceCode.startsWith(candidate.code)) return
-            val segments = sentenceConfirmed + candidate
-            val remaining = sentenceCode.drop(candidate.code.length).trimStart('\'')
-            if (remaining.isEmpty()) {
-                finishSentenceEdit(commit, segments)
-            } else {
-                val previousWord = sentenceWord
-                val originalSuffix = owner.originalRemainingStart(remaining, segments.joinToString("") { it.code })
-                    ?.let { owner.snapshot.sentence.substring(it, owner.end) }.orEmpty()
-                val consumed = sentenceCode.length - remaining.length
-                sentenceSelected = remainingSentenceSyllables(sentenceSelected, consumed)
-                sentenceChoicesCode = remaining
-                sentenceConfirmed = segments
-                sentenceJustSelected = true
-                sentenceCode = remaining
-                sentenceWord = if (previousWord.startsWith(candidate.text)) previousWord.drop(candidate.text.length) else originalSuffix
-                sentenceWordCode = ""
-                sentenceReplaceOnType = false
-                previewSentenceCode(owner)
-                refreshSentenceWords(owner)
-            }
-        }
-        fun applySentenceEdit(commit: Boolean) {
-            if (sentenceApplying) return
-            if (sentenceCode.isEmpty()) {
-                finishSentenceEdit(commit, sentenceConfirmed)
-            } else if (sentenceWord.isNotEmpty() && sentenceWordCode.isNotEmpty()) {
-                selectSentenceCandidate(
-                    sentenceWords.firstOrNull { it.text == sentenceWord && it.code == sentenceWordCode &&
-                        sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected }
-                        ?: com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate(sentenceWord, sentenceWordCode), commit)
-            }
-        }
         var preeditRequest by remember(state.inputSessionId, state.currentSchemaId) { mutableIntStateOf(0) }
         var preeditFrame by remember { mutableStateOf<com.kingzcheung.xime.rime.PinyinEditSession?>(null) }
         var preeditOpening by remember(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) { mutableStateOf(false) }
@@ -1669,13 +1528,14 @@ fun KeyboardView(
             }
         }
         SideEffect {
-            callbacks.onSentenceHorizontalDelete = if (sentenceEdit != null) ({
-                if (sentenceEdit != null) callbacks.onPreeditKeyInput?.invoke("clear_all")
+            // 这一块在组合之外执行，读的是副作用那一刻的值，所以直接取 .value，不留委托。
+            callbacks.onSentenceHorizontalDelete = if (sentence.editState.value != null) ({
+                if (sentence.editState.value != null) callbacks.onPreeditKeyInput?.invoke("clear_all")
             }) else null
             callbacks.onPreeditCursorMove = { key ->
                 when {
                     state.quickSendFormFocused || state.toolPanelInputFocused -> false
-                    sentenceEdit != null -> false
+                    sentence.editState.value != null -> false
                     preeditEditSession != null -> { editPreedit(key = key); true }
                     !state.isAsciiMode && state.inputProfile.capabilities.editableCode &&
                         callbacks.onOpenPreeditEditor != null &&
@@ -1690,60 +1550,63 @@ fun KeyboardView(
                 }
             }
             callbacks.onDismissPreeditEditor = when {
-                sentenceEdit != null -> ({ closeSentenceEdit(); viewModel.setCandidatePageExpanded(false) })
+                sentence.editState.value != null -> ({ sentence.closeEdit(callbacks); viewModel.setCandidatePageExpanded(false) })
                 preeditEditSession != null || preeditOpening -> ({ closePreeditEditor() })
                 else -> null
             }
-            callbacks.onPreeditKeyInput = if (sentenceEdit != null) ({ key ->
-                val owner = sentenceEdit
+            callbacks.onPreeditKeyInput = if (sentence.editState.value != null) ({ key ->
+                val owner = sentence.editState.value
                 val typed = sentenceEditKey(key,
                     state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14 && !state.isAsciiMode)
                 when {
                     owner == null -> false
-                    sentenceApplying -> true
-                    key == "space" || key == "enter" -> { applySentenceEdit(false); true }
+                    sentence.applyingState.value -> true
+                    key == "space" || key == "enter" -> { sentence.applyEdit(false, callbacks, viewModel, sentenceContext); true }
                     key == "clear_all" || key == "clear_composition" -> {
-                        sentenceCode = ""
-                        sentenceWord = ""
-                        sentenceWordCode = ""
-                        sentenceConfirmed = emptyList()
-                        sentenceReplaceOnType = false
-                        sentenceJustSelected = false
-                        previewSentenceCode(owner)
-                        refreshSentenceWords(owner)
+                        sentence.codeState.value = ""
+                        sentence.wordState.value = ""
+                        sentence.wordCodeState.value = ""
+                        sentence.confirmedState.value = emptyList()
+                        sentence.replaceOnTypeState.value = false
+                        sentence.justSelectedState.value = false
+                        sentence.previewCode(owner, callbacks)
+                        sentence.refreshWords(owner, callbacks)
                         if (!callbacks.isDeleteDragging()) viewModel.setCandidatePageExpanded(false)
                         true
                     }
                     key == "delete" -> {
-                        if ((sentenceJustSelected || sentenceCode.isEmpty()) && sentenceConfirmed.isNotEmpty()) {
-                            val previous = sentenceConfirmed.last()
+                        if ((sentence.justSelectedState.value || sentence.codeState.value.isEmpty()) &&
+                            sentence.confirmedState.value.isNotEmpty()) {
+                            val previous = sentence.confirmedState.value.last()
                             val prefixLength = previous.code.length
-                            sentenceSelected = previous.selected + sentenceSelected.map {
+                            sentence.selectedState.value = previous.selected + sentence.selectedState.value.map {
                                 it.copy(start = it.start + prefixLength, end = it.end + prefixLength)
                             }
-                            sentenceCode = previous.code + sentenceCode
-                            sentenceChoicesCode = sentenceCode
-                            sentenceConfirmed = sentenceConfirmed.dropLast(1)
-                            sentenceWord = previous.text + sentenceWord
+                            sentence.codeState.value = previous.code + sentence.codeState.value
+                            sentence.choicesCodeState.value = sentence.codeState.value
+                            sentence.confirmedState.value = sentence.confirmedState.value.dropLast(1)
+                            sentence.wordState.value = previous.text + sentence.wordState.value
                         } else {
-                            sentenceCode = if (sentenceReplaceOnType) "" else sentenceCode.dropLast(1)
-                            if (sentenceCode.isEmpty()) sentenceWord = ""
+                            sentence.codeState.value =
+                                if (sentence.replaceOnTypeState.value) "" else sentence.codeState.value.dropLast(1)
+                            if (sentence.codeState.value.isEmpty()) sentence.wordState.value = ""
                         }
-                        sentenceJustSelected = false
-                        sentenceReplaceOnType = false
-                        sentenceWordCode = ""
-                        previewSentenceCode(owner)
-                        refreshSentenceWords(owner)
-                        if (sentenceCode.isEmpty()) viewModel.setCandidatePageExpanded(false)
+                        sentence.justSelectedState.value = false
+                        sentence.replaceOnTypeState.value = false
+                        sentence.wordCodeState.value = ""
+                        sentence.previewCode(owner, callbacks)
+                        sentence.refreshWords(owner, callbacks)
+                        if (sentence.codeState.value.isEmpty()) viewModel.setCandidatePageExpanded(false)
                         true
                     }
                     typed != null -> {
-                        sentenceCode = (if (sentenceReplaceOnType) "" else sentenceCode) + typed
-                        sentenceJustSelected = false
-                        sentenceReplaceOnType = false
-                        sentenceWordCode = ""
-                        previewSentenceCode(owner)
-                        refreshSentenceWords(owner)
+                        sentence.codeState.value =
+                            (if (sentence.replaceOnTypeState.value) "" else sentence.codeState.value) + typed
+                        sentence.justSelectedState.value = false
+                        sentence.replaceOnTypeState.value = false
+                        sentence.wordCodeState.value = ""
+                        sentence.previewCode(owner, callbacks)
+                        sentence.refreshWords(owner, callbacks)
                         true
                     }
                     else -> true
@@ -1774,8 +1637,8 @@ fun KeyboardView(
                 preeditRequest++
                 pendingPreeditMoves.clear()
                 preeditEditSession?.invalidate()
-                endSentenceDrag()
-                closeSentenceEdit()
+                sentence.endDrag(callbacks)
+                sentence.closeEdit(callbacks)
             }
         }
         LaunchedEffect(underlyingPage, resizeOverlay != null, inputPreferences.showCodeInCandidateBar) { closePreeditEditor() }
@@ -1786,13 +1649,15 @@ fun KeyboardView(
         }
         LaunchedEffect(state.inputSessionId) {
             snapshotFlow { candidateState.value.engineRevision }.collect { revision ->
-                val owner = sentenceEdit
-                if (owner != null && !sentenceApplying && revision != owner.snapshot.revision) closeSentenceEdit()
+                val owner = sentence.editState.value
+                if (owner != null && !sentence.applyingState.value && revision != owner.snapshot.revision)
+                    sentence.closeEdit(callbacks)
             }
         }
         LaunchedEffect(state.inputSessionId) {
             snapshotFlow { callbacks.isDeleteDragging() }.collect { dragging ->
-                if (!dragging && sentenceEdit != null && sentenceCode.isEmpty()) viewModel.setCandidatePageExpanded(false)
+                if (!dragging && sentence.editState.value != null && sentence.codeState.value.isEmpty())
+                    viewModel.setCandidatePageExpanded(false)
             }
         }
 
@@ -2114,23 +1979,16 @@ fun KeyboardView(
             LongPressBubbleEditor()
 
             // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。
-            val visibleBarAssociationsState = remember(singleCharFilter) { mutableStateOf(emptyList<String>()) }
-            var visibleBarAssociations by visibleBarAssociationsState
-            val visibleBarCandidatesState = remember(singleCharFilter) { mutableStateOf(emptyList<String>()) }
-            var visibleBarCandidates by visibleBarCandidatesState
-            val visibleBarCandidateRevisionState = remember(singleCharFilter) { mutableLongStateOf(Long.MIN_VALUE) }
-            var visibleBarCandidateRevision by visibleBarCandidateRevisionState
-            val visibleBarUsesExpandedState = remember(singleCharFilter) { mutableStateOf(false) }
-            var visibleBarUsesExpanded by visibleBarUsesExpandedState
+            // 四个状态的声明跟着句内编辑那一包提到了外层（见 [SentenceEditState]），这里只剩把它们归零的副作用。
             LaunchedEffect(Unit) {
                 snapshotFlow { candidateState.value.inputText }.drop(1).collect {
-                    visibleBarAssociations = emptyList()
+                    sentence.visibleBarAssociationsState.value = emptyList()
                 }
             }
             // 上屏后换了一组联想：栏里上一组放下了几个不再作数，展开页按新的一组重新接。
             LaunchedEffect(Unit) {
                 snapshotFlow { candidateState.value.associationCandidates }.drop(1).collect {
-                    visibleBarAssociations = emptyList()
+                    sentence.visibleBarAssociationsState.value = emptyList()
                 }
             }
             // 空格起笔累积的笔画串：每画完一笔追加一个笔形。候选栏拿它筛（见 strokeBarFilter），
@@ -2140,469 +1998,27 @@ fun KeyboardView(
             val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter || inputPreferences.strokeInput)
                 rememberCandidateStrokeTable() else null
 
-            val cs = candidateState.value
-            val liveGlide = glideRimePreview.value
-            val englishGlide = glideEnglishPreview.value
-            // 已经画出的笔画串：收起态候选栏和展开页都拿它筛，先读出来（为空表示没画）。
-            val strokePrefix = candidateStrokeChars.value
-            androidx.compose.runtime.SideEffect { com.kingzcheung.xime.service.KeyLatencyProbe.composed() }
-            // 展开态候选栏数据源：全量列表（筛选态取单字子列表，仍是同源关系）。
-            // 每项携带全量原索引：筛选态过滤掉词组后位置索引 ≠ 全局索引，
-            // 点选/长按必须经 first 换算回全局索引，与展开页 globalIndices 同口径
-            val railBase = if (expandedDataMode) {
-                if (singleCharFilter) {
-                    cs.expandedCandidates.withIndex()
-                        .mapNotNull { (i, c) -> if (c.text.isSingleCharacter()) i to c else null }
-                } else {
-                    cs.expandedCandidates.withIndex().map { it.index to it.value }
-                }
-            } else {
-                emptyList()
-            }
-            // 展开态这一行就是展开页的第一行，和下面的候选走同一串笔画：不筛的话上面一排没画过的字、
-            // 下面却是筛过的，展开页「接在栏里已显示的那几个之后」也会接错。一条都不剩就退回不筛。
-            // 非空表示这一行真的在按笔画筛（空格提交首选也靠它判断）。
-            val railStrokeKept = candidateStrokeTable
-                ?.takeIf { expandedDataMode && strokePrefix.isNotEmpty() }
-                ?.let { table -> railBase.filter { table.matches(it.second.text, strokePrefix) }.takeIf { it.isNotEmpty() } }
-            val railExpanded = railStrokeKept ?: railBase
-            // 释义模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
-            val glossRevision = CandidateGlossary.revision
-            val glossChinese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
-            // 按住 Shift（屏幕键、物理键或九键长按“下一项”）时有英文的候选中英对调，此时点选上屏英文。
-            val shiftModeNow by viewModel.shiftMode.collectAsStateWithLifecycle()
-            val glossSwap = glossChinese &&
-                CandidateGlossary.swapHeld(shiftModeNow == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
-            // 拆字注音：展开态这一行用的是展开页数据（railExpanded），注释里已经是读音（见 RadicalReading），
-            // 释义／Shift 对调不能再顶掉它；没注入读音时这个值也是 false，原路不变。
-            val radicalReadingExpandedBar = expandedDataMode &&
-                shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
-            // 收起态候选栏按已画的笔画筛：只留首字笔画对得上的候选。记的是原索引——筛过之后栏里的位置
-            // 与引擎位置不再一一对应，点选、长按都要先经它换算回引擎索引，和展开态 railExpanded 的
-            // first 是同一套用法。
-            // 这一串为空表示不筛（位置就是原索引）：没画笔画、码表还没读到、展开态（上面 railExpanded 自己筛）、
-            // 计算器、最近剪贴板，以及手写、滑行预览、句内编辑这些候选不从引擎候选列表来的分支。
-            val strokeFilterable = sentenceEdit == null && !showHandwritingCandidates && !isHandwritingPage &&
-                liveGlide == null && englishGlide == null && !cs.showsCalculator && !expandedDataMode &&
-                !cs.isShowingRecentClipboard
-            val strokeBarFilter = remember(cs.candidates, strokePrefix, candidateStrokeTable, strokeFilterable) {
-                val table = candidateStrokeTable
-                if (!strokeFilterable || strokePrefix.isEmpty() || table == null) null
-                else cs.candidates.indices.filter { table.matches(cs.candidates[it], strokePrefix) }
-                    // 一笔都不剩就退回原候选：可能只是画错了一笔，也可能这个方案的字根本不在笔画表里
-                    // （日文罗马名之类），空候选栏一个都点不了，比多留几个候选更糟。
-                    .takeIf { it.isNotEmpty() }
-            }
-            // 拖选改的是引擎的首选（回调只给字符位置，不带候选索引）：笔画把真正的首选筛掉时，
-            // 栏里第一个已经不是它，拖选会改到别的字上，只能等首选还在原位时再放行。
-            val strokeKeepsFirstCandidate = strokeBarFilter == null || strokeBarFilter.first() == 0
-            // 候选行最左那一格显示的笔画：跟随「笔画编码显示成 一丨丿丶乛」，没画笔画时给空串（那一格不出现）。
-            val strokeGlyphLabels = rememberStrokeGlyphLabels()
-            val strokeBarLabel = when {
-                strokePrefix.isEmpty() -> ""
-                strokeGlyphLabels -> candidateStrokeLabel(strokePrefix)
-                else -> strokePrefix
-            }
-            // 空格提交首选在服务层读这个结论（见 CandidateStrokePick）：栏里第一个显示的就是它，
-            // 所以每重组一次就重新写一次，写空就是没在筛。
-            // 撑开态栏里用的是全量列表，筛出来的那个是全局原索引，得单独给一份：
-            // 两套筛选只有一套在生效（收起态那套要求 !expandedDataMode），所以这里二选一，不会互相覆盖；
-            // 不单独给的话撑开之后结论被写成空，空格又去提交引擎第一个，跟栏里显示的第一个对不上。
-            val strokeFirstPick = if (sentenceEdit != null || showHandwritingCandidates) null
-                else if (expandedDataMode) railStrokeKept?.firstOrNull()?.first
-                else strokeBarFilter?.firstOrNull()
-            SideEffect { CandidateStrokePick.publish(strokeFirstPick, cs.engineRevision) }
-            val candidateBarState = remember(
-                cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
-                cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
-                cs.calculatorCandidates, handwritingCandidates, handwritingComments, showHandwritingCandidates,
-                railExpanded, expandedDataMode, isHandwritingPage, cs.smsVerificationCode, cs.clipboardImage, cs.clipboardExtractedCount,
-                cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
-                hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
-                liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
-                strokeBarFilter, radicalReadingExpandedBar,
-            ) {
-                if (sentenceEdit != null) {
-                    val owner = sentenceEdit!!
-                    CandidateBarState.ChineseCandidates(
-                        candidates = listOf(owner.sentence(sentenceReplacement(owner))) + sentenceWords.map { it.text },
-                        comments = emptyList(), inputText = sentenceCode, preeditText = sentenceCode,
-                        hasMore = sentenceWords.isNotEmpty(),
-                    )
-                } else if (showHandwritingCandidates) {
-                    CandidateBarState.AssociationOnly(
-                        candidates = handwritingCandidates,
-                        comments = handwritingComments,
-                        highlightIndex = 0,
-                    )
-                } else if (isHandwritingPage) {
-                    CandidateBarState.Idle
-                } else if (englishGlide != null) {
-                    CandidateBarState.AssociationOnly(candidates = englishGlide.candidates, highlightIndex = 0)
-                } else if (liveGlide != null) {
-                    val texts = liveGlide.candidates.map { it.text }
-                    val comments = liveGlide.candidates.map { it.comment }
-                    val (shownTexts, shownComments) = when {
-                        glossSwap -> CandidateGlossary.swapped(texts, comments)
-                        glossChinese -> texts to CandidateGlossary.annotate(texts, comments)
-                        else -> texts to comments
-                    }
-                    CandidateBarState.ChineseCandidates(
-                        candidates = shownTexts, comments = shownComments,
-                        inputText = liveGlide.inputText, preeditText = liveGlide.preeditText,
-                        hasMore = liveGlide.hasNextPage,
-                    )
-                } else if (cs.englishFirstCompletionPending && cs.pendingEnglishText.isNotEmpty() &&
-                    (state.isAsciiMode || state.inputProfile.typesLettersDirectly)) {
-                    CandidateBarState.Idle
-                } else {
-                    // 计算器结果只看候选状态自己带的标记（GitHub #289），不受展开页数据影响。
-                    val calculator = cs.showsCalculator
-                    val expandedBar = expandedDataMode && !calculator
-                    val barTexts = if (expandedBar) railExpanded.map { it.second.text } else cs.candidates
-                    val barComments = if (expandedBar) railExpanded.map { it.second.comment } else cs.candidateComments
-                    // 跟着候选下标走的都要在这里一起挑：候选栏上显示的就是文本和注释两项
-                    // （自造词、纠错标记按词文本索引，不随位置走）；漏掉一项就会注释串到别的字上。
-                    val (keptTexts, keptComments) = if (strokeBarFilter == null) barTexts to barComments
-                    else strokeBarFilter.map { cs.candidates[it] } to
-                        strokeBarFilter.map { cs.candidateComments.getOrNull(it).orEmpty() }
-                    val (shownTexts, shownComments) = when {
-                        // 拆字读音（位置候选旁边／只在展开页）：这一行就是展开页的第一行，与页面其余候选同一规矩。
-                        radicalReadingExpandedBar -> keptTexts to keptComments
-                        glossSwap -> CandidateGlossary.swapped(keptTexts, keptComments)
-                        glossChinese -> keptTexts to CandidateGlossary.annotate(keptTexts, keptComments)
-                        else -> keptTexts to keptComments
-                    }
-                    CandidateBarState.from(
-                        candidates = shownTexts,
-                        candidateComments = shownComments,
-                        inputText = cs.inputText,
-                        preeditText = cs.shownPreedit(state.inputProfile),
-                        isComposing = cs.isComposing,
-                        associationCandidates = if (cs.showsTypedEnglishWord) {
-                            listOf(cs.pendingEnglishText) + cs.associationCandidates
-                        } else {
-                            cs.associationCandidates
-                        },
-                        isShowingRecentClipboard = cs.isShowingRecentClipboard,
-                        hasNextPage = cs.hasNextPage,
-                        isCalculatorActive = calculator,
-                        smsVerificationCode = cs.smsVerificationCode,
-                        clipboardImage = cs.clipboardImage,
-                        clipboardExtractedCount = cs.clipboardExtractedCount,
-                        highlightIndex = if (expandedDataMode || !cs.usesT9CandidateNavigation(state.inputProfile)) 0
-                            else cs.highlightedCandidateIndex,
-                        // 实体键盘的高亮是引擎索引：笔画筛过之后位置对不上，先不给高亮（那一位可能已经被筛掉）。
-                        hardwareHighlightIndex = if (strokeBarFilter == null) hardwareCandidateHighlight else null,
-                        associationHighlightIndex = cs.focusedT9AssociationIndex,
-                        // 英文补全不出 ▾，同 1.15.101（11-21 恢复）。
-                        expandAssociations = cs.pendingEnglishText.isEmpty(),
-                        // 拆字模式：编码栏里只有部件码、没有 uU 前缀，读音显示靠这个标记认出拆字输入。
-                        radicalLookup = cs.isRadicalLookup,
-                    )
-                }
-            }
-
-            val predictionPending = predictionTransition?.collectAsStateWithLifecycle()?.value == true
-            var previousBar by remember(state.inputSessionId) { mutableStateOf<CandidateBarState?>(null) }
-            SideEffect {
-                if (candidateBarState is CandidateBarState.ChineseCandidates || candidateBarState is CandidateBarState.AssociationOnly) {
-                    previousBar = candidateBarState
-                } else if (candidateBarState is CandidateBarState.Idle && !predictionPending) {
-                    previousBar = null
-                }
-            }
-            val holdingBar = predictionPending && candidateBarState is CandidateBarState.Idle && previousBar != null
-            val correctionVisible = rememberCorrectionMarksVisible()
-            val doublePinyinKeysShown = rememberDoublePinyinKeysShown()
-            val correctionScheme = remember(state.currentSchemaId) {
-                com.kingzcheung.xime.settings.DoublePinyinSchemes.find(state.currentSchemaId)
-            }
-            // 候选上方那行拼音不管「显示纠错标记」开没开都显示首选的纠正读音；候选旁边的只在开着时显示。
-            val allCorrectionMarks = remember(cs.correctedCandidates, correctionScheme, doublePinyinKeysShown) {
-                when {
-                    correctionScheme == null || !doublePinyinKeysShown -> cs.correctedCandidates
-                    else -> cs.correctedCandidates.mapValues { (_, marks) ->
-                        com.kingzcheung.xime.rime.CorrectionMarks.doublePinyin(marks, correctionScheme)
-                    }
-                }
-            }
-            val correctionMarks = if (correctionVisible) allCorrectionMarks else emptyMap()
-            // 贴边拼音的纠正读音可以关（#586）：关掉时照打的字母显示，和气泡一样。
-            val lineCorrected = rememberPreeditLineCorrected()
-            // 「拼音显示声调」：双拼显示按键时拼音是按键不是拼法，不标。
-            val preeditToneData = rememberPreeditToneData(inputPreferences.preeditTones &&
-                !(correctionScheme != null && doublePinyinKeysShown))
-            // 「显示自造词角标」关着时不画小圆点，候选宽度也按没角标算；学习照常。
-            val learnedMarkVisible = rememberLearnedMarkVisible()
-            androidx.compose.runtime.CompositionLocalProvider(
-                LocalLearnedCandidates provides if (learnedMarkVisible) cs.learnedCandidates else emptySet(),
-                LocalCorrectedCandidates provides correctionMarks,
-                LocalPreeditLineCorrections provides if (lineCorrected) allCorrectionMarks else emptyMap(),
-                LocalPreeditToneData provides preeditToneData,
-                // 笔画方案的编码在组字区里自己画（11-23）。
-                LocalStrokeGlyphDrawing provides (!state.isAsciiMode &&
-                    state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.STROKE),
-                LocalSentenceSelection provides sentenceDragOwnerState,
-                LocalPreeditOrigin provides preeditOrigin,
-                LocalSentenceCandidateHighlight provides sentenceEdit?.let { owner ->
-                    val replacement = sentenceReplacement(owner)
-                    SentenceCandidateHighlight(owner.sentence(replacement), owner.start, owner.start + replacement.length)
-                },
-                LocalCorrectionFullScheme provides correctionScheme.takeIf { !doublePinyinKeysShown }) {
-            ScaledCandidateBar(candidateBarScaleState.floatValue) {
-            CandidateBar(
-                modifier = Modifier.then(if (holdingBar) Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                .changes.forEach { it.consume() }
-                        }
-                    }
-                } else Modifier)
-                    .clipboardPanelExpandGesture().drawWithContent {
-                    drawContent()
-                    InputLatencyTrace.finish(candidateState.value.traceEventId, "draw-submitted")
-                },
-                state = if (barPage is KeyboardPage.Overlay || candidateBarState is CandidateBarState.ClipboardDisplay &&
-                    (state.voiceSticky || state.isHandwritingMode || viewModel.hasTemporaryHandwriting))
-                    CandidateBarState.Idle else if (holdingBar) previousBar!! else candidateBarState,
-                glidePreviewText = glideCandidatePreview.value,
-                isGlidePreview = liveGlide != null || englishGlide != null,
-                directEnglishInput = state.isAsciiMode || state.inputProfile.typesLettersDirectly,
-                strokeLabel = strokeBarLabel,
-                page = barPage,
-                candidatePageExpanded = candidatePageExpanded,
-                commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded,
-                // 数字键在服务层按引擎索引取候选，筛过之后栏里的序号与它对不上，标出来只会点错字。
-                showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
-                    !showHandwritingCandidates && !expandedDataMode && strokeBarFilter == null,
-                isFloatingMode = state.isFloatingMode,
-                isVoiceSticky = state.voiceSticky,
-                voiceAmplitude = voiceAmplitudeState.value,
-                voiceSpectrum = voiceSpectrumState.value,
-                voiceRecognitionState = state.voiceRecognitionState,
-                voicePluginName = state.voicePluginName,
-                toolbarActions = toolbarQuickActions,
-                visuals = CandidateBarVisuals(
-                    backgroundColor = Color.Transparent,
-                    textColor = candidateTextColor,
-                    dividerColor = dividerColor,
-                    accentColor = accentColor,
-                    selectedTextColor = candidateSelectedTextColor,
-                    isDarkTheme = state.isDarkTheme,
-                    preeditBackgroundColor = keyBgColor,
-                ),
-                callbacks = CandidateBarCallbacks(
-                    onVisibleCandidatesChanged = {
-                        visibleBarCandidates = it
-                        visibleBarCandidateRevision = cs.engineRevision
-                        visibleBarUsesExpanded = expandedDataMode
-                    },
-                    onVisibleAssociationsChanged = { visibleBarAssociations = it },
-                    onReorderToolbar = if (inlineEditor.active) null else callbacks.onUpdateToolbarButtons,
-                    // 点最左那格已画的笔画：清空笔画，候选回到完整列表。
-                    // 两件事必须一起做：只清笔画串的话候选栏恢复了，空格提交却还是上一个筛出来的字。
-                    onStrokeLabelClick = {
-                        toolbarFeedback()
-                        candidateStrokeChars.value = ""
-                        CandidateStrokePick.clear()
-                    },
-                    onCancelInput = {
-                        if (sentenceEdit != null) {
-                            closeSentenceEdit()
-                            viewModel.setCandidatePageExpanded(false)
-                            return@CandidateBarCallbacks
-                        }
-                        closePreeditEditor()
-                        toolbarFeedback()
-                        viewModel.setCandidatePageExpanded(false)
-                        if (showHandwritingCandidates) {
-                            clearHandwriting()
-                        } else if (candidateBarState is CandidateBarState.AssociationOnly &&
-                            cs.pendingEnglishText.isEmpty() && callbacks.onClearAssociation != null) {
-                            callbacks.onClearAssociation.invoke()
-                        } else {
-                            callbacks.onKeyPress("clear_composition", false)
-                        }
-                    },
-                    onDismissClipboardPreview = {
-                        toolbarFeedback()
-                        callbacks.onDismissClipboardPreview?.invoke()
-                    },
-                    onOpenClipboard = {
-                        toolbarFeedback()
-                        callbacks.onDismissClipboardPreview?.invoke()
-                        viewModel.showOverlay(OverlayRoute.Clipboard(0))
-                    },
-                    onClipboardImageSelect = callbacks.onClipboardImageSelect,
-                    onExpandClipboardImages = callbacks.onExpandClipboardImages,
-                    onCandidateSelect = select@{ index ->
-                        if (sentenceEdit != null) {
-                            if (index == 0) applySentenceEdit(true)
-                            else if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected) sentenceWords.getOrNull(index - 1)?.let { selectSentenceCandidate(it) }
-                            return@select
-                        }
-                        if (liveGlide != null || englishGlide != null) return@select
-                        if (!showHandwritingCandidates && !callbacks.isCandidateSnapshotCurrent(cs)) return@select
-                        closePreeditEditor()
-                        if (showHandwritingCandidates && index in handwritingCandidates.indices) {
-                            selectHandwriting(index)
-                        } else if (expandedDataMode && !cs.showsCalculator) {
-                            // 展开态候选栏数据源=全量列表（筛选态为其单字子列表）：
-                            // 位置索引经 railExpanded 换算全局索引再走全局链路
-                            val globalIndex = railExpanded.getOrNull(index)?.first
-                            if (globalIndex != null) {
-                                callbacks.onGlobalCandidateSelect?.invoke(globalIndex)
-                            }
-                        } else {
-                            // 笔画筛过之后位置≠引擎索引：和展开态 railExpanded 一样，先换算回去再走原链路，
-                            // 上面那条 isCandidateSnapshotCurrent 照旧管着这一批候选是不是还在。
-                            callbacks.onCandidateSelect(strokeBarFilter?.getOrNull(index) ?: index)
-                        }
-                    },
-                    onCandidateStripScrolled = {
-                        if (sentenceEdit != null) return@CandidateBarCallbacks
-                        // 展开着滑候选栏：收起展开页，候选栏接着用展开列表滑下去，同一个候选不出现两次。
-                        if (candidatePageExpanded) {
-                            viewModel.setCandidateStripExtended(true)
-                            viewModel.setCandidatePageExpanded(false)
-                        }
-                    },
-                    onCandidateStripNearEnd = {
-                        // 只在引擎第一页、没有键盘焦点时接：展开列表从第一个候选排起，位置才对得上。
-                        if (!candidatePageExpanded && !showHandwritingCandidates && cs.hasNextPage &&
-                            !cs.hasPrevPage && cs.candidateFocus == null) callbacks.onExtendCandidateStrip?.invoke()
-                    },
-                    onCandidateLongPress = { index ->
-                        if (sentenceEdit != null) return@CandidateBarCallbacks
-                        // 手写候选：读手写列表（不是引擎列表），长按＝忘掉这个字从手写里学到的笔迹
-                        val handwritingWord = if (showHandwritingCandidates) handwritingCandidates.getOrNull(index) else null
-                        val railEntry = if (expandedDataMode && !showHandwritingCandidates) railExpanded.getOrNull(index) else null
-                        // 取词、判断是不是首选、删词都用原索引：笔画筛过之后栏里的位置靠它换算，
-                        // 展开态用 railExpanded 里的全局索引，两样都没有时位置就是原索引。
-                        val barIndex = railEntry?.first ?: strokeBarFilter?.getOrNull(index) ?: index
-                        val word = railEntry?.second?.text
-                            ?: cs.candidates.getOrNull(barIndex)
-                        if (showHandwritingCandidates) {
-                            if (!handwritingWord.isNullOrEmpty()) deletePending = DeletePendingWord(handwritingWord,
-                                "忘掉「$handwritingWord」从手写里学到的笔迹？内置的写法和训练样本照常能认。") {
-                                com.kingzcheung.xime.handwriting.HandwritingTemplates.forget(handwritingContext, handwritingWord)
-                            }
-                        } else if (!word.isNullOrEmpty()) {
-                            val parts = sentenceParts(callbacks, cs, word, first = barIndex == 0, state.inputProfile, inputPreferences.sentenceDragEdit)
-                            deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word), parts = parts) {
-                                if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
-                                if (railEntry != null) {
-                                    callbacks.onGlobalCandidateDelete?.invoke(railEntry.first)
-                                } else {
-                                    callbacks.onCandidateDelete?.invoke(barIndex)
-                                }
-                            }
-                        }
-                    },
-                    onSentenceSelectionChange = { start, end -> updateSentenceDrag(start, end, cs.engineRevision) },
-                    onSentenceSelectionEnd = ::endSentenceDrag,
-                    onSentenceSelection = if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap &&
-                        !state.isAsciiMode && usesSentenceDragEdit(state.inputProfile) && strokeKeepsFirstCandidate &&
-                        !expandedDataMode && sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
-                        callbacks.onOpenSentenceEdit?.invoke(start, end, cs.engineRevision) { owner ->
-                            if (owner != null && callbacks.isCandidateSnapshotCurrent(cs)) {
-                                closePreeditEditor()
-                                sentenceEdit = owner
-                                sentenceCode = owner.originalCode
-                                sentenceWord = owner.originalWord
-                                sentenceWordCode = owner.originalCode
-                                sentenceReplaceOnType = true
-                                sentenceJustSelected = false
-                                callbacks.onSentencePreview?.invoke(owner, sentenceCode)
-                                refreshSentenceWords(owner)
-                                viewModel.setCandidatePageExpanded(true)
-                            } else if (callbacks.isCandidateSnapshotCurrent(cs)) {
-                                android.widget.Toast.makeText(quickContext, "这句话暂时无法按字对应编码", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    } else if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap && !state.isAsciiMode &&
-                        usesT9DragReselect(state.inputProfile) && callbacks.onReselectSentenceRange != null &&
-                        !expandedDataMode && sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
-                        val sentence = cs.candidates.firstOrNull()
-                        if (sentence != null && callbacks.isCandidateSnapshotCurrent(cs))
-                            callbacks.onReselectSentenceRange?.invoke(sentence, start, end)
-                    } else null,
-                    onClearAssociation = {
-                        toolbarFeedback()
-                        if (showHandwritingCandidates) {
-                            clearHandwriting()
-                        } else {
-                            callbacks.onClearAssociation?.invoke()
-                        }
-                    },
-                    onLogoClick = {
-                        toolbarFeedback()
-                        viewModel.showOverlay(OverlayRoute.Menu)
-                    },
-                    onBack = {
-                        toolbarFeedback()
-                        if (inlineEditor.active) inlineEditor.cancel()
-                        if (page is KeyboardPage.Overlay) {
-                            viewModel.backFromOverlay()
-                        } else if (isHandwritingPage) {
-                            callbacks.onHandwritingToggle?.invoke()
-                        } else if (showHandwritingCandidates) {
-                            clearHandwriting()
-                        } else if (page is KeyboardPage.Panel) {
-                            viewModel.exitPanel()
-                        } else {
-                            viewModel.setCandidatePageExpanded(false)
-                        }
-                    },
-                    onHideKeyboard = {
-                        toolbarFeedback()
-                        callbacks.onHideKeyboard?.invoke()
-                        viewModel.resetKeyboard(state.isAsciiMode, state.currentSchemaId)
-                    },
-                    onSaveQuickActions = {
-                        toolbarFeedback()
-                        callbacks.onUpdateQuickActions?.invoke(inlineEditor.finish())
-                    },
-                    onEditQuickActions = startInlineEditing,
-                    onCollapseCandidates = {
-                        toolbarFeedback()
-                        viewModel.setCandidatePageExpanded(false)
-                    },
-                    onShowMoreCandidates = {
-                        toolbarFeedback()
-                        candidatePageOpening++
-                        viewModel.setCandidatePageExpanded(true)
-                        // 拉取跨页全量候选（展开页数据源，含首次展开）
-                        if (sentenceEdit == null && candidateBarState !is CandidateBarState.AssociationOnly) callbacks.onRequestExpandedCandidates?.invoke()
-                    },
-                    onInputTextClick = {
-                        if (candidateState.value.inputText.isNotEmpty()) {
-                            callbacks.onClipboardSelect?.invoke(candidateState.value.inputText)
-                        }
-                    },
-                    onAssociationSelect = select@{ index ->
-                        if (englishGlide != null || liveGlide != null) return@select
-                        if (showHandwritingCandidates && index in handwritingCandidates.indices) {
-                            selectHandwriting(index)
-                        } else {
-                            callbacks.onAssociationSelect?.invoke(index)
-                            // 展开着点栏里的联想和点展开页里的一样：上屏后收起。
-                            if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
-                        }
-                    },
-                ),
-                inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
-                showPreeditPreview = preeditEditSession == null,
-                inlinePreeditEditor = drawPreeditEditor,
-                floatingPreeditEditor = drawFloatingPreeditEditor,
-                onEditPreedit = if (liveGlide == null && englishGlide == null && glideCandidatePreview.value.isEmpty() && !state.isAsciiMode && !isHandwritingPage &&
-                    com.kingzcheung.xime.rime.PinyinEditBuffer.supports(state.currentSchemaId) &&
-                    callbacks.onOpenPreeditEditor != null) ({ letters: Int? ->
-                    // 点在拼音哪里，打开会话时就在同一条队列任务里直接定位到该光标，不先画旧光标。
-                    openPreeditEditor(letters)
-                }) else null,
+            // 候选栏的状态载体打成一个包：三处调用共用这一个实例，调用点只传一个引用。
+            // 这里只传状态对象本身，取值仍然发生在候选栏自己的组合范围里。
+            val candidateBarSources = CandidateBarSources(
+                candidateState = candidateState,
+                glideRimePreview = glideRimePreview,
+                glideEnglishPreview = glideEnglishPreview,
+                glideCandidatePreview = glideCandidatePreview,
+                candidateStrokeChars = candidateStrokeChars,
+                voiceAmplitudeState = voiceAmplitudeState,
+                voiceSpectrumState = voiceSpectrumState,
+                predictionTransition = predictionTransition,
+                candidatePageExpandedState = candidatePageExpandedState,
+                candidatePageOpeningState = candidatePageOpeningState,
+                candidateStripExtendedState = candidateStripExtendedState,
+                singleCharFilterState = singleCharFilterState,
+                deletePendingState = deletePendingState,
+                preeditEditSessionState = preeditEditSessionState,
+                handwritingCandidatesState = handwritingCandidatesState,
+                sentence = sentence,
+                preeditOrigin = preeditOrigin,
+                candidateBarScaleState = candidateBarScaleState,
             )
             // 表情搜索区：和剪贴板搜索同一个位置——候选栏上方的一块，键盘主体（候选栏、工具栏、主键盘）
             // 整个留在下面。它算在「候选栏上面那一截」里（下面的标记量得到），面板照旧只盖按键。
@@ -2660,13 +2076,13 @@ fun KeyboardView(
                         dividerColor,
                         drawPreeditEditor,
                         drawFloatingPreeditEditor,
-                        { owner -> sentenceReplacement(owner) },
-                        { commit -> applySentenceEdit(commit) },
-                        { candidate -> selectSentenceCandidate(candidate) },
-                        { owner -> refreshSentenceWords(owner) },
-                        { start, end, revision -> updateSentenceDrag(start, end, revision) },
-                        { endSentenceDrag() },
-                        { closeSentenceEdit() },
+                        { owner -> sentence.replacement(owner) },
+                        { commit -> sentence.applyEdit(commit, callbacks, viewModel, sentenceContext) },
+                        { candidate -> sentence.selectCandidate(candidate, false, callbacks, viewModel, sentenceContext) },
+                        { owner -> sentence.refreshWords(owner, callbacks) },
+                        { start, end, revision -> sentence.updateDrag(start, end, revision, candidateState, callbacks) },
+                        { sentence.endDrag(callbacks) },
+                        { sentence.closeEdit(callbacks) },
                         { closePreeditEditor() },
                         { initialLetters -> openPreeditEditor(initialLetters) },
                         { index -> selectHandwriting(index) },
@@ -2675,279 +2091,30 @@ fun KeyboardView(
                 }
             }
 
-            val renderExpandedCandidates: @Composable () -> Unit = {
-                val cs = candidateState.value
-                // 候选展开页：候选栏的在位展开态（顶部即真实候选栏，实时跟随编码/删除变化）。
-                // 数据源为服务层的跨页全量候选（expandedCandidates），行分组惰性渲染
-                // （LazyColumn 只画可见行），可上下滑动 + 翻页键滚动一屏，不驱动 rime 翻页。
-                val allExpanded = candidateState.value.expandedCandidates
-                // 左栏符号复刻当前键盘左栏：九键/笔画各自的可自定义 side_symbols
-                // （configVersion 参与重组，保证设置改动后刷新）；其余布局用默认快捷符号
-                val configVersion by KeysConfigHelper.configVersion.collectAsStateWithLifecycle()
-                val customRailSymbols = remember(configVersion, keyboardState) {
-                    when (keyboardState) {
-                        is KeyboardLayoutState.T9Pinyin -> KeysConfigHelper.getT9SideSymbols()
-                        is KeyboardLayoutState.Stroke -> KeysConfigHelper.getStrokeSideSymbols()
-                        else -> null
-                    }
-                }
-                val isT9Layout = keyboardState is KeyboardLayoutState.T9Pinyin
-                val syllableRevision = candidateState.value.engineRevision
-                val canChooseSyllable = sentenceEdit == null && !isT9Layout && !state.isAsciiMode &&
-                    state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
-                    state.inputProfile.capabilities.editablePinyin && candidateState.value.isComposing
-                val merged14 = state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
-                var syllableChoices by remember(state.inputSessionId, state.currentSchemaId, merged14) {
-                    mutableStateOf<com.kingzcheung.xime.rime.PinyinSyllableChoices?>(null)
-                }
-                var syllableRequest by remember { mutableIntStateOf(0) }
-                LaunchedEffect(canChooseSyllable, syllableRevision, state.inputSessionId, state.currentSchemaId, merged14) {
-                    val request = ++syllableRequest
-                    if (!canChooseSyllable) syllableChoices = null
-                    else callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
-                        if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision)
-                            syllableChoices = choices
-                    }
-                    try { kotlinx.coroutines.awaitCancellation() }
-                    finally { if (request == syllableRequest) syllableRequest++ }
-                }
-                val railPinyinOptions =
-                    if (isT9Layout) t9Controller.firstOptions.map { it.pinyin }
-                    else syllableChoices?.labels.orEmpty()
-                val railPinyinNear = if (isT9Layout) t9Controller.firstOptions.map { it.near } else emptyList()
-                val railSelectedPinyinIndex =
-                    if (isT9Layout && t9Controller.leftPanelState ==
-                        T9InputController.LeftPanelState.SELECTION
-                    ) t9Controller.firstOptions.indexOf(t9Controller.selectedOption)
-                    else if (!isT9Layout) syllableChoices?.selectedIndex ?: -1 else -1
-                // 仅过滤并保留引擎索引；换行在候选区测得实际可用宽度后进行。
-                val glossExpanded = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
-                val expandedGlossRevision = CandidateGlossary.revision
-                // 拆字注音：展开页这批候选的注释已被服务层换成读音（见 RadicalReading.shouldShowInExpanded），
-                // 英文释义不能再顶掉它。
-                val radicalReadingExpanded = shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
-                // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
-                val strokePagePrefix = candidateStrokeChars.value
-                val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded,
-                    expandedGlossRevision, strokePagePrefix, radicalReadingExpanded, candidateStrokeTable) {
-                    val base = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
-                    // 展开页再接一层笔画筛（首字前缀，和收起态同一个判定）。码表在界面层，
-                    // 不往服务层的分页器里传；筛完仍带全局原索引，点选不用改。
-                    // 一条都不剩就退回不筛，和收起态一致：画错一笔不该看到一个空页面。
-                    val table = candidateStrokeTable
-                    val indices = if (strokePagePrefix.isEmpty() || table == null) base
-                        else base.filter { table.matches(allExpanded[it].text, strokePagePrefix) }.takeIf { it.isNotEmpty() } ?: base
-                    indices.map { gi ->
-                        val comment = allExpanded[gi].comment
-                        CandidateEntry(allExpanded[gi].text,
-                            if (glossExpanded && !radicalReadingExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
-                    }.let { entries ->
-                        // Exclude only the exact rendered prefix; preserve native selection indices.
-                        remainingCandidates(entries, visibleBarCandidates)
-                    }
-                }
-                var lastExpandedFrame by remember(candidatePageOpening, state.inputSessionId, singleCharFilter) {
-                    mutableStateOf(0L to emptyList<CandidateEntry>())
-                }
-                val expandedReady = cs.expandedCandidatesLoaded && visibleBarUsesExpanded &&
-                    visibleBarCandidateRevision == cs.engineRevision
-                SideEffect {
-                    if (expandedReady) lastExpandedFrame = cs.engineRevision to currentEntries
-                }
-                // Keep the previous frame until both sides have measured the new revision.
-                val expandedEntries = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.second else currentEntries
-                val displayedExpandedRevision = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.first else cs.engineRevision
-                val candidateQwerty = remember(configVersion, keyboardState, state.inputProfile,
-                    inputPreferences.splitKeyboardEnabled, underlyingPage) {
-                    val ascii = keyboardState is KeyboardLayoutState.English
-                    val usesQwerty = underlyingPage == KeyboardPage.Main(MainType.FULL) &&
-                        (ascii || keyboardState is KeyboardLayoutState.Chinese &&
-                            state.inputProfile.layout.kind in setOf(
-                                com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC,
-                                com.kingzcheung.xime.settings.LayoutKind.MERGED))
-                    if (!usesQwerty) null else {
-                        val custom = KeysConfigHelper.letterLayout(state.currentSchemaId, ascii)
-                        candidateQwertyGeometry(custom?.typingRows() ?: KeysConfigHelper.getKeyRows(state.currentSchemaId, ascii),
-                            fourteenKey = !ascii && state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14,
-                            custom = custom != null,
-                            split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii))
-                    }
-                }
-                val barAssociationCount = visibleBarAssociations.size
-                // 栏里的联想序号：英文打字时第一个是已打的原词（[associationWordAt] 同一规矩），展开页接着往下排。
-                val barAssociationWords = if (cs.showsTypedEnglishWord)
-                    listOf(cs.pendingEnglishText) + cs.associationCandidates else cs.associationCandidates
-                // 笔画在筛时候选栏里没有联想，展开页也不列：栏里的位序那时和引擎位序对不上，接着排会接错项。
-                val strokeHidesAssociations = strokePagePrefix.isNotEmpty() && candidateStrokeTable != null
-                // 有笔画时展开页退格键的滑动全部变成清笔画；没笔画时传 null，展开页的手势一点不变。
-                val clearStrokeFilter: (() -> Unit)? = if (strokePagePrefix.isEmpty()) null else ({
-                    candidateStrokeChars.value = ""
-                    CandidateStrokePick.clear()
-                })
-                CandidatePage(
-                    state = CandidatePageState(
-                        candidates = sentenceEdit?.let {
-                            val entries = sentenceWords.mapIndexed { index, word -> CandidateEntry(word.text, globalIndex = index) }
-                            remainingCandidates(entries, visibleBarCandidates.drop(1))
-                        }
-                            ?: expandedEntries,
-                        engineRevision = displayedExpandedRevision,
-                        associationCandidates = if (sentenceEdit != null || strokeHidesAssociations) emptyList()
-                            else barAssociationWords.drop(barAssociationCount),
-                        backgroundColor = keyboardBgColor,
-                        textColor = candidateTextColor,
-                        keyBackgroundColor = keyBgColor,
-                        bottomPaddingDp = renderedBottomPaddingDp,
-                        singleCharFilter = singleCharFilter,
-                        railSymbols = if (sentenceEdit != null || canChooseSyllable && merged14) emptyList() else customRailSymbols?.takeIf { it.isNotEmpty() },
-                        railPinyinOptions = if (sentenceEdit != null) sentenceOptions.map { it.pinyin } else railPinyinOptions,
-                        railPinyinNear = railPinyinNear,
-                        choosingMergedLetter = syllableChoices?.letterGroup != null,
-                        railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
-                        railAccentColor = accentColor,
-                        enterKeyText = state.enterKeyText,
-                        matchT9Geometry = isT9Layout,
-                        qwertyGeometry = candidateQwerty,
-                        floating = state.isFloatingMode,
-                        inputText = cs.inputText,
-                        // 拆字模式无前缀可看，展开页的读音显示靠这个标记（同候选栏）。
-                        radicalLookup = cs.isRadicalLookup,
-                    ),
-                    callbacks = CandidatePageCallbacks(
-                        // 展开页里左右划收回：只在「候选滑到头回弹展开」打开时有（11-21 他：默认关，同 1.15.101）。
-                        onCollapse = if (inputPreferences.candidateSwipeExpand) {
-                            {
-                                toolbarFeedback()
-                                viewModel.setCandidatePageExpanded(false)
-                            }
-                        } else null,
-                        onCandidateSelect = { entry ->
-                            if (sentenceEdit != null) {
-                                if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected) sentenceWords.getOrNull(entry.globalIndex)?.let {
-                                    selectSentenceCandidate(it)
-                                }
-                                return@CandidatePageCallbacks
-                            }
-                            if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
-                            if (!callbacks.isCandidateSnapshotCurrent(cs)) return@CandidatePageCallbacks
-                            // entry.globalIndex 即跨页全局索引（引擎侧 select_candidate）
-                            callbacks.onGlobalCandidateSelect?.invoke(entry.globalIndex)
-                        },
-                        onCandidateLongPress = { entry ->
-                            if (sentenceEdit != null) return@CandidatePageCallbacks
-                            if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
-                            // 长按删除自造词：与候选栏共用确认弹窗
-                            val word = cs.expandedCandidates
-                                .getOrNull(entry.globalIndex)?.text
-                            if (!word.isNullOrEmpty()) {
-                                onHapticFeedback?.invoke()
-                                val parts = sentenceParts(callbacks, cs, word, first = entry.globalIndex == 0, state.inputProfile, inputPreferences.sentenceDragEdit)
-                                deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word), parts = parts) {
-                                    if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
-                                    callbacks.onGlobalCandidateDelete?.invoke(entry.globalIndex)
-                                }
-                            }
-                        },
-                        onToggleSingleCharFilter = {
-                            onHapticFeedback?.invoke()
-                            viewModel.toggleSingleCharFilter()
-                            if (viewModel.singleCharFilter.value) callbacks.onSingleCharFilterOn?.invoke()
-                        }.takeIf { sentenceEdit == null && (cs.isComposing || cs.candidates.isNotEmpty()) },
-                        onAssociationSelect = select@{ index ->
-                            val sourceIndex = index + barAssociationCount
-                            val word = barAssociationWords.getOrNull(sourceIndex) ?: return@select
-                            val current = candidateState.value
-                            if (cs.pendingEnglishText != current.pendingEnglishText ||
-                                com.kingzcheung.xime.service.associationWordAt(current, sourceIndex) != word) return@select
-                            callbacks.onAssociationSelect?.invoke(sourceIndex)
-                            viewModel.setCandidatePageExpanded(false)
-                        },
-                        onRailPinyinSelect = { index ->
-                            onHapticFeedback?.invoke()
-                            if (sentenceEdit != null) {
-                                val owner = sentenceEdit
-                                val option = sentenceOptions.getOrNull(index).takeIf { sentenceWordsCode == sentenceCode }
-                                if (owner != null && option != null) {
-                                    sentenceSelected = sentenceSelected.takeWhile { it.end <= option.start } + option
-                                    refreshSentenceWords(owner)
-                                }
-                            } else if (isT9Layout) {
-                                // 与九键键盘左栏同语义：切换音节选项，引擎重组后
-                                // 服务层重拉全量候选，展开页内容随之刷新
-                                t9Controller.firstOptions.getOrNull(index)?.let {
-                                    t9Controller.onChoiceSelected(it)
-                                }
-                            } else {
-                                val snapshot = syllableChoices
-                                if (snapshot != null && snapshot.engineRevision == candidateState.value.engineRevision) {
-                                    val request = syllableRequest
-                                    callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
-                                        if (request == syllableRequest) syllableChoices = updated
-                                    }
-                                }
-                            }
-                        },
-                        onCommitText = { text ->
-                            onHapticFeedback?.invoke()
-                            if (customRailSymbols != null) {
-                                // 九键/笔画左栏符号：与键盘本体左栏同路径（onKeyPress，
-                                // 由 rime punctuator 决定顶屏/上屏行为）
-                                callbacks.onKeyPress(text, false)
-                            } else {
-                                callbacks.onCommitText?.invoke(text)
-                            }
-                        },
-                        onDelete = {
-                            // 有笔画时退格先退最后一笔：画错了要能退，不能把正打着拼音的字删了。
-                            // 退到没有笔画，筛选自己就恢复完整（筛选和空格的结论都按空串处理）。
-                            if (candidateStrokeChars.value.isNotEmpty()) {
-                                candidateStrokeChars.value = candidateStrokeChars.value.dropLast(1)
-                            } else if (isT9Layout) {
-                                // 与九键键盘本体退格键（T9KeyboardLayout.handleDelete）
-                                // 完全同路径：T9 撤销模型（删未分配数字/撤销左栏选择/
-                                // 撤销上屏），buffer→rime 经 FlushRimeInput 同步；
-                                // 引擎不消费时才转服务层普通删除。此前直接走
-                                // onKeyPress("delete") 缺 flush，T9 buffer 已回退但
-                                // rime composition 不刷新，表现为连按多次才删掉
-                                t9Controller.onDeleted { result ->
-                                    when (result) {
-                                        T9InputController.DeleteResult.UNDO_COMMIT ->
-                                            t9Controller.clearRimeAndResend()
-                                        T9InputController.DeleteResult.NOT_CONSUMED ->
-                                            callbacks.onKeyPress("delete", false)
-                                        else -> {}
-                                    }
-                                }
-                            } else {
-                                // 与九键左栏同一规则：选过拼音时，删除键先撤销最后选的那个拼音，没有可撤销的才删字。
-                                val snapshot = syllableChoices
-                                val undo = callbacks.onUndoPinyinSyllable
-                                if (snapshot != null && snapshot.chosen > 0 && undo != null &&
-                                    snapshot.engineRevision == candidateState.value.engineRevision) {
-                                    val request = syllableRequest
-                                    undo(snapshot, { callbacks.onKeyPress("delete", false) }) { updated ->
-                                        if (request == syllableRequest) syllableChoices = updated
-                                    }
-                                } else {
-                                    callbacks.onKeyPress("delete", false)
-                                }
-                            }
-                        },
-                        onClearStrokeFilter = clearStrokeFilter,
-                        onClear = { callbacks.onKeyPress("clear_all", false) },
-                        onEnter = {
-                            callbacks.onKeyPress("enter", false)
-                        },
-                        onKeyPressDown = callbacks.onKeyPressDown,
-                        onKeyRelease = callbacks.onKeyRelease,
-                        onClearComposition = { callbacks.onKeyPress("clear_composition", false) },
-                        onUndoClear = { callbacks.onKeyPress("undo_clear", false) },
-                    ),
-                    pageScrollEvents = viewModel.expandedPageScrollEvents,
-                    onHapticFeedback = onHapticFeedback,
-                    modifier = panelMaterial.fillMaxSize()
-                )
-            }
+            // 展开页的正文搬进 ExpandedCandidatePage 以后，父方法这边只剩这一份按值打好的包：
+            // 候选状态走 candidateBarSources（与候选栏共用的同一实例），其余输入按值传，
+            // 揭幕层与它的修饰符原样留在下面。
+            val expandedCandidatePage = ExpandedCandidatePageContext(
+                keyboardState = keyboardState,
+                state = state,
+                viewModel = viewModel,
+                callbacks = callbacks,
+                inputPreferences = inputPreferences,
+                t9Controller = t9Controller,
+                underlyingPage = underlyingPage,
+                candidateStrokeTable = candidateStrokeTable,
+                keyboardBgColor = keyboardBgColor,
+                candidateTextColor = candidateTextColor,
+                keyBgColor = keyBgColor,
+                accentColor = accentColor,
+                renderedBottomPaddingDp = renderedBottomPaddingDp,
+                panelMaterial = panelMaterial,
+                onHapticFeedback = onHapticFeedback,
+                sentenceOptionsState = sentence.optionsState,
+                refreshSentenceWords = { owner -> sentence.refreshWords(owner, callbacks) },
+                selectSentenceCandidate = { candidate -> sentence.selectCandidate(candidate, false, callbacks, viewModel, sentenceContext) },
+                toolbarFeedback = toolbarFeedback,
+            )
             Box(Modifier.weight(1f).fillMaxWidth().testTag("keyboard-underlay")) {
             // 空格起笔画的那一笔：只画不筛。点表按键盘本层坐标存（进来时减掉根偏移），
             // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
@@ -3109,7 +2276,7 @@ fun KeyboardView(
                                 },
                                 writingArea = { _, _ ->
                                     // 每次起笔才读一遍：候选每按一键都变，写成入参会把整块键盘拖进重组。
-                                    !candidatePageExpanded && sentenceEdit == null &&
+                                    !candidatePageExpanded && sentence.editState.value == null &&
                                         candidateState.value.let {
                                             it.isComposing || it.candidates.isNotEmpty() || it.associationCandidates.isNotEmpty()
                                         }
@@ -3356,7 +2523,48 @@ fun KeyboardView(
                             expandedControlsOffsetX = state.handwritingControlsOffsetX,
                             // 底排按键按主体键盘高度算，不用现在这份（含面板额外高度）的可用高度。
                             bodyHeightDp = state.keyboardBodyHeightDp,
-                            expandedCandidateBar = { renderCandidateBar(underlyingPage) },
+                            expandedCandidateBar = {
+                                KeyboardCandidateBar(
+                                    underlyingPage,
+                                    candidateBarSources,
+                                    candidateStrokeTable,
+                                    state,
+                                    viewModel,
+                                    callbacks,
+                                    page,
+                                    inputPreferences,
+                                    inlineEditor,
+                                    inlineSuggestions,
+                                    hardwareCandidateHighlight,
+                                    hardwareKeyboardConnected,
+                                    isHandwritingPage,
+                                    showHandwritingCandidates,
+                                    handwritingComments,
+                                    handwritingContext,
+                                    quickContext,
+                                    toolbarQuickActions,
+                                    toolbarFeedback,
+                                    startInlineEditing,
+                                    keyBgColor,
+                                    accentColor,
+                                    candidateTextColor,
+                                    candidateSelectedTextColor,
+                                    dividerColor,
+                                    drawPreeditEditor,
+                                    drawFloatingPreeditEditor,
+                                    { owner -> sentence.replacement(owner) },
+                                    { commit -> sentence.applyEdit(commit, callbacks, viewModel, sentenceContext) },
+                                    { candidate -> sentence.selectCandidate(candidate, false, callbacks, viewModel, sentenceContext) },
+                                    { owner -> sentence.refreshWords(owner, callbacks) },
+                                    { start, end, revision -> sentence.updateDrag(start, end, revision, candidateState, callbacks) },
+                                    { sentence.endDrag(callbacks) },
+                                    { sentence.closeEdit(callbacks) },
+                                    { closePreeditEditor() },
+                                    { initialLetters -> openPreeditEditor(initialLetters) },
+                                    { index -> selectHandwriting(index) },
+                                    { clearHandwriting() },
+                                )
+                            },
                             panelBackgroundColor = keyboardBgColor,
                             sessionKey = state.inputSessionId,
                             bottomPaddingDp = 0,
@@ -3562,7 +2770,7 @@ fun KeyboardView(
                     LocalCandidateBarScale provides candidateBarScaleState.floatValue) {
                     // The closing curtain retains its content. A quick reopen must start a new list.
                     key(candidatePageOpening, state.inputSessionId) {
-                        renderExpandedCandidates()
+                        ExpandedCandidatePage(candidateBarSources, expandedCandidatePage)
                     }
                 }
             }
@@ -3608,13 +2816,13 @@ fun KeyboardView(
                             dividerColor,
                             drawPreeditEditor,
                             drawFloatingPreeditEditor,
-                            { owner -> sentenceReplacement(owner) },
-                            { commit -> applySentenceEdit(commit) },
-                            { candidate -> selectSentenceCandidate(candidate) },
-                            { owner -> refreshSentenceWords(owner) },
-                            { start, end, revision -> updateSentenceDrag(start, end, revision) },
-                            { endSentenceDrag() },
-                            { closeSentenceEdit() },
+                            { owner -> sentence.replacement(owner) },
+                            { commit -> sentence.applyEdit(commit, callbacks, viewModel, sentenceContext) },
+                            { candidate -> sentence.selectCandidate(candidate, false, callbacks, viewModel, sentenceContext) },
+                            { owner -> sentence.refreshWords(owner, callbacks) },
+                            { start, end, revision -> sentence.updateDrag(start, end, revision, candidateState, callbacks) },
+                            { sentence.endDrag(callbacks) },
+                            { sentence.closeEdit(callbacks) },
                             { closePreeditEditor() },
                             { initialLetters -> openPreeditEditor(initialLetters) },
                             { index -> selectHandwriting(index) },
@@ -4880,6 +4088,622 @@ private fun KeyboardDeployOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 候选展开页：候选栏的在位展开态（顶部即真实候选栏），只负责页内的渲染。揭幕那一层
+ * （[KeyboardPanelReveal]）与它的修饰符留在调用点，位置和层级都不变。
+ *
+ * 这块原先写在 [KeyboardView] 函数体里的局部组合 lambda（renderExpandedCandidates）中，外面套一层
+ * [KeyboardPanelReveal]。父方法里长期存活的东西每一样都占一个寄存器，270 行的正文连同它内部那些
+ * 闭包一起搬出来以后，父方法在调用点只需要握着 [sources] 与 [env] 两个引用。
+ *
+ * 候选状态统一走 [sources] 一个参数：可见候选、关联词、修订号、是否使用展开态、句内编辑这几项
+ * 都被候选栏与展开页共用，传的是状态对象本身，取值仍然发生在展开页自己的组合范围里，所以一次按键
+ * 不会连带重组整块键盘。其余输入按值打一份在 [env] 里。
+ *
+ * 函数开头把它们接回与原块同名的局部变量，因此正文逐字未改，remember 的 key 与副作用时机也都留在原处。
+ */
+@Composable
+private fun ExpandedCandidatePage(
+    // 候选状态载体：与候选栏共用同一个实例（见 [CandidateBarSources]）。
+    sources: CandidateBarSources,
+    // 这一块要用的其余输入：布局、界面状态、回调、配色、底部留白、句内编辑入口。
+    env: ExpandedCandidatePageContext,
+) {
+    // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
+    val candidateState = sources.candidateState
+    val candidateStrokeChars = sources.candidateStrokeChars
+    var candidatePageOpening by sources.candidatePageOpeningState
+    val singleCharFilter by sources.singleCharFilterState
+    var deletePending by sources.deletePendingState
+    val visibleBarCandidates by sources.sentence.visibleBarCandidatesState
+    val visibleBarAssociations by sources.sentence.visibleBarAssociationsState
+    val visibleBarCandidateRevision by sources.sentence.visibleBarCandidateRevisionState
+    val visibleBarUsesExpanded by sources.sentence.visibleBarUsesExpandedState
+    val sentenceEdit by sources.sentence.editState
+    val sentenceCode by sources.sentence.codeState
+    val sentenceWords by sources.sentence.wordsState
+    val sentenceWordsCode by sources.sentence.wordsCodeState
+    val sentenceWordsSelection by sources.sentence.wordsSelectionState
+    var sentenceSelected by sources.sentence.selectedState
+    val sentenceOptions by env.sentenceOptionsState
+    val keyboardState = env.keyboardState
+    val state = env.state
+    val viewModel = env.viewModel
+    val callbacks = env.callbacks
+    val inputPreferences = env.inputPreferences
+    val t9Controller = env.t9Controller
+    val underlyingPage = env.underlyingPage
+    val candidateStrokeTable = env.candidateStrokeTable
+    val keyboardBgColor = env.keyboardBgColor
+    val candidateTextColor = env.candidateTextColor
+    val keyBgColor = env.keyBgColor
+    val accentColor = env.accentColor
+    val renderedBottomPaddingDp = env.renderedBottomPaddingDp
+    val panelMaterial = env.panelMaterial
+    val onHapticFeedback = env.onHapticFeedback
+    val refreshSentenceWords = env.refreshSentenceWords
+    val selectSentenceCandidate = env.selectSentenceCandidate
+    val toolbarFeedback = env.toolbarFeedback
+    val cs = candidateState.value
+    // 候选展开页：候选栏的在位展开态（顶部即真实候选栏，实时跟随编码/删除变化）。
+    // 数据源为服务层的跨页全量候选（expandedCandidates），行分组惰性渲染
+    // （LazyColumn 只画可见行），可上下滑动 + 翻页键滚动一屏，不驱动 rime 翻页。
+    val allExpanded = candidateState.value.expandedCandidates
+    // 左栏符号复刻当前键盘左栏：九键/笔画各自的可自定义 side_symbols
+    // （configVersion 参与重组，保证设置改动后刷新）；其余布局用默认快捷符号
+    val configVersion by KeysConfigHelper.configVersion.collectAsStateWithLifecycle()
+    val customRailSymbols = remember(configVersion, keyboardState) {
+        when (keyboardState) {
+            is KeyboardLayoutState.T9Pinyin -> KeysConfigHelper.getT9SideSymbols()
+            is KeyboardLayoutState.Stroke -> KeysConfigHelper.getStrokeSideSymbols()
+            else -> null
+        }
+    }
+    val isT9Layout = keyboardState is KeyboardLayoutState.T9Pinyin
+    val syllableRevision = candidateState.value.engineRevision
+    val canChooseSyllable = sentenceEdit == null && !isT9Layout && !state.isAsciiMode &&
+        state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+        state.inputProfile.capabilities.editablePinyin && candidateState.value.isComposing
+    val merged14 = state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
+    var syllableChoices by remember(state.inputSessionId, state.currentSchemaId, merged14) {
+        mutableStateOf<com.kingzcheung.xime.rime.PinyinSyllableChoices?>(null)
+    }
+    var syllableRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(canChooseSyllable, syllableRevision, state.inputSessionId, state.currentSchemaId, merged14) {
+        val request = ++syllableRequest
+        if (!canChooseSyllable) syllableChoices = null
+        else callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
+            if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision)
+                syllableChoices = choices
+        }
+        try { kotlinx.coroutines.awaitCancellation() }
+        finally { if (request == syllableRequest) syllableRequest++ }
+    }
+    val railPinyinOptions =
+        if (isT9Layout) t9Controller.firstOptions.map { it.pinyin }
+        else syllableChoices?.labels.orEmpty()
+    val railPinyinNear = if (isT9Layout) t9Controller.firstOptions.map { it.near } else emptyList()
+    val railSelectedPinyinIndex =
+        if (isT9Layout && t9Controller.leftPanelState ==
+            T9InputController.LeftPanelState.SELECTION
+        ) t9Controller.firstOptions.indexOf(t9Controller.selectedOption)
+        else if (!isT9Layout) syllableChoices?.selectedIndex ?: -1 else -1
+    // 仅过滤并保留引擎索引；换行在候选区测得实际可用宽度后进行。
+    val glossExpanded = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
+    val expandedGlossRevision = CandidateGlossary.revision
+    // 拆字注音：展开页这批候选的注释已被服务层换成读音（见 RadicalReading.shouldShowInExpanded），
+    // 英文释义不能再顶掉它。
+    val radicalReadingExpanded = shouldShowInExpanded(LocalContext.current, isRadicalSession(cs.inputText, cs.isRadicalLookup))
+    // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
+    val strokePagePrefix = candidateStrokeChars.value
+    val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded,
+        expandedGlossRevision, strokePagePrefix, radicalReadingExpanded, candidateStrokeTable) {
+        val base = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
+        // 展开页再接一层笔画筛（首字前缀，和收起态同一个判定）。码表在界面层，
+        // 不往服务层的分页器里传；筛完仍带全局原索引，点选不用改。
+        // 一条都不剩就退回不筛，和收起态一致：画错一笔不该看到一个空页面。
+        val table = candidateStrokeTable
+        val indices = if (strokePagePrefix.isEmpty() || table == null) base
+            else base.filter { table.matches(allExpanded[it].text, strokePagePrefix) }.takeIf { it.isNotEmpty() } ?: base
+        indices.map { gi ->
+            val comment = allExpanded[gi].comment
+            CandidateEntry(allExpanded[gi].text,
+                if (glossExpanded && !radicalReadingExpanded) CandidateGlossary.annotate(allExpanded[gi].text, comment) else comment, gi)
+        }.let { entries ->
+            // Exclude only the exact rendered prefix; preserve native selection indices.
+            remainingCandidates(entries, visibleBarCandidates)
+        }
+    }
+    var lastExpandedFrame by remember(candidatePageOpening, state.inputSessionId, singleCharFilter) {
+        mutableStateOf(0L to emptyList<CandidateEntry>())
+    }
+    val expandedReady = cs.expandedCandidatesLoaded && visibleBarUsesExpanded &&
+        visibleBarCandidateRevision == cs.engineRevision
+    SideEffect {
+        if (expandedReady) lastExpandedFrame = cs.engineRevision to currentEntries
+    }
+    // Keep the previous frame until both sides have measured the new revision.
+    val expandedEntries = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.second else currentEntries
+    val displayedExpandedRevision = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.first else cs.engineRevision
+    val candidateQwerty = remember(configVersion, keyboardState, state.inputProfile,
+        inputPreferences.splitKeyboardEnabled, underlyingPage) {
+        val ascii = keyboardState is KeyboardLayoutState.English
+        val usesQwerty = underlyingPage == KeyboardPage.Main(MainType.FULL) &&
+            (ascii || keyboardState is KeyboardLayoutState.Chinese &&
+                state.inputProfile.layout.kind in setOf(
+                    com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC,
+                    com.kingzcheung.xime.settings.LayoutKind.MERGED))
+        if (!usesQwerty) null else {
+            val custom = KeysConfigHelper.letterLayout(state.currentSchemaId, ascii)
+            candidateQwertyGeometry(custom?.typingRows() ?: KeysConfigHelper.getKeyRows(state.currentSchemaId, ascii),
+                fourteenKey = !ascii && state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14,
+                custom = custom != null,
+                split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii))
+        }
+    }
+    val barAssociationCount = visibleBarAssociations.size
+    // 栏里的联想序号：英文打字时第一个是已打的原词（[associationWordAt] 同一规矩），展开页接着往下排。
+    val barAssociationWords = if (cs.showsTypedEnglishWord)
+        listOf(cs.pendingEnglishText) + cs.associationCandidates else cs.associationCandidates
+    // 笔画在筛时候选栏里没有联想，展开页也不列：栏里的位序那时和引擎位序对不上，接着排会接错项。
+    val strokeHidesAssociations = strokePagePrefix.isNotEmpty() && candidateStrokeTable != null
+    // 有笔画时展开页退格键的滑动全部变成清笔画；没笔画时传 null，展开页的手势一点不变。
+    val clearStrokeFilter: (() -> Unit)? = if (strokePagePrefix.isEmpty()) null else ({
+        candidateStrokeChars.value = ""
+        CandidateStrokePick.clear()
+    })
+    CandidatePage(
+        state = CandidatePageState(
+            candidates = sentenceEdit?.let {
+                val entries = sentenceWords.mapIndexed { index, word -> CandidateEntry(word.text, globalIndex = index) }
+                remainingCandidates(entries, visibleBarCandidates.drop(1))
+            }
+                ?: expandedEntries,
+            engineRevision = displayedExpandedRevision,
+            associationCandidates = if (sentenceEdit != null || strokeHidesAssociations) emptyList()
+                else barAssociationWords.drop(barAssociationCount),
+            backgroundColor = keyboardBgColor,
+            textColor = candidateTextColor,
+            keyBackgroundColor = keyBgColor,
+            bottomPaddingDp = renderedBottomPaddingDp,
+            singleCharFilter = singleCharFilter,
+            railSymbols = if (sentenceEdit != null || canChooseSyllable && merged14) emptyList() else customRailSymbols?.takeIf { it.isNotEmpty() },
+            railPinyinOptions = if (sentenceEdit != null) sentenceOptions.map { it.pinyin } else railPinyinOptions,
+            railPinyinNear = railPinyinNear,
+            choosingMergedLetter = syllableChoices?.letterGroup != null,
+            railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
+            railAccentColor = accentColor,
+            enterKeyText = state.enterKeyText,
+            matchT9Geometry = isT9Layout,
+            qwertyGeometry = candidateQwerty,
+            floating = state.isFloatingMode,
+            inputText = cs.inputText,
+            // 拆字模式无前缀可看，展开页的读音显示靠这个标记（同候选栏）。
+            radicalLookup = cs.isRadicalLookup,
+        ),
+        callbacks = CandidatePageCallbacks(
+            // 展开页里左右划收回：只在「候选滑到头回弹展开」打开时有（11-21 他：默认关，同 1.15.101）。
+            onCollapse = if (inputPreferences.candidateSwipeExpand) {
+                {
+                    toolbarFeedback()
+                    viewModel.setCandidatePageExpanded(false)
+                }
+            } else null,
+            onCandidateSelect = { entry ->
+                if (sentenceEdit != null) {
+                    if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected) sentenceWords.getOrNull(entry.globalIndex)?.let {
+                        selectSentenceCandidate(it)
+                    }
+                    return@CandidatePageCallbacks
+                }
+                if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
+                if (!callbacks.isCandidateSnapshotCurrent(cs)) return@CandidatePageCallbacks
+                // entry.globalIndex 即跨页全局索引（引擎侧 select_candidate）
+                callbacks.onGlobalCandidateSelect?.invoke(entry.globalIndex)
+            },
+            onCandidateLongPress = { entry ->
+                if (sentenceEdit != null) return@CandidatePageCallbacks
+                if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
+                // 长按删除自造词：与候选栏共用确认弹窗
+                val word = cs.expandedCandidates
+                    .getOrNull(entry.globalIndex)?.text
+                if (!word.isNullOrEmpty()) {
+                    onHapticFeedback?.invoke()
+                    val parts = sentenceParts(callbacks, cs, word, first = entry.globalIndex == 0, state.inputProfile, inputPreferences.sentenceDragEdit)
+                    deletePending = DeletePendingWord(word, pin = pinChoice(callbacks, cs, word), parts = parts) {
+                        if (!callbacks.isCandidateSnapshotCurrent(cs)) return@DeletePendingWord
+                        callbacks.onGlobalCandidateDelete?.invoke(entry.globalIndex)
+                    }
+                }
+            },
+            onToggleSingleCharFilter = {
+                onHapticFeedback?.invoke()
+                viewModel.toggleSingleCharFilter()
+                if (viewModel.singleCharFilter.value) callbacks.onSingleCharFilterOn?.invoke()
+            }.takeIf { sentenceEdit == null && (cs.isComposing || cs.candidates.isNotEmpty()) },
+            onAssociationSelect = select@{ index ->
+                val sourceIndex = index + barAssociationCount
+                val word = barAssociationWords.getOrNull(sourceIndex) ?: return@select
+                val current = candidateState.value
+                if (cs.pendingEnglishText != current.pendingEnglishText ||
+                    com.kingzcheung.xime.service.associationWordAt(current, sourceIndex) != word) return@select
+                callbacks.onAssociationSelect?.invoke(sourceIndex)
+                viewModel.setCandidatePageExpanded(false)
+            },
+            onRailPinyinSelect = { index ->
+                onHapticFeedback?.invoke()
+                if (sentenceEdit != null) {
+                    val owner = sentenceEdit
+                    val option = sentenceOptions.getOrNull(index).takeIf { sentenceWordsCode == sentenceCode }
+                    if (owner != null && option != null) {
+                        sentenceSelected = sentenceSelected.takeWhile { it.end <= option.start } + option
+                        refreshSentenceWords(owner)
+                    }
+                } else if (isT9Layout) {
+                    // 与九键键盘左栏同语义：切换音节选项，引擎重组后
+                    // 服务层重拉全量候选，展开页内容随之刷新
+                    t9Controller.firstOptions.getOrNull(index)?.let {
+                        t9Controller.onChoiceSelected(it)
+                    }
+                } else {
+                    val snapshot = syllableChoices
+                    if (snapshot != null && snapshot.engineRevision == candidateState.value.engineRevision) {
+                        val request = syllableRequest
+                        callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
+                            if (request == syllableRequest) syllableChoices = updated
+                        }
+                    }
+                }
+            },
+            onCommitText = { text ->
+                onHapticFeedback?.invoke()
+                if (customRailSymbols != null) {
+                    // 九键/笔画左栏符号：与键盘本体左栏同路径（onKeyPress，
+                    // 由 rime punctuator 决定顶屏/上屏行为）
+                    callbacks.onKeyPress(text, false)
+                } else {
+                    callbacks.onCommitText?.invoke(text)
+                }
+            },
+            onDelete = {
+                // 有笔画时退格先退最后一笔：画错了要能退，不能把正打着拼音的字删了。
+                // 退到没有笔画，筛选自己就恢复完整（筛选和空格的结论都按空串处理）。
+                if (candidateStrokeChars.value.isNotEmpty()) {
+                    candidateStrokeChars.value = candidateStrokeChars.value.dropLast(1)
+                } else if (isT9Layout) {
+                    // 与九键键盘本体退格键（T9KeyboardLayout.handleDelete）
+                    // 完全同路径：T9 撤销模型（删未分配数字/撤销左栏选择/
+                    // 撤销上屏），buffer→rime 经 FlushRimeInput 同步；
+                    // 引擎不消费时才转服务层普通删除。此前直接走
+                    // onKeyPress("delete") 缺 flush，T9 buffer 已回退但
+                    // rime composition 不刷新，表现为连按多次才删掉
+                    t9Controller.onDeleted { result ->
+                        when (result) {
+                            T9InputController.DeleteResult.UNDO_COMMIT ->
+                                t9Controller.clearRimeAndResend()
+                            T9InputController.DeleteResult.NOT_CONSUMED ->
+                                callbacks.onKeyPress("delete", false)
+                            else -> {}
+                        }
+                    }
+                } else {
+                    // 与九键左栏同一规则：选过拼音时，删除键先撤销最后选的那个拼音，没有可撤销的才删字。
+                    val snapshot = syllableChoices
+                    val undo = callbacks.onUndoPinyinSyllable
+                    if (snapshot != null && snapshot.chosen > 0 && undo != null &&
+                        snapshot.engineRevision == candidateState.value.engineRevision) {
+                        val request = syllableRequest
+                        undo(snapshot, { callbacks.onKeyPress("delete", false) }) { updated ->
+                            if (request == syllableRequest) syllableChoices = updated
+                        }
+                    } else {
+                        callbacks.onKeyPress("delete", false)
+                    }
+                }
+            },
+            onClearStrokeFilter = clearStrokeFilter,
+            onClear = { callbacks.onKeyPress("clear_all", false) },
+            onEnter = {
+                callbacks.onKeyPress("enter", false)
+            },
+            onKeyPressDown = callbacks.onKeyPressDown,
+            onKeyRelease = callbacks.onKeyRelease,
+            onClearComposition = { callbacks.onKeyPress("clear_composition", false) },
+            onUndoClear = { callbacks.onKeyPress("undo_clear", false) },
+        ),
+        pageScrollEvents = viewModel.expandedPageScrollEvents,
+        onHapticFeedback = onHapticFeedback,
+        modifier = panelMaterial.fillMaxSize()
+    )
+}
+
+/**
+ * [ExpandedCandidatePage] 的按值输入：布局、界面状态、回调、配色、底部留白，以及句内编辑的三个入口。
+ *
+ * 这些值在父方法里都是每次重组现算的普通值，不是状态对象，所以打成一个包传进来不影响读取时机。
+ * 候选状态不在这里，见 [CandidateBarSources]。
+ */
+private data class ExpandedCandidatePageContext(
+    val keyboardState: KeyboardLayoutState,
+    val state: KeyboardUiState,
+    val viewModel: KeyboardViewModel,
+    val callbacks: KeyboardCallbacks,
+    val inputPreferences: KeyboardInputPreferences,
+    val t9Controller: T9InputController,
+    val underlyingPage: KeyboardPage,
+    val candidateStrokeTable: CandidateStrokeTable?,
+    val keyboardBgColor: Color,
+    val candidateTextColor: Color,
+    val keyBgColor: Color,
+    val accentColor: Color,
+    val renderedBottomPaddingDp: Int,
+    val panelMaterial: Modifier,
+    val onHapticFeedback: (() -> Unit)?,
+    val sentenceOptionsState: State<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    val refreshSentenceWords: (com.kingzcheung.xime.service.SentenceEditSession) -> Unit,
+    val selectSentenceCandidate: (com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate) -> Unit,
+    val toolbarFeedback: () -> Unit,
+)
+
+/**
+ * 句内编辑（拖选改局部、逐词重选）整套状态与操作，连同配套的候选栏可见状态。
+ *
+ * 收拢之前，这些是主函数体里十几个长期存活的状态加七个局部函数：状态本身、局部函数，以及它们捕获的引用，
+ * 在整个方法余下的范围内都算存活值，R8 按同时存活的值分寄存器，每一个都占一个槽，父方法因此逼近 256 的上限。
+ * 收进这个类以后，父方法里只剩一个引用，状态本身仍然是父方法里那些 remember 建出来的同一批对象，
+ * 读的地方照旧用 `by` 委托，谁读谁重组，重组语义没有变化。
+ *
+ * 这里只装不建：构造函数收的是已经建好的状态对象，remember 的 key 与创建时机都留在父方法。
+ * 也没有另加通知机制，方法就是原来局部函数里那些逐句赋值，读写仍然落在同一批 MutableState 上。
+ *
+ * 必须是 data class：候选栏的状态包（[CandidateBarSources]）每次重组新建，靠结构相等判断参数变没变，
+ * 而这里的实例同样每次重组新建，只有按字段比较，才能把「里面装的还是同一批状态对象」这个事实传上去。
+ * 类里没有状态，状态的生命周期全在父方法的 remember 里，因此多一个壳子不影响任何东西。
+ */
+private data class SentenceEditState(
+    /**
+     * 句子编辑会话。换输入会话、换方案、进出英文时由父方法重建（原来这个状态自己带这三个 key）；
+     * 其余状态不随那几个 key 重建，这里原样接收，不改变它们各自的寿命。
+     */
+    val editState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
+    /** 还没确认的编码：喂给引擎，也是候选栏显示的那一段。 */
+    val codeState: MutableState<String>,
+    /** 当前待确认的那个词。 */
+    val wordState: MutableState<String>,
+    val wordCodeState: MutableState<String>,
+    /** 已经选定的分段，按顺序拼成整句。 */
+    val confirmedState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
+    /** 引擎给的、当前编码下的候选词。 */
+    val wordsState: MutableState<List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>>,
+    /** [wordsState] 对应的编码与音节选择：两者都对上，才认为这批候选还属于这一次输入。 */
+    val wordsCodeState: MutableState<String?>,
+    val wordsSelectionState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    /** 音节选项表与已选音节：改局部的面板用它换字。 */
+    val optionsState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    val selectedState: MutableState<List<com.kingzcheung.xime.rime.PinyinSyllableOption>>,
+    /** 已选音节是在哪个编码下选的：编码一变，旧的选项就作废。 */
+    val choicesCodeState: MutableState<String>,
+    /** 边打边替换：刚打开编辑时打一个字，就把原来那个词换掉。 */
+    val replaceOnTypeState: MutableState<Boolean>,
+    /** 刚选过一个词：删除键先撤回那一次选择，而不是删编码。 */
+    val justSelectedState: MutableState<Boolean>,
+    /** 候选请求号：异步回来的结果对不上号就丢掉。 */
+    val requestState: MutableIntState,
+    /** 正在应用选词结果：期间不接受新的选词与按键。 */
+    val applyingState: MutableState<Boolean>,
+    /** 拖选改局部时正在预览的那一段。 */
+    val dragOwnerState: MutableState<com.kingzcheung.xime.service.SentenceEditSession?>,
+    val dragRangeState: MutableState<Pair<Int, Int>?>,
+    val dragRequestState: MutableIntState,
+    val dragLoadingState: MutableState<Boolean>,
+    /** 候选栏此刻显示着什么：展开页从这一版之后接着排。 */
+    val visibleBarCandidatesState: MutableState<List<String>>,
+    val visibleBarAssociationsState: MutableState<List<String>>,
+    val visibleBarCandidateRevisionState: MutableLongState,
+    val visibleBarUsesExpandedState: MutableState<Boolean>,
+) {
+    /** 这次编辑要显示、要提交的整句：已确认的词接上当前词；什么都没确认时还是原句。 */
+    fun replacement(owner: com.kingzcheung.xime.service.SentenceEditSession): String {
+        val confirmed = confirmedState.value
+        val code = codeState.value
+        val word = wordState.value
+        return if (confirmed.isNotEmpty()) confirmed.joinToString("") { it.text } + word
+        else if (code.isEmpty()) "" else word.ifEmpty { if (code == owner.originalCode) owner.originalWord else "" }
+    }
+
+    /**
+     * 把拖到的那一段换成预览：先核对会话还是不是同一个（修订号、原句、范围都要对得上），
+     * 对不上就保持原样，免得手底下的拖动画到已经换掉的候选上。
+     */
+    fun showDrag(
+        owner: com.kingzcheung.xime.service.SentenceEditSession,
+        candidateState: State<com.kingzcheung.xime.service.CandidateState>,
+        callbacks: KeyboardCallbacks,
+    ) {
+        val range = dragRangeState.value ?: return
+        val current = candidateState.value
+        if (current.engineRevision != owner.snapshot.revision ||
+            current.candidates.firstOrNull() != owner.snapshot.sentence ||
+            range.first < 0 || range.first >= range.second || range.second >= owner.snapshot.boundaries.size) return
+        val next = owner.copy(start = range.first, end = range.second)
+        dragOwnerState.value = next
+        callbacks.onSentenceDragPreview?.invoke(next)
+    }
+
+    /** 拖动每换一个字来一次：已经有会话就直接换范围，没有的才去开一个（同一时刻只开一个）。 */
+    fun updateDrag(
+        start: Int,
+        end: Int,
+        revision: Long,
+        candidateState: State<com.kingzcheung.xime.service.CandidateState>,
+        callbacks: KeyboardCallbacks,
+    ) {
+        dragRangeState.value = start to end
+        val owner = dragOwnerState.value
+        if (owner != null) { showDrag(owner, candidateState, callbacks); return }
+        if (dragLoadingState.value) return
+        dragLoadingState.value = true
+        val request = dragRequestState.intValue
+        dragRequestState.intValue = request + 1
+        callbacks.onOpenSentenceEdit?.invoke(start, end, revision) { result ->
+            if (request == dragRequestState.intValue) {
+                dragLoadingState.value = false
+                if (result != null && dragRangeState.value != null) showDrag(result, candidateState, callbacks)
+            }
+        } ?: run { dragLoadingState.value = false }
+    }
+
+    /** 松手：请求号推进一格让在飞的结果作废，预览一并撤掉。 */
+    fun endDrag(callbacks: KeyboardCallbacks) {
+        dragRequestState.intValue = dragRequestState.intValue + 1
+        dragLoadingState.value = false
+        dragRangeState.value = null
+        dragOwnerState.value = null
+        callbacks.onSentenceDragPreview?.invoke(null)
+    }
+
+    /**
+     * 按当前编码重新问一次候选词。已经选过音节的，编码一变就把旧的作废；
+     * 回来的结果要对得上请求号、也对得上会话，才写进状态。
+     */
+    fun refreshWords(
+        owner: com.kingzcheung.xime.service.SentenceEditSession,
+        callbacks: KeyboardCallbacks,
+    ) {
+        val code = codeState.value
+        if (choicesCodeState.value != code) {
+            choicesCodeState.value = code
+            selectedState.value = emptyList()
+        }
+        val selected = selectedState.value
+        val request = requestState.intValue
+        requestState.intValue = request + 1
+        callbacks.onSentenceCandidates?.invoke(owner, code, selected,
+            confirmedState.value.joinToString("") { it.code }) { result ->
+            if (editState.value === owner && request == requestState.intValue) {
+                wordsState.value = result.words
+                wordsCodeState.value = code
+                wordsSelectionState.value = selected
+                optionsState.value = result.options
+                if (code != owner.originalCode || selected.isNotEmpty()) {
+                    val preferred = result.words.firstOrNull { it.code == code } ?: result.words.firstOrNull()
+                    wordState.value = preferred?.text.orEmpty()
+                    wordCodeState.value = preferred?.code.orEmpty()
+                }
+            }
+        }
+    }
+
+    /** 关掉句内编辑：预览收掉，剩下的状态全部归零，在飞的请求与回执一并作废。 */
+    fun closeEdit(callbacks: KeyboardCallbacks) {
+        editState.value?.let { callbacks.onEndSentencePreview?.invoke(it) }
+        editState.value = null
+        callbacks.onSentenceHorizontalDelete = null
+        wordsState.value = emptyList()
+        wordsCodeState.value = null
+        wordsSelectionState.value = emptyList()
+        confirmedState.value = emptyList()
+        optionsState.value = emptyList()
+        selectedState.value = emptyList()
+        choicesCodeState.value = ""
+        justSelectedState.value = false
+        requestState.intValue = requestState.intValue + 1
+        applyingState.value = false
+    }
+
+    /** 把「已确认的词 + 当前编码」递给宿主预览：从句内编辑继续打字时走这条。 */
+    fun previewCode(owner: com.kingzcheung.xime.service.SentenceEditSession, callbacks: KeyboardCallbacks) {
+        callbacks.onSentencePreview?.invoke(owner,
+            confirmedState.value.joinToString("") { it.code } + codeState.value)
+    }
+
+    /**
+     * 确认整句（[commit] 为真时直接上屏）：和原句一模一样就当没改过，直接关掉；
+     * 否则交给宿主应用，回来时还要核对会话是不是同一个。
+     */
+    fun finishEdit(
+        commit: Boolean,
+        segments: List<com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate>,
+        callbacks: KeyboardCallbacks,
+        viewModel: KeyboardViewModel,
+        context: android.content.Context,
+    ) {
+        val owner = editState.value ?: return
+        if (applyingState.value) return
+        val code = segments.joinToString("") { it.code }
+        val word = segments.joinToString("") { it.text }
+        if (code == owner.originalCode && word == owner.originalWord) {
+            closeEdit(callbacks)
+            viewModel.setCandidatePageExpanded(false)
+            if (commit) callbacks.onCandidateSelect(0)
+            return
+        }
+        applyingState.value = true
+        callbacks.onApplySentenceEdit?.invoke(owner, segments, commit) { success ->
+            if (editState.value === owner) {
+                applyingState.value = false
+                if (success) { closeEdit(callbacks); viewModel.setCandidatePageExpanded(false) }
+                else android.widget.Toast.makeText(context, "选词状态已变化，请重试", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } ?: run { applyingState.value = false }
+    }
+
+    /** 从候选项里选一个词：吃掉的编码从前面切掉，剩下的继续选；切完就整句确认。 */
+    fun selectCandidate(
+        candidate: com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate,
+        commit: Boolean,
+        callbacks: KeyboardCallbacks,
+        viewModel: KeyboardViewModel,
+        context: android.content.Context,
+    ) {
+        val owner = editState.value ?: return
+        val code = codeState.value
+        if (applyingState.value || candidate.code.isEmpty() || !code.startsWith(candidate.code)) return
+        val segments = confirmedState.value + candidate
+        val remaining = code.drop(candidate.code.length).trimStart('\'')
+        if (remaining.isEmpty()) {
+            finishEdit(commit, segments, callbacks, viewModel, context)
+        } else {
+            val previousWord = wordState.value
+            val originalSuffix = owner.originalRemainingStart(remaining, segments.joinToString("") { it.code })
+                ?.let { owner.snapshot.sentence.substring(it, owner.end) }.orEmpty()
+            val consumed = code.length - remaining.length
+            selectedState.value = remainingSentenceSyllables(selectedState.value, consumed)
+            choicesCodeState.value = remaining
+            confirmedState.value = segments
+            justSelectedState.value = true
+            codeState.value = remaining
+            wordState.value = if (previousWord.startsWith(candidate.text)) previousWord.drop(candidate.text.length) else originalSuffix
+            wordCodeState.value = ""
+            replaceOnTypeState.value = false
+            previewCode(owner, callbacks)
+            refreshWords(owner, callbacks)
+        }
+    }
+
+    /** 空格、回车、上屏按钮：还有待确认的词就先把它选进去，编码已经打完就整句确认。 */
+    fun applyEdit(
+        commit: Boolean,
+        callbacks: KeyboardCallbacks,
+        viewModel: KeyboardViewModel,
+        context: android.content.Context,
+    ) {
+        if (applyingState.value) return
+        val code = codeState.value
+        val word = wordState.value
+        val wordCode = wordCodeState.value
+        if (code.isEmpty()) {
+            finishEdit(commit, confirmedState.value, callbacks, viewModel, context)
+        } else if (word.isNotEmpty() && wordCode.isNotEmpty()) {
+            selectCandidate(
+                wordsState.value.firstOrNull { it.text == word && it.code == wordCode &&
+                    wordsCodeState.value == code && wordsSelectionState.value == selectedState.value }
+                    ?: com.kingzcheung.xime.rime.RimeEngine.SentenceEditCandidate(word, wordCode),
+                commit, callbacks, viewModel, context)
         }
     }
 }

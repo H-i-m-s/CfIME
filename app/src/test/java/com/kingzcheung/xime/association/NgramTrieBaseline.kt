@@ -1,0 +1,127 @@
+package com.kingzcheung.xime.association
+
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * 把两层索引的行为录成一张可比对的清单。
+ *
+ * 一行一条记录，制表符分隔，字段形状统一：`种类 树 路径长度 路径… 值…`。
+ * 种类有 entry（整棵树的路径与次数）、freq（每条路径的 getFrequency）、
+ * next（前缀的完整后继与概率）、obs（前缀的观察数）、size（整棵树的体积）。
+ *
+ * 概率一律用 `%.9f` 写：求和走 Long、除法是 Float，同一段代码每位数都稳定。
+ */
+internal object NgramTrieBaseline {
+
+    const val BIGRAM = "bigram"
+    const val TRIGRAM = "trigram"
+
+    /** 必不在 token 池里的字母串，用作「语料里不存在的前缀」。 */
+    const val ABSENT_LETTER = "zzzz"
+
+    /** 路径字典序：逐段比较 token，短路径在前。 */
+    val PATH_ORDER: Comparator<List<String>> = Comparator { left, right ->
+        val shared = minOf(left.size, right.size)
+        var result = 0
+        for (index in 0 until shared) {
+            val comparison = left[index].compareTo(right[index])
+            if (comparison != 0) {
+                result = comparison
+                break
+            }
+        }
+        if (result != 0) result else left.size.compareTo(right.size)
+    }
+
+    /** 逐条录下整棵树的行为；顺序固定，便于人和基准文件对照。 */
+    fun record(corpus: NgramCorpus): List<String> {
+        val trees = listOf(BIGRAM to corpus.bigramTrie(), TRIGRAM to corpus.trigramTrie())
+        val queries = queries(corpus)
+        val lines = ArrayList<String>()
+
+        for ((name, trie) in trees) {
+            val entries = trie.getAllEntries().sortedWith(Comparator { left, right ->
+                PATH_ORDER.compare(left.first, right.first)
+            })
+            for ((path, count) in entries) lines += line("entry", name, path, listOf(count.toString()))
+            for ((path, _) in entries) lines += line("freq", name, path, listOf(ratio(trie.getFrequency(path))))
+        }
+        for ((name, trie) in trees) {
+            for (prefix in queries.getValue(name)) {
+                val successors = trie.next(prefix).map { (token, probability) -> "$token:${ratio(probability)}" }
+                lines += line("next", name, prefix, successors)
+                lines += line("obs", name, prefix, listOf(trie.observations(prefix).toString()))
+            }
+            lines += line("size", name, emptyList(), listOf(trie.size().toString()))
+        }
+        return lines
+    }
+
+    /**
+     * 固定的一组查询前缀：按扇出分位数（最大、中位、P90、P99 附近）各取几个，
+     * 再补几个语料里不存在的。全部从语料推出来，不读树，避免被测实现影响选题。
+     */
+    fun queries(corpus: NgramCorpus): Map<String, List<List<String>>> {
+        val absent = absentToken(corpus)
+        val bigramRows = fanoutByPrefix(corpus.bigrams, 1)
+        val trigramRows = fanoutByPrefix(corpus.trigrams, 2)
+        val trigramPrefixes = trigramRows.map { it.first }.toHashSet()
+
+        val bigramQueries = LinkedHashSet<List<String>>()
+        bigramQueries += quantilePicks(bigramRows)
+        bigramQueries += listOf(listOf(absent), listOf(ABSENT_LETTER), listOf(absent, ABSENT_LETTER))
+        bigramQueries += emptyList<String>()
+
+        val trigramQueries = LinkedHashSet<List<String>>()
+        trigramQueries += quantilePicks(trigramRows)
+        // 三元组树上只给一个字：第一层下面还有节点，但中间节点没有次数，于是拿不到后继
+        corpus.trigrams.firstOrNull()?.tokens?.take(1)?.let { trigramQueries += it }
+        // 真实存在的二元组，却没被当成三元组前缀：走到底但下面没有后继
+        corpus.bigrams.map { it.tokens }.firstOrNull { it.size == 2 && it !in trigramPrefixes }
+            ?.let { trigramQueries += it }
+        trigramQueries += listOf(listOf(absent, ABSENT_LETTER))
+        trigramQueries += emptyList<String>()
+
+        return mapOf(BIGRAM to bigramQueries.toList(), TRIGRAM to trigramQueries.toList())
+    }
+
+    /** 每条前缀下面挂了几个不同后继，按扇出从大到小、同扇出按路径字典序。 */
+    fun fanoutByPrefix(records: List<LearnedSequence>, prefixLength: Int): List<Pair<List<String>, Int>> {
+        val successors = LinkedHashMap<List<String>, LinkedHashSet<String>>()
+        for (record in records) {
+            if (record.tokens.size <= prefixLength) continue
+            val prefix = record.tokens.take(prefixLength)
+            successors.getOrPut(prefix) { LinkedHashSet() } += record.tokens[prefixLength]
+        }
+        return successors.map { (prefix, tokens) -> prefix to tokens.size }
+            .sortedWith(compareBy<Pair<List<String>, Int>> { -it.second }.thenBy(PATH_ORDER) { it.first })
+    }
+
+    private fun quantilePicks(rows: List<Pair<List<String>, Int>>): List<List<String>> {
+        if (rows.isEmpty()) return emptyList()
+        val ranks = LinkedHashSet<Int>()
+        ranks += 0
+        ranks += 1
+        for (percentile in listOf(0.50, 0.90, 0.99)) {
+            val center = (percentile * (rows.size - 1)).roundToInt()
+            for (rank in listOf(center - 1, center, center + 1)) {
+                if (rank in rows.indices) ranks += rank
+            }
+        }
+        return ranks.map { rows[it].first }
+    }
+
+    /** 取一个必不在池里的汉字；池是随机抽的，所以按顺序试，取第一个没被抽中的。 */
+    private fun absentToken(corpus: NgramCorpus): String {
+        val pool = corpus.tokens.toHashSet()
+        var codePoint = 0x9F98
+        while (String(Character.toChars(codePoint)) in pool) codePoint++
+        return String(Character.toChars(codePoint))
+    }
+
+    private fun line(kind: String, tree: String, path: List<String>, values: List<String>): String =
+        (listOf(kind, tree, path.size.toString()) + path + values).joinToString("\t")
+
+    private fun ratio(value: Float): String = String.format(Locale.ROOT, "%.9f", value)
+}

@@ -34,10 +34,12 @@ class DeliveryError(RuntimeError):
 
 
 def complete_java_home(path: Path) -> bool:
-    # A language-server JRE may report Java 21 but cannot build Android's JDK image.
+    # A language-server JRE may report a new Java version but is not a full JDK.
+    # 17 is enough: the build targets Java 17 and the packager only uses this JDK to
+    # launch Gradle, so a single JDK serves both the daemon and the compile toolchain.
     return (all((path / "bin" / name).is_file() for name in ("java.exe", "javac.exe", "jlink.exe"))
             and (path / "release").is_file()
-            and re.search(r'JAVA_VERSION="(?:21|22|23|24|25)\.',
+            and re.search(r'JAVA_VERSION="(?:17|18|19|20|21|22|23|24|25)\.',
                           (path / "release").read_text(encoding="utf-8")) is not None)
 
 
@@ -319,7 +321,7 @@ class Delivery:
         java_candidates += [Path(os.getenv("ProgramFiles", "C:/Program Files"))/"Android/Android Studio/jbr"]
         java = next((p for p in java_candidates if complete_java_home(p)), None)
         if not java:
-            raise DeliveryError("Complete Java 21+ JDK (java, javac, jlink) not found in JAVA_HOME, Gradle toolchains or Android Studio.")
+            raise DeliveryError("Complete Java 17+ JDK (java, javac, jlink) not found in JAVA_HOME, Gradle toolchains or Android Studio.")
         self.r.env["JAVA_HOME"] = str(java)
         self.r.env["PATH"] = str(java/"bin") + os.pathsep + self.r.env.get("PATH", "")
         self.r.env["JAVA_TOOL_OPTIONS"] = self.r.env.get("JAVA_TOOL_OPTIONS", "") + " -Dfile.encoding=UTF-8"

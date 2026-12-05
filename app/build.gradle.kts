@@ -131,8 +131,8 @@ android {
         // 上游进版时带上已累积的自修，写成 1.15.109.1；新功能升 MINOR，不兼容变更升 MAJOR。
         // 日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
-        versionCode = 20261552
-        versionName = "1.15.109"
+        versionCode = 20261553
+        versionName = "1.15.109.1"
 
 
         // Isolated Compose rendering on a local x86 emulator; ordinary device tests keep the full app.

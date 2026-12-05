@@ -3942,7 +3942,7 @@ index 99e45117..539c0666 100644
 +                              !model_built.empty())) {
 +    // cyime_rime/t9_sentence_rescore.cc
 +    const an<PhraseSyllabifier> phrase_syllabifier = syllabifier_;
-+    T9RescoreSentences(T9Query(phrase_syllabifier), t9_ngram_.get(), t9_ngram_sentence_start_, t9_rescore_keys_per_syllable_, t9_rescore_rime_weight_, t9_tail_correction_margin_, t9_slip_correction_margin_, t9_initials_choices_,
++    T9RescoreSentences(T9Query(phrase_syllabifier), t9_ngram_.get(), t9_ngram_sentence_start_, t9_left_context_, t9_use_left_context_, t9_selection_bias_, t9_context_history_margin_, t9_rescore_keys_per_syllable_, t9_rescore_rime_weight_, t9_tail_correction_margin_, t9_slip_correction_margin_, t9_initials_choices_,
 +                       initials_choice ? t9_initials_lead_margin_ : 0.0, initials_first_, t9_near_homophone_penalty_, poet_,
 +                       t9_sentence_graph_, SentencesToMake(), sentence_cutoff_threshold_, exact_sentence_, rime_best,
 +                       &sentences_, t9_slip_whole_words_, t9_menu_sentences_ > 1 ? &menu_runners_up_ : nullptr,

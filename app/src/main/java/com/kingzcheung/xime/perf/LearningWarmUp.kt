@@ -122,5 +122,7 @@ internal object LearningWarmUp {
         com.kingzcheung.xime.association.PersonalAssociationBooster.releaseMemory()
         // 释义词典：设置还开着也先卸掉内存，下次弹出 prepare 会按设置重新装。
         com.kingzcheung.xime.gloss.CandidateGlossary.release()
+        // 符号页数据（SymbolData）不跟着放：它是一整张编译期常量表，靠类初始化建，建成后随类常驻进程，
+        // Java 没有撤销类初始化的接口。体量约一百多 KB，不够格为它另装一套释放机制。
     }
 }

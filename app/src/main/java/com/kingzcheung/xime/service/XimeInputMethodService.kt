@@ -4674,7 +4674,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         holdHighRefreshForKeyboard()
         // 学习数据（个人 ngram、滑行校准、联想偏好）原本挤在第一次查候选时同步加载。
         // 这里趁弹出动画结束后的空档、用后台优先级慢慢载入；用户一按键就把预热线程提到前台。
-        // 联想数据一项就占了九成时间，它自己一条线；其余三样一条线并行跑，不用排在它后面等。
+        // 联想数据一项就占了九成时间，它自己一条线；其余几样一条线并行跑，不用排在它后面等。
         com.kingzcheung.xime.perf.LearningWarmUp.start(this,
             primary = "联想数据" to { kotlinx.coroutines.runBlocking {
                 com.kingzcheung.xime.association.AssociationManager.initialize(this@XimeInputMethodService)
@@ -4700,6 +4700,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 },
                 "滑行校准" to { com.kingzcheung.xime.glide.PersonalGlideCalibration.ensureLoaded(applicationContext.filesDir) },
                 "联想偏好" to { com.kingzcheung.xime.association.PersonalAssociationBooster.ensureLoaded(applicationContext.filesDir) },
+                // 符号页数据：整张符号表是编译期常量，但要等类第一次被用到才建；那个「第一次」原本是
+                // 用户第一次切到符号页的那一帧（十七个分组、两千多个字符串当场建出来，实测三十多毫秒）。
+                // 这里碰一次，让类初始化在后台线程上先跑完，切符号页时就只是读现成的表。
+                "符号页数据" to { com.kingzcheung.xime.data.SymbolData.warmUp() },
             ))
     }
 

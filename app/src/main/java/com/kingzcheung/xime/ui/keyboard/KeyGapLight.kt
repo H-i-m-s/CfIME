@@ -321,8 +321,6 @@ internal class KeyGapLightField {
     private var gapY = 0f
     private var mask: Path? = null
     private val pulses = ArrayList<Pulse>()
-    /** 色带数量变了就打一行日志，避免每帧刷屏。 */
-    private var loggedBandCount = -1
     private var now = 0L
     /** 只在画的阶段读：每出一帧只重画光层这一层，不引起重组。 */
     private val stamp = mutableIntStateOf(0)
@@ -349,7 +347,6 @@ internal class KeyGapLightField {
     private fun ensureNet(): GapNet? {
         net?.let { return it }
         val layer = layer?.takeIf { it.isAttached } ?: return null
-        android.util.Log.i("CYGAP", "建网 光层=${layer.size} 登记键=${spots.size}")
         return runCatching {
             val frames = FloatArray(spots.size * 4)
             val boxes = FloatArray(spots.size * 4)
@@ -443,20 +440,11 @@ internal class KeyGapLightField {
      */
     internal fun modeChanged(on: Boolean) {
         val config = config
-        if (!config.enabled || !config.switch) {
-            android.util.Log.i("CYGAP", "modeChanged 跳过：enabled=${config.enabled} switch=${config.switch}")
-            return
-        }
+        if (!config.enabled || !config.switch) return
         val scale = motionScale?.scaleFactor ?: 1f
         if (scale <= 0f) return
-        val net = ensureNet() ?: run {
-            android.util.Log.i("CYGAP", "modeChanged 没有网")
-            return
-        }
-        val coords = layer?.takeIf { it.isAttached } ?: run {
-            android.util.Log.i("CYGAP", "modeChanged 光层没挂上")
-            return
-        }
+        val net = ensureNet() ?: return
+        val coords = layer?.takeIf { it.isAttached } ?: return
         val size = coords.size
         // 换方案时这块光层是新建的，还没记下按过哪个键：借用刚才按下的位置（只读，不拿走）。
         val origin = centerOf(lastTouch, net) ?: KeyGapLightHandoff.read(android.os.SystemClock.uptimeMillis())
@@ -464,11 +452,7 @@ internal class KeyGapLightField {
             ?.let { window ->
                 val local = coords.windowToLocal(window)
                 Offset(local.x.coerceIn(0f, size.width.toFloat()), local.y.coerceIn(0f, size.height.toFloat()))
-            } ?: run {
-            android.util.Log.i("CYGAP", "modeChanged 找不到起点 lastTouch=$lastTouch 网内键数=${netKeys.size}")
-            return
-        }
-        android.util.Log.i("CYGAP", "modeChanged on=$on 起点=$origin 层数=${config.layers}")
+            } ?: return
         wave(origin, on, size.width, size.height, scale)
     }
 
@@ -481,27 +465,16 @@ internal class KeyGapLightField {
         if (!config.enabled || !config.switch) return
         val scale = motionScale?.scaleFactor ?: 1f
         if (scale <= 0f) return
-        val layer = layer?.takeIf { it.isAttached } ?: run {
-            android.util.Log.i("CYGAP", "handoff 光层没挂上")
-            return
-        }
-        ensureNet() ?: run {
-            android.util.Log.i("CYGAP", "handoff 没有网")
-            return
-        }
-        val handed = KeyGapLightHandoff.read(android.os.SystemClock.uptimeMillis()) ?: run {
-            android.util.Log.i("CYGAP", "handoff 没有待接的扩散 距今=${KeyGapLightHandoff.ageMillis(android.os.SystemClock.uptimeMillis())}ms")
-            return
-        }
+        val layer = layer?.takeIf { it.isAttached } ?: return
+        ensureNet() ?: return
+        val handed = KeyGapLightHandoff.read(android.os.SystemClock.uptimeMillis()) ?: return
         // 同一块键盘上反复领取（符号页揭幕那一类）只放一次；换了新键盘就是新光层，从头再放。
         if (handed.serial == seenHandoff) return
         seenHandoff = handed.serial
         val origin = handed.center
-        android.util.Log.i("CYGAP", "handoff 接到起点=$origin 编号=${handed.serial} 网内键数=${netKeys.size}")
         val size = layer.size
         val local = layer.windowToLocal(origin)
         val at = Offset(local.x.coerceIn(0f, size.width.toFloat()), local.y.coerceIn(0f, size.height.toFloat()))
-        android.util.Log.i("CYGAP", "handoff 窗口=$origin 局部=$local 钳制后=$at 光层=${size.width}x${size.height}")
         wave(at, true, size.width, size.height, scale)
     }
 
@@ -512,7 +485,6 @@ internal class KeyGapLightField {
         val dx = max(origin.x, size.width - origin.x)
         val dy = max(origin.y, size.height - origin.y)
         val far = (if (config.style == KeyGapLightStyle.DIAMOND) dx + dy else max(dx, dy)) + 8f * pixelsPerDp
-        android.util.Log.i("CYGAP", "扩散 起点=$origin 光层=${size.width}x${size.height} 最远=$far")
         add(Band(BAND_WAVE, origin.x, origin.y, far, expand, scaled(far / pixelsPerDp / GAP_LIGHT_WAVE_DP_PER_MS, scale)))
     }
 
@@ -663,7 +635,6 @@ internal class KeyGapLightField {
         if (config.enabled && config.switch) {
             val spot = spots[token]
             val cap = spot?.coordinates?.takeIf { it.isAttached }
-            android.util.Log.i("CYGAP", "press 记位置 token=$token 有登记=${spot != null} 坐标有效=${cap != null}")
             cap?.let {
                 KeyGapLightHandoff.post(it.localToWindow(Offset(it.size.width / 2f, it.size.height / 2f)),
                     android.os.SystemClock.uptimeMillis())
@@ -853,12 +824,7 @@ internal class KeyGapLightField {
     }
 
     private fun DrawScope.drawBands(config: KeyGapLightConfig, color: Color, line: Float) {
-        if (bands.isEmpty()) { loggedBandCount = -1; return }
-        if (bands.size != loggedBandCount) {
-            loggedBandCount = bands.size
-            android.util.Log.i("CYGAP", "色带 ${bands.size} 条: " +
-                bands.joinToString { "类型=${it.type} 范围=${it.extent} 扩开=${it.expand}" })
-        }
+        if (bands.isEmpty()) return
         val tail = (8f + config.tail * 110f) * density
         for (index in bands.indices) {
             val band = bands[index]
@@ -914,7 +880,6 @@ internal class KeyGapLightField {
         val reach = if (band.expand) min(tail, radius) else tail
         val step = reach / GAP_LIGHT_TAIL_STEPS
         if (step <= 0f) return
-        if (progress < 0.06f) android.util.Log.i("CYGAP", "波 半径=${radius} 拖尾=${reach} 级距=${step} 最远=${band.extent}")
         for (level in 0 until GAP_LIGHT_TAIL_STEPS) {
             val inner: Float
             val outer: Float
@@ -1136,7 +1101,6 @@ internal fun KeyGapLightLayer(field: KeyGapLightField?, modifier: Modifier = Mod
         field.cornerRadius = radius
         field.translucentCaps = translucent
         field.pixelsPerDp = pixelsPerDp
-        android.util.Log.i("CYGAP", "光层 键帽半透=$translucent 圆角=${radius}px 密度=$pixelsPerDp")
     }
     // 听写音量：分项关着或宿主没提供就不听。只在这里读音量，变了只重画光层这一层。
     val voiceWanted = LocalKeyboardInputPreferences.current.gapLight.voice

@@ -1901,6 +1901,83 @@ fun KeyboardView(
                 viewModel.confirmPendingHandwriting = { if (handwritingPending.size > 0) confirmHandwriting() }
                 onDispose { viewModel.confirmPendingHandwriting = null }
             }
+            // 底部留白的快捷按钮：字母/九键、手写、面板三处画的是同一条留白，参数在这里配一次，
+            // 调用点只留一行，不在三处各写十几行。
+            val switchLanguageFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                // 先把还没上屏的手写清掉，或者把打了一半的编码交上去，然后再切语言。
+                val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
+                    handwritingPending.size > 0
+                if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
+                callbacks.onKeyPress("ime_switch", false)
+            }
+            val openLanguageListFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                // 「语言键弹系统输入法」开着就走系统原生选择器，关着开语言方案列表浮层。
+                if (inputPreferences.languageKeyImePicker) callbacks.onSwitchKeyboard?.invoke()
+                else viewModel.toggleOverlay(OverlayRoute.SchemaList)
+            }
+            val openClipboardFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
+            }
+            // 长按剪贴板按钮：和工具栏那一枚同一套做法，面板直接落在常用语。
+            val openFavoritesFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                openClipboardOnFavorites()
+            }
+            val toggleVoiceFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
+                    if (!state.isVoiceMode) {
+                        if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                        else callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                    }
+                    callbacks.onVoiceStickyToggle?.invoke()
+                } else {
+                    android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                    PermissionHelper.requestRecordAudioPermission(quickContext)
+                }
+            }
+            val hideKeyboardFromBottomLift: () -> Unit = {
+                onHapticFeedback?.invoke()
+                callbacks.onHideKeyboard?.invoke()
+                viewModel.resetKeyboard(state.isAsciiMode, state.currentSchemaId)
+            }
+            fun bottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
+                BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+                BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
+                BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList
+                BottomLiftAction.HIDE_KEYBOARD -> false
+            }
+            val bottomLiftStrip: @Composable () -> Unit = {
+                BottomLiftSpacer(
+                    heightDp = renderedBottomPaddingDp,
+                    cursorEnabled = bottomLiftCursorOn,
+                    onCursorMove = callbacks.onCursorMove,
+                    actionsVisible = inputPreferences.bottomLiftActions,
+                    actionsEnabled = bottomLiftActionsOn,
+                    leftAction = inputPreferences.bottomLiftLeftAction,
+                    rightAction = inputPreferences.bottomLiftRightAction,
+                    sidePaddingDp = inputPreferences.bottomLiftSidePadding,
+                    leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
+                    rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
+                    textColor = keyTextColor,
+                    accentColor = accentColor,
+                    onSwitchLanguage = switchLanguageFromBottomLift,
+                    onOpenLanguageList = openLanguageListFromBottomLift,
+                    onOpenClipboard = openClipboardFromBottomLift,
+                    onOpenFavorites = openFavoritesFromBottomLift,
+                    onToggleVoice = toggleVoiceFromBottomLift,
+                    onHideKeyboard = hideKeyboardFromBottomLift,
+                    onLeftButtonBounds = { bounds ->
+                        if (bottomLiftLeftBounds != bounds) bottomLiftLeftBounds = bounds
+                    },
+                    onRightButtonBounds = { bounds ->
+                        if (bottomLiftRightBounds != bounds) bottomLiftRightBounds = bounds
+                    },
+                )
+            }
 
             // 数据源（展开与否即切换点）：展开态下候选栏与展开页同吃全量列表
             // （expandedCandidates，展开时服务层重新拉取）；非展开态候选栏保持

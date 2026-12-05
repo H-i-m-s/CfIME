@@ -539,6 +539,28 @@ object PersonalGlideCalibration {
         }
     }
 
+    /**
+     * 键盘收起后释放：清空已学的偏移、短语、混淆和样本，下次 ensureLoaded 重新读盘。
+     * 只放内存，不删文件、不改磁盘（[clear] 才是删文件那个）。
+     */
+    @Synchronized
+    fun releaseMemory() {
+        loadedDir = null
+        offsets.clear()
+        phrases.clear()
+        confusions.clear()
+        localConfusions.clear()
+        samples.clear()
+        currentParams = SyllableGlideParams()
+        pendingGlide = null
+        lastCommittedGlide = null
+        recentPendingGlides.clear()
+        samplesSinceAutoTune = 0
+        phraseRevisionCounter.incrementAndGet()
+        offsetRevisionCounter.incrementAndGet()
+        paramsRevisionCounter.incrementAndGet()
+    }
+
     @Synchronized
     fun clear(dir: File) {
         loadedDir = dir.absolutePath

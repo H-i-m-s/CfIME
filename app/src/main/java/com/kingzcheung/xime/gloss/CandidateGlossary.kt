@@ -90,9 +90,7 @@ object CandidateGlossary {
             SettingsPreferences.candidateCommentMode(context) != CandidateCommentMode.HIDE
         if (wanted && !source.isFile) upgradeFromLegacy(context)
         if (!wanted || !source.isFile) {
-            if (table != null) revisionState.intValue++
-            table = null
-            signature = null
+            release()
             return
         }
         val current = "${source.absolutePath}:${source.length()}:${source.lastModified()}"
@@ -131,6 +129,17 @@ object CandidateGlossary {
                 else -> Unit
             }
         })
+    }
+
+    /**
+     * 只卸内存里的词典（读过的 TSV 映射与拼句缓存），不改设置、不动文件。
+     * 下次 [prepare] 发现设置还要释义、文件还在，会重新映射进来。
+     */
+    fun release() {
+        if (table != null) revisionState.intValue++
+        table = null
+        signature = null
+        synchronized(composed) { composed.clear() }
     }
 
     /** 词典已加载（释义模式且注释未隐藏）。 */

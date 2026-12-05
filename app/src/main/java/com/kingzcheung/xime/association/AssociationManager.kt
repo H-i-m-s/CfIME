@@ -93,7 +93,9 @@ object AssociationManager {
     }
 
     suspend fun saveUserData() {
-        checkNotNull(learningCache) { "学习数据尚未加载" }.save()
+        // 键盘收起后学习缓存可能已经放掉了：内存里没数据可存，文件还在盘上，直接返回。
+        val cache = synchronized(this) { learningCache } ?: return
+        cache.save()
     }
 
     suspend fun learningData(ctx: Context): PersonalLearningData {
@@ -179,6 +181,16 @@ object AssociationManager {
     @Synchronized fun release() {
         generation.incrementAndGet()
         fusionEngine = null
+    }
+
+    /**
+     * 键盘收起后释放：除了 [release] 放掉的融合引擎，连学习缓存（盘上那份解读出来的 ngram）一起断引用。
+     * 只放内存，不删不改文件；下次 initialize / learningCache 会重新读盘重建。
+     */
+    @Synchronized fun releaseMemory() {
+        generation.incrementAndGet()
+        fusionEngine = null
+        learningCache = null
     }
 
 }

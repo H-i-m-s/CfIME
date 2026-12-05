@@ -246,6 +246,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         private const val GLASS_BLUR_HIDE_DELAY_MS = 1_000L
         /** 键盘收起后多久卸载手写模型：游戏、聊天里一句一句发，收起再弹出通常在这之内。 */
         private const val HANDWRITING_RELEASE_DELAY_MS = 30_000L
+        /** 键盘收起后多久放掉学习数据（个人 ngram、滑行校准、联想偏好）、释义词典和通讯录索引：跟手写一样，收起再弹出通常在这之内。 */
+        private const val LEARNING_RELEASE_DELAY_MS = 30_000L
         /** 收起后多久让键盘界面停下：收起动画和收起时的界面清理都在这之内做完。 */
         private const val HIDDEN_QUIET_DELAY_MS = 1_500L
         /** 键盘收起后多久放掉高刷票：要等下滑动画走完，撤早了那一段整屏掉回低档。 */
@@ -4620,12 +4622,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
     
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowStart()
         super.onStartInputView(info, restarting)
         // #404「打开键盘时退出英文」：每次弹出都查（收起再打开、回到应用时系统不一定再调 onStartInput）。
         EditorInputPreparation(this).leaveEnglishOnShow(restarting)
         // 收起后很快又弹出（游戏里一句一句发）：手写模型不卸载；已经卸载了而手写板开着，就趁弹出先在后台加载，
         // 不等第一个字写完才加载。没开手写不加载。
         mainHandler.removeCallbacks(releaseHandwritingWhileHidden)
+        mainHandler.removeCallbacks(releaseLearningWhileHidden)
         if (keyboardViewModel.hasTemporaryHandwriting || keyboardViewModel.page.value ==
                 com.kingzcheung.xime.keyboard.KeyboardPage.Main(com.kingzcheung.xime.keyboard.MainType.HANDWRITING)) {
             val app = applicationContext
@@ -4668,6 +4672,33 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.contacts.ContactSuggestions.sync(this)
         // 键盘弹出来就要最高刷新率，收起（onFinishInputView / onWindowHidden）才放：用户 11-30 要求打字全程高刷。
         holdHighRefreshForKeyboard()
+        // 学习数据（个人 ngram、滑行校准、联想偏好）原本挤在第一次查候选时同步加载。
+        // 这里趁弹出动画结束后的空档、用后台优先级慢慢载入；用户一按键就把预热线程提到前台。
+        com.kingzcheung.xime.perf.LearningWarmUp.start(this, listOf(
+            // 输入引擎：第一个键剩下那 105ms 花在引擎第一次建会话、第一次查词上。
+            // 先建会话，再用一段临时编码把词典查一遍，最后一定要把这段临时输入清掉。
+            "输入引擎" to {
+                val engine = rimeEngine
+                // 用户已经按过键就别碰：hurryUp 比 getInput 更早看到手指落下，免得把正在组的半句清掉。
+                if (!com.kingzcheung.xime.perf.LearningWarmUp.userHasTyped() &&
+                    engine.getInput().isEmpty() && !engine.isEngineBusy()) {
+                    var injected = false
+                    try {
+                        // 部署/编译期间它会等；给个上限，少占一会儿引擎锁。
+                        engine.ensureSession(2_000L)
+                        injected = engine.setInput("ni")
+                        if (injected) engine.getCandidates()
+                    } finally {
+                        if (injected) engine.clearComposition()
+                    }
+                }
+            },
+            "联想数据" to { kotlinx.coroutines.runBlocking {
+                com.kingzcheung.xime.association.AssociationManager.initialize(this@XimeInputMethodService)
+            } },
+            "滑行校准" to { com.kingzcheung.xime.glide.PersonalGlideCalibration.ensureLoaded(applicationContext.filesDir) },
+            "联想偏好" to { com.kingzcheung.xime.association.PersonalAssociationBooster.ensureLoaded(applicationContext.filesDir) },
+        ))
     }
 
     /** 手写上次是全屏就直接全屏打开（11-05）；首次和上次半屏都照旧半屏。 */
@@ -5274,6 +5305,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         runtimeObserver?.stop()
         com.kingzcheung.xime.stats.TypingStats.flush()
         com.kingzcheung.xime.association.AssociationManager.flushLearning()
+        // 学习数据、释义词典、通讯录索引都是「用键盘时载入」：收起后没再弹出就一起放掉，下次弹出重新预热。
+        mainHandler.removeCallbacks(releaseLearningWhileHidden)
+        mainHandler.postDelayed(releaseLearningWhileHidden, LEARNING_RELEASE_DELAY_MS)
         // App 收起键盘（点了别处）：听写结束，不再自己弹悬浮条；只有收起按钮才出悬浮条（voiceKeepsListeningAfter）。
         voiceKeptAlive = !finishingInput && voiceKeepsAliveOnHide()
         if (!voiceKeptAlive) noteVoicePillInterrupted(VoiceSessionEnd.FOCUS_LEAVES)
@@ -5330,6 +5364,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 键盘收起一段时间仍没弹出：卸载手写模型；见 [onFinishInputView]。 */
     private val releaseHandwritingWhileHidden = Runnable {
         com.kingzcheung.xime.handwriting.HandwritingEngine.release()
+    }
+
+    /**
+     * 键盘收起一段时间仍没弹出：把这一次输入拉起来的学习数据、释义词典、通讯录索引一起放掉；见 [onFinishInputView]。
+     * 顺序固定：先保存学习数据，再释放学习数据，然后词典（前两步在 [LearningWarmUp] 里），最后通讯录。
+     */
+    private val releaseLearningWhileHidden = Runnable {
+        // 保存必须在释放之前：释放后内存里就再没有还没落盘的学习了。
+        com.kingzcheung.xime.association.AssociationManager.flushLearning()
+        com.kingzcheung.xime.perf.LearningWarmUp.release()
+        // 通讯录索引只存在于内存，清掉后下次弹出键盘的 sync 会重读。
+        com.kingzcheung.xime.contacts.ContactSuggestions.clear()
     }
 
     /** 键盘收起后真正拆掉玻璃模糊窗口；见 [onWindowHidden]。 */
@@ -6064,6 +6110,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             com.kingzcheung.xime.ui.keyboard.CursorLineMetrics.requester = null
         mainHandler.removeCallbacks(hideGlassBlurWindows)
         mainHandler.removeCallbacks(releaseHandwritingWhileHidden)
+        mainHandler.removeCallbacks(releaseLearningWhileHidden)
         glassBlurWindows.values.forEach { it.dispose() }
         glassBlurWindows.clear()
         glassSurfaceBounds.clear()

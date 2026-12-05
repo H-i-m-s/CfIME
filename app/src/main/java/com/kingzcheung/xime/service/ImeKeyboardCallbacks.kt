@@ -122,6 +122,9 @@ internal fun rememberImeKeyboardCallbacks(
             onSelectPinyinSyllable = syllableSelector::select,
             onUndoPinyinSyllable = syllableSelector::undo,
             onKeyPress = keyPress@{ key, isShifted ->
+                com.kingzcheung.xime.perf.LearningWarmUp.hurryUp()
+                com.kingzcheung.xime.perf.PerfProbe.beginKeyIfIdle()
+                com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION)
                 if (service.inputReadiness.ticket() == null) {
                     service.noteInputDropped("key_not_ready")
                     return@keyPress
@@ -130,6 +133,7 @@ internal fun rememberImeKeyboardCallbacks(
                 com.kingzcheung.xime.stats.TouchStats.keyEmit(key)
                 if (service.keyRouter.usesDirectFieldInput) {
                     service.keyRouter.handleKeyPress(key, isShifted)
+                    com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
                     return@keyPress
                 }
                 if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(key) != true) {
@@ -147,8 +151,10 @@ internal fun rememberImeKeyboardCallbacks(
                         service.uiState.value.inputProfile)
                     if (schemeCode != null) {
                         service.keyRouter.handleKeyPress(schemeCode, false)
+                        com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
                     } else if (choonpu || zhuyinKey) {
                         service.keyRouter.handleKeyPress(key, false)
+                        com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
                     } else if (!numberPanel && !separator && !semicolonCode && isLiteralPunctuation(key)) {
                         service.textCommit.commitLiteralText(key)
                     } else {
@@ -157,6 +163,7 @@ internal fun rememberImeKeyboardCallbacks(
                             service.uiState.value.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14)
                         service.keyRouter.handleKeyPress(if (mergedKey) key.take(1) else key, isShifted,
                             mergedKey = mergedKey)
+                        com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
                     }
                 }
             },

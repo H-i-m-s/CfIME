@@ -72,6 +72,20 @@ object PersonalAssociationBooster {
         loadEntries(File(dir, PENALTIES_FILE), penalties, penaltiesByCtx, filterSingleCharLongWord = false)
     }
 
+    /**
+     * 键盘收起后释放：清空联想加分/降分的两张表和按上下文建的索引，下次 ensureLoaded 重新读盘。
+     * 只放内存，不删文件、不改磁盘。
+     */
+    @Synchronized
+    fun releaseMemory() {
+        loadedDir = null
+        boosts.clear()
+        penalties.clear()
+        boostsByCtx.clear()
+        penaltiesByCtx.clear()
+        recentPick = null
+    }
+
     @Synchronized
     fun stats(dir: File): Stats {
         ensureLoaded(dir)

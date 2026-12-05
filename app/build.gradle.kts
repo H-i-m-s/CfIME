@@ -21,6 +21,7 @@ apply(from = "build-logic/tasks-offline-translate.gradle.kts")
 apply(from = "build-logic/tasks-chinese.gradle.kts")
 apply(from = "build-logic/tasks-radical-index.gradle.kts")
 apply(from = "build-logic/tasks-word-association.gradle.kts")
+apply(from = "build-logic/tasks-base-association.gradle.kts")
 apply(from = "build-logic/tasks-stroke.gradle.kts")
 apply(from = "build-logic/tasks-cangjie.gradle.kts")
 apply(from = "build-logic/tasks-t9-grammar.gradle.kts")
@@ -104,6 +105,9 @@ android {
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/chinese-assets").get().asFile)
     // association/dict-words-v1.gz (tasks-word-association.gradle.kts): what follows a whole word, for the association bar.
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/word-association-assets").get().asFile)
+    // association/lccc-base-v1.compact (tasks-base-association.gradle.kts): the same table already sorted and packed,
+    // so the runtime skips parsing 390k lines; the text asset stays as the fallback.
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/base-association-assets").get().asFile)
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/stroke-assets").get().asFile)
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/cangjie-assets").get().asFile)
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/rime-manifest").get().asFile)
@@ -266,6 +270,8 @@ android {
     // 整词接续表（tasks-word-association.gradle.kts，约 4.8 MB）同理：运行时整段读进内存直接切数组，
     // 再压一次等于白做（没这个条目时包体小约 2.5 MB，但读的时候要多解一遍压）。
     androidResources.noCompress.add("dict-words-v1.bin")
+    // 内置联想表的预排二进制（tasks-base-association.gradle.kts）：外面已经是一层 gzip，不能再压第二道。
+    androidResources.noCompress.add("lccc-base-v1.compact")
     // 拍照识别引擎 OpenCV（arm64 约 9 MB）同理：轻量版用到时和模型一起下载（模型目录 ocr-engine，ocr/OcrEngine.kt），
     // 带模型的安装包照旧内置。它要的 libc++_shared.so 留在包里。离线包（assembleOffline）也必须带 bundleModels。
     if (providers.gradleProperty("bundleModels").orNull != "true")

@@ -1,6 +1,12 @@
 package com.kingzcheung.xime.association
 
+import android.content.res.AssetManager
+import android.util.Log
+import java.io.FileNotFoundException
 import java.io.Reader
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.GZIPInputStream
 
 /**
  * Immutable public prior, separate from writable personal learning. Longest suffix wins.
@@ -69,14 +75,114 @@ class BaseAssociationModel private constructor(
         return 0
     }
 
+    /** 只给基准测试用：二进制路径与文本路径要比对每一行的掩码与下词份额。 */
+    internal fun rowMaskOf(row: Int): Int = rowMask[row]
+
+    internal fun nextWordShareOf(row: Int): Float = rowNextWordShare[row]
+
+    /** 上文在表中的行号，没有就是 -1。 */
+    internal fun rowOf(context: String): Int = contexts.binarySearch(context)
+
     companion object {
+        private const val TAG = "BaseAssociationModel"
         const val ASSET = "association/lccc-base-v1.bin"
+        /** 打包时按同一套规则预排好的二进制（build-logic/tasks-base-association.gradle.kts），外层是 gzip。 */
+        const val COMPACT_ASSET = "association/lccc-base-v1.compact"
         const val WORD_COMPLETIONS_ASSET = "association/lccc-base-v1.completions.gz"
         const val WORD_COMPLETIONS_HEADER = "# cyime-base-word-completions-v1"
         const val MAX_PER_CONTEXT = 16
         const val MAX_CONTEXTS = 60000
         /** Backed-off single-character rows whose next-word part is below this share are not used after a whole word. */
         const val MIN_NEXT_WORD_SHARE = 0.15f
+        private const val COMPACT_VERSION = 1
+        private const val COMPACT_HEADER_BYTES = 4 + 5 * 4
+
+        /**
+         * 内置联想表的入口：先试预排好的 compact，任何一步不对（缺文件、魔数、版本、长度、数组边界、
+         * 上文没升序）就退回解析文本，并记日志说明原因。两条路径读出来的模型逐字段相同。
+         */
+        fun readAssets(assets: AssetManager): BaseAssociationModel = load(
+            compact = { GZIPInputStream(assets.open(COMPACT_ASSET)).use { it.readBytes() } },
+            table = { openTextAsset(assets, ASSET) },
+            completions = {
+                runCatching { openTextAsset(assets, WORD_COMPLETIONS_ASSET).use(::readWordCompletions) }
+                    .onFailure { Log.e(TAG, "Association word completion marks failed to load", it) }
+                    .getOrDefault(emptyMap())
+            },
+        ).model
+
+        /** 一次加载的结果，[fromCompact] 说明走的是预排二进制还是退回了文本。 */
+        internal class Loaded(val model: BaseAssociationModel, val fromCompact: Boolean)
+
+        /** 先 compact，失败退回文本；[compact] 里抛什么都算不可用。 */
+        internal fun load(compact: () -> ByteArray, table: () -> Reader, completions: () -> Map<String, Int>): Loaded {
+            try {
+                return Loaded(readCompact(compact()), true)
+            } catch (error: Exception) {
+                Log.w(TAG, "内置联想表：预排二进制读不出来（${error.javaClass.simpleName}: ${error.message}），退回文本", error)
+            }
+            return Loaded(readWithWordCompletions(table(), completions()), false)
+        }
+
+        /**
+         * 读构建时写好的预排二进制：外层 gzip 解开是一次小端顺序排好的数据，切出六组数组，
+         * 上文再按字符池逐个拼回字符串。任何一处对不上就整个拒绝，让调用方退回文本。
+         */
+        internal fun readCompact(bytes: ByteArray): BaseAssociationModel {
+            require(bytes.size >= COMPACT_HEADER_BYTES) { "联想表 compact 太短：${bytes.size} 字节" }
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = ByteArray(4).also { buffer.get(it) }
+            require(String(magic, Charsets.US_ASCII) == "CYBA") { "联想表 compact 魔数不对" }
+            val version = buffer.int
+            require(version == COMPACT_VERSION) { "联想表 compact 版本不认识：$version" }
+            val contextCount = buffer.int
+            val candidateCount = buffer.int
+            val contextChars = buffer.int
+            val textChars = buffer.int
+            require(contextCount >= 0 && candidateCount >= 0 && contextChars >= 0 && textChars >= 0) {
+                "联想表 compact 头部数量为负：$contextCount / $candidateCount / $contextChars / $textChars"
+            }
+            val expected = COMPACT_HEADER_BYTES.toLong() + 4L * (contextCount + 1) * 2 + 4L * contextCount * 2 +
+                4L * (candidateCount + 1) + 4L * candidateCount + 2L * contextChars + 2L * textChars
+            require(expected == bytes.size.toLong()) { "联想表 compact 长度不对：应有 $expected 字节，实际 ${bytes.size}" }
+
+            val contextStart = IntArray(contextCount + 1) { buffer.int }
+            val rowStart = IntArray(contextCount + 1) { buffer.int }
+            val rowMask = IntArray(contextCount) { buffer.int }
+            val rowNextWordShare = FloatArray(contextCount) { buffer.float }
+            val textStart = IntArray(candidateCount + 1) { buffer.int }
+            val scores = FloatArray(candidateCount) { buffer.float }
+            val contextPool = CharArray(contextChars) { buffer.char }
+            val text = CharArray(textChars) { buffer.char }
+
+            require(contextStart[0] == 0 && rowStart[0] == 0 && textStart[0] == 0) { "联想表 compact 数组没有从 0 开始" }
+            require(increasing(contextStart) && increasing(rowStart) && increasing(textStart)) { "联想表 compact 数组不是递增的" }
+            require(contextStart[contextCount] == contextChars) { "联想表 compact 上文池长度对不上" }
+            require(rowStart[contextCount] == candidateCount) { "联想表 compact 行数对不上" }
+            require(textStart[candidateCount] == textChars) { "联想表 compact 文本池长度对不上" }
+            require(scores.all { it.isFinite() } && rowNextWordShare.all { it.isFinite() }) { "联想表 compact 分数不是有限数" }
+            for (row in 0 until contextCount) {
+                val width = rowStart[row + 1] - rowStart[row]
+                require(width in 0..31 && rowMask[row] ushr width == 0) { "联想表 compact 掩码超出第 $row 行的候选数" }
+            }
+            val contexts = Array(contextCount) { String(contextPool, contextStart[it], contextStart[it + 1] - contextStart[it]) }
+            require((1 until contextCount).all { contexts[it - 1] < contexts[it] }) { "联想表 compact 上文没有升序" }
+            return BaseAssociationModel(contexts, rowStart, rowMask, rowNextWordShare, text, textStart, scores)
+        }
+
+        private fun increasing(values: IntArray): Boolean = (1 until values.size).all { values[it] >= values[it - 1] }
+
+        /** 与 NgramFusionEngine 读文本资源一致的顺序：先按去掉 .gz 的名字读纯文本，找不到再读 gzip。 */
+        private fun openTextAsset(assets: AssetManager, name: String): Reader {
+            val plain = name.removeSuffix(".gz")
+            if (plain != name) {
+                try {
+                    return assets.open(plain).reader(Charsets.UTF_8)
+                } catch (_: FileNotFoundException) {
+                }
+            }
+            return GZIPInputStream(assets.open(name)).reader(Charsets.UTF_8)
+        }
 
         fun read(reader: Reader): BaseAssociationModel = build(reader, emptyMap())
 

@@ -950,6 +950,7 @@ object KeysConfigHelper {
         applyEnglishLetterLayout()
         _appliedLayoutSchemaId = null
         setActiveKeyboardSchema(_activeSchemaId)
+        invalidateGestureCache()
         _configVersion.value++
     }
 
@@ -2078,6 +2079,28 @@ object KeysConfigHelper {
     /** 获取某个按键的手势配置。 */
     fun getKeyGesture(key: String): KeyGestureConfig? = getKeyGesture(key, false)
 
+    /*
+     * 键手势结果的缓存（2026-12-05）。
+     *
+     * 真机实测：一次按键会让键盘上几乎每个键都重画一轮（16 次按键共 465 次按键组件重组），
+     * 而画面并没有变。原因是这个方法每次都要重新算：先取当前输入方案的描述（里面做一次文本规则
+     * 匹配），再按语言、角标变体、符号自定义一层层拼出结果，最后造出一个新对象。
+     * Compose 判断「这个键要不要重画」看的是传进去的东西跟上次是不是同一份，每次都是新对象，
+     * 于是跳过重组的机制全部失效。
+     *
+     * 缓存让「配置没变时，同一个键拿到同一个对象」。下面的指纹覆盖所有影响结果的输入；
+     * 引用比较用 === ，不是内容比较。自定义键盘布局被编辑时由 [invalidateGestureCache] 主动清。
+     */
+    private var gestureCacheSchema: String = "\u0000"
+    private var gestureCacheZh: Any? = null
+    private var gestureCacheEn: Any? = null
+    private var gestureCacheVariant: CornerVariant? = null
+    private var gestureCacheFullWidth: Boolean = false
+    private val gestureCache = HashMap<String, KeyGestureConfig?>()
+
+    /** 自定义布局或角标设置被改写后调用，让下一次按键重算一遍。 */
+    internal fun invalidateGestureCache() = gestureCache.clear()
+
     /**
      * 日语 26 键等自带角标的键盘：第一排的角标是数字（xime.yaml）。开着数字行时数字已经在上面一排，
      * 第一排不再重复画数字（用户 11-11「开启数字行多了一堆符号」）；不是数字的角标照旧。
@@ -2093,6 +2116,26 @@ object KeysConfigHelper {
 
     /** 根据输入模式获取某个按键的手势配置。 */
     fun getKeyGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+        val zh = _keyGestureConfig.value
+        val en = _keyGestureConfigEn.value
+        val variant = cornerVariant
+        val fullWidth = cornerFullWidth
+        if (gestureCacheSchema != _activeSchemaId || gestureCacheZh !== zh || gestureCacheEn !== en ||
+            gestureCacheVariant != variant || gestureCacheFullWidth != fullWidth) {
+            gestureCache.clear()
+            gestureCacheSchema = _activeSchemaId
+            gestureCacheZh = zh
+            gestureCacheEn = en
+            gestureCacheVariant = variant
+            gestureCacheFullWidth = fullWidth
+        }
+        // getOrPut 存不了 null，而「这个键没有手势」正是要缓存的常见结果，所以用 containsKey 区分。
+        val cacheKey = if (isAsciiMode) "a:" + key else "c:" + key
+        if (gestureCache.containsKey(cacheKey)) return gestureCache[cacheKey]
+        return computeGesture(key, isAsciiMode).also { gestureCache[cacheKey] = it }
+    }
+
+    private fun computeGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
         val normalized = key.lowercase()
         val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。

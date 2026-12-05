@@ -59,6 +59,53 @@ class NgramTrieBaselineTest {
         println("[ngram-baseline] 与基准逐条一致：${actual.size} 条")
     }
 
+    /**
+     * 前缀抽样不能因为换抽样方式而变薄：每层都要有人，最大扇出的那个必须在里面，
+     * 边界情况（不存在的前缀、空前缀、只给一个字、存在但没后继的二元组）也都在。
+     */
+    @Test
+    fun `查询前缀按扇出分层覆盖`() {
+        val plan = NgramTrieBaseline.plan(corpus)
+        val rowsByTree = mapOf(
+            NgramTrieBaseline.BIGRAM to NgramTrieBaseline.fanoutByPrefix(corpus.bigrams, 1),
+            NgramTrieBaseline.TRIGRAM to NgramTrieBaseline.fanoutByPrefix(corpus.trigrams, 2),
+        )
+
+        for ((tree, rows) in rowsByTree) {
+            val prefixes = plan.prefixes.getValue(tree)
+            val strata = plan.strata.getValue(tree)
+            val layerSizes = NgramTrieBaseline.FANOUT_LAYERS.map { (label, range) ->
+                label to rows.count { it.second in range }
+            }
+            println(
+                "[查询] $tree 前缀 ${prefixes.size} 个；分层 " +
+                    strata.joinToString("  ") { (label, take) ->
+                        "$label: ${layerSizes.first { it.first == label }.second} 条里抽 $take"
+                    }
+            )
+
+            assertTrue("$tree 前缀太少：${prefixes.size} 个", prefixes.size in 90..130)
+            assertTrue("$tree 缺最大扇出的前缀", prefixes.contains(rows.first().first))
+            for ((label, size) in layerSizes) {
+                val take = strata.first { it.first == label }.second
+                if (size == 0) {
+                    assertEquals("$tree 的 $label 层是空的，不该抽", 0, take)
+                } else {
+                    assertTrue("$tree 的 $label 层 ${size} 条里一条都没抽", take >= 1)
+                }
+            }
+        }
+
+        val bigramPrefixes = plan.prefixes.getValue(NgramTrieBaseline.BIGRAM)
+        assertTrue("bigram 缺空前缀", bigramPrefixes.contains(emptyList<String>()))
+        assertTrue("bigram 缺语料里不存在的字", bigramPrefixes.contains(listOf(NgramTrieBaseline.ABSENT_LETTER)))
+        val trigramPrefixes = plan.prefixes.getValue(NgramTrieBaseline.TRIGRAM)
+        assertTrue("trigram 缺空前缀", trigramPrefixes.contains(emptyList<String>()))
+        assertTrue("trigram 缺只给一个字的前缀", trigramPrefixes.any { it.size == 1 })
+        assertTrue("trigram 缺存在但没后继的二元组", trigramPrefixes.any { it.size == 2 })
+        println("[查询] 合计 ${plan.prefixes.values.sumOf { it.size }} 个前缀")
+    }
+
     @Test
     fun `固定种子每次生成完全相同的语料`() {
         val once = NgramTrieCorpus.build()

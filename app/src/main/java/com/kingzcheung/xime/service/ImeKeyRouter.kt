@@ -10,6 +10,8 @@ import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
+import com.kingzcheung.xime.settings.PhraseKind
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -304,7 +306,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun digitWords(typed: String, phrases: List<com.kingzcheung.xime.settings.DictEntry>, numbers: NumberMemory?): List<String> {
         val code = DigitPhrases.code(typed)
         val learned = numbers?.suggestions(code).orEmpty()
-        return (DigitPhrases.matching(code, phrases) + learned).distinct().take(DigitPhrases.LIMIT)
+        // 打几位才给「我的短语」由「短语匹配长度」决定（数字这条）；联想常用数字不受它管。
+        val minTyped = PhraseMatchPreferences.length(service, PhraseKind.DIGITS)
+        return (DigitPhrases.matching(code, phrases, minTyped) + learned).distinct().take(DigitPhrases.LIMIT)
     }
 
     /** 光标前读一段给打数字出短语用；有选区、密码框、键盘里的面板输入框、实体键盘、终端、打着字或在算式里时返回 null。主线程调用。 */
@@ -3932,13 +3936,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /**
      * 长按删除 = 忘掉这条候选的学习记录（所有方案一致）：词库里本来有的词回到原位，
      * 自造词消失，整句忘掉句里学过的词；没有学习记录时只提示，排序不变。
-     * 显示索引经 resolveRimeCandidateIndex 映射回引擎原始索引（插件候选
+     * 插件候选（短语、通讯录、滑行备选）引擎里没有对应条目，长按什么都不做。
+     * 其余候选的显示索引经 resolveRimeCandidateIndex 映射回引擎原始索引（插件候选
      * 注入会使两者错位，与 selectCandidateAsync 同口径），之后刷新候选。
      */
     internal fun deleteCandidate(displayIndex: Int) {
         val snapshot = service.candidateState.value
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
+            // 插件候选（短语、通讯录、滑行备选）在引擎里没有对应条目：按文字回查会落到同位置的别的词上，
+            // 不上屏也不删（与展开页 deleteCandidateGlobal 同口径）。
+            if (snapshot.candidateActions.getOrNull(displayIndex)?.isPluginCandidate == true) return@postRimeJob
             val text = snapshot.candidates.getOrNull(displayIndex)
             if (text.isNullOrEmpty()) return@postRimeJob
             if (forgetEnglishWord(text)) return@postRimeJob

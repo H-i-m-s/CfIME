@@ -4,8 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kingzcheung.xime.settings.DictEntry
+import com.kingzcheung.xime.settings.NoCodePhraseStore
 import com.kingzcheung.xime.settings.PersonalDictManager
+import com.kingzcheung.xime.settings.PhraseGroup
+import com.kingzcheung.xime.settings.PhraseGroups
 import com.kingzcheung.xime.settings.PhraseLineBreaks
+import com.kingzcheung.xime.settings.PhraseSave
 import com.kingzcheung.xime.rime.RimeConfigHelper
 import com.kingzcheung.xime.rime.RimeEngine
 import kotlinx.coroutines.Dispatchers
@@ -15,16 +19,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 data class CustomPhraseUiState(
+    /** 短语表的行在前、没填编码的在后（后者的 code 是空串，见 [codedCount]）。 */
     val entries: List<DictEntry> = emptyList(),
-    val filteredEntries: List<DictEntry> = emptyList(),
+    /** 前几条是短语表的行；这之后的是没填编码的（旁挂文件）。 */
+    val codedCount: Int = 0,
+    /** 列表里的组：内容相同的行合成一组，编辑、删除都按组来（见 [PhraseGroups.group]）。 */
+    val groups: List<PhraseGroup> = emptyList(),
+    val filteredGroups: List<PhraseGroup> = emptyList(),
     val searchQuery: String = "",
     val isLoading: Boolean = true,
     val showAddDialog: Boolean = false,
     val showEditDialog: Boolean = false,
-    val editIndex: Int = -1,
+    /** 正在编辑的那一组占的行（在 [entries] 里的位置）；空＝没在编辑。 */
+    val editRows: List<Int> = emptyList(),
+    /** 正在编辑的这组有没有编码：没有的话权重和固定位不显示（它的编码是按读音算的）。 */
+    val editCoded: Boolean = false,
     val editWord: String = "",
     val editCode: String = "",
     val editWeight: String = "",
@@ -67,19 +78,22 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
     private fun loadEntries() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            val entries = withContext(Dispatchers.IO) {
-                PersonalDictManager.loadCustomPhrases(context, schemaId)
+            val (coded, noCode) = withContext(Dispatchers.IO) {
+                PersonalDictManager.loadCustomPhrases(context, schemaId) to NoCodePhraseStore.load(context)
             }
+            val entries = coded + noCode.map { DictEntry(it, "") }
             _uiState.update {
-                it.copy(
-                    entries = entries,
-                    filteredEntries = filterEntries(entries, ""),
-                    searchQuery = "",
-                    isLoading = false
-                )
+                it.copy(isLoading = false, searchQuery = "").withEntries(entries, coded.size)
             }
             loadPins()
         }
+    }
+
+    /** 换了一份列表：重新分组，搜索框里的字照旧。 */
+    private fun CustomPhraseUiState.withEntries(entries: List<DictEntry>, codedCount: Int): CustomPhraseUiState {
+        val groups = PhraseGroups.group(entries, codedCount)
+        return copy(entries = entries, codedCount = codedCount, groups = groups,
+            filteredGroups = PhraseGroups.search(groups, searchQuery))
     }
 
     /** 固定的词从引擎读（cyime_pins.txt 由引擎管，长按固定和这里改的是同一份）。读不到就空着。 */
@@ -98,25 +112,46 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
 
     private fun pinKey(code: String) = code.trim().filterNot { it == ' ' || it == '\'' }
 
-    /** 这条短语现在固定在第几位（按原编码查）；没固定是 null。 */
-    private fun placeOf(entry: DictEntry): Int? =
-        _uiState.value.pins.firstOrNull { it.word == entry.word && it.code == pinKey(entry.code) }?.place?.takeIf { it > 0 }
+    /** 这一组的编码里有没有固定过（按编码查固定的词）；没固定过是 false。 */
+    private fun isPinned(word: String?, codes: List<String>): Boolean {
+        if (word == null) return false
+        val pins = _uiState.value.pins
+        return codes.any { code -> pins.any { it.word == word && it.code == pinKey(code) } }
+    }
+
+    /** 这条短语现在固定在第几位（按第一个编码查）；没固定是 null。 */
+    private fun placeOf(word: String, code: String?): Int? {
+        if (code == null) return null
+        val key = pinKey(code)
+        return _uiState.value.pins.firstOrNull { it.word == word && it.code == key }?.place?.takeIf { it > 0 }
+    }
 
     /**
-     * 短语的「固定在第几位」：旧的那条（改了或删了）在各键盘编码下的固定先取消，新的有位置就按各键盘编码固定。
+     * 这一组的「固定在第几位」：旧的（改了或删了）在各键盘编码下的固定先取消，新的有位置就按每个编码固定。
      * 没有填过位置的短语不碰引擎。
      */
-    private suspend fun applyPlace(old: DictEntry?, new: DictEntry?, place: Int?) {
-        val oldPinned = old != null && placeOf(old) != null
-        if (!oldPinned && (new == null || place == null)) return
+    private suspend fun applyPlace(
+        oldWord: String?,
+        oldCodes: List<String>,
+        newWord: String?,
+        newCodes: List<String>,
+        place: Int?,
+    ) {
+        val oldPinned = isPinned(oldWord, oldCodes)
+        val pinning = newWord != null && place != null && newCodes.isNotEmpty()
+        if (!oldPinned && !pinning) return
         withContext(Dispatchers.IO) {
             try {
                 if (!RimeConfigHelper.prepareEngine(context)) return@withContext
                 val engine = RimeEngine.getInstance()
-                if (old != null && oldPinned)
-                    PersonalDictManager.phraseTypedCodes(context, old.code).forEach { engine.unpinCode(it, old.word) }
-                if (new != null && place != null)
-                    PersonalDictManager.phraseTypedCodes(context, new.code).forEach { engine.pinCode(it, new.word, place) }
+                if (oldWord != null && oldPinned)
+                    oldCodes.forEach { code ->
+                        PersonalDictManager.phraseTypedCodes(context, code).forEach { engine.unpinCode(it, oldWord) }
+                    }
+                if (newWord != null && place != null)
+                    newCodes.forEach { code ->
+                        PersonalDictManager.phraseTypedCodes(context, code).forEach { engine.pinCode(it, newWord, place) }
+                    }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {}
@@ -138,21 +173,43 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * 把算好的结果写回两个文件：短语表变了才重写、才重新部署（和以前改编码之后一样），旁挂文件变了才重写。
+     * 返回 [word] 这一组保存后的样子（删光了就是 null）。
+     */
+    private suspend fun applySave(state: CustomPhraseUiState, save: PhraseSave, word: String): PhraseGroup? {
+        val oldCoded = state.entries.take(state.codedCount)
+        val oldNoCode = state.entries.drop(state.codedCount).map { it.word }
+        val tableChanged = save.coded != oldCoded
+        val fileChanged = save.noCode != oldNoCode
+        if (tableChanged || fileChanged) {
+            withContext(Dispatchers.IO) {
+                if (tableChanged) PersonalDictManager.saveCustomPhrases(context, schemaId, save.coded)
+                if (fileChanged) NoCodePhraseStore.save(context, save.noCode)
+            }
+            val entries = save.coded + save.noCode.map { DictEntry(it, "") }
+            _uiState.update { it.withEntries(entries, save.coded.size) }
+        }
+        if (tableChanged) withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
+        return _uiState.value.groups.firstOrNull { it.word == word }
+    }
+
+    /**
+     * 加一条短语。编码框里可以用斜杠分隔写多个编码，它们都进短语表，共用一个内容。
+     * 编码留空就是不填编码的短语：只有内容，靠读音进候选，写进旁挂文件（[NoCodePhraseStore]）。
+     * 内容已经有的，新编码并进那一组，原来的编码不丢。
+     */
     fun addEntry(word: String, code: String, weight: Int? = null, place: Int? = null) {
         val trimmedWord = word.trim()
-        val trimmedCode = code.trim()
-        if (trimmedWord.isEmpty() || trimmedCode.isEmpty()) return
+        if (trimmedWord.isEmpty()) return
+        val stored = PhraseLineBreaks.stored(trimmedWord)
+        val codes = PhraseGroups.splitCodes(code)
         viewModelScope.launch {
-            val current = _uiState.value.entries
-            val entry = DictEntry(PhraseLineBreaks.stored(trimmedWord), trimmedCode, weight)
-            val updated = current + entry
-            withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, updated) }
-            _uiState.update {
-                val query = it.searchQuery
-                it.copy(entries = updated, filteredEntries = filterEntries(updated, query))
-            }
-            withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
-            applyPlace(null, entry, place)
+            val state = _uiState.value
+            val before = state.groups.firstOrNull { it.word == stored }
+            val save = PhraseGroups.add(state.entries, state.codedCount, stored, codes, weight)
+            val after = applySave(state, save, stored) ?: return@launch
+            applyPlace(before?.word, before?.codes.orEmpty(), after.word, after.codes, place)
         }
     }
 
@@ -168,12 +225,15 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
                 _uiState.update { it.copy(importMessage = "无法打开文件") }
                 return@launch
             }
-            val current = _uiState.value.entries
+            val state = _uiState.value
+            val current = state.entries.take(state.codedCount)
             val added = com.kingzcheung.xime.settings.PhraseImport.merge(current, result.entries)
             if (added.isNotEmpty()) {
-                val updated = current + added
-                withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, updated) }
-                _uiState.update { it.copy(entries = updated, filteredEntries = filterEntries(updated, it.searchQuery)) }
+                val coded = current + added
+                withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, coded) }
+                _uiState.update {
+                    it.withEntries(coded + it.entries.drop(it.codedCount), coded.size)
+                }
                 withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
             }
             _uiState.update {
@@ -183,47 +243,37 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun updateEntry(index: Int, word: String, code: String, weight: Int? = null, place: Int? = null) {
+    /**
+     * 编辑这一组：编码以框里填的为准（覆盖，不是并集）。框里清空就变成无编码短语，搬进旁挂文件；
+     * 原来无编码的填上编码就搬进短语表。权重按一个值写到这一组的每一行，固定位写到每个编码上。
+     */
+    fun updateGroup(rows: List<Int>, word: String, code: String, weight: Int? = null, place: Int? = null) {
         val trimmedWord = word.trim()
-        val trimmedCode = code.trim()
-        if (trimmedWord.isEmpty() || trimmedCode.isEmpty()) return
+        if (trimmedWord.isEmpty()) return
+        val stored = PhraseLineBreaks.stored(trimmedWord)
+        val codes = PhraseGroups.splitCodes(code)
         viewModelScope.launch {
-            val current = _uiState.value.entries.toMutableList()
-            if (index < 0 || index >= current.size) return@launch
-            val old = current[index]
-            val entry = DictEntry(PhraseLineBreaks.stored(trimmedWord), trimmedCode, weight)
-            current[index] = entry
-            withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, current) }
-            _uiState.update {
-                val query = it.searchQuery
-                it.copy(entries = current, filteredEntries = filterEntries(current, query))
-            }
-            withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
-            applyPlace(old, entry, place)
+            val state = _uiState.value
+            val old = state.groups.firstOrNull { it.rows == rows } ?: return@launch
+            val save = PhraseGroups.rewrite(state.entries, state.codedCount, old.rows, stored, codes, weight)
+            val after = applySave(state, save, stored) ?: return@launch
+            applyPlace(old.word, old.codes, after.word, after.codes, place)
         }
     }
 
-    fun deleteEntry(index: Int) {
+    /** 删除整组：短语表和旁挂文件里属于这一组的行都删掉。 */
+    fun deleteGroup(rows: List<Int>) {
         viewModelScope.launch {
-            val current = _uiState.value.entries.toMutableList()
-            if (index < 0 || index >= current.size) return@launch
-            val old = current.removeAt(index)
-            withContext(Dispatchers.IO) { PersonalDictManager.saveCustomPhrases(context, schemaId, current) }
-            _uiState.update {
-                val query = it.searchQuery
-                it.copy(entries = current, filteredEntries = filterEntries(current, query))
-            }
-            withContext(Dispatchers.IO) { PersonalDictManager.applyCustomPhrases(context, schemaId) }
-            applyPlace(old, null, null)
+            val state = _uiState.value
+            val old = state.groups.firstOrNull { it.rows == rows } ?: return@launch
+            applySave(state, PhraseGroups.remove(state.entries, state.codedCount, old.rows), old.word)
+            applyPlace(old.word, old.codes, null, emptyList(), null)
         }
     }
 
     fun setSearchQuery(query: String) {
         _uiState.update {
-            it.copy(
-                searchQuery = query,
-                filteredEntries = filterEntries(it.entries, query)
-            )
+            it.copy(searchQuery = query, filteredGroups = PhraseGroups.search(it.groups, query))
         }
     }
 
@@ -232,7 +282,8 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun showAddDialog() {
-        _uiState.update { it.copy(showAddDialog = true, editWord = "", editCode = "", editWeight = "", editPlace = "", editIndex = -1) }
+        _uiState.update { it.copy(showAddDialog = true, editWord = "", editCode = "", editWeight = "", editPlace = "",
+            editRows = emptyList(), editCoded = true) }
     }
 
     fun hideAddDialog() {
@@ -247,14 +298,16 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(showEditDialog = false) }
     }
 
-    fun setEditing(index: Int, entry: DictEntry) {
+    /** 编辑框里放这一组的全部编码（斜杠并排）和第一个编码的权重、固定位。 */
+    fun setEditing(group: PhraseGroup) {
         _uiState.update { it.copy(
-            editIndex = index,
+            editRows = group.rows,
+            editCoded = group.coded,
             // 编辑框里是真的换行，存的时候再换成 U+2028。
-            editWord = PhraseLineBreaks.typed(entry.word),
-            editCode = entry.code,
-            editWeight = entry.weight?.toString() ?: "",
-            editPlace = placeOf(entry)?.toString() ?: ""
+            editWord = PhraseLineBreaks.typed(group.word),
+            editCode = group.codeText,
+            editWeight = group.weight?.toString() ?: "",
+            editPlace = placeOf(group.word, group.codes.firstOrNull())?.toString() ?: ""
         ) }
     }
 
@@ -272,15 +325,5 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
 
     fun setEditPlace(place: String) {
         _uiState.update { it.copy(editPlace = place.filter(Char::isDigit).take(2)) }
-    }
-
-    private fun filterEntries(entries: List<DictEntry>, query: String): List<DictEntry> {
-        if (query.isEmpty()) return entries
-        val lowerQuery = query.lowercase(Locale.ROOT)
-        return entries.filter {
-            it.word.contains(query) ||
-                it.code.contains(query, ignoreCase = true) ||
-                it.code.lowercase(Locale.ROOT).contains(lowerQuery)
-        }
     }
 }

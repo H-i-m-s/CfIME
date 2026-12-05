@@ -179,16 +179,15 @@ private fun CustomPhraseTabContent(
             uiState.isLoading -> item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
-            uiState.entries.isEmpty() -> item { DictionaryEmptyLine("还没有短语，点 + 添加") }
-            uiState.filteredEntries.isEmpty() -> item { DictionaryEmptyLine("没有找到") }
-            else -> itemsIndexed(uiState.filteredEntries, key = { i, _ -> "cp_$i" }) { row, entry ->
-                // filteredEntries is a view of entries; edit and delete act on the entry's own position.
-                val index = uiState.entries.indexOf(entry)
-                SettingsGroupRow(row, uiState.filteredEntries.size) {
-                    val shownWord = com.kingzcheung.xime.settings.PhraseLineBreaks.shown(entry.word)
-                    SettingsListRow(shownWord, entry.code,
-                        Modifier.clickable { viewModel.setEditing(index, entry); viewModel.showEditDialog() }) {
-                        IconButton(onClick = { viewModel.deleteEntry(index) }) {
+            uiState.groups.isEmpty() -> item { DictionaryEmptyLine("还没有短语，点 + 添加") }
+            uiState.filteredGroups.isEmpty() -> item { DictionaryEmptyLine("没有找到") }
+            else -> itemsIndexed(uiState.filteredGroups, key = { _, group -> "cp_${group.word}" }) { row, group ->
+                // 一条是一组：同内容的行合成一条，编码斜杠并排。编辑、删除按组自己带着的行走，不用组的序号。
+                SettingsGroupRow(row, uiState.filteredGroups.size) {
+                    val shownWord = com.kingzcheung.xime.settings.PhraseLineBreaks.shown(group.word)
+                    SettingsListRow(shownWord, group.codeText,
+                        Modifier.clickable { viewModel.setEditing(group); viewModel.showEditDialog() }) {
+                        IconButton(onClick = { viewModel.deleteGroup(group.rows) }) {
                             Icon(Icons.Default.Delete, contentDescription = "删除$shownWord",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -237,11 +236,13 @@ private fun CustomPhraseTabContent(
             code = uiState.editCode,
             weight = uiState.editWeight,
             place = uiState.editPlace,
+            // 无编码的组只填内容和编码（填了编码就搬进短语表）：权重、固定位本来就没地方写。
+            showExtras = uiState.editCoded,
             onWordChange = viewModel::setEditWord,
             onCodeChange = viewModel::setEditCode,
             onWeightChange = viewModel::setEditWeight,
             onPlaceChange = viewModel::setEditPlace,
-            onConfirm = { viewModel.updateEntry(uiState.editIndex, uiState.editWord, uiState.editCode,
+            onConfirm = { viewModel.updateGroup(uiState.editRows, uiState.editWord, uiState.editCode,
                 uiState.editWeight.toIntOrNull(), phrasePlace(uiState.editPlace)); viewModel.hideEditDialog() },
             onDismiss = viewModel::hideEditDialog,
         )
@@ -262,6 +263,8 @@ private fun PhraseEditDialog(
     onPlaceChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** 显示权重和「固定在第几位」：无编码的组不显示，它的编码是按读音算的，这两项没有地方写。 */
+    showExtras: Boolean = true,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -276,20 +279,24 @@ private fun PhraseEditDialog(
             // 短语可以多行（发票抬头、地址）：回车换行，粘贴多行原样保留。
             OutlinedTextField(value = word, onValueChange = onWordChange,
                 label = { Text("短语") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+            // 编码可以留空，也可以写多个（斜杠分隔）：留空的靠读音进候选，保存时写进另一份文件。
             OutlinedTextField(value = code, onValueChange = onCodeChange,
-                label = { Text("编码，例如 dz") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = weight, onValueChange = onWeightChange,
-                label = { Text("排序(可不填，数字大的在前)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            // 搜狗「zm,1=」那样指定第几位：锁在这个位置，别的词照常学习；各键盘按自己打出的编码固定。
-            OutlinedTextField(value = place, onValueChange = onPlaceChange,
-                label = { Text("固定在第几位(可不填，1–$MAX_PHRASE_PLACE)") }, singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth())
+                label = { Text("编码") }, placeholder = { Text("留空则按短语读音匹配，多个以 / 分隔") },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (showExtras) {
+                OutlinedTextField(value = weight, onValueChange = onWeightChange,
+                    label = { Text("排序(可不填，数字大的在前)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                // 搜狗「zm,1=」那样指定第几位：锁在这个位置，别的词照常学习；各键盘按自己打出的编码固定。
+                OutlinedTextField(value = place, onValueChange = onPlaceChange,
+                    label = { Text("固定在第几位(可不填，1–$MAX_PHRASE_PLACE)") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = onConfirm, enabled = word.isNotBlank() && code.isNotBlank()) { Text("保存") }
+                Button(onClick = onConfirm, enabled = word.isNotBlank()) { Text("保存") }
             }
             Spacer(Modifier.height(8.dp))
         }

@@ -305,7 +305,7 @@ private fun LayoutDisplayPage(
                     // 打数字出短语（别人请求；11-24 起默认开）：见 service/DigitPhrases.kt。
                     var digitPhrases by remember { mutableStateOf(com.kingzcheung.xime.service.DigitPhrases.isEnabled(context)) }
                     SettingsToggleItem(Icons.TwoTone.Dialpad, "数字出短语",
-                        "打数字时，候选里给出编码相符的「我的短语」",
+                        "数字对得上编码开头时给出「我的短语」，打几位在「短语匹配长度」里调",
                         checked = digitPhrases, onCheckedChange = {
                             digitPhrases = it
                             com.kingzcheung.xime.service.DigitPhrases.setEnabled(context, it)

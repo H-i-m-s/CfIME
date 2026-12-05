@@ -2096,6 +2096,7 @@ fun KeyboardView(
                     actionsEnabled = bottomLiftActionsOn,
                     leftAction = inputPreferences.bottomLiftLeftAction,
                     rightAction = inputPreferences.bottomLiftRightAction,
+                    sidePaddingDp = inputPreferences.bottomLiftSidePadding,
                     leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
                     rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
                     textColor = keyTextColor,

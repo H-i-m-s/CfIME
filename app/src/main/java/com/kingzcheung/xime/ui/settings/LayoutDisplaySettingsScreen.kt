@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,9 +10,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.twotone.Reorder
 import androidx.compose.material.icons.twotone.VerticalAlignBottom
 import androidx.compose.material.icons.twotone.Keyboard
 import androidx.compose.material.icons.twotone.Lightbulb
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,15 +64,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MAX
+import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MIN
 import com.kingzcheung.xime.ui.keyboard.BottomLiftAction
+import com.kingzcheung.xime.ui.keyboard.DEFAULT_BOTTOM_LIFT_SIDE_PADDING
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.bottomLiftIcon
+import com.kingzcheung.xime.ui.keyboard.normalizeBottomLiftSidePadding
+import kotlin.math.roundToInt
 
 /** 「键盘布局」里各布局一行的图标：26 键用键盘，九键与 14 键用拨号盘，滑行输入用手势。 */
 private val LayoutInputCategory.icon: androidx.compose.ui.graphics.vector.ImageVector
@@ -907,6 +932,11 @@ private fun FixedBottomCalibrationSettings() {
                 .getString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null),
             BottomLiftAction.CLIPBOARD))
     }
+    // 两侧边距：拖动时只动本地，松手才写设置（见下面的滑条）。
+    var bottomLiftSidePadding by remember(context) {
+        mutableIntStateOf(normalizeBottomLiftSidePadding(SettingsPreferences.getPrefsPublic(context)
+            .getInt(KeyboardInputPreferences.BOTTOM_LIFT_SIDE_PADDING_KEY, DEFAULT_BOTTOM_LIFT_SIDE_PADDING)))
+    }
     DisposableEffect(context) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -927,6 +957,11 @@ private fun FixedBottomCalibrationSettings() {
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY) {
                 bottomLiftRightAction = BottomLiftAction.fromId(
                     prefs.getString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD)
+            }
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_SIDE_PADDING_KEY) {
+                bottomLiftSidePadding = normalizeBottomLiftSidePadding(
+                    prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_SIDE_PADDING_KEY,
+                        DEFAULT_BOTTOM_LIFT_SIDE_PADDING))
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -1001,35 +1036,38 @@ private fun FixedBottomCalibrationSettings() {
         }
         if (bottomLiftActions) {
             HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
-            BottomLiftActionPicker(
-                title = "左侧按钮功能",
-                anchor = "底部留白左侧按钮功能",
-                selected = bottomLiftLeftAction,
-                tagPrefix = "bottom-lift-left-action",
-                onSelect = { action ->
-                    val prefs = SettingsPreferences.getPrefsPublic(context)
-                    prefs.edit()
-                        .putString(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, action.id)
-                        .putInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY,
-                            prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0) + 1)
+            // 两组胶囊换成「留白条预览 + 气泡 + 两侧边距滑条」：预览里的两枚圆就是选功能的入口，
+            // 边距滑条拖哪里，预览里的圆就在哪里。
+            BottomLiftStripSettings(
+                leftAction = bottomLiftLeftAction,
+                rightAction = bottomLiftRightAction,
+                sidePadding = bottomLiftSidePadding,
+                onSidePaddingChange = { bottomLiftSidePadding = it },
+                onSidePaddingCommit = {
+                    SettingsPreferences.getPrefsPublic(context).edit()
+                        .putInt(KeyboardInputPreferences.BOTTOM_LIFT_SIDE_PADDING_KEY,
+                            normalizeBottomLiftSidePadding(bottomLiftSidePadding))
                         .apply()
-                    bottomLiftLeftAction = action
                 },
-            )
-            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
-            BottomLiftActionPicker(
-                title = "右侧按钮功能",
-                anchor = "底部留白右侧按钮功能",
-                selected = bottomLiftRightAction,
-                tagPrefix = "bottom-lift-right-action",
-                onSelect = { action ->
+                onSelect = { side, action ->
                     val prefs = SettingsPreferences.getPrefsPublic(context)
-                    prefs.edit()
-                        .putString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, action.id)
-                        .putInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY,
-                            prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0) + 1)
-                        .apply()
-                    bottomLiftRightAction = action
+                    val editor = prefs.edit()
+                    // 换功能各自记一代，键盘进主键盘时据此把新的长按用法提醒一次（与原来两组胶囊一样）。
+                    when (side) {
+                        BottomLiftSide.LEFT -> {
+                            editor.putString(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY, action.id)
+                                .putInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY,
+                                    prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_LEFT_HINT_GEN_KEY, 0) + 1)
+                            bottomLiftLeftAction = action
+                        }
+                        BottomLiftSide.RIGHT -> {
+                            editor.putString(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_ACTION_KEY, action.id)
+                                .putInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY,
+                                    prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_RIGHT_HINT_GEN_KEY, 0) + 1)
+                            bottomLiftRightAction = action
+                        }
+                    }
+                    editor.apply()
                 },
             )
         }
@@ -1050,43 +1088,307 @@ private fun FixedBottomCalibrationSettings() {
     }
 }
 
-/** 「底部留白校准」里左右两个按钮的功能：四个圆角胶囊，选中的用主色填充、文字用主色上的前景色。 */
+/** 留白条左右两侧：气泡一次只开一边。 */
+private enum class BottomLiftSide { LEFT, RIGHT }
+
+/** 预览条高度写死 56dp：设置页看不见真键盘，不跟用户实际拖出的留白高度走（那个可能只有几 dp）。 */
+private val BOTTOM_LIFT_PREVIEW_HEIGHT = 56.dp
+/** 预览里圆按钮与图标的直径。 */
+private val BOTTOM_LIFT_PREVIEW_BUTTON = 44.dp
+private val BOTTOM_LIFT_PREVIEW_ICON = 22.dp
+/** 气泡宽度、尖角尺寸、尖角与圆的间距、气泡离屏幕边的最小距离。 */
+private val BOTTOM_LIFT_BUBBLE_WIDTH = 176.dp
+private val BUBBLE_ARROW_WIDTH = 14.dp
+private val BUBBLE_ARROW_HEIGHT = 8.dp
+private val BUBBLE_GAP = 6.dp
+private val BUBBLE_SCREEN_MARGIN = 8.dp
+/** 气泡里一行的高度；卡片高度写死（四行 + 上下内边距），才能在组合阶段算出它放不放得下。 */
+private val BUBBLE_ROW_HEIGHT = 40.dp
+private val BUBBLE_CARD_HEIGHT = BUBBLE_ROW_HEIGHT * 4f + 12.dp
+/** 尖角离开气泡靠内那一端的距离：正好对着 44dp 圆的中心。 */
+private val BUBBLE_ARROW_INSET = 30.dp
+
+/**
+ * 「底部留白快捷按钮」开关下面那一块：留白条预览、选功能的气泡、两侧边距滑条。
+ * 哪一边的气泡开着由这里管，预览只负责画两枚圆并把点击报上来。
+ */
 @Composable
-private fun BottomLiftActionPicker(
-    title: String,
-    anchor: String,
-    selected: BottomLiftAction,
-    tagPrefix: String,
-    onSelect: (BottomLiftAction) -> Unit,
+private fun BottomLiftStripSettings(
+    leftAction: BottomLiftAction,
+    rightAction: BottomLiftAction,
+    sidePadding: Int,
+    onSidePaddingChange: (Int) -> Unit,
+    onSidePaddingCommit: () -> Unit,
+    onSelect: (BottomLiftSide, BottomLiftAction) -> Unit,
 ) {
+    var openSide by remember { mutableStateOf<BottomLiftSide?>(null) }
     Column(
-        Modifier.fillMaxWidth().settingsSearchAnchor(anchor, bleed = 16.dp, bleedVertical = 6.dp)
-            .padding(start = 32.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BottomLiftAction.entries.forEach { action ->
-                val active = selected == action
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (active) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
-                    modifier = Modifier.weight(1f).testTag("$tagPrefix:${action.id}")
-                        .clickable { if (!active) onSelect(action) },
-                ) {
-                    Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            action.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+        BottomLiftStripPreview(
+            leftAction = leftAction,
+            rightAction = rightAction,
+            sidePadding = sidePadding,
+            openSide = openSide,
+            onOpen = { side -> openSide = side },
+            onDismiss = { openSide = null },
+            onSelect = { side, action ->
+                onSelect(side, action)
+                openSide = null
+            },
+        )
+        BottomLiftSidePaddingSlider(sidePadding, onSidePaddingChange, onSidePaddingCommit)
+    }
+}
+
+/** 留白条示意：一条定高的横向区域，两枚圆按当前边距靠向两端，圆就是选功能的入口。 */
+@Composable
+private fun BottomLiftStripPreview(
+    leftAction: BottomLiftAction,
+    rightAction: BottomLiftAction,
+    sidePadding: Int,
+    openSide: BottomLiftSide?,
+    onOpen: (BottomLiftSide) -> Unit,
+    onDismiss: () -> Unit,
+    onSelect: (BottomLiftSide, BottomLiftAction) -> Unit,
+) {
+    val padding = sidePadding.coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX).dp
+    Box(
+        Modifier.fillMaxWidth().height(BOTTOM_LIFT_PREVIEW_HEIGHT).testTag("bottom-lift-strip-preview")
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
+            .padding(horizontal = padding),
+    ) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            BottomLiftStripCircle(
+                action = leftAction,
+                side = BottomLiftSide.LEFT,
+                searchAnchor = "底部留白左侧按钮功能",
+                testTag = "bottom-lift-preview-left",
+                bubbleOpen = openSide == BottomLiftSide.LEFT,
+                onClick = { onOpen(BottomLiftSide.LEFT) },
+                onDismiss = onDismiss,
+                onPick = { onSelect(BottomLiftSide.LEFT, it) },
+            )
+            BottomLiftStripCircle(
+                action = rightAction,
+                side = BottomLiftSide.RIGHT,
+                searchAnchor = "底部留白右侧按钮功能",
+                testTag = "bottom-lift-preview-right",
+                bubbleOpen = openSide == BottomLiftSide.RIGHT,
+                onClick = { onOpen(BottomLiftSide.RIGHT) },
+                onDismiss = onDismiss,
+                onPick = { onSelect(BottomLiftSide.RIGHT, it) },
+            )
+        }
+    }
+}
+
+/** 预览里的一枚圆：画图标，点一下开气泡；气泡以这枚圆的实测位置为锚点。 */
+@Composable
+private fun BottomLiftStripCircle(
+    action: BottomLiftAction,
+    side: BottomLiftSide,
+    searchAnchor: String,
+    testTag: String,
+    bubbleOpen: Boolean,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit,
+    onPick: (BottomLiftAction) -> Unit,
+) {
+    // 圆在窗口里的实测位置：气泡据此算放在上方还是下方，也靠它对着圆心。
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        modifier = Modifier.settingsSearchAnchor(searchAnchor, bleed = 6.dp, bleedVertical = 6.dp)
+            .size(BOTTOM_LIFT_PREVIEW_BUTTON)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(role = Role.Button, onClick = onClick)
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = action.bottomLiftIcon,
+            contentDescription = action.label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(BOTTOM_LIFT_PREVIEW_ICON),
+        )
+        if (bubbleOpen) {
+            BottomLiftActionBubble(selected = action, side = side, anchorBounds = bounds,
+                onPick = onPick, onDismiss = onDismiss)
+        }
+    }
+}
+
+/**
+ * 气泡的定位：尖角对着圆的中心，气泡往屏内那一侧伸；左右不出屏，竖直不出屏。
+ * 放在圆的上面还是下面由调用方算好传进来（气泡高度是定值，算得准）。
+ */
+private class BottomLiftBubblePosition(
+    private val gapPx: Int,
+    private val marginPx: Int,
+    private val arrowInsetPx: Float,
+    private val placedAbove: Boolean,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val anchorCenterX = (anchorBounds.left + anchorBounds.right) / 2f
+        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        val x = (anchorCenterX - arrowInsetPx).roundToInt().coerceIn(marginPx, maxX)
+        val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+        val y = if (placedAbove) anchorBounds.top - popupContentSize.height - gapPx
+        else anchorBounds.bottom + gapPx
+        return IntOffset(x, y.coerceIn(marginPx, maxY))
+    }
+}
+
+/** 气泡尖角：朝下就是气泡在圆上方，朝上就是放到了下方。 */
+@Composable
+private fun BottomLiftBubbleArrow(pointingDown: Boolean, color: Color, centerXPx: Float) {
+    val density = LocalDensity.current
+    val widthPx = with(density) { BUBBLE_ARROW_WIDTH.toPx() }
+    val bubbleWidthPx = with(density) { BOTTOM_LIFT_BUBBLE_WIDTH.toPx() }
+    val left = (centerXPx - widthPx / 2f).coerceIn(0f, (bubbleWidthPx - widthPx).coerceAtLeast(0f))
+    Box(Modifier.fillMaxWidth().height(BUBBLE_ARROW_HEIGHT)) {
+        Canvas(Modifier.size(BUBBLE_ARROW_WIDTH, BUBBLE_ARROW_HEIGHT).offset { IntOffset(left.roundToInt(), 0) }) {
+            val path = Path().apply {
+                if (pointingDown) {
+                    moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2f, size.height)
+                } else {
+                    moveTo(0f, size.height); lineTo(size.width, size.height); lineTo(size.width / 2f, 0f)
+                }
+                close()
+            }
+            drawPath(path, color)
+        }
+    }
+}
+
+/**
+ * 选功能的气泡：点某一枚圆就在它上方弹出（上方放不下就翻到下方），竖排每行「图标 + 功能名」，
+ * 当前项主色底、右侧打勾。用弹窗（Popup）画，不会被列表的裁剪截掉，点外面或按返回就关。
+ */
+@Composable
+private fun BottomLiftActionBubble(
+    selected: BottomLiftAction,
+    side: BottomLiftSide,
+    anchorBounds: Rect,
+    onPick: (BottomLiftAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val gapPx = with(density) { BUBBLE_GAP.roundToPx() }
+    val marginPx = with(density) { BUBBLE_SCREEN_MARGIN.roundToPx() }
+    // 尖角对着圆心：圆在左侧就靠气泡左端，在右侧就靠右端，气泡往屏内伸，不会伸到屏外。
+    val arrowInsetPx = with(density) {
+        (if (side == BottomLiftSide.LEFT) BUBBLE_ARROW_INSET else BOTTOM_LIFT_BUBBLE_WIDTH - BUBBLE_ARROW_INSET).toPx()
+    }
+    // 卡片高度是定值，上方放不下就放到圆下面。锚点还没量到时先按上方放。
+    val bubbleHeightPx = with(density) { (BUBBLE_CARD_HEIGHT + BUBBLE_ARROW_HEIGHT).toPx() }
+    val placedAbove = anchorBounds == Rect.Zero || anchorBounds.top - gapPx - bubbleHeightPx >= marginPx
+    val position = remember(gapPx, marginPx, arrowInsetPx, placedAbove) {
+        BottomLiftBubblePosition(gapPx, marginPx, arrowInsetPx, placedAbove)
+    }
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    Popup(
+        popupPositionProvider = position,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = false, dismissOnBackPress = true,
+            dismissOnClickOutside = true, clippingEnabled = false),
+    ) {
+        Column(Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH)) {
+            if (!placedAbove) BottomLiftBubbleArrow(pointingDown = false, color = surfaceColor, centerXPx = arrowInsetPx)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = surfaceColor,
+                shadowElevation = 6.dp,
+                modifier = Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH).height(BUBBLE_CARD_HEIGHT)
+                    .testTag("bottom-lift-action-bubble"),
+            ) {
+                Column(Modifier.padding(6.dp)) {
+                    BottomLiftAction.entries.forEach { action ->
+                        val isSelected = action == selected
+                        Row(
+                            Modifier.fillMaxWidth().weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(if (isSelected) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier)
+                                .clickable(role = Role.Button) { onPick(action) }
+                                .testTag("bottom-lift-bubble:${action.id}")
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = action.bottomLiftIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                action.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
+            if (placedAbove) BottomLiftBubbleArrow(pointingDown = true, color = surfaceColor, centerXPx = arrowInsetPx)
+        }
+    }
+}
+
+/** 两侧边距：标题行右侧写当前值，滑条 4–96 逐 1dp，拖动实时改预览，松手才写设置。 */
+@Composable
+private fun BottomLiftSidePaddingSlider(
+    value: Int,
+    onChange: (Int) -> Unit,
+    onCommit: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().settingsSearchAnchor("两侧边距", bleed = 16.dp, bleedVertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("两侧边距", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("$value dp", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("上面两枚圆离键盘左右两边的距离", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX)) },
+            onValueChangeFinished = onCommit,
+            valueRange = BOTTOM_LIFT_SIDE_PADDING_MIN.toFloat()..BOTTOM_LIFT_SIDE_PADDING_MAX.toFloat(),
+            // 4–96 逐 1dp：中间的档数是「跨度 − 1」，默认 15 刚好落在格子上。
+            steps = BOTTOM_LIFT_SIDE_PADDING_MAX - BOTTOM_LIFT_SIDE_PADDING_MIN - 1,
+            modifier = Modifier.testTag("bottom-lift-side-padding"),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("贴边 4", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("靠中间 96", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

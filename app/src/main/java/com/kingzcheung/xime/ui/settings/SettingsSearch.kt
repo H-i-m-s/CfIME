@@ -226,6 +226,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
             "底部留白 左侧按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
         SettingsSearchEntry("底部留白右侧按钮功能", layouts, layoutPage("bottom_gap"),
             "底部留白 右侧按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
+        SettingsSearchEntry("两侧边距", layouts, layoutPage("bottom_gap"),
+            "边距 间距 左右 位置 按钮间距 底部留白 留白条 圆按钮 左右边距 两边 靠边 靠中间"),
         SettingsSearchEntry("底部位置", layouts, layoutPage("bottom_gap"), "手势导航时键盘贴底 贴到最底 留出导航按钮 切换输入法按钮 收起键盘按钮 键盘底部留白 下边距 底部空白 贴到底 手势导航栏 忽略窗口边衬区 忽略系统窗口边衬区 边衬区 insets 全面屏手势 底部高度"),
         page("底部留白校准", layouts, layoutPage("bottom_gap"), "底部空白 多一行 全面屏手势 导航栏 挡住 按键重叠 底边拖不动 调低 抬高 恢复系统建议"),
         page("工具栏与菜单排列", layouts, SettingsRoutes.ToolbarArrange, "工具栏 菜单 排列 顺序 入口 图标 按钮 自定义工具栏"),

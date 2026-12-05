@@ -60,8 +60,6 @@ import kotlin.math.roundToInt
 
 /** 留白高到这个程度才放得下左右快捷按钮（再矮就还是纯留白）。 */
 internal const val BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP = 28
-/** 按钮离键盘左右两侧的边距。 */
-private const val BOTTOM_LIFT_SIDE_PADDING_DP = 15f
 /** 按钮热区宽度；高度占满整条留白。 */
 private const val BOTTOM_LIFT_BUTTON_WIDTH_DP = 54f
 /** 图标最大边长；留白更矮时按留白高度的 72% 缩。 */
@@ -76,6 +74,15 @@ internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): Stri
     BottomLiftAction.CLIPBOARD -> "长按进入常用语"
     BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
 }
+
+/** 这个功能在留白条上画的图标：键盘上的按钮与设置页的预览、气泡共用，换样式只改这一处。 */
+internal val BottomLiftAction.bottomLiftIcon: ImageVector
+    get() = when (this) {
+        BottomLiftAction.LANGUAGE -> Icons.Default.Language
+        BottomLiftAction.CLIPBOARD -> ToolbarButton.CLIPBOARD.icon
+        BottomLiftAction.VOICE -> ToolbarButton.VOICE.icon
+        BottomLiftAction.HIDE_KEYBOARD -> Icons.Default.KeyboardHide
+    }
 
 /** 一个已经确定画在哪一侧的按钮：图标、无障碍描述、测试标记和要做的事。 */
 private class BottomLiftSlot(
@@ -92,7 +99,7 @@ private class BottomLiftSlot(
  *   直接沿用键盘底色，不加额外背景色块。
  * - 打开「底部留白滑动移动光标」后，在这一条上左右滑动移动光标，按住 Shift 滑是扩选（同长按空格）；
  *   点一下或竖着滑什么都不做，和以前一样。关着时就是原来的空白（用户 10-31 要求，默认关）。
- *   按钮显示时，左右两头各让出「边距 + 按钮宽」，从按钮上起手的滑动交给按钮自己。
+ *   按钮显示时，左右两头各让出「[sidePaddingDp] + 按钮宽」，从按钮上起手的滑动交给按钮自己。
  * 每一格走的是和空格同一条移光标路径（拖动中只读一次输入框，排着的格子合并执行）。
  */
 @Composable
@@ -104,6 +111,8 @@ internal fun BottomLiftSpacer(
     actionsEnabled: Boolean = true,
     leftAction: BottomLiftAction = BottomLiftAction.LANGUAGE,
     rightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
+    /** 按钮离键盘左右两侧的边距（dp），来自设置项「两侧边距」。 */
+    sidePaddingDp: Int = DEFAULT_BOTTOM_LIFT_SIDE_PADDING,
     leftActive: Boolean = false,
     rightActive: Boolean = false,
     textColor: Color = Color.Unspecified,
@@ -124,19 +133,19 @@ internal fun BottomLiftSpacer(
     }
     fun resolveSlot(action: BottomLiftAction, side: String): BottomLiftSlot? = when (action) {
         BottomLiftAction.LANGUAGE -> onSwitchLanguage?.let { click ->
-            BottomLiftSlot(Icons.Default.Language, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
                 onClick = click, onLongClick = onOpenLanguageList)
         }
         BottomLiftAction.CLIPBOARD -> onOpenClipboard?.let { click ->
-            BottomLiftSlot(ToolbarButton.CLIPBOARD.icon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
                 onClick = click, onLongClick = onOpenFavorites)
         }
         BottomLiftAction.VOICE -> onToggleVoice?.let { click ->
-            BottomLiftSlot(ToolbarButton.VOICE.icon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
                 onClick = click, onLongClick = null)
         }
         BottomLiftAction.HIDE_KEYBOARD -> onHideKeyboard?.let { click ->
-            BottomLiftSlot(Icons.Default.KeyboardHide, BottomLiftAction.HIDE_KEYBOARD.label, "bottom-lift-$side-hide",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.HIDE_KEYBOARD.label, "bottom-lift-$side-hide",
                 onClick = click, onLongClick = null)
         }
     }
@@ -146,7 +155,9 @@ internal fun BottomLiftSpacer(
     val showButtons = actionsVisible && heightDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP &&
         leftSlot != null && rightSlot != null
     val base = Modifier.fillMaxWidth().height(heightDp.dp)
-    val excludedSideDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
+    // 滑动的排除区跟着边距走：从「边距 + 按钮宽」起手的滑动归按钮自己。
+    val sidePadding = sidePaddingDp.coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX)
+    val excludedSideDp = if (showButtons) (sidePadding + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
     val cursorModifier = rememberBottomLiftCursorModifier(cursorEnabled, excludedSideDp, onCursorMove)
     if (!showButtons) {
         ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
@@ -164,7 +175,7 @@ internal fun BottomLiftSpacer(
     Box(base.then(cursorModifier)) {
         Row(
             modifier = Modifier.fillMaxSize().padding(
-                start = BOTTOM_LIFT_SIDE_PADDING_DP.dp, end = BOTTOM_LIFT_SIDE_PADDING_DP.dp, bottom = bottomInset),
+                start = sidePadding.dp, end = sidePadding.dp, bottom = bottomInset),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {

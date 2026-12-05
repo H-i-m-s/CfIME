@@ -1385,7 +1385,7 @@ private class BottomLiftBubblePosition(
         val y = if (placedAbove) circleBounds.top - popupContentSize.height - gapPx
         else circleBounds.bottom + gapPx
         val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
-        return IntOffset(x, y.coerceIn(marginPx, maxY))
+        return IntOffset(x, y.roundToInt().coerceIn(marginPx, maxY))
     }
 }
 

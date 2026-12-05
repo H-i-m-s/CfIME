@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -60,8 +62,6 @@ import kotlin.math.roundToInt
 
 /** 留白高到这个程度才放得下左右快捷按钮（再矮就还是纯留白）。 */
 internal const val BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP = 28
-/** 按钮离键盘左右两侧的边距。 */
-private const val BOTTOM_LIFT_SIDE_PADDING_DP = 15f
 /** 按钮热区宽度；高度占满整条留白。 */
 private const val BOTTOM_LIFT_BUTTON_WIDTH_DP = 54f
 /** 图标最大边长；留白更矮时按留白高度的 72% 缩。 */
@@ -69,13 +69,30 @@ private const val BOTTOM_LIFT_ICON_MAX_DP = 24f
 
 /**
  * 这个动作有没有「长按另做一件事」，有的话提示气泡写什么。
- * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；语音、收起键盘没有长按。
+ * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；
+ * 切换输入法、常用语、语音、表情、收起键盘都没有长按。
  */
 internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): String? = when (this) {
     BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
     BottomLiftAction.CLIPBOARD -> "长按进入常用语"
-    BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
+    BottomLiftAction.IME_SWITCH, BottomLiftAction.FAVORITES, BottomLiftAction.VOICE,
+    BottomLiftAction.EMOJI, BottomLiftAction.HIDE_KEYBOARD -> null
 }
+
+/** 这个功能在留白条上画的图标：键盘上的按钮与设置页的预览、气泡共用，换样式只改这一处。 */
+internal val BottomLiftAction.bottomLiftIcon: ImageVector
+    get() = when (this) {
+        BottomLiftAction.LANGUAGE -> Icons.Default.Language
+        // 和硬件键盘工具栏那个「展开屏幕键盘」同一枚键盘图标。
+        BottomLiftAction.IME_SWITCH -> Icons.Default.Keyboard
+        BottomLiftAction.CLIPBOARD -> ToolbarButton.CLIPBOARD.icon
+        // 和剪贴板面板顶栏那个「常用语」入口同一枚星形。
+        BottomLiftAction.FAVORITES -> Icons.Default.Star
+        BottomLiftAction.VOICE -> ToolbarButton.VOICE.icon
+        // 和工具栏上的表情按钮同一枚图标。
+        BottomLiftAction.EMOJI -> ToolbarButton.EMOJI.icon
+        BottomLiftAction.HIDE_KEYBOARD -> Icons.Default.KeyboardHide
+    }
 
 /** 一个已经确定画在哪一侧的按钮：图标、无障碍描述、测试标记和要做的事。 */
 private class BottomLiftSlot(
@@ -92,7 +109,7 @@ private class BottomLiftSlot(
  *   直接沿用键盘底色，不加额外背景色块。
  * - 打开「底部留白滑动移动光标」后，在这一条上左右滑动移动光标，按住 Shift 滑是扩选（同长按空格）；
  *   点一下或竖着滑什么都不做，和以前一样。关着时就是原来的空白（用户 10-31 要求，默认关）。
- *   按钮显示时，左右两头各让出「边距 + 按钮宽」，从按钮上起手的滑动交给按钮自己。
+ *   按钮显示时，左右两头各让出「[sidePaddingDp] + 按钮宽」，从按钮上起手的滑动交给按钮自己。
  * 每一格走的是和空格同一条移光标路径（拖动中只读一次输入框，排着的格子合并执行）。
  */
 @Composable
@@ -104,16 +121,25 @@ internal fun BottomLiftSpacer(
     actionsEnabled: Boolean = true,
     leftAction: BottomLiftAction = BottomLiftAction.LANGUAGE,
     rightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
+    /** 按钮离键盘左右两侧的边距（dp），来自设置项「两侧边距」。 */
+    sidePaddingDp: Int = DEFAULT_BOTTOM_LIFT_SIDE_PADDING,
     leftActive: Boolean = false,
     rightActive: Boolean = false,
     textColor: Color = Color.Unspecified,
     accentColor: Color = Color.Unspecified,
     onSwitchLanguage: (() -> Unit)? = null,
     onOpenLanguageList: (() -> Unit)? = null,
+    /** 切换输入法：弹系统的输入法选择器（和语言键「弹系统输入法」同一个回调）。 */
+    onSwitchIme: (() -> Unit)? = null,
     onOpenClipboard: (() -> Unit)? = null,
-    /** 剪贴板按钮长按：打开面板并落在常用语；null 时剪贴板没有长按。 */
+    /**
+     * 打开剪贴板面板并落在常用语（常用语空着就照常落历史）：剪贴板按钮的长按与「常用语」按钮的点击共用这一个入口。
+     * null 时这两处都不出现。
+     */
     onOpenFavorites: (() -> Unit)? = null,
     onToggleVoice: (() -> Unit)? = null,
+    /** 打开表情面板（和工具栏那一枚同一个浮层入口）。 */
+    onOpenEmoji: (() -> Unit)? = null,
     onHideKeyboard: (() -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
@@ -124,19 +150,31 @@ internal fun BottomLiftSpacer(
     }
     fun resolveSlot(action: BottomLiftAction, side: String): BottomLiftSlot? = when (action) {
         BottomLiftAction.LANGUAGE -> onSwitchLanguage?.let { click ->
-            BottomLiftSlot(Icons.Default.Language, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
                 onClick = click, onLongClick = onOpenLanguageList)
         }
+        BottomLiftAction.IME_SWITCH -> onSwitchIme?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.IME_SWITCH.label, "bottom-lift-$side-ime-switch",
+                onClick = click, onLongClick = null)
+        }
         BottomLiftAction.CLIPBOARD -> onOpenClipboard?.let { click ->
-            BottomLiftSlot(ToolbarButton.CLIPBOARD.icon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
                 onClick = click, onLongClick = onOpenFavorites)
         }
+        BottomLiftAction.FAVORITES -> onOpenFavorites?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.FAVORITES.label, "bottom-lift-$side-favorites",
+                onClick = click, onLongClick = null)
+        }
         BottomLiftAction.VOICE -> onToggleVoice?.let { click ->
-            BottomLiftSlot(ToolbarButton.VOICE.icon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
+                onClick = click, onLongClick = null)
+        }
+        BottomLiftAction.EMOJI -> onOpenEmoji?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.EMOJI.label, "bottom-lift-$side-emoji",
                 onClick = click, onLongClick = null)
         }
         BottomLiftAction.HIDE_KEYBOARD -> onHideKeyboard?.let { click ->
-            BottomLiftSlot(Icons.Default.KeyboardHide, BottomLiftAction.HIDE_KEYBOARD.label, "bottom-lift-$side-hide",
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.HIDE_KEYBOARD.label, "bottom-lift-$side-hide",
                 onClick = click, onLongClick = null)
         }
     }
@@ -146,7 +184,9 @@ internal fun BottomLiftSpacer(
     val showButtons = actionsVisible && heightDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP &&
         leftSlot != null && rightSlot != null
     val base = Modifier.fillMaxWidth().height(heightDp.dp)
-    val excludedSideDp = if (showButtons) (BOTTOM_LIFT_SIDE_PADDING_DP + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
+    // 滑动的排除区跟着边距走：从「边距 + 按钮宽」起手的滑动归按钮自己。
+    val sidePadding = sidePaddingDp.coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX)
+    val excludedSideDp = if (showButtons) (sidePadding + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
     val cursorModifier = rememberBottomLiftCursorModifier(cursorEnabled, excludedSideDp, onCursorMove)
     if (!showButtons) {
         ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
@@ -164,7 +204,7 @@ internal fun BottomLiftSpacer(
     Box(base.then(cursorModifier)) {
         Row(
             modifier = Modifier.fillMaxSize().padding(
-                start = BOTTOM_LIFT_SIDE_PADDING_DP.dp, end = BOTTOM_LIFT_SIDE_PADDING_DP.dp, bottom = bottomInset),
+                start = sidePadding.dp, end = sidePadding.dp, bottom = bottomInset),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {

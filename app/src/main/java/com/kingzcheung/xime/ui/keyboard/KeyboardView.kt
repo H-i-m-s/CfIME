@@ -3762,6 +3762,21 @@ private fun KeyboardBottomLiftStrip(
         onHapticFeedback?.invoke()
         onOpenFavorites()
     }
+    // 切换输入法：弹系统的输入法选择器，走语言键「弹系统输入法」同一个回调，不另写一套。
+    // 顺序和语言键那条一样：先振动，再把没上屏的内容交出去，最后才弹选择器。
+    // 不先交的话，系统选择器弹出的瞬间输入法失焦，预编辑里的半截编码、手写页的笔迹就没了。
+    val switchImeFromBottomLift: () -> Unit = {
+        onHapticFeedback?.invoke()
+        val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
+            handwritingPending.size > 0
+        if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
+        callbacks.onSwitchKeyboard?.invoke()
+    }
+    // 表情：和工具栏那一枚同一个浮层入口，开着就关。
+    val openEmojiFromBottomLift: () -> Unit = {
+        onHapticFeedback?.invoke()
+        viewModel.toggleOverlay(OverlayRoute.Emoji)
+    }
     val toggleVoiceFromBottomLift: () -> Unit = {
         onHapticFeedback?.invoke()
         if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
@@ -3782,9 +3797,14 @@ private fun KeyboardBottomLiftStrip(
     }
     fun bottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
         BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+        // 和工具栏那一枚表情按钮同一个判定：面板盖着表情，或者表情里正在搜。
+        BottomLiftAction.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji ||
+            state.emojiSearchVisible
         BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
         BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList
-        BottomLiftAction.HIDE_KEYBOARD -> false
+        // 系统输入法列表是系统弹窗，拿不到状态；常用语模式活在剪贴板面板内部，键盘侧读不到。
+        // 这两项不在键盘侧另建跨界面状态，一律不亮。
+        BottomLiftAction.IME_SWITCH, BottomLiftAction.FAVORITES, BottomLiftAction.HIDE_KEYBOARD -> false
     }
     BottomLiftSpacer(
         heightDp = heightDp,
@@ -3794,15 +3814,18 @@ private fun KeyboardBottomLiftStrip(
         actionsEnabled = actionsEnabled,
         leftAction = inputPreferences.bottomLiftLeftAction,
         rightAction = inputPreferences.bottomLiftRightAction,
+        sidePaddingDp = inputPreferences.bottomLiftSidePadding,
         leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
         rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
         textColor = palette.text,
         accentColor = palette.accent,
         onSwitchLanguage = switchLanguageFromBottomLift,
         onOpenLanguageList = openLanguageListFromBottomLift,
+        onSwitchIme = switchImeFromBottomLift,
         onOpenClipboard = openClipboardFromBottomLift,
         onOpenFavorites = openFavoritesFromBottomLift,
         onToggleVoice = toggleVoiceFromBottomLift,
+        onOpenEmoji = openEmojiFromBottomLift,
         onHideKeyboard = hideKeyboardFromBottomLift,
         onLeftButtonBounds = { bounds -> onButtonBounds(true, bounds) },
         onRightButtonBounds = { bounds -> onButtonBounds(false, bounds) },

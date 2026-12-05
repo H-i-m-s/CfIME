@@ -88,11 +88,26 @@ enum class CursorGestureMode(val label: String) {
     SPACE("长按空格"), KEYBOARD("键盘滑动"), NONE("关闭")
 }
 
-/** 固定键盘底部留白左右两个快捷按钮各自能做的事。id 存进偏好，改名不影响已选的项。 */
+/** 底部留白两侧按钮边距的取值范围与默认值（dp）：4–96 逐 1dp 可调，默认就是原来写死的 15。 */
+internal const val BOTTOM_LIFT_SIDE_PADDING_MIN = 4
+internal const val BOTTOM_LIFT_SIDE_PADDING_MAX = 96
+internal const val DEFAULT_BOTTOM_LIFT_SIDE_PADDING = 15
+
+/** 读出来的两侧边距：在 4–96 之内照用，越界（手改、旧版本写坏）按默认 15。 */
+internal fun normalizeBottomLiftSidePadding(value: Int): Int =
+    if (value in BOTTOM_LIFT_SIDE_PADDING_MIN..BOTTOM_LIFT_SIDE_PADDING_MAX) value else DEFAULT_BOTTOM_LIFT_SIDE_PADDING
+
+/**
+ * 固定键盘底部留白左右两个快捷按钮各自能做的事。id 存进偏好，改名不影响已选的项。
+ * 顺序只决定设置页气泡里怎么排：存的是 id，调换顺序不会让老用户的选择变成另一项。
+ */
 enum class BottomLiftAction(val id: String, val label: String) {
     LANGUAGE("language", "语言切换"),
+    IME_SWITCH("ime_switch", "切换输入法"),
     CLIPBOARD("clipboard", "剪贴板"),
+    FAVORITES("favorites", "常用语"),
     VOICE("voice", "语音"),
+    EMOJI("emoji", "表情"),
     HIDE_KEYBOARD("hide_keyboard", "收起键盘");
 
     companion object {
@@ -367,6 +382,8 @@ data class KeyboardInputPreferences(
     val bottomLiftLeftAction: BottomLiftAction = BottomLiftAction.LANGUAGE,
     /** 右侧按钮做什么，默认剪贴板。 */
     val bottomLiftRightAction: BottomLiftAction = BottomLiftAction.CLIPBOARD,
+    /** 底部留白按钮离键盘两侧的边距（dp），4–96，默认 15；见 [normalizeBottomLiftSidePadding]。 */
+    val bottomLiftSidePadding: Int = DEFAULT_BOTTOM_LIFT_SIDE_PADDING,
     /** 按住空格说话时上滑取消：手指往上滑出空格约一个键高再松手，这次说的话不上屏（默认关，别人提的需求，11-02）。 */
     val voiceSwipeCancel: Boolean = false,
     /** 固定键盘按键区左右两边不触发系统边缘手势（返回、侧边栏），默认关（11-20 荣耀用户：边缘手势吞掉贴边按键）。 */
@@ -522,6 +539,8 @@ data class KeyboardInputPreferences(
         const val BOTTOM_LIFT_LEFT_ACTION_KEY = "bottom_lift_left_action"
         /** 底部留白右侧按钮功能，存 [BottomLiftAction.id]，见 [bottomLiftRightAction]。 */
         const val BOTTOM_LIFT_RIGHT_ACTION_KEY = "bottom_lift_right_action"
+        /** 底部留白按钮离键盘两侧的边距（Int，dp），见 [bottomLiftSidePadding]、[normalizeBottomLiftSidePadding]。 */
+        const val BOTTOM_LIFT_SIDE_PADDING_KEY = "bottom_lift_side_padding"
         /** 快捷按钮从关到开一次就加一；键盘进主键盘时比它大过记下的代数才提醒一次。 */
         const val BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY = "bottom_lift_actions_enable_gen"
         /** 左右槽位换了功能就各自加一，理由同上。 */
@@ -572,6 +591,7 @@ data class KeyboardInputPreferences(
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_ACTIONS_KEY, BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY,
+                BOTTOM_LIFT_SIDE_PADDING_KEY,
                 VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY, HANDWRITING_INK_FADE_KEY,
                 HANDWRITING_INK_STYLE_KEY, HANDWRITING_INK_COLOR_KEY, HANDWRITING_INK_WIDTH_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
@@ -653,6 +673,8 @@ data class KeyboardInputPreferences(
                     prefs.getString(BOTTOM_LIFT_LEFT_ACTION_KEY, null), BottomLiftAction.LANGUAGE),
                 bottomLiftRightAction = BottomLiftAction.fromId(
                     prefs.getString(BOTTOM_LIFT_RIGHT_ACTION_KEY, null), BottomLiftAction.CLIPBOARD),
+                bottomLiftSidePadding = normalizeBottomLiftSidePadding(
+                    prefs.getInt(BOTTOM_LIFT_SIDE_PADDING_KEY, DEFAULT_BOTTOM_LIFT_SIDE_PADDING)),
                 voiceSwipeCancel = prefs.getBoolean(VOICE_SWIPE_CANCEL_KEY, false),
                 edgeGestureExclusion = prefs.getBoolean(EDGE_GESTURE_EXCLUSION_KEY, false),
                 languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(languageHold),
@@ -840,6 +862,7 @@ data class KeyboardInputPreferences(
             .putBoolean(BOTTOM_LIFT_ACTIONS_KEY, bottomLiftActions)
             .putString(BOTTOM_LIFT_LEFT_ACTION_KEY, bottomLiftLeftAction.id)
             .putString(BOTTOM_LIFT_RIGHT_ACTION_KEY, bottomLiftRightAction.id)
+            .putInt(BOTTOM_LIFT_SIDE_PADDING_KEY, normalizeBottomLiftSidePadding(bottomLiftSidePadding))
             .putBoolean(VOICE_SWIPE_CANCEL_KEY, voiceSwipeCancel)
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))

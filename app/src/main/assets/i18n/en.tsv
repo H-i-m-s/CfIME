@@ -1762,7 +1762,8 @@ Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本	A Gboar
 取消固定	Unpin
 编辑短语	Edit phrase
 短语	Phrase
-编码，例如 dz	Code, e.g. dz
+编码	Code
+留空则按短语读音匹配，多个以 / 分隔	Leave empty to match by how the phrase sounds; separate several codes with /
 排序(可不填，数字大的在前)	Order (optional; larger numbers come first)
 固定在第几位(可不填，1–{0})	Pin to position (optional, 1–{0})
 保存	Save

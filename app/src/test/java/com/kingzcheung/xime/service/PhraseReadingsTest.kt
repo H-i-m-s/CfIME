@@ -43,8 +43,9 @@ class PhraseReadingsTest {
     fun fullPinyinMatchesFromTheFirstCharacterOn() {
         val phrases = compile("洪金宝")
         assertEquals(listOf("洪金宝"), match("hongjinbao", phrases))
-        // 短语比输入长：输入打完就出，排在完整命中之后（这里只有它一条）。
-        assertEquals(listOf("洪金宝"), match("hongjin", phrases))
+        // 短语比输入长：前缀也要过门槛，打全（默认）时不够。
+        assertEquals(emptyList<String>(), match("hongjin", phrases))
+        assertEquals(listOf("洪金宝"), match("hongjin", phrases, threshold = 4))
         // 最后一个字只打了半截（b），门槛是打全：不给。
         assertEquals(emptyList<String>(), match("hongjinb", phrases))
         // 门槛调到 5 位：半截的也给了。
@@ -52,11 +53,26 @@ class PhraseReadingsTest {
     }
 
     @Test
+    fun prefixHitsNeedTheThresholdAgainstTheWholeTrack() {
+        val phrases = compile("洪金宝")
+        // 打全（默认）：只有把这条短语的字全打到（全拼或缩写）才给。
+        assertEquals(listOf("洪金宝"), match("hongjinbao", phrases))
+        assertEquals(listOf("洪金宝"), match("hjb", phrases))
+        assertEquals(emptyList<String>(), match("h", phrases))
+        assertEquals(emptyList<String>(), match("hongjin", phrases))
+        assertEquals(emptyList<String>(), match("hongji", phrases))
+        // 门槛 4 位：够长的前缀给；缩写总共才 3 位，2 位不够。
+        assertEquals(listOf("洪金宝"), match("hongjin", phrases, threshold = 4))
+        assertEquals(emptyList<String>(), match("hj", phrases, threshold = 4))
+    }
+
+    @Test
     fun abbreviationsMatch() {
         val phrases = compile("洪金宝")
         assertEquals(listOf("洪金宝"), match("hjb", phrases))
-        // 缩写也按前缀给一部分：打到「洪金」的两个首字母就出来了，排在完整命中之后。
-        assertEquals(listOf("洪金宝"), match("hj", phrases))
+        // 缩写的前缀也要过门槛：总共 3 位，打 2 位不够打全，门槛 4 时也不够。
+        assertEquals(emptyList<String>(), match("hj", phrases))
+        assertEquals(emptyList<String>(), match("hj", phrases, threshold = 4))
         assertEquals(emptyList<String>(), match("hx", phrases))
     }
 
@@ -83,7 +99,9 @@ class PhraseReadingsTest {
         val phrases = compile("洪金宝", scheme = flypy)
         // 小鹤：hong → hs、jin → jb、bao → bc。
         assertEquals(listOf("洪金宝"), match("hsjbbc", phrases))
-        assertEquals(listOf("洪金宝"), match("hsjb", phrases))
+        // 双拼的前缀同样要过门槛：打全时 4 位不够，门槛 4 时才给。
+        assertEquals(emptyList<String>(), match("hsjb", phrases))
+        assertEquals(listOf("洪金宝"), match("hsjb", phrases, threshold = 4))
         assertEquals(listOf("洪金宝"), match("hjb", phrases))
         // 全拼的串在双拼下不算命中（用户打的不是这套码）。
         assertEquals(emptyList<String>(), match("hongjinbao", phrases))
@@ -95,9 +113,11 @@ class PhraseReadingsTest {
     @Test
     fun completeMatchesComeBeforePrefixesAndKeepFileOrder() {
         val phrases = compile("洪金宝", "洪金", "洪")
-        // 「洪」完整命中，「洪金宝」「洪金」只是前缀；完整命中的在前，前缀之间按文件里的先后。
-        assertEquals(listOf("洪", "洪金宝", "洪金"), match("hong", phrases))
-        assertEquals(listOf("洪金", "洪金宝"), match("hongjin", phrases))
+        // 门槛 4：前缀能出，但完整命中（「洪」）在前，前缀之间按文件里的先后。
+        assertEquals(listOf("洪", "洪金宝", "洪金"), match("hong", phrases, threshold = 4))
+        assertEquals(listOf("洪金", "洪金宝"), match("hongjin", phrases, threshold = 4))
+        // 打全时「洪」仍是完整命中，「洪金宝」「洪金」只是前缀，都不够门槛。
+        assertEquals(listOf("洪"), match("hong", phrases))
     }
 
     @Test

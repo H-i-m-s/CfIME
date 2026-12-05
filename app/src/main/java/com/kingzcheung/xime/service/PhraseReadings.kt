@@ -10,7 +10,8 @@ import com.kingzcheung.xime.settings.PhraseMatchPreferences
  *
  * 比对是反过来的：不先切分用户打进来的串，而是拿短语每个字的候选码去消耗输入。
  * 状态是「匹配完前 j 个字之后，输入消耗到哪个位置」；某个位置的码正好把输入用完，就是命中。
- * 短语比输入长时（最后一个字只打了半截，或者后面还有字没打）也算命中，但排在完整命中之后。
+ * 短语的字全消耗完是完整命中，一律给；还差字的（或最后一个字只打了半截的）是前缀命中，
+ * 要按这条轨道打全要的字母数过门槛，排在完整命中之后。
  *
  * 每个字有两套码，分开推进、不混着用：完整读音一套（双拼方案下换成双拼码），首字母一套。
  * 缩写的每个字都是首字母，全拼的每个字都是完整读音；混着打（hongjinb）不是用户认的打法，不给。
@@ -25,11 +26,15 @@ internal object PhraseReadings {
     /**
      * 一条短语拆好的码：[full] 是每个字的完整码（全拼读音，或双拼方案下的双拼码），[initial] 是每个字的首字母码。
      * 两个数组一一对齐，标点、空白和读音表里没有的字不占元素（不参与比对）。
+     * [fullLength]、[initialLength] 是各自轨道上把这条短语打全要多少字母（每字取最短的那个码），
+     * 编译时算好：前缀命中时要拿它去和门槛比。
      */
     internal class Phrase(
         val word: String,
         val full: Array<Array<String>>,
         val initial: Array<Array<String>>,
+        val fullLength: Int,
+        val initialLength: Int,
     )
 
     /**
@@ -102,16 +107,29 @@ internal object PhraseReadings {
                 // 其余的（标点、空白、读音表里没有的字）跳过：不占输入。
             }
             if (full.isEmpty()) continue
-            out.add(Phrase(word, full.toTypedArray(), initial.toTypedArray()))
+            out.add(Phrase(word, full.toTypedArray(), initial.toTypedArray(),
+                trackLength(full), trackLength(initial)))
         }
         return out
+    }
+
+    /** 这条轨道打全要多少字母：每个字取最短的那个码。 */
+    private fun trackLength(codes: ArrayList<Array<String>>): Int {
+        var total = 0
+        for (perChar in codes) {
+            var shortest = Int.MAX_VALUE
+            for (code in perChar) if (code.length < shortest) shortest = code.length
+            if (shortest != Int.MAX_VALUE) total += shortest
+        }
+        return total
     }
 
     /**
      * 输入 [typed]（已归一成小写字母）命中的短语，最多 [limit] 条：
      * 输入被完全消耗的在前，其中消耗的字多的在前，一样多的按短语在文件里的先后。
-     * [taken] 里已经有的内容（引擎候选、编码短语）不给。门槛 [threshold] 沿用「中文」那一档，
-     * 只在最后一个字只打了半截时起作用（见 [PhraseMatchPreferences.reached]）。
+     * [taken] 里已经有的内容（引擎候选、编码短语）不给。
+     * 完整命中（短语的字全消耗完）不看门槛；前缀命中（还差字，或最后一个字只打了半截）要过门槛：
+     * 已打位数对这条轨道打全要的字母数，见 [PhraseMatchPreferences.reached]。
      */
     fun matching(
         typed: String,
@@ -216,12 +234,21 @@ internal object PhraseReadings {
         }
 
         fun match(phrase: Phrase): Int {
-            val full = track(phrase.full)
-            val initial = track(phrase.initial)
-            return if (full >= initial) full else initial
+            var best = 0
+            // 输入比这条轨道打全还长：永远消耗不完，整条轨道跳过。
+            if (typedLength <= phrase.fullLength) {
+                val full = track(phrase.full, phrase.fullLength)
+                if (full > best) best = full
+            }
+            if (typedLength <= phrase.initialLength) {
+                val initial = track(phrase.initial, phrase.initialLength)
+                if (initial > best) best = initial
+            }
+            return best
         }
 
-        private fun track(codes: Array<Array<String>>): Int {
+        /** [total] 是这条轨道上打全要多少字母，前缀命中拿它和门槛比。 */
+        private fun track(codes: Array<Array<String>>, total: Int): Int {
             var count = 1
             current[0] = 0
             var best = 0
@@ -247,13 +274,18 @@ internal object PhraseReadings {
                                 }
                                 if (to == typedLength) {
                                     val chars = j + 1
-                                    val score = (chars shl 1) or (if (chars == codes.size) 1 else 0)
-                                    if (score > best) best = score
+                                    // 短语的字全消耗完了就是打全了（不管走完整码还是首字母码），一律给；
+                                    // 还差字的是前缀，拿这条轨道打全要的字母数和门槛比。
+                                    val complete = chars == codes.size
+                                    if (complete || PhraseMatchPreferences.reached(typedLength, total, threshold)) {
+                                        val score = (chars shl 1) or (if (complete) 1 else 0)
+                                        if (score > best) best = score
+                                    }
                                 }
                             }
                         } else if (remain > 0 && typed.regionMatches(pos, code, 0, remain) &&
-                            PhraseMatchPreferences.reached(typedLength, pos + length, threshold)) {
-                            // 最后一个字只打了半截：输入被完全消耗，门槛过了才给，排在完整命中之后。
+                            PhraseMatchPreferences.reached(typedLength, total, threshold)) {
+                            // 最后一个字只打了半截：输入被完全消耗，也是前缀命中，排在完整命中之后。
                             val score = (j + 1) shl 1
                             if (score > best) best = score
                         }

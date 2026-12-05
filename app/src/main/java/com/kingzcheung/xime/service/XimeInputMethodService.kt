@@ -1406,6 +1406,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         
         FileLogger.init(this)
+        // 「我的短语」里没填编码的按读音进候选：读音表在后台先读进来，第一次按键才不用等。
+        NoCodePhrases.warm(this)
         // processAgeMs near 0: the process was started for this keyboard (killed while hidden, a cold load).
         // A large value: only the service was recreated, and the resident engine needs no reload.
         FileLogger.w(TAG, "XimeInputMethodService created processAgeMs=" +

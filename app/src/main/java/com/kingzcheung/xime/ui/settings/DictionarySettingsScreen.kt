@@ -237,6 +237,8 @@ private fun CustomPhraseTabContent(
             code = uiState.editCode,
             weight = uiState.editWeight,
             place = uiState.editPlace,
+            // 没填编码的短语只能改内容：它的编码是按读音算的，没有东西可填。
+            noCode = uiState.editIndex >= uiState.codedCount,
             onWordChange = viewModel::setEditWord,
             onCodeChange = viewModel::setEditCode,
             onWeightChange = viewModel::setEditWeight,
@@ -262,6 +264,8 @@ private fun PhraseEditDialog(
     onPlaceChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** 没填编码的短语：只有内容可改，编码、权重、第几位都不显示。 */
+    noCode: Boolean = false,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -276,20 +280,23 @@ private fun PhraseEditDialog(
             // 短语可以多行（发票抬头、地址）：回车换行，粘贴多行原样保留。
             OutlinedTextField(value = word, onValueChange = onWordChange,
                 label = { Text("短语") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = code, onValueChange = onCodeChange,
-                label = { Text("编码，例如 dz") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = weight, onValueChange = onWeightChange,
-                label = { Text("排序(可不填，数字大的在前)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            // 搜狗「zm,1=」那样指定第几位：锁在这个位置，别的词照常学习；各键盘按自己打出的编码固定。
-            OutlinedTextField(value = place, onValueChange = onPlaceChange,
-                label = { Text("固定在第几位(可不填，1–$MAX_PHRASE_PLACE)") }, singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth())
+            if (!noCode) {
+                // 编码可以留空：留空的短语靠读音进候选，保存时写进另一份文件。
+                OutlinedTextField(value = code, onValueChange = onCodeChange,
+                    label = { Text("编码，例如 dz（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = weight, onValueChange = onWeightChange,
+                    label = { Text("排序(可不填，数字大的在前)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                // 搜狗「zm,1=」那样指定第几位：锁在这个位置，别的词照常学习；各键盘按自己打出的编码固定。
+                OutlinedTextField(value = place, onValueChange = onPlaceChange,
+                    label = { Text("固定在第几位(可不填，1–$MAX_PHRASE_PLACE)") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = onConfirm, enabled = word.isNotBlank() && code.isNotBlank()) { Text("保存") }
+                Button(onClick = onConfirm, enabled = word.isNotBlank()) { Text("保存") }
             }
             Spacer(Modifier.height(8.dp))
         }

@@ -46,6 +46,9 @@ object HanziPinyin {
     internal fun readTable(context: Context): Table =
         table ?: context.applicationContext.assets.open(ASSET).bufferedReader(Charsets.UTF_8).useLines(::parse)
 
+    /** 已经在内存里的读音表；还没读进来是 null。无编码短语和手写共用一个实例，不重复读。 */
+    internal fun loadedTable(): Table? = table
+
     internal fun parse(lines: Sequence<String>): Table {
         val shared = HashMap<String, String>()
         val rows = lines.mapNotNull { line ->

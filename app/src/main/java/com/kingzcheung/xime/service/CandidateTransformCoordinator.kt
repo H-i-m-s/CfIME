@@ -179,7 +179,7 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         asciiMode: Boolean,
     ): CandidateTransformResult? {
         if (asciiMode || !firstPage) return transformed
-        val code = ChinesePhrases.codeOf(preedit, inputText) ?: return transformed
+        val code = ChinesePhrases.codeOf(inputText, preedit) ?: return transformed
         if (service.isSecretEditor()) return transformed
         val state = service.uiState.value
         val profile = state.inputProfile

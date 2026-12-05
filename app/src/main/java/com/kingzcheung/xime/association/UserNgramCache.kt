@@ -10,6 +10,8 @@ import java.io.File
 
 class UserNgramCache(context: Context) {
     private val cacheFile = File(context.filesDir, "user_ngram_cache.json")
+    /** [cacheFile] 的二进制快照，只是缓存，可随时删除。 */
+    private val snapshotFile = File(context.filesDir, SNAPSHOT_FILE_NAME)
     private val bigramTrie = NgramTrie()
     private val trigramTrie = NgramTrie()
     private val recentInputs = mutableListOf<String>()
@@ -31,21 +33,36 @@ class UserNgramCache(context: Context) {
         fileMutex.withLock {
             if (!loaded) {
                 if (cacheFile.exists()) {
-                    val root = org.json.JSONObject(AtomicFile(cacheFile).readFully().toString(Charsets.UTF_8))
-                    val reference = if (root.has("profileReference")) root.getString("profileReference") else null
-                    if (reference != null) {
-                        require(reference.matches(Regex("[a-f0-9]{64}"))) { "无效的个人方案引用" }
-                        val profile = File(cacheFile.parentFile, "learning-profiles/$reference.json")
-                        root.put("profile", org.json.JSONObject(profile.readText()))
-                    }
-                    // 本机文件按存储上限读入：长期使用超过条目或次数上限时裁剪后继续学习，不再读取失败而冻结。
-                    val data = PersonalLearningData.decode(root.toString(), storedLocally = true)
-                    replaceInMemory(data)
-                    // 个人语料已在不可变文件里：记下它，之后的保存只写小的观察文件，
-                    // 不再把几万条语料整份重新编码、算哈希（旧版内嵌格式仍在首次保存时迁移）。
-                    if (reference != null) synchronized(stateLock) {
-                        storedProfileRows = continuations
-                        storedProfileReference = reference
+                    // 快照只是缓存：能对上就用它跳过解析；任何一处对不上都改读 JSON，并按 JSON 重建快照。
+                    val cached = readSnapshot()
+                    if (cached != null) {
+                        val data = cached.data.boundedForStorage()
+                        replaceInMemory(data)
+                        val reference = cached.profileReference
+                        // 语料文件被单独删掉时不认这条引用：下次保存会按内存里的条目把语料重新写回去。
+                        if (reference != null && profileFile(reference).isFile) synchronized(stateLock) {
+                            storedProfileRows = continuations
+                            storedProfileReference = reference
+                        }
+                    } else {
+                        val root = org.json.JSONObject(AtomicFile(cacheFile).readFully().toString(Charsets.UTF_8))
+                        val reference = if (root.has("profileReference")) root.getString("profileReference") else null
+                        if (reference != null) {
+                            require(reference.matches(Regex("[a-f0-9]{64}"))) { "无效的个人方案引用" }
+                            root.put("profile", org.json.JSONObject(profileFile(reference).readText()))
+                        }
+                        // 本机文件按存储上限读入：长期使用超过条目或次数上限时裁剪后继续学习，不再读取失败而冻结。
+                        val data = PersonalLearningData.decode(root.toString(), storedLocally = true)
+                        replaceInMemory(data)
+                        // 个人语料已在不可变文件里：记下它，之后的保存只写小的观察文件，
+                        // 不再把几万条语料整份重新编码、算哈希（旧版内嵌格式仍在首次保存时迁移）。
+                        if (reference != null) synchronized(stateLock) {
+                            storedProfileRows = continuations
+                            storedProfileReference = reference
+                        }
+                        // JSON 是真相源：读成功就顺手把快照补上或重写。写快照失败只记日志，不影响这次读取。
+                        runCatching { writeSnapshot(data, reference) }
+                            .onFailure { Log.w("UserNgramCache", "学习快照写入失败，下次仍读学习文件", it) }
                     }
                 }
                 loaded = true
@@ -146,7 +163,7 @@ class UserNgramCache(context: Context) {
             storedProfileReference = if (data.continuations.isEmpty()) null else {
                 val profile = org.json.JSONObject(data.encode()).getJSONObject("profile").toString().toByteArray(Charsets.UTF_8)
                 val hash = java.security.MessageDigest.getInstance("SHA-256").digest(profile).joinToString("") { "%02x".format(it) }
-                val file = File(cacheFile.parentFile, "learning-profiles/$hash.json")
+                val file = profileFile(hash)
                 if (!file.exists()) {
                     check(file.parentFile!!.mkdirs() || file.parentFile!!.isDirectory)
                     val atomic = AtomicFile(file)
@@ -160,6 +177,9 @@ class UserNgramCache(context: Context) {
         }
         // 引用直接写进同一次编码，不再把几 MB 的文本解析回 JSONObject 再输出一遍。
         val text = data.copy(profileName = "", continuations = emptyList()).encode(storedProfileReference)
+        // 旧快照先丢掉：它记的修改时间和长度属于马上要被换掉的那份 JSON，留着它只有在
+        // 「JSON 已落盘、快照还没写」那一瞬间进程被杀时才可能被当成有效（同一秒内的两次写入长度也可能相同）。
+        if (snapshotFile.exists() && !snapshotFile.delete()) Log.w("UserNgramCache", "旧学习快照没能删掉")
         val atomic = AtomicFile(cacheFile)
         val stream = atomic.startWrite()
         try {
@@ -170,6 +190,107 @@ class UserNgramCache(context: Context) {
             throw error
         }
         removeUnreferencedProfiles(storedProfileReference)
+        // 快照必须落在 JSON 之后：它记的是这份 JSON 的修改时间和长度。写快照失败只记日志，JSON 才是真相源。
+        // 快照要等价于「重新读这份 JSON」的结果：JSON 里的方案名恒为空，名字在语料文件里。
+        runCatching {
+            writeSnapshot(if (storedProfileReference != null) data else data.copy(profileName = ""), storedProfileReference)
+        }.onFailure { Log.w("UserNgramCache", "学习快照写入失败", it) }
+    }
+
+    private fun profileFile(reference: String) = File(cacheFile.parentFile, "learning-profiles/$reference.json")
+
+    // ---- 学习数据二进制快照 ----
+
+    /*
+     * 快照只是缓存，JSON 永远是真相源：随时可以删，删了下次读 JSON 再重建，最多慢一次。
+     *
+     * 格式（大端，DataOutputStream）：
+     *   int    标识 0x43594E47（"CYNG"）
+     *   int    版本 [SNAPSHOT_VERSION]
+     *   long   JSON 的修改时间（毫秒）
+     *   long   JSON 的长度（字节）
+     *   int    二元组条数 / int 三元组条数 / int 最近输入条数
+     *   UTF    方案名
+     *   int    联想条目数
+     *   bool   有无方案引用（语料文件名，64 位十六进制）；有则再跟一个 UTF
+     *   逐条内容：二元组两个词、三元组三个词、最近输入一个词、联想条目（前文、后文）；每条末尾一个 int 次数
+     *
+     * 读时逐项核对：标识、版本、JSON 的修改时间与长度、各段条数、词长、次数，以及文件是否正好读完。
+     * 任何一处不对都当没有快照，改读 JSON。
+     */
+
+    private class Snapshot(val data: PersonalLearningData, val profileReference: String?)
+
+    private fun readSnapshot(): Snapshot? {
+        if (!snapshotFile.isFile) return null
+        // 没有 JSON 就没有真相源可比对，快照也没意义。
+        val modified = cacheFile.lastModified()
+        val length = cacheFile.length()
+        if (modified <= 0L || length <= 0L) return null
+        return runCatching {
+            java.io.DataInputStream(java.io.BufferedInputStream(snapshotFile.inputStream(), 1 shl 16)).use { input ->
+                require(input.readInt() == SNAPSHOT_MAGIC) { "快照标识不符" }
+                require(input.readInt() == SNAPSHOT_VERSION) { "快照版本不符" }
+                require(input.readLong() == modified) { "快照对应的学习文件修改时间不符" }
+                require(input.readLong() == length) { "快照对应的学习文件长度不符" }
+                val bigramCount = input.readInt()
+                val trigramCount = input.readInt()
+                val recentCount = input.readInt()
+                val profileName = input.readUTF()
+                val continuationCount = input.readInt()
+                val reference = if (input.readBoolean()) input.readUTF() else null
+                require(bigramCount in 0..PersonalLearningData.MAX_SEQUENCES &&
+                    trigramCount in 0..PersonalLearningData.MAX_SEQUENCES &&
+                    recentCount in 0..PersonalLearningData.MAX_SEQUENCES &&
+                    continuationCount in 0..PersonalLearningData.MAX_PROFILE_ENTRIES) { "快照条数异常" }
+                require(profileName.length <= 100) { "快照方案名异常" }
+                require(reference == null || reference.matches(Regex("[a-f0-9]{64}"))) { "快照方案引用异常" }
+                fun word(min: Int, max: Int) = input.readUTF().also { require(it.length in min..max) { "快照词长异常" } }
+                fun times() = input.readInt().also { require(it >= 1) { "快照次数异常" } }
+                fun sequences(size: Int, rows: Int) = List(rows) { LearnedSequence(List(size) { word(1, 2) }, times()) }
+                val bigrams = sequences(2, bigramCount)
+                val trigrams = sequences(3, trigramCount)
+                val recent = List(recentCount) { word(1, 2) }
+                val continuations = List(continuationCount) { PersonalContinuation(word(1, 8), word(1, 24), times()) }
+                require(input.read() == -1) { "快照结尾有多余内容" }
+                Snapshot(PersonalLearningData(bigrams, trigrams, recent, profileName, continuations), reference)
+            }
+        }.onFailure { Log.w("UserNgramCache", "学习快照不可用，改读学习文件", it) }.getOrNull()
+    }
+
+    private fun writeSnapshot(data: PersonalLearningData, profileReference: String?) {
+        check(cacheFile.isFile) { "学习文件不存在，不能写快照" }
+        val modified = cacheFile.lastModified()
+        val length = cacheFile.length()
+        // 先删掉旧快照：原子性落地的方式是新建再改名，目标文件已存在时就只剩覆盖，
+        // 而在文件系统不认覆盖改名的地方会安静地失败（旧快照留着，新数据没写进去）。
+        // 快照是缓存，先删只会让进程在中途被杀时少一份缓存，下次读 JSON 重建。
+        if (snapshotFile.exists() && !snapshotFile.delete()) Log.w("UserNgramCache", "旧学习快照没能删掉")
+        val atomic = AtomicFile(snapshotFile)
+        val stream = atomic.startWrite()
+        try {
+            val out = java.io.DataOutputStream(java.io.BufferedOutputStream(stream, 1 shl 16))
+            out.writeInt(SNAPSHOT_MAGIC)
+            out.writeInt(SNAPSHOT_VERSION)
+            out.writeLong(modified)
+            out.writeLong(length)
+            out.writeInt(data.bigrams.size)
+            out.writeInt(data.trigrams.size)
+            out.writeInt(data.recentInputs.size)
+            out.writeUTF(data.profileName)
+            out.writeInt(data.continuations.size)
+            out.writeBoolean(profileReference != null)
+            if (profileReference != null) out.writeUTF(profileReference)
+            data.bigrams.forEach { row -> row.tokens.forEach { out.writeUTF(it) }; out.writeInt(row.count) }
+            data.trigrams.forEach { row -> row.tokens.forEach { out.writeUTF(it) }; out.writeInt(row.count) }
+            data.recentInputs.forEach { out.writeUTF(it) }
+            data.continuations.forEach { row -> out.writeUTF(row.context); out.writeUTF(row.text); out.writeInt(row.count) }
+            out.flush()
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            atomic.failWrite(stream)
+            throw error
+        }
     }
 
     /** 换方案后旧语料文件不再被引用（导入前快照自带完整语料），观察文件写成功后再删。 */
@@ -219,5 +340,10 @@ class UserNgramCache(context: Context) {
     companion object {
         /** Longest a typed observation waits for its save while the keyboard stays open. */
         const val SAVE_DELAY_MS = 30_000L
+        /** 学习数据快照的文件名：可以从 JSON 重建，不进备份。 */
+        internal const val SNAPSHOT_FILE_NAME = "user_ngram_cache.bin"
+        /** 快照格式版本：格式或字段变了就 +1，旧快照随之作废并按 JSON 重建。 */
+        internal const val SNAPSHOT_VERSION = 1
+        private const val SNAPSHOT_MAGIC = 0x43594E47
     }
 }

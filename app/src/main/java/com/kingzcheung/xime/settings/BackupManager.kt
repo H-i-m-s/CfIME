@@ -73,6 +73,12 @@ object BackupManager {
     private val HANDWRITING_FILES = setOf(
         "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
 
+    /**
+     * 可以从学习文件重建、不必进备份的 filesDir 文件：学习数据的二进制快照。
+     * 它是 user_ngram_cache.json 的缓存，丢了下次读 JSON 就重建，带进备份只是多一份旧数据。
+     */
+    private val REBUILDABLE_FILES = setOf(com.kingzcheung.xime.association.UserNgramCache.SNAPSHOT_FILE_NAME)
+
     /** filesDir 根下的本机学习数据：滑行校准（落点偏移、词组、混淆对、样本、调优参数）与联想加降权表，只在勾选个人数据时备份。 */
     private val PERSONAL_LEARNING_FILES = setOf(
         "personal_assoc_boosts.tsv", "personal_assoc_penalties.tsv",
@@ -81,6 +87,7 @@ object BackupManager {
 
     /** filesDir 下允许经 `_xime_backup/files/` 往返的文件。 */
     internal fun isFilesEntry(relative: String, personal: Boolean): Boolean = when {
+        relative in REBUILDABLE_FILES -> false
         relative == "custom-keyboard-layouts.json" -> true
         relative == DoublePinyinSchemes.FILE -> true
         relative == "user_ngram_cache.json" -> personal

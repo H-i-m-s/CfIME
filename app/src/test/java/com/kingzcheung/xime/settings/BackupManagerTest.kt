@@ -273,7 +273,7 @@ class BackupManagerTest {
             "rime/t9_digit.userdb/000001.log", "rime/rime_ice.userdb.txt",
             "rime/custom_phrase.txt", "rime/user_rime_ice.dict.yaml", "rime/user_cyime_cells_0123456789abcdef.dict.yaml",
             "rime/azookey/memory/memory.louds", "rime/azookey/dictionary/mm.binary",
-            "custom-keyboard-layouts.json", "user_ngram_cache.json", "learning-profiles/abc.json",
+            "custom-keyboard-layouts.json", "user_ngram_cache.json", "user_ngram_cache.bin", "learning-profiles/abc.json",
             "plugins.xml", "models/x.bin", "logs/a.log",
             "handwriting_templates/latin.json", "handwriting_templates/kana_och.json",
             "handwriting_templates/kana_default_och_v2.json", "handwriting_training/samples.jsonl"

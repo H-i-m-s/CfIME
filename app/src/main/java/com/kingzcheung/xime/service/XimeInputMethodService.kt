@@ -4674,31 +4674,33 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         holdHighRefreshForKeyboard()
         // 学习数据（个人 ngram、滑行校准、联想偏好）原本挤在第一次查候选时同步加载。
         // 这里趁弹出动画结束后的空档、用后台优先级慢慢载入；用户一按键就把预热线程提到前台。
-        com.kingzcheung.xime.perf.LearningWarmUp.start(this, listOf(
-            // 输入引擎：第一个键剩下那 105ms 花在引擎第一次建会话、第一次查词上。
-            // 先建会话，再用一段临时编码把词典查一遍，最后一定要把这段临时输入清掉。
-            "输入引擎" to {
-                val engine = rimeEngine
-                // 用户已经按过键就别碰：hurryUp 比 getInput 更早看到手指落下，免得把正在组的半句清掉。
-                if (!com.kingzcheung.xime.perf.LearningWarmUp.userHasTyped() &&
-                    engine.getInput().isEmpty() && !engine.isEngineBusy()) {
-                    var injected = false
-                    try {
-                        // 部署/编译期间它会等；给个上限，少占一会儿引擎锁。
-                        engine.ensureSession(2_000L)
-                        injected = engine.setInput("ni")
-                        if (injected) engine.getCandidates()
-                    } finally {
-                        if (injected) engine.clearComposition()
-                    }
-                }
-            },
-            "联想数据" to { kotlinx.coroutines.runBlocking {
+        // 联想数据一项就占了九成时间，它自己一条线；其余三样一条线并行跑，不用排在它后面等。
+        com.kingzcheung.xime.perf.LearningWarmUp.start(this,
+            primary = "联想数据" to { kotlinx.coroutines.runBlocking {
                 com.kingzcheung.xime.association.AssociationManager.initialize(this@XimeInputMethodService)
             } },
-            "滑行校准" to { com.kingzcheung.xime.glide.PersonalGlideCalibration.ensureLoaded(applicationContext.filesDir) },
-            "联想偏好" to { com.kingzcheung.xime.association.PersonalAssociationBooster.ensureLoaded(applicationContext.filesDir) },
-        ))
+            secondary = listOf(
+                // 输入引擎：第一个键剩下那 105ms 花在引擎第一次建会话、第一次查词上。
+                // 先建会话，再用一段临时编码把词典查一遍，最后一定要把这段临时输入清掉。
+                "输入引擎" to {
+                    val engine = rimeEngine
+                    // 用户已经按过键就别碰：hurryUp 比 getInput 更早看到手指落下，免得把正在组的半句清掉。
+                    if (!com.kingzcheung.xime.perf.LearningWarmUp.userHasTyped() &&
+                        engine.getInput().isEmpty() && !engine.isEngineBusy()) {
+                        var injected = false
+                        try {
+                            // 部署/编译期间它会等；给个上限，少占一会儿引擎锁。
+                            engine.ensureSession(2_000L)
+                            injected = engine.setInput("ni")
+                            if (injected) engine.getCandidates()
+                        } finally {
+                            if (injected) engine.clearComposition()
+                        }
+                    }
+                },
+                "滑行校准" to { com.kingzcheung.xime.glide.PersonalGlideCalibration.ensureLoaded(applicationContext.filesDir) },
+                "联想偏好" to { com.kingzcheung.xime.association.PersonalAssociationBooster.ensureLoaded(applicationContext.filesDir) },
+            ))
     }
 
     /** 手写上次是全屏就直接全屏打开（11-05）；首次和上次半屏都照旧半屏。 */

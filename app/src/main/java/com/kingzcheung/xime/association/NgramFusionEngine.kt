@@ -50,7 +50,7 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         }
         wordTable = withContext(Dispatchers.IO) {
             try {
-                openTextAsset(WordContinuationTable.ASSET).use(WordContinuationTable::read)
+                WordContinuationTable.readAssets(context.assets)
             } catch (error: Exception) {
                 Log.e(TAG, "Word continuation table failed to load", error)
                 null

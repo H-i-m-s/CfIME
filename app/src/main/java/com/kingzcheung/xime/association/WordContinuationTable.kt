@@ -1,6 +1,12 @@
 package com.kingzcheung.xime.association
 
+import android.content.res.AssetManager
+import android.util.Log
+import java.io.FileNotFoundException
 import java.io.Reader
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.GZIPInputStream
 
 /**
  * 整词后面常接什么（2026-11-16）。联想表（[BaseAssociationModel]，聊天语料）只认一到两个字的上文，
@@ -12,6 +18,9 @@ import java.io.Reader
  *
  * 文件是 gzip 文本：文件头一行，然后每行 `上文\t接续\t词频\t总数`；上文 2–4 个汉字，按 String 顺序升序，
  * 同一个上文的行连在一起、按词频从大到小，最多 [MAX_PER_CONTEXT] 行。
+ *
+ * 运行时读的是同一批数据的二进制版（[BINARY_ASSET]）：构建时从上面的文本再写一遍，省掉解压加逐行切分。
+ * 二进制读不出来就退回文本，两条路径读出来的表逐字段相同。
  */
 class WordContinuationTable private constructor(
     /** All contexts back to back in sorted order; context r is contextText[contextStart[r], contextStart[r + 1]). */
@@ -72,11 +81,95 @@ class WordContinuationTable private constructor(
     }
 
     companion object {
+        private const val TAG = "WordContinuationTable"
         const val ASSET = "association/dict-words-v1.gz"
+        /** 打包时由同一份数据再写一遍的二进制（build-logic/tasks-word-association.gradle.kts），运行时直接读。 */
+        const val BINARY_ASSET = "association/dict-words-v1.bin"
         const val HEADER = "# cyime-dict-word-continuations-v1"
         const val MIN_CONTEXT_LENGTH = 2
         const val MAX_CONTEXT_LENGTH = 4
         const val MAX_PER_CONTEXT = 4
+        private const val BINARY_VERSION = 1
+        private const val BINARY_HEADER_BYTES = 4 * 7
+
+        /**
+         * 内置整词接续表的入口：先试二进制，任何一步不对（文件缺失、魔数、版本、长度、数组边界）
+         * 就退回解析文本，并把原因记进日志。两条路径读出来的表逐字段相同。
+         */
+        fun readAssets(assets: AssetManager): WordContinuationTable = load(
+            binary = { assets.open(BINARY_ASSET).use { it.readBytes() } },
+            text = { openTextAsset(assets, ASSET) },
+        ).table
+
+        /** 一次加载的结果，[fromBinary] 说明走的是二进制还是退回了文本。 */
+        internal class Loaded(val table: WordContinuationTable, val fromBinary: Boolean)
+
+        /** 先二进制、失败退回文本；[binary] 里抛什么都算不可用。 */
+        internal fun load(binary: () -> ByteArray, text: () -> Reader): Loaded {
+            try {
+                return Loaded(readBinary(binary()), true)
+            } catch (error: Exception) {
+                Log.w(TAG, "整词接续表：二进制读不出来（${error.javaClass.simpleName}: ${error.message}），退回文本", error)
+            }
+            return Loaded(read(text()), false)
+        }
+
+        /**
+         * 读构建时写好的二进制（小端）：魔数、版本、六项数量，然后四组数组与两段 UTF-8。
+         * 数组里存的是字符下标，与 [read] 解出来的 CharArray 一一对应；长度或边界对不上就整个拒绝，
+         * 让调用方退回文本，而不是拿一份半对的表去联想。
+         */
+        internal fun readBinary(bytes: ByteArray): WordContinuationTable {
+            require(bytes.size >= BINARY_HEADER_BYTES) { "整词接续表二进制太短：${bytes.size} 字节" }
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = ByteArray(4).also { buffer.get(it) }
+            require(String(magic, Charsets.US_ASCII) == "CYWC") { "整词接续表二进制魔数不对" }
+            val version = buffer.int
+            require(version == BINARY_VERSION) { "整词接续表二进制版本不认识：$version" }
+            val contextCount = buffer.int
+            val candidateCount = buffer.int
+            val contextBytes = buffer.int
+            val textBytes = buffer.int
+            require(contextCount >= 0 && candidateCount >= 0 && contextBytes >= 0 && textBytes >= 0) {
+                "整词接续表二进制头部数量为负：$contextCount / $candidateCount / $contextBytes / $textBytes"
+            }
+            val expected = BINARY_HEADER_BYTES.toLong() + 4L * (contextCount + 1) * 2 + 4L * (candidateCount + 1) +
+                4L * candidateCount + contextBytes + textBytes
+            require(expected == bytes.size.toLong()) { "整词接续表二进制长度不对：应有 $expected 字节，实际 ${bytes.size}" }
+
+            val contextStart = IntArray(contextCount + 1) { buffer.int }
+            val rowStart = IntArray(contextCount + 1) { buffer.int }
+            val textStart = IntArray(candidateCount + 1) { buffer.int }
+            val scores = FloatArray(candidateCount) { buffer.float }
+            val contextUtf8 = ByteArray(contextBytes).also { buffer.get(it) }
+            val textUtf8 = ByteArray(textBytes).also { buffer.get(it) }
+
+            require(contextStart[0] == 0 && textStart[0] == 0 && rowStart[0] == 0) { "整词接续表二进制数组没有从 0 开始" }
+            require(increasing(contextStart) && increasing(rowStart) && increasing(textStart)) { "整词接续表二进制数组不是递增的" }
+            require(rowStart[contextCount] == candidateCount) { "整词接续表二进制行数对不上" }
+            require(scores.all { it.isFinite() && it in 0f..1f }) { "整词接续表二进制分数越界" }
+
+            val contextText = String(contextUtf8, Charsets.UTF_8).toCharArray()
+            val text = String(textUtf8, Charsets.UTF_8).toCharArray()
+            require(contextText.size == contextStart[contextCount]) { "整词接续表二进制上文长度对不上" }
+            require(text.size == textStart[candidateCount]) { "整词接续表二进制接续长度对不上" }
+
+            return WordContinuationTable(contextText, contextStart, rowStart, text, textStart, scores)
+        }
+
+        private fun increasing(offsets: IntArray): Boolean = (1 until offsets.size).all { offsets[it] >= offsets[it - 1] }
+
+        /** 与 NgramFusionEngine 读文本资源一致的顺序：先按去掉 .gz 的名字读纯文本，找不到再读 gzip。 */
+        private fun openTextAsset(assets: AssetManager, name: String): Reader {
+            val plain = name.removeSuffix(".gz")
+            if (plain != name) {
+                try {
+                    return assets.open(plain).reader(Charsets.UTF_8)
+                } catch (_: FileNotFoundException) {
+                }
+            }
+            return GZIPInputStream(assets.open(name)).reader(Charsets.UTF_8)
+        }
 
         fun read(reader: Reader): WordContinuationTable {
             val contextText = StringBuilder()

@@ -23,7 +23,7 @@ val prepareWordAssociations by tasks.registering {
     val baseTable = file("src/main/assets/association/lccc-base-v1.bin")
     inputs.dir(dictionaries)
     inputs.file(baseTable)
-    inputs.property("wordContinuations", 1)
+    inputs.property("wordContinuations", 2)
     inputs.property("minWeight", wordAssociationMinWeight)
     inputs.property("top", wordAssociationTop)
     outputs.dir(wordAssociationRoot)
@@ -60,21 +60,85 @@ val prepareWordAssociations by tasks.registering {
                 if (weight >= wordAssociationMinWeight) rows.getOrPut(head) { mutableListOf() }.add(weight to word.substring(size))
             }
         }
-        val text = StringBuilder("# cyime-dict-word-continuations-v1\n")
+        // 同一批数据写两份：.gz 是退路和 Python 评估的数据源，.bin 是运行时直接读的那一份。
+        val heads = rows.keys.sorted()
+        val bestRows = ArrayList<List<Pair<Int, String>>>(heads.size)
+        val totalsByHead = LongArray(heads.size)
         var candidates = 0
-        for (head in rows.keys.sorted()) {
-            val total = weights.getValue(head) + totals.getValue(head)
+        for ((index, head) in heads.withIndex()) {
             val best = rows.getValue(head).sortedWith(compareBy<Pair<Int, String>>({ -it.first }, { it.second }))
-            for ((weight, rest) in best.take(wordAssociationTop)) {
+                .take(wordAssociationTop)
+            bestRows.add(best)
+            totalsByHead[index] = weights.getValue(head) + totals.getValue(head)
+            candidates += best.size
+        }
+
+        val contextBuilder = StringBuilder()
+        val continuationBuilder = StringBuilder()
+        val text = StringBuilder("# cyime-dict-word-continuations-v1\n")
+        val contextStart = IntArray(heads.size + 1)
+        val rowStart = IntArray(heads.size + 1)
+        val textStart = IntArray(candidates + 1)
+        val scores = FloatArray(candidates)
+        var candidate = 0
+        for ((index, head) in heads.withIndex()) {
+            val total = totalsByHead[index]
+            contextStart[index] = contextBuilder.length
+            rowStart[index] = candidate
+            contextBuilder.append(head)
+            for ((weight, rest) in bestRows[index]) {
                 text.append(head).append('\t').append(rest).append('\t').append(weight).append('\t').append(total).append('\n')
-                candidates++
+                textStart[candidate] = continuationBuilder.length
+                continuationBuilder.append(rest)
+                scores[candidate] = weight.toFloat() / total
+                candidate++
             }
         }
+        contextStart[heads.size] = contextBuilder.length
+        rowStart[heads.size] = candidates
+        textStart[candidates] = continuationBuilder.length
         // A changed dictionary layout (weights no longer read) would leave this nearly empty or several times larger.
         check(rows.size in 50_000..250_000 && candidates <= 500_000) { "Word continuations: ${rows.size} words, $candidates rows" }
         check(text.contains("\n厄尔尼诺\t现象\t")) { "Word continuations: 厄尔尼诺 -> 现象 is missing" }
         val output = File(wordAssociationRoot.get().asFile.apply { mkdirs() }, "dict-words-v1.gz")
         GZIPOutputStream(output.outputStream()).use { it.write(text.toString().toByteArray(Charsets.UTF_8)) }
+
+        // 运行时直接读的二进制（WordContinuationTable.readBinary）：小端，七项头 + 四组数组 + 两段 UTF-8。
+        // 数组里存的是「字符」下标，不是字节下标，与文本路径解出来的 CharArray 一一对应。
+        val contextUtf8 = contextBuilder.toString().toByteArray(Charsets.UTF_8)
+        val textUtf8 = continuationBuilder.toString().toByteArray(Charsets.UTF_8)
+        val headerBytes = 4 * 7
+        val bodyBytes = 4 * (heads.size + 1) * 2 + 4 * (candidates + 1) + 4 * candidates + contextUtf8.size + textUtf8.size
+        val buffer = java.nio.ByteBuffer.allocate(headerBytes + bodyBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (letter in "CYWC") buffer.put(letter.code.toByte())
+        buffer.putInt(1)
+        buffer.putInt(heads.size)
+        buffer.putInt(candidates)
+        buffer.putInt(contextUtf8.size)
+        buffer.putInt(textUtf8.size)
+        contextStart.forEach { buffer.putInt(it) }
+        rowStart.forEach { buffer.putInt(it) }
+        textStart.forEach { buffer.putInt(it) }
+        scores.forEach { buffer.putFloat(it) }
+        buffer.put(contextUtf8)
+        buffer.put(textUtf8)
+        val binary = File(wordAssociationRoot.get().asFile, "dict-words-v1.bin")
+        binary.writeBytes(buffer.array())
+
+        // 自检：按运行时的方式读回头部，数量对不上就让构建失败，不把坏文件发出去。
+        val readBack = java.nio.ByteBuffer.wrap(binary.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val magic = ByteArray(4).also { readBack.get(it) }
+        check(String(magic, Charsets.US_ASCII) == "CYWC" && readBack.int == 1) { "Word continuations binary: header is wrong" }
+        val readContexts = readBack.int
+        val readCandidates = readBack.int
+        val readContextBytes = readBack.int
+        val readTextBytes = readBack.int
+        check(readContexts == heads.size && readCandidates == candidates) {
+            "Word continuations binary: $readContexts contexts / $readCandidates rows, expected ${heads.size} / $candidates"
+        }
+        check(readContextBytes == contextUtf8.size && readTextBytes == textUtf8.size && binary.length() == headerBytes.toLong() + bodyBytes) {
+            "Word continuations binary: payload is $readContextBytes + $readTextBytes bytes, expected ${contextUtf8.size} + ${textUtf8.size}"
+        }
     }
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(prepareWordAssociations) }

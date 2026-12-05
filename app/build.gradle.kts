@@ -263,6 +263,9 @@ android {
     // 拆字索引（tasks-radical-index.gradle.kts，当前约 3 MB）也不压缩：运行时直接按字节偏移读，
     // 没必要让手机把整份解压一遍。
     androidResources.noCompress.add("radical_index.bin")
+    // 整词接续表（tasks-word-association.gradle.kts，约 4.8 MB）同理：运行时整段读进内存直接切数组，
+    // 再压一次等于白做（没这个条目时包体小约 2.5 MB，但读的时候要多解一遍压）。
+    androidResources.noCompress.add("dict-words-v1.bin")
     // 拍照识别引擎 OpenCV（arm64 约 9 MB）同理：轻量版用到时和模型一起下载（模型目录 ocr-engine，ocr/OcrEngine.kt），
     // 带模型的安装包照旧内置。它要的 libc++_shared.so 留在包里。离线包（assembleOffline）也必须带 bundleModels。
     if (providers.gradleProperty("bundleModels").orNull != "true")

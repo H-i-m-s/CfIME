@@ -44,11 +44,13 @@ internal object ChinesePhrases {
     }
 
     /**
-     * 已打的拼音。读 [preedit]（内联编辑时拼音、光标竖线、已确认的汉字都在它里面），
-     * 只有它空着的时候才退回 [inputText]：内联刷新那条路不传拼音。
+     * 已打的编码：读引擎原始键入串 [inputText]（短语副本表里的编码就是这个键盘实际要打的码，两者同形）。
+     * [preedit] 只有在原始键入拿不到可用编码时兑底：它是给眼睛看的显示串，双拼会展开成全拼、
+     * 14 键会换合并键、九键会念出读音，和副本表里的码不同形，拿来比会静默对不上。
      */
-    fun codeOf(preedit: String?, inputText: String?): String? =
-        typedCode(preedit?.takeIf { it.isNotEmpty() } ?: inputText)
+    fun codeOf(inputText: String?, preedit: String?): String? =
+        typedCode(inputText?.takeIf { it.isNotEmpty() })
+            ?: typedCode(preedit?.takeIf { it.isNotEmpty() })
 
     /**
      * 编码以 [code] 开头的短语：[code] 先归一（和打的拼音同一口径），不全由字母组成就一条都不给。
@@ -79,12 +81,20 @@ internal object ChinesePhrases {
 
     @Volatile private var cache: Pair<Stamp, List<DictEntry>>? = null
 
+    /** 方案 → 短语表文件。解析方案文件才知道表叫什么名字，每键都解一次太重，只解一次。 */
+    @Volatile private var fileBySchema: Pair<String, File>? = null
+
+    private fun fileOf(context: Context, schemaId: String): File =
+        fileBySchema?.takeIf { it.first == schemaId }?.second
+            ?: PersonalDictManager.getCustomPhraseFile(context, schemaId).also { fileBySchema = schemaId to it }
+
     /**
      * 这个方案下编码全是字母的短语，编码已经归一（去分隔符、小写）。文件没变（修改时间和大小）不重读。
      * 不要在主线程调用。
      */
     fun phrases(context: Context, schemaId: String?): List<DictEntry> =
-        phrases(PersonalDictManager.getCustomPhraseFile(context, schemaId))
+        phrases(schemaId?.takeIf { it.isNotEmpty() }?.let { fileOf(context, it) }
+            ?: PersonalDictManager.getCustomPhraseFile(context, null))
 
     internal fun phrases(file: File): List<DictEntry> {
         val stamp = Stamp(file.path, file.lastModified(), file.length())

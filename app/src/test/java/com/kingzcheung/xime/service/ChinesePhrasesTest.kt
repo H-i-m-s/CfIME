@@ -32,12 +32,15 @@ class ChinesePhrasesTest {
     }
 
     @Test
-    fun codeOfPrefersPreeditButFallsBackToInputText() {
-        assertEquals("nihao", ChinesePhrases.codeOf("ni'hao", "zzz"))
-        // 内联刷新那条路不传拼音：退回引擎的编码。
-        assertEquals("nihao", ChinesePhrases.codeOf("", "nihao"))
-        // 拼音里有已确认的汉字时放弃，不退回 inputText 拿整串去比。
-        assertNull(ChinesePhrases.codeOf("你好ni", "nihao"))
+    fun codeOfPrefersInputTextThenPreedit() {
+        // 原始键入串与副本表里的码同形，先读它；显示串会被双拼展开、14 键合并，只在原始键入拿不到时兑底。
+        assertEquals("nihao", ChinesePhrases.codeOf("nihao", "ni'hao"))
+        // 原始键入空着（内联刷新那条路）：退回显示串。
+        assertEquals("nihao", ChinesePhrases.codeOf("", "ni'hao"))
+        // 原始键入带双拼辅助码里的数字时不能用，退回显示串。
+        assertEquals("nihao", ChinesePhrases.codeOf("ni3", "ni'hao"))
+        // 两边都拿不到纯字母编码（含已确认汉字）：整轮不给，不拿半截去比。
+        assertNull(ChinesePhrases.codeOf("你好ni", "你好ni"))
     }
 
     @Test

@@ -1224,7 +1224,8 @@ fun IconKeyButton(
                 gapLightTrigger = gapLightTrigger),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
+        // 图标走位图缓存：矢量路径只解析一次，之后每帧画位图（见 KeyIconBitmapCache）。
+        CachedIcon(
             painter = icon,
             contentDescription = contentDescription,
             tint = iconColor,
@@ -1404,7 +1405,9 @@ fun SwipeableIconKeyButton(
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
-        Icon(
+        // 图标走位图缓存：矢量路径只解析一次，之后每帧画位图（见 KeyIconBitmapCache）。
+        // 滑动时图标会换色，颜色是画的时候套滤镜，不重建位图。
+        CachedIcon(
             painter = icon,
             contentDescription = null,
             tint = feedbackColors.foreground,

@@ -6,6 +6,8 @@ import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.association.AssociationService
 import com.kingzcheung.xime.BuildConfig
 import com.kingzcheung.xime.plugin.ExtensionManager
+import com.kingzcheung.xime.settings.PhraseKind
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
@@ -346,10 +348,11 @@ class PredictionManager(
                     com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit)
                 }
             }
-            // 英文出短语（默认关）：编码正好是这串字母的「我的短语」排在补全词前面，见 EnglishPhrases。
+            // 英文出短语（默认关）：编码开头是这串字母的「我的短语」排在补全词前面，打几位才给由「短语匹配长度」决定；见 EnglishPhrases。
             if (!EnglishPhrases.isEnabled(context)) words
             else EnglishPhrases.merge(withContext(Dispatchers.IO) {
-                EnglishPhrases.matching(text, EnglishPhrases.phrases(context))
+                EnglishPhrases.matching(text, EnglishPhrases.phrases(context),
+                    PhraseMatchPreferences.length(context, PhraseKind.ENGLISH))
             }, words, limit)
         } catch (e: Exception) {
             Log.e(TAG, "English association failed", e)

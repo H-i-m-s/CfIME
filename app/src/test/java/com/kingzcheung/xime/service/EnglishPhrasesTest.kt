@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.settings.DictEntry
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
@@ -15,14 +16,32 @@ class EnglishPhrasesTest {
 
     @Test
     fun onlyTheWholeCodeMatchesIgnoringCase() {
-        // 和中文拼音里的短语一样只认完整编码：yx 不给 yxw 那条；权重高的先。
-        assertEquals(listOf("我的邮箱", "me@example.com"), EnglishPhrases.matching("yx", phrases))
-        assertEquals(listOf("我的邮箱", "me@example.com"), EnglishPhrases.matching("YX", phrases))
-        assertEquals(emptyList<String>(), EnglishPhrases.matching("y", phrases))
+        // 默认打全：和中文拼音里的短语一样要打完整编码：yx 不给 yxw 那条；权重高的先。
+        val full = PhraseMatchPreferences.FULL
+        assertEquals(listOf("我的邮箱", "me@example.com"), EnglishPhrases.matching("yx", phrases, full))
+        assertEquals(listOf("我的邮箱", "me@example.com"), EnglishPhrases.matching("YX", phrases, full))
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("y", phrases, full))
         // 短语和打的字母一样：不重复给。
-        assertEquals(emptyList<String>(), EnglishPhrases.matching("hello", phrases))
-        assertEquals(emptyList<String>(), EnglishPhrases.matching("", phrases))
-        assertEquals(emptyList<String>(), EnglishPhrases.matching("y x", phrases))
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("hello", phrases, full))
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("", phrases, full))
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("y x", phrases, full))
+    }
+
+    @Test
+    fun thresholdOneOffersFromTheFirstLetter() {
+        // 门槛 1 位：打一个字母就按编码开头给；排序是权重降序，再按表里的先后。
+        assertEquals(listOf("我的邮箱", "me@example.com", "https://example.com"),
+            EnglishPhrases.matching("y", phrases, 1))
+        // 打两位时编码以这两位开头的都在（不分大小写）；按开头对，不是只认完整编码。
+        assertEquals(listOf("我的邮箱", "me@example.com", "https://example.com"),
+            EnglishPhrases.matching("YX", phrases, 1))
+    }
+
+    @Test
+    fun thresholdNeverLosesShortCodes() {
+        // 门槛 4 位时编码只有两位的短语打满两位就给（min(4, 2)）；编码中段对得上不算。
+        assertEquals(listOf("我的邮箱", "me@example.com"), EnglishPhrases.matching("yx", phrases, 4))
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("x", phrases, 1))
     }
 
     @Test

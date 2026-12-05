@@ -10,6 +10,8 @@ import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.isRadicalInput
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
+import com.kingzcheung.xime.settings.PhraseKind
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -304,7 +306,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun digitWords(typed: String, phrases: List<com.kingzcheung.xime.settings.DictEntry>, numbers: NumberMemory?): List<String> {
         val code = DigitPhrases.code(typed)
         val learned = numbers?.suggestions(code).orEmpty()
-        return (DigitPhrases.matching(code, phrases) + learned).distinct().take(DigitPhrases.LIMIT)
+        // 打几位才给「我的短语」由「短语匹配长度」决定（数字这条）；联想常用数字不受它管。
+        val minTyped = PhraseMatchPreferences.length(service, PhraseKind.DIGITS)
+        return (DigitPhrases.matching(code, phrases, minTyped) + learned).distinct().take(DigitPhrases.LIMIT)
     }
 
     /** 光标前读一段给打数字出短语用；有选区、密码框、键盘里的面板输入框、实体键盘、终端、打着字或在算式里时返回 null。主线程调用。 */

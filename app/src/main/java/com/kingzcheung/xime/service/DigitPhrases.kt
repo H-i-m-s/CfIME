@@ -3,13 +3,15 @@ package com.kingzcheung.xime.service
 import android.content.Context
 import com.kingzcheung.xime.settings.DictEntry
 import com.kingzcheung.xime.settings.PersonalDictManager
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import java.io.File
 
 /**
  * 打数字出短语（别人请求，11-03；11-24 起默认开）：「我的短语」里编码是数字的短语（邮箱、网址、自己的号码），
  * 打的数字对得上编码时放到候选栏，点一下把光标前这串数字换成短语。数字照常先上屏，不点和以前一样。
- * 按编码开头对，打满 [MIN_TYPED] 位才开始给：编码 12345 的短语，打 123、1234、12345 都出（用户 12-05：候选栏空着不如早点给）。
- * 一位不给（11-28 群友：手机号短语编码设了三位数字，打一个 1 就跳出来）。越接近打全的排越前。
+ * 按编码开头对，打几位才给由用户调（[com.kingzcheung.xime.settings.PhraseMatchPreferences]，1 到 6 位或打全，默认打全）：
+ * 门槛 2 位时编码 12345 的短语，打 123、1234、12345 都出；门槛打全时打满 12345 才出。
+ * 门槛比编码长时短编码照常在打满它自己时出现。越接近打全的排越前。
  * 只看光标前的那串数字和本机的短语表，不联网，不学习。数字键盘、数字行和角标打的数字都算；实体键盘不给（数字键要选候选）。
  */
 internal object DigitPhrases {
@@ -24,9 +26,6 @@ internal object DigitPhrases {
 
     /** 候选栏最多给几条。 */
     const val LIMIT = 20
-
-    /** 打了几位才开始按编码开头给。一位不给：编码以 1 开头的短语多时，打一个 1 就刷一屏。 */
-    const val MIN_TYPED = 2
 
     fun isEnabled(context: Context): Boolean =
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, true)
@@ -51,13 +50,14 @@ internal object DigitPhrases {
 
     /**
      * 编码以 [code] 开头的短语：越接近打全的越靠前（编码比打的多几位），同样接近的按权重、再按表里的先后；
-     * 内容和自己的编码一样的不给。[code] 不足 [MIN_TYPED] 位时为空。
+     * 内容和自己的编码一样的不给。门槛 [minTyped] 按这条短语自己的编码长度算，见 [PhraseMatchPreferences.reached]。
      */
-    fun matching(code: String, phrases: List<DictEntry>): List<String> {
-        if (code.length < MIN_TYPED) return emptyList()
+    fun matching(code: String, phrases: List<DictEntry>, minTyped: Int): List<String> {
+        if (code.isEmpty()) return emptyList()
         return phrases.withIndex()
             .filter { (_, e) ->
-                e.code.length >= code.length && e.code.startsWith(code) && e.word.isNotBlank() && e.word != e.code
+                e.code.length >= code.length && e.code.startsWith(code) && e.word.isNotBlank() && e.word != e.code &&
+                    PhraseMatchPreferences.reached(code.length, e.code.length, minTyped)
             }
             .sortedWith(compareBy<IndexedValue<DictEntry>>(
                 { it.value.code.length - code.length }, { -(it.value.weight ?: 0) }, { it.index }))
@@ -65,8 +65,8 @@ internal object DigitPhrases {
     }
 
     /** 光标前 [before] 最后那串数字对得上的短语；不是数字结尾时为空。 */
-    fun suggestions(before: CharSequence?, phrases: List<DictEntry>): List<String> =
-        typedDigits(before)?.let { matching(code(it), phrases) }.orEmpty()
+    fun suggestions(before: CharSequence?, phrases: List<DictEntry>, minTyped: Int): List<String> =
+        typedDigits(before)?.let { matching(code(it), phrases, minTyped) }.orEmpty()
 
     // ---- 短语表 ----
 

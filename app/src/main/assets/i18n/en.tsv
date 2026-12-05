@@ -4146,3 +4146,20 @@ Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lo
 语速按连续说话时长计算。	Speech rate uses continuous speaking time.
 {0} 字/分	{0} chars/min
 使用 {0} 天 · {1} 字	Used {0} days · {1} chars
+短语匹配长度	Phrase match length
+统一设定	Use one length
+中文、英文、数字共用一个长度；关闭后分别设定	Chinese, English and digits share one length; turn off to set each separately
+中文短语	Chinese phrases
+拼音编码，如 nihao	Pinyin codes, e.g. nihao
+英文短语	English phrases
+字母编码，如 yx	Letter codes, e.g. yx
+数字短语	Digit phrases
+数字编码，如 12345	Digit codes, e.g. 12345
+长度	Length
+打满 1 位	From 1 character
+打满 2 位	From 2 characters
+打满 3 位	From 3 characters
+打满 4 位	From 4 characters
+打满 5 位	From 5 characters
+打满 6 位	From 6 characters
+打全	Whole code

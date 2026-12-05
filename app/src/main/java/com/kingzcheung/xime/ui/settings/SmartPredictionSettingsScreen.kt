@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.AutoFixHigh
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -56,6 +58,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,13 +67,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kingzcheung.xime.settings.PhraseKind
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.viewmodel.SmartPredictionSettingsViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,6 +203,75 @@ fun SmartPredictionSettingsContent(
                             SettingsPreferences.setCandidateSelectionBiasEnabled(context, it)
                         },
                     )
+                })
+            }
+
+            item {
+                // 「短语匹配长度」（用户 12-05）：「我的短语」出候选要打几位编码，中文、英文、数字可以共用一个值，也可以各自设。
+                // 每条短语按自己的编码长度算门槛，短编码不会被长门槛打死；第 7 档是「打全」，不当成前 7 位。见 PhraseMatchPreferences。
+                var phraseLengthUnified by remember { mutableStateOf(PhraseMatchPreferences.isUnified(context)) }
+                var phraseLengthAll by remember { mutableIntStateOf(PhraseMatchPreferences.unifiedLength(context)) }
+                var phraseLengths by remember {
+                    mutableStateOf(PhraseKind.entries.associateWith { PhraseMatchPreferences.storedLength(context, it) })
+                }
+                SettingsSection(title = "短语匹配长度", content = {
+                    Row(
+                        modifier = Modifier.settingsSearchAnchor("统一设定")
+                            .fillMaxWidth()
+                            .toggleable(value = phraseLengthUnified, role = Role.Switch, onValueChange = { on ->
+                                phraseLengthUnified = on
+                                PhraseMatchPreferences.setUnified(context, on)
+                                // 第一次切开时上面那个方法已把统一值写进没存过的那几项，这里重读一次让页面跟上。
+                                phraseLengths = PhraseKind.entries.associateWith {
+                                    PhraseMatchPreferences.storedLength(context, it)
+                                }
+                            })
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "统一设定",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "中文、英文、数字共用一个长度；关闭后分别设定",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = phraseLengthUnified, onCheckedChange = null,
+                            colors = settingsSwitchColors())
+                    }
+                    if (phraseLengthUnified) {
+                        SettingsRowDivider()
+                        PhraseMatchLengthSlider(
+                            heading = null,
+                            subtitle = null,
+                            length = phraseLengthAll,
+                            sliderTag = "phrase-match-length-unified-slider",
+                            onLengthChange = {
+                                phraseLengthAll = it
+                                PhraseMatchPreferences.setUnifiedLength(context, it)
+                            },
+                        )
+                    } else {
+                        PhraseKind.entries.forEach { kind ->
+                            SettingsRowDivider()
+                            val (heading, subtitle) = phraseKindText(kind)
+                            PhraseMatchLengthSlider(
+                                heading = heading,
+                                subtitle = subtitle,
+                                length = phraseLengths.getValue(kind),
+                                sliderTag = "phrase-match-length-slider:${kind.name}",
+                                onLengthChange = { length ->
+                                    PhraseMatchPreferences.setLength(context, kind, length)
+                                    phraseLengths = phraseLengths + (kind to length)
+                                },
+                            )
+                        }
+                    }
                 })
             }
 
@@ -467,6 +545,67 @@ private fun AssociationModeRow(
         RadioButton(selected = isSelected, onClick = onClick)
     }
 }
+
+/**
+ * 短语匹配长度的滑条： [heading] 为 null 时只有一行「长度」，否则先写一类的名字和示例编码。
+ * 右侧一直显示当前档位的说法，滑条下面标 1 到 6 和「全」。
+ */
+@Composable
+private fun PhraseMatchLengthSlider(
+    heading: String?,
+    subtitle: String?,
+    length: Int,
+    sliderTag: String,
+    onLengthChange: (Int) -> Unit,
+) {
+    var slider by remember(length) { mutableFloatStateOf(length.toFloat()) }
+    val shown = slider.roundToInt()
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+        if (heading != null) {
+            Text(heading, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("长度", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f))
+            Text(phraseMatchLengthText(shown), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = slider,
+            onValueChange = { slider = it },
+            onValueChangeFinished = {
+                val next = slider.roundToInt()
+                if (next != length) onLengthChange(next)
+            },
+            valueRange = PhraseMatchPreferences.MIN_LENGTH.toFloat()..PhraseMatchPreferences.MAX_LENGTH.toFloat(),
+            // 1..7 共 7 档，中间 5 格。
+            steps = PhraseMatchPreferences.MAX_LENGTH - PhraseMatchPreferences.MIN_LENGTH - 1,
+            modifier = Modifier.testTag(sliderTag),
+        )
+        SliderScaleMarks(
+            range = PhraseMatchPreferences.MIN_LENGTH.toFloat()..PhraseMatchPreferences.MAX_LENGTH.toFloat(),
+            marks = (PhraseMatchPreferences.MIN_LENGTH until PhraseMatchPreferences.FULL)
+                .map { SliderMark(it.toFloat(), "$it") } +
+                SliderMark(PhraseMatchPreferences.FULL.toFloat(), "全"),
+            highlight = length.toFloat(),
+        )
+    }
+}
+
+/** 一类的名字和示例编码：界面上要的说法，不放进偏好存储。 */
+private fun phraseKindText(kind: PhraseKind): Pair<String, String> = when (kind) {
+    PhraseKind.CHINESE -> "中文短语" to "拼音编码，如 nihao"
+    PhraseKind.ENGLISH -> "英文短语" to "字母编码，如 yx"
+    PhraseKind.DIGITS -> "数字短语" to "数字编码，如 12345"
+}
+
+/** 档位的说法：1 到 6 是「打满 N 位」，7 是「打全」（编码多长就打多长，不是前 7 位）。 */
+private fun phraseMatchLengthText(length: Int): String =
+    if (length >= PhraseMatchPreferences.FULL) "打全" else "打满 $length 位"
 
 @Composable
 internal fun LearningDataControls(

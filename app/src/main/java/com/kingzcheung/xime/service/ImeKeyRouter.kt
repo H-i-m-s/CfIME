@@ -768,6 +768,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor) {
                 KeyLatencyProbe.handed()
                 withContext(owner.context()) { block() }
+                com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.CANDIDATE)
                 KeyLatencyProbe.applied()
             }
         }

@@ -472,6 +472,7 @@ class FeedbackManager(private val context: Context) {
      */
     fun hapticFeedback(view: View, longPress: Boolean = false, keyUp: Boolean = false, type: KeyFeedbackType = KeyFeedbackType.CHARACTER,
         deleteRepeat: Boolean = false) {
+        com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.HAPTIC)
         // 未开启松手反馈时，不必读取系统触觉设置。
         if (keyUp && !hapticOnKeyUp) return
         if (hapticMode == HapticMode.Disabled) return

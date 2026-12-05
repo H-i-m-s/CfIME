@@ -144,6 +144,7 @@ internal fun BottomLiftSpacer(
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
 ) {
+    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_LIFT)
     if (heightDp <= 0) {
         ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
         return

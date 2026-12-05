@@ -167,6 +167,7 @@ fun KeyButton(
     /** 手势由外层接管时（符号键按住当 Ctrl），按下的样子由外层给。 */
     externalPressed: Boolean = false,
 ) {
+    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEY)
     var ownPressed by remember { mutableStateOf(false) }
     val isPressed = ownPressed || externalPressed
     val release = keyReleaseOrShared(onRelease, onPress != null)
@@ -179,7 +180,7 @@ fun KeyButton(
     val keyActions = KeyGestureActions(
         text = text,
         onTap = onClick,
-        onPress = { ownPressed = true; onPress?.invoke() },
+        onPress = { com.kingzcheung.xime.perf.PerfProbe.beginKey(); com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.TAP); ownPressed = true; onPress?.invoke() },
         onRelease = { ownPressed = false; release?.invoke() },
         onPreview = { flickPreview = it.keyFlick; onSwipeStateChange?.invoke(it) },
         inlineVerticalPreview = true,
@@ -397,6 +398,7 @@ fun SwipeableKeyButton(
      */
     ctrlShortcutLetter: Char? = null,
 ) {
+    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEY)
     val customLayout = LocalCustomLayout.current
     val letterGeometry = LocalLetterGeometry.current
     val customAccent = LocalCustomAccent.current
@@ -550,7 +552,7 @@ fun SwipeableKeyButton(
         // 拂动：方向固定对应字母，不随角标方向反转；数字等改为长按。
         text = text,
         onTap = tapOrCtrl,
-        onPress = { isPressed = true; discRevealed = false; onPress?.invoke() },
+        onPress = { com.kingzcheung.xime.perf.PerfProbe.beginKey(); com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.TAP); isPressed = true; discRevealed = false; onPress?.invoke() },
         onRelease = { isPressed = false; release?.invoke() },
         onPreview = { flickPreview = keyPreview(it); longPressShown = it.isLongPress; forwardPreview(it) },
         inlineVerticalPreview = true,
@@ -592,7 +594,7 @@ fun SwipeableKeyButton(
     ) else KeyGestureActions(
         text = text,
         onTap = tapOrCtrl,
-        onPress = { isPressed = true; discRevealed = false; onPress?.invoke() },
+        onPress = { com.kingzcheung.xime.perf.PerfProbe.beginKey(); com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.TAP); isPressed = true; discRevealed = false; onPress?.invoke() },
         onRelease = { isPressed = false; release?.invoke() },
         // 长按到点后（角标已输入或弹出菜单）方向盘收起，和拂动键一样只留长按气泡。
         onPreview = { flickPreview = keyPreview(it); longPressShown = it.isLongPress; forwardPreview(it) },

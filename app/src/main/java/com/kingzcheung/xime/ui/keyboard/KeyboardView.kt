@@ -300,6 +300,7 @@ private fun KeyboardCandidateBar(
     selectHandwriting: (Int) -> Unit,
     clearHandwriting: () -> Unit,
 ) {
+    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_CANDIDATE)
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
     val candidateState = sources.candidateState
     val glideRimePreview = sources.glideRimePreview
@@ -586,6 +587,10 @@ private fun KeyboardCandidateBar(
             .clipboardPanelExpandGesture().drawWithContent {
             drawContent()
             InputLatencyTrace.finish(candidateState.value.traceEventId, "draw-submitted")
+            com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.DRAW)
+            com.kingzcheung.xime.perf.PerfProbe.endKey()
+            com.kingzcheung.xime.perf.PerfProbe.pulse()
+            com.kingzcheung.xime.perf.PerfProbe.tickFrame()
         },
         state = if (barPage is KeyboardPage.Overlay || candidateBarState is CandidateBarState.ClipboardDisplay &&
             (state.voiceSticky || state.isHandwritingMode || viewModel.hasTemporaryHandwriting))
@@ -871,6 +876,8 @@ fun KeyboardView(
     // Older hosts can discard the separate window touch region when the lock moves into the footer.
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
 ) {
+    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEYBOARD)
+    LaunchedEffect(Unit) { com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowEnd() }
     if (onFloatingLockPositioned != null) {
         LaunchedEffect(onFloatingLockPositioned) { onFloatingLockPositioned(null) }
     }

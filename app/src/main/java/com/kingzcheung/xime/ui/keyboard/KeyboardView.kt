@@ -247,6 +247,75 @@ private data class CandidateBarSources(
 )
 
 /**
+ * 候选栏回调的稳定外壳。
+ *
+ * 候选行的候选排在一个按约束重新分发的子组合里（BoxWithConstraints／SubcomposeLayout）：内容只要捕获到「新的回调对象」，
+ * 这层子组合就会整条拆掉重建，无障碍语义树跟着全量重算。而 [CandidateBarCallbacks] 是 data class，函数字段按身份比较，
+ * 每帧现场构造的那一份永远不相等——候选词一个都没变（只是移动光标、工具栏状态变了）也要重建一次。
+ *
+ * 回调里真正随每帧变化的是「当时的状态」（当前候选、高亮、光标、句内编辑会话…），不是「按下去做什么」；
+ * 所以这里交给候选栏的实例只在「可选回调的有无」变化时才换一个，其余时候一直是同一个。
+ * 每个入口都转发到最近一次重组构造出来的那一份，走的是 [rememberUpdatedState]，不是构造时的值快照——
+ * 按下的那一刻读到的仍是最新状态与最新逻辑，不会点到旧候选、长按到旧内容。
+ *
+ * 为什么只有「有无」进 key：候选栏拿回调做的分支判断只有 `!= null`（▾ 展开、剪贴板图片展开、长按选段、工具栏排序、快捷动作编辑）。
+ * 那几个回调在别处已经随状态变成 null（句内编辑里不给排序、滑行预览里不给选段），把 null 冻住会多出无作用的入口。
+ *
+ * 注意：传给这里的 [fresh] 必须每帧重新构造。不要把构造搬进 remember 块——那样每个回调里捕获的都是构造那一刻的值，
+ * 所有「行为条件」（句内编辑在不在、是不是展开态、是不是手写候选…）都会冻住，点候选选错字就从这条路上来。
+ */
+@Composable
+private fun rememberCandidateBarCallbacks(fresh: CandidateBarCallbacks): CandidateBarCallbacks {
+    val latest = rememberUpdatedState(fresh)
+    return remember(
+        fresh.onClipboardImageSelect != null,
+        fresh.onExpandClipboardImages != null,
+        fresh.onReorderToolbar != null,
+        fresh.onSentenceSelection != null,
+        fresh.onEditQuickActions != null,
+    ) {
+        CandidateBarCallbacks(
+            onCandidateSelect = { index -> latest.value.onCandidateSelect(index) },
+            onVisibleCandidatesChanged = { shown -> latest.value.onVisibleCandidatesChanged?.invoke(shown) },
+            onVisibleAssociationsChanged = { shown -> latest.value.onVisibleAssociationsChanged?.invoke(shown) },
+            onLogoClick = { latest.value.onLogoClick?.invoke() },
+            onBack = { latest.value.onBack?.invoke() },
+            onHideKeyboard = { latest.value.onHideKeyboard?.invoke() },
+            onShowMoreCandidates = { latest.value.onShowMoreCandidates?.invoke() },
+            onClearAssociation = { latest.value.onClearAssociation?.invoke() },
+            onInputTextClick = { latest.value.onInputTextClick?.invoke() },
+            onAssociationSelect = { index -> latest.value.onAssociationSelect?.invoke(index) },
+            onDismissClipboardPreview = { latest.value.onDismissClipboardPreview?.invoke() },
+            onOpenClipboard = { latest.value.onOpenClipboard?.invoke() },
+            // 下面几个可选回调只在「有」的时候才转发：null 会被候选栏读成「没有这个入口」。
+            onClipboardImageSelect = if (fresh.onClipboardImageSelect != null) { image ->
+                latest.value.onClipboardImageSelect?.invoke(image)
+            } else null,
+            // 无参的那个用括号把 lambda 包起来，免得和外层 if 分支的语句块混在一起。
+            onExpandClipboardImages = if (fresh.onExpandClipboardImages != null)
+                ({ latest.value.onExpandClipboardImages?.invoke() }) else null,
+            onCancelInput = { latest.value.onCancelInput?.invoke() },
+            onStrokeLabelClick = { latest.value.onStrokeLabelClick?.invoke() },
+            onCollapseCandidates = { latest.value.onCollapseCandidates?.invoke() },
+            onReorderToolbar = if (fresh.onReorderToolbar != null) { ids ->
+                latest.value.onReorderToolbar?.invoke(ids)
+            } else null,
+            onCandidateLongPress = { index -> latest.value.onCandidateLongPress?.invoke(index) },
+            onSentenceSelection = if (fresh.onSentenceSelection != null) { start, end ->
+                latest.value.onSentenceSelection?.invoke(start, end)
+            } else null,
+            onSentenceSelectionChange = { start, end -> latest.value.onSentenceSelectionChange?.invoke(start, end) },
+            onSentenceSelectionEnd = { latest.value.onSentenceSelectionEnd?.invoke() },
+            onCandidateStripScrolled = { latest.value.onCandidateStripScrolled?.invoke() },
+            onCandidateStripNearEnd = { latest.value.onCandidateStripNearEnd?.invoke() },
+            onSaveQuickActions = { latest.value.onSaveQuickActions?.invoke() },
+            onEditQuickActions = if (fresh.onEditQuickActions != null)
+                ({ latest.value.onEditQuickActions?.invoke() }) else null,
+        )
+    }
+}
+
+/**
  * 键盘主界面里的那一条候选栏：主候选栏、展开态顶部那一行、手写页底部那条、面板工具栏都走这里。
  *
  * 这块原先写在 [KeyboardView] 函数体里的局部组合 lambda（renderCandidateBar）中。搬成顶层函数后
@@ -621,7 +690,9 @@ private fun KeyboardCandidateBar(
             isDarkTheme = state.isDarkTheme,
             preeditBackgroundColor = keyBgColor,
         ),
-        callbacks = CandidateBarCallbacks(
+        // 回调每帧都重建（里面的状态都会变），交给候选栏的是稳定外壳（见 rememberCandidateBarCallbacks）：
+        // 数据没变时实例不变，候选行的子组合不会被拆掉重建。
+        callbacks = rememberCandidateBarCallbacks(CandidateBarCallbacks(
             onVisibleCandidatesChanged = {
                 visibleBarCandidates = it
                 visibleBarCandidateRevision = cs.engineRevision
@@ -821,7 +892,7 @@ private fun KeyboardCandidateBar(
                     if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
                 }
             },
-        ),
+        )),
         inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
         showPreeditPreview = preeditEditSession == null,
         inlinePreeditEditor = drawPreeditEditor,

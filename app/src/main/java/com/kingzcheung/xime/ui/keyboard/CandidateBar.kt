@@ -885,16 +885,21 @@ fun CandidateBar(
                 (splitGapX != null && state !is CandidateBarState.Idle) ||
                 (candidatePageExpanded && state is CandidateBarState.AssociationOnly && state.hasMore)) {
                 val previewAssociations = isGlidePreview && state is CandidateBarState.AssociationOnly
-                val stripCallbacks = if (isGlidePreview) callbacks.copy(
-                    onVisibleCandidatesChanged = null,
-                    onVisibleAssociationsChanged = null,
-                    onCandidateSelect = if (previewAssociations) { index -> callbacks.onAssociationSelect?.invoke(index); Unit }
-                        else callbacks.onCandidateSelect,
-                ) else if (swipeExpand) callbacks.copy(
-                    // 记下栏里露全了几个（见 barShowsAll），再照常往上报。
-                    onVisibleCandidatesChanged = { shown -> barShownCandidates = shown.size; callbacks.onVisibleCandidatesChanged?.invoke(shown) },
-                    onVisibleAssociationsChanged = { shown -> barShownAssociations = shown.size; callbacks.onVisibleAssociationsChanged?.invoke(shown) },
-                ) else callbacks
+                // copy 出来的是新实例，候选行拿到的回调一变，子组合就整条重建（函数字段按身份比，永远不相等）。
+                // 同样的输入给同一份：回调本体、候选状态、滑行预览与「滑到头回弹展开」都没变就沿用上一份。
+                // state 要进 key：下面两个计数是 remember(state) 的，候选一换它们就重新计数，这里也得跟着重新捕获。
+                val stripCallbacks = remember(callbacks, state, isGlidePreview, previewAssociations, swipeExpand) {
+                    if (isGlidePreview) callbacks.copy(
+                        onVisibleCandidatesChanged = null,
+                        onVisibleAssociationsChanged = null,
+                        onCandidateSelect = if (previewAssociations) { index -> callbacks.onAssociationSelect?.invoke(index); Unit }
+                            else callbacks.onCandidateSelect,
+                    ) else if (swipeExpand) callbacks.copy(
+                        // 记下栏里露全了几个（见 barShowsAll），再照常往上报。
+                        onVisibleCandidatesChanged = { shown -> barShownCandidates = shown.size; callbacks.onVisibleCandidatesChanged?.invoke(shown) },
+                        onVisibleAssociationsChanged = { shown -> barShownAssociations = shown.size; callbacks.onVisibleAssociationsChanged?.invoke(shown) },
+                    ) else callbacks
+                }
                 PullToExpandCandidates(pullExpands, { pullExpand?.invoke() }, protectedVisuals.textColor,
                     Modifier.weight(1f).fillMaxHeight(), onCollapse = pullCollapse, leadingGap = pullLeadingGap) {
                 FixedCandidateStrip(

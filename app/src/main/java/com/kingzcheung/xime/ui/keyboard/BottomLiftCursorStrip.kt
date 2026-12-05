@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -67,20 +69,28 @@ private const val BOTTOM_LIFT_ICON_MAX_DP = 24f
 
 /**
  * 这个动作有没有「长按另做一件事」，有的话提示气泡写什么。
- * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；语音、收起键盘没有长按。
+ * 语言键弹系统输入法或语言方案列表，剪贴板长按直接进常用语；
+ * 切换输入法、常用语、语音、表情、收起键盘都没有长按。
  */
 internal fun BottomLiftAction.longPressHint(languageKeyImePicker: Boolean): String? = when (this) {
     BottomLiftAction.LANGUAGE -> if (languageKeyImePicker) "长按切换系统输入法" else "长按切换语言列表"
     BottomLiftAction.CLIPBOARD -> "长按进入常用语"
-    BottomLiftAction.VOICE, BottomLiftAction.HIDE_KEYBOARD -> null
+    BottomLiftAction.IME_SWITCH, BottomLiftAction.FAVORITES, BottomLiftAction.VOICE,
+    BottomLiftAction.EMOJI, BottomLiftAction.HIDE_KEYBOARD -> null
 }
 
 /** 这个功能在留白条上画的图标：键盘上的按钮与设置页的预览、气泡共用，换样式只改这一处。 */
 internal val BottomLiftAction.bottomLiftIcon: ImageVector
     get() = when (this) {
         BottomLiftAction.LANGUAGE -> Icons.Default.Language
+        // 和硬件键盘工具栏那个「展开屏幕键盘」同一枚键盘图标。
+        BottomLiftAction.IME_SWITCH -> Icons.Default.Keyboard
         BottomLiftAction.CLIPBOARD -> ToolbarButton.CLIPBOARD.icon
+        // 和剪贴板面板顶栏那个「常用语」入口同一枚星形。
+        BottomLiftAction.FAVORITES -> Icons.Default.Star
         BottomLiftAction.VOICE -> ToolbarButton.VOICE.icon
+        // 和工具栏上的表情按钮同一枚图标。
+        BottomLiftAction.EMOJI -> ToolbarButton.EMOJI.icon
         BottomLiftAction.HIDE_KEYBOARD -> Icons.Default.KeyboardHide
     }
 
@@ -119,10 +129,17 @@ internal fun BottomLiftSpacer(
     accentColor: Color = Color.Unspecified,
     onSwitchLanguage: (() -> Unit)? = null,
     onOpenLanguageList: (() -> Unit)? = null,
+    /** 切换输入法：弹系统的输入法选择器（和语言键「弹系统输入法」同一个回调）。 */
+    onSwitchIme: (() -> Unit)? = null,
     onOpenClipboard: (() -> Unit)? = null,
-    /** 剪贴板按钮长按：打开面板并落在常用语；null 时剪贴板没有长按。 */
+    /**
+     * 打开剪贴板面板并落在常用语（常用语空着就照常落历史）：剪贴板按钮的长按与「常用语」按钮的点击共用这一个入口。
+     * null 时这两处都不出现。
+     */
     onOpenFavorites: (() -> Unit)? = null,
     onToggleVoice: (() -> Unit)? = null,
+    /** 打开表情面板（和工具栏那一枚同一个浮层入口）。 */
+    onOpenEmoji: (() -> Unit)? = null,
     onHideKeyboard: (() -> Unit)? = null,
     onLeftButtonBounds: ((Rect) -> Unit)? = null,
     onRightButtonBounds: ((Rect) -> Unit)? = null,
@@ -136,12 +153,24 @@ internal fun BottomLiftSpacer(
             BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.LANGUAGE.label, "bottom-lift-$side-language",
                 onClick = click, onLongClick = onOpenLanguageList)
         }
+        BottomLiftAction.IME_SWITCH -> onSwitchIme?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.IME_SWITCH.label, "bottom-lift-$side-ime-switch",
+                onClick = click, onLongClick = null)
+        }
         BottomLiftAction.CLIPBOARD -> onOpenClipboard?.let { click ->
             BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.CLIPBOARD.label, "bottom-lift-$side-clipboard",
                 onClick = click, onLongClick = onOpenFavorites)
         }
+        BottomLiftAction.FAVORITES -> onOpenFavorites?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.FAVORITES.label, "bottom-lift-$side-favorites",
+                onClick = click, onLongClick = null)
+        }
         BottomLiftAction.VOICE -> onToggleVoice?.let { click ->
             BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.VOICE.label, "bottom-lift-$side-voice",
+                onClick = click, onLongClick = null)
+        }
+        BottomLiftAction.EMOJI -> onOpenEmoji?.let { click ->
+            BottomLiftSlot(action.bottomLiftIcon, BottomLiftAction.EMOJI.label, "bottom-lift-$side-emoji",
                 onClick = click, onLongClick = null)
         }
         BottomLiftAction.HIDE_KEYBOARD -> onHideKeyboard?.let { click ->

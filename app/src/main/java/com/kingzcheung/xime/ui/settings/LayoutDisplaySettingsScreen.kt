@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -1217,9 +1218,17 @@ private val BUBBLE_ARROW_WIDTH = 14.dp
 private val BUBBLE_ARROW_HEIGHT = 8.dp
 private val BUBBLE_GAP = 6.dp
 private val BUBBLE_SCREEN_MARGIN = 8.dp
-/** 气泡里一行的高度；卡片高度写死（四行 + 上下内边距），才能在组合阶段算出它放不放得下。 */
+/**
+ * 气泡里一行的高度；卡片高度按行数算（行高乘当前可选项数，再加统一的内边距），
+ * 才能在组合阶段算出它放不放得下。四行时还是原来那个 172dp（40 × 4 + 12）。
+ */
 private val BUBBLE_ROW_HEIGHT = 40.dp
-private val BUBBLE_CARD_HEIGHT = BUBBLE_ROW_HEIGHT * 4f + 12.dp
+/** 卡片上下内边距；列容器用的也是这个值，行高乘行数再加它两倍就是卡片高。 */
+private val BUBBLE_VERTICAL_PADDING = 6.dp
+
+/** 卡片高度：行数跟着 [BottomLiftAction] 的项数走，加一项就多一行，不多也不少。 */
+private fun bottomLiftBubbleHeight(rowCount: Int): Dp =
+    BUBBLE_ROW_HEIGHT * rowCount + BUBBLE_VERTICAL_PADDING * 2
 /** 尖角离开气泡靠内那一端的距离：正好对着 44dp 圆的中心。 */
 private val BUBBLE_ARROW_INSET = 30.dp
 
@@ -1405,8 +1414,9 @@ private fun BottomLiftActionBubble(
     val arrowInsetPx = with(density) {
         (if (side == BottomLiftSide.LEFT) BUBBLE_ARROW_INSET else BOTTOM_LIFT_BUBBLE_WIDTH - BUBBLE_ARROW_INSET).toPx()
     }
-    // 卡片高度是定值，上方放不下就放到圆下面。锚点还没量到时先按上方放。
-    val bubbleHeightPx = with(density) { (BUBBLE_CARD_HEIGHT + BUBBLE_ARROW_HEIGHT).toPx() }
+    // 卡片高度按行数算（项数变了高度跟着变），上方放不下就放到圆下面。锚点还没量到时先按上方放。
+    val cardHeight = bottomLiftBubbleHeight(BottomLiftAction.entries.size)
+    val bubbleHeightPx = with(density) { (cardHeight + BUBBLE_ARROW_HEIGHT).toPx() }
     val placedAbove = anchorBounds == Rect.Zero || anchorBounds.top - gapPx - bubbleHeightPx >= marginPx
     val position = remember(gapPx, marginPx, arrowInsetPx, placedAbove) {
         BottomLiftBubblePosition(gapPx, marginPx, arrowInsetPx, placedAbove)
@@ -1424,10 +1434,10 @@ private fun BottomLiftActionBubble(
                 shape = RoundedCornerShape(14.dp),
                 color = surfaceColor,
                 shadowElevation = 6.dp,
-                modifier = Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH).height(BUBBLE_CARD_HEIGHT)
+                modifier = Modifier.width(BOTTOM_LIFT_BUBBLE_WIDTH).height(cardHeight)
                     .testTag("bottom-lift-action-bubble"),
             ) {
-                Column(Modifier.padding(6.dp)) {
+                Column(Modifier.padding(horizontal = 6.dp, vertical = BUBBLE_VERTICAL_PADDING)) {
                     BottomLiftAction.entries.forEach { action ->
                         val isSelected = action == selected
                         Row(

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.association
 
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -65,9 +66,27 @@ internal object NgramTrieBaseline {
         if (result != 0) result else left.size.compareTo(right.size)
     }
 
-    /** 逐条录下整棵树的行为；顺序固定，便于人和基准文件对照。 */
-    fun record(corpus: NgramCorpus): List<String> {
-        val trees = listOf(BIGRAM to corpus.bigramTrie(), TRIGRAM to corpus.trigramTrie())
+    /**
+     * 基准文件位置：跑 Gradle 测试时工作目录是 app/，从仓库根直接跑则是 app/src/test/resources。
+     */
+    fun baselineFile(): File =
+        listOf(File("src/test/resources"), File("app/src/test/resources"))
+            .let { candidates -> candidates.firstOrNull { it.isDirectory } ?: candidates.first() }
+            .let { File(it, "ngram-baseline.txt") }
+
+    /** 读基准文件的数据行；注释与空行不算。 */
+    fun readBaseline(file: File): List<String> =
+        file.readLines(Charsets.UTF_8).filter { it.isNotBlank() && !it.startsWith("#") }
+
+    /**
+     * 逐条录下整棵树的行为；顺序固定，便于人和基准文件对照。
+     * [build] 造一个空索引，录制逻辑只认 [NgramIndex]，换实现不用改这里。
+     */
+    fun record(corpus: NgramCorpus, build: () -> NgramIndex): List<String> {
+        val trees = listOf(
+            BIGRAM to build().filledWith(corpus.bigrams),
+            TRIGRAM to build().filledWith(corpus.trigrams),
+        )
         val queries = queries(corpus)
         val lines = ArrayList<String>()
 
@@ -126,6 +145,31 @@ internal object NgramTrieBaseline {
             prefixes = mapOf(BIGRAM to bigramQueries.toList(), TRIGRAM to trigramQueries.toList()),
             strata = mapOf(BIGRAM to bigramPick.strata, TRIGRAM to trigramPick.strata),
         )
+    }
+
+    /**
+     * 把录出来的结果与基准逐条对：第一条不一致就带着行号、种类、期望与实际报出来。
+     * [hint] 是给人看的补充说明（比如怎么重写基准），可以为空。
+     */
+    fun assertSameAsBaseline(expected: List<String>, actual: List<String>, hint: String? = null) {
+        val tail = if (hint.isNullOrBlank()) "" else "\n$hint"
+        val shared = minOf(expected.size, actual.size)
+        for (index in 0 until shared) {
+            if (expected[index] != actual[index]) {
+                val where = expected[index].split('\t').take(2).joinToString(" ")
+                throw AssertionError(
+                    "第 ${index + 1} 条不一致（$where）\n" +
+                        "期望：${expected[index]}\n" +
+                        "实际：${actual[index]}" + tail
+                )
+            }
+        }
+        if (expected.size != actual.size) {
+            throw AssertionError(
+                "基准 ${expected.size} 条，实际 ${actual.size} 条，" +
+                    "从第 ${shared + 1} 条开始对不上" + tail
+            )
+        }
     }
 
     /** 每条前缀下面挂了几个不同后继，按扇出从大到小、同扇出按路径字典序。 */

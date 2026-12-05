@@ -23,7 +23,7 @@ class NgramTrieBaselineTest {
 
     @Test
     fun `基准与当前实现逐条一致`() {
-        val actual = NgramTrieBaseline.record(corpus)
+        val actual = NgramTrieBaseline.record(corpus) { LegacyNgramIndex() }
         val file = baselineFile()
 
         if (writeRequested()) {
@@ -37,25 +37,8 @@ class NgramTrieBaselineTest {
             fail("基准文件不存在：${file.absolutePath}\n$HOW_TO_WRITE")
         }
 
-        val expected = file.readLines(Charsets.UTF_8).filter { it.isNotBlank() && !it.startsWith("#") }
-        val shared = minOf(expected.size, actual.size)
-        for (index in 0 until shared) {
-            if (expected[index] != actual[index]) {
-                val where = expected[index].split('\t').take(2).joinToString(" ")
-                fail(
-                    "第 ${index + 1} 条不一致（$where）\n" +
-                        "期望：${expected[index]}\n" +
-                        "实际：${actual[index]}\n" +
-                        "若这是有意改动，重写基准：$HOW_TO_WRITE"
-                )
-            }
-        }
-        if (expected.size != actual.size) {
-            fail(
-                "基准 ${expected.size} 条，实际 ${actual.size} 条，" +
-                    "从第 ${shared + 1} 条开始对不上\n若这是有意改动，重写基准：$HOW_TO_WRITE"
-            )
-        }
+        val expected = NgramTrieBaseline.readBaseline(file)
+        NgramTrieBaseline.assertSameAsBaseline(expected, actual, "若这是有意改动，重写基准：$HOW_TO_WRITE")
         println("[ngram-baseline] 与基准逐条一致：${actual.size} 条")
     }
 

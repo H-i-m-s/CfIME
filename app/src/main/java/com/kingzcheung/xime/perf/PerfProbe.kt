@@ -3,6 +3,7 @@ package com.kingzcheung.xime.perf
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 
 /**
  * 测试包专用的性能探针。
@@ -88,6 +89,7 @@ internal object PerfProbe {
         pending = true
         beginAt = SystemClock.elapsedRealtime()
         pulse = SystemClock.elapsedRealtime()
+        keyFaultStart = readPageFaults()
     }
 
     /**
@@ -122,6 +124,63 @@ internal object PerfProbe {
         keyRecomposeCounts.merge(label.ifEmpty { "空" }, 1, Int::plus)
     }
 
+    /*
+     * 按键重画统计（2026-12-05）。
+     *
+     * 重组计数只能说明「这个键的代码重新跑了一遍」，不说明「它的画面重新画了一遍」。真机上每帧固定
+     * 一百六十次左右的矩形绘制，这个基数相当于「每个键每帧都画自己」。如果一次按键只有按下的那个键
+     * 该变，那一帧里出现过的键名应该只有一个；出现几十个名字，就说明整块键盘被拖着一起重画。
+     *
+     * 计数按帧归组：每次 vsync 把上一帧累计的键名清掉，留下「这一帧画了哪些键、各几次」。
+     */
+    private val drawCounts = HashMap<String, Int>()
+    private var drawTotalInFrame = 0
+    private val drawTotalSamples = IntArray(CAPACITY)
+    private var drawTotalCount = 0
+    private val drawDistinctSamples = IntArray(CAPACITY)
+    private var drawDistinctCount = 0
+    private var drawFramesSeen = 0
+    private var drawFramesSeenAll = 0
+    private var lastFrameKeys = ""
+
+    /** 按键在绘制时调一次。label 用键上的字，便于对号入座。 */
+    fun markDraw(label: String) {
+        if (!ENABLED) return
+        drawTotalInFrame++
+        drawCounts[label] = (drawCounts[label] ?: 0) + 1
+    }
+
+    /**
+     * 整层绘制（键缝光效这类盖住整块键盘的层）。用来回答「这些层是不是每帧都在画」：
+     * 光效层只要有动画就每帧重画，它盖住的面很广，是渲染开销里需要单独看的一块。
+     */
+    private val layerCounts = HashMap<String, Int>()
+    private val layerFrameCounts = HashMap<String, Int>()
+
+    fun markLayer(name: String) {
+        if (!ENABLED) return
+        layerCounts[name] = (layerCounts[name] ?: 0) + 1
+    }
+
+    /*
+     * 缺页统计（2026-12-05）。最慢的那类按键里，引擎花十一毫秒，实际算只用四毫秒出头，剩下的在等
+     * 内存换页。这是分配了新对象、堆要扩张时内核把新页映射进来的时间，线程在睡。次数从内核的进程
+     * 统计里读，按键开始与收尾各读一次，取差值。
+     */
+    private var keyFaultStart = -1L
+    private val faultSamples = LongArray(CAPACITY)
+    private var faultCount = 0
+
+    /** 本进程累计缺页次数（次缺页加主缺页）。读不到返回 -1。 */
+    private fun readPageFaults(): Long = try {
+        val text = java.io.File("/proc/self/stat").readText()
+        val fields = text.substring(text.lastIndexOf(')') + 1).trim().split(' ')
+        // ')' 之后的字段序：state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt
+        fields[7].toLong() + fields[9].toLong()
+    } catch (_: Throwable) {
+        -1L
+    }
+
     /** 主线程在绘制提交时调用，喂一次看门狗。 */
     fun pulse() {
         if (!ENABLED) return
@@ -149,7 +208,13 @@ internal object PerfProbe {
         if (!ENABLED) return
         showStartNanos = SystemClock.elapsedRealtimeNanos()
         showStartAtMs = SystemClock.elapsedRealtime()
-        startWatchdog()
+        startFrameLoop()
+    }
+
+    /** 键盘收起时调用，停掉帧循环，免得不在打字时还占用监控。 */
+    fun onKeyboardHide() {
+        if (!ENABLED) return
+        stopFrameLoop()
     }
 
     /** 距键盘弹出过去了多久；没记到弹出时刻（探针关闭）返回 -1。 */
@@ -173,6 +238,13 @@ internal object PerfProbe {
         if (!ENABLED || !pending) return
         pending = false
         keyCount++
+        if (keyFaultStart >= 0) {
+            val end = readPageFaults()
+            if (end >= keyFaultStart && faultCount < CAPACITY) {
+                faultSamples[faultCount++] = end - keyFaultStart
+            }
+            keyFaultStart = -1L
+        }
         for (i in 1 until PHASES) {
             if (marks[i] > 0 && marks[i - 1] > 0 && sampleCount[i] < CAPACITY) {
                 samples[i][sampleCount[i]++] = marks[i] - marks[i - 1]
@@ -227,6 +299,133 @@ internal object PerfProbe {
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
         sb.append(" | 堆=").append(usedMb).append("MB")
         Log.i(TAG, sb.toString())
+
+        // 绘制：一帧画多少次、一帧里出现几个不同的键名。前者大说明工作量重，后者大说明整屏重画。
+        if (drawTotalCount > 0) {
+            val totals = drawTotalSamples.copyOf(drawTotalCount).also { it.sort() }
+            val distinct = drawDistinctSamples.copyOf(drawDistinctCount).also { it.sort() }
+            Log.i(
+                TAG,
+                "CYPERF 绘制 帧=" + drawFramesSeen +
+                    " 每帧次数 p50=" + totals[drawTotalCount / 2] +
+                    " p90=" + totals[(drawTotalCount * 9 / 10).coerceAtMost(drawTotalCount - 1)] +
+                    " max=" + totals[drawTotalCount - 1] +
+                    " | 每帧不同键数 p50=" + distinct[drawDistinctCount / 2] +
+                    " p90=" + distinct[(drawDistinctCount * 9 / 10).coerceAtMost(drawDistinctCount - 1)] +
+                    " max=" + distinct[drawDistinctCount - 1] +
+                    " | 最大一帧：" + lastFrameKeys
+            )
+            drawTotalCount = 0
+            drawDistinctCount = 0
+            drawFramesSeen = 0
+        }
+        if (layerFrameCounts.isNotEmpty()) {
+            val sb2 = StringBuilder(64)
+            layerFrameCounts.entries.sortedByDescending { it.value }
+                .forEach { sb2.append(it.key).append('=').append(it.value).append(' ') }
+            Log.i(TAG, "CYPERF 图层 有绘制的帧=$drawFramesSeenAll ${sb2}")
+            layerFrameCounts.clear()
+            drawFramesSeenAll = 0
+        }
+        if (faultCount > 0) {
+            val f = faultSamples.copyOf(faultCount).also { it.sort() }
+            Log.i(
+                TAG,
+                "CYPERF 缺页 键=" + faultCount +
+                    " p50=" + f[faultCount / 2] +
+                    " p90=" + f[(faultCount * 9 / 10).coerceAtMost(faultCount - 1)] +
+                    " max=" + f[faultCount - 1]
+            )
+            faultCount = 0
+        }
+        if (frameGapCount > 0) {
+            val g = frameGapSamples.copyOf(frameGapCount).also { it.sort() }
+            var over = 0
+            for (i in 0 until frameGapCount) if (frameGapSamples[i] > 34) over++
+            Log.i(
+                TAG,
+                "CYPERF 帧间隔 帧=" + frameGapCount +
+                    " p50=" + g[frameGapCount / 2] +
+                    " p90=" + g[(frameGapCount * 9 / 10).coerceAtMost(frameGapCount - 1)] +
+                    " max=" + g[frameGapCount - 1] +
+                    " 超两帧=" + over
+            )
+            frameGapCount = 0
+        }
+    }
+
+    /*
+     * 主线程帧循环（2026-12-05）。
+     *
+     * 键盘可见期间持续向系统要帧回调，每帧做三件事：把上一帧的绘制计数归组、记下帧间隔、敲一下心跳。
+     * 心跳是给看门狗看的：主线程能走到下一帧就说明没被卡住。键盘全静止时本来没有帧回调，自己
+     * 维持这一串回调才能区分「空闲」与「被卡住」——这也正是之前那个看门狗抓不到空闲时卡顿的原因，
+     * 它只在按键处理窗口内工作，而那个六十七毫秒的尖峰发生在窗口外。
+     */
+    @Volatile
+    private var frameBeat = 0L
+    private var frameLoopStarted = false
+    private var lastFrameNanos = 0L
+    private val frameGapSamples = IntArray(CAPACITY)
+    private var frameGapCount = 0
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            frameBeat = SystemClock.elapsedRealtime()
+            drawFramesSeenAll++
+            collectDrawFrame()
+            val last = lastFrameNanos
+            lastFrameNanos = frameTimeNanos
+            if (last != 0L) {
+                val gapMs = ((frameTimeNanos - last) / 1_000_000).toInt()
+                // 超过半秒说明中间长时间没画面，不是连续绘制的节奏。
+                if (gapMs in 1..500) {
+                    if (frameGapCount < CAPACITY) frameGapSamples[frameGapCount++] = gapMs
+                    if (gapMs > 34) Log.i(TAG, "帧间隔 ${gapMs}ms（超过两帧）")
+                }
+            }
+            if (frameLoopStarted) Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun startFrameLoop() {
+        if (!ENABLED || frameLoopStarted) return
+        frameLoopStarted = true
+        lastFrameNanos = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+        startWatchdog()
+    }
+
+    private fun stopFrameLoop() {
+        if (!ENABLED) return
+        frameLoopStarted = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        lastFrameNanos = 0L
+        frameBeat = 0L
+    }
+
+    /** 把上一帧累计的绘制计数归组，留一份「最大的一帧里都有谁」。 */
+    private fun collectDrawFrame() {
+        val total = drawTotalInFrame
+        // 层的计数先处理：可能只有层在画（例如只动光效，键一个没重画），那种帧 total 仍是 0。
+        if (layerCounts.isNotEmpty()) {
+            for (name in layerCounts.keys) layerFrameCounts[name] = (layerFrameCounts[name] ?: 0) + 1
+            layerCounts.clear()
+        }
+        if (total == 0) return
+        drawFramesSeen++
+        if (drawTotalCount < CAPACITY) drawTotalSamples[drawTotalCount++] = total
+        if (drawDistinctCount < CAPACITY) drawDistinctSamples[drawDistinctCount++] = drawCounts.size
+        if (drawCounts.size > 1) {
+            val sb = StringBuilder(80)
+            drawCounts.entries.sortedByDescending { it.value }.take(6)
+                .forEach { sb.append(it.key).append('=').append(it.value).append(' ') }
+            lastFrameKeys = sb.toString()
+        } else {
+            lastFrameKeys = drawCounts.keys.firstOrNull() ?: ""
+        }
+        drawTotalInFrame = 0
+        drawCounts.clear()
     }
 
     private fun startWatchdog() {
@@ -235,21 +434,22 @@ internal object PerfProbe {
         Thread({
             while (true) {
                 try {
-                    Thread.sleep(4)
+                    Thread.sleep(8)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
-                if (!pending) continue
+                val beat = frameBeat
+                // 键盘已收起（帧循环停了）就不管。
+                if (beat == 0L) continue
+                val gap = SystemClock.elapsedRealtime() - beat
+                if (gap <= STALL_MS) continue
                 val now = SystemClock.elapsedRealtime()
-                // 只盯「一次按键正在处理」这个窗口；窗口外的残留标记直接忽略，
-                // 否则主线程空闲等消息也会被当成卡住。
-                val since = now - beginAt
-                if (since > 600L || since <= STALL_MS) continue
                 if (now - lastDump <= STALL_COOLDOWN_MS) continue
                 lastDump = now
+                val where = if (pending) "按键处理中" else "键盘可见时"
                 val trace = Looper.getMainLooper().thread.stackTrace
                 val sb = StringBuilder(1024)
-                sb.append("按键处理中卡住 ").append(since).append("ms，堆栈：")
+                sb.append(where).append("主线程卡住 ").append(gap).append("ms，堆栈：")
                 for (i in 0 until minOf(trace.size, 18)) {
                     sb.append("\n    at ").append(trace[i])
                 }

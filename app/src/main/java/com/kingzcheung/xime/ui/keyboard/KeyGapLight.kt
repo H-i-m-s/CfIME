@@ -1158,7 +1158,11 @@ internal fun KeyGapLightLayer(field: KeyGapLightField?, modifier: Modifier = Mod
     Spacer(modifier
         .onGloballyPositioned { field.attach(it) }
         .graphicsLayer { clip = true }
-        .drawBehind { field.draw(this, color) })
+        .drawBehind {
+            // 绘制探针：光效层盖住整块键盘，有动画时每帧都画，单独统计。
+            com.kingzcheung.xime.perf.PerfProbe.markLayer("键缝光效")
+            field.draw(this, color)
+        })
 }
 
 /**

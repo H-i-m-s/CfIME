@@ -5389,6 +5389,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     override fun onWindowHidden() {
         super.onWindowHidden()
         scheduleHighRefreshRelease()
+        com.kingzcheung.xime.perf.PerfProbe.onKeyboardHide()
         // 返回手势收起输入法时 onFinishInputView 不一定走：窗口藏起来也收掉面板和输入框。
         LongPressBubbleEditorHost.close()
         LongPressBubbleEditTextHolder.editText = null

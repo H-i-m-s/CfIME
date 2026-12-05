@@ -229,6 +229,8 @@ fun KeyButton(
                 .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadowModifier)
+            // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
+            .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
             .background(frostedKeyColor(
                 backgroundColor, textColor, frostedGlass,
@@ -833,6 +835,8 @@ fun SwipeableKeyButton(
             .padding(scaledKeyVisualPadding())
             .then(if (hexagonal) Modifier.honeycombCap() else Modifier)
             .keyGlow(Modifier.then(shadowModifier)
+            // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
+            .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
             .background(frostedKeyColor(
                 resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, frostedGlass,
@@ -1205,6 +1209,8 @@ fun IconKeyButton(
             }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadowModifier)
+            // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
+            .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(contentDescription ?: "图标") }
             .clip(keyClipShape)
             .background(frostedKeyColor(
                 backgroundColor, iconColor, frostedGlass,
@@ -1380,6 +1386,8 @@ fun SwipeableIconKeyButton(
             .padding(visualPadding ?: scaledKeyVisualPadding())
             .then(if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
             .keyGlow(Modifier.then(if (honeycombEdge != null) Modifier else shadowModifier)
+            // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
+            .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(swipeText ?: "图标") }
             .clip(keyClipShape)
             .background(feedbackColors.background)
             .keyHeldHighlight(isPressed && feedback == KeyFlickFeedback.NORMAL), materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED,

@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -84,7 +85,10 @@ fun KeyboardLayoutScreen(
     val accentColor = KeyboardThemes.getAccentColor(uiState.themeId, uiState.isDarkTheme)
 
 
-    val onGestureAction: (GestureAction, String) -> Unit = { action, value ->
+    // 这条回调往下传给九键、笔画、假名那几个布局，进到键的滑动与长按处理里。
+    // 每次重组新建的 lambda 会让下层把「回调」判成变了、跟着重建；身份用 remember 稳住，
+    // 逻辑放 rememberUpdatedState 里逐次换成最新那份（现读 uiState、viewModel、callbacks），调用时行为不变。
+    val currentOnGestureAction by rememberUpdatedState<(GestureAction, String) -> Unit> { action, value ->
         when (action) {
             GestureAction.SWITCH_ROUTE -> {
                 val overlayRoute = when (value) {
@@ -109,6 +113,8 @@ fun KeyboardLayoutScreen(
             else -> callbacks.onGestureAction?.invoke(action, value) ?: Unit
         }
     }
+    val onGestureAction: (GestureAction, String) -> Unit =
+        remember { { action, value -> currentOnGestureAction(action, value) } }
 
     // 系统手势截走触摸、整块键盘重建不算换页：刚才按的键不再交给重建出来的键盘放切换扩散（KeyGapLightHandoff）。
     val cancelEpoch = uiState.swipeCancelEpoch

@@ -402,7 +402,11 @@ fun KeyboardLayout(
         if (!syllableSplit || commit == null) commit
         else { text: String -> if (cornerTypesSeparator(true, text)) onKeyPress(SYLLABLE_SEPARATOR) else commit(text) }
     }
-    val onGestureAction: (GestureAction, String) -> Unit = { action, value ->
+    // 手势动作这条回调会传进行级容器（[KeyboardRowWithConfig] 的 BoxWithConstraints 子组合拿参数的
+    // 身份当内容身份），每次重组新建的 lambda 会让整行重建。
+    // 身份用 remember 稳住，逻辑放 rememberUpdatedState 里逐次换成最新那份：内层现读 uiState、viewModel、
+    // callbacks，调用时取到的仍是当时的实现，与原来内联写法的行为一致。
+    val currentOnGestureAction by rememberUpdatedState<(GestureAction, String) -> Unit> { action, value ->
         when (action) {
             GestureAction.SWITCH_ROUTE -> {
                 val overlayRoute = when (value) {
@@ -429,6 +433,8 @@ fun KeyboardLayout(
             else -> callbacks.onGestureAction?.invoke(action, value) ?: Unit
         }
     }
+    val onGestureAction: (GestureAction, String) -> Unit =
+        remember { { action, value -> currentOnGestureAction(action, value) } }
     var swipeUpHintsEnabled by remember {
         mutableStateOf(
             SettingsPreferences.isSwipeUpHintsEnabled(
@@ -814,6 +820,15 @@ fun KeyboardLayout(
             )
         )
     }
+    // 各行容器（[KeyboardRowWithConfig] 的 BoxWithConstraints 子组合）同样拿 onSwipeStateChange 的身份当内容身份：
+    // 外面那层 { state, bounds -> processSwipeState(...) } 每次重组都是新实例，会让整行重建。
+    // 身份用 remember 稳住，内层经 rememberUpdatedState 调到最新那份 processSwipeState；
+    // 它每次调用都现读 liveKeyboardBounds、keyboardBounds 与 swipeBubble，不缓存任何状态。
+    val currentProcessSwipeState by rememberUpdatedState<(SwipeState, Rect) -> Unit> { state, bounds ->
+        processSwipeState(state, bounds)
+    }
+    val onSwipeStateChange: (SwipeState, Rect) -> Unit =
+        remember { { state, bounds -> currentProcessSwipeState(state, bounds) } }
 
 
 
@@ -928,12 +943,7 @@ fun KeyboardLayout(
                         onSwipeUp = { onKeyPress("clear_all") },
                         onSwipeDown = { onKeyPress("undo_clear") },
                         distanceDelete = true,
-                        onSwipeStateChange = { state, bounds ->
-                            processSwipeState(
-                                state,
-                                bounds
-                            )
-                        },
+                        onSwipeStateChange = onSwipeStateChange,
                         shadowEnabled = shadowEnabled,
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
@@ -973,7 +983,7 @@ fun KeyboardLayout(
                                     onInput = { text -> (onCommitText ?: onKeyPress)(text) },
                                     onKeyPressDown = onKeyPressDown,
                                     onKeyRelease = onKeyRelease,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                 )
                             }
                         }
@@ -1009,12 +1019,7 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                onSwipeStateChange = { state, bounds ->
-                                    processSwipeState(
-                                        state,
-                                        bounds
-                                    )
-                                },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -1069,12 +1074,7 @@ fun KeyboardLayout(
                                 edgeInset = row1Start.dp,
                                 edgeEndInset = row1End.dp,
                                 extendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1, evenMergedKeys),
-                                onSwipeStateChange = { state, bounds ->
-                                    processSwipeState(
-                                        state,
-                                        bounds
-                                    )
-                                },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -1123,7 +1123,7 @@ fun KeyboardLayout(
                                 isShifted = false,
                                 isAsciiMode = isAsciiMode,
                                 edgeInset = (splitCellDp / 2f).dp,
-                                onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -1301,7 +1301,7 @@ fun KeyboardLayout(
                     Unit
                 } } else null,
                                         onSwipeDown = onSwipeDown,
-                                        onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                        onSwipeStateChange = onSwipeStateChange,
                                         onPress = onPress,
                                         onRelease = onRelease,
                                         onLongPressSelect = onLongPressSelect,
@@ -1344,7 +1344,7 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -1405,7 +1405,7 @@ fun KeyboardLayout(
                             swipeDownText = if (split) SYLLABLE_SEPARATOR else null,
                             swipeDownKeyLabel = if (split && swipeDownHintsEnabled) SYLLABLE_SEPARATOR else null,
                             onSwipeDown = if (split) { _ -> onKeyPress(SYLLABLE_SEPARATOR) } else null,
-                            onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                            onSwipeStateChange = onSwipeStateChange,
                             onPress = { onKeyPressDown?.invoke(key.primary) },
                             onRelease = { onKeyRelease?.invoke(key.primary) },
                             onLongPressSelect = if (longPress == null) null else { label ->
@@ -1533,7 +1533,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if (k2SwipeDownDisplay != DisplayMode.BUBBLE) k2SwipeDownLabel else null,
                                     onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                     onSwipeDown = k2OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     shadowEnabled = shadowEnabled,
                                     shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1553,9 +1553,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if ((k2SwipeDownDisplay == DisplayMode.KEY || k2SwipeDownDisplay == DisplayMode.BOTH)) k2SwipeDownLabel else null,
                                     onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                     onSwipeDown = k2OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds ->
-                                        processSwipeState(state, bounds)
-                                    },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k2TapValue) },
                                     onLongPressSelect = k2OnLongPressSelect,
@@ -1701,7 +1699,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if (k4SwipeDownDisplay != DisplayMode.BUBBLE) k4SwipeDownLabel else null,
                                     onSwipe = k4OnSwipe,
                                     onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     shadowEnabled = shadowEnabled,
                                     shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1721,9 +1719,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if ((k4SwipeDownDisplay == DisplayMode.KEY || k4SwipeDownDisplay == DisplayMode.BOTH)) k4SwipeDownLabel else null,
                                     onSwipe = k4OnSwipe,
                                     onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds ->
-                                        processSwipeState(state, bounds)
-                                    },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k4TapValue) },
                                     onLongPressSelect = k4OnLongPressSelect,

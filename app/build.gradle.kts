@@ -28,6 +28,18 @@ apply(from = "build-logic/tasks-t9-grammar.gradle.kts")
 apply(from = "build-logic/tasks-rime-manifest.gradle.kts")
 apply(from = "build-logic/tasks-expression-labels.gradle.kts")
 
+// 打字时的顿挫排查（2026-12-05）：Compose 的编译器能输出两份报告，列出每个可组合函数的参数是否
+// 被判定为稳定。参数不稳定的组件无法跳过重组，一个状态变化会让整棵子树重来一遍——真机 trace 里
+// 出现过一次 210ms 的重组，里面五十多个组件逐个重跑但画面没变，就是这种形态。
+// 只在加了 -Pcyime.composeReports 时生成，平时构建不写、不拖慢。
+composeCompiler {
+    if (providers.gradleProperty("cyime.composeReports").orNull == "true") {
+        reportsDestination = layout.buildDirectory.dir("compose-reports")
+        metricsDestination = layout.buildDirectory.dir("compose-metrics")
+        includeSourceInformation.set(true)
+    }
+}
+
 val preparePluginMarket by tasks.registering(Sync::class) {
     from(rootProject.file("store/plugins")) { into("plugin-market") }
     into(layout.buildDirectory.dir("generated/plugin-market-assets"))

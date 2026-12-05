@@ -167,7 +167,7 @@ fun KeyButton(
     /** 手势由外层接管时（符号键按住当 Ctrl），按下的样子由外层给。 */
     externalPressed: Boolean = false,
 ) {
-    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEY)
+    com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     var ownPressed by remember { mutableStateOf(false) }
     val isPressed = ownPressed || externalPressed
     val release = keyReleaseOrShared(onRelease, onPress != null)
@@ -398,7 +398,7 @@ fun SwipeableKeyButton(
      */
     ctrlShortcutLetter: Char? = null,
 ) {
-    com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEY)
+    com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     val customLayout = LocalCustomLayout.current
     val letterGeometry = LocalLetterGeometry.current
     val customAccent = LocalCustomAccent.current

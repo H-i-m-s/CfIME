@@ -110,6 +110,18 @@ internal object PerfProbe {
         recomposeCounts[kind]++
     }
 
+    /**
+     * 按键名统计重组次数（2026-12-05）。一次按键如果只让按下的那个键重画，这里应该几乎只出现一个名字；
+     * 满屏幕的名字都出现，就说明传给按键的参数里有东西每次都是新的，跳过重组全部失效。
+     */
+    private val keyRecomposeCounts = HashMap<String, Int>()
+
+    fun recomposeKey(label: String) {
+        if (!ENABLED) return
+        recomposeCounts[RECOMPOSE_KEY]++
+        keyRecomposeCounts.merge(label.ifEmpty { "空" }, 1, Int::plus)
+    }
+
     /** 主线程在绘制提交时调用，喂一次看门狗。 */
     fun pulse() {
         if (!ENABLED) return
@@ -204,6 +216,12 @@ internal object PerfProbe {
         for (k in 0 until RECOMPOSE_KINDS) {
             sb.append(' ').append(RECOMPOSE_NAMES[k]).append('=').append(recomposeCounts[k])
             recomposeCounts[k] = 0
+        }
+        if (keyRecomposeCounts.isNotEmpty()) {
+            sb.append(" | 重组键 ")
+            keyRecomposeCounts.entries.sortedByDescending { it.value }.take(10)
+                .forEach { sb.append(it.key).append('=').append(it.value).append(' ') }
+            keyRecomposeCounts.clear()
         }
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)

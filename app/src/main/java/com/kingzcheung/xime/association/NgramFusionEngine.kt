@@ -27,8 +27,12 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     
     suspend fun initialize(): Boolean {
         if (isInitialized) return true
-        
+        // 「联想数据」这一项在预热里是一整块，实测一千上下，但它其实装了三样东西：
+        // 用户自己的学习数据、随包的内置联想表、整词接续表。之前一直没分开量过，
+        // 于是把全部时间都算在了学习数据头上。这三条计时就是用来拆开的，正式包开关关掉即不输出。
+        val startAt = android.os.SystemClock.elapsedRealtime()
         val result = userNgramCache.initialize()
+        val learningAt = android.os.SystemClock.elapsedRealtime()
         baseModel = withContext(Dispatchers.IO) {
             try {
                 BaseAssociationModel.readAssets(context.assets)
@@ -37,6 +41,7 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
                 null
             }
         }
+        val baseAt = android.os.SystemClock.elapsedRealtime()
         wordTable = withContext(Dispatchers.IO) {
             try {
                 WordContinuationTable.readAssets(context.assets)
@@ -45,11 +50,14 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
                 null
             }
         }
+        if (com.kingzcheung.xime.perf.PerfProbe.ENABLED) {
+            val endAt = android.os.SystemClock.elapsedRealtime()
+            Log.i("CYPERF", "联想数据拆分：学习数据 ${learningAt - startAt}ms，内置联想表 ${baseAt - learningAt}ms，整词接续 ${endAt - baseAt}ms，合计 ${endAt - startAt}ms")
+        }
         isInitialized = result || baseModel != null
         return isInitialized
     }
     
-
     fun recordUserInput(text: String) {
         userNgramCache.recordInput(text)
     }

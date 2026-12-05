@@ -33,6 +33,9 @@ class UserNgramCache(context: Context) {
         fileMutex.withLock {
             if (!loaded) {
                 if (cacheFile.exists()) {
+                    // 这一块被算进了「联想数据」，但里面其实是两件事：把数据弄到手（读快照或解 JSON）、
+                    // 再把它建成索引。到底是哪一段花的时间，之前只有总数，没有拆分。
+                    val openAt = android.os.SystemClock.elapsedRealtime()
                     // 快照只是缓存：能对上就用它跳过解析；任何一处对不上都改读 JSON，并按 JSON 重建快照。
                     val cached = readSnapshot()
                     if (cached != null) {
@@ -44,6 +47,7 @@ class UserNgramCache(context: Context) {
                             storedProfileRows = continuations
                             storedProfileReference = reference
                         }
+                        reportLoad(openAt, fromSnapshot = true, bigrams = data.bigrams.size, trigrams = data.trigrams.size)
                     } else {
                         val root = org.json.JSONObject(AtomicFile(cacheFile).readFully().toString(Charsets.UTF_8))
                         val reference = if (root.has("profileReference")) root.getString("profileReference") else null
@@ -63,6 +67,7 @@ class UserNgramCache(context: Context) {
                         // JSON 是真相源：读成功就顺手把快照补上或重写。写快照失败只记日志，不影响这次读取。
                         runCatching { writeSnapshot(data, reference) }
                             .onFailure { Log.w("UserNgramCache", "学习快照写入失败，下次仍读学习文件", it) }
+                        reportLoad(openAt, fromSnapshot = false, bigrams = data.bigrams.size, trigrams = data.trigrams.size)
                     }
                 }
                 loaded = true
@@ -148,6 +153,7 @@ class UserNgramCache(context: Context) {
             trigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) }, recentInputs.toList(), profileName, continuations)
     }
     private fun replaceInMemory(data: PersonalLearningData) = synchronized(stateLock) {
+        val startAt = android.os.SystemClock.elapsedRealtime()
         bigramTrie.clear(); trigramTrie.clear()
         data.bigrams.forEach { bigramTrie.insert(it.tokens, it.count) }
         data.trigrams.forEach { trigramTrie.insert(it.tokens, it.count) }
@@ -155,6 +161,16 @@ class UserNgramCache(context: Context) {
         profileName = data.profileName
         continuations = data.continuations
         profileIndex = PersonalContinuationIndex(continuations)
+        if (com.kingzcheung.xime.perf.PerfProbe.ENABLED) {
+            Log.i("CYPERF", "学习数据建索引 ${android.os.SystemClock.elapsedRealtime() - startAt}ms，条目 ${data.bigrams.size}+${data.trigrams.size}")
+        }
+    }
+
+    /** 从进 [initialize] 到索引建好，整段用时（含读数据与建索引）。 */
+    private fun reportLoad(openAt: Long, fromSnapshot: Boolean, bigrams: Int, trigrams: Int) {
+        if (!com.kingzcheung.xime.perf.PerfProbe.ENABLED) return
+        val source = if (fromSnapshot) "快照" else "JSON"
+        Log.i("CYPERF", "学习数据整段 ${android.os.SystemClock.elapsedRealtime() - openAt}ms（来源：$source，条目 $bigrams+$trigrams）")
     }
     private fun write(data: PersonalLearningData) {
         // Large imported corpora are immutable blobs. Ordinary typing rewrites only

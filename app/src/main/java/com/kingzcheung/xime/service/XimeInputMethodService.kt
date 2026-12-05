@@ -6821,11 +6821,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (isPaste) digitSeparatorGuess.reset()
         else if (digitSeparatorGuess.beforeCommit(connection, delivered, android.os.SystemClock.uptimeMillis()))
             return TextCommitResult.ACCEPTED_HOST
-        val committed = when {
-            caret != CommitCaret.NONE -> connection.commitTextWithCaret(delivered, caret)
-            // 多行短语一行一行上屏（见 commitPhraseLines）。
-            com.kingzcheung.xime.settings.PhraseLineBreaks.STORED in text && !isPaste -> connection.commitPhraseLines(delivered)
-            else -> connection.commitText(if (isPaste) delivered else withTextLocale(delivered), 1)
+        // 测试包：把这次跨进程提交单独记成一段系统追踪，用来分清上屏慢在这一步还是对面应用的渲染。
+        val commitTrace = com.kingzcheung.xime.perf.PerfProbe.ENABLED
+        if (commitTrace) android.os.Trace.beginSection("CyIME.commitText")
+        val committed = try {
+            when {
+                caret != CommitCaret.NONE -> connection.commitTextWithCaret(delivered, caret)
+                // 多行短语一行一行上屏（见 commitPhraseLines）。
+                com.kingzcheung.xime.settings.PhraseLineBreaks.STORED in text && !isPaste -> connection.commitPhraseLines(delivered)
+                else -> connection.commitText(if (isPaste) delivered else withTextLocale(delivered), 1)
+            }
+        } finally {
+            if (commitTrace) android.os.Trace.endSection()
         }
         if (!committed) return TextCommitResult.REJECTED
         if (inlineComposition.text != null) inlineComposition.ended()

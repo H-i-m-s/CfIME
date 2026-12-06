@@ -574,16 +574,20 @@ fun KeyboardLayout(
     // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 125ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，
     // 不该被当成一个字的首笔（用户 12-02）。时间基准用 uptimeMillis，与触摸事件的 eventTime 一致。
     var wasComposing by remember { mutableStateOf(false) }
-    LaunchedEffect(handwritingBlocked?.value) {
-        val composing = handwritingBlocked?.value == true
-        if (composing) {
-            keyboardHandwritingSession?.clear()
-            keyboardHandwritingTracker?.endSession()
-        } else if (wasComposing) {
-            // 只认“从组合中回到非组合”这个下降沿：首次进入组合、本来就不在组合中时不开抑制。
-            keyboardHandwritingTracker?.suppressAfterInput(SystemClock.uptimeMillis())
+    // key 只放状态对象本身，**不放它的值**。在组合期读取 `.value` 会让整块键盘（含三十三个键）
+    // 订阅「是否正在组合」，而输入从无到有那一刻它翻一下，33 个键全部重算一遍（真机实测 25–35 ms）。
+    // 值放到快照流里读：只在真的变化时跑这里，不进组合，也就不会把键带上。
+    LaunchedEffect(handwritingBlocked) {
+        androidx.compose.runtime.snapshotFlow { handwritingBlocked?.value == true }.collect { composing ->
+            if (composing) {
+                keyboardHandwritingSession?.clear()
+                keyboardHandwritingTracker?.endSession()
+            } else if (wasComposing) {
+                // 只认“从组合中回到非组合”这个下降沿：首次进入组合、本来就不在组合中时不开抑制。
+                keyboardHandwritingTracker?.suppressAfterInput(SystemClock.uptimeMillis())
+            }
+            wasComposing = composing
         }
-        wasComposing = composing
     }
     // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
     // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。

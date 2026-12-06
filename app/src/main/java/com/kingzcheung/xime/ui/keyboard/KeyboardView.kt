@@ -343,8 +343,12 @@ private fun KeyboardCandidateBar(
     hardwareCandidateHighlight: Int?,
     hardwareKeyboardConnected: Boolean,
     isHandwritingPage: Boolean,
-    showHandwritingCandidates: Boolean,
-    handwritingComments: List<String>,
+    // 手写这一组判断往下传的是状态对象，不传读出来的值：它们都挂着「是否正在组合」，
+    // 在上一层的组合范围里读值会把整块键盘（三十三个键）绑上重组。传对象，读就落在候选栏自己的组合范围；
+    // 栏里用 `by` 委托读，lambda 按下的那一刻取到的也是当时的值，不是构造时的快照。
+    showHandwritingCandidatesState: State<Boolean>,
+    handwritingChineseState: State<Boolean>,
+    wubiHintsState: State<Boolean>,
     handwritingContext: android.content.Context,
     quickContext: android.content.Context,
     toolbarQuickActions: List<ToolbarAction>,
@@ -404,6 +408,23 @@ private fun KeyboardCandidateBar(
     val preeditOrigin = sources.preeditOrigin
     val sentenceDragOwnerState = sources.sentence.dragOwnerState
     val candidateBarScaleState = sources.candidateBarScaleState
+
+    // 手写这一组判断的读值都留在这一条栏里（原因见参数处）；`by` 委托的每次访问都取当时的值。
+    val showHandwritingCandidates by showHandwritingCandidatesState
+    val handwritingChinese by handwritingChineseState
+    val wubiHints by wubiHintsState
+    // 中文手写候选的注释是读音（带声调），忘了读音的字写出来对一下；释义模式下也显示读音。
+    // 五笔方案下注释本来就是编码，走另一条：同一方案内按候选查编码。
+    val hanziPinyinRevision = com.kingzcheung.xime.handwriting.HanziPinyin.revision
+    val handwritingComments = if (wubiHints) androidx.compose.runtime.key(state.currentSchemaId, handwritingCandidates) {
+        androidx.compose.runtime.produceState<List<String>>(emptyList()) {
+            if (handwritingCandidates.isNotEmpty()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.kingzcheung.xime.rime.RimeEngine.getInstance().currentSchemeCodes(state.currentSchemaId, handwritingCandidates)
+            }
+        }.value
+    } else remember(handwritingCandidates, handwritingChinese, hanziPinyinRevision) {
+        if (handwritingChinese) com.kingzcheung.xime.handwriting.HanziPinyin.comments(handwritingCandidates) else emptyList()
+    }
 
     // 收起的候选栏滑到后面接上展开列表时，数据源同展开态（不打开展开页）。
     val expandedDataMode = (candidatePageExpanded || candidateStripExtended) &&
@@ -2090,35 +2111,57 @@ fun KeyboardView(
             // 键盘手写：26 键（及其变体）在中文、英文下可以整块键盘写字，候选同样走这条队列。
             // 假名九键不出（KeyboardLayout 里也只给中文、英文两个分支接回调）。
             // 拼音组合中（候选区是拼音）一律不手写：开始打字之后，手写既不能接管触摸，也不能把候选摆上去。
+            // 下面这几项都退成「能算出结论的那份状态」：这一层只定义、不读值。
+            // 一旦在组合期读，整块键盘（含三十三个键）就会订阅「是否正在组合」，
+            // 而输入从无到有那一刻它正好翻转，33 个键因此全部重算（真机实测 25–35 ms）。
+            // 读值推给真正用它的两处：候选栏在自己那一段组合范围里读（见 KeyboardCandidateBar 的参数），
+            // 按键回调在按下的那一刻读。判断内容一字未改，只是换了读的地方。
             val handwritingBlocked = remember { derivedStateOf { candidateState.value.isComposing } }
-            val keyboardHandwritingActive = inputPreferences.keyboardHandwriting &&
-                !handwritingBlocked.value &&
-                state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
-                (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
-                    state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+            val keyboardHandwritingActive = remember(inputPreferences.keyboardHandwriting, state.inputProfile) {
+                derivedStateOf {
+                    inputPreferences.keyboardHandwriting &&
+                        !handwritingBlocked.value &&
+                        state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
+                        (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
+                            state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+                }
+            }
             // 一开始拼音就把还没确认的手写候选丢掉：否则拼音上屏后它们会再冒出来。
-            LaunchedEffect(handwritingBlocked.value) {
-                if (handwritingBlocked.value) clearHandwriting()
+            // key 只放状态对象、不放它的值：组合期读值会让这一层订阅「是否正在组合」，输入从无到有那一刻翻转，
+            // 就会把下面的候选栏与键盘一起拖进重组。值放到快照流里读，只在真的变化时处理。
+            LaunchedEffect(handwritingBlocked) {
+                androidx.compose.runtime.snapshotFlow { handwritingBlocked.value }.collect { composing ->
+                    if (composing) clearHandwriting()
+                }
             }
-            val showHandwritingCandidates = (isHandwritingPage || keyboardHandwritingActive) && handwritingCandidates.isNotEmpty()
+            // 手写页与键盘手写共用这一段「手写到底在不在管候选」，下面两条都由它派生。
+            val handwritingActive = remember(isHandwritingPage, keyboardHandwritingActive) {
+                derivedStateOf { isHandwritingPage || keyboardHandwritingActive.value }
+            }
+            val showHandwritingCandidates = remember(handwritingActive, handwritingCandidatesState) {
+                derivedStateOf { handwritingActive.value && handwritingCandidatesState.value.isNotEmpty() }
+            }
             // 中文手写候选的注释是读音（带声调），忘了读音的字写出来对一下；释义模式下也显示读音。
-            val handwritingChinese = (isHandwritingPage || keyboardHandwritingActive) && state.inputProfile.language == InputLanguage.CHINESE
-            val wubiHints = handwritingChinese && inputPreferences.handwritingWubiHints &&
-                state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.WUBI,
-                    com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN)
+            val handwritingChinese = remember(handwritingActive, state.inputProfile) {
+                derivedStateOf { handwritingActive.value && state.inputProfile.language == InputLanguage.CHINESE }
+            }
+            // 五笔方案下注释本来就是编码，读音那条路整条不走；四个条件与原式一致。
+            val wubiHints = remember(handwritingChinese, inputPreferences.handwritingWubiHints, state.inputProfile) {
+                derivedStateOf {
+                    handwritingChinese.value && inputPreferences.handwritingWubiHints &&
+                        state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.WUBI,
+                            com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN)
+                }
+            }
+            // 读音表只在「中文手写、又不是五笔提示」时才需要。key 同样只放状态对象，条件在协程里判断：
+            // 这样「是否中文手写」翻转时这里照旧会跑，而这一层不会订阅它。
+            // key 放对象同时保证：换方案、换布局把这两个状态换成新实例时，这里闭包里的也是新实例。
             LaunchedEffect(handwritingChinese, wubiHints) {
-                if (handwritingChinese && !wubiHints) com.kingzcheung.xime.handwriting.HanziPinyin.load(handwritingContext)
+                androidx.compose.runtime.snapshotFlow { handwritingChinese.value && !wubiHints.value }
+                    .collect { needed -> if (needed) com.kingzcheung.xime.handwriting.HanziPinyin.load(handwritingContext) }
             }
-            val hanziPinyinRevision = com.kingzcheung.xime.handwriting.HanziPinyin.revision
-            val handwritingComments = if (wubiHints) androidx.compose.runtime.key(state.currentSchemaId, handwritingCandidates) {
-                androidx.compose.runtime.produceState<List<String>>(emptyList()) {
-                    if (handwritingCandidates.isNotEmpty()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        com.kingzcheung.xime.rime.RimeEngine.getInstance().currentSchemeCodes(state.currentSchemaId, handwritingCandidates)
-                    }
-                }.value
-            } else remember(handwritingCandidates, handwritingChinese, hanziPinyinRevision) {
-                if (handwritingChinese) com.kingzcheung.xime.handwriting.HanziPinyin.comments(handwritingCandidates) else emptyList()
-            }
+            // 手写候选的注释（读音／五笔编码）不在这里算：它要读上面这两个结论，算在这里就把整块键盘带上了。
+            // 计算搬进候选栏自己，见 KeyboardCandidateBar 开头（时机仍是候选栏重组的那一刻）。
 
             KeyboardQuickSendFormArea(state, viewModel, callbacks, keyTextColor, keyBgColor, accentColor)
 
@@ -2240,7 +2283,8 @@ fun KeyboardView(
                         hardwareKeyboardConnected,
                         isHandwritingPage,
                         showHandwritingCandidates,
-                        handwritingComments,
+                        handwritingChinese,
+                        wubiHints,
                         handwritingContext,
                         quickContext,
                         toolbarQuickActions,
@@ -2321,8 +2365,10 @@ fun KeyboardView(
                     candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
             }
             // 这一笔画判定出来的笔形累加成串（见外层的 candidateStrokeChars），候选栏拿它筛。
+            // 「是否在显示手写候选」不在 key 里：它是状态对象，值在 canTrigger 被调用的那一刻读，
+            // 写成 key 只能拿对象自己比（不会变），还会把值读回这一层。
             val spaceStrokeController = remember(candidatePageExpanded, state.isAsciiMode,
-                showHandwritingCandidates, state.inputProfile.language, candidateStrokeTable, state.inputSessionId,
+                state.inputProfile.language, candidateStrokeTable, state.inputSessionId,
                 state.currentSchemaId, inputPreferences.spaceStrokeFilter) {
                 SpaceStrokeController(
                     // 每次滑动瞬间才读：候选每按一键都变，写成入参会把整块键盘拖进重组。
@@ -2331,7 +2377,7 @@ fun KeyboardView(
                     canTrigger = {
                         inputPreferences.spaceStrokeFilter && !candidatePageExpanded &&
                             !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE &&
-                            !showHandwritingCandidates && candidateStrokeTable != null &&
+                            !showHandwritingCandidates.value && candidateStrokeTable != null &&
                             candidateState.value.let { cs ->
                                 cs.isComposing || cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()
                             }
@@ -2628,7 +2674,7 @@ fun KeyboardView(
                                 onKeyPress = { key ->
                                     // 键盘手写攒着候选时，按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
                                     // 或者空格、回车、删除对候选无效。
-                                    if (keyboardHandwritingActive && handwritingPending.size > 0 &&
+                                    if (keyboardHandwritingActive.value && handwritingPending.size > 0 &&
                                         (keyboardState is KeyboardLayoutState.Chinese || keyboardState is KeyboardLayoutState.English)) {
                                         when (key) {
                                             "delete" -> { handwritingPending.deleteLast(); refreshHandwritingCandidates() }
@@ -2716,7 +2762,8 @@ fun KeyboardView(
                                     hardwareKeyboardConnected,
                                     isHandwritingPage,
                                     showHandwritingCandidates,
-                                    handwritingComments,
+                                    handwritingChinese,
+                                    wubiHints,
                                     handwritingContext,
                                     quickContext,
                                     toolbarQuickActions,
@@ -2980,7 +3027,8 @@ fun KeyboardView(
                             hardwareKeyboardConnected,
                             isHandwritingPage,
                             showHandwritingCandidates,
-                            handwritingComments,
+                            handwritingChinese,
+                            wubiHints,
                             handwritingContext,
                             quickContext,
                             toolbarQuickActions,

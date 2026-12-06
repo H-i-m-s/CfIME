@@ -247,6 +247,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid, actions.longPressItemKinds)
             else KeyboardKeyMetrics.nearestFilledIndex(items,
                 KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size), grid.columns)
+        // 最近一次手指位置：提前出字、抬手结算、落点统计都要用（上游 11-24 多指顺序）。
+        var lastX = down.position.x
+        var lastY = down.position.y
         val longPressDelay = actions.longPressDelayMillis(viewConfiguration.longPressTimeoutMillis)
         val longPressJob = if (longPressDelay != null) gestureScope.launch {
             delay(longPressDelay)
@@ -320,6 +323,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     break
                 }
                 val dx = change.position.x - down.position.x
+                lastX = change.position.x
+                lastY = change.position.y
                 val dy = change.position.y - down.position.y
                 if (!longPressed && (abs(dx) > viewConfiguration.touchSlop || abs(dy) > viewConfiguration.touchSlop)) {
                     moved = true
@@ -420,35 +425,40 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 if (!change.pressed || nextDown != null) {
                     change.consume()
                     handover = nextDown
-                    when {
+                    KeyPressOrder.settleOlderThan(press)
+                    val tap = if (nextDown != null) Outcome.TAP_HANDOVER else Outcome.TAP
+                    outcome = when {
                         // 往上推打开了编辑面板：这一次抬手什么都不做（面板那边已经开了）。
-                        editOpened -> Unit
+                        editOpened -> Outcome.LONG
                         // 下拉进了动作态：执行这个键的上滑动作，不选格也不上屏字符。
-                        downAction -> actions.onLongPressDownAction?.invoke()
-                        longPressed -> items.getOrNull(selectedIndex)?.let { item ->
+                        downAction -> { actions.onLongPressDownAction?.invoke(); Outcome.LONG }
+                        longPressed -> {
                             // 九键：自定义字符直接上屏，字母走原来进拼音那条路；
                             // 动作格（自定义为空时唯一那一格）执行上滑动作；没给 kinds 时全走老路。
                             val commit = actions.onLongPressCommitText
-                            when (actions.longPressItemKinds.getOrNull(selectedIndex)) {
-                                LongPressItemKind.ACTION -> actions.onLongPressDownAction?.invoke()
-                                LongPressItemKind.TEXT -> if (commit != null) commit.invoke(item)
-                                    else actions.onLongPressSelect?.invoke(item)
-                                else -> actions.onLongPressSelect?.invoke(item)
+                            items.getOrNull(selectedIndex)?.let { item ->
+                                when (actions.longPressItemKinds.getOrNull(selectedIndex)) {
+                                    LongPressItemKind.ACTION -> actions.onLongPressDownAction?.invoke()
+                                    LongPressItemKind.TEXT -> if (commit != null) commit.invoke(item)
+                                        else actions.onLongPressSelect?.invoke(item)
+                                    else -> actions.onLongPressSelect?.invoke(item)
+                                }
                             }
+                            Outcome.LONG
                         }
-                        slid -> actions.slideRelease?.invoke()
-                        up -> actions.onUp?.invoke(actions.upText.orEmpty())
-                        downSwipe -> actions.onDown?.invoke(actions.downText.orEmpty())
-                        left -> actions.onLeft?.invoke()
-                        right -> actions.onRight?.invoke()
+                        slid -> { actions.slideRelease?.invoke(); Outcome.SLIDE }
+                        up -> { actions.onUp?.invoke(actions.upText.orEmpty()); Outcome.SWIPE }
+                        downSwipe -> { actions.onDown?.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
+                        left -> { actions.onLeft?.invoke(); Outcome.SWIPE }
+                        right -> { actions.onRight?.invoke(); Outcome.SWIPE }
                         // 26 键滑行开着时，快速竖向拂动不必推到 50dp 的滑动阈值：短时 + 基本竖直 + 过半键高就出角标。
                         // 多指时（下一根手指已按下）不认，避免换指、跨行切键的惯性尾巴误出角标。
                         letterGlide && nextDown == null && actions.onUp != null &&
                             isUnclaimedFastFlickUp(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
-                            actions.onUp.invoke(actions.upText.orEmpty())
+                            { actions.onUp.invoke(actions.upText.orEmpty()); Outcome.SWIPE }
                         letterGlide && nextDown == null && actions.onDown != null &&
                             isUnclaimedFastFlickDown(down.position, change.position, down.uptimeMillis, change.uptimeMillis, size.height.toFloat(), viewConfiguration.touchSlop, maxThresholdPx = swipeThreshold) ->
-                            actions.onDown.invoke(actions.downText.orEmpty())
+                            { actions.onDown.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
                                     viewConfiguration.touchSlop, letterGlide)) { actions.onTap(); tap } else Outcome.NONE_DRIFT

@@ -54,9 +54,9 @@ class SetupMoreTest {
 
     @Test fun glideMakesCornersLongPress() {
         val glide = now.copy(glide = GlideChoice.BOTH)
-        assertEquals(CornerInputChoice.LONG_PRESS, SetupMore.effectiveCorner(glide))
-        assertEquals(listOf("滑行输入改成「中文、英文都滑行」。", "按键角标改成「长按输入」(开着滑行，字母键的滑动用来滑词)。"),
-            SetupMore.changes(now, glide))
+        // 11-24 解绑：26 键滑行不再把角标锁成「长按输入」，字母键照旧能快速上下滑出角标。
+        assertEquals(CornerInputChoice.SWIPE, SetupMore.effectiveCorner(glide))
+        assertEquals(listOf("滑行输入改成「中文、英文都滑行」。"), SetupMore.changes(now, glide))
         // 关掉滑行回到存着的方式，不另写角标。
         val stored = now.copy(corner = CornerInputChoice.SWIPE_BUBBLE)
         assertEquals(CornerInputChoice.SWIPE_BUBBLE, SetupMore.effectiveCorner(stored))

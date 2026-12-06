@@ -35,7 +35,7 @@ internal enum class InputExperiencePart { SYMBOLS, DELETE, FLICK_DISC, KANA, CUR
 
 /** 「时长与距离」里的几项（设置搜索点中其中一项时自动展开，见 [InputExperienceSettings] 的 collapsedSummary）。 */
 internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离", "上下滑输入符号的距离",
-    "长按语言键弹出列表", "长按语言键切换输入法", "符号键松手打开符号的时限", "时长与距离")
+    "长按语言键弹出列表", "长按语言键切换输入法", "符号键变 Ctrl 的时长", "时长与距离")
 
 @Composable
 internal fun InputExperienceSettings(
@@ -117,9 +117,9 @@ internal fun InputExperienceSettings(
                     com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE ->
                         if (letterGlideOn) "快速上下滑动输入角标，不影响滑词。" else "滑动输入角标，松手上屏。"
                     com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE ->
-                        (if (letterGlideOn) "快速上下滑动输入角标；" else "") + "长按字母弹出大小写和带声调的字母。"
+                        (if (letterGlideOn) "快速上下滑动输入角标；" else "") + "长按字母弹出大小写和声调，九键弹出大写、数字、小写。"
                     com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS -> (if (letterGlideOn || (glideLock != null && !t9OnlyLock))
-                        "长按弹出上下两个角标，松手出上角标，右移一格出下角标。"
+                        "长按弹出上下角标，松手出上方的，右移一格出下方的。"
                         else "长按输入上方角标。") +
                             "九键长按出数字。"
                 } + hiddenNote, style = MaterialTheme.typography.bodySmall)
@@ -506,9 +506,9 @@ internal fun InputExperienceSettings(
                     onValueChange = { settings = settings.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it)) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 30f..90f, steps = 14)
             }
-            Column(Modifier.settingsSearchAnchor("符号键松手打开符号的时限", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("符号键松手打开符号的时限：${"%.1f".format(settings.symbolKeyHoldSeconds)} 秒")
-                Text("按住符号键超过这个时间就变成 Ctrl", style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.settingsSearchAnchor("符号键变 Ctrl 的时长", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("符号键变 Ctrl 的时长：${"%.1f".format(settings.symbolKeyHoldSeconds)} 秒")
+                Text("按住 !@# 超过这个时间变成 Ctrl", style = MaterialTheme.typography.bodySmall)
                 Slider(value = settings.symbolKeyHoldSeconds, modifier = Modifier.testTag("symbol-key-hold-slider"),
                     onValueChange = { settings = settings.copy(symbolKeyHoldSeconds = normalizeSymbolKeyHoldSeconds(it)) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..2f, steps = 18)

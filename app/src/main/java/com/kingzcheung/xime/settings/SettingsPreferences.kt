@@ -539,7 +539,9 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     /** 候选滑到头回弹展开（11-21 他：默认关，关着时候选栏和 1.15.101 完全一样）。 */
     const val KEY_CANDIDATE_SWIPE_EXPAND = "candidate_swipe_expand"
-    /** 选了「经典」布局（11-24 他定）。键名沿用以前「关闭键放右边」的那个，含义改成「经典」，与左右滑展开无关。 */
+    /** 首选上拖选改局部（默认开，见 [isSentenceDragEdit]）。 */
+    const val KEY_SENTENCE_DRAG_EDIT = "sentence_drag_edit"
+    /** 开了「候选滑到头回弹展开」时，取消／关联想键放右边画成「×」（11-22 他：和收起键盘同一个位置）；默认左边。 */
     const val KEY_CANDIDATE_CLOSE_ON_RIGHT = "candidate_close_on_right"
     /** 「候选栏右边的键」选「关闭」前「左右滑展开」开没开；选回「展开」时恢复成它（11-23 平板实测：切回后不该还开着）。 */
     const val KEY_CANDIDATE_SWIPE_BEFORE_CLOSE = "candidate_swipe_expand_before_close"
@@ -734,6 +736,18 @@ object SettingsPreferences {
 
     fun setCandidateSwipeExpand(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_SWIPE_EXPAND, enabled).apply()
+    }
+
+    /**
+     * 关闭键放右边（11-22 他：全面屏手势的人要「不管什么时候点右边同一个位置都能收起键盘」）：只在
+     * [isCandidateSwipeExpand] 打开时起作用。打开后打字时右边是「×」取消输入、出联想时是「×」关联想、空闲时是收起键盘，
+     * 上屏后同一个位置点两下就收起；左边不放按钮。默认关（左边「<」，右边永远收起键盘，同 1.15.104）。
+     */
+    fun isCandidateCloseOnRight(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false)
+
+    fun setCandidateCloseOnRight(context: Context, right: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, right).apply()
     }
 
     /**

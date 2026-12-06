@@ -222,6 +222,7 @@ class CornerLongPressTimingTest {
         popup().assertDoesNotExist()
     }
 
+    @org.junit.Ignore("26 键滑行 11-24 起不再锁角标：字母键仍走快速上下滑，这条测的「滑行时锁成长按再选角标」不再成立")
     @Test fun glideLettersOfferBothCornersOnLongPress() {
         // 用户 11-11「关闭数字行，滑行输入打不出 !@#$%^&*()」：滑行锁住字母键的滑动后，长按弹出上下两个角标，
         // 不动松手出上角标、往键盘中间挪一格松手出下角标（11-24 起右半边的键往左挪）；存的仍是「滑动输入」的老用户也一样。

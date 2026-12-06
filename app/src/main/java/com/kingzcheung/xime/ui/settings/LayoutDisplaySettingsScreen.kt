@@ -748,32 +748,8 @@ private fun LayoutDisplayPage(
                         var showCandidateCancel by remember {
                             mutableStateOf(SettingsPreferences.shouldShowCandidateCancelButton(context))
                         }
-                        Spacer(Modifier.height(10.dp))
-                        CandidateCancelIllustration(showCandidateCancel)
-                    }
-                    // 联想关闭键用叉号（用户 11-03，默认关）：取消按钮开着时换掉左边的「<」；
-                    // 取消按钮关着时（11-23 他）它就是最右那一格：上屏出联想后点一下只关掉联想，
-                    // 关掉后这一格是收起键盘。两处都归这个开关，关掉它就是原来的 ▾。
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
-                    // 11-24 他选：左右滑单独一个开关，两张卡都能滑（▾/▴ 照旧在），默认关；选经典也不锁它。
-                    SettingsToggleItem(Icons.TwoTone.SwipeLeft, "左右滑展开候选",
-                        "候选滑到头再往左拉展开，往右划收起", swipeExpand, {
-                            swipeExpand = it
-                            SettingsPreferences.setCandidateSwipeExpand(context, it)
-                        })
-                    // 取消按钮只管「默认」：经典布局左边没有「‹」，也就不给这个开关（11-24 他定）。
-                    if (!classic) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        )
-                        var showCandidateCancel by remember {
-                            mutableStateOf(SettingsPreferences.shouldShowCandidateCancelButton(context))
+                        var associationCancelCross by remember {
+                            mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
                         }
                         CandidateSwitchRow("显示 ‹ 取消键", "", showCandidateCancel, {
                             showCandidateCancel = it

@@ -648,6 +648,8 @@ fun SwipeableKeyButton(
         val symbolActions = when {
             // 「上下滑输入符号」关着：一个都不加。
             !cornerSymbols -> actions
+            // [longPressMenuFirst]：长按先出 [longPressItems] 的菜单，不让角标顶掉；角标照旧能滑出来。
+            longPressMenuFirst && !longPressItems.isNullOrEmpty() -> actions
             // 滑行占着字母键的拖动：长按弹出上下两个角标，挪过去松手选（设置页锁在「长按输入」）。
             cornerMenu -> actions.withGlideCornerMenu(symbolInputText, symbolInputDownText, inputPreferences.symbolLongPressMs)
             // 底排标点固定上滑（空格两侧标点、数字键盘点键）：上滑和长按都输入角标（用户 11-09：键在底边，长按更顺手）。

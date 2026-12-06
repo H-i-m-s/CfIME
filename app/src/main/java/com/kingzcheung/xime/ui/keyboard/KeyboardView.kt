@@ -613,6 +613,8 @@ private fun KeyboardCandidateBar(
                     else null,
                 // 英文补全不出 ▾，同 1.15.101（11-21 恢复）。
                 expandAssociations = cs.pendingEnglishText.isEmpty(),
+                // 拆字模式：编码栏里只有部件码、没有 uU 前缀，读音显示靠这个标记认出拆字输入。
+                radicalLookup = cs.isRadicalLookup,
             )
         }
     }
@@ -1999,105 +2001,6 @@ fun KeyboardView(
             DisposableEffect(handwritingPending) {
                 viewModel.confirmPendingHandwriting = { if (handwritingPending.size > 0) confirmHandwriting() }
                 onDispose { viewModel.confirmPendingHandwriting = null }
-            }
-            // 底部留白的快捷按钮：字母/九键、手写、面板三处画的是同一条留白，参数在这里配一次，
-            // 调用点只留一行，不在三处各写十几行。
-            val switchLanguageFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                // 先把还没上屏的手写清掉，或者把打了一半的编码交上去，然后再切语言。
-                val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
-                    handwritingPending.size > 0
-                if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
-                callbacks.onKeyPress("ime_switch", false)
-            }
-            val openLanguageListFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                // 「语言键弹系统输入法」开着就走系统原生选择器，关着开语言方案列表浮层。
-                if (inputPreferences.languageKeyImePicker) callbacks.onSwitchKeyboard?.invoke()
-                else viewModel.toggleOverlay(OverlayRoute.SchemaList)
-            }
-            val openClipboardFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
-            }
-            // 长按剪贴板按钮：和工具栏那一枚同一套做法，面板直接落在常用语。
-            val openFavoritesFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                openClipboardOnFavorites()
-            }
-            // 切换输入法：弹系统的输入法选择器，走语言键「弹系统输入法」同一个回调，不另写一套。
-            // 顺序和语言键那条一样：先振动，再把没上屏的内容交出去，最后才弹选择器。
-            // 不先交的话，系统选择器弹出的瞬间输入法失焦，预编辑里的半截编码、手写页的笔迹就没了。
-            val switchImeFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
-                    handwritingPending.size > 0
-                if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
-                callbacks.onSwitchKeyboard?.invoke()
-            }
-            // 表情：和工具栏那一枚同一个浮层入口，开着就关。
-            val openEmojiFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                viewModel.toggleOverlay(OverlayRoute.Emoji)
-            }
-            val toggleVoiceFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
-                    if (!state.isVoiceMode) {
-                        if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
-                        else callbacks.onCommitCandidateBeforeModeChange?.invoke()
-                    }
-                    callbacks.onVoiceStickyToggle?.invoke()
-                } else {
-                    android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
-                    PermissionHelper.requestRecordAudioPermission(quickContext)
-                }
-            }
-            val hideKeyboardFromBottomLift: () -> Unit = {
-                onHapticFeedback?.invoke()
-                callbacks.onHideKeyboard?.invoke()
-                viewModel.resetKeyboard(state.isAsciiMode, state.currentSchemaId)
-            }
-            fun bottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
-                BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
-                // 和工具栏那一枚表情按钮同一个判定：面板盖着表情，或者表情里正在搜。
-                BottomLiftAction.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji ||
-                    state.emojiSearchVisible
-                BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
-                BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList
-                // 系统输入法列表是系统弹窗，拿不到状态；常用语模式活在剪贴板面板内部，键盘侧读不到。
-                // 这两项不在键盘侧另建跨界面状态，一律不亮。
-                BottomLiftAction.IME_SWITCH, BottomLiftAction.FAVORITES, BottomLiftAction.HIDE_KEYBOARD -> false
-            }
-            val bottomLiftStrip: @Composable () -> Unit = {
-                BottomLiftSpacer(
-                    heightDp = renderedBottomPaddingDp,
-                    cursorEnabled = bottomLiftCursorOn,
-                    onCursorMove = callbacks.onCursorMove,
-                    actionsVisible = inputPreferences.bottomLiftActions,
-                    actionsEnabled = bottomLiftActionsOn,
-                    leftAction = inputPreferences.bottomLiftLeftAction,
-                    rightAction = inputPreferences.bottomLiftRightAction,
-                    sidePaddingDp = inputPreferences.bottomLiftSidePadding,
-                    leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
-                    rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
-                    textColor = keyTextColor,
-                    accentColor = accentColor,
-                    onSwitchLanguage = switchLanguageFromBottomLift,
-                    onOpenLanguageList = openLanguageListFromBottomLift,
-                    onSwitchIme = switchImeFromBottomLift,
-                    onOpenClipboard = openClipboardFromBottomLift,
-                    onOpenFavorites = openFavoritesFromBottomLift,
-                    onToggleVoice = toggleVoiceFromBottomLift,
-                    onOpenEmoji = openEmojiFromBottomLift,
-                    onHideKeyboard = hideKeyboardFromBottomLift,
-                    onLeftButtonBounds = { bounds ->
-                        if (bottomLiftLeftBounds != bounds) bottomLiftLeftBounds = bounds
-                    },
-                    onRightButtonBounds = { bounds ->
-                        if (bottomLiftRightBounds != bounds) bottomLiftRightBounds = bounds
-                    },
-                )
             }
 
             // 数据源（展开与否即切换点）：展开态下候选栏与展开页同吃全量列表
@@ -3997,6 +3900,21 @@ private fun KeyboardBottomLiftStrip(
         onHapticFeedback?.invoke()
         onOpenFavorites()
     }
+    // 切换输入法：弹系统的输入法选择器，走语言键「弹系统输入法」同一个回调，不另写一套。
+    // 顺序和语言键那条一样：先振动，再把没上屏的内容交出去，最后才弹选择器。
+    // 不先交的话，系统选择器弹出的瞬间输入法失焦，预编辑里的半截编码、手写页的笔迹就没了。
+    val switchImeFromBottomLift: () -> Unit = {
+        onHapticFeedback?.invoke()
+        val handwritingOnScreen = (underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING) ||
+            handwritingPending.size > 0
+        if (handwritingOnScreen) clearHandwriting() else callbacks.onCommitTypedBeforeModeChange?.invoke()
+        callbacks.onSwitchKeyboard?.invoke()
+    }
+    // 表情：和工具栏那一枚同一个浮层入口，开着就关。
+    val openEmojiFromBottomLift: () -> Unit = {
+        onHapticFeedback?.invoke()
+        viewModel.toggleOverlay(OverlayRoute.Emoji)
+    }
     val toggleVoiceFromBottomLift: () -> Unit = {
         onHapticFeedback?.invoke()
         if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
@@ -4017,9 +3935,14 @@ private fun KeyboardBottomLiftStrip(
     }
     fun bottomLiftActionActive(action: BottomLiftAction): Boolean = when (action) {
         BottomLiftAction.CLIPBOARD -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Clipboard
+        // 和工具栏那一枚表情按钮同一个判定：面板盖着表情，或者表情里正在搜。
+        BottomLiftAction.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji ||
+            state.emojiSearchVisible
         BottomLiftAction.VOICE -> state.isVoiceMode || state.voiceSticky
         BottomLiftAction.LANGUAGE -> (page as? KeyboardPage.Overlay)?.route is OverlayRoute.SchemaList
-        BottomLiftAction.HIDE_KEYBOARD -> false
+        // 系统输入法列表是系统弹窗，拿不到状态；常用语模式活在剪贴板面板内部，键盘侧读不到。
+        // 这两项不在键盘侧另建跨界面状态，一律不亮。
+        BottomLiftAction.IME_SWITCH, BottomLiftAction.FAVORITES, BottomLiftAction.HIDE_KEYBOARD -> false
     }
     BottomLiftSpacer(
         heightDp = heightDp,
@@ -4029,15 +3952,18 @@ private fun KeyboardBottomLiftStrip(
         actionsEnabled = actionsEnabled,
         leftAction = inputPreferences.bottomLiftLeftAction,
         rightAction = inputPreferences.bottomLiftRightAction,
+        sidePaddingDp = inputPreferences.bottomLiftSidePadding,
         leftActive = bottomLiftActionActive(inputPreferences.bottomLiftLeftAction),
         rightActive = bottomLiftActionActive(inputPreferences.bottomLiftRightAction),
         textColor = palette.text,
         accentColor = palette.accent,
         onSwitchLanguage = switchLanguageFromBottomLift,
         onOpenLanguageList = openLanguageListFromBottomLift,
+        onSwitchIme = switchImeFromBottomLift,
         onOpenClipboard = openClipboardFromBottomLift,
         onOpenFavorites = openFavoritesFromBottomLift,
         onToggleVoice = toggleVoiceFromBottomLift,
+        onOpenEmoji = openEmojiFromBottomLift,
         onHideKeyboard = hideKeyboardFromBottomLift,
         onLeftButtonBounds = { bounds -> onButtonBounds(true, bounds) },
         onRightButtonBounds = { bounds -> onButtonBounds(false, bounds) },

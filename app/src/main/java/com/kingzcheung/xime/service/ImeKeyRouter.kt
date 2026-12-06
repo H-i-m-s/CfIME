@@ -269,9 +269,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal suspend fun offerEmailSuffixesAfterAt() = withEditor { offerEmailSuffixes() }
 
     /**
-     * 数字上屏之后（数字键盘、数字行、角标）：光标前那串数字对得上「我的短语」的编码开头时把短语放到候选栏（默认开，见 [DigitPhrases]），
+     * 数字上屏之后（数字键盘、数字行、角标）：光标前那串数字对得上「我的短语」时把短语放到候选栏（默认开，见 [DigitPhrases]），
+     * 另一路是没填编码的短语按内容里的数字、字母消耗这串数字（见 [NoCodePhrases.matchingLiteral]），
      * 打过两次以上的常用数字也放进这一组（默认开，见 [NumberHistory]）。
-     * 两个开关都关着时不读短语表也不读输入框。短语表、记下的数字在按键队列里读（只读一次），输入框在主线程读。
+     * 开关都关着时不读短语表也不读输入框。短语表、记下的数字在按键队列里读（只读一次），输入框在主线程读。
      */
     internal suspend fun offerDigitPhrases() {
         val numbers = if (NumberHistory.isEnabled(service)) NumberHistory.load(service) else null
@@ -302,13 +303,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 跟着光标前正在打的那串数字，打完才记（见 [NumberHistory]）。主线程用。 */
     private val numberRun = NumberRunTracker()
 
-    /** 打数字给的那一组：先是「我的短语」，再是记下的常用数字。 */
+    /**
+     * 打数字给的那一组，按先后三段：编码是数字的「我的短语」、没填编码的「我的短语」、记下的常用数字。
+     * 没填编码的那些按字面消耗这串数字（见 [NoCodePhrases.matchingLiteral]），最多 3 条；重复的整体去重，先到的那条留在原位。
+     */
     private fun digitWords(typed: String, phrases: List<com.kingzcheung.xime.settings.DictEntry>, numbers: NumberMemory?): List<String> {
         val code = DigitPhrases.code(typed)
         val learned = numbers?.suggestions(code).orEmpty()
         // 打几位才给「我的短语」由「短语匹配长度」决定（数字这条）；联想常用数字不受它管。
         val minTyped = PhraseMatchPreferences.length(service, PhraseKind.DIGITS)
-        return (DigitPhrases.matching(code, phrases, minTyped) + learned).distinct().take(DigitPhrases.LIMIT)
+        val coded = DigitPhrases.matching(code, phrases, minTyped)
+        // 没填编码的短语不看数字编码，拿短语内容每个字的码去消耗这串数字；门槛同样是「数字」那一档。
+        val noCode = NoCodePhrases.matchingLiteral(service, code, minTyped, coded.toSet(), limit = 3)
+        return (coded + noCode + learned).distinct().take(DigitPhrases.LIMIT)
     }
 
     /** 光标前读一段给打数字出短语用；有选区、密码框、键盘里的面板输入框、实体键盘、终端、打着字或在算式里时返回 null。主线程调用。 */

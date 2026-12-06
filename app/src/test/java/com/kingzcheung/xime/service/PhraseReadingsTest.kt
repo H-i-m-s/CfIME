@@ -121,6 +121,36 @@ class PhraseReadingsTest {
     }
 
     @Test
+    fun literalDigitsMatchUpToTheThresholdOnly() {
+        // 数字键盘那条：没填编码、内容纯数字的短语按字面一位一位消耗这串数字。
+        val phrases = compile("123456")
+        // 门槛 4 位：打前四位就给（前缀命中）。
+        assertEquals(listOf("123456"), match("1234", phrases, threshold = 4))
+        // 门槛打全：前四位只是前缀，不够。
+        assertEquals(emptyList<String>(), match("1234", phrases))
+        // 打满整串是完整命中，不看门槛。
+        assertEquals(listOf("123456"), match("123456", phrases))
+    }
+
+    @Test
+    fun literalLettersMatchUpToTheEnglishThresholdOnly() {
+        // 英文键盘那条：内容纯字母的短语同样按字面比，门槛是「英文」那一档。
+        val phrases = compile("abcdef")
+        assertEquals(listOf("abcdef"), match("abc", phrases, threshold = 3))
+        // 打一位不够门槛 3。
+        assertEquals(emptyList<String>(), match("a", phrases, threshold = 3))
+        assertEquals(listOf("abcdef"), match("abcdef", phrases))
+    }
+
+    @Test
+    fun digitsNeverReachChineseContent() {
+        // 数字形态下短语内容里的汉字打不出来：洪金宝和 123 对不上，这是对的，不特判。
+        val phrases = compile("洪金宝")
+        assertEquals(emptyList<String>(), match("123", phrases))
+        assertEquals(emptyList<String>(), match("123", phrases, threshold = 3))
+    }
+
+    @Test
     fun throughputStaysUnderHalfAMillisecond() {
         val pool = listOf(
             "洪" to "hóng", "金" to "jīn", "宝" to "bǎo", "重" to "zhòng/chóng", "庆" to "qìng",

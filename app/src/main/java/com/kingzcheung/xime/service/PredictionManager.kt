@@ -348,12 +348,18 @@ class PredictionManager(
                     com.kingzcheung.xime.association.WordCompletion.complete(context, letters, it, limit)
                 }
             }
-            // 英文出短语（默认关）：编码开头是这串字母的「我的短语」排在补全词前面，打几位才给由「短语匹配长度」决定；见 EnglishPhrases。
-            if (!EnglishPhrases.isEnabled(context)) words
-            else EnglishPhrases.merge(withContext(Dispatchers.IO) {
-                EnglishPhrases.matching(text, EnglishPhrases.phrases(context),
-                    PhraseMatchPreferences.length(context, PhraseKind.ENGLISH))
-            }, words, limit)
+            // 编码短语（「英文出短语」，默认关，见 [EnglishPhrases]）和没填编码的短语（见 [NoCodePhrases]）都排在补全词前面：
+            // 打几位才给由「短语匹配长度」里「英文」那一档决定，无编码的最多 3 条，重复的只留一条。
+            // 无编码短语是用户自己写的，所以不受「英文出短语」那个开关管。
+            val phrases = withContext(Dispatchers.IO) {
+                val threshold = PhraseMatchPreferences.length(context, PhraseKind.ENGLISH)
+                val typed = text.lowercase()
+                val coded = if (!EnglishPhrases.isEnabled(context)) emptyList()
+                else EnglishPhrases.matching(typed, EnglishPhrases.phrases(context), threshold)
+                val noCode = NoCodePhrases.matchingLiteral(context, typed, threshold, coded.toSet(), limit = 3)
+                coded + noCode
+            }
+            EnglishPhrases.merge(phrases, words, limit)
         } catch (e: Exception) {
             Log.e(TAG, "English association failed", e)
             emptyList()

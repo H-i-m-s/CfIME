@@ -139,6 +139,9 @@ internal object PhraseReadings {
         limit: Int = LIMIT,
     ): List<String> {
         if (typed.isEmpty() || limit <= 0) return emptyList()
+        // 同一个输入串的推进状态不能两条线程同时改：中文那条在键处理线程、数字那条在主线程、
+        // 英文联想那条在后台线程，所以每个线程各拿一个。
+        val matcher = matchers.get()
         matcher.begin(typed, threshold)
         val cap = minOf(limit, PhraseReadings.LIMIT)
         val chosen = matcher.chosen
@@ -193,8 +196,10 @@ internal object PhraseReadings {
         return index < otherIndex
     }
 
-    /** 按键线程一个实例，缓冲随输入长度长一次，之后复用。 */
-    private val matcher = Matcher()
+    /** 每条调用线程各一个实例（键处理线程、主线程、英文联想那条后台线程），缓冲随输入长度长一次，之后复用。 */
+    private val matchers = object : ThreadLocal<Matcher>() {
+        override fun initialValue(): Matcher = Matcher()
+    }
 
     /**
      * 逐字推进：每一层是「消耗到哪些位置」。位置一律算作输入串上的下标，命中时位置正好等于输入长度。

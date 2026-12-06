@@ -501,8 +501,7 @@ private fun AnswerSection(facts: SetupFacts, answers: SetupAnswers, onAnswers: (
         listOf(com.kingzcheung.xime.settings.CandidateRightKey.EXPAND, com.kingzcheung.xime.settings.CandidateRightKey.CLOSE,
             com.kingzcheung.xime.settings.CandidateRightKey.HIDE).forEach { mode ->
             CandidateModeCard(mode, candidateRightKeyName(mode), answers.candidateRightKey == mode,
-                onClick = { onAnswers(answers.copy(candidateRightKey = mode)) }, standalone = true,
-                showCloseClearsSwitch = false)
+                onClick = { onAnswers(answers.copy(candidateRightKey = mode)) }, standalone = true)
         }
     }
     // 选了九键就不再问一遍。全拼、双拼不管用不用九键都要词组模型（26 键整句也用它，11-15），这题只定新下哪一档。

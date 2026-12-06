@@ -720,10 +720,7 @@ private fun LayoutDisplayPage(
                                 SettingsPreferences.setCandidateRightKey(context, mode)
                                 rightKey = SettingsPreferences.candidateRightKey(context)
                                 swipeExpand = SettingsPreferences.isCandidateSwipeExpand(context)
-                            }, closeClearsCandidates = closeClearsCandidates, onCloseClearsChange = {
-                                closeClearsCandidates = it
-                                SettingsPreferences.setClassicCloseClearsCandidates(context, it)
-                            })
+                            }, closeClearsCandidates = closeClearsCandidates)
                         }
                     }
                     HorizontalDivider(
@@ -778,97 +775,20 @@ private fun LayoutDisplayPage(
                         var showCandidateCancel by remember {
                             mutableStateOf(SettingsPreferences.shouldShowCandidateCancelButton(context))
                         }
-                        // 图例放在开关下面，随开关实时变化；整块都可点。
-                        Column(
-                            modifier = Modifier.settingsSearchAnchor("候选栏取消按钮")
-                                .fillMaxWidth()
-                                .testTag("candidate-cancel-setting")
-                                .toggleable(
-                                    value = showCandidateCancel,
-                                    role = Role.Switch,
-                                    onValueChange = {
-                                        showCandidateCancel = it
-                                        SettingsPreferences.setShowCandidateCancelButton(context, it)
-                                    },
-                                )
-                                .padding(16.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("候选栏取消按钮", style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium)
-                                    Text("候选栏左端显示取消按钮",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Switch(checked = showCandidateCancel, onCheckedChange = null)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            CandidateCancelIllustration(showCandidateCancel)
-                        }
-                    }
-                    // 联想关闭键用叉号（用户 11-03，默认关）：两张卡都显示（11-24 他定）。
-                    // 默认下管左边那格（取消按钮开着时联想词换成 ⊗）；经典下管最右那格——上屏出联想后点一下只关掉联想、
-                    // 键盘留着，同一格接着是收起键盘。关掉它，联想时就是原来的样子。
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
-                    var associationCancelCross by remember {
-                        mutableStateOf(SettingsPreferences.isAssociationCancelCross(context))
-                    }
-                    Row(
-                        modifier = Modifier.settingsSearchAnchor("联想关闭键用叉号")
-                            .fillMaxWidth()
-                            .testTag("association-cancel-cross-setting")
-                            .toggleable(
-                                value = associationCancelCross,
-                                role = Role.Switch,
-                                onValueChange = {
-                                    associationCancelCross = it
-                                    SettingsPreferences.setAssociationCancelCross(context, it)
-                                },
-                            )
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("联想关闭键用叉号", style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium)
-                            Text(if (classic) "上屏后联想词最右边是 ⊗，点一下只关掉联想"
-                                else "开着取消按钮时，联想词左边换成 ⊗",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = associationCancelCross, onCheckedChange = null)
-                    }
-                    Row(
-                        modifier = Modifier.settingsSearchAnchor("联想关闭键用叉号")
-                            .fillMaxWidth()
-                            .testTag("association-cancel-cross-setting")
-                            .toggleable(
-                                value = associationCancelCross,
-                                role = Role.Switch,
-                                onValueChange = {
-                                    associationCancelCross = it
-                                    SettingsPreferences.setAssociationCancelCross(context, it)
-                                },
-                            )
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("联想关闭键用叉号", style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium)
-                            Text("联想词的关闭按钮显示为 ⊗；没开取消按钮时它就在最右边",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = associationCancelCross, onCheckedChange = null)
+                        CandidateSwitchRow("显示 ‹ 取消键", "", showCandidateCancel, {
+                            showCandidateCancel = it
+                            SettingsPreferences.setShowCandidateCancelButton(context, it)
+                        }, tag = "candidate-cancel-setting")
+                        CandidateSwitchRow("关联想用 ⊗", "联想时左边放 ⊗，点它关掉联想；取消键关着也有", associationCancelCross, {
+                            associationCancelCross = it
+                            SettingsPreferences.setAssociationCancelCross(context, it)
+                        }, tag = "association-cancel-cross-setting")
+                    } else {
+                        // 12-06 他：「经典」右端那一格归这里管，和其他开关排在一起，不塞进卡片里。
+                        CandidateSwitchRow("× 连候选一起关", "一并清空候选，与上游一致", closeClearsCandidates, {
+                            closeClearsCandidates = it
+                            SettingsPreferences.setClassicCloseClearsCandidates(context, it)
+                        }, tag = "classic-close-clears-candidates-setting")
                     }
                     Spacer(Modifier.height(4.dp))
                     // 「候选栏按钮按压高亮」去掉（11-24 他：关着按下去也亮，有没有都一样）。按下时照旧有默认的高亮。

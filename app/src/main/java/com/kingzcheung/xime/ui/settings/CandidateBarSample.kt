@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -51,9 +50,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
-import androidx.compose.ui.semantics.Role
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
@@ -231,11 +227,8 @@ internal fun CandidateModeCard(
     modifier: Modifier = Modifier,
     /** 新手引导里用：页面底和卡片同色，没选中的也垫一层淡底、细边，和引导里别的选项一样看得出是一张卡。 */
     standalone: Boolean = false,
-    /** 「经典」的开关：右端关闭键连候选一起关（12-06 他，默认关）。别的模式不看。 */
+    /** 「经典」右端的关闭键连不连候选一起关（12-06 他）：只影响样例和下面两行说明，开关本身在卡片下面那块。 */
     closeClearsCandidates: Boolean = false,
-    onCloseClearsChange: (Boolean) -> Unit = {},
-    /** 新手引导只让人选一种用法，不给这条开关（选了经典的人回头在设置里拨）。 */
-    showCloseClearsSwitch: Boolean = true,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -283,7 +276,6 @@ internal fun CandidateModeCard(
                     // 关着：右端平时是 ▾，出联想时才换成关闭键；打开：打字、联想都是 ×，没有 ▾。
                     CandidateBarSample(null, if (closeClearsCandidates) Icons.Filled.Close else Icons.Filled.KeyboardArrowDown)
                     CandidateToolbarSample()
-                    if (showCloseClearsSwitch) ClassicCloseSwitch(closeClearsCandidates, onCloseClearsChange)
                     if (closeClearsCandidates) {
                         CandidateModeCaption("右边 ×", "关候选与联想，同一处再点收键盘")
                         CandidateModeCaption("左右拉", "展开更多候选")
@@ -294,31 +286,6 @@ internal fun CandidateModeCard(
                 }
             }
         }
-    }
-}
-
-/**
- * 「经典」卡片里的开关：右端关闭键连候选一起关（12-06 他，默认关）。
- * 点击自己吃掉，否则拨开关会连带把这张卡选上（卡片本身就是个可点的单选块）。
- */
-@Composable
-private fun ClassicCloseSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp)
-            .testTag("classic-close-clears-candidates")
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            GlyphText("× 连候选一起关", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            GlyphText(
-                if (checked) "关闭键也清空候选，与上游一致" else "只关联想，候选靠下拉展开",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = null, colors = settingsSwitchColors())
     }
 }
 

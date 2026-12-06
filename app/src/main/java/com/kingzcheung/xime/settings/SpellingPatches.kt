@@ -237,6 +237,10 @@ object SpellingPatches {
         return id in doublePinyinSchemas(context) || DoublePinyinScheme.splitLayoutVariant(id) != null || DoublePinyinSchemes.isT9(id) || DoublePinyinSchemes.isK14(id)
     }
 
+    fun usingNineKey(context: Context): Boolean = InputProfiles.describe(SettingsPreferences.getCurrentSchema(context))
+        .let { it.language == InputLanguage.CHINESE && it.layout.kind == LayoutKind.T9 &&
+            (it.scheme == InputScheme.PINYIN || it.scheme == InputScheme.DOUBLE_PINYIN) }
+
     /** 设置页改完开关后在后台线程调用：写补丁，有改动就通知输入法重新部署。 */
     @Synchronized fun apply(context: Context) {
         if (!sync(context)) return

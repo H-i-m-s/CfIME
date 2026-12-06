@@ -265,10 +265,7 @@ class LuaTranslatePluginTest {
         adapter.onPanelInput("see you tomorrow")
         adapter.onPanelAction("generate")
         assertTrue("英文原文译成界面语言", sse.bodies.last().contains("把下面这段话翻译成简体中文"))
-        // 翻译 0.5.1 起栏里用单字简称（「中英互译」），不再出「简体中文」全名（11-22 他的要求）。
-        assertTrue("栏上写明中英互译",
-            adapter.getPanelState("").ui!!.filter { it.type == UiNodeType.TEXT }
-                .any { it.value?.contains("中英互译") == true })
+        assertTrue(adapter.getPanelState("").ui!!.first { it.type == UiNodeType.TEXT }.value!!.contains("中英互译"))
         // 指定了原文语言就不互译，照指定的翻
         adapter.onPanelAction("select:sourceLang:英文")
         adapter.onPanelAction("select:targetLang:日文")

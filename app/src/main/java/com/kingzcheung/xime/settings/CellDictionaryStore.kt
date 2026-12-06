@@ -146,8 +146,8 @@ class CellDictionaryStore(val directory: File) {
     fun activeEnglishWords(): List<String> =
         englishIndex?.takeIf { it.first == directory }?.second ?: synchronized(lock) {
             englishIndex?.takeIf { it.first == directory }?.second ?: read().let { state ->
-                val active = if (state.appliedEnglish) state.applied.sorted().flatMap(::englishWords)
-                    .distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER) else emptyList()
+                val active = state.applied.sorted().flatMap(::englishWords)
+                    .distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
                 englishIndex = directory to active
                 active
             }

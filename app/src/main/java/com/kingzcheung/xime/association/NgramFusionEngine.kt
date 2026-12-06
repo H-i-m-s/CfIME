@@ -17,6 +17,21 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         /** 复用 rime/t9_ngram.lm 的三元残差增益与 3–4 字整词二元补齐权重。 */
         const val TRIGRAM_RESIDUAL_WEIGHT = 0.042f
         const val WHOLE_WORD_BIGRAM_WEIGHT = 0.032f
+
+        /**
+         * 打包时 .gz 资源会被解压、去掉 .gz 后缀放进安装包（AssetManager 只认去掉后缀的名字），
+         * 所以先按去掉后缀的名字读纯文本，找不到再按原名读 gzip。
+         */
+        internal fun openTextAsset(context: Context, name: String): java.io.Reader {
+            val plain = name.removeSuffix(".gz")
+            if (plain != name) {
+                try {
+                    return context.assets.open(plain).reader(Charsets.UTF_8)
+                } catch (_: java.io.FileNotFoundException) {
+                }
+            }
+            return java.util.zip.GZIPInputStream(context.assets.open(name)).reader(Charsets.UTF_8)
+        }
     }
     
     private var lambda = DEFAULT_LAMBDA
@@ -58,8 +73,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         return isInitialized
     }
     
-    fun recordUserInput(text: String) {
-        userNgramCache.recordInput(text)
+    private fun openTextAsset(name: String): java.io.Reader = openTextAsset(context, name)
+
+    fun recordUserInput(text: String, preceding: String = "", previousCommit: String = "") {
+        userNgramCache.recordInput(text, preceding, previousCommit)
     }
 
     fun recordUserBoundary(prefix: String, committed: String) {
@@ -89,13 +106,27 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         userNgramCache.profileCandidates(context).forEach { candidate ->
             allCandidates[candidate.text] = (allCandidates[candidate.text] ?: 0f) + USER_WEIGHT * candidate.score / 0.4f
         }
+        // 打字学到的词组接续（上文最后一个词后面接过的整词）：和学到的字同一个份额、同样按次数慢慢加权。
+        val phrases = userNgramCache.phraseCandidates(context)
+        val phraseConfidence = minOf(1f, phrases.observations / USER_CONFIDENCE_EVENTS)
+        // 打完「明天」接「开会」，字的接续里也记了一次「天→开」：同一次打字，整词已经算了，这一份不再给单个「开」，
+        // 否则单字「开」总排在「开会」前面。字自己多出来的（单独打过「开」）照常算。
+        val explainedByWords = HashMap<String, Float>()
+        phrases.words.forEach { (word, share) ->
+            val score = USER_WEIGHT * phraseConfidence * share
+            allCandidates[word] = (allCandidates[word] ?: 0f) + score
+            val first = word.substring(0, word.offsetByCodePoints(0, 1))
+            explainedByWords[first] = (explainedByWords[first] ?: 0f) + score
+        }
         val userCandidates = userNgramCache.getUserCandidates(context, 10)
         val confidence = minOf(1f, userNgramCache.observationCount(context) / USER_CONFIDENCE_EVENTS)
         val tailCjkLen = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.length
         userCandidates.forEach { (word, userScore) ->
             // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
             val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
-            allCandidates[word] = (allCandidates[word] ?: 0f) + USER_WEIGHT * confidence * userScore * singleFactor
+            // 词组接续里已经算过这一份的词不再重复加，字自己多出来的（单独打过）照常算。
+            val score = USER_WEIGHT * confidence * userScore * singleFactor - (explainedByWords[word] ?: 0f)
+            if (score > 0f) allCandidates[word] = (allCandidates[word] ?: 0f) + score
         }
 
         // 本机个人联想的加权：点过的、接着打过的、句内改对的词在这里提权，展示过却被换掉的降权。
@@ -176,4 +207,7 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     suspend fun importLearningData(data: PersonalLearningData, merge: Boolean = false) = userNgramCache.importData(data, merge)
     
     fun isInitialized(): Boolean = isInitialized
+
+    /** 已经读进来的整词接续表（导入文字切词也用它，不再读一遍）。 */
+    internal fun wordTable(): WordContinuationTable? = wordTable
 }

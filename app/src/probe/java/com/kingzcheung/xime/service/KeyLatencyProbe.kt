@@ -10,16 +10,18 @@ import android.view.Window
 import com.kingzcheung.xime.platform.AndroidPlatform
 
 /**
- * 触摸到候选画完一帧的分段计时，默认关闭。
- * 打开：`adb shell setprop log.tag.CyIMELatency DEBUG`，再重新点进输入框；关闭：把该属性设回空或 INFO。
+ * 触摸到候选画完一帧的分段计时。
+ * 开关：`adb shell setprop log.tag.CyIMELatency DEBUG` 决定要不要挂监听；关闭：把该属性设回空或 INFO。
  * 快速连按时多个按键同时在途：一次主线程应用的结果覆盖它之前已投递的按键，这些按键都以同一帧为终点。
  * 每次只记阶段耗时、布局、编码长度，不记按键、候选或输入框内容。
  * 终点是本帧交给显示合成（HWUI 帧完成），之后合成上屏通常再加 1～2 个刷新周期，这里不含。
+ *
+ * [enabled] 是编译期常量：这一份（src/probe）编进包里时恒为 true；不带探针的包编的是 src/noprobe
+ * 里的同名对象，那份恒为 false，调用点因此成常量分支，R8 会把整段去掉。
  */
 internal object KeyLatencyProbe {
     const val TAG = "CyIMELatency"
-    @Volatile var enabled = false
-        private set
+    const val enabled = true
 
     private const val FIRED = 1
     private const val STARTED = 2
@@ -60,19 +62,23 @@ internal object KeyLatencyProbe {
     private val drawListener = ViewTreeObserver.OnDrawListener { drawn() }
     private val frameListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ -> frame(metrics) }
 
-    /** 进入输入框时读开关；只在主线程、不在绘制中调用。 */
+    /**
+     * 进入输入框时读开关、按需挂上监听；只在主线程、不在绘制中调用。
+     *
+     * 开关原来是运行时字段（[enabled] 由这里赋值），现在是编译期常量，这一段只剩「挂不挂监听」：
+     * 带探针的包里 enabled 恒为 true，所以下面各阶段函数总会记账，没挂监听时没人把它们读走。
+     */
     fun refresh(target: Window?) {
         val on = Log.isLoggable(TAG, Log.DEBUG)
-        if (on == enabled && target === window) return
+        if (on && target === window) return
         detach()
-        enabled = on
         if (!on || target == null) return
         val thread = handlerThread ?: HandlerThread("latency-probe").also { it.start(); handlerThread = it }
         runCatching {
             target.decorView.viewTreeObserver.addOnDrawListener(drawListener)
             target.addOnFrameMetricsAvailableListener(frameListener, Handler(thread.looper))
             window = target
-        }.onFailure { enabled = false; Log.w(TAG, "probe unavailable", it) }
+        }.onFailure { Log.w(TAG, "probe unavailable", it) }
         Log.d(TAG, "probe on sdk=${AndroidPlatform.sdk}")
     }
 

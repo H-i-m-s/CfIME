@@ -718,6 +718,10 @@ class Packager(ad.Delivery):
             if self.p.audience or self.p.publish:
                 raise DeliveryError("开发者功能（手写训练）只能出现在“装到我的设备”，老人包、朋友包和公开版都不带。")
             args.append("-PdevTools=true")
+        # 性能探针只编进自己用的包（装到我的设备）：公开发布、老人包/朋友包，以及只出包不安装的，
+        # 一律换成空实现（app/src/noprobe），源码与调用点不变。
+        if self.p.publish or self.p.audience or not self.p.install:
+            args.append("-Pcyime.perfProbe=false")
         return args
 
     def build_parameters(self) -> str:

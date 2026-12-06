@@ -8,7 +8,8 @@ import android.view.Choreographer
 /**
  * 测试包专用的性能探针。
  *
- * 打正式包时把 [ENABLED] 改回 false，调用点留着也没关系：全是常量分支，R8 会把整段去掉。
+ * 只编进带 `src/probe/java` 的那个包（打包器出正式包时用 -Pcyime.perfProbe=false 换成 src/noprobe 的空实现），
+ * 调用点在两种实现下都能编译，正式包里是空函数与常量分支，R8 会把整段去掉。
  *
  * 三件事：
  * 1. 一次按键拆成六段记时间，每 48 次输出一次中位/P90/最大；
@@ -18,7 +19,7 @@ import android.view.Choreographer
  * 记录全在主线程写，用预分配数组，热路径上不分配对象、不拼字符串。
  */
 internal object PerfProbe {
-    /** 测试包开关。正式包改回 false。 */
+    /** 探针开关。这一份实现里恒为 true；不带探针的包编译的是 src/noprobe 里的同名对象，那份恒为 false。 */
     const val ENABLED = true
 
     private const val TAG = "CYPERF"

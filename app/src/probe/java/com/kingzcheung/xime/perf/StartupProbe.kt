@@ -11,16 +11,17 @@ import android.util.Log
  * Application.onCreate 里那一串同步初始化，再创建键盘视图，然后才画第一帧。这些都只在
  * 进程活着时做一次，之后复用，所以给人的观感是「第一次弹出慢，后来正常」。
  *
- * 这里按顺序打点，每两次打点之间就是一段，最后一次性写进日志。只在需要排查时打开，
- * 常驻开销是几次读时钟。
+ * 这里按顺序打点，每两次打点之间就是一段，最后一次性写进日志。
+ *
+ * [enabled] 是编译期常量：这一份（src/probe）编进包里时恒为 true；不带探针的包编的是 src/noprobe
+ * 里的同名对象，那份恒为 false，于是这里的调用点在正式包里是常量分支，R8 会把整段去掉。
  */
 object StartupProbe {
 
     private const val TAG = "StartupProbe"
 
-    /** 关掉后 mark 与 dump 都是空操作，不占运行时。 */
-    @Volatile
-    var enabled = true
+    /** 探针开关。这一份实现恒为 true；关掉探针靠换上 src/noprobe 的同名对象，不再在运行时赋值。 */
+    const val enabled = true
 
     private var lastUptime = 0L
     private var started = false

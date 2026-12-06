@@ -473,6 +473,8 @@ private fun CandidatePageContent(
                                                     entry = CandidateEntry(text = candidate),
                                                     textSizeSp = candidateTextSize,
                                                     onClick = { callbacks.onAssociationSelect?.invoke(index) },
+                                                    // 联想位：长按只吸收，不掉成一次点击（打字候选的长按照旧出那张卡片）。
+                                                    onLongClick = absorbAssociationLongPress,
                                                     textColor = state.textColor
                                                 )
                                             }

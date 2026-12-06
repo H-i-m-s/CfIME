@@ -31,14 +31,18 @@ import kotlinx.coroutines.withTimeoutOrNull
  * showRipple = false 时涟漪反馈交给调用方自绘（配合 interactionSource 的
  * Press/Release/Cancel 事件，语义与 clickable 一致）。
  *
- * [onLongClick] 非空时启用长按：按住超过系统长按超时且位移未超容差即触发
+ * [onLongClick] 非空时启用长按：按住超过长按超时且位移未超容差即触发
  * （触发一次后抬起不再 onClick，语义同 combinedClickable）。位移超容差则
  * 取消长按资格（视为滚动/滑动）。
+ *
+ * [longPressTimeoutMillis] 为 null 时用系统的长按超时；候选栏的长按改用自己的一秒，
+ * 传这个参数即可，其余语义不变。
  */
 fun Modifier.tolerantClick(
     enabled: Boolean = true,
     showRipple: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
+    longPressTimeoutMillis: Long? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
@@ -55,10 +59,10 @@ fun Modifier.tolerantClick(
     }
 
     indicationModifier.then(
-        Modifier.pointerInput(currentEnabled, onLongClick != null) {
+        Modifier.pointerInput(currentEnabled, onLongClick != null, longPressTimeoutMillis) {
             if (!currentEnabled) return@pointerInput
             val slopPx = maxOf(2f * viewConfiguration.touchSlop, 12.dp.toPx())
-            val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+            val longPressTimeoutMs = longPressTimeoutMillis ?: viewConfiguration.longPressTimeoutMillis
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val press = PressInteraction.Press(down.position)
@@ -92,6 +96,7 @@ fun Modifier.tolerantClick(
                     travelled += (pressedChange ?: upChange)?.positionChange()?.getDistance() ?: 0f
                     if (pressedChange == null) {
                         if (upChange != null && !longPressFired && travelled <= slopPx) {
+                            upChange.consume()
                             currentOnClick()
                             source.tryEmit(PressInteraction.Release(press))
                         } else {

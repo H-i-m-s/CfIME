@@ -31,7 +31,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -91,6 +90,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -99,6 +99,8 @@ import androidx.compose.ui.layout.FirstBaseline
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
@@ -1603,6 +1605,13 @@ internal fun correctionAnnotatedString(marks: String, plain: Color,
     }
 
 /**
+ * 候选栏的长按时长：按住一秒才出「词频、固定、删除」的卡片。比系统的长按阈值（常见 400~500ms）
+ * 长很多，是为了不跟候选栏上本来就有的手势抢：横滑候选行、按住拖选整句都要用按下后那一段位移，
+ * 手指按下去的一瞬间没人知道是要点选还是滑。一秒到点才当长按。
+ */
+internal const val CANDIDATE_LONG_PRESS_TIMEOUT_MS = 1000L
+
+/**
  * 首选上按住后松手：拖到了别的字上（选区至少两个字）才改局部，返回选中的字；否则是长按，返回 null，出调词频、固定、
  * 删除的卡片。按住时手指抖出一点、还停在同一个字上也算长按（11-24 他：长按点不了固定，长按全是改单字的候选）。
  */
@@ -1675,10 +1684,22 @@ fun CandidateItem(
                 if (isSelected && selectionFill) accentColor.copy(alpha = 0.2f)
                 else Color.Transparent
             )
-            .semantics { selected = isSelected }
-            .then(if (interactive) Modifier.combinedClickable(
+            .semantics {
+                selected = isSelected
+                // 点击与长按改由宽容点击接管后，不再自带点击语义：读屏和测试里的「点一下候选」靠这两个动作。
+                if (interactive) {
+                    semanticsOnClick { currentClick(); true }
+                    if (onSentenceSelection == null && onLongClick != null) {
+                        semanticsOnLongClick { currentLongClick?.invoke(); true }
+                    }
+                }
+            }
+            // 点击与长按交给宽容点击：候选栏的长按是按住一秒才出卡片（见 CANDIDATE_LONG_PRESS_TIMEOUT_MS），
+            // 不用系统的短阈值。首选整句那一套要自己管长按（先标字、一秒到点再出卡片），这里就不接长按。
+            .then(if (interactive) Modifier.tolerantClick(
+                longPressTimeoutMillis = CANDIDATE_LONG_PRESS_TIMEOUT_MS,
+                onLongClick = if (onSentenceSelection == null) onLongClick else null,
                 onClick = onClick,
-                onLongClick = if (onSentenceSelection == null) onLongClick else null
             ) else Modifier)
             .padding(horizontal = horizontalPadding, vertical = CANDIDATE_ITEM_VERTICAL_PADDING),
         verticalAlignment = Alignment.CenterVertically
@@ -1707,31 +1728,69 @@ fun CandidateItem(
                     val first = characterAt(down.position)
                     var last = first
                     var dragged = false
-                    // 只按住不拖时不标出一个字：那是长按（出卡片），拖到别的字上才开始标选区。
+                    var longPressTriggered = false
+                    var released = false
+                    // 时序照 cjime：按住到系统长按阈值就把手指按着的那个字先标出来（放大镜同时移到手指上），
+                    // 手指原地不动也算一个字的选区；接着再等满 popupTimeoutMs，这中间拖了就变成拖选，
+                    // 到点还没拖、没抬手才算长按（出卡片）。所以想拖选的人按住后直接拖，不用先松开重按。
+                    val popupTimeoutMs = maxOf(CANDIDATE_LONG_PRESS_TIMEOUT_MS, viewConfiguration.longPressTimeoutMillis)
+                    // 已经等过了系统阈值，从阈值那一刻开始计时；后面按事件的时间补上真正过了多久。
+                    var elapsedFromDownMs = viewConfiguration.longPressTimeoutMillis
+                    dragSelection = first..first
+                    currentSentenceSelectionChange?.invoke(first, first + 1)
                     magnifierPosition = held.position
-                    try { do {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if ((change.position - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
-                        if (dragged) {
-                            val next = characterAt(change.position)
-                            // 回到按下的那个字时保留上一个选区（预览着的就是它），不退回成单字。
-                            if (next != last && next != first) {
-                                last = next
-                                dragSelection = minOf(first, last)..maxOf(first, last)
-                                currentSentenceSelectionChange?.invoke(minOf(first, last), maxOf(first, last) + 1)
+                    try {
+                        while (true) {
+                            // 只在这卡长按计时窗口：已经拖了、已经出过卡片或没人接长按时就不用计时，直接等事件。
+                            val event = if (!dragged && !longPressTriggered && currentLongClick != null) {
+                                val remaining = (popupTimeoutMs - elapsedFromDownMs).coerceAtLeast(0L)
+                                if (remaining == 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                // 满 popupTimeoutMs 还没拖、没抬手：是长按。先撤掉预览的选区、放大镜，再出卡片，
+                                // 之后一直按着也不再算拖选，抬手也不结算。
+                                longPressTriggered = true
+                                dragSelection = null
+                                currentSentenceSelectionEnd?.invoke()
+                                magnifierPosition = androidx.compose.ui.geometry.Offset.Unspecified
+                                currentLongClick?.invoke()
+                                continue
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            elapsedFromDownMs = maxOf(elapsedFromDownMs, change.uptimeMillis - down.uptimeMillis)
+                            // 拖动只在没出卡片时才算数：卡片已经出了，手指再跑也不算拖选。
+                            if (!longPressTriggered && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
+                            if (dragged) {
+                                val next = characterAt(change.position)
+                                // 只要换了字就更新：拖回按下的那个字也算一次（预览收成单字），
+                                // 不再用「拖回首字不更新」的老条件、把上一段选区黏着不放。
+                                if (next != last) {
+                                    last = next
+                                    dragSelection = minOf(first, last)..maxOf(first, last)
+                                    currentSentenceSelectionChange?.invoke(minOf(first, last), maxOf(first, last) + 1)
+                                }
+                                magnifierPosition = change.position
+                            }
+                            change.consume()
+                            if (!change.pressed) {
+                                released = true
+                                break
                             }
                         }
-                        magnifierPosition = change.position
-                        change.consume()
-                    } while (change.pressed) } finally {
+                    } finally {
                         dragSelection = null
-                        currentSentenceSelectionEnd?.invoke()
+                        // 长按那条路已经在到点时结束过拖动了，抬手时不再重复一次。
+                        if (!longPressTriggered) currentSentenceSelectionEnd?.invoke()
                         magnifierPosition = androidx.compose.ui.geometry.Offset.Unspecified
                     }
-                    val range = sentenceDragRange(dragged, first, last)
-                    if (range != null) currentSentenceSelection?.invoke(range.first, range.last + 1)
-                    else currentLongClick?.invoke()
+                    // 卡片已经出过，抬手什么也不做；否则按拖没拖、拖到哪结算。
+                    if (released && !longPressTriggered) {
+                        val range = sentenceDragRange(dragged, first, last)
+                        if (range != null) currentSentenceSelection?.invoke(range.first, range.last + 1)
+                        else currentLongClick?.invoke()
+                    }
                 }
             } else Modifier),
             onTextLayout = { textLayout = it },

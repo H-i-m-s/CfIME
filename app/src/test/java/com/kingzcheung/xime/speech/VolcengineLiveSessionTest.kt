@@ -124,7 +124,7 @@ class VolcengineLiveSessionTest {
             } else serverFrame("周五开花", index + 1)
         }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "test", "x",
-            { code, _ -> "HTTP $code" }) { partials += it; partialReceived.countDown() }
+            { code, _ -> "HTTP $code" }, onPartial = { partials += it; partialReceived.countDown() })
         session.feed(ByteArray(3200 * 3))
         assertTrue(partialReceived.await(5, TimeUnit.SECONDS))
         val final = java.util.concurrent.FutureTask { session.finish(5_000) }
@@ -145,7 +145,7 @@ class VolcengineLiveSessionTest {
         var fallbackCalls = 0
         server.replies = { index, _ -> serverFrame("未说完", index + 1) }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "test", "x",
-            { code, _ -> "HTTP $code" }) { seen.countDown() }
+            { code, _ -> "HTTP $code" }, onPartial = { seen.countDown() })
         val backend = OnlineApiAsrBackend(org.mockito.kotlin.mock<android.content.Context>(), { fallbackCalls++; null }, notices::add)
         backend.setCallbacks(finals::add, onStateChange = {}, onError = { fail(it) })
         installLoopbackSession(backend, session)
@@ -210,10 +210,10 @@ class VolcengineLiveSessionTest {
             }
         }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "test", "x",
-            { code, _ -> "HTTP $code" }) {
+            { code, _ -> "HTTP $code" }, onPartial = {
             partials += it
             if (it == preview) previewArrived.countDown()
-        }
+        })
         val backend = OnlineApiAsrBackend(org.mockito.kotlin.mock<android.content.Context>(), { local }, notices::add)
         backend.setCallbacks(finals::add, onStateChange = {}, onError = errors::add)
         installLoopbackSession(backend, session)

@@ -125,6 +125,14 @@ internal object KeyGapLightHandoff {
         return SwitchOrigin(x, y, serial)
     }
 
+    /** 还新鲜就给出位置（窗口坐标）并拿走；过时返回 null。见上游按键灯效的分发。 */
+    internal fun take(nowMillis: Long): Offset? {
+        val stamp = at
+        if (stamp == Long.MIN_VALUE || nowMillis - stamp !in 0L..GAP_LIGHT_HANDOFF_MS) return null
+        at = Long.MIN_VALUE
+        return Offset(x, y)
+    }
+
     /** 上一次按下距今多久（毫秒）；没有记录是 -1。只给日志用。 */
     internal fun ageMillis(nowMillis: Long): Long =
         if (at == Long.MIN_VALUE) -1L else nowMillis - at

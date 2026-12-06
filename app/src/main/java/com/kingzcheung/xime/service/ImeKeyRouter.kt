@@ -2226,24 +2226,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "mode_change" -> {
                 }
                 "ime_switch" -> {
-                    // Preserve the existing immediate ASCII preview for the default behavior.
-                    // A configured cycle/pair may select another native language and cannot invert ASCII.
-                    val switchOptions = com.kingzcheung.xime.settings.LanguageSwitchPreferences.forRequest(
-                        com.kingzcheung.xime.settings.LanguageSwitchPreferences.read(service), languageSwitchMode)
-                    if (switchOptions.mode ==
-                        com.kingzcheung.xime.settings.LanguageSwitchMode.CURRENT_ENGLISH) {
-                        val state = service.uiState.value
-                        val schemaId = service.rimeEngine.getCurrentSchema()
-                        val nativeLanguageEnabled = com.kingzcheung.xime.settings.InputModes.languageOf(
-                            schemaId, state.schemas) in com.kingzcheung.xime.settings.LanguagePreferences.enabled(service)
-                        val optimisticTarget = if (nativeLanguageEnabled) !state.isAsciiMode else true
-                        withEditor {
-                            service.uiState.value = service.uiState.value.copy(isAsciiMode = optimisticTarget)
-                            service.keyboardViewModel.dispatch(
-                                com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction.AsciiModeChanged(optimisticTarget, schemaId)
-                            )
-                        }
-                    }
+                    // 不在按键处理里先翻一次界面：那次写入会让整块键盘多重建一次，用户看到的是
+                    // 切换慢、脉冲被重放。界面只按引擎切换后的真实状态变一次。
                     // 在 key-processing 线程上执行切换：toggleAsciiMode 阻塞等待 rimeLock
                     // （部署/维护持锁时排队，完成后自动切换），不在主线程阻塞避免 ANR。
                     val t0 = System.nanoTime()

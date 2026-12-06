@@ -99,6 +99,8 @@ import androidx.compose.ui.layout.FirstBaseline
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
@@ -1672,7 +1674,16 @@ fun CandidateItem(
                 if (isSelected && selectionFill) accentColor.copy(alpha = 0.2f)
                 else Color.Transparent
             )
-            .semantics { selected = isSelected }
+            .semantics {
+                selected = isSelected
+                // 点击与长按改由宽容点击接管后，不再自带点击语义：读屏和测试里的「点一下候选」靠这两个动作。
+                if (interactive) {
+                    semanticsOnClick { currentClick(); true }
+                    if (onSentenceSelection == null && onLongClick != null) {
+                        semanticsOnLongClick { currentLongClick?.invoke(); true }
+                    }
+                }
+            }
             // 点击与长按交给宽容点击：候选栏的长按是按住一秒才出卡片（见 CANDIDATE_LONG_PRESS_TIMEOUT_MS），
             // 不用系统的短阈值。首选整句那一套要自己管长按（先标字、一秒到点再出卡片），这里就不接长按。
             .then(if (interactive) Modifier.tolerantClick(

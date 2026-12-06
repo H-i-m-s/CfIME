@@ -16,7 +16,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class PartialHapticDurationTest {
-    @Test fun exposedPressAndLongPressDurationsReachTheMotor() {
+    /**
+     * 本地行为：设备有线性马达的 click 原语时，按下和长按都交给原语，时长相不参与；
+     * 自定义时长只在没有原语可用、也没被厂商通道接走时才生效。
+     */
+    @Test fun hardwareClickPrimitiveWinsOverTheCustomDurations() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vibrator = app.getSystemService(VibratorManager::class.java)!!.defaultVibrator
         val motor = shadowOf(vibrator)
@@ -34,9 +38,11 @@ class PartialHapticDurationTest {
         try {
             val view = View(app)
             feedback.hapticFeedback(view)
-            assertEquals(37L, motor.milliseconds)
+            assertEquals(click, motor.primitiveSegmentsInPrimitiveEffects.single().id)
+            // 长按也是满强度一下，走同一个原语，不换成 63 毫秒的单震。
             feedback.hapticFeedback(view, longPress = true)
-            assertEquals(63L, motor.milliseconds)
+            assertEquals(click, motor.primitiveSegmentsInPrimitiveEffects.last().id)
+            assertEquals(-1L, motor.milliseconds)
         } finally {
             feedback.release()
         }

@@ -2268,6 +2268,22 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         ic.getTextBeforeCursor(1, 0)?.isEmpty() == true && ic.getTextAfterCursor(1, 0)?.isEmpty() == true
     }.getOrDefault(false)
 
+    /**
+     * 光标处没有可删的东西（读不到当作有）。
+     *
+     * 给删除键的触感用：前面确实没内容时再振，就相当于告诉用户「删掉了」，实际上什么都没发生，
+     * 用户会以为前面还有隐藏字符。关心三件事：有没有拼音正在组合、有没有选区、光标前有没有字。
+     */
+    internal fun hostNothingToDelete(): Boolean {
+        val cs = candidateState.value
+        if (cs.isComposing || cs.candidates.isNotEmpty()) return false
+        return runCatching {
+            val ic = currentInputConnection ?: return@runCatching false
+            if (!ic.getSelectedText(0).isNullOrEmpty()) return@runCatching false
+            ic.getTextBeforeCursor(1, 0)?.isEmpty() == true
+        }.getOrDefault(false)
+    }
+
     /** 用户点了应用的输入框（框架只对会报点击的输入框调用）：翻译栏开着就把输入还给应用。 */
     @Deprecated("Deprecated in Java")
     override fun onViewClicked(focusChanged: Boolean) {

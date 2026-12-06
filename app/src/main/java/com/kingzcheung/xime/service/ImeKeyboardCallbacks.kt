@@ -179,7 +179,10 @@ internal fun rememberImeKeyboardCallbacks(
                 com.kingzcheung.xime.stats.TypingStats.onKeyDown(key)
                 if (key == "delete") service.predictionManager.cancelForDeletePress()
                 else service.predictionManager.invalidatePendingPredictions()
-                service.feedbackManager.performKeyPressDownEffect(key, view)
+                service.feedbackManager.performKeyPressDownEffect(
+                    key, view,
+                    deleteTargetEmpty = { service.hostNothingToDelete() },
+                )
             },
             // 键盘自己的动作（长按气泡往上推打开编辑）要像按那个键一样响一下：音效、触感都走按键那条路。
             onKeyFeedbackEffect = { key -> service.feedbackManager.performKeyPressEffect(keyType = key, view = view) },

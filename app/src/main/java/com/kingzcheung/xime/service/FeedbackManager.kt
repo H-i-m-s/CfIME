@@ -615,17 +615,23 @@ class FeedbackManager(private val context: Context) {
     private var lastDeletePressUptime = 0L
     private var lastDeleteHapticUptime = 0L
 
-    fun performKeyPressDownEffect(key: String, view: View, nowUptime: Long = android.os.SystemClock.uptimeMillis()) {
+    fun performKeyPressDownEffect(key: String, view: View, nowUptime: Long = android.os.SystemClock.uptimeMillis(),
+        /** 删除键专用：光标处确实没东西可删。惰性求值，只在判定为连删时才调，免得每一下按键都去问输入框。 */
+        deleteTargetEmpty: () -> Boolean = { false }) {
         val type = KeyFeedbackType.fromKey(key)
-        playKeySound(type.sound)
         if (type != KeyFeedbackType.DELETE) {
+            playKeySound(type.sound)
             hapticFeedback(view, type = type)
             return
         }
-        // 连删：声音照旧每下都有，振动按「长按删除速度」的间隔隔开（标准档 100 ms）；单点删除照常每下都震。
+        // 连删：声音和振动都跟着连删走；单点删除照常每下都给。
         val speed = deleteRepeatSpeed
         val repeat = isDeleteRepeat(nowUptime, lastDeletePressUptime, speed.repeatGapMs)
         lastDeletePressUptime = nowUptime
+        // 前面没东西可删时，连删的重复不再给反馈：按住空输入框一直震，会让人以为还有隐藏字符没删干净。
+        // 首次按下（不是连删）照旧反馈，那是「这个键我按到了」的回执。
+        if (repeat && deleteTargetEmpty()) return
+        playKeySound(type.sound)
         val customLong = if (hapticMode == HapticMode.Enabled) longPressDuration else 0L
         if (repeat && !deleteRepeatHapticDue(nowUptime, lastDeleteHapticUptime, deleteRepeatHapticGapMs(speed, customLong))) return
         lastDeleteHapticUptime = nowUptime

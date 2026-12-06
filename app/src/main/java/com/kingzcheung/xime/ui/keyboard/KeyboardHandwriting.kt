@@ -196,6 +196,14 @@ internal fun KeyboardHandwritingOverlay(
     session: HandwritingInputSession,
     color: Color,
     modifier: Modifier = Modifier,
+    /**
+     * 正在组合时不画笔迹。
+     *
+     * 误触手写之后接着打字，旧的笔画留在会话里没人清，就会压在键盘上。组合状态的通知在值快速翻转时
+     * 会被合并，只留下最后一个值，清空那一步可能整个跳掉。这里改成绘制时现读，每真要画一帧就判一次，
+     * 不依赖那个通知。传 State 而不是 Boolean：在绘制阶段读值只触发重绘，不会重组整个组件。
+     */
+    hiddenWhileComposing: androidx.compose.runtime.State<Boolean>? = null,
 ) {
     // 已完成笔迹的路径缓存：画布在 DrawScope 里 remember 不了，得在 composition 里拿着再传进去。
     val strokePaths = remember { StrokePathCache() }
@@ -231,6 +239,8 @@ internal fun KeyboardHandwritingOverlay(
         }
     }
     Canvas(modifier) {
+        // 组合中就一笔不画：此时的键盘属于拼音，手写墨迹不该压在上面。
+        if (hiddenWhileComposing?.value == true) return@Canvas
         val progress = fadeProgress.floatValue
         renderStrokes(
             strokes = session.strokes,

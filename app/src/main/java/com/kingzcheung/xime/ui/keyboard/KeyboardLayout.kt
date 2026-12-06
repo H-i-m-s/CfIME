@@ -906,6 +906,8 @@ fun KeyboardLayout(
                 session = keyboardHandwritingSession,
                 color = keyboardHandwritingInkColor,
                 modifier = Modifier.matchParentSize().zIndex(1f),
+                // 组合中就一笔不画：误触手写后接着打字，旧笔画不该压在键盘上。
+                hiddenWhileComposing = handwritingBlocked,
             )
         }
                 Column(

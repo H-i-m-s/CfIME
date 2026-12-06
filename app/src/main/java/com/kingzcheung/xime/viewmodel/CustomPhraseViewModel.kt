@@ -43,6 +43,8 @@ data class CustomPhraseUiState(
     val editPlace: String = "",
     /** 固定的词（长按候选固定的、短语填了第几位的），按编码排。 */
     val pins: List<PinnedWord> = emptyList(),
+    /** 点了取消、还没写进引擎的固定：列表里先当它没了，3 秒内点撤回就整笔不算（见 [stageUnpin]）。 */
+    val pendingUnpins: List<PinnedWord> = emptyList(),
     /** 从文件导入短语以后的结果（#298）；没导入过是 null。 */
     val importMessage: String? = null,
 )
@@ -159,12 +161,36 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         loadPins()
     }
 
-    /** 固定的词那一组里点「取消」。 */
-    fun unpin(pin: PinnedWord) {
+    /**
+     * 取消固定的第一步：这一笔先放进「待生效」，界面立刻当它已经没了，引擎文件一个字节都不动；
+     * 3 秒内点撤回就整个作废。上一笔还没到期就又取消了一笔的话，上一笔立刻落地，提示条换成新的。
+     */
+    fun stageUnpin(pins: List<PinnedWord>) {
+        if (pins.isEmpty()) return
+        commitUnpin()
+        _uiState.update { it.copy(pendingUnpins = pins) }
+    }
+
+    /** 点撤回：这一笔整个不算，行回到原位。 */
+    fun undoUnpin() {
+        if (_uiState.value.pendingUnpins.isEmpty()) return
+        _uiState.update { it.copy(pendingUnpins = emptyList()) }
+    }
+
+    /** 待生效的取消现在写进引擎（3 秒到期、离开页面、又取消了一笔），然后按引擎重读一遍固定列表。 */
+    fun commitUnpin() {
+        val pending = _uiState.value.pendingUnpins
+        if (pending.isEmpty()) return
+        val gone = pending.toSet()
+        // 先从列表里去掉：引擎写完再读回来之前，那几行不再闪一下。
+        _uiState.update { it.copy(pendingUnpins = emptyList(), pins = it.pins.filterNot { pin -> pin in gone }) }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 try {
-                    if (RimeConfigHelper.prepareEngine(context)) RimeEngine.getInstance().unpinCode(pin.code, pin.word)
+                    if (RimeConfigHelper.prepareEngine(context)) {
+                        val engine = RimeEngine.getInstance()
+                        pending.forEach { engine.unpinCode(it.code, it.word) }
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {}

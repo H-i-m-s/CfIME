@@ -34,6 +34,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,10 +64,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kingzcheung.xime.settings.PhraseLineBreaks
+import com.kingzcheung.xime.settings.PinnedGroup
+import com.kingzcheung.xime.settings.PinnedWords
 import com.kingzcheung.xime.viewmodel.CustomPhraseUiState
 import com.kingzcheung.xime.viewmodel.CustomPhraseViewModel
 import com.kingzcheung.xime.viewmodel.MAX_PHRASE_PLACE
+import com.kingzcheung.xime.viewmodel.PinnedWord
 import com.kingzcheung.xime.viewmodel.phrasePlace
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** 取消固定后留给撤回的时间，到点才真正写进引擎。 */
+private const val UNPIN_UNDO_MILLIS = 3_000L
 
 /**
  * 词库：我的短语（打编码出固定短语）、导入词库（下载/导入、开关、删除）、删掉的候选（旧版本藏起来的词）、
@@ -78,10 +92,13 @@ fun DictionarySettingsContent(
     var selectedDictTab by remember { mutableIntStateOf(0) }
     val customPhraseVM: CustomPhraseViewModel = viewModel(key = "dict_custom_phrase")
     val customPhraseState by customPhraseVM.uiState.collectAsStateWithLifecycle()
+    // 取消固定后的「撤回」提示条挂在这页的 Scaffold 上，固定的词那一栏要用同一个 state。
+    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { customPhraseVM.loadShared() }
     // 页面整体让到键盘上方：键盘开着时右下角「+」也点得到（11-03 平板复现：键盘盖住了添加按钮）。
     Scaffold(
         modifier = Modifier.imePadding(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("词库") },
@@ -124,7 +141,8 @@ fun DictionarySettingsContent(
                 1 -> CellDictionarySettingsContent(onBack = onBack, embedded = true)
                 2 -> T9SuppressionPanel()
                 3 -> DictionaryLookupPanel()
-                else -> CustomPhraseTabContent(viewModel = customPhraseVM, uiState = customPhraseState)
+                else -> CustomPhraseTabContent(viewModel = customPhraseVM, uiState = customPhraseState,
+                    snackbarHostState = snackbarHostState)
             }
         }
     }
@@ -156,8 +174,37 @@ internal fun DictionaryEmptyLine(text: String) {
 private fun CustomPhraseTabContent(
     viewModel: CustomPhraseViewModel,
     uiState: CustomPhraseUiState,
+    snackbarHostState: SnackbarHostState,
 ) {
     val listState = rememberLazyListState()
+    // 固定的词：同一个词只占一行，几个编码并排。点了取消的先进「待生效」，列表里先当它没了。
+    val pinnedGroups = remember(uiState.pins, uiState.pendingUnpins, uiState.searchQuery) {
+        val pending = uiState.pendingUnpins.toSet()
+        PinnedWords.search(PinnedWords.group(uiState.pins.filterNot { it in pending }), uiState.searchQuery)
+    }
+    // 详情窗口按词打开，内容每回都用上面这份列表重算：取消一条少一条，整组没了窗口也跟着关。
+    var detailWord by remember { mutableStateOf<String?>(null) }
+    val detailGroup = pinnedGroups.firstOrNull { it.word == detailWord }
+    LaunchedEffect(detailGroup) { if (detailGroup == null && detailWord != null) detailWord = null }
+
+    // 取消的那一笔：提示条挂 3 秒，点「撤回」就整个不算，到期才写进引擎。用 Indefinite 自己计时，
+    // 系统的 Short/Long 不是 3 秒。又取消了一笔时这里随待生效的东西一起重启，提示条换成新的，不排队。
+    LaunchedEffect(uiState.pendingUnpins) {
+        val pending = uiState.pendingUnpins
+        if (pending.isEmpty()) return@LaunchedEffect
+        val word = PhraseLineBreaks.shown(pending.first().word)
+        val message = if (pending.size > 1) "已取消 $word · ${pending.size} 处固定" else "已取消 $word 的固定"
+        val result = withTimeoutOrNull(UNPIN_UNDO_MILLIS) {
+            snackbarHostState.showSnackbar(message, actionLabel = "撤回", duration = SnackbarDuration.Indefinite)
+        }
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoUnpin()
+        else {
+            snackbarHostState.dismissCurrentSnackbar()
+            viewModel.commitUnpin()
+        }
+    }
+    // 离开页面：还没到期的取消立刻生效，不把「已经没了」的固定悬在半空。
+    DisposableEffect(Unit) { onDispose { viewModel.commitUnpin() } }
     // 从文件导入短语（#298）：Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本。
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importPhrases) }
@@ -184,7 +231,7 @@ private fun CustomPhraseTabContent(
             else -> itemsIndexed(uiState.filteredGroups, key = { _, group -> "cp_${group.word}" }) { row, group ->
                 // 一条是一组：同内容的行合成一条，编码斜杠并排。编辑、删除按组自己带着的行走，不用组的序号。
                 SettingsGroupRow(row, uiState.filteredGroups.size) {
-                    val shownWord = com.kingzcheung.xime.settings.PhraseLineBreaks.shown(group.word)
+                    val shownWord = PhraseLineBreaks.shown(group.word)
                     SettingsListRow(shownWord, group.codeText,
                         Modifier.clickable { viewModel.setEditing(group); viewModel.showEditDialog() }) {
                         IconButton(onClick = { viewModel.deleteGroup(group.rows) }) {
@@ -196,21 +243,25 @@ private fun CustomPhraseTabContent(
             }
         }
         // 固定的词：长按候选「固定」「固定在第 N 位」的，和短语填了第几位的。同一份 cyime_pins.txt，在这里能取消。
-        val pins = uiState.pins.filter { pin ->
-            uiState.searchQuery.isEmpty() || pin.word.contains(uiState.searchQuery) ||
-                pin.code.contains(uiState.searchQuery, ignoreCase = true)
-        }
-        if (!uiState.isLoading && pins.isNotEmpty()) {
+        // 同一个词在几个键盘下各存一条，列表里合成一行、编码并排；点行看逐条，右边的开关整个词一起取消。
+        if (!uiState.isLoading && pinnedGroups.isNotEmpty()) {
             item(key = "pins_title") { SettingsGroupTitle("固定的词", Modifier.padding(top = 12.dp)) }
-            itemsIndexed(pins, key = { _, pin -> "pin_${pin.code}_${pin.word}" }) { row, pin ->
-                SettingsGroupRow(row, pins.size) {
-                    SettingsListRow(com.kingzcheung.xime.settings.PhraseLineBreaks.shown(pin.word),
-                        "编码 ${pin.code} · " + if (pin.place == 0) "排第一" else "第 ${pin.place} 位") {
-                        TextButton(onClick = { viewModel.unpin(pin) }) { Text("取消固定") }
+            itemsIndexed(pinnedGroups, key = { _, group -> "pin_${group.word}" }) { row, group ->
+                SettingsGroupRow(row, pinnedGroups.size) {
+                    SettingsListRow(PhraseLineBreaks.shown(group.word), "编码 ${group.codeText}",
+                        Modifier.clickable { detailWord = group.word }) {
+                        // 行在就是这个词还固定着：开关状态恒为开，拨一下把这个词在所有编码下的固定一起取消。
+                        Switch(checked = true, onCheckedChange = { viewModel.stageUnpin(group.pins) })
                     }
                 }
             }
         }
+    }
+
+    if (detailGroup != null) {
+        PinnedDetailSheet(group = detailGroup, snackbarHostState = snackbarHostState,
+            onCancel = { pin -> viewModel.stageUnpin(listOf(pin)) },
+            onDismiss = { detailWord = null })
     }
 
     if (uiState.showAddDialog) {
@@ -298,6 +349,46 @@ private fun PhraseEditDialog(
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = onConfirm, enabled = word.isNotBlank()) { Text("保存") }
             }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/**
+ * 「固定的词」的详情：标题是词，下面一条固定一行（编码、位次、取消）。弹层和 [PhraseEditDialog] 同一个样式。
+ * 条目不在这个函数里存：外面每回按当前列表算好 [group] 传进来，取消一条这里就少一行；
+ * 这一组没了（取消光了、或者上面关掉了弹层），外面就不再调这个函数。
+ */
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun PinnedDetailSheet(
+    group: PinnedGroup,
+    snackbarHostState: SnackbarHostState,
+    onCancel: (PinnedWord) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.windowInsetsPadding(SheetOuterInsets),
+        sheetState = rememberModalBottomSheetState(),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = sheetContentInsets,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(PhraseLineBreaks.shown(group.word), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            group.pins.forEach { pin ->
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(pin.code, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(PinnedWords.placeText(pin.place), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { onCancel(pin) }) { Text("取消") }
+                }
+            }
+            // 弹层盖住了页面底部的提示条，这里挂同一个 SnackbarHostState：取消一条以后还能点「撤回」。
+            SnackbarHost(snackbarHostState)
             Spacer(Modifier.height(8.dp))
         }
     }

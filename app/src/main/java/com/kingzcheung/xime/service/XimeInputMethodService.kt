@@ -4884,7 +4884,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val unreadable = before != null && before.isEmpty() && newSelStart > 0
             val contextChanged = before != null && !unreadable && if (current.pendingEnglishText.isNotEmpty())
                 !before.endsWith(current.pendingEnglishText) else !predictionManager.matchesCommittedContext(before)
-            if (newSelStart != newSelEnd || contextChanged) {
+            // 打数字给的短语（isDigitPhraseList）：这一组的上下文由 offerDigitPhrases / showDigitPhrases 专门维护，
+            // 算出新结果前会先把联想上下文对齐到光标前的新文字，不缺这一处理代劳。而数字上屏后光标前多了一位，
+            // 在这里会被当成「文字变了」，把刚写上去的这一组清掉，候选栏空一帧。光标真移走、改用别的键自有别的出口收掉它。
+            if ((newSelStart != newSelEnd || contextChanged) && !current.isDigitPhraseList) {
                 predictionManager.invalidatePendingPredictions()
                 before?.let(predictionManager::replaceCommittedText)
                 candidateState.value = current.copy(associationCandidates = emptyList(), pendingEnglishText = "")

@@ -277,7 +277,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal suspend fun offerDigitPhrases() {
         val numbers = if (NumberHistory.isEnabled(service)) NumberHistory.load(service) else null
         val phrases = if (DigitPhrases.isEnabled(service)) DigitPhrases.phrases(service) else emptyList()
-        if (phrases.isEmpty() && numbers == null) return
+        if (phrases.isEmpty() && numbers == null) {
+            // 两个开关都关着：这一轮不会再算出新的一组。上一位留下的数字短语要在这里收起，
+            // 否则这一键没清联想，它会一直挂在候选栏。
+            withEditor {
+                if (service.candidateState.value.isDigitPhraseList)
+                    service.candidateState.value = service.candidateState.value.copy(
+                        associationCandidates = emptyList(), digitPhrases = emptyList(), digitPhraseText = "")
+            }
+            return
+        }
         val finished = withEditor { showDigitPhrases(phrases, numbers) }
         // 上一串打完了的数字：记一次（文件在后台写）。
         finished?.let { NumberHistory.record(service, it) }
@@ -1824,6 +1833,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 key.length == 1 && key[0] in 'a'..'z' && !priorCandidates.isComposing && priorCandidates.inputText.isEmpty() &&
                 priorCandidates.associationCandidates.isNotEmpty() && !emailSuffixesShown &&
                 !priorCandidates.isShowingRecentClipboard && !priorCandidates.isDigitPhraseList
+            // 数字面板上打数字：这一键接着走计算器那条路，会把光标前那串数字重新算成短语写回候选栏。
+            // 先清一次再重算，候选栏就会在两次写入之间空一帧（闪）；这里放过它，让重算一次换掉。
+            // 条件与下面 routeCalculatorKey 之后 offerDigitPhrases 的触发条件同一口径。
+            val digitOnNumberPanel = service.keyboardViewModel.keyboardState.value is KeyboardLayoutState.Number &&
+                key.length == 1 && key[0] in '0'..'9'
             // Most composing keys have nothing to clear. Do not make every key wait
             // for a Main round trip before it can even reach the decoder.
             if (key.length == 1) {
@@ -1831,7 +1845,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 // Also invalidate not-yet-started prediction callbacks. Checking only
                 // isPending would let a previous commit post a prediction after this key.
                 service.predictionManager.invalidatePendingPredictions()
-                if (!deferAssociationClear && (hadPendingPrediction || service.candidateState.value.associationCandidates.isNotEmpty())) {
+                if (!deferAssociationClear && !digitOnNumberPanel &&
+                    (hadPendingPrediction || service.candidateState.value.associationCandidates.isNotEmpty())) {
                     withEditor {
                         service.predictionManager.invalidatePendingPredictions()
                         service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())

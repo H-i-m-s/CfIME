@@ -1008,6 +1008,8 @@ fun CandidateBar(
                             text = candidateNumberedText(candidate, index, showNumberLabels && assocState != null),
                             index = -1,
                             onClick = { callbacks.onAssociationSelect?.invoke(index) },
+                            // 联想位：长按只吸收，不掉成一次点击。
+                            onLongClick = absorbAssociationLongPress,
                             textColor = protectedVisuals.textColor,
                             comment = if (showComments) displayComments.getOrElse(index) { "" } else "",
                             isSelected = assocState?.highlightIndex == index,
@@ -1606,6 +1608,14 @@ internal fun correctionAnnotatedString(marks: String, plain: Color,
  */
 internal fun sentenceDragRange(dragged: Boolean, first: Int, last: Int): IntRange? =
     if (dragged && last != first) minOf(first, last)..maxOf(first, last) else null
+
+/**
+ * 联想位（跟在打字候选后面的联想词、打数字给的短语、邮箱后缀、英文补全、删字后放回的那一组）没有长按动作，
+ * 但长按之后不能退化成一次点击：点击组件只要接了长按动作，按住超过系统长按超时就算长按，松手不再触发点击；
+ * 不接的时候长按后松手仍是一下点击，用户按住联想词就成了把它打出去。此处挂一个空动作把长按吸收掉，不进入删除、不弹卡片。
+ * 打字候选的长按照旧接真动作（调词频、固定、删除那张卡片），不要换成这个。
+ */
+internal val absorbAssociationLongPress: () -> Unit = {}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -2814,7 +2824,7 @@ internal fun FixedCandidateStrip(
                         .then(if (showDividers && position > 0) Modifier.candidateLeadingDivider(itemDividerColor,
                             itemSpacing, fontSize) else Modifier)
                         .then(if (index == focused) Modifier.onGloballyPositioned { focusedBounds = it.boundsInRoot(); focusedOnScreen = true } else Modifier),
-                    onLongClick = if (index < candidates.size) callbacks.onCandidateLongPress?.let { action -> { action(index) } } else null,
+                    onLongClick = if (index < candidates.size) callbacks.onCandidateLongPress?.let { action -> { action(index) } } else absorbAssociationLongPress,
                     onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionEnd = callbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },
@@ -2956,7 +2966,7 @@ private fun ScrollableCandidateRow(
                 modifier = if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.testTag("bar-candidate:$index")
                     .then(if (divided) Modifier.candidateLeadingDivider(itemDividerColor, itemSpacing, fontSize) else Modifier)
                     .then(if (index == focused) Modifier.onGloballyPositioned { onFocusedBounds(it.boundsInRoot()) } else Modifier),
-                onLongClick = if (numbered) callbacks.onCandidateLongPress?.let { action -> { action(index) } } else null,
+                onLongClick = if (numbered) callbacks.onCandidateLongPress?.let { action -> { action(index) } } else absorbAssociationLongPress,
                 onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionEnd = callbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },

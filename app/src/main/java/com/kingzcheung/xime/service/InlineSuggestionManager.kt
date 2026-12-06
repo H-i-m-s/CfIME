@@ -88,6 +88,7 @@ class InlineSuggestionManager(private val context: Context) {
         private set
 
     var candidateTextColorArgb: Int = Color.BLACK
+    var labelTextColorArgb: Int = Color.GRAY
     var isDarkTheme: Boolean = false
 
     @RequiresApi(Build.VERSION_CODES.R)

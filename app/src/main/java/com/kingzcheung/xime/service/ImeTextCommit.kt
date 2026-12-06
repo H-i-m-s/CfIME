@@ -253,8 +253,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             if (service.keyRouter.englishAutoSpace.isArmed && service.keyRouter.consumeEnglishAutoSpace(literal)) return@literal
             // 角标、长按、标点键打的撇号：正在打英文（西、德、法、意、马来）词时接进这个词（what's、l'eau），补全接着出；
             // 马来语的连字符同样接进词里（kanak-kanak）。
-            if (!hardware && !emailDomain && (literal == WORD_APOSTROPHE || literal == WORD_HYPHEN || isComposingDigit(literal)) &&
-                service.keyRouter.commitWordContinuation(literal)) return@literal
+            if (!hardware && !emailDomain && (literal == WORD_APOSTROPHE || literal == WORD_HYPHEN) &&
+                service.keyRouter.commitWordApostrophe(literal)) return@literal
             // 英文标点后自动加空格（默认关）：只管屏幕键盘，成对符号不在其中。
             if (!hardware && !emailDomain && paired == literal && service.keyRouter.commitEnglishPunctuationSpace(literal)) return@literal
             val engine = service.rimeEngine

@@ -76,8 +76,11 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                             val engineCaret = PinyinEditDisplay(
                                 baseSession.expectedInput.drop(baseSession.protectedInput.length),
                                 baseSession.text,
-                                isMerged14 = isMerged14,
-                                groups = groups,
+                                isMerged14 = com.kingzcheung.xime.settings.InputProfiles.describe(baseSession.schemaId).layout ==
+                                    com.kingzcheung.xime.settings.InputLayout.MERGED14,
+                                groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(baseSession.schemaId)
+                                    ?.rows?.flatten() ?: if (com.kingzcheung.xime.settings.InputProfiles.describe(baseSession.schemaId).layout ==
+                                    com.kingzcheung.xime.settings.InputLayout.MERGED14) com.kingzcheung.xime.rime.merged14Groups else emptyList(),
                             ).rawOffset(targetCaret)
                             val placedCaret = if (engineCaret == 0) baseSession.expectedInput.length - baseSession.protectedInput.length else engineCaret
                             engine.applyPinyinEdit(

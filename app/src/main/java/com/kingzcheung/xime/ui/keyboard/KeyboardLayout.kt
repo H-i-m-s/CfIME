@@ -6,6 +6,7 @@ import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.liquidGlassCap
 
 import android.annotation.SuppressLint
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,7 +53,15 @@ import androidx.compose.runtime.setValue
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.DisplayMode
 import com.kingzcheung.xime.settings.ButtonLayout
+import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.LayoutKind
+import com.kingzcheung.xime.handwriting.HandwritingLanguages
+import com.kingzcheung.xime.handwriting.HandwritingRegion
+import com.kingzcheung.xime.handwriting.KeyboardHandwritingRecognizer
+import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
+import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
+import com.kingzcheung.xime.handwriting.rememberHandwritingInk
 import com.kingzcheung.xime.settings.swipeHandlerFor
 import com.kingzcheung.xime.keyboard.GestureAction
 
@@ -71,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.boundsInWindow
@@ -118,6 +128,25 @@ fun KeyboardLayout(
     modifier: Modifier = Modifier,
     /** 打字中的状态；只给 Shift 键读（Shift 键分词、「ing 放在 Shift 键上」），整块键盘不读它，免得每按一键整块重组。 */
     candidateState: androidx.compose.runtime.State<com.kingzcheung.xime.service.CandidateState>? = null,
+    /**
+     * 键盘手写（见 [keyboardHandwriting]）：一笔（或几笔）写完停顿后交出按时间序切好的各段候选，
+     * 显示候选栏是上层的事。为 null 时键盘手写一律不开启。
+     */
+    onKeyboardHandwriting: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
+    /** 边写边识别的预览：每一笔抬手先认一遍，结果先放候选栏，停顿到了再用正式结果覆盖。为 null 时不预览。 */
+    onKeyboardHandwritingPreview: ((List<OverlappedHandwritingRecognizer.Segment>) -> Unit)? = null,
+    /** 拼音组合中（候选区是拼音）时手写一律不接管：一开始打字，手写就不能抢走触摸。 */
+    handwritingBlocked: androidx.compose.runtime.State<Boolean>? = null,
+    /**
+     * 空格起笔的控制器：26 键（这里）和九键各往下发一份（见 [LocalSpaceStrokeController]），
+     * 笔画、假名、数字、符号页的 SpaceKeyButton 取到 null，空格照旧。
+     */
+    spaceStroke: SpaceStrokeController? = null,
+    /**
+     * 手写的区域表（键盘本体、控制行、删除键、功能键）：默认自己建一份，由这里名下的按键登记。
+     * 笔画输入在键盘外沿那一层也要用同一套判起手区域，键盘层建一份传下来，两者看到的键位才是同一份。
+     */
+    gestureAreas: KeyboardHandwritingAreas? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -241,7 +270,8 @@ fun KeyboardLayout(
     }
     // 分体两半贴住左右边：不套用居中的键宽上限。
     CompositionLocalProvider(LocalKeyboardExplicitWidth provides (LocalKeyboardExplicitWidth.current || splitKeyboard),
-        LocalDoublePinyinKeyHints provides dpKeyHints, LocalKeyboardInputPreferences provides keyLabelPrefs) {
+        LocalDoublePinyinKeyHints provides dpKeyHints, LocalKeyboardInputPreferences provides keyLabelPrefs,
+        LocalSpaceStrokeController provides spaceStroke) {
     KeyboardKeySpacingScope(Modifier.fillMaxSize(),
         columns = letterKeyboardColumns(keyRows, fourteenKey),
         // 数字行和字母行共用键盘高度：多一排就按多出的份数算每排高度，键高与纵缝跟着变。
@@ -378,7 +408,11 @@ fun KeyboardLayout(
         if (!syllableSplit || commit == null) commit
         else { text: String -> if (cornerTypesSeparator(true, text)) onKeyPress(SYLLABLE_SEPARATOR) else commit(text) }
     }
-    val onGestureAction: (GestureAction, String) -> Unit = { action, value ->
+    // 手势动作这条回调会传进行级容器（[KeyboardRowWithConfig] 的 BoxWithConstraints 子组合拿参数的
+    // 身份当内容身份），每次重组新建的 lambda 会让整行重建。
+    // 身份用 remember 稳住，逻辑放 rememberUpdatedState 里逐次换成最新那份：内层现读 uiState、viewModel、
+    // callbacks，调用时取到的仍是当时的实现，与原来内联写法的行为一致。
+    val currentOnGestureAction by rememberUpdatedState<(GestureAction, String) -> Unit> { action, value ->
         when (action) {
             GestureAction.SWITCH_ROUTE -> {
                 val overlayRoute = when (value) {
@@ -405,6 +439,8 @@ fun KeyboardLayout(
             else -> callbacks.onGestureAction?.invoke(action, value) ?: Unit
         }
     }
+    val onGestureAction: (GestureAction, String) -> Unit =
+        remember { { action, value -> currentOnGestureAction(action, value) } }
     var swipeUpHintsEnabled by remember {
         mutableStateOf(
             SettingsPreferences.isSwipeUpHintsEnabled(
@@ -444,7 +480,124 @@ fun KeyboardLayout(
     val swipeBubble = rememberSwipeBubbleController()
     var keyboardBounds by remember { mutableStateOf(Rect(0f, 0f, 0f, 0f)) }
     val liveKeyboardBounds = remember { LiveBounds() }
+    // 键盘手写要的三个区域（键盘根节点、控制行、删除键）的布局坐标。
+    // 不用 mutableStateOf 存 LayoutCoordinates：每次布局都是新对象，写进 state 会让整块键盘每次布局都重组一轮。
+    // 判定在 pointerInput 里按需读，只需要拿到"最新那个对象"，不需要触发重组。
+    // 区域表：键盘层传下来一份就用它（笔画输入也要看同一份），否则自己建一份。
+    val ownHandwritingAreas = remember { KeyboardHandwritingAreas() }
+    val handwritingAreas = gestureAreas ?: ownHandwritingAreas
+    // 字母键自己登记的上下滑目标（矩形 + 已算好的闭包），键盘手写挂起超时时按按下点查这张表代发下滑。
     val longPressMenuKeyboard: () -> Rect = remember(liveKeyboardBounds) { { liveKeyboardBounds.current(keyboardBounds, "keyboard") } }
+    // 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
+    // 判定看 KeyboardHandwritingTracker，识别看 KeyboardHandwritingRecognizer，挂载看 [keyboardHandwriting]。
+    val handwritingPrefs = LocalKeyboardInputPreferences.current
+    // 「跟随主题」的墨色走项目里那条推导，背景用键盘自己的底色（不是键帽颜色）。这一句不能挪进条件分支：
+    // 无论用户选没选颜色都要执行，否则组合顺序会随开关变化。
+    val themeHandwritingInkColor = rememberHandwritingInk(keyboardBackgroundColor)
+    // 用户选了颜色就原样用他选的那一色，没选（null）才回到主题墨色；与手写板同一条规则。
+    val keyboardHandwritingInkColor = handwritingPrefs.handwritingInkColor
+        ?.let { Color(it.toInt()) } ?: themeHandwritingInkColor
+    // 能用手写模型的语言；中文、英文、日语都能，下面再把日语排除（这一版的识别入口不含假名模板）。
+    val handwritingRecognitionLanguage =
+        HandwritingLanguages.recognitionLanguageForKeyboard(uiState.inputProfile.language)
+    // 书写区就是全部按键：26 键及其变体都在 LayoutKind.ALPHABETIC 里。
+    // 14 键、17/18 键、乱序 17 键等合并键布局是 MERGED，九键是 T9，注音是 ZHUYIN，假名九键是 KANA_KEYPAD，
+    // 数字键盘是 NUMBER，笔画是 STROKE_KEYPAD，都不等于 ALPHABETIC，所以键盘手写在这些布局上一律不开。
+    // 另外还要：开关开着、上层真给了回调（否则认出来也没地方送）、语言能识别且不是日语。
+    val keyboardHandwritingOn = handwritingPrefs.keyboardHandwriting &&
+        onKeyboardHandwriting != null &&
+        handwritingRecognitionLanguage != null &&
+        handwritingRecognitionLanguage != InputLanguage.JAPANESE &&
+        uiState.inputProfile.layout.kind == LayoutKind.ALPHABETIC
+    val handwritingScope = rememberCoroutineScope()
+    val handwritingPauseMs = handwritingPrefs.handwritingPauseSeconds
+    val handwritingContext = LocalContext.current.applicationContext
+    val handwritingRecognizer = remember(handwritingRecognitionLanguage, handwritingContext) {
+        handwritingRecognitionLanguage?.let { KeyboardHandwritingRecognizer(handwritingContext, it) }
+    }
+    // 回调每次重组都可能是新的 lambda，会话却活得比一次重组长：用 rememberUpdatedState 包一道，免得把旧回调封存进去。
+    val currentOnKeyboardHandwriting by rememberUpdatedState(onKeyboardHandwriting)
+    val currentOnKeyboardHandwritingPreview by rememberUpdatedState(onKeyboardHandwritingPreview)
+    val currentOnKeyPress by rememberUpdatedState(onKeyPress)
+    // 边写边识别的开关也现读：会话比一次重组长，remember 块里捕到的是旧值。
+    val recognizeWhileWriting by rememberUpdatedState(handwritingPrefs.handwritingRecognizeWhileWriting)
+    val keyboardHandwritingSession = remember(handwritingScope, keyboardHandwritingOn, handwritingRecognizer, handwritingPauseMs) {
+        val recognizer = handwritingRecognizer
+        if (!keyboardHandwritingOn || recognizer == null) null else HandwritingInputSession(
+            handwritingScope,
+            { (handwritingPauseMs * 1000).toLong() },
+            recognize = { strokes ->
+                recognizer.recognize(strokes, (handwritingPauseMs * 1000).toLong())
+            },
+            onNewCharacter = {
+                // 落笔就先把模型加载上（已加载时只是两次判断），照手写页的做法（见 HandwritingKeyboardLayout）：
+                // 键盘收起后模型会卸载，等停顿到了再在识别里现加载要等几秒。
+                val language = handwritingRecognitionLanguage
+                if (language != null) handwritingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.kingzcheung.xime.handwriting.HandwritingEngine.warmUp(handwritingContext, language)
+                }
+            },
+            onRecognition = { segments -> currentOnKeyboardHandwriting?.invoke(segments) },
+            onKey = { key -> currentOnKeyPress(key) },
+            // 边写边识别只给中文：英文要按停顿分词（有状态），不能提前认。
+            recognizeEarly = {
+                recognizeWhileWriting && handwritingRecognitionLanguage == InputLanguage.CHINESE
+            },
+            onPreview = { segments -> currentOnKeyboardHandwritingPreview?.invoke(segments) },
+        )
+    }
+    val handwritingDensity = LocalDensity.current
+    val keyboardHandwritingTracker = remember(keyboardHandwritingOn, handwritingDensity) {
+        if (!keyboardHandwritingOn) null else KeyboardHandwritingTracker(
+            config = KeyboardHandwritingTracker.Config(
+                letterThresholdDp = 40f,
+                judgeWindowMs = 300L,
+            ),
+            density = handwritingDensity,
+            // 键高每次判定现读：取键盘上各字母键高的中位数，和滑行量键高的做法一致。
+            // 换布局、缩放、悬浮键盘时跟着实际键高走，不用固定 dp。
+            keyHeightPx = {
+                geometry.snapshot().values.map { it.height }.sorted()
+                    .let { it.getOrNull(it.size / 2) } ?: 0f
+            },
+            writingArea = { _, _ -> true },
+            // 每次 down 现读一遍矩形：矩形对象换新（布局、旋转、换布局）后不必重建 tracker。
+            // 拼音组合中一律按“删除键”处理：不接管、整笔归按键，与删除键同一条“永不起笔”通路。
+            regionAt = { x, y ->
+                if (handwritingBlocked?.value == true) HandwritingRegion.DELETE_KEY
+                else keyboardHandwritingRegionAt(handwritingAreas, x, y)
+            },
+        )
+    }
+    // 换输入框：旧框里的笔迹不该留在新框上，判定状态也要回到 Idle，
+    // 否则新框第一次点按会被当成会话中的笔画吞掉。
+    val handwritingInputGeneration = uiState.inputSessionId
+    LaunchedEffect(handwritingInputGeneration) {
+        keyboardHandwritingSession?.clear()
+        keyboardHandwritingTracker?.endSession()
+    }
+    // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
+    // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 125ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，
+    // 不该被当成一个字的首笔（用户 12-02）。时间基准用 uptimeMillis，与触摸事件的 eventTime 一致。
+    var wasComposing by remember { mutableStateOf(false) }
+    // key 只放状态对象本身，**不放它的值**。在组合期读取 `.value` 会让整块键盘（含三十三个键）
+    // 订阅「是否正在组合」，而输入从无到有那一刻它翻一下，33 个键全部重算一遍（真机实测 25–35 ms）。
+    // 值放到快照流里读：只在真的变化时跑这里，不进组合，也就不会把键带上。
+    LaunchedEffect(handwritingBlocked) {
+        androidx.compose.runtime.snapshotFlow { handwritingBlocked?.value == true }.collect { composing ->
+            if (composing) {
+                keyboardHandwritingSession?.clear()
+                keyboardHandwritingTracker?.endSession()
+            } else if (wasComposing) {
+                // 只认“从组合中回到非组合”这个下降沿：首次进入组合、本来就不在组合中时不开抑制。
+                keyboardHandwritingTracker?.suppressAfterInput(SystemClock.uptimeMillis())
+            }
+            wasComposing = composing
+        }
+    }
+    // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
+    // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。
+    KeyboardHandwritingSessionEnd(keyboardHandwritingSession, keyboardHandwritingTracker, handwritingInputGeneration)
     // 滑行：英文 26 键出整词（「滑行输入」）；中文全拼、双拼 26 键（含分体、自定义字母排列）出一个词的编码交给 Rime
     // （「中文滑行输入」，单独的开关，默认关）。整键盘滑动移动光标与其冲突时让位。
     // 角标照常按两个角标提示开关显示，滑行不改它（用户 10-31：不能改他的习惯）。
@@ -454,8 +607,21 @@ fun KeyboardLayout(
     val chineseGlideEncoding = if (isAsciiMode || !glidePrefs.chineseGlideTyping) null else
         com.kingzcheung.xime.glide.chineseGlideEncoding(glideProfile, uiState.currentSchemaId, glidePrefs.externalGlideEncodings)
     val chineseGlide = chineseGlideEncoding != null
-    val glideEnabled = (isAsciiMode && glidePrefs.glideTyping && callbacks.onGlideWord != null || chineseGlide && callbacks.onGlideCode != null) &&
-        glidePrefs.cursorGesture != CursorGestureMode.KEYBOARD && !(isVoiceMode && !isVoiceSticky)
+    // 拆字模式的状态：candidateState 不能在组合里逐值读（见参数注释），这里只抽一个布尔值——
+    // 只有进/出拆字模式时它才变，候选怎样刷新都不会惊动整块键盘。
+    val radicalGlideActive by remember(candidateState) {
+        androidx.compose.runtime.derivedStateOf { candidateState?.value?.isRadicalLookup == true }
+    }
+    // 抬手那一层现读（见 onGlideTrace / onGlideProgress）：在组合外读，不上订阅。
+    val radicalGlideOn: () -> Boolean = { radicalGlideActive }
+    val glideEnabled = (isAsciiMode && glidePrefs.glideTyping && callbacks.onGlideWord != null || chineseGlide && callbacks.onGlideCode != null ||
+        // 拆字模式自成一条：部件码不进 Rime，与上面两条拼音、英文滑行无关。
+        // 进来的多是九键、14 键用户（键盘被临时换成 26 键），方案还是原来那个，
+        // 上面两条都不成立，不单开这一条就根本没有轨迹可接。
+        radicalGlideActive && callbacks.onRadicalGlideCode != null) &&
+        glidePrefs.cursorGesture != CursorGestureMode.KEYBOARD && !(isVoiceMode && !isVoiceSticky) &&
+        // 与键盘手写互斥：两者都读字母区的整条轨迹，同时开着会抢同一笔。
+        !keyboardHandwritingOn
     val glideTrail = remember { GlideTrail() }
     val glideScope = rememberCoroutineScope()
     val glideContext = LocalContext.current.applicationContext
@@ -464,6 +630,8 @@ fun KeyboardLayout(
     val glidePreviewOn = glideEnabled && glidePrefs.glidePreview
     val glidePreview = remember { GlidePreviewJob() }
     val onGlideProgress: ((() -> Pair<FloatArray, FloatArray>) -> Unit)? = if (!glidePreviewOn) null else progress@{ points ->
+        // 拆字模式没有滑行预览（抬手才结算）：拼音/英文的预览一条都不开，也不往候选栏写。
+        if (radicalGlideOn()) return@progress
         val gesture = glideTrail.gesture
         if (glidePreview.gesture != gesture) {
             glidePreview.start(gesture)
@@ -511,7 +679,33 @@ fun KeyboardLayout(
             } while (glidePreview.moved)
         }
     }
+    // 拆字模式抬手结算（本单不做滑行过程中的预览）：轨迹 → 当前键位上的字母串 → 交给拆字控制器。
+    // 不经过拼音/英文那两条：部件码没有音节也没词表，借任何一条都会被改成别的词。
+    val onRadicalGlideTrace: (FloatArray, FloatArray) -> Unit = radicalTrace@{ xs, ys ->
+        glidePreview.stop()
+        val keys = geometry.snapshot()
+        // 键位一个都拿不到（重建中）就算了：没有键心就分不出点落在哪。
+        if (keys.isEmpty()) return@radicalTrace
+        // 输入框归属在抬手时定下，与中文/英文滑行同一个口子：交回去时按这个上下文对一遍，
+        // 识别完之前换了输入框，这一笔就作废。
+        val inputContext = runCatching { callbacks.captureInputContext() }.getOrNull() ?: return@radicalTrace
+        val keyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
+        glideScope.launch {
+            // 几何换算放后台（与拼音/英文识别同一个习惯），结果回命令队列里交给控制器。
+            val letters = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.kingzcheung.xime.radical.RadicalGlidePath.letters(xs, ys, keyboard)
+            }
+            // 太短的一笔（点一下就抬）当没滑，不动编码。
+            if (letters.isEmpty()) return@launch
+            kotlinx.coroutines.withContext(inputContext) { callbacks.onRadicalGlideCode?.invoke(letters) }
+        }
+    }
     val onGlideTrace: (FloatArray, FloatArray) -> Unit = trace@{ xs, ys ->
+        // 拆字模式：滑行只做几何换码（RadicalGlidePath），不走原有的中文/英文解码，也不进 Rime。
+        if (radicalGlideOn()) {
+            onRadicalGlideTrace(xs, ys)
+            return@trace
+        }
         glidePreview.stop()
         val heldPreview = if (chineseGlide) callbacks.onGlidePreviewHold?.invoke() else callbacks.onEnglishGlidePreviewHold?.invoke()
         if (heldPreview == null) callbacks.onGlidePreviewEnd?.invoke()
@@ -535,13 +729,27 @@ fun KeyboardLayout(
         // 这一笔开过实时预览就用预览开头那份：这时光标前已经有预览写进去的组合文字。
         val left = if (!chinese) null else com.kingzcheung.xime.glide.ChineseGlideContext.leftAtRelease(
             glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.t9LeftContext() }.getOrNull() }
+        // 这一笔的采样时刻（与 xs/ys 同一批）：中文滑行记轨迹用，对不上就当一个都不给（样本里会按等间隔补）。
+        val glideTs = glideTrail.lastTraceTs.let { if (it.size == xs.size) it else LongArray(0) }
+        // 中文滑行的本机自学习（默认开）：无痕、密码框、终端里一律不记。
+        val learningGlide = chineseGlide && glidePrefs.personalChineseGlideLearning &&
+            !com.kingzcheung.xime.settings.IncognitoState.active &&
+            !com.kingzcheung.xime.service.TerminalEditor.active
+        // 方案标识与方向桶：识别时按它们取个人校准，交出去时随 dispatch 带去服务层记录。
+        val glideSchemaKey = if (chinese) (doublePinyin?.id ?: "pinyin") else ""
+        val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys) else "p"
         glideScope.launch {
             var handedOff = false
             try {
+            val baseKeyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
             val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 // 词表读不出来时这一笔当没认出，不闪退（用户 11-12）。
                 com.kingzcheung.xime.glide.GlideLexicon.decodeStroke(glideContext,
-                    com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys), chinese, doublePinyin, xs, ys, left)
+                    baseKeyboard, chinese, doublePinyin, xs, ys, left,
+                    ts = glideTs.takeIf { it.isNotEmpty() },
+                    schemaKey = glideSchemaKey,
+                    bucket = glideBucket,
+                    personalCalibration = learningGlide)
             }
             if (candidates.isEmpty()) {
                 // 很短又认不出词：快打时手指一抖被当成了滑行，按点了起点那个键算，不吞这一下（用户 11-11）。
@@ -557,8 +765,28 @@ fun KeyboardLayout(
             }
             viewModel.onCharacterTyped()
             if (chinese) {
-                kotlinx.coroutines.withContext(inputContext) { callbacks.onGlideCode?.invoke(candidates.first().word,
-                    com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates), heldPreview) }
+                val dispatch = com.kingzcheung.xime.glide.ChineseGlideDispatch(
+                    candidates = candidates,
+                    keyboard = baseKeyboard,
+                    xs = xs,
+                    ys = ys,
+                    ts = glideTs,
+                    bucket = glideBucket,
+                    schemaKey = glideSchemaKey,
+                    leftContext = left,
+                    previewToken = heldPreview,
+                    personalLearning = learningGlide,
+                )
+                // 「滑行整句重排」开关（本地设置页有）关掉、或是双拼时照旧用几何第一名；重排与自学习记录全在服务层。
+                val useRerank = glidePrefs.chineseGlideSentenceRerank && doublePinyin == null
+                kotlinx.coroutines.withContext(inputContext) {
+                    (if (useRerank) callbacks.onGlideCandidates?.invoke(dispatch) else null)
+                        ?: callbacks.onGlideCode?.invoke(
+                            candidates.first().word,
+                            com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates),
+                            heldPreview,
+                        )
+                }
                 handedOff = true
                 return@launch
             }
@@ -571,9 +799,9 @@ fun KeyboardLayout(
             }
         }
     }
-    // 提前读入词表，第一次滑行不必等待。
+    // 提前读入词表，第一次滑行不必等待。拆字滑行不读任何词表（部件码没有词表），跳过。
     LaunchedEffect(glideEnabled, chineseGlide) {
-        if (glideEnabled) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (glideEnabled && !radicalGlideOn()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 if (chineseGlide) com.kingzcheung.xime.glide.GlideLexicon.pinyin(glideContext)
                 else {
@@ -602,6 +830,15 @@ fun KeyboardLayout(
             )
         )
     }
+    // 各行容器（[KeyboardRowWithConfig] 的 BoxWithConstraints 子组合）同样拿 onSwipeStateChange 的身份当内容身份：
+    // 外面那层 { state, bounds -> processSwipeState(...) } 每次重组都是新实例，会让整行重建。
+    // 身份用 remember 稳住，内层经 rememberUpdatedState 调到最新那份 processSwipeState；
+    // 它每次调用都现读 liveKeyboardBounds、keyboardBounds 与 swipeBubble，不缓存任何状态。
+    val currentProcessSwipeState by rememberUpdatedState<(SwipeState, Rect) -> Unit> { state, bounds ->
+        processSwipeState(state, bounds)
+    }
+    val onSwipeStateChange: (SwipeState, Rect) -> Unit =
+        remember { { state, bounds -> currentProcessSwipeState(state, bounds) } }
 
 
 
@@ -627,6 +864,8 @@ fun KeyboardLayout(
         LocalCustomAccent provides KeyboardThemes.getPrimaryColor(uiState.themeId, uiState.isDarkTheme),
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+        // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
+        // 手写的上下滑不是一回事：判定只看路程、方向、时间（见 [keyboardHandwriting]），字母键自身的上下滑原封不动。
         LocalLetterGlide provides glideEnabled,
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
@@ -642,10 +881,23 @@ fun KeyboardLayout(
                 keyboardBounds = coordinates.boundsInRoot()
                 liveKeyboardBounds.coordinates = coordinates
                 shiftSlideTargets.keyboardBounds = dragSpace.bounds(coordinates)
+                // 手写的区域判定用这个节点自己的本地坐标系，与 pointerInput 给的 down/move 同一个空间。
+                handwritingAreas.keyboard = coordinates
             }
             // 轨迹原点与键位同用键盘卡片坐标（未旋转时与 boundsInRoot 相同），旋转的悬浮键盘滑行落在手指下的键。
             .glideTyping(glideEnabled, geometry, { shiftSlideTargets.keyboardBounds.topLeft }, glideTrail, onGlideTrace, onGlideProgress,
                 onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() })
+            // 键盘手写与滑行同层：两者都先看后挡，判定接管后才 consume（见 [keyboardHandwriting]）。
+            // 关着或对象缺失时不挂；这里先判空再传，免得靠 `!!`。
+            .then(
+                if (keyboardHandwritingTracker != null && keyboardHandwritingSession != null)
+                    Modifier.keyboardHandwriting(
+                        enabled = keyboardHandwritingOn,
+                        tracker = keyboardHandwritingTracker,
+                        session = keyboardHandwritingSession,
+                    )
+                else Modifier
+            )
 
     ) {
         // 最先画 = 在所有键帽底下，只从键缝里露出来。
@@ -654,6 +906,16 @@ fun KeyboardLayout(
         if (glideEnabled) GlideTrailOverlay(glideTrail,
             KeyboardThemes.getAccentColor(uiState.themeId, uiState.isDarkTheme),
             Modifier.matchParentSize().zIndex(1f))
+        // 手写笔迹：与手写板同一组偏好和同一个渲染入口，颜色同样「选了就用、没选跟主题」。
+        if (keyboardHandwritingOn && keyboardHandwritingSession != null) {
+            KeyboardHandwritingOverlay(
+                session = keyboardHandwritingSession,
+                color = keyboardHandwritingInkColor,
+                modifier = Modifier.matchParentSize().zIndex(1f),
+                // 组合中就一笔不画：误触手写后接着打字，旧笔画不该压在键盘上。
+                hiddenWhileComposing = handwritingBlocked,
+            )
+        }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -666,18 +928,24 @@ fun KeyboardLayout(
                 val honeycombOverhang = if (honeycomb) (keyboardHeight - 8.dp) / 32 else 0.dp
 
                 // 删除键：26 键在第三行末尾，注音在第四行末尾。
+                // 有笔画时（钩子由键盘层提供，见 SpaceStroke）：点、长按都先把最后一笔删掉，删到一笔不剩以后
+                // 这一次按下就不再碰编码；按住才开始新的一下时先解锁上一次的「笔画删完」状态。
+                val strokeBackspace = LocalStrokeFilterBackspace.current
+                val strokeRelease = LocalStrokeDeleteRelease.current
                 val deleteKey: @Composable (Modifier) -> Unit = { keyModifier ->
                     SwipeableIconKeyButton(
                         icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                        onClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
                         backgroundColor = specialKeyBackgroundColor,
                         iconColor = specialKeyTextColor,
                         modifier = keyModifier
-                            .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" },
-                        swipeText = "清空",
+                            .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" }
+                            // 删除键上禁止起笔：链尾追加，矩形按实际落位算（26 键在第三行，注音在字母行末尾）。
+                            .onGloballyPositioned { handwritingAreas.deleteKey = it },
+                        swipeText = DELETE_CLEAR_HINT,
                         onSwipe = { onKeyPress("clear_composition") },
-                        onLongClick = { if (!shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
-                        onPress = { onKeyPressDown?.invoke("delete") },
+                        onLongClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                        onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
                         onRelease = { onKeyRelease?.invoke("delete") },
                         followSymbolSwipeDirection = true,
                         upFeedback = KeyFlickFeedback.DELETE,
@@ -687,12 +955,7 @@ fun KeyboardLayout(
                         onSwipeUp = { onKeyPress("clear_all") },
                         onSwipeDown = { onKeyPress("undo_clear") },
                         distanceDelete = true,
-                        onSwipeStateChange = { state, bounds ->
-                            processSwipeState(
-                                state,
-                                bounds
-                            )
-                        },
+                        onSwipeStateChange = onSwipeStateChange,
                         shadowEnabled = shadowEnabled,
                         shadowElevation = shadowElevation,
                         shadowShapeRadius = shadowShapeRadius,
@@ -732,7 +995,7 @@ fun KeyboardLayout(
                                     onInput = { text -> (onCommitText ?: onKeyPress)(text) },
                                     onKeyPressDown = onKeyPressDown,
                                     onKeyRelease = onKeyRelease,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                 )
                             }
                         }
@@ -768,12 +1031,7 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                onSwipeStateChange = { state, bounds ->
-                                    processSwipeState(
-                                        state,
-                                        bounds
-                                    )
-                                },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -828,12 +1086,7 @@ fun KeyboardLayout(
                                 edgeInset = row1Start.dp,
                                 edgeEndInset = row1End.dp,
                                 extendLastKeyToEdge = fourteenHomeRowLastKeyToEdge(fourteenKey, row1, evenMergedKeys),
-                                onSwipeStateChange = { state, bounds ->
-                                    processSwipeState(
-                                        state,
-                                        bounds
-                                    )
-                                },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -882,7 +1135,7 @@ fun KeyboardLayout(
                                 isShifted = false,
                                 isAsciiMode = isAsciiMode,
                                 edgeInset = (splitCellDp / 2f).dp,
-                                onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -901,6 +1154,7 @@ fun KeyboardLayout(
                         ) {
                             if (shiftKeyShown) CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.START else null) {
                             val shiftSlot = Modifier.weight(letterSideKeyWeight)
+                                .onGloballyPositioned { handwritingAreas.functionKeys["shift"] = it }
                             SemicolonShiftKey(
                                 ingActive = ingOnShift,
                                 auxActive = auxOnShift,
@@ -981,13 +1235,21 @@ fun KeyboardLayout(
                                     val swipeDownBubbleText = if (swipeDownDisplay != DisplayMode.KEY && swipeDownHintsEnabled) swipeDownLabel else null
                                     val longPressConfig =
                                         KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+                                    // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直
+                                    // 判定参数变了，整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
+                                    val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
                                     val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-                                    val longPressLabels = if (longPressDisplay == "bubble") {
-                                        longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
-                                            ?.filter { it.isNotEmpty() }?.ifEmpty { null }
-                                    } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+                                    val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                                        if (longPressDisplay == "bubble") {
+                                            longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }
+                                                ?.filter { it.isNotEmpty() }?.ifEmpty { null }
+                                        } else null
+                                    }
+                                    val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                                        letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+                                    }
                                     val longPressGestureMap = if (longPressDisplay == "bubble") {
                                         longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
                                     } else null
@@ -1029,6 +1291,21 @@ fun KeyboardLayout(
                                         Unit
                                     } }
 
+                                    // 上滑回调也缓存：其余几个回调都缓存了，只漏这一个，导致每次组合都是新对象，
+                                    // 按键认为参数一直在变，跳过重算失效，整行十个键跟着全部重算。
+                                    val onSwipe: ((String) -> Unit)? = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) {
+                                        remember(key, swipeUpCommitValue, swipeUpAction, onCommitText, onKeyPress, onGestureAction) {
+                                            { _: String ->
+                                                if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
+                                                    (onCommitText ?: onKeyPress)(swipeUpCommitValue)
+                                                } else {
+                                                    onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
+                                                }
+                                                Unit
+                                            }
+                                        }
+                                    } else null
+
                                     SwipeableKeyButton(
                                         layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
                                         followSymbolSwipeDirection = true,
@@ -1050,22 +1327,15 @@ fun KeyboardLayout(
                                         swipeUpKeyLabel = swipeUpKeyLabel,
                                         swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                     ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
-                                        onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
-                    if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
-                        (onCommitText ?: onKeyPress)(swipeUpCommitValue)
-                    } else {
-                        onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
-                    }
-                    Unit
-                } } else null,
+                                        onSwipe = onSwipe,
                                         onSwipeDown = onSwipeDown,
-                                        onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                        onSwipeStateChange = onSwipeStateChange,
                                         onPress = onPress,
                                         onRelease = onRelease,
                                         onLongPressSelect = onLongPressSelect,
                                         longPressItems = longPressLabels,
-                                        longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                                            KeysConfigHelper.longPressLetters(isAsciiMode)),
+                                        longPressCenterItems = longPressCenterItems,
+                                        onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                                         shadowEnabled = shadowEnabled,
                                         shadowElevation = shadowElevation,
                                         shadowShapeRadius = shadowShapeRadius,
@@ -1101,7 +1371,7 @@ fun KeyboardLayout(
                                 ),
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
-                                onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                onSwipeStateChange = onSwipeStateChange,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -1153,7 +1423,8 @@ fun KeyboardLayout(
                             onClick = { commitPunctuation(key.primary) },
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(bottom.punctuation).testTag(tag),
+                            modifier = Modifier.weight(bottom.punctuation).testTag(tag)
+                                .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it },
                             swipeText = key.alternate.ifEmpty { null },
                             symbolInputText = key.alternate.ifEmpty { null },
                             onSwipe = if (key.alternate.isEmpty()) null else { _ -> commitPunctuation(key.alternate) },
@@ -1161,7 +1432,7 @@ fun KeyboardLayout(
                             swipeDownText = if (split) SYLLABLE_SEPARATOR else null,
                             swipeDownKeyLabel = if (split && swipeDownHintsEnabled) SYLLABLE_SEPARATOR else null,
                             onSwipeDown = if (split) { _ -> onKeyPress(SYLLABLE_SEPARATOR) } else null,
-                            onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                            onSwipeStateChange = onSwipeStateChange,
                             onPress = { onKeyPressDown?.invoke(key.primary) },
                             onRelease = { onKeyRelease?.invoke(key.primary) },
                             onLongPressSelect = if (longPress == null) null else { label ->
@@ -1178,7 +1449,9 @@ fun KeyboardLayout(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            // 控制行按键优先：判定要按这一行的矩形把阈值抬到 80dp。
+                            .onGloballyPositioned { handwritingAreas.controlRow = it },
                     ) {
                         if (isVoiceMode && !isVoiceSticky) {
                             DummyKeyButton(
@@ -1195,7 +1468,8 @@ fun KeyboardLayout(
                                     slot = slot, onKeyPress = onKeyPress,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.mode),
+                                    modifier = Modifier.weight(bottom.mode)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["mode$slot"] = it },
                                     onKeyPressDown = onKeyPressDown,
                                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1286,7 +1560,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if (k2SwipeDownDisplay != DisplayMode.BUBBLE) k2SwipeDownLabel else null,
                                     onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                     onSwipeDown = k2OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     shadowEnabled = shadowEnabled,
                                     shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1306,9 +1580,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if ((k2SwipeDownDisplay == DisplayMode.KEY || k2SwipeDownDisplay == DisplayMode.BOTH)) k2SwipeDownLabel else null,
                                     onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                     onSwipeDown = k2OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds ->
-                                        processSwipeState(state, bounds)
-                                    },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k2TapValue) },
                                     onLongPressSelect = k2OnLongPressSelect,
@@ -1338,7 +1610,8 @@ fun KeyboardLayout(
                                 shadowEnabled = shadowEnabled,
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
-                                modifier = Modifier.weight(spaceWeight),
+                                modifier = Modifier.weight(spaceWeight)
+                                    .onGloballyPositioned { handwritingAreas.writableKeys["space$part"] = it },
                                 onKeyPress = onKeyPress,
                                 onKeyPressDown = onKeyPressDown,
                                 onKeyRelease = onKeyRelease,
@@ -1444,7 +1717,8 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     iconColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language),
+                                    modifier = Modifier.weight(bottom.language)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                     onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k4TapValue) },
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
@@ -1452,7 +1726,7 @@ fun KeyboardLayout(
                                     swipeDownKeyLabel = if (k4SwipeDownDisplay != DisplayMode.BUBBLE) k4SwipeDownLabel else null,
                                     onSwipe = k4OnSwipe,
                                     onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds -> processSwipeState(state, bounds) },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     shadowEnabled = shadowEnabled,
                                     shadowElevation = shadowElevation,
                                     shadowShapeRadius = shadowShapeRadius,
@@ -1464,16 +1738,15 @@ fun KeyboardLayout(
                                     onClick = k4OnClick,
                                     backgroundColor = specialKeyBackgroundColor,
                                     textColor = specialKeyTextColor,
-                                    modifier = Modifier.weight(bottom.language),
+                                    modifier = Modifier.weight(bottom.language)
+                                        .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                     icon = k4Icon,
                                     swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
                                     swipeDownText = k4SwipeDownBubbleText,
                                     swipeDownKeyLabel = if ((k4SwipeDownDisplay == DisplayMode.KEY || k4SwipeDownDisplay == DisplayMode.BOTH)) k4SwipeDownLabel else null,
                                     onSwipe = k4OnSwipe,
                                     onSwipeDown = k4OnSwipeDown,
-                                    onSwipeStateChange = { state, bounds ->
-                                        processSwipeState(state, bounds)
-                                    },
+                                    onSwipeStateChange = onSwipeStateChange,
                                     onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                     onRelease = { onKeyRelease?.invoke(k4TapValue) },
                                     onLongPressSelect = k4OnLongPressSelect,
@@ -1512,7 +1785,10 @@ fun KeyboardLayout(
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
                                 modifier = Modifier.weight(bottom.enter).testTag("qwerty-enter-key")
-                                    .onGloballyPositioned { enterBounds = dragSpace.bounds(it) },
+                                    .onGloballyPositioned {
+                                        enterBounds = dragSpace.bounds(it)
+                                        handwritingAreas.functionKeys["enter"] = it
+                                    },
                                 onPress = { onKeyPressDown?.invoke("enter") },
                                 onRelease = { onKeyRelease?.invoke("enter") },
                                 shadowEnabled = shadowEnabled,
@@ -1747,13 +2023,21 @@ fun KeyboardRowWithConfig(
 
             // 长按选项
             val longPressConfig = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+            // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直判定参数变了，
+            // 整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
+            val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
             val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-            val longPressLabels = if (longPressDisplay == "bubble") {
-                longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }?.filter { it.isNotEmpty() }
-                    ?.ifEmpty { null }
-            } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+            val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                if (longPressDisplay == "bubble") {
+                    longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }?.filter { it.isNotEmpty() }
+                        ?.ifEmpty { null }
+                } else null
+            }
+            val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+            }
             val longPressGestureMap = if (longPressDisplay == "bubble") {
                 longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
             } else null
@@ -1836,8 +2120,8 @@ fun KeyboardRowWithConfig(
                 onRelease = onRelease,
                 onLongPressSelect = onLongPressSelect,
                 longPressItems = longPressLabels,
-                longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                    KeysConfigHelper.longPressLetters(isAsciiMode)),
+                longPressCenterItems = longPressCenterItems,
+                onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                 fontSize = config.fontSize,
                 swipeFontSize = config.swipeFontSize,
                 shadowEnabled = config.shadowEnabled,
@@ -2091,6 +2375,8 @@ fun SwipeableKeyButtonLandscape(
     onLongPressSelect: ((String) -> Unit)? = null,
     longPressItems: List<String>? = null,
     longPressCenterItems: List<String> = emptyList(),
+    /** 气泡出来后往上推打开的「编辑」（长按气泡符号），见 [KeyButton] 的 onLongPressEdit。 */
+    onLongPressEdit: (() -> Unit)? = null,
     fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
     swipeFontSize: androidx.compose.ui.unit.TextUnit = 10.sp,
     onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
@@ -2106,6 +2392,7 @@ fun SwipeableKeyButtonLandscape(
         swipeUpKeyLabel = swipeUpKeyLabel, swipeDownKeyLabel = swipeDownKeyLabel,
         onSwipe = onSwipe, onSwipeDown = onSwipeDown, onPress = onPress, onRelease = onRelease,
         onLongPressSelect = onLongPressSelect, longPressItems = longPressItems, longPressCenterItems = longPressCenterItems,
+        onLongPressEdit = onLongPressEdit,
         fontSize = if (fontSize == TextUnit.Unspecified) 14.sp else fontSize, swipeFontSize = swipeFontSize,
         onSwipeStateChange = onSwipeStateChange, shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
@@ -2152,14 +2439,22 @@ fun CompactKeyboardRowWithConfig(
             val swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                 ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null
 
+            // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直判定参数变了，
+            // 整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
             val longPressConfig = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+            val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
             val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-            val longPressLabels = if (longPressDisplay == "bubble") {
-                longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }?.filter { it.isNotEmpty() }
-                    ?.ifEmpty { null }
-            } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+            val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                if (longPressDisplay == "bubble") {
+                    longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }?.filter { it.isNotEmpty() }
+                        ?.ifEmpty { null }
+                } else null
+            }
+            val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+            }
             val longPressGestureMap = if (longPressDisplay == "bubble") {
                 longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
             } else null
@@ -2230,8 +2525,8 @@ fun CompactKeyboardRowWithConfig(
                 onRelease = compactOnRelease,
                 onLongPressSelect = compactOnLongPressSelect,
                 longPressItems = longPressLabels,
-                longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                    KeysConfigHelper.longPressLetters(isAsciiMode)),
+                longPressCenterItems = longPressCenterItems,
+                onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                 fontSize = config.fontSize,
                 swipeFontSize = config.swipeFontSize,
                 shadowEnabled = config.shadowEnabled,
@@ -2328,3 +2623,73 @@ internal fun letterLongPressMenuAllowed(key: String, enabled: Boolean): Boolean 
 
 /** 注音第四行末尾删除键的宽度（按一个注音键算）。 */
 internal const val ZHUYIN_DELETE_KEY_WEIGHT = 1.5f
+
+/** 键盘手写：识别完之后再等多久结束会话（毫秒）。这段时间里接着算写字，过了就重新按首笔判定。 */
+private const val KEYBOARD_HANDWRITING_END_DELAY_MS = 600L
+
+/**
+ * 键盘手写区域判定用到的三个节点坐标：键盘根节点、控制行、删除键。
+ * 普通持有类而不是 Compose state：只在布局回调里赋值、在触摸回调里读，赋值不需要引发重组。
+ * 布局重建后字段可能指向已拆下的节点，[keyboardHandwritingRegionAt] 拿不到根节点时退回字母区。
+ *
+ * 公开而不是内部：笔画输入从键盘外沿那一层也要用同一份判定（见 [keyboardStrokeRegionAt]），
+ * 那份表由键盘层建好、上下文相传下去。
+ */
+class KeyboardHandwritingAreas {
+    var keyboard: LayoutCoordinates? = null
+    var controlRow: LayoutCoordinates? = null
+    var deleteKey: LayoutCoordinates? = null
+    /** 第一笔不能起笔的功能键（Shift、!@#、123、地球、回车），按 id 记位置。 */
+    val functionKeys = mutableMapOf<String, LayoutCoordinates>()
+    /** 底排能起笔的键（空格、逗号、句号），剩下的底排键都算功能键。 */
+    val writableKeys = mutableMapOf<String, LayoutCoordinates>()
+}
+
+/**
+ * 起手点落在哪个区域（坐标：键盘根节点本地坐标，与 tracker 的 down/move/up 一致）。
+ *
+ * 删除键先判：它可能落在控制行之外（26 键在第三行末尾），先判不会误伤；顺序只是防御。
+ * 功能键先于控制行：Shift 在字母区，不属于控制行。
+ * 底排里只有空格和逗号句号能起笔，其余（!@#、123、地球、回车）归功能键。
+ */
+internal fun keyboardHandwritingRegionAt(
+    areas: KeyboardHandwritingAreas, x: Float, y: Float,
+): HandwritingRegion {
+    val kc = areas.keyboard?.takeIf { it.isAttached } ?: return HandwritingRegion.LETTER
+    val point = Offset(x, y)
+    areas.deleteKey?.takeIf { it.isAttached }?.let { if (kc.localBoundingBoxOf(it).contains(point)) return HandwritingRegion.DELETE_KEY }
+    if (areas.functionKeys.values.any { it.isAttached && kc.localBoundingBoxOf(it).contains(point) }) return HandwritingRegion.FUNCTION_KEY
+    areas.controlRow?.takeIf { it.isAttached }?.let {
+        if (kc.localBoundingBoxOf(it).contains(point)) {
+            val writable = areas.writableKeys.values.any { key -> key.isAttached && kc.localBoundingBoxOf(key).contains(point) }
+            return if (writable) HandwritingRegion.LETTER else HandwritingRegion.FUNCTION_KEY
+        }
+    }
+    return HandwritingRegion.LETTER
+}
+
+/**
+ * 键盘手写会话的收尾：识别完（CANDIDATES / NO_RESULT）或笔迹被清掉（IDLE）之后等一小会儿，
+ * 再结束 tracker 的会话——这段时间里接着写仍算同一次手写（笔迹叠在一起重新认），
+ * 过了时限再落笔就回到“首笔判定”，不用等用户点什么。
+ *
+ * 单独写成一个 composable 是为了只在这一小段里读 [HandwritingInputSession.phase]：
+ * 它是个 mutableState，在 KeyboardLayout 函体里读会让整块键盘（几百个键）跟着重组。
+ *
+ * [generation] 是输入框那一代：换框时让正在跑的延迟作废重来，不会在新框已经落笔后拿旧计时结束会话。
+ */
+@Composable
+private fun KeyboardHandwritingSessionEnd(
+    session: HandwritingInputSession?,
+    tracker: KeyboardHandwritingTracker?,
+    generation: Any?,
+) {
+    if (session == null || tracker == null) return
+    val phase = session.phase
+    LaunchedEffect(phase, generation) {
+        if (phase != HandwritingPhase.WRITING && phase != HandwritingPhase.WAITING && phase != HandwritingPhase.RECOGNIZING) {
+            delay(KEYBOARD_HANDWRITING_END_DELAY_MS)
+            tracker.endSession()
+        }
+    }
+}

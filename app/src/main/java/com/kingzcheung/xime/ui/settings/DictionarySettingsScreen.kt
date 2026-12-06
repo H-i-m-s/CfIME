@@ -198,7 +198,7 @@ private fun CustomPhraseTabContent(
         }
         if (result == SnackbarResult.ActionPerformed) viewModel.undoUnpin()
         else {
-            snackbarHostState.dismissCurrentSnackbar()
+            snackbarHostState.currentSnackbarData?.dismiss()
             viewModel.commitUnpin()
         }
     }

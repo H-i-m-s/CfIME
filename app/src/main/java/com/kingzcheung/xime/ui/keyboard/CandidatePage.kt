@@ -623,6 +623,8 @@ private fun CandidatePageItem(
             .tolerantClick(
                 showRipple = false,
                 interactionSource = interactionSource,
+                // 展开页的候选和栏里的候选一样：按住一秒才出卡片。
+                longPressTimeoutMillis = CANDIDATE_LONG_PRESS_TIMEOUT_MS,
                 onLongClick = onLongClick,
                 onClick = onClick
             )

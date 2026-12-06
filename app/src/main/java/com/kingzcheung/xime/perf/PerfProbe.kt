@@ -124,6 +124,15 @@ internal object PerfProbe {
         keyRecomposeCounts.merge(label.ifEmpty { "空" }, 1, Int::plus)
     }
 
+    /**
+     * 把累计重组次数拷进 dst（从 [RECOMPOSE_KEYBOARD] 起按类排）。
+     * 给端到端探针用：一次按键前后各读一遍、取差值，就能看出这一下是哪几类组件在重跑。
+     */
+    fun copyRecomposeCounts(dst: LongArray) {
+        if (!ENABLED) return
+        for (i in 0 until RECOMPOSE_KINDS) dst[i] = recomposeCounts[i]
+    }
+
     /*
      * 按键重画统计（2026-12-05）。
      *

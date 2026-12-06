@@ -34,6 +34,8 @@ internal object KeyLatencyProbe {
         var phase = FIRED
         var length = 0
         var engineNanos = 0L
+        // 各类组件在这次按键开始时的累计重组次数：输出时取差值，就能看出这一下是谁在重跑。
+        val recomposeStart = LongArray(4)
         // 后台阶段在输入线程上的 CPU 时间和缺页：墙钟远大于 CPU、且有主缺页，说明在等内存换页而不是在算。
         var cpuStart = 0L
         var faultStart = LongArray(2)
@@ -103,7 +105,10 @@ internal object KeyLatencyProbe {
         val now = System.nanoTime()
         synchronized(lock) {
             if (probes.size >= MAX_INFLIGHT) { probes.removeFirst(); dropped++ }
-            probes.addLast(Probe(layoutId, probes.size, touchUp, touchEvent, touchReceived, touchDown).also { it.t[0] = now })
+            probes.addLast(Probe(layoutId, probes.size, touchUp, touchEvent, touchReceived, touchDown).also {
+                it.t[0] = now
+                com.kingzcheung.xime.perf.PerfProbe.copyRecomposeCounts(it.recomposeStart)
+            })
         }
     }
 
@@ -191,6 +196,9 @@ internal object KeyLatencyProbe {
                 if (vsync > t[6]) { dropped++; continue }
                 t[7] = vsync
                 fun us(nanos: Long) = nanos / 1_000
+                // 各类组件在这次按键里重跑了多少：分不出是哪一类时，先看这一组。
+                val rc = LongArray(4)
+                com.kingzcheung.xime.perf.PerfProbe.copyRecomposeCounts(rc)
                 val frameStart = maxOf(t[7], t[4])
                 lines += "layout=${probe.layout} len=${probe.length} inflight=${probe.inflight} " +
                     "trigger=${if (probe.touchUp) "up" else "down"} at=${probe.touchEvent / 1_000_000} " +
@@ -200,6 +208,8 @@ internal object KeyLatencyProbe {
                     "minflt=${probe.minorFaults} majflt=${probe.majorFaults} " +
                     "handoff=${us(t[3] - t[2])} apply=${us(t[4] - t[3])} " +
                     "vsyncwait=${us(frameStart - t[4])} recompose=${us(t[5] - frameStart)} " +
+                    "rkbd=${rc[0] - probe.recomposeStart[0]} rkey=${rc[1] - probe.recomposeStart[1]} " +
+                    "rcand=${rc[2] - probe.recomposeStart[2]} rlift=${rc[3] - probe.recomposeStart[3]} " +
                     "layoutdraw=${us(t[6] - t[5])} render=${us(done - t[6])} gpu=${us(gpu)} " +
                     "total=${us(done - probe.touchEvent)} dropped=$dropped"
             }

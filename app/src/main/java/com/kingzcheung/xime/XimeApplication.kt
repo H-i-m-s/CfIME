@@ -47,11 +47,13 @@ class XimeApplication : Application(), ImageLoaderFactory {
     
     override fun onCreate() {
         super.onCreate()
+        com.kingzcheung.xime.perf.StartupProbe.mark("Application.onCreate 开始")
 
         FileLogger.fileHeader = com.kingzcheung.xime.platform.AndroidPlatform.diagnosticHeader(
             "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         )
         FileLogger.init(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("日志")
         // 语音、联想、文字识别进程也记崩溃：以前只有主进程登记，模型进程闪退时日志里什么都没有。
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -67,6 +69,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
         val processName = getProcessName()
         if (processName != packageName) return
         SettingsPreferences.initializeIncognitoForVersion(this, BuildConfig.VERSION_CODE)
+        com.kingzcheung.xime.perf.StartupProbe.mark("设置与外观偏好")
         // 上次为什么结束（被划掉、被清理、崩溃）写进日志，见 LastProcessExit。问系统要走一次跨进程调用，放后台。
         if (com.kingzcheung.xime.platform.AndroidPlatform.processExitReasons) applicationScope.launch {
             com.kingzcheung.xime.platform.LastProcessExit.log(this@XimeApplication)
@@ -86,8 +89,10 @@ class XimeApplication : Application(), ImageLoaderFactory {
         com.kingzcheung.xime.model.DeviceDefaults.initialize(this)
         // 网上模型目录存在本机的那份（没联网读过时没有，不花时间）：先于词库准备、自动更新认出已换上的新版模型。
         runCatching { com.kingzcheung.xime.model.ModelManager.loadCachedRemote(this) }
+        com.kingzcheung.xime.perf.StartupProbe.mark("设备默认与模型目录")
         com.kingzcheung.xime.settings.LanguagePreferences.initialize(this)
         com.kingzcheung.xime.update.AppUpdater.init(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("更新检查")
         com.kingzcheung.xime.ui.theme.VisualStyles.current = SettingsPreferences.getVisualStyle(this)
         com.kingzcheung.xime.ui.theme.KeyShapes.current = SettingsPreferences.getKeyShape(this)
         com.kingzcheung.xime.ui.theme.IconAppearance.reload(this)
@@ -98,6 +103,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
             FileLogger.e(TAG, "Unable to synchronize launcher icon", e)
         }
         AppFonts.initialize(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("主题、图标与字体")
 
         val isDebug = BuildConfig.DEBUG
         PluginManager.configStoreFactory =
@@ -143,6 +149,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
             // 日语也是插件（11-11）：开着日语的老用户升级时自动装上，轻量版缺的引擎马上补下载。
             com.kingzcheung.xime.settings.JapanesePlugin.migrateOnce(this@XimeApplication)
         }
+        com.kingzcheung.xime.perf.StartupProbe.mark("插件")
         // 轻量版不带生僻字手写模板（1.16）：下过手写模型的老用户升级后马上补下。
         applicationScope.launch {
             runCatching { com.kingzcheung.xime.handwriting.HandwritingRarePack.migrateOnce(this@XimeApplication) }
@@ -150,6 +157,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
         }
         
         ExtensionManager.initialize(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("扩展")
 
         // 从 xime.yaml 加载配色方案
         KeyboardThemes.initFromConfig(this)
@@ -161,12 +169,14 @@ class XimeApplication : Application(), ImageLoaderFactory {
         SettingsPreferences.defaultDarkMode = KeysConfigHelper.loadDefaultDarkMode(this)
         SettingsPreferences.applyForkThemeDefaults(this)
         SettingsPreferences.migrateSttUseLocalOnce(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("配色方案")
 
         // 初始化模型运行时（内存管理 + 生命周期）
         ModelRuntime.attach(this)
 
         com.kingzcheung.xime.model.DefaultModelInstaller.start(this)
         preInitializeRimeEngine()
+        com.kingzcheung.xime.perf.StartupProbe.mark("模型运行时与引擎预启")
     }
     
     private fun preInitializeRimeEngine() {

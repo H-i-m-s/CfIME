@@ -1372,7 +1372,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onCreate() {
+        com.kingzcheung.xime.perf.StartupProbe.mark("服务创建开始")
         super.onCreate()
+        com.kingzcheung.xime.perf.StartupProbe.mark("super.onCreate")
         ImeServiceLiveness.alive = true
         if (BuildConfig.DEV_TOOLS) EnterProbe.service = java.lang.ref.WeakReference(this)
         com.kingzcheung.xime.stats.TypingStats.init(this)
@@ -1400,6 +1402,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 允许 IME 窗口绘制到摄像头挖孔/刘海区域（横屏时背景覆盖全屏）
         window.window?.attributes?.layoutInDisplayCutoutMode =
             android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        com.kingzcheung.xime.perf.StartupProbe.mark("窗口准备")
         savedStateRegistryController.performRestore(null)
         window.window?.decorView?.setViewTreeLifecycleOwner(this)
         window.window?.decorView?.setViewTreeSavedStateRegistryOwner(this)
@@ -1410,6 +1413,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         FileLogger.init(this)
         // 「我的短语」里没填编码的按读音进候选：读音表在后台先读进来，第一次按键才不用等。
         NoCodePhrases.warm(this)
+        com.kingzcheung.xime.perf.StartupProbe.mark("短语读音表")
         // processAgeMs near 0: the process was started for this keyboard (killed while hidden, a cold load).
         // A large value: only the service was recreated, and the resident engine needs no reload.
         FileLogger.w(TAG, "XimeInputMethodService created processAgeMs=" +
@@ -1427,9 +1431,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         FileLogger.i(TAG, "Platform: ${AndroidPlatform.summary()}")
         
         feedbackManager.initialize()
+        com.kingzcheung.xime.perf.StartupProbe.mark("振动初始化")
         
         loadDarkModePreference()
         registerSharedPrefsListener()
+        com.kingzcheung.xime.perf.StartupProbe.mark("偏好监听")
         
         serviceScope.launch {
             SchemaManager.enabledSchemasChanged.collect {
@@ -1462,6 +1468,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             keyboardViewModel.emojiSearchVisible.collect { applyEmojiSearchInput(it) }
         }
         initRimeEngine()
+        com.kingzcheung.xime.perf.StartupProbe.mark("引擎启动")
         
         serviceScope.launch(Dispatchers.IO) {
             try {
@@ -1476,6 +1483,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 FileLogger.e(TAG, "Initialization failed: ${e.message}")
             }
         }
+        com.kingzcheung.xime.perf.StartupProbe.mark("服务创建完成")
     }
     
     private fun initSpeechRecognition() {
@@ -2526,6 +2534,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     override fun onCreateInputView(): View {
+        com.kingzcheung.xime.perf.StartupProbe.mark("创建键盘视图开始")
         keyboardContainer = VoiceKeyboardContainer(
             context = this,
             acceptTouchDown = { downTime ->
@@ -3563,6 +3572,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
         applyWindowBackground()
 
+        com.kingzcheung.xime.perf.StartupProbe.mark("创建键盘视图完成")
         return keyboardContainer
     }
 
@@ -4413,6 +4423,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private var lastStartWantedNumberPanel: Boolean? = null
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        com.kingzcheung.xime.perf.StartupProbe.mark("onStartInput")
         endGlidePreview()
         super.onStartInput(attribute, restarting)
         digitSeparatorGuess.reset()
@@ -4638,6 +4649,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
     
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        com.kingzcheung.xime.perf.StartupProbe.mark("弹出开始")
         com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowStart()
         super.onStartInputView(info, restarting)
         // #404「打开键盘时退出英文」：每次弹出都查（收起再打开、回到应用时系统不一定再调 onStartInput）。

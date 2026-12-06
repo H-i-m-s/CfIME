@@ -240,6 +240,7 @@ internal object PerfProbe {
         showStartNanos = 0L
         val ms = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
         Log.i(TAG, "键盘弹出 %.1f ms".format(ms))
+        com.kingzcheung.xime.perf.StartupProbe.dump("首帧")
     }
 
     /** 一次按键收尾（绘制提交时）。 */

@@ -154,7 +154,10 @@ class ClipboardManager private constructor(private val context: Context) {
     val images = ClipboardImages.getInstance(context)
 
     private val clipboardListener = AndroidClipboardManager.OnPrimaryClipChangedListener {
-        readClipboard()
+        // 系统这个回调在主线程。读剪贴板是一次跨进程调用，系统忙时这一等能到三十多毫秒，
+        // 而复制往往就发生在打字中间，那一帧的主线程本该在接按键。读到内容之后的处理
+        // （入库、图片准备）本来就在后台线程里做，所以整段一起挪走。
+        scope.launch { readClipboard() }
     }
 
     /**
@@ -295,7 +298,8 @@ class ClipboardManager private constructor(private val context: Context) {
                 }
             }
             if (retries > 0) {
-                Handler(Looper.getMainLooper()).postDelayed({ readClipboard(retries - 1, live) }, 100L)
+                // 重试同样留在后台：放回主线程等于把那次跨进程等待又搬回去一次。
+                scope.launch { kotlinx.coroutines.delay(100L); readClipboard(retries - 1, live) }
             } else {
                 Log.w(TAG, "Failed to read clipboard after all retries")
             }
@@ -345,8 +349,9 @@ class ClipboardManager private constructor(private val context: Context) {
     /** 从这时起的复制都该由监听读到；没读到的就是漏了（无痕开关一变就从那时重新算，开着无痕时的复制不补）。 */
     @Volatile private var listeningSince = Long.MAX_VALUE
     /** 弹出键盘时为哪一条复制补读过、补读了几次。 */
-    private var openTriedClip = -1L
-    private var openTries = 0
+    /** 补读次数的两个状态：现在读写都可能落在不同的后台线程上，标成可见，免得一个线程看不到另一个线程刚写的值。 */
+    @Volatile private var openTriedClip = -1L
+    @Volatile private var openTries = 0
 
     /**
      * 弹出键盘时补看一眼，只为补上键盘进程不在时的复制。先只看描述（复制时间、类型、标签），
@@ -372,20 +377,23 @@ class ClipboardManager private constructor(private val context: Context) {
             if (!openCheckDue(lastOpenCheckAt, now)) return
             lastOpenCheckAt = now
         }
-        val description = runCatching { androidClipboardManager.primaryClipDescription }.getOrNull() ?: return
-        val timestamp = description.timestamp
-        if (timestamp != openTriedClip) { openTriedClip = timestamp; openTries = 0 }
-        // 打开剪贴板面板就是要看刚复制的：不受弹出键盘的补读次数限制，读过的照样不再读。
-        if (openTries >= OPEN_READ_TRIES && !boardOpened) return
-        val plainText = (0 until description.mimeTypeCount).all {
-            description.getMimeType(it) == ClipDescription.MIMETYPE_TEXT_PLAIN || description.getMimeType(it) == ClipDescription.MIMETYPE_TEXT_HTML
-        }
-        if (shouldReadOnOpen(timestamp, lastReadClipTimestamp, System.currentTimeMillis(),
-                smsCode = description.label == VerificationCodeSmsReceiver.CLIP_LABEL, plainText = plainText,
-                missed = timestamp >= listeningSince)
-        ) {
-            openTries++
-            readClipboard(retries = 0, live = false)
+        // 读描述同样要跨进程。判定本身很快，但下面很可能接着读内容，整段一起交给后台。
+        scope.launch {
+            val description = runCatching { androidClipboardManager.primaryClipDescription }.getOrNull() ?: return@launch
+            val timestamp = description.timestamp
+            if (timestamp != openTriedClip) { openTriedClip = timestamp; openTries = 0 }
+            // 打开剪贴板面板就是要看刚复制的：不受弹出键盘的补读次数限制，读过的照样不再读。
+            if (openTries >= OPEN_READ_TRIES && !boardOpened) return@launch
+            val plainText = (0 until description.mimeTypeCount).all {
+                description.getMimeType(it) == ClipDescription.MIMETYPE_TEXT_PLAIN || description.getMimeType(it) == ClipDescription.MIMETYPE_TEXT_HTML
+            }
+            if (shouldReadOnOpen(timestamp, lastReadClipTimestamp, System.currentTimeMillis(),
+                    smsCode = description.label == VerificationCodeSmsReceiver.CLIP_LABEL, plainText = plainText,
+                    missed = timestamp >= listeningSince)
+            ) {
+                openTries++
+                readClipboard(retries = 0, live = false)
+            }
         }
     }
 

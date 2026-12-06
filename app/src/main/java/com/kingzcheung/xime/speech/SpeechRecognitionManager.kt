@@ -959,10 +959,12 @@ class SpeechRecognitionManager(
             }
             if (stopDeadlineNs == 0L) {
                 stopDeadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(tailMs)
-                // 兜底：底层读取万一阻塞超过尾音窗口，到点也强制关麦，不让它一直占着。
-                mainHandler.postDelayed({
+                // 兜底：底层读取万一阻塞超过尾音窗口（比如设备不再送帧），到点也强制关麦，不让它一直占着。
+                // 用独立线程而不是主线程排队：键盘已收起、主线程正忙时，这一下不能晚。
+                Thread({
+                    try { Thread.sleep(tailMs + 40) } catch (_: InterruptedException) { return@Thread }
                     if (stopDeadlineNs != 0L && !stopRequested) forceStopAudio()
-                }, tailMs + 40)
+                }, "AsrStopTail").start()
             }
         }
 

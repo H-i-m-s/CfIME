@@ -74,6 +74,18 @@ class FeedbackManager(private val context: Context) {
     @Volatile
     private var hapticProfile: HapticProfile = HapticProfile(HapticChannel.SYSTEM, null)
 
+    /**
+     * 厂商通道下发振动用的线程。
+     *
+     * 跨进程发振动是同步的：主线程把请求发给触感服务后要等它返回，系统忙时这一等能到几十毫秒，
+     * 而它正好踩在按键链路最前端（真机堆栈：触感服务调用占了三三十七毫秒，整笔按键因此推到一百毫秒）。
+     * 不依赖 View 的厂商通道改在这里发，主线程发完就回。
+     * 单线程：连删是连续多下，顺序得稳；并发发出去会让节奏乱掉。
+     */
+    private val hapticExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "key-haptic").apply { isDaemon = true }
+    }
+
     /** 厂商通道的档位（1..tune 的档数）。小米是连续强度，不看这两个值，靠 pressAmplitude。 */
     private var pressLevel: Int = 2
     private var longPressLevel: Int = 2
@@ -508,7 +520,21 @@ class FeedbackManager(private val context: Context) {
                 // 而 useLong 只表示「用户明确调过长按时长或振幅」，没调过时连删的时长仍跟按下一致。
                 val level = if (longPress || deleteRepeat) longPressLevel else pressLevel
                 // 只有小米把 intensity 当连续强度用，其余四家忽略它（各自的 handle 只认 level）。
-                if (handle.play(view, level, amplitude)) return
+                if (handle.requiresMainThread) {
+                    // 魅族那条走 View 的私有触感，只能在主线程发。
+                    if (handle.play(view, level, amplitude)) return
+                } else {
+                    // 厂商波形下发是同步的跨进程调用：主线程发出去要等触感服务返回，系统忙时这一等到几十毫秒。
+                    // 交给自备线程发，主线程立刻回来。万一后台那次没发出去，在同一线程兜底震一下，
+                    // 不把这一下的反馈整个丢掉。
+                    hapticExecutor.execute {
+                        val sent = runCatching { handle.play(null, level, amplitude) }.getOrDefault(false)
+                        if (!sent) runCatching {
+                            vibratePrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, amplitude)
+                        }
+                    }
+                    return
+                }
                 // 这一下没发出去（ROM 改了类或签名、魅族没有可用的 View）就当次降级到原链路；
                 // 不清 vendorHandleCache，免得一次偶发失败把整条通道永久废掉。
             }

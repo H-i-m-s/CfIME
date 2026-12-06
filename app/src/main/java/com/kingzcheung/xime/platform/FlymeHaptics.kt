@@ -48,6 +48,9 @@ internal object FlymeHaptics {
 /** 没有可缓存的系统服务，句柄只是把档位翻译成编号；没有 View 就发不出去。 */
 internal class FlymeHapticHandle : VendorHapticHandle {
 
+    // Flyme 的触感经由 View 下发，只能在主线程调，不能放到后台线程。
+    override val requiresMainThread: Boolean get() = true
+
     override fun play(view: View?, level: Int, intensity: Int): Boolean {
         // 这条通道走的就是 View 的私有触感，没有 View 只能返回 false 让调用方降级。
         val target = view ?: return false

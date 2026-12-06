@@ -23,6 +23,15 @@ internal interface VendorHapticHandle {
      */
     fun play(view: View?, level: Int, intensity: Int): Boolean
 
+    /**
+     * 是否必须在主线程发。魅族那条走的是 View 的私有触感，只能在主线程调；
+     * 其余几家都是跨进程直发（反射到厂商类，最终落 Vibrator），与线程无关。
+     *
+     * 跨进程发振动是同步的：主线程发出去后要等触感服务返回，系统忙的时候这一等能到几十毫秒，
+     * 而它正好在按键链路最前端。对于不依赖 View 的通道，把它交给自备线程发，主线程就不必等。
+     */
+    val requiresMainThread: Boolean get() = false
+
     fun release()
 }
 

@@ -53,11 +53,24 @@ class EnglishPhrasesTest {
     }
 
     @Test
+    fun upperCaseCodeMatchesLowerCaseInput() {
+        // 编码存成大写也算：打小写、打大写都命中，存下来的是小写，显示的内容照原样。
+        val coded = listOf(DictEntry("洪金宝", "HJB"), DictEntry("Hello World", "HW", 5))
+        val full = PhraseMatchPreferences.FULL
+        assertEquals(listOf("洪金宝"), EnglishPhrases.matching("hjb", coded, 3))
+        assertEquals(listOf("Hello World"), EnglishPhrases.matching("HW", coded, 2))
+        assertEquals(listOf("Hello World"), EnglishPhrases.matching("hw", coded, full))
+        // 内容和打的字母大小写不同也算同一串：不重复给。
+        assertEquals(emptyList<String>(), EnglishPhrases.matching("helloworld", listOf(DictEntry("HelloWorld", "HelloWorld")), full))
+    }
+
+    @Test
     fun keepsOnlyLetterCodesFromThePhraseFile() {
         val file = File.createTempFile("custom_phrase", ".txt")
         try {
-            file.writeText("我的邮箱\tyx\t5\n13800138000\t138\n混合\ta1\n第一行\u2028第二行\tdz\n")
-            assertEquals(listOf("yx"), EnglishPhrases.phrases(file).map { it.code })
+            file.writeText("我的邮箱\tyx\t5\n13800138000\t138\n混合\ta1\n第一行\u2028第二行\tdz\n大写编码\tHW\t5\n")
+            // 大写编码也收，收进来统一是小写；数字和字母混排的编码不归英文这条管。
+            assertEquals(listOf("yx", "hw"), EnglishPhrases.phrases(file).map { it.code })
         } finally {
             file.delete()
         }

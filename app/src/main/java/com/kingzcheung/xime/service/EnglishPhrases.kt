@@ -26,19 +26,22 @@ internal object EnglishPhrases {
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, on).apply()
     }
 
-    private fun isCodeLetter(c: Char) = c in 'a'..'z'
+    private fun isCodeLetter(c: Char) = c in 'a'..'z' || c in 'A'..'Z'
 
     /**
      * 编码以 [typed]（不分大小写）开头、且打够门槛的短语：按权重、再按表里的先后；和打的字母本身一样的不给。
-     * 门槛 [minTyped] 按这条短语自己的编码长度算，见 [PhraseMatchPreferences.reached]。
+     * 编码里的大写按小写比：存成 `HW` 的短语，打 `hw` 也命中。门槛 [minTyped] 按这条短语自己的编码长度算，
+     * 见 [PhraseMatchPreferences.reached]。
      */
     fun matching(typed: String, phrases: List<DictEntry>, minTyped: Int): List<String> {
         if (typed.isEmpty() || typed.any { it !in 'a'..'z' && it !in 'A'..'Z' }) return emptyList()
         val code = typed.lowercase()
         return phrases.withIndex()
             .filter { (_, e) ->
-                e.code.length >= code.length && e.code.startsWith(code) && e.word.isNotBlank() && e.word != typed &&
-                    PhraseMatchPreferences.reached(code.length, e.code.length, minTyped)
+                val phraseCode = e.code.lowercase()
+                phraseCode.length >= code.length && phraseCode.startsWith(code) && e.word.isNotBlank() &&
+                    !e.word.equals(typed, ignoreCase = true) &&
+                    PhraseMatchPreferences.reached(code.length, phraseCode.length, minTyped)
             }
             .sortedWith(compareBy<IndexedValue<DictEntry>>({ -(it.value.weight ?: 0) }, { it.index }))
             .map { it.value.word }.distinct().take(LIMIT)
@@ -54,7 +57,7 @@ internal object EnglishPhrases {
 
     @Volatile private var cache: Pair<Stamp, List<DictEntry>>? = null
 
-    /** 编码全是字母的单行短语。文件没变（修改时间和大小）不重读。不要在主线程调用。 */
+    /** 编码全是字母（大小写都算）的单行短语，编码统一按小写存。文件没变（修改时间和大小）不重读。不要在主线程调用。 */
     fun phrases(context: Context): List<DictEntry> = phrases(PersonalDictManager.getCustomPhraseFile(context, null))
 
     internal fun phrases(file: File): List<DictEntry> {
@@ -62,9 +65,13 @@ internal object EnglishPhrases {
         cache?.takeIf { it.first == stamp }?.let { return it.second }
         val entries = if (!file.isFile) emptyList() else runCatching {
             PersonalDictManager.parseStableDbEntries(file.readText(Charsets.UTF_8))
-        }.getOrDefault(emptyList()).filter { e ->
-            e.code.isNotEmpty() && e.code.all(::isCodeLetter) && com.kingzcheung.xime.settings.PhraseLineBreaks.STORED !in e.word
-        }
+        }.getOrDefault(emptyList())
+            .filter { e ->
+                e.code.isNotEmpty() && e.code.all(::isCodeLetter) &&
+                    com.kingzcheung.xime.settings.PhraseLineBreaks.STORED !in e.word
+            }
+            // 编码里的大小写不影响匹配：存成 HW 的短语就是 hw，打 hw、HW 都命中。显示的内容照原样留。
+            .map { if (it.code.any { c -> c.isUpperCase() }) it.copy(code = it.code.lowercase()) else it }
         cache = stamp to entries
         return entries
     }

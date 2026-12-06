@@ -120,6 +120,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("rareCharacters", 4)
     inputs.property("datetimeHints", 2)
     inputs.property("symbolNames", 1)
+    inputs.property("chemicalFormulas", 1)
     inputs.property("greekLetters", 1)
     inputs.property("unicodeCodes", 2)
     inputs.property("doublePinyinSentences", 1)
@@ -739,6 +740,12 @@ val prepareChineseDictionaries by tasks.registering {
             "\n    - simplifier@cyime_symbols\n    - simplifier@traditionalize")
             .also { check(it.split("\n    - simplifier@cyime_symbols\n").size == 2) { "Upstream traditionalize filter changed" } } +
             "\ncyime_symbols:\n  option_name: cyime_symbol_names\n  opencc_config: cyime_symbols.json\n  inherit_comment: false\n"
+        // 化学式 (default off, Rime option cyime_chemical_formulas): 硫酸亚铁 is followed by FeSO₄, 高锰酸钾 by KMnO₄.
+        // Table assets/rime_chinese/opencc/cyime_chemistry.json, shared with the nine-key, 14-key and Zhuyin schemas.
+        fun withChemicalFormulas(schema: String) = schema.replace("\n    - simplifier@traditionalize",
+            "\n    - simplifier@cyime_chemistry\n    - simplifier@traditionalize")
+            .also { check(it.split("\n    - simplifier@cyime_chemistry\n").size == 2) { "Upstream traditionalize filter changed" } } +
+            "\ncyime_chemistry:\n  option_name: cyime_chemical_formulas\n  opencc_config: cyime_chemistry.json\n  inherit_comment: false\n"
         // 打希腊字母名出希腊字母 (default off, Rime option cyime_greek_letters): xita, pi, alpha put θ Θ, π Π, α Α third,
         // after every reordering filter (acronym, single syllable) so the first two candidates stay; skipped while off.
         fun withGreekLetters(schema: String) = schema.replace("\n    - simplifier@traditionalize",
@@ -919,7 +926,7 @@ val prepareChineseDictionaries by tasks.registering {
             // A mixed word's syllable (B站 = Bzhan, cyime_mixed above) is typed in lowercase.
             .replace(vuRule, vuRule + "    - abbrev/^(.*[A-Z].*)\$/\\L\$1/\n")
             .also { check(it.split(vuRule).size == 2) { "Upstream v/u spelling rules changed" } }
-            .let { withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it)))) } +
+            .let { withUserPhraseForms(withGreekLetters(withChemicalFormulas(withSymbolNames(withDatetimeHints(it))))) } +
             "\ncyime:\n  candidate_policy: true\n" +
             // 26-key ranking by the nine-key word n-gram model (docs/development/pinyin26-word-model-20261018.md):
             // same decoder and model file; initials are not penalized (a letter names its initial, unlike a
@@ -1201,7 +1208,7 @@ val prepareChineseDictionaries by tasks.registering {
             .lineSequence().filterNot { it.contains("- lua_translator@*force_gc") }
             .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_en_memory") else sequenceOf(it) }
             .joinToString("\n")
-            .let { withUserPhraseForms(withGreekLetters(withSymbolNames(withDatetimeHints(it)))) }
+            .let { withUserPhraseForms(withGreekLetters(withChemicalFormulas(withSymbolNames(withDatetimeHints(it))))) }
             // 生僻字 also for double pinyin (GitHub #72, same default-off switch): the Lua translator maps the two keys
             // through this scheme's preedit_format; DoublePinyinScheme copies both lines into every generated scheme.
             .let { schema ->

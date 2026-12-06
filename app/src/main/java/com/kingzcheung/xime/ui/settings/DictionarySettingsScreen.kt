@@ -38,7 +38,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.material3.TextButton
@@ -243,15 +242,15 @@ private fun CustomPhraseTabContent(
             }
         }
         // 固定的词：长按候选「固定」「固定在第 N 位」的，和短语填了第几位的。同一份 cyime_pins.txt，在这里能取消。
-        // 同一个词在几个键盘下各存一条，列表里合成一行、编码并排；点行看逐条，右边的开关整个词一起取消。
+        // 同一个词在几个键盘下各存一条，列表里合成一行、编码并排；点行看逐条，右边的取消固定把整个词一起取消。
         if (!uiState.isLoading && pinnedGroups.isNotEmpty()) {
             item(key = "pins_title") { SettingsGroupTitle("固定的词", Modifier.padding(top = 12.dp)) }
             itemsIndexed(pinnedGroups, key = { _, group -> "pin_${group.word}" }) { row, group ->
                 SettingsGroupRow(row, pinnedGroups.size) {
                     SettingsListRow(PhraseLineBreaks.shown(group.word), "编码 ${group.codeText}",
                         Modifier.clickable { detailWord = group.word }) {
-                        // 行在就是这个词还固定着：开关状态恒为开，拨一下把这个词在所有编码下的固定一起取消。
-                        Switch(checked = true, onCheckedChange = { viewModel.stageUnpin(group.pins) })
+                        // 一行是一个词：这里的取消固定把这个词在所有编码下的固定一起取消，3 秒内能撤回。
+                        TextButton(onClick = { viewModel.stageUnpin(group.pins) }) { Text("取消固定") }
                     }
                 }
             }

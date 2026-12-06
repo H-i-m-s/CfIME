@@ -252,6 +252,10 @@ private fun CandidatePageContent(
     // 九键输入/选择态：左栏显示音节拼音候选（与键盘左栏同源同点击）；空闲态回落符号列表
     val railItems = state.railPinyinOptions.ifEmpty { railSymbols }
     val isPinyinRail = state.railPinyinOptions.isNotEmpty()
+    // 读音条自己的滚动位置：换了一套音节（第一个选完、出第二个）就从第一条开始，
+    // 不留在上一套滚到的位置（12-06：选完末项看不到新音节的首项）。
+    val railListState = remember(railItems, state.railSyllableStart) { LazyListState() }
+    LaunchedEffect(railItems) { railListState.scrollToItem(0) }
     // 中间候选区滚动；翻页 = 滚动一屏
     val listState = remember { LazyListState() }
     LaunchedEffect(state.engineRevision, state.singleCharFilter) {
@@ -344,7 +348,7 @@ private fun CandidatePageContent(
                                 (railListHeightPx / 4).coerceAtLeast(1).toDp()
                             }
                             LazyColumn(modifier = Modifier.fillMaxSize(),
-                                state = remember(railItems, state.railSyllableStart) { LazyListState() }) {
+                                state = railListState) {
                                 itemsIndexed(railItems, key = { index, item ->
                                     "$isPinyinRail:${state.railSyllableStart}:$index:$item"
                                 }) { index, item ->

@@ -223,6 +223,8 @@ internal fun remainingSentenceSyllables(
  *
  * 没有加 @Stable / @Immutable，稳定性先交给编译器自己推断。
  */
+private class PendingSyllableEdit(val owner: com.kingzcheung.xime.rime.PinyinSyllableChoices, var deletes: Int)
+
 private data class CandidateBarSources(
     val candidateState: State<CandidateState>,
     val glideRimePreview: State<RimeProcessResult?>,
@@ -4332,19 +4334,94 @@ private fun ExpandedCandidatePage(
         state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
         state.inputProfile.capabilities.editablePinyin && candidateState.value.isComposing
     val merged14 = state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
-    var syllableChoices by remember(state.inputSessionId, state.currentSchemaId, merged14) {
+    // 选音和撤销已经返回新一版读音时留到下一帧：换码后旧快照不再暴露，退格也不会误删原码。
+    var syllableSnapshot by remember(state.inputSessionId, state.currentSchemaId, merged14, canChooseSyllable) {
         mutableStateOf<com.kingzcheung.xime.rime.PinyinSyllableChoices?>(null)
     }
+    val syllableChoices = syllableSnapshot?.takeIf { it.engineRevision == syllableRevision }
+    // 查询简拼读音时既不露出会直接上屏的符号，也不沿用上一次输入的可点选项。
+    var syllablePending by remember(state.inputSessionId, state.currentSchemaId, merged14, syllableRevision, canChooseSyllable) {
+        mutableStateOf(canChooseSyllable && syllableSnapshot?.engineRevision != syllableRevision &&
+            callbacks.onRequestPinyinSyllables != null)
+    }
     var syllableRequest by remember { mutableIntStateOf(0) }
+    var pendingEdit by remember { mutableStateOf<PendingSyllableEdit?>(null) }
+    DisposableEffect(state.inputSessionId, state.currentSchemaId, merged14, canChooseSyllable) {
+        onDispose { pendingEdit = null }
+    }
+    fun currentSyllable(owner: com.kingzcheung.xime.rime.PinyinSyllableChoices): Boolean {
+        val current = candidateState.value
+        return current.isComposing && owner.inputSessionId == state.inputSessionId &&
+            owner.schemaId == state.currentSchemaId &&
+            owner.engineRevision == current.engineRevision && owner.inputText == current.inputText
+    }
+
+    /**
+     * 一次读音编辑：[index] 为空表示撤销。同一刻只发一次，连按退格累加到这次编辑的删除次数上，
+     * 等它回来按最新的锁定数接着处理；换码或换输入框之后到达的回复直接丢掉。
+     */
+    fun editSyllable(owner: com.kingzcheung.xime.rime.PinyinSyllableChoices, index: Int?, deletes: Int = 0) {
+        val edit = PendingSyllableEdit(owner, deletes)
+        pendingEdit = edit
+        fun finish(updated: com.kingzcheung.xime.rime.PinyinSyllableChoices?, notConsumed: Boolean = false) {
+            if (pendingEdit !== edit) return
+            pendingEdit = null
+            // 选音被拒（回复空）时原快照仍有效；换码后才到达的失败回调不能触发普通删除。
+            val next = updated ?: owner
+            if (!currentSyllable(next)) return
+            syllableSnapshot = next
+            if (owner.inputText != next.inputText) return
+            if (notConsumed) edit.deletes++
+            if (edit.deletes == 0) return
+            if (!notConsumed && next.chosen > 0 && callbacks.onUndoPinyinSyllable != null) {
+                editSyllable(next, null, edit.deletes - 1)
+            } else {
+                repeat(edit.deletes) { if (currentSyllable(next)) callbacks.onKeyPress("delete", false) }
+            }
+        }
+        if (index != null) callbacks.onSelectPinyinSyllable?.invoke(owner, index) { finish(it) }
+        else callbacks.onUndoPinyinSyllable?.invoke(owner, { finish(null, notConsumed = true) }) { finish(it) }
+    }
     LaunchedEffect(canChooseSyllable, syllableRevision, state.inputSessionId, state.currentSchemaId, merged14) {
         val request = ++syllableRequest
-        if (!canChooseSyllable) syllableChoices = null
-        else callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
-            if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision)
-                syllableChoices = choices
+        if (pendingEdit?.owner?.engineRevision != syllableRevision) pendingEdit = null
+        if (syllablePending) callbacks.onRequestPinyinSyllables?.invoke(syllableRevision) { choices ->
+            if (request == syllableRequest && candidateState.value.engineRevision == syllableRevision) {
+                syllableSnapshot = choices
+                syllablePending = false
+            }
         }
         try { kotlinx.coroutines.awaitCancellation() }
         finally { if (request == syllableRequest) syllableRequest++ }
+    }
+
+    /** 展开页退格：有笔画先退笔画；九键走 T9 撤销；其余先撤销最后选的读音，真的没东西可撤才删字。 */
+    fun deleteInExpandedPage() {
+        if (candidateStrokeChars.value.isNotEmpty()) {
+            candidateStrokeChars.value = candidateStrokeChars.value.dropLast(1)
+            return
+        }
+        if (isT9Layout) {
+            t9Controller.onDeleted { result ->
+                when (result) {
+                    T9InputController.DeleteResult.UNDO_COMMIT -> t9Controller.clearRimeAndResend()
+                    T9InputController.DeleteResult.NOT_CONSUMED -> callbacks.onKeyPress("delete", false)
+                    else -> {}
+                }
+            }
+            return
+        }
+        val snapshot = syllableSnapshot
+        val edit = pendingEdit
+        if (edit != null && edit.owner.letterGroup == null && currentSyllable(edit.owner)) {
+            // 上一次编辑还没回来：这一下排到同一次编辑后面，等它返回最新的锁定数再接。
+            edit.deletes++
+        } else if (snapshot != null && snapshot.chosen > 0 && currentSyllable(snapshot) &&
+            callbacks.onUndoPinyinSyllable != null) {
+            editSyllable(snapshot, null)
+        } else {
+            callbacks.onKeyPress("delete", false)
+        }
     }
     val railPinyinOptions =
         if (isT9Layout) t9Controller.firstOptions.map { it.pinyin }
@@ -4434,8 +4511,11 @@ private fun ExpandedCandidatePage(
             keyBackgroundColor = keyBgColor,
             bottomPaddingDp = renderedBottomPaddingDp,
             singleCharFilter = singleCharFilter,
-            railSymbols = if (sentenceEdit != null || canChooseSyllable && merged14) emptyList() else customRailSymbols?.takeIf { it.isNotEmpty() },
+            // 读音在查、还没答复之前不摆符号：「？」「！」这些是「没有读音」的占位，不是「还没问到」。
+            railSymbols = if (sentenceEdit != null || syllablePending || canChooseSyllable && merged14) emptyList() else customRailSymbols?.takeIf { it.isNotEmpty() },
             railPinyinOptions = if (sentenceEdit != null) sentenceOptions.map { it.pinyin } else railPinyinOptions,
+            // 读音条从哪个音节开始：选完一个音节、列表换成下一个音节时这里变，列表才回顶部。
+            railSyllableStart = syllableChoices?.options?.firstOrNull()?.start,
             railPinyinNear = railPinyinNear,
             choosingMergedLetter = syllableChoices?.letterGroup != null,
             railSelectedPinyinIndex = if (sentenceEdit != null) sentenceOptions.indexOfFirst { it.selected } else railSelectedPinyinIndex,
@@ -4514,11 +4594,9 @@ private fun ExpandedCandidatePage(
                     }
                 } else {
                     val snapshot = syllableChoices
-                    if (snapshot != null && snapshot.engineRevision == candidateState.value.engineRevision) {
-                        val request = syllableRequest
-                        callbacks.onSelectPinyinSyllable?.invoke(snapshot, index) { updated ->
-                            if (request == syllableRequest) syllableChoices = updated
-                        }
+                    if (snapshot != null && currentSyllable(snapshot) && pendingEdit == null &&
+                        callbacks.onSelectPinyinSyllable != null) {
+                        editSyllable(snapshot, index)
                     }
                 }
             },
@@ -4532,42 +4610,7 @@ private fun ExpandedCandidatePage(
                     callbacks.onCommitText?.invoke(text)
                 }
             },
-            onDelete = {
-                // 有笔画时退格先退最后一笔：画错了要能退，不能把正打着拼音的字删了。
-                // 退到没有笔画，筛选自己就恢复完整（筛选和空格的结论都按空串处理）。
-                if (candidateStrokeChars.value.isNotEmpty()) {
-                    candidateStrokeChars.value = candidateStrokeChars.value.dropLast(1)
-                } else if (isT9Layout) {
-                    // 与九键键盘本体退格键（T9KeyboardLayout.handleDelete）
-                    // 完全同路径：T9 撤销模型（删未分配数字/撤销左栏选择/
-                    // 撤销上屏），buffer→rime 经 FlushRimeInput 同步；
-                    // 引擎不消费时才转服务层普通删除。此前直接走
-                    // onKeyPress("delete") 缺 flush，T9 buffer 已回退但
-                    // rime composition 不刷新，表现为连按多次才删掉
-                    t9Controller.onDeleted { result ->
-                        when (result) {
-                            T9InputController.DeleteResult.UNDO_COMMIT ->
-                                t9Controller.clearRimeAndResend()
-                            T9InputController.DeleteResult.NOT_CONSUMED ->
-                                callbacks.onKeyPress("delete", false)
-                            else -> {}
-                        }
-                    }
-                } else {
-                    // 与九键左栏同一规则：选过拼音时，删除键先撤销最后选的那个拼音，没有可撤销的才删字。
-                    val snapshot = syllableChoices
-                    val undo = callbacks.onUndoPinyinSyllable
-                    if (snapshot != null && snapshot.chosen > 0 && undo != null &&
-                        snapshot.engineRevision == candidateState.value.engineRevision) {
-                        val request = syllableRequest
-                        undo(snapshot, { callbacks.onKeyPress("delete", false) }) { updated ->
-                            if (request == syllableRequest) syllableChoices = updated
-                        }
-                    } else {
-                        callbacks.onKeyPress("delete", false)
-                    }
-                }
-            },
+            onDelete = { deleteInExpandedPage() },
             onClearStrokeFilter = clearStrokeFilter,
             onClear = { callbacks.onKeyPress("clear_all", false) },
             onEnter = {

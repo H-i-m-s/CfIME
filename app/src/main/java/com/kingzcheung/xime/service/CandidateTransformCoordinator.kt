@@ -14,6 +14,13 @@ import com.kingzcheung.xime.plugin.core.lua.LuaScriptRuntime
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.RimeProcessResult
+import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.settings.InputMode
+import com.kingzcheung.xime.settings.InputScheme
+import com.kingzcheung.xime.settings.LayoutKind
+import com.kingzcheung.xime.settings.PhraseKind
+import com.kingzcheung.xime.settings.PhraseLineBreaks
+import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import com.kingzcheung.xime.util.FileLogger
 
@@ -128,7 +135,9 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         val contacts = withContacts(transformed, inputText, preedit, engineCandidates, firstPage)
         val glide = glideAlternatives.inject(contacts, inputText, engineCandidates, firstPage,
             state.currentSchemaId, state.inputSessionId)
-        return withChinesePhrases(glide, inputText, preedit, engineCandidates, firstPage, asciiMode)
+        val chinese = withChinesePhrases(glide, inputText, preedit, engineCandidates, firstPage, asciiMode)
+        // 英文单词方案（字母先进组字区）也要能出短语：两者语言互斥，先后不影响结果。
+        return withEnglishWordPhrases(chinese, inputText, preedit, engineCandidates, firstPage, asciiMode)
     }
 
     /** 中文滑行这一笔的备选，见 [GlideAlternatives]。 */
@@ -210,6 +219,68 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         if (phrases.isEmpty()) return transformed
         // 候选与动作必须等长：没有变换时按引擎原索引补齐。有变换但动作对不上（不该发生）就不插，
         // 不拿猜测的引擎索引去代替它。插进去的这几条是插件候选（engineIndex = -1）。
+        val actions = transformed?.actions ?: base.indices.map { CandidateAction.engine(it) }
+        if (actions.size != base.size) return transformed
+        return CandidateTransformResult(
+            base.take(1) + phrases.map { RimeCandidate(it, "") } + base.drop(1),
+            actions.take(1) + phrases.map { CandidateAction.plugin(it) } + actions.drop(1),
+        )
+    }
+
+    /**
+     * 「我的短语」里编码是字母的英文短语（见 [EnglishPhrases]）：在英文单词方案里（字母先进组字区，
+     * 不逐个上屏），打的这串字母对得上某条短语的编码时，紧跟首选插进候选，点一下把这串字母换成短语。
+     * 没填编码的短语按字面消耗命中（见 [NoCodePhrases.matchingLiteral]），两类合起来最多 [ChinesePhrases.LIMIT] 条。
+     * 编码短语受「英文出短语」开关管（默认关）；无编码短语是用户自己写的，不受那个开关管——与英文直接输入那条同义。
+     * 只在首页、英文单词方案、26 键、非密码框里给；最近剪贴板、计算器、拆字这些别的候选来源不插。
+     * 首选位置绝不让出来：空格上屏取首项、标点提交、数字选词都还按原来那一条走。
+     */
+    private fun withEnglishWordPhrases(
+        transformed: CandidateTransformResult?,
+        inputText: String,
+        preedit: String,
+        engineCandidates: List<RimeCandidate>,
+        firstPage: Boolean,
+        asciiMode: Boolean,
+    ): CandidateTransformResult? {
+        if (asciiMode || !firstPage) return transformed
+        if (isT9Schema(service.uiState.value.currentSchemaId)) return transformed
+        val state = service.uiState.value
+        val profile = state.inputProfile
+        if (profile.language != InputLanguage.ENGLISH || profile.scheme != InputScheme.WORDS ||
+            profile.mode != InputMode.KEYBOARD || profile.layout.kind != LayoutKind.ALPHABETIC) return transformed
+        // 编码只认字母，取法和中文那条一样（优先原始键入，空时退回 preedit，小写化）。
+        // 撇号、连字符、数字不是这个方案的编码口：含这些的整条放弃，不拿半截去比。
+        val source = inputText.takeIf { it.isNotEmpty() } ?: preedit
+        if (source.any { it !in 'a'..'z' && it !in 'A'..'Z' }) return transformed
+        val code = ChinesePhrases.codeOf(inputText, preedit) ?: return transformed
+        if (service.isSecretEditor()) return transformed
+        val displayed = service.candidateState.value
+        if (displayed.isShowingRecentClipboard || displayed.showsCalculator || displayed.isRadicalLookup) return transformed
+        val base = transformed?.candidates ?: engineCandidates
+        if (base.isEmpty()) return transformed
+        val taken = base.mapTo(HashSet(base.size)) { it.text }
+        val threshold = PhraseMatchPreferences.length(service, PhraseKind.ENGLISH)
+        // 编码短语：比对一律用小写编码，插进去的内容照短语原样（打 Hello 出短语里存的那个 Hello）。
+        val coded = if (EnglishPhrases.isEnabled(service)) {
+            EnglishPhrases.matching(code, EnglishPhrases.phrases(service), threshold)
+        } else {
+            emptyList()
+        }
+        val picked = ArrayList<String>(ChinesePhrases.LIMIT)
+        for (phrase in coded) {
+            if (picked.size >= ChinesePhrases.LIMIT) break
+            // 多行短语在这一条上是「一次替换成一行」，换行换不进去：跳过。
+            if (PhraseLineBreaks.STORED in phrase) continue
+            if (!taken.add(phrase)) continue
+            picked.add(phrase)
+        }
+        // 无编码短语只补编码短语空出来的位置；[taken] 里已经有引擎候选和刚放上去的那几条。
+        val noCode = NoCodePhrases.matchingLiteral(
+            service, code, threshold, taken, limit = ChinesePhrases.LIMIT - picked.size,
+        ).filter { PhraseLineBreaks.STORED !in it }
+        val phrases = if (noCode.isEmpty()) picked else picked + noCode
+        if (phrases.isEmpty()) return transformed
         val actions = transformed?.actions ?: base.indices.map { CandidateAction.engine(it) }
         if (actions.size != base.size) return transformed
         return CandidateTransformResult(

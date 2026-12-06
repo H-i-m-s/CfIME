@@ -2545,7 +2545,12 @@ fun KeyboardView(
                             }
                         }
 
-                        val fullScreenOnKeyPress: (String) -> Unit = { key ->
+                        // 这个回调每次组合都是新对象，而下游十几个按键回调的缓存都拿它当依据，一换就全部失效，
+                        // 整行键跟着重算。固定身份，内部改读最新状态。
+                        val latestKeyState = rememberUpdatedState(state)
+                        val latestKeyCallbacks = rememberUpdatedState(callbacks)
+                        val fullScreenOnKeyPress: (String) -> Unit = remember(viewModel) {
+                            { key ->
                             when (key) {
                                 "shift" -> viewModel.toggleShift()
                                 "shift_single" -> viewModel.singleTapShift()
@@ -2553,12 +2558,12 @@ fun KeyboardView(
                                 // 拼音留在候选栏，点符号时连同字母原样上屏（和九键一致）。
                                 "symbol", "mode_change", "mode_change_symbol" -> viewModel.showOverlay(OverlayRoute.Symbol)
                                 "number", "mode_change_number" -> {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
+                                    latestKeyCallbacks.value.onCommitTypedBeforeModeChange?.invoke()
                                     viewModel.enterPanel(PanelType.NUMBER)
                                 }
                                 // Keep legacy configuration commands compatible; default keys use the direct symbol route.
                                 "mode_change_common_symbol" -> {
-                                    callbacks.onCommitTypedBeforeModeChange?.invoke()
+                                    latestKeyCallbacks.value.onCommitTypedBeforeModeChange?.invoke()
                                     viewModel.enterPanel(PanelType.COMMON_SYMBOL)
                                 }
                                 "emoji" -> viewModel.showOverlay(OverlayRoute.Emoji)
@@ -2567,12 +2572,13 @@ fun KeyboardView(
                                     val shift = viewModel.shiftMode.value
                                     val (shiftedKey, shifted) = shiftedKeyPress(key, shift,
                                         com.kingzcheung.xime.service.ExplicitLowercase.isPending(key))
-                                    callbacks.onKeyPress(shiftedKey, shifted)
+                                    latestKeyCallbacks.value.onKeyPress(shiftedKey, shifted)
                                     if (shift == com.kingzcheung.xime.viewmodel.ShiftMode.HELD ||
-                                        !com.kingzcheung.xime.service.JapaneseTyping.usesKanaCase(state.currentSchemaId, state.isAsciiMode)) {
+                                        !com.kingzcheung.xime.service.JapaneseTyping.usesKanaCase(latestKeyState.value.currentSchemaId, latestKeyState.value.isAsciiMode)) {
                                         viewModel.onCharacterTyped()
                                     }
                                 }
+                            }
                             }
                         }
                         val numberOnKeyPress: (String) -> Unit = { key ->
@@ -2651,6 +2657,33 @@ fun KeyboardView(
                             is KeyboardLayoutState.T9Pinyin -> t9OnKeyPress
                             is KeyboardLayoutState.Symbol -> symbolOnKeyPress
                         }
+                        // 外这层包装也固定身份：它一旦每次新建，下游按键回调的缓存跟着全部失效。
+                        val latestKeyboardState = rememberUpdatedState(keyboardState)
+                        val latestCallbacksForPress = rememberUpdatedState(callbacks)
+                        val stableKeyboardPress: (String) -> Unit = remember(currentOnKeyPress) {
+                            { key ->
+                                // 键盘手写攒着候选时，按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
+                                // 或者空格、回车、删除对候选无效。
+                                if (keyboardHandwritingActive.value && handwritingPending.size > 0 &&
+                                    (latestKeyboardState.value is KeyboardLayoutState.Chinese || latestKeyboardState.value is KeyboardLayoutState.English)) {
+                                    when (key) {
+                                        "delete" -> { handwritingPending.deleteLast(); refreshHandwritingCandidates() }
+                                        "clear_all", "clear_composition" -> clearHandwriting()
+                                        // 有候选时空格只确认，不再多打一个空格；英文照手写页补一个词间空格
+                                        "space" -> {
+                                            confirmHandwriting()
+                                            if (latestKeyState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH) {
+                                                latestCallbacksForPress.value.onCommitText?.invoke(" ")
+                                            }
+                                        }
+                                        // 其余键（字母、数字、标点、回车）先确认候选，再照常按键
+                                        else -> { confirmHandwriting(); currentOnKeyPress(key) }
+                                    }
+                                } else {
+                                    currentOnKeyPress(key)
+                                }
+                            }
+                        }
                         CompositionLocalProvider(
                             LocalSuppressCursorMove provides suppressCursorMove,
                             // 符号页收起时主键盘从「返回」那个位置扩开（键缝动效的切换扩散，用户 11-22）。
@@ -2671,28 +2704,7 @@ fun KeyboardView(
                                 gestureAreas = strokeAreas,
                                 callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                     else callbacks,
-                                onKeyPress = { key ->
-                                    // 键盘手写攒着候选时，按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
-                                    // 或者空格、回车、删除对候选无效。
-                                    if (keyboardHandwritingActive.value && handwritingPending.size > 0 &&
-                                        (keyboardState is KeyboardLayoutState.Chinese || keyboardState is KeyboardLayoutState.English)) {
-                                        when (key) {
-                                            "delete" -> { handwritingPending.deleteLast(); refreshHandwritingCandidates() }
-                                            "clear_all", "clear_composition" -> clearHandwriting()
-                                            // 有候选时空格只确认，不再多打一个空格；英文照手写页补一个词间空格
-                                            "space" -> {
-                                                confirmHandwriting()
-                                                if (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH) {
-                                                    callbacks.onCommitText?.invoke(" ")
-                                                }
-                                            }
-                                            // 其余键（字母、数字、标点、回车）先确认候选，再照常按键
-                                            else -> { confirmHandwriting(); currentOnKeyPress(key) }
-                                        }
-                                    } else {
-                                        currentOnKeyPress(key)
-                                    }
-                                },
+                                onKeyPress = stableKeyboardPress,
                                 modifier = Modifier.weight(1f)
                                     // 笔画在光标手势之前：两者都先看后挡，笔画这一层判定成立就抢下这一批事件。
                                     .keyboardStrokeInput(

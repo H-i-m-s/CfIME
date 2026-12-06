@@ -1277,6 +1277,21 @@ fun KeyboardLayout(
                                         Unit
                                     } }
 
+                                    // 上滑回调也缓存：其余几个回调都缓存了，只漏这一个，导致每次组合都是新对象，
+                                    // 按键认为参数一直在变，跳过重算失效，整行十个键跟着全部重算。
+                                    val onSwipe: ((String) -> Unit)? = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) {
+                                        remember(key, swipeUpCommitValue, swipeUpAction, onCommitText, onKeyPress, onGestureAction) {
+                                            { _: String ->
+                                                if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
+                                                    (onCommitText ?: onKeyPress)(swipeUpCommitValue)
+                                                } else {
+                                                    onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
+                                                }
+                                                Unit
+                                            }
+                                        }
+                                    } else null
+
                                     SwipeableKeyButton(
                                         layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
                                         followSymbolSwipeDirection = true,
@@ -1298,14 +1313,7 @@ fun KeyboardLayout(
                                         swipeUpKeyLabel = swipeUpKeyLabel,
                                         swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                     ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null,
-                                        onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
-                    if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
-                        (onCommitText ?: onKeyPress)(swipeUpCommitValue)
-                    } else {
-                        onGestureAction?.invoke(swipeUpAction, swipeUpCommitValue)
-                    }
-                    Unit
-                } } else null,
+                                        onSwipe = onSwipe,
                                         onSwipeDown = onSwipeDown,
                                         onSwipeStateChange = onSwipeStateChange,
                                         onPress = onPress,

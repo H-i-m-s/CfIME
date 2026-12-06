@@ -249,6 +249,10 @@ class UserNgramCache(context: Context) {
      *   int    联想条目数
      *   bool   有无方案引用（语料文件名，64 位十六进制）；有则再跟一个 UTF
      *   逐条内容：二元组两个词、三元组三个词、最近输入一个词、联想条目（前文、后文）；每条末尾一个 int 次数
+     *   int    整词接续条数
+     *   逐条整词接续：前文、后文；每条末尾一个 int 次数
+     *
+     * 版本 2 起带上整词接续表（「明天」→「开会」）；版本 1 的快照没有这一段，读到版本不符就改读 JSON。
      *
      * 读时逐项核对：标识、版本、JSON 的修改时间与长度、各段条数、词长、次数，以及文件是否正好读完。
      * 任何一处不对都当没有快照，改读 JSON。
@@ -287,8 +291,11 @@ class UserNgramCache(context: Context) {
                 val trigrams = sequences(3, trigramCount)
                 val recent = List(recentCount) { word(1, 2) }
                 val continuations = List(continuationCount) { PersonalContinuation(word(1, 8), word(1, 24), times()) }
+                val phraseCount = input.readInt()
+                require(phraseCount in 0..PersonalLearningData.PHRASES_HIGH_WATER) { "快照整词接续条数异常" }
+                val phrases = List(phraseCount) { PersonalContinuation(word(1, 8), word(2, 8), times()) }
                 require(input.read() == -1) { "快照结尾有多余内容" }
-                Snapshot(PersonalLearningData(bigrams, trigrams, recent, profileName, continuations), reference)
+                Snapshot(PersonalLearningData(bigrams, trigrams, recent, profileName, continuations, phrases), reference)
             }
         }.onFailure { Log.w("UserNgramCache", "学习快照不可用，改读学习文件", it) }.getOrNull()
     }
@@ -320,6 +327,8 @@ class UserNgramCache(context: Context) {
             data.trigrams.forEach { row -> row.tokens.forEach { out.writeUTF(it) }; out.writeInt(row.count) }
             data.recentInputs.forEach { out.writeUTF(it) }
             data.continuations.forEach { row -> out.writeUTF(row.context); out.writeUTF(row.text); out.writeInt(row.count) }
+            out.writeInt(data.phrases.size)
+            data.phrases.forEach { row -> out.writeUTF(row.context); out.writeUTF(row.text); out.writeInt(row.count) }
             out.flush()
             atomic.finishWrite(stream)
         } catch (error: Exception) {
@@ -385,7 +394,7 @@ class UserNgramCache(context: Context) {
         /** 学习数据快照的文件名：可以从 JSON 重建，不进备份。 */
         internal const val SNAPSHOT_FILE_NAME = "user_ngram_cache.bin"
         /** 快照格式版本：格式或字段变了就 +1，旧快照随之作废并按 JSON 重建。 */
-        internal const val SNAPSHOT_VERSION = 1
+        internal const val SNAPSHOT_VERSION = 2
         private const val SNAPSHOT_MAGIC = 0x43594E47
     }
 }

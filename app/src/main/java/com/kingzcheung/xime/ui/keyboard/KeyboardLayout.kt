@@ -1229,13 +1229,21 @@ fun KeyboardLayout(
                                     val swipeDownBubbleText = if (swipeDownDisplay != DisplayMode.KEY && swipeDownHintsEnabled) swipeDownLabel else null
                                     val longPressConfig =
                                         KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+                                    // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直
+                                    // 判定参数变了，整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
+                                    val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
                                     val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-                                    val longPressLabels = if (longPressDisplay == "bubble") {
-                                        longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
-                                            ?.filter { it.isNotEmpty() }?.ifEmpty { null }
-                                    } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+                                    val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                                        if (longPressDisplay == "bubble") {
+                                            longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }
+                                                ?.filter { it.isNotEmpty() }?.ifEmpty { null }
+                                        } else null
+                                    }
+                                    val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                                        letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+                                    }
                                     val longPressGestureMap = if (longPressDisplay == "bubble") {
                                         longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
                                     } else null
@@ -1320,8 +1328,7 @@ fun KeyboardLayout(
                                         onRelease = onRelease,
                                         onLongPressSelect = onLongPressSelect,
                                         longPressItems = longPressLabels,
-                                        longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                                            KeysConfigHelper.longPressLetters(isAsciiMode)),
+                                        longPressCenterItems = longPressCenterItems,
                                         onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                                         shadowEnabled = shadowEnabled,
                                         shadowElevation = shadowElevation,
@@ -2010,13 +2017,21 @@ fun KeyboardRowWithConfig(
 
             // 长按选项
             val longPressConfig = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+            // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直判定参数变了，
+            // 整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
+            val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
             val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-            val longPressLabels = if (longPressDisplay == "bubble") {
-                longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }?.filter { it.isNotEmpty() }
-                    ?.ifEmpty { null }
-            } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+            val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                if (longPressDisplay == "bubble") {
+                    longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }?.filter { it.isNotEmpty() }
+                        ?.ifEmpty { null }
+                } else null
+            }
+            val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+            }
             val longPressGestureMap = if (longPressDisplay == "bubble") {
                 longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
             } else null
@@ -2099,8 +2114,7 @@ fun KeyboardRowWithConfig(
                 onRelease = onRelease,
                 onLongPressSelect = onLongPressSelect,
                 longPressItems = longPressLabels,
-                longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                    KeysConfigHelper.longPressLetters(isAsciiMode)),
+                longPressCenterItems = longPressCenterItems,
                 onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                 fontSize = config.fontSize,
                 swipeFontSize = config.swipeFontSize,
@@ -2419,14 +2433,22 @@ fun CompactKeyboardRowWithConfig(
             val swipeDownKeyLabel = boundDownLabel?.takeIf { swipeDownHintsEnabled }
                 ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && swipeDownHintsEnabled) swipeDownLabel else null
 
+            // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直判定参数变了，
+            // 整块键盘每按一键重刷一遍（见 [letterMenuCenterItems]）。
             val longPressConfig = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
+            val longPressAccentLetters = KeysConfigHelper.longPressLetters(isAsciiMode)
             val longPressDisplay = (longPressConfig?.display ?: "key").takeIf {
                 letterLongPressMenuAllowed(key, LocalKeyboardInputPreferences.current.letterLongPressMenu ||
-                    KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty()) } ?: "key"
-            val longPressLabels = if (longPressDisplay == "bubble") {
-                longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }?.filter { it.isNotEmpty() }
-                    ?.ifEmpty { null }
-            } else null
+                    longPressAccentLetters.isNotEmpty()) } ?: "key"
+            val longPressLabels = remember(key, isShifted, longPressDisplay, longPressConfig, longPressAccentLetters) {
+                if (longPressDisplay == "bubble") {
+                    longPressConfig?.values?.map { longPressShownLabel(it.label, isShifted, longPressAccentLetters) }?.filter { it.isNotEmpty() }
+                        ?.ifEmpty { null }
+                } else null
+            }
+            val longPressCenterItems = remember(key, longPressLabels, isShifted, longPressAccentLetters) {
+                letterMenuCenterItems(key, longPressLabels, isShifted, longPressAccentLetters)
+            }
             val longPressGestureMap = if (longPressDisplay == "bubble") {
                 longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
             } else null
@@ -2497,8 +2519,7 @@ fun CompactKeyboardRowWithConfig(
                 onRelease = compactOnRelease,
                 onLongPressSelect = compactOnLongPressSelect,
                 longPressItems = longPressLabels,
-                longPressCenterItems = letterMenuCenterItems(key, longPressLabels, isShifted,
-                    KeysConfigHelper.longPressLetters(isAsciiMode)),
+                longPressCenterItems = longPressCenterItems,
                 onLongPressEdit = rememberLongPressEditAction(key, isAsciiMode),
                 fontSize = config.fontSize,
                 swipeFontSize = config.swipeFontSize,

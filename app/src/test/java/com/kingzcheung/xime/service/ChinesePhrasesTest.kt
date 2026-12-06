@@ -45,10 +45,10 @@ class ChinesePhrasesTest {
 
     @Test
     fun prefixMatchesFromTheThresholdOn() {
-        // 门槛 2 位：打 ni 时编码以 ni 开头的都出，越接近打全的越前。
-        assertEquals(listOf("尼", "你号", "你好", "拟好", "你好世界"), ChinesePhrases.matching("ni", phrases, 2))
+        // 门槛 2 位：打 ni 时编码以 ni 开头的都出，越接近打全的越前；一次最多 3 条（插多了会挤走引擎候选）。
+        assertEquals(listOf("尼", "你号", "你好"), ChinesePhrases.matching("ni", phrases, 2))
         // 大写按同一口径归一。
-        assertEquals(listOf("尼", "你号", "你好", "拟好", "你好世界"), ChinesePhrases.matching("NI", phrases, 2))
+        assertEquals(listOf("尼", "你号", "你好"), ChinesePhrases.matching("NI", phrases, 2))
         // 门槛打全：编码没打满的不给；编码只有两位的尼打满自己就给。
         assertEquals(listOf("尼"), ChinesePhrases.matching("ni", phrases, PhraseMatchPreferences.FULL))
         assertEquals(emptyList<String>(),

@@ -65,7 +65,8 @@ class DoublePinyinSentenceTest {
         val short = "input_vowel_groups_ = (letters + keys - 1) / keys;"
         for (path in listOf("src/main/jni/cmake/RimeDictionary.patch", "../patches/cyime-librime.patch"))
             assertEquals(path, 2, File(path).readText().split(short).size)
-        val call = "t9_ngram_sentence_start_, t9_rescore_keys_per_syllable_, t9_rescore_rime_weight_, t9_tail_correction_margin_, t9_slip_correction_margin_,"
+        // 我们的调用比上游多带左上下文和选择偏置四个参数，keys_per_syllable 因此往后排；两份补丁必须一致。
+        val call = "t9_ngram_sentence_start_, t9_left_context_, t9_use_left_context_, t9_selection_bias_, t9_context_history_margin_, t9_rescore_keys_per_syllable_,"
         for (path in listOf("src/main/jni/cmake/RimeDictionary.patch", "../patches/cyime-librime.patch"))
             assertEquals(path, 2, File(path).readText().split(call).size)
     }

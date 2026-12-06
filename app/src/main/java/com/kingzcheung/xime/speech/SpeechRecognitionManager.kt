@@ -169,9 +169,12 @@ class SpeechRecognitionManager(
             return
         }
         recognitionLanguage = language
+        // 这一次从头算：上一次留下的说话时长不能当成这一次听到过语音（宿主据此决定收尾要不要等兜底）。
+        lastSpeechActiveMs = 0L
 
-        // 断网时用户读不到任何解释就成了「本地识别」，说一句，免得以为是模型认错了。
-        if (onlinePreferredButOffline()) mainHandler.post { noticeCallback?.invoke("当前没有网络，这次改用本地模型") }
+        // 网没通时用户读不到任何解释就成了「本地识别」，说一句，免得以为是模型认错了；
+        // 手机可能显示着 Wi-Fi 图标，所以不说「没有网络」，说「没连通」，跟看到的图标不矛盾。
+        if (onlinePreferredButOffline()) mainHandler.post { noticeCallback?.invoke("当前网络没连通，这次改用本地模型") }
 
         loadingCancelled = false
         stopAfterLoad = false
@@ -205,7 +208,7 @@ class SpeechRecognitionManager(
                             stopAfterLoad = false
                             releasePreStart()
                             val reason = if (onlinePreferredButOffline())
-                                "当前没有网络，本地语音模型也没准备就绪：请到 设置 → 语音转文本 下载本地模型"
+                                "当前网络没连通，本地语音模型也没准备就绪：请到 设置 → 语音转文本 下载本地模型"
                             else "语音引擎没能启动：本地语音模型没下载或加载失败，请到 设置 → 语音转文本 检查模型"
                             errorCallback?.invoke(reason, true)
                             setState(RecognitionState.ERROR)
@@ -361,6 +364,12 @@ class SpeechRecognitionManager(
     fun getState(): RecognitionState = currentState
     val finishTimeoutMs: Long get() = maxOf(JOIN_TIMEOUT_MS, backend?.finishTimeoutMs ?: JOIN_TIMEOUT_MS)
 
+    /**
+     * 这次会话的在线识别已被放弃、正在或将要改用本地模型兜底。
+     * 宿主排收尾超时时看它：降级后结果要等本地把整段认完，不能按在线流式那几秒就收了。
+     */
+    val awaitingLocalFallback: Boolean get() = backend?.awaitingLocalFallback == true
+
     private fun setState(state: RecognitionState) {
         currentState = state
         stateCallback?.invoke(state)
@@ -510,7 +519,15 @@ class SpeechRecognitionManager(
         // 用户开启"本地识别"时才使用离线后端，否则走在线插件
         // 默认一律本地模型；只有选了「优先使用在线接口」（测试通过才有这个选项）才先走在线，失败时这段改用本地。
         // 当前没有网络时不去撞在线连接，直接走本地（配置指纹一并算成 offline-local，网络回来会重建在线后端）。
-        val useLocal = SettingsPreferences.isSttUseLocal(context) || !onlineAvailable()
+        val preferLocal = SettingsPreferences.isSttUseLocal(context)
+        val online = onlineAvailable()
+        val choice = when {
+            preferLocal -> "user selected local model"
+            !online -> "no usable network, local model"
+            else -> "online preferred"
+        }
+        FileLogger.w(TAG, "ASR backend choice: $choice (useLocal=${preferLocal || !online})")
+        val useLocal = preferLocal || !online
         return if (useLocal) {
             AsrBackendFactory.create(context) ?: createOnlineAsrBackend()
         } else {

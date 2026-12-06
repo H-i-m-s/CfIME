@@ -6,6 +6,7 @@ import com.kingzcheung.xime.plugin.core.api.AsrPluginState
 import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.stats.VoiceStatsRoute
+import com.kingzcheung.xime.util.FileLogger
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,9 @@ class PluginAsrBackendAdapter(
 
     override val finishTimeoutMs: Long
         get() = if (capabilities.isBatch || degraded) BATCH_FINISH_TIMEOUT_MS else super.finishTimeoutMs
+
+    /** 插件已废、这段录音交给本地模型：宿主据此把收尾等待窗口放宽到本地识别的需要。 */
+    override val awaitingLocalFallback: Boolean get() = degraded
 
     /** 只有插件自己的结果带标点；本地模型补识别的那段没有。 */
     @Volatile private var keepsPunctuation = false
@@ -101,6 +105,7 @@ class PluginAsrBackendAdapter(
             if (sessionFailure == null && message.isNotBlank()) {
                 sessionFailure = message
                 degraded = true
+                FileLogger.w(TAG, "plugin=$pluginName failed while listening, switching to local model: $message")
                 // 用户还在说，现在就告诉他这一段改由本地识别，别等松手才弹一句「没识别出来」。
                 onNotice("$pluginName 连不上（$message），这一段改用本地模型识别")
                 // 同时后台把本地模型加载起来：松手时只差最后一遍识别，不再等冷加载。
@@ -204,6 +209,9 @@ class PluginAsrBackendAdapter(
             }
             return
         }
+        // 收尾阶段才失败的（midSession 为空）：在线这条路已经放弃，这一段改由本地模型认。
+        // 这里也要置降级：结果要等本地把整段认完，宿主得据此把收尾窗口放宽。
+        degraded = true
         // 流式插件失败前可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
         if (midSession != null) partialResultCallback?.invoke("")
         if (recognizeLocally(pcm)) {
@@ -246,20 +254,33 @@ class PluginAsrBackendAdapter(
 
     /** 把这段录音交给本地模型识别；本地也不可用时返回 false。 */
     private fun recognizeLocally(pcm: ByteArray): Boolean {
-        if (pcm.isEmpty()) return false
-        val local = runCatching { localFallback() }.getOrNull() ?: return false
+        if (pcm.isEmpty()) {
+            FileLogger.w(TAG, "local fallback skipped: no audio captured")
+            return false
+        }
+        val local = runCatching { localFallback() }.getOrNull()
+        if (local == null) {
+            FileLogger.w(TAG, "local fallback unavailable: no local backend")
+            return false
+        }
         return try {
             var text: String? = null
             local.setCallbacks(onResult = { text = (text.orEmpty() + it) }, onPartialResult = null,
                 onStateChange = {}, onError = {})
-            if (!local.initialize(language) || !local.start(language)) return false
+            if (!local.initialize(language) || !local.start(language)) {
+                FileLogger.w(TAG, "local fallback failed: local model not ready, language=${language.id}")
+                return false
+            }
             pcm.asList().chunked(3200).forEach { local.processAudioChunk(it.toByteArray()) }
             local.stop()
             keepsPunctuation = false
             resultCallback?.invoke(text.orEmpty())
             stateCallback?.invoke(RecognitionState.IDLE)
+            // 只记长度：用户说的话不进日志。
+            FileLogger.w(TAG, "local fallback ok: chars=${text.orEmpty().length}, audioBytes=${pcm.size}")
             true
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            FileLogger.w(TAG, "local fallback failed: ${error.message}")
             false
         } finally {
             runCatching { local.release() }
@@ -297,6 +318,7 @@ class PluginAsrBackendAdapter(
     }
 
     private companion object {
+        const val TAG = "PluginAsrBackendAdapter"
         const val BATCH_FINISH_TIMEOUT_MS = 30_000L
     }
 }

@@ -7,6 +7,15 @@ interface AsrBackend {
     val name: String
     /** Bounded finalization allowance; capture releases the microphone before waiting. */
     val finishTimeoutMs: Long get() = 8000L
+
+    /**
+     * 这次会话的在线识别已被放弃，正在或将要改用本地模型兜底。
+     *
+     * 宿主在松手后用 [finishTimeoutMs] 排收尾超时；降级之后结果要等本地模型把整段认完，
+     * 比在线回包慢，宿主靠这个标记把等待窗口再放宽一次，不拿部分结果提前结束会话。
+     * 默认 false：这个后端不会中途降级，按自己的预算收尾即可。
+     */
+    val awaitingLocalFallback: Boolean get() = false
     
     fun setCallbacks(
         onResult: (String) -> Unit,

@@ -102,6 +102,7 @@ class PluginAsrBackendAdapterTest {
         assertEquals(listOf("你好。"), sink.results)
         assertTrue(adapter.resultKeepsPunctuation)
         assertEquals(30_000L, adapter.finishTimeoutMs)
+        assertFalse("正常拿回结果时没降级，宿主按自己的预算收尾", adapter.awaitingLocalFallback)
         assertTrue(sink.notices.isEmpty())
     }
 
@@ -133,6 +134,7 @@ class PluginAsrBackendAdapterTest {
         assertTrue(sink.results.isEmpty())
         assertTrue(sink.errors.single().contains("连不上接口"))
         assertEquals(RecognitionState.ERROR, sink.states.last())
+        assertTrue("本地也认不出来时仍处于降级状态，宿主要等完本地这一段", adapter.awaitingLocalFallback)
     }
 
     @Test
@@ -144,11 +146,13 @@ class PluginAsrBackendAdapterTest {
             localFallback = { local }, onNotice = { sink.notices += it })
         sink.bind(adapter)
         assertTrue(adapter.start(InputLanguage.CHINESE))
+        assertFalse("还没报错时不算降级", adapter.awaitingLocalFallback)
         adapter.processAudioChunk(ByteArray(320))
         // 插件已经废了：后面的音只留在宿主，不再给它。
         adapter.processAudioChunk(ByteArray(320))
         assertEquals("断线不能立刻取消这次输入", emptyList<String>(), sink.errors)
         adapter.stop()
+        assertTrue("降级后宿主要等本地识别", adapter.awaitingLocalFallback)
         assertEquals(640, local.bytes)
         assertEquals(listOf("本地结果"), sink.results)
         assertEquals("插件只该收到断线前那一块", 320, plugin.received.size)

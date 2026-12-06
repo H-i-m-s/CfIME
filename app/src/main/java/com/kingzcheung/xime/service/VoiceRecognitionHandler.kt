@@ -292,6 +292,10 @@ class VoiceRecognitionHandler(
     // 松手收尾中：已停止送音，等待引擎吐出最终结果（超时由 finishTimeoutRunnable 兜底）
     @Volatile
     private var finishing = false
+    // 收尾里已经给降级后的本地识别续过一次期：本地真出不来结果时不能再反复续，否则键盘一直停在收尾。
+    private var fallbackExtensionUsed = false
+    // 这次收尾排超时的起点，只用于日志里算等了多久。
+    private var finishStartedAtMs = 0L
     // 输入法窗口隐藏等场景：丢弃本会话，迟到结果不得写入任何输入框
     private var sessionAbandoned = false
     private var errorToast: Toast? = null
@@ -451,7 +455,7 @@ class VoiceRecognitionHandler(
     /**
      * 松手/点按结束语音的收尾入口：停止送音后等待引擎最终结果，而不是立即提交
      * 部分结果——在线 ASR 需 1~2s 处理尾点，立即提交会把未处理完的语音截断。
-     * 收到最终结果正常提交；超时（[FINISH_TIMEOUT_MS]）才回退提交部分结果。
+     * 收到最终结果正常提交；超时（见 [finishWindowMs]）才回退提交部分结果。
      * 完成路径（最终结果/超时/错误）统一经 onVoiceComplete 通知宿主恢复键盘。
      */
     fun finishRecognition() {
@@ -461,30 +465,61 @@ class VoiceRecognitionHandler(
             speechRecognitionManager.stopRecognition()
             return
         }
-        if (!toolbarSession && lastPartialText.isEmpty()) {
-            // 无已识别文本（没说话/极短语音）：无内容可等，直接结束；
-            // 迟到的最终结果仍走正常提交路径（说了话就该上屏）
+        // 无已上屏文字、这次也确实没听到语音（没说话/极短语音）：无内容可等，直接结束；
+        // 听到过语音却没有文字时要正常收尾：在线插件可能已经降级到本地，那段结果还在路上，
+        // 这里提前结束会话，本地识别出来的文字就会无处可上。
+        // 迟到的最终结果仍走正常提交路径（说了话就该上屏）。
+        if (!toolbarSession && lastPartialText.isEmpty() && speechRecognitionManager.lastSpeechActiveMs <= 0) {
             speechRecognitionManager.stopRecognition()
             onVoiceComplete()
             return
         }
+        // 收尾等待已经开始：这次的续期名额重新算。
+        fallbackExtensionUsed = false
+        finishStartedAtMs = System.currentTimeMillis()
         finishing = true
         // 收尾期间保持"正在识别..."显示：引擎 stop 过程中的 IDLE 状态由
         // handleSpeechStateChange 过滤，直到最终结果/超时才结束
         onStateChanged(getState().copy(voiceRecognitionState = RecognitionState.PROCESSING))
         mainHandler.removeCallbacks(finishTimeoutRunnable)
-        mainHandler.postDelayed(finishTimeoutRunnable,
-            if (SettingsPreferences.isSttUseLocal(context) || com.kingzcheung.xime.speech.OnlineSpeechPlugin.isBatch(context))
-                speechRecognitionManager.finishTimeoutMs + 500 else FINISH_TIMEOUT_MS)
+        mainHandler.postDelayed(finishTimeoutRunnable, finishWindowMs())
         speechRecognitionManager.stopRecognition()
         if (toolbarSession) onRecordingStopped()
+    }
+
+    /**
+     * 收尾等最终结果的窗口。已降级到本地、用户选了本地、插件是整段上传的，都要等模型把整段认完，
+     * 用后端声明的预算加半秒；纯在线流式插件正常一两秒就回包，按 [FINISH_TIMEOUT_MS] 再加 800 毫秒，
+     * 给异步回调留一点复核时间，不与它刚好撞点。
+     */
+    private fun finishWindowMs(): Long {
+        if (speechRecognitionManager.awaitingLocalFallback) return speechRecognitionManager.finishTimeoutMs + 500
+        if (SettingsPreferences.isSttUseLocal(context) ||
+            com.kingzcheung.xime.speech.OnlineSpeechPlugin.isBatch(context)) {
+            return speechRecognitionManager.finishTimeoutMs + 500
+        }
+        return FINISH_TIMEOUT_MS + 800L
     }
 
     private fun onFinishTimeout() {
         if (!acceptsInputSession()) return
         if (!finishing) return
+        val degraded = speechRecognitionManager.awaitingLocalFallback
+        // 已经转成本地兜底：结果还在本地模型那边，现在提交部分结果等于把这一段截断。
+        // 按后端声明的预算再等一轮，只延一次：本地也出不来结果时仍要把键盘收回去。
+        if (degraded && !fallbackExtensionUsed) {
+            fallbackExtensionUsed = true
+            val extensionMs = speechRecognitionManager.finishTimeoutMs + 500
+            mainHandler.removeCallbacks(finishTimeoutRunnable)
+            mainHandler.postDelayed(finishTimeoutRunnable, extensionMs)
+            FileLogger.w(TAG, "finish timeout: local fallback still running after " +
+                "${System.currentTimeMillis() - finishStartedAtMs}ms, extending ${extensionMs}ms once")
+            return
+        }
         finishing = false
         mainHandler.removeCallbacks(finishTimeoutRunnable)
+        FileLogger.w(TAG, "finish timeout after ${System.currentTimeMillis() - finishStartedAtMs}ms, " +
+            "localFallback=$degraded: committing partial result")
         Log.d(TAG, "finish timeout: committing partial result as fallback")
         // 超时未收到最终结果：提交已收到的部分结果兜底（会话已丢弃时内部直接跳过）
         // A transport timeout is not an empty recognition result. Preserve the visible

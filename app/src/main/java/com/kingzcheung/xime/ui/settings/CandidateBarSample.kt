@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -50,6 +51,9 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
@@ -216,6 +220,7 @@ internal fun GlyphText(
  * 候选栏三种用法的一张卡，照 11-23 他认可的效果图（cand-mode-picker-1123/mock.png）：卡片里第一行是名字、标签、单选圆点，
  * 下面是真样子的小候选栏，再下面每行「左边 ‹　取消输入…」。选中时描边。
  * 名字（默认、经典、右侧收起）、不要小标题是 11-24/11-25 他在截图上改的；「左右拉」是他要两边都能滑（11-24）。
+ * 「经典」里多一条「× 连候选一起关」（12-06 他）：拨它，候选栏样例和下面两行说明一起换。
  */
 @Composable
 internal fun CandidateModeCard(
@@ -226,6 +231,11 @@ internal fun CandidateModeCard(
     modifier: Modifier = Modifier,
     /** 新手引导里用：页面底和卡片同色，没选中的也垫一层淡底、细边，和引导里别的选项一样看得出是一张卡。 */
     standalone: Boolean = false,
+    /** 「经典」的开关：右端关闭键连候选一起关（12-06 他，默认关）。别的模式不看。 */
+    closeClearsCandidates: Boolean = false,
+    onCloseClearsChange: (Boolean) -> Unit = {},
+    /** 新手引导只让人选一种用法，不给这条开关（选了经典的人回头在设置里拨）。 */
+    showCloseClearsSwitch: Boolean = true,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -270,13 +280,45 @@ internal fun CandidateModeCard(
                     CandidateModeCaption("左右拉", "展开更多候选")
                 }
                 com.kingzcheung.xime.settings.CandidateRightKey.CLOSE -> {
-                    CandidateBarSample(null, Icons.Filled.Close)
+                    // 关着：右端平时是 ▾，出联想时才换成关闭键；打开：打字、联想都是 ×，没有 ▾。
+                    CandidateBarSample(null, if (closeClearsCandidates) Icons.Filled.Close else Icons.Filled.KeyboardArrowDown)
                     CandidateToolbarSample()
-                    CandidateModeCaption("右边 ×", "关候选、关联想，同一处再点收键盘")
-                    CandidateModeCaption("左右拉", "展开更多候选")
+                    if (showCloseClearsSwitch) ClassicCloseSwitch(closeClearsCandidates, onCloseClearsChange)
+                    if (closeClearsCandidates) {
+                        CandidateModeCaption("右边 ×", "关候选与联想，同一处再点收键盘")
+                        CandidateModeCaption("左右拉", "展开更多候选")
+                    } else {
+                        CandidateModeCaption("右边 ▾", "展开更多候选")
+                        CandidateModeCaption("右边 ⊗", "出联想时关联想，同一处再点收键盘")
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * 「经典」卡片里的开关：右端关闭键连候选一起关（12-06 他，默认关）。
+ * 点击自己吃掉，否则拨开关会连带把这张卡选上（卡片本身就是个可点的单选块）。
+ */
+@Composable
+private fun ClassicCloseSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp)
+            .testTag("classic-close-clears-candidates")
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            GlyphText("× 连候选一起关", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            GlyphText(
+                if (checked) "关闭键也清空候选，与上游一致" else "只关联想，候选靠下拉展开",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = null, colors = settingsSwitchColors())
     }
 }
 

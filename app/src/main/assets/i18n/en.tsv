@@ -4103,11 +4103,16 @@ Rime 官方五笔86，支持拼音反查。	Official Rime Wubi 86 with pinyin lo
 右边 ▾	Right ▾
 右边 ⌄	Right ⌄
 右边 ×	Right ×
+右边 ⊗	Right ⊗
 左右拉	Pull sideways
 取消输入、关掉联想	Cancel input, close predictions
 展开更多候选	Show more candidates
 随时收起键盘	Hide the keyboard any time
-关候选、关联想，同一处再点收键盘	Close candidates or predictions; tap the same spot again to hide the keyboard
+关候选与联想，同一处再点收键盘	Close candidates and predictions; tap the same spot again to hide the keyboard
+出联想时关联想，同一处再点收键盘	Close predictions when they appear; tap the same spot again to hide the keyboard
+× 连候选一起关	× closes candidates too
+关闭键也清空候选，与上游一致	The close key clears candidates too, same as upstream
+只关联想，候选靠下拉展开	Closes predictions only; candidates open with the down arrow
 滑到头再往外拉就展开，左右划都能收起	At either end, keep pulling to expand; swipe either way to collapse
 显示 ‹ 取消键	Show ‹ cancel key
 关联想用 ⊗	Close predictions with ⊗

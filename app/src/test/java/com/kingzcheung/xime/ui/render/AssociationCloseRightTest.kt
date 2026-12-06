@@ -29,8 +29,9 @@ import kotlin.math.abs
 
 /**
  * 「经典」布局里联想态的关闭键（11-23 他写的功能，11-24 挪进经典卡）：上屏出联想后最右那一格从 ▾ 换成 ⊗，
- * 点一下只关掉联想，键盘留着；关掉后同一格是收起键盘，再点一下才收。开关「联想关闭键用叉号」管这一格，
- * 关掉它就是原来的 ▾。手写候选、英文联想一起换；滑行预览和展开页不动。打字时候选词右边照旧 ▾。
+ * 点一下只关掉联想，键盘留着；关掉后同一格是收起键盘，再点一下才收。12-06 起这一格归「经典」卡里的新开关管，
+ * 不看「联想关闭键用叉号」（那个只管左边）：关着就只关联想、打字时照旧 ▾；打开就是 × 连编码和候选一起清。
+ * 手写候选、英文联想一起换；滑行预览和展开页不动。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -43,6 +44,7 @@ class AssociationCloseRightTest {
     @After fun reset() {
         prefs.edit().remove(SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON)
             .remove(SettingsPreferences.KEY_ASSOCIATION_CANCEL_CROSS)
+            .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES)
             .remove(SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND)
             .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT).commit()
     }
@@ -81,8 +83,8 @@ class AssociationCloseRightTest {
         assertTrue("联想 $closeX 和空闲 $idleX 的关闭键应在同一处", abs(closeX - idleX) < 4f * dp)
     }
 
-    /** 经典但叉号开关关着：联想时照旧是 ▾。 */
-    @Test fun classicCrossOffKeepsTheExpandArrow() {
+    /** 经典不看「联想关闭键用叉号」：那个开关只管左边（12-06 他：经典右端那一格归新开关管）。 */
+    @Test fun classicCrossOffStillClosesThePrediction() {
         SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, false)
         rule.setContent {
@@ -91,8 +93,8 @@ class AssociationCloseRightTest {
                     onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
                 showPreeditPreview = false, modifier = Modifier.width(400.dp))
         }
-        rule.onNodeWithTag("candidate-expansion").assertExists()
-        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
+        rule.onNodeWithTag("association-close-right").assertExists()
+        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
     }
 
     /** 经典下打字的候选词：最右照旧是 ▾，不跟着换。 */

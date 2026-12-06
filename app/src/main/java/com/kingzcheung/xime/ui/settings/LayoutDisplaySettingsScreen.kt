@@ -145,6 +145,8 @@ private fun LayoutDisplayPage(
     // 11-24 加第三种「收键盘」（= 1.15.103）。
     var rightKey by remember { mutableStateOf(SettingsPreferences.candidateRightKey(context)) }
     val rightKeyCloses = rightKey == com.kingzcheung.xime.settings.CandidateRightKey.CLOSE
+    // 「经典」右端的关闭键连候选一起关（12-06 他，默认关）：卡片里的开关改这一项。
+    var closeClearsCandidates by remember { mutableStateOf(SettingsPreferences.isClassicCloseClearsCandidates(context)) }
     // 底部留白气泡的状态放在这一层：气泡画在列表项里，但关闭它、认它那两枚圆的命中区都得挂在列表上。
     val bottomLiftBubble = remember { BottomLiftBubbleState() }
     // 气泡不抢焦点（抢了会把页面上的触摸全截走），返回键就落在这里接。
@@ -705,29 +707,23 @@ private fun LayoutDisplayPage(
             if (page == "candidates") item {
                 Column {
                 SettingsSection(title = "候选栏按钮", content = {
-                    // 11-23 他：两套候选栏不能藏在一个「回弹」开关后面，做成两张图卡，名字对称。
-                    // 11-24 他定：「默认」= 上游 1.15.106（左「‹」取消、右 ▾/▴）；「经典」= 左边不放「‹」，
-                    // 打字时候选词右边照旧 ▾/▴，只有上屏完的联想词换成 ⊗（点一下只关联想、键盘留着，同一格接着是收起键盘）。
-                    // 11-24 他在截图上改名：去掉小标题「候选栏右边的键」（上面已有组名），两张卡叫「默认」「经典」。
-                    // 锚点名留着不显示，给搜索里的跳转用。
-                    Column(Modifier.settingsSearchAnchor("候选栏右边的键").padding(top = 8.dp)) {
-                        // 上下两张整宽卡片：小候选栏照真的一样横着画满，字和图标看得清。
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (closes in listOf(false, true)) {
-                                IllustratedChoiceCard(if (closes) "经典" else "默认", classic == closes,
-                                    onClick = {
-                                        // 只换卡片，不动「左右滑展开候选」（11-24 他：不锁）。
-                                        SettingsPreferences.setCandidateClassicLayout(context, closes)
-                                        classic = closes
-                                    },
-                                    // 高度按内容量：平板、大字号下最后一行说明不再被裁（11-23 平板截图）。
-                                    modifier = Modifier.fillMaxWidth().choiceCardRowHeight(if (closes) 150.dp else 110.dp),
-                                    tag = "candidate-right-key:${if (closes) "close" else "expand"}",
-                                    titleMaxLines = 1) {
-                                    CandidateRightKeyIllustration(closes)
-                                }
-                            }
+                    // 锚点名「候选栏右边的键」留着不显示，给搜索和「左右滑展开候选」锁定说明里的跳转用。
+                    Column(Modifier.settingsSearchAnchor("候选栏右边的键").fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // 11-25 他：「顺序不对」——默认、经典在前，后加的「右侧收起」放最后。
+                        for (mode in listOf(com.kingzcheung.xime.settings.CandidateRightKey.EXPAND,
+                            com.kingzcheung.xime.settings.CandidateRightKey.CLOSE,
+                            com.kingzcheung.xime.settings.CandidateRightKey.HIDE)) {
+                            CandidateModeCard(mode, candidateRightKeyName(mode), rightKey == mode, onClick = {
+                                // 「收键盘」「经典」右边不放 ▾/▴，展开只能靠滑，所以一并打开左右滑；选回「默认」时恢复成原来的样子。
+                                SettingsPreferences.setCandidateRightKey(context, mode)
+                                rightKey = SettingsPreferences.candidateRightKey(context)
+                                swipeExpand = SettingsPreferences.isCandidateSwipeExpand(context)
+                            }, closeClearsCandidates = closeClearsCandidates, onCloseClearsChange = {
+                                closeClearsCandidates = it
+                                SettingsPreferences.setClassicCloseClearsCandidates(context, it)
+                            })
                         }
                     }
                     HorizontalDivider(

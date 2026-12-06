@@ -383,9 +383,14 @@ fun CandidateBar(
         mutableStateOf(SettingsPreferences.isCandidateSwipeExpand(context))
     }
     // 候选栏两种用法（设置里两张卡）：「默认」= 上游 1.15.106 的样子；「经典」= 左边不放「‹」、
-    // 上屏出联想时右边那格换成 ⊗（见下方 associationCloseAtRight）。
+    // 右边那格按下面的开关分两档（见 classicCloseAtRight）。
     var classic by remember(preferences) {
         mutableStateOf(SettingsPreferences.isCandidateClassicLayout(context))
+    }
+    // 「经典」右端的关闭键连候选一起关（12-06 他，默认关）：关着只关联想、候选靠 ▾ 展开；
+    // 打开后打字的 × 也清掉编码和候选，和上游「关闭键放右边」一样。
+    var closeClearsCandidates by remember(preferences) {
+        mutableStateOf(SettingsPreferences.isClassicCloseClearsCandidates(context))
     }
     var hidesOnRight by remember(preferences) {
         mutableStateOf(preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false))
@@ -407,6 +412,9 @@ fun CandidateBar(
             if (key == SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT || key == null) {
                 classic = SettingsPreferences.isCandidateClassicLayout(context)
             }
+            if (key == SettingsPreferences.KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES || key == null) {
+                closeClearsCandidates = SettingsPreferences.isClassicCloseClearsCandidates(context)
+            }
             if (key == SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES || key == null) {
                 hidesOnRight = preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false)
             }
@@ -417,13 +425,21 @@ fun CandidateBar(
     val showCompositionCancel = showCancelButton && state !is CandidateBarState.Idle && callbacks.onCancelInput != null
     // 「默认」照上游 1.15.106：左「‹」取消（受「候选栏取消按钮」开关），右边 ▾/▴。
     // 「经典」（11-24 他定：把我 11-23 那套挪到这里）：左边不放「‹」，设置里也不给这个开关；
-    // 打字时候选词右边依旧是 ▾/▴ 下拉展开，只有上屏完的联想词换成 ⊗——点一下只关掉联想，键盘留着，
-    // 同一格接着是收起键盘。这一格归「联想关闭键用叉号」，关掉它就是 ▾。
+    // 打字时候选词右边依旧是 ▾/▴ 下拉展开，上屏完的联想词换成关闭键——点一下只关掉联想，键盘留着，
+    // 同一格接着是收起键盘。12-06 起这一格归「经典」卡里的新开关管，不再看「联想关闭键用叉号」。
     // 手写候选、英文联想在界面上同样是纯联想态，一起换；滑行预览和展开页不动（展开页仍是 ▴ 返回）。
     val cancelAtLeft = showCompositionCancel && !classic
-    val associationCloseAtRight = classic && associationCancelCross &&
-        state is CandidateBarState.AssociationOnly && !candidatePageExpanded && !isGlidePreview &&
-        callbacks.onClearAssociation != null
+    // 「经典」右端那一格（12-06 他加了开关，默认关）：
+    // 关着：只在出联想时换成关闭键，点了只关掉联想、键盘留着；打字时那格仍是 ▾，候选靠下拉展开。
+    // 打开：打字、联想那格都是「×」，有编码就清编码和候选、只剩联想就只关联想，同上游「关闭键放右边」，
+    // 这时没有 ▾，展开只靠左右滑。
+    // 两种状态都不看「关联想用 ⊗」：那个只管左边，「经典」左边本来就没键（11-23 设置改版时把它藏了）。
+    val classicCloseAtRight = classic && !candidatePageExpanded && !isGlidePreview &&
+        if (closeClearsCandidates) {
+            state !is CandidateBarState.Idle && callbacks.onCancelInput != null
+        } else {
+            state is CandidateBarState.AssociationOnly && callbacks.onClearAssociation != null
+        }
     // 「右侧收起」（上游 1.15.108 的「收键盘」）：右边打字、联想、展开着都是收起键，展开只靠左右滑。
     // 只在左右滑开着时成立（上游同样要求），和有候选时左边「‹」并存；和「经典」互斥。
     // 「默认」「经典」两态都不进这一支，行为保持原样。
@@ -1122,12 +1138,20 @@ fun CandidateBar(
             }
             // 打字时候选栏只放候选：亮着的开关（悬浮、繁体、全角等）只在空闲工具栏里显示，
             // 不再挤到候选右边（11-03：悬浮键盘里一直多一个蓝色悬浮按钮，候选只剩一个）。
-            // 右边 ▾ 展开、▴ 收回，同 1.15.101（11-21 恢复）；「经典」只在联想态换成 ⊗（见 associationCloseAtRight）。
+            // 右边 ▾ 展开、▴ 收回，同 1.15.101（11-21 恢复）；「经典」按那个开关分两档，见 classicCloseAtRight。
             // 别的宿主（没有「‹」时）右边放「清空」，这时不再放收起。
-            if (associationCloseAtRight) {
-                callbacks.onClearAssociation?.let {
-                    AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
-                        edgeButtonFill, edgeSlot, edgeCorner)
+            if (classicCloseAtRight) {
+                if (closeClearsCandidates) {
+                    callbacks.onCancelInput?.let {
+                        ClassicCancelButton(it,
+                            if (closesAssociation) "关闭联想" else "取消输入",
+                            edgePressedFill, protectedVisuals.textColor, edgeButtonFill, edgeSlot, edgeCorner)
+                    }
+                } else {
+                    callbacks.onClearAssociation?.let {
+                        AssociationCloseButton(it, associationCloseLabel, edgePressedFill, protectedVisuals.textColor,
+                            edgeButtonFill, edgeSlot, edgeCorner)
+                    }
                 }
             } else if (rightHides) {
                 // 上游这一格在「不是空闲」时画收起键，空闲时留空；清空那一格在本地是行内的，不占这里，
@@ -1178,6 +1202,28 @@ private fun AssociationCloseButton(
         modifier = Modifier.testTag("association-close-right"), restingFill = restingFill,
         slotWidth = slotWidth, cornerRadius = cornerRadius, continuousPill = true) {
         Icon(Icons.Outlined.HighlightOff, contentDescription = label,
+            tint = tint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
+    }
+}
+
+/**
+ * 「经典」右端的取消键（12-06 开关打开时）：打字和联想都画「×」，和上游「关闭键放右边」同一格。
+ * 点了走取消输入：有编码就清掉编码和候选，只剩联想就只关掉联想；点完回到空闲工具栏，同一格换成收起键盘。
+ */
+@Composable
+private fun ClassicCancelButton(
+    onCancel: () -> Unit,
+    label: String,
+    pressedFill: Color,
+    tint: Color,
+    restingFill: Color,
+    slotWidth: androidx.compose.ui.unit.Dp?,
+    cornerRadius: androidx.compose.ui.unit.Dp?,
+) {
+    KeyboardToolbarButton(onCancel, pressedFill,
+        modifier = Modifier.testTag("candidate-close-right"), restingFill = restingFill,
+        slotWidth = slotWidth, cornerRadius = cornerRadius, continuousPill = true) {
+        Icon(Icons.Filled.Close, contentDescription = label,
             tint = tint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
     }
 }

@@ -43,6 +43,7 @@ class CandidateCloseRightTest {
         prefs.edit().remove(SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND)
             .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_ON_RIGHT)
             .remove(SettingsPreferences.KEY_ASSOCIATION_CANCEL_CROSS)
+            .remove(SettingsPreferences.KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES)
             .remove(SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON).commit()
     }
 
@@ -84,8 +85,8 @@ class CandidateCloseRightTest {
         assertTrue("联想 $crossX / 空闲 $idleX 的键应在同一处", abs(crossX - idleX) < 4f * dp)
     }
 
-    /** 经典：叉号开关关着，联想时右边照旧是 ▾，没有 ⊗。 */
-    @Test fun classicWithCrossOffKeepsTheArrow() {
+    /** 经典不看「关联想用 ⊗」：那个只管左边；经典下联想时右边照样是关闭键（12-06 他：这一格归新开关管）。 */
+    @Test fun classicIgnoresTheAssociationCrossSwitch() {
         SettingsPreferences.setCandidateClassicLayout(context, true)
         SettingsPreferences.setAssociationCancelCross(context, false)
         rule.setContent {
@@ -94,9 +95,62 @@ class CandidateCloseRightTest {
                     onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
                 showPreeditPreview = false, modifier = Modifier.width(400.dp))
         }
-        rule.onNodeWithTag("association-close-right").assertDoesNotExist()
-        rule.onNodeWithTag("candidate-expansion").assertExists()
+        rule.onNodeWithTag("association-close-right").assertExists()
+        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
     }
+
+    /** 新开关打开：打字时右端就是 ×，按下去取消输入（清掉编码和候选），不是展开。 */
+    @Test fun classicCloseClearsCandidatesWhileTyping() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        SettingsPreferences.setClassicCloseClearsCandidates(context, true)
+        var cancels = 0
+        var clears = 0
+        rule.setContent {
+            CandidateBar(state = typing, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = { cancels++ },
+                    onShowMoreCandidates = {}, onClearAssociation = { clears++ }, onHideKeyboard = {}),
+                showPreeditPreview = false, modifier = Modifier.width(400.dp))
+        }
+        rule.onNodeWithTag("candidate-close-right").assertExistsWithDescription("取消输入")
+        rule.onNodeWithTag("candidate-expansion").assertDoesNotExist()
+        rule.onNodeWithTag("candidate-close-right").performClick()
+        rule.runOnIdle { assertEquals(1, cancels); assertEquals(0, clears) }
+    }
+
+    /**
+     * 新开关打开：只剩联想时同一个键说的是「关闭联想」，按下去走取消输入；
+     * 键盘那边在纯联想态会转成只关掉联想，和上游「关闭键放右边」一致。
+     */
+    @Test fun classicCloseClearsCandidatesOnPredictionGoesThroughCancel() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        SettingsPreferences.setClassicCloseClearsCandidates(context, true)
+        var cancels = 0
+        var clears = 0
+        rule.setContent {
+            CandidateBar(state = association, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = { cancels++ },
+                    onShowMoreCandidates = {}, onClearAssociation = { clears++ }, onHideKeyboard = {}),
+                showPreeditPreview = false, modifier = Modifier.width(400.dp))
+        }
+        rule.onNodeWithTag("candidate-close-right").assertExistsWithDescription("关闭联想")
+        rule.onNodeWithTag("candidate-close-right").performClick()
+        rule.runOnIdle { assertEquals(1, cancels); assertEquals(0, clears) }
+    }
+
+    /** 新开关关着（默认）：打字时右端还是 ▾，不出现 ×。 */
+    @Test fun classicCloseClearsCandidatesOffKeepsTheArrow() {
+        SettingsPreferences.setCandidateClassicLayout(context, true)
+        rule.setContent {
+            CandidateBar(state = typing, visuals = visuals,
+                callbacks = CandidateBarCallbacks(onCandidateSelect = {}, onCancelInput = {},
+                    onShowMoreCandidates = {}, onClearAssociation = {}, onHideKeyboard = {}),
+                showPreeditPreview = false, modifier = Modifier.width(400.dp))
+        }
+        rule.onNodeWithTag("candidate-expansion").assertExists()
+        rule.onNodeWithTag("candidate-close-right").assertDoesNotExist()
+    }
+
+    /** 默认布局不受新开关影响：左边照旧「‹」，右边照旧 ▾。 */
 
     /** 经典不看「候选栏取消按钮」：那个开关只管「默认」时左边的「‹」，经典下设置里也不显示它。 */
     @Test fun classicIgnoresTheCancelSwitch() {
@@ -112,8 +166,7 @@ class CandidateCloseRightTest {
         rule.onNodeWithTag("candidate-expansion").assertExists()
     }
 
-    /** 默认：左边照旧「‹」，右边照旧 ▾，联想态最右不放 ⊗。 */
-    @Test fun defaultKeepsTheLeftCancelAndTheRightArrow() {
+    /** 默认：左边照旧「‹」，右边照旧 ▾，联想态最右不放 ⊗。 */    @Test fun defaultKeepsTheLeftCancelAndTheRightArrow() {
         SettingsPreferences.setAssociationCancelCross(context, true)
         rule.setContent {
             CandidateBar(state = association, visuals = visuals,

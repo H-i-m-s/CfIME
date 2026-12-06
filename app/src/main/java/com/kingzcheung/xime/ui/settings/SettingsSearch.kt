@@ -345,6 +345,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 「经典」这一条也是「左右滑展开候选」锁定说明里「经典」的跳转目标。
         SettingsSearchEntry("经典", candidates, candidatePage, "候选栏右边的键 默认 右边 展开 关闭 关闭键 关闭键位置 叉 叉号 箭头 展开箭头 收起键盘 全面屏手势 关闭联想 右边一处关",
             anchor = "候选栏右边的键"),
+        // 12-06 他：「经典」卡里的开关，右端的关闭键连候选一起关。
+        SettingsSearchEntry("× 连候选一起关", candidates, candidatePage, "经典 关闭键 取消 取消输入 清空候选 关候选 连候选 一起关 上游 叉 叉号 右边 只关联想 联想 关闭 候选",
+            anchor = "候选栏右边的键"),
         // 11-24 第三张卡「收键盘」（= 1.15.103）：右边一直收起键盘。
         SettingsSearchEntry("右侧收起", candidates, candidatePage, "候选栏右边的键 收键盘 103 右边 收起键盘 关闭键盘 隐藏键盘 下箭头 左右滑 取消",
             anchor = "候选栏右边的键"),

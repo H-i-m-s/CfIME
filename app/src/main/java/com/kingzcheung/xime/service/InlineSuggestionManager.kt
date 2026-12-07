@@ -90,16 +90,24 @@ class InlineSuggestionManager(private val context: Context) {
         private set
 
     var candidateTextColorArgb: Int = Color.BLACK
-    /** 副标题/次要文字的颜色（服务层按主题算好写进来）。 */
-    // TODO(合并 1.16)：上游改成从 [candidateTextColorArgb] 派生淡色，这个字段目前只有写入、没有读取。
-    var labelTextColorArgb: Int = Color.GRAY
     var isDarkTheme: Boolean = false
+
+    /** 候选文字此刻真正在用的颜色：键盘报上来的优先，还没报过时用服务层按主题算好的那支。 */
+    private val effectiveTextColorArgb: Int
+        get() = InlineSuggestionViews.textColorArgb.takeIf { it != 0 } ?: candidateTextColorArgb
+
+    /**
+     * 副标题、次要文字的颜色：候选文字色本身，不透明度压到六成（0x99）。
+     * 与上游一致，从文字色派生，不再由服务层按主题另算一份灰；标题和副标题因此永远同一支色，
+     * 键盘报上来的是背景图、玻璃下的字色时也不会各走一套。
+     */
+    val labelTextColorArgb: Int
+        get() = (effectiveTextColorArgb and 0x00FFFFFF) or (0x99 shl 24)
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         return try {
-            val textColor = InlineSuggestionViews.textColorArgb.takeIf { it != 0 } ?: candidateTextColorArgb
-            val altTextColor = (textColor and 0x00FFFFFF) or (0x99 shl 24)
+            val textColor = effectiveTextColorArgb
             // 和剪贴板胶囊同一个样子（他 12-02「剪贴板怎么做 密码就怎么做」）：两头圆、强调色细边、淡淡的强调色底。
             // 只能整张染一个色，所以描边和底的深浅写在图里（见 bg_inline_suggestion_*）。
             val accent = InlineSuggestionViews.accentColorArgb.takeIf { it != 0 } ?: textColor
@@ -133,7 +141,7 @@ class InlineSuggestionManager(private val context: Context) {
                 )
                 .setSubtitleStyle(
                     TextViewStyle.Builder()
-                        .setTextColor(altTextColor)
+                        .setTextColor(labelTextColorArgb)
                         .setTextSize(12f)
                         .build()
                 )

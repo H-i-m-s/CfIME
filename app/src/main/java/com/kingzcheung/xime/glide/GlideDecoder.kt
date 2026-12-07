@@ -52,10 +52,10 @@ class GlideDecoder(
     /** 轨迹至少多长（键宽）才认；九键另给（[T9Glide.MIN_PATH]）。 */
     private val minPath: Float = MIN_PATH_KEYS,
     /**
-     * 常用短语表（上游 1.16.5 的滑行出短语）：本内核（CJIME V1.5）按音节 + 联合束出整句，没有按短语表复核那一段。
-     * TODO(合并 1.16)：短语表还没接进解码，保留参数只为调用方（GlideLexicon.cachedDecoder）签名一致。
+     * 常用短语表（只有全拼给，见 [GlideLexicon.chineseDecoder]）：按音节 + 联合束出整句之后，
+     * 首选是词表外编码时再按短语表复核一字之差的长码（ganxiezhuochi → ganxiezhichi），见 [reconcilePhrase]。
      */
-    @Suppress("UNUSED_PARAMETER") phrases: (() -> GlidePhrases?)? = null,
+    private val phrases: (() -> GlidePhrases?)? = null,
 ) {
     private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, syllableParams) }
     /** [shape] 是合并相邻重复字母后的写法，形状相同的词只比一次。 */
@@ -291,10 +291,17 @@ class GlideDecoder(
             if (currentShapeCount >= MAX_SAME_SHAPE_CANDIDATES) jointSameShapeReserved++
         }
         val sorted = results.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
-        if (!isFixedTwoKey || limit < 6 || longTwoKeyCodes.isEmpty() || sorted.size <= limit) {
-            return sorted.take(limit)
+        // 两条收尾（普通截断、双拼长码预留）都只算出候选，统一在最后过一遍短语复核：整笔只有一个出口。
+        val ordered = if (!isFixedTwoKey || limit < 6 || longTwoKeyCodes.isEmpty() || sorted.size <= limit) {
+            sorted.take(limit)
+        } else {
+            reserveLongTwoKeys(sorted, limit, longTwoKeyCodes)
         }
-        // 双拼长句（≥6 音节）在完整帧覆盖并过 DTW 门槛的前提下，于末尾最多预留 2 个竞争名额送入后级 Rime 重排，不抢占前 3 名。
+        return reconcilePhrase(qx, qy, ordered)
+    }
+
+    /** 双拼长句（≥6 音节）在完整帧覆盖并过 DTW 门槛的前提下，于末尾最多预留 2 个竞争名额送入后级 Rime 重排，不抢占前 3 名。 */
+    private fun reserveLongTwoKeys(sorted: List<GlideCandidate>, limit: Int, longTwoKeyCodes: Set<String>): List<GlideCandidate> {
         val top = sorted.take(limit).toMutableList()
         val missingLongs = sorted.drop(limit).filter { it.word in longTwoKeyCodes }.take(LONG_RESERVE_SLOTS)
         if (missingLongs.isEmpty()) return top
@@ -306,6 +313,53 @@ class GlideDecoder(
             replaceAt--
         }
         return top
+    }
+
+    /**
+     * 常用短语复核（上游 1.16.5 的滑行出短语）：首选是按音节拼出来的词表外编码时，在同一块短语表里找一字之差的长码，
+     * 几何分够得上就顶到首位，其余候选顺序原样、短语码若已在列表里则移除置前。三道门是我们整句能力的保护带：
+     * 没给短语表（双拼、英文、九键）、首选是词表词（那一段交给联合束与后级整句重排）、码长不在表内，任一成立都不介入。
+     */
+    private fun reconcilePhrase(qx: FloatArray, qy: FloatArray, ordered: List<GlideCandidate>): List<GlideCandidate> {
+        val first = ordered.firstOrNull() ?: return ordered
+        if (phrases == null || first.listed || first.word.length !in GlidePhrases.LENGTHS) return ordered
+        val nearby = phrases()?.matches(first.word).orEmpty()
+        if (nearby.isEmpty()) return ordered
+        val best = matchPhrase(qx, qy, first.word, nearby) ?: return ordered
+        // 短语只有拼音，汉字仍交给 Rime；代价沿用原首选（只减一个音节顺位），最终名次由后级整句重排与语言模型决定。
+        val promoted = first.copy(word = best, cost = first.cost - SYLLABLE_RANK_COST)
+        return listOf(promoted) + ordered.filterNot { it.word == best }
+    }
+
+    /** 短语复核用的整笔代价：整笔与候选都按 [PHRASE_SAMPLES] 点等距采样，词表内外各自的 32 点代价分不出一字之差。 */
+    private inner class FinePath(xs: FloatArray, ys: FloatArray) {
+        private val samples = resampleTo(xs, ys, PHRASE_SAMPLES)
+
+        fun cost(code: String): Float {
+            val (sx, sy) = samples
+            val px = FloatArray(code.length)
+            val py = FloatArray(code.length)
+            for (i in code.indices) {
+                val point = keyboard.centers[code[i]] ?: return Float.POSITIVE_INFINITY
+                px[i] = point.first / keyboard.keyUnit
+                py[i] = point.second / keyboard.keyUnit
+            }
+            val (tx, ty) = resampleTo(px, py, sx.size)
+            return dtwN(sx, sy, tx, ty, sx.size, MAX_SHAPE, PHRASE_BAND)
+        }
+    }
+
+    /** 只复核近邻短语：允许比原码好这么多（[PHRASE_SLACK]），绝对偏差也不超过 [MAX_PHRASE_SHAPE]；短语码本身是词表词的不抢。 */
+    private fun matchPhrase(xs: FloatArray, ys: FloatArray, first: String, matches: List<String>): String? {
+        val path = FinePath(xs, ys)
+        var bound = min(MAX_PHRASE_SHAPE, path.cost(first) + PHRASE_SLACK)
+        var best: String? = null
+        for (phrase in matches) {
+            if (phrase in known) continue
+            val score = path.cost(phrase)
+            if (score < bound) { best = phrase; bound = score }
+        }
+        return best
     }
 
     companion object {
@@ -336,6 +390,14 @@ class GlideDecoder(
         const val SYLLABLE_TIE_COST = 0.005f
         const val MAX_SAME_SHAPE_CANDIDATES = 2
         private const val LONG_RESERVE_SLOTS = 2
+        /** 短语复核的采样密度：整笔与候选都要按同一密度，一字之差才分得出来。 */
+        private const val PHRASE_SAMPLES = 64
+        /** 短语与整笔形状的最远代价，与 [PHRASE_SAMPLES] 同一密度标定。 */
+        private const val MAX_PHRASE_SHAPE = 0.60f
+        /** 原码按同一密度重算后允许再差这么多，覆盖两种采样的细微出入。 */
+        private const val PHRASE_SLACK = 0.10f
+        /** 短语复核的 DTW 带宽按 32 点（四分之一）标定，比 64 点时也不放大。 */
+        private const val PHRASE_BAND = 8
 
         internal fun collapseRepeats(word: String): String = buildString {
             for (char in word) if (isEmpty() || last() != char) append(char)
@@ -421,8 +483,9 @@ class GlideDecoder(
         private fun dtw(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, bound: Float = MAX_SHAPE): Float =
             dtwN(ax, ay, bx, by, SAMPLES, bound)
 
-        private fun dtwN(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, n: Int, bound: Float): Float {
-            val band = max(1, n / 4)
+        /** [band]：第 i 个样本只与对方第 i±band 个样本对齐，默认仍是样本数的四分之一；短语复核按标定值另给。 */
+        private fun dtwN(ax: FloatArray, ay: FloatArray, bx: FloatArray, by: FloatArray, n: Int, bound: Float,
+                         band: Int = max(1, n / 4)): Float {
             var previous = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
             var current = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
             previous[0] = 0f

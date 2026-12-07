@@ -31,8 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +48,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -188,7 +191,7 @@ internal fun BottomLiftSpacer(
     // 滑动的排除区跟着边距走：从「边距 + 按钮宽」起手的滑动归按钮自己。
     val sidePadding = sidePaddingDp.coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX)
     val excludedSideDp = if (showButtons) (sidePadding + BOTTOM_LIFT_BUTTON_WIDTH_DP).dp else 0.dp
-    val cursorModifier = rememberBottomLiftCursorModifier(cursorEnabled, excludedSideDp, onCursorMove)
+    val cursorModifier = rememberBottomLiftCursorModifier(cursorEnabled, onCursorMove, excludedSideDp)
     if (!showButtons) {
         ClearBottomLiftButtonBounds(onLeftButtonBounds, onRightButtonBounds)
         Spacer(base.then(cursorModifier))
@@ -279,39 +282,55 @@ private fun BottomLiftActionButton(
 }
 
 /**
- * 整条底栏（共用底栏 [KeyboardBottomRow]）上的滑动移光标：左右两头各让出一个按钮宽，从按钮上起手的滑动归按钮自己。
- * TODO(合并 1.16)：还没按调用方传进来的 [buttonsInRoot] 实际边界算（重排后按钮宽度会变）；
- * 目前同 [BottomLiftSpacer]，按固定按钮宽排除。
+ * 整条底栏（共用底栏 [KeyboardBottomRow]）上的滑动移光标：从按钮上起手的滑动归按钮自己。
+ * 排除区间按调用方报上来的按钮实际边界算（[buttonsInRoot]，root 坐标）：按钮重排、增减、换宽后跟着变，
+ * 重排后按钮不在两头也不会误让位。一块都还没量到（回调给空列表）就不排除，整条底栏照常能移光标。
  */
 @Composable
 internal fun Modifier.bottomLiftCursor(
     onCursorMove: (Int) -> Unit,
-    @Suppress("UNUSED_PARAMETER") buttonsInRoot: (() -> List<Rect>)? = null,
-): Modifier = rememberBottomLiftCursorModifier(true, BOTTOM_LIFT_BUTTON_WIDTH_DP.dp, onCursorMove)
+    buttonsInRoot: (() -> List<Rect>)? = null,
+): Modifier = rememberBottomLiftCursorModifier(true, onCursorMove, buttonsInRoot = buttonsInRoot)
 
+/**
+ * 排除区间有两个来源：调用方报了按钮实际边界（[buttonsInRoot]，root 坐标）就按每块矩形逐块排除，
+ * 让位量跟着按钮实际位置与宽度走；没报时两端各让 [excludedSideDp]，这是 [BottomLiftSpacer] 自己画两个
+ * 固定宽按钮的口径，那里按钮宽度由本文件的布局定死，不随重排变。
+ */
 @Composable
 private fun rememberBottomLiftCursorModifier(
     cursorEnabled: Boolean,
-    excludedSideDp: Dp,
     onCursorMove: ((Int) -> Unit)?,
+    excludedSideDp: Dp = 0.dp,
+    buttonsInRoot: (() -> List<Rect>)? = null,
 ): Modifier {
     if (!cursorEnabled || onCursorMove == null) return Modifier
     val prefs = LocalKeyboardInputPreferences.current
     val currentMove by rememberUpdatedState(onCursorMove)
+    // 按钮矩形是 root 坐标，按下的位置是这一条以内的本地坐标：记住这一条的 root 左边缘，判断时相加对齐。
+    val currentButtons by rememberUpdatedState(buttonsInRoot)
+    val measuredButtons = buttonsInRoot != null
+    var originX by remember { mutableFloatStateOf(0f) }
+    val trackOrigin = if (measuredButtons) Modifier.onGloballyPositioned { originX = it.positionInRoot().x } else Modifier
     val cursorUnitPx = rememberCursorUnitPx()
     val rootView = LocalView.current.rootView
-    return Modifier.testTag("bottom-lift-cursor").pointerInput(
-        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp
+    return Modifier.testTag("bottom-lift-cursor").then(trackOrigin).pointerInput(
+        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp, measuredButtons
     ) {
         val fallbackStepPx = prefs.cursorStepDp * cursorUnitPx
         val excludedSidePx = excludedSideDp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            // 按钮占着左右两头：从按钮上起手的滑动归按钮自己，这里整段不接。
-            if (excludedSidePx > 0f &&
-                (down.position.x < excludedSidePx || down.position.x > size.width - excludedSidePx)) {
-                return@awaitEachGesture
+            // 按钮占着的地方：从按钮上起手的滑动归按钮自己，这里整段不接。
+            // 按实际边界排时一块都没量到就是空列表，什么都不排除，不会让整条底栏滑不动。
+            val onButton = if (measuredButtons) {
+                val downInRootX = originX + down.position.x
+                currentButtons?.invoke()?.any { downInRootX in it.left..it.right } == true
+            } else {
+                excludedSidePx > 0f &&
+                    (down.position.x < excludedSidePx || down.position.x > size.width - excludedSidePx)
             }
+            if (onButton) return@awaitEachGesture
             val slop = viewConfiguration.touchSlop
             var active = false
             val steps = CursorStepAccumulator(fallbackStepPx)

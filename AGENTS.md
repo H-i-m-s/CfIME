@@ -53,6 +53,14 @@ release 包经 R8 处理后，方法会被内联合并、重写，实际占用�
 
 复查办法：解出 APK 里的 classes.dex，用 SDK 里的 dexdump 加 `-d` 读目标方法，方法头的 `registers` 就是寄存器数。SDK 在 `C:\Android\Sdk`，dexdump 在 `build-tools\36.0.0` 下。
 
+日常复查直接用仓库里的 `tools/dex_registers.py`，它只读 dex 的方法头，整个包 0.2 秒：
+
+```
+python tools/dex_registers.py <APK 路径> [--threshold 240] [--top 20]
+```
+
+有方法达到阈值时退出码为 1，并列出违规清单。出包流程已经调它，正式出包时会拦下超限的包。要看某个方法在源码里对应哪一段时，再用上面的 dexdump 办法反查。
+
 ## 关键约束
 
 `namespace` 为 `com.kingzcheung.xime`，`applicationId` 为 `com.sss.cfime`。两者不同属有意设计，修改 namespace 或包路径会使既有用户的升级被识别为另一应用，应用数据随之丢失。

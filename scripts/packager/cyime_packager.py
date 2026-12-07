@@ -543,6 +543,27 @@ def public_violations(names: list[str], texts: dict[str, bytes]) -> list[str]:
     return problems
 
 
+# dex 的寄存器编号只有 8 位，单个方法最多 v0-v255；R8 之后方法膨胀越过这条线时，编译与打包都不报错，
+# 运行时字节码校验失败，进程直接退出。所以出包后按 240 量一遍，留出后续修改的余量。
+DEX_REGISTER_LIMIT = 240
+DEX_CHECK_TOOL = ROOT / "tools/dex_registers.py"
+
+
+def check_dex_registers(apk: Path):
+    """量包内每个方法的寄存器数（直接读 code_item 的方法头，不反汇编），超限即停。"""
+    result = subprocess.run([sys.executable, "-B", str(DEX_CHECK_TOOL), str(apk),
+                             "--threshold", str(DEX_REGISTER_LIMIT)],
+                            cwd=ROOT, capture_output=True, timeout=600)
+    # 子进程写管道时会带 \r\n，先归一成 \n，否则拼进报错信息后每行都多一个空行。
+    output = "\n".join((result.stdout + result.stderr).decode("utf-8", errors="replace").splitlines())
+    if result.returncode == 1:
+        raise DeliveryError("包已生成但寄存器超限，不可用于发布：\n" + output)
+    if result.returncode:
+        raise DeliveryError("寄存器检查没有跑完，无法确认这个包能用：\n" + output)
+    for line in output.splitlines():
+        say(line)
+
+
 class Packager(ad.Delivery):
     def __init__(self, root: Path, opts: BuildOptions, runner=None, config=None):
         self.p = opts
@@ -776,6 +797,8 @@ class Packager(ad.Delivery):
             if problems:
                 raise DeliveryError(f"安装包不符合 docs/development/{spec}：" + "；".join(problems))
             say("[VERIFY] " + ok)
+
+        check_dex_registers(Path(path))
 
         receipt_path = self.receipt_path(self.edition)
         receipt = ad.read_json(receipt_path)

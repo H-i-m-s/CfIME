@@ -1,10 +1,23 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import android.content.Context
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,6 +120,48 @@ internal fun classifyCandidateStroke(points: List<Offset>, density: Float = 1f):
     if (abs(dy) > abs(dx) * 2.2f) return 's'
     // 剩下的都是斜笔：往左下是撇，往右下是点（捺）。
     return if (dx < 0f) 'p' else 'n'
+}
+
+/**
+ * 在候选区上画一笔：按下后跟手拖动，抬手时把这一笔判成笔画回调出去；画的过程中另外报「正在画」和墨迹位置
+ * （[onDrawing]、[onInk]，候选区据此让开滚动、画笔画提示）。[enabled] 为假时原样返回，不接管触摸。
+ */
+internal fun Modifier.candidateStrokeGesture(
+    enabled: Boolean,
+    onStroke: (Char) -> Unit,
+    onDrawing: (Boolean) -> Unit = {},
+    onInk: (Offset?) -> Unit = {},
+): Modifier = if (!enabled) this else composed {
+    val current = rememberUpdatedState(onStroke)
+    val drawing = rememberUpdatedState(onDrawing)
+    val ink = rememberUpdatedState(onInk)
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Modifier.onGloballyPositioned { coordinates = it }.pointerInput(Unit) {
+        val points = ArrayList<Offset>()
+        fun append(point: Offset) {
+            points.add(point)
+            coordinates?.takeIf { it.isAttached }?.localToRoot(point)?.let { ink.value(it) }
+        }
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val start = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                ?: return@awaitEachGesture
+            drawing.value(true)
+            points.clear(); ink.value(null)
+            append(down.position)
+            append(start.position)
+            try {
+                val finished = drag(start.id) { change ->
+                    change.historical.forEach { append(it.position) }
+                    append(change.position)
+                    change.consume()
+                }
+                if (finished) classifyCandidateStroke(points, density)?.let { current.value(it) }
+            } finally {
+                drawing.value(false); points.clear(); ink.value(null)
+            }
+        }
+    }
 }
 
 /** 编码串转成候选栏上显示的笔形；N 是模糊读法，按点显示。 */

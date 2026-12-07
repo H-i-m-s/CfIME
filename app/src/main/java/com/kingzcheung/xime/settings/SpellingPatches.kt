@@ -157,7 +157,9 @@ object SpellingPatches {
      * 双拼辅助码（用户 11-15：很多人要辅助码，「先做出来个能用的」）：双拼 26 键打完拼音，点「辅」（打字时左下角的 Shift 键，
      * 实体键盘 `）再打这个字的形码，候选只留第一个字形码对得上的。默认关，关着时方案一点不改。
      * 用的是雾凇双拼方案里现成的辅码筛选（lua/search.lua，引导符 key_binder/search 就是 `，已在 speller/alphabet 里、
-     * 不在 initials 里）：本来查的是部件拼音（radical_pinyin），开了就换成这里选的形码表，码表方案加进 schema/dependencies 一起编。
+     * 不在 initials 里）：那一行本来查的是部件拼音（radical_pinyin）。拆字配置已从构建产物里摘掉（见构建脚本的 withoutRadical），
+     * 出厂方案里不再有这一行，开了辅助码就把形码表那一道插在 uniquifier 前一位；用户自己改过、还留着旧行的方案照旧替换掉。
+     * 码表方案加进 schema/dependencies 一起编。
      * 筛选是方案最后一道滤镜，纠错、模糊音、模型排序都在它前面照常做完，辅助码只从结果里挑，不进拼音解码。
      */
     const val AUX_CODE_KEY = "double_pinyin_aux_code"
@@ -397,21 +399,38 @@ object SpellingPatches {
     private const val DEPENDENCIES = "schema/dependencies"
     /** 标记这个方案的辅助码开着、用的哪张表；输入法读它决定要不要把 ` 送进 Rime、Shift 键换不换成「辅」（RimeEngine.auxCodeActive）。 */
     internal const val AUX_CODE_MARK = "cyime_aux_code/table"
-    /** 雾凇双拼方案原有的辅码筛选：查部件拼音。辅助码开着时换成形码表。 */
+    /**
+     * 旧方案里那一道查部件拼音的筛选。拆字配置已从构建产物里摘掉，出厂方案里没有它了，
+     * 现在只用于兼容用户自己改过、还留着这一行的方案（有它就换掉，没它就按 [AUX_ANCHOR] 插）。
+     */
     internal const val RADICAL_SEARCH = "lua_filter@*search@radical_pinyin"
 
     /**
-     * 辅助码的三个补丁键。[schema] 为 null（辅助码关着）或方案里没有雾凇的辅码筛选（自己改过的方案）时三个都不写，方案保持原样。
-     * 滤镜整张表照抄，只把部件拼音那一项换成形码表；依赖表照抄再加上码表方案（Rime 部署时编出码表）。
+     * 插辅码筛选的锚点：雾凇方案 filters 的最后一条，Rime 内置的去重滤镜。
+     * 方案里原来靠「有没有部件拼音那一道筛选」判断能不能开辅助码，而那一行已经被拆字配置的清理一起摘掉了，
+     * 再拿它当条件等于永远判假、辅助码静默关掉。换成 uniquifier 的理由：它是 Rime 自己的滤镜，不靠 lua 库，
+     * 比任何 lua 滤镜都稳；位置固定在最后，插在它前面正好保住「辅助码是最后一道」这个顺序。
+     */
+    private const val AUX_ANCHOR = "uniquifier"
+
+    /**
+     * 辅助码的三个补丁键。[schema] 为 null（辅助码关着）或方案里连 [AUX_ANCHOR] 都没有（自己改过的方案）时三个都不写，方案原样。
+     * 滤镜整张表照抄：还留着部件拼音那一道的方案把那一项换成形码表，没有的就插在 uniquifier 前一位，其余顺序不动。
+     * 依赖表照抄再加上码表方案（Rime 部署时编出码表），不要求依赖里还有拆字表。
      */
     internal fun auxCodeParts(schema: String?, code: AuxCode?): List<Part> {
-        val filters = schema?.let { stringListAt(it, "engine", "filters") }
-        val usable = code != null && filters != null && RADICAL_SEARCH in filters
-        if (!usable) return listOf(Part(FILTERS, emptyList()), Part(DEPENDENCIES, emptyList()), Part(AUX_CODE_MARK, emptyList()))
-        code!!
+        // 读不出来（没这个键、不是表）当空表：空表里没有锚点，下面直接判不可用。
+        val filters = schema?.let { stringListAt(it, "engine", "filters") }.orEmpty()
+        if (code == null || AUX_ANCHOR !in filters) {
+            return listOf(Part(FILTERS, emptyList()), Part(DEPENDENCIES, emptyList()), Part(AUX_CODE_MARK, emptyList()))
+        }
+        val auxFilter = "lua_filter@*search@${code.schemaId}"
+        val patched = if (RADICAL_SEARCH in filters) filters.map { if (it == RADICAL_SEARCH) auxFilter else it }
+        // 旧行没了（拆字配置不再随包）：插在锚点前一位，其余顺序不动。
+        else filters.toMutableList().apply { add(filters.indexOf(AUX_ANCHOR), auxFilter) }
         val dependencies = stringListAt(schema!!, "schema", "dependencies").orEmpty()
         return listOf(
-            Part(FILTERS, listLines(FILTERS, filters!!.map { if (it == RADICAL_SEARCH) "lua_filter@*search@${code.schemaId}" else it })),
+            Part(FILTERS, listLines(FILTERS, patched)),
             Part(DEPENDENCIES, listLines(DEPENDENCIES, (dependencies.filterNot { it in AuxCode.schemaIds } + code.schemaId).distinct())),
             Part(AUX_CODE_MARK, listOf("\"$AUX_CODE_MARK\": ${code.id}")),
         )

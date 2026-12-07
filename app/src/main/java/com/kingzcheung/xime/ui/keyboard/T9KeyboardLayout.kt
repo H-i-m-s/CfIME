@@ -1415,6 +1415,7 @@ internal fun T9CandidateItem(
         val shown = if (preserveWidth) text else punctuationKeyLabel(text)
         // 选中、没选中按同一个宽度缩（选中的高亮框左右各占 3dp），点一下读音不再变小一号。
         val available = maxWidth - 12.dp
+        val railHeight = maxHeight
         val modifierWithMeaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
         if (isSelected) {
             Box(
@@ -1424,11 +1425,12 @@ internal fun T9CandidateItem(
                     .padding(horizontal = 3.dp, vertical = 1.dp)
             ) {
                 FittedRailText(shown, accentColor, fontSize, FontWeight.Medium, approximate,
-                    if (fitWidth) available else null, fitTo = fitTo)
+                    if (fitWidth) available else null, fitTo = fitTo, slotHeight = railHeight)
             }
         } else {
             FittedRailText(shown, if (approximate) approximateRailColor(textColor) else textColor, fontSize,
-                FontWeight.Normal, approximate, if (fitWidth) available else null, modifierWithMeaning, fitTo = fitTo)
+                FontWeight.Normal, approximate, if (fitWidth) available else null, modifierWithMeaning, fitTo = fitTo,
+                slotHeight = railHeight)
         }
     }
 }
@@ -1461,9 +1463,16 @@ internal fun railFontScale(
     return minOf(railScale, ownScale)
 }
 
+// shu/su 一行就够。较长的组合在同一触摸格里按分隔符折一次，避免整列都缩成小字。
+private fun railLines(label: String): String {
+    if (label.length <= 6 || '/' !in label) return label
+    val split = label.indices.filter { label[it] == '/' }.minBy { kotlin.math.abs(2 * (it + 1) - label.length) }
+    return label.substring(0, split + 1) + "\n" + label.substring(split + 1)
+}
+
 /**
  * 左栏一行字：给了 [maxWidth] 时按实际字体量宽，放不下就缩小字号直到整行放得下（长读音 zhuang 也完整显示，
- * 用户 11-13）；相近读音加下划线。
+ * 用户 11-13）；相近读音加下划线。带分隔符的长组合先折成两行，给了 [slotHeight] 时连格子高度一起缩。
  */
 @Composable
 internal fun FittedRailText(
@@ -1480,33 +1489,42 @@ internal fun FittedRailText(
      * 基准按 4 字母音节封顶、缩放不低于 0.78 倍，超宽的那一条由 [railFontScale] 自己再缩一次。
      */
     fitTo: List<String> = emptyList(),
+    /** 格子高度：折成两行时字号也要放得下（不给就只管宽度）。 */
+    slotHeight: Dp = Dp.Infinity,
 ) {
+    val shown = if (maxWidth != null && fitTo.isNotEmpty()) railLines(text) else text
     val style = TextStyle(fontSize = fontSize, fontFamily = AppFonts.candidateFontFamily, fontWeight = fontWeight)
     val fitted = if (maxWidth == null) fontSize else {
         val measurer = rememberTextMeasurer()
         // 按加粗（选中时的字重）量，选中、没选中同一个字号。
         val measureStyle = style.copy(fontWeight = FontWeight.Medium)
-        // 一次量三样：本栏最宽、4 字母参考宽、自己这一条。
+        // 一次量三样：本栏最宽、4 字母参考宽、自己这一条。折过行的按折后的量：整栏字号要装得下最宽的那一条，自己这一条也要。
+        val folded = { label: String -> if (fitTo.isEmpty()) label else railLines(label) }
         val widths = remember(text, fitTo, measureStyle) {
             val widest = fitTo.ifEmpty { listOf(text) }.maxOf {
-                measurer.measure(it, style = measureStyle, maxLines = 1, softWrap = false).size.width
+                measurer.measure(folded(it), style = measureStyle, maxLines = 2, softWrap = false).size.width
             }
             val reference = measurer.measure(RailReferenceSyllable, style = measureStyle, maxLines = 1, softWrap = false).size.width
-            val own = measurer.measure(text, style = measureStyle, maxLines = 1, softWrap = false).size.width
+            val own = measurer.measure(folded(text), style = measureStyle, maxLines = 2, softWrap = false).size.width
             Triple(widest.toFloat(), reference.toFloat(), own.toFloat())
         }
         val usable = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-        fontSize * railFontScale(usable, widths.first, widths.second, widths.third)
+        // 两行的还要按格子高度再缩一次：只按宽度缩的话长读音会从格子上边溢出去。
+        val fitHeight = with(LocalDensity.current) {
+            if (fitTo.any { '\n' in railLines(it) })
+                (slotHeight - 4.dp).toPx().coerceAtLeast(1f) / (2.4f * fontSize.toPx()) else 1f
+        }
+        fontSize * minOf(railFontScale(usable, widths.first, widths.second, widths.third), fitHeight)
     }
     Text(
-        text = text,
+        text = shown,
         modifier = modifier,
         color = color,
         fontSize = fitted,
         lineHeight = fitted * 1.2f,
         fontWeight = fontWeight,
         textAlign = TextAlign.Center,
-        maxLines = 1,
+        maxLines = if ('\n' in shown) 2 else 1,
         softWrap = false,
         fontFamily = AppFonts.candidateFontFamily,
         textDecoration = if (approximate) androidx.compose.ui.text.style.TextDecoration.Underline else null,

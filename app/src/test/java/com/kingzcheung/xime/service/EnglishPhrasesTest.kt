@@ -65,27 +65,27 @@ class EnglishPhrasesTest {
     }
 
     @Test
-    fun keepsOnlyLetterCodesFromThePhraseFile() {
+    fun keepsLetterInitialCodesFromThePhraseFile() {
         val file = File.createTempFile("custom_phrase", ".txt")
         try {
             file.writeText("我的邮箱\tyx\t5\n13800138000\t138\n混合\ta1\n第一行\u2028第二行\tdz\n大写编码\tHW\t5\n")
-            // 大写编码也收，收进来统一是小写；数字和字母混排的编码不归英文这条管。
-            assertEquals(listOf("yx", "hw"), EnglishPhrases.phrases(file).map { it.code })
+            // 大写编码也收，收进来统一是小写；字母开头、后面带数字的（a1）也收，打数字接着算这个词靠它；
+            // 纯数字、数字开头的编码（138）不归英文这条管。
+            assertEquals(listOf("yx", "a1", "hw"), EnglishPhrases.phrases(file).map { it.code })
         } finally {
             file.delete()
         }
     }
 
-    // 上游 1.16.8 新增的用例，原样保留。注意它吃的是上游口径（三参里的门槛未传、编码保留大小写、
-    // 字母数字混排的编码也收进英文表）；我们的实现是有意把这些改成「只收纯字母编码、统一小写」，
-    // 所以这条在合并后需要主代理确认是按上游放宽实现，还是改写成我们的口径。
+    // 上游 1.16.8 的新用例。口径按上游放宽（字母数字混排的编码也收进英文表，hasPrefix 才可能有结果），
+    // 只是编码仍按我们这边的习惯统一小写（匹配本来就不分大小写，只有这条断言看得到）。
     @Test
     fun mixedCodeRemainsSelectableAfterTypingTheDigit() {
         val file = File.createTempFile("custom_phrase", ".txt")
         try {
             file.writeText("我的邮箱\tyx\t5\n13800138000\t138\n项目A2\tOK2\n第一行\u2028第二行\tdz\n")
             val entries = EnglishPhrases.phrases(file)
-            assertEquals(listOf("yx", "OK2"), entries.map { it.code })
+            assertEquals(listOf("yx", "ok2"), entries.map { it.code })
             assertEquals(true, EnglishPhrases.hasPrefix("ok2", entries))
             assertEquals(false, EnglishPhrases.hasPrefix("ok3", entries))
             assertEquals(false, EnglishPhrases.hasPrefix("2", entries))

@@ -854,16 +854,33 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 打单词时的撇号（Shift 键分词、逗号键分词、角标、长按都走这里）：光标前是正在打的词时，' 像字母一样上屏并接进这个词，
-     * 补全接着按 what'、l'e 找（what's、l'eau）。没在打词、或不是用撇号的语言时返回 false，照旧当标点。
+     * 打单词时把标点、数字接进这个词（屏幕键盘的撇号、连字符、数字行都走这里，见 [ImeTextCommit]）：
+     * 撇号（Shift 键分词、逗号键分词、角标、长按）和马来语叠词的连字符像字母一样上屏并接进这个词，
+     * 补全接着按 what'、l'e 找（what's、l'eau）；数字只在接着打「英文出短语」里某条编码时接进去（打了 dz、有 dz1 这条短语），
+     * 别的数字、没在打词、或不是用撇号的语言时返回 false，照旧当标点、数字上屏。
      */
-    internal suspend fun commitWordApostrophe(mark: String = WORD_APOSTROPHE): Boolean {
+    internal suspend fun commitWordContinuation(mark: String): Boolean {
+        val digit = mark.length == 1 && mark[0] in '0'..'9'
         val next = withEditor {
             val state = service.uiState.value
             if (!state.isAsciiMode && !state.inputProfile.typesLettersDirectly) return@withEditor null
             val language = if (state.isAsciiMode) com.kingzcheung.xime.settings.InputLanguage.ENGLISH else state.inputProfile.language
             val current = service.candidateState.value
-            if (!markJoinsWord(mark, language, current.pendingEnglishText)) return@withEditor null
+            if (digit) {
+                // 接不接看「我的短语」里有没有编码以「这个词 + 这个数字」开头的短语（dz 之后有 dz1），没有就照旧上屏。
+                if (language != com.kingzcheung.xime.settings.InputLanguage.ENGLISH || current.pendingEnglishText.isEmpty() ||
+                    !current.englishReplaceSupported || service.isSecretEditor() || service.editorInputPolicy.field.scoped ||
+                    !EnglishPhrases.isEnabled(service) || EmailSuffixes.isSuggestionList(current.associationCandidates)) return@withEditor null
+                val code = current.pendingEnglishText + mark
+                val extendsPhrase = withContext(Dispatchers.IO) { EnglishPhrases.hasPrefix(code, EnglishPhrases.phrases(service)) }
+                // 查表在后台：回来时又换了输入框、这个词也变了的话，这个数字不算短语编码。
+                InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+                if (!extendsPhrase || service.candidateState.value.pendingEnglishText != current.pendingEnglishText) return@withEditor null
+                val before = runCatching {
+                    service.currentInputConnection?.getTextBeforeCursor(current.pendingEnglishText.length, 0)?.toString()
+                }.getOrNull()
+                if (before != current.pendingEnglishText) return@withEditor null
+            } else if (!markJoinsWord(mark, language, current.pendingEnglishText)) return@withEditor null
             service.predictionManager.invalidatePendingPredictions()
             val committed = commitEnglishLetter(current, mark, false, service::supportsEnglishCandidateReplace,
                 completionOn = SettingsPreferences.isSmartPredictionEnabled(service)) {
@@ -873,20 +890,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 englishCompletionSequence.incrementAndGet()
                 englishCompletionPending = committed.pendingEnglishText.takeIf { committed.englishReplaceSupported && !service.isSecretEditor() }
                 service.candidateState.value = committed
-            }
-            // 编辑框没收下也算处理过了，不再当标点补打一次。
+            } else if (digit) return@withEditor null
+            // 撇号、连字符：编辑框没收下也算处理过了，不再当标点补打一次。
+            // 数字没进词（编辑框没收下）就不吃掉它，交回下面照常上屏。
             committed ?: current
         } ?: return false
         if (next.pendingEnglishText.endsWith(mark)) requestEnglishCompletions(next)
         return true
     }
-
-    /**
-     * 打单词时把标点/数字接进这个词（[ImeTextCommit] 的入口）：撇号和马来语连字符走 [commitWordApostrophe]，
-     * 英文短语编码里的数字本分支还没有前缀表，不接（返回 false，数字照常上屏）。
-     * TODO(合并 1.16)：英文短语编码（dz1 这类）的数字还没接进来。
-     */
-    internal suspend fun commitWordContinuation(mark: String): Boolean = commitWordApostrophe(mark)
 
     /** 实体键盘：中文、没在打字、光标前是数字时，. , : 照半角上屏（#527、#548）。 */
     private suspend fun keepsDigitSeparatorHalfWidth(key: String): Boolean =
@@ -1899,8 +1910,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val english = service.uiState.value.let {
                 it.isAsciiMode || it.inputProfile.typesLettersDirectly
             }
-            // 打单词时的撇号（what's、l'eau）、马来语叠词的连字符（kanak-kanak）接进这个词；没在打词时照旧走下面的标点。
-            if (english && (key == WORD_APOSTROPHE || key == WORD_HYPHEN) && hardwareEvent == null && commitWordApostrophe(key)) return@command
+            // 打单词时的撇号（what's、l'eau）、马来语叠词的连字符（kanak-kanak）、英文短语编码里的数字（dz1）接进这个词；
+            // 没在打词、数字也不接着短语编码时照旧走下面的标点、数字。
+            if (english && hardwareEvent == null &&
+                (key == WORD_APOSTROPHE || key == WORD_HYPHEN || key.length == 1 && key[0] in '0'..'9') &&
+                commitWordContinuation(key)) return@command
             // 西班牙、德、法、俄语键盘上 ñ、ä、é、й 这些也是字母：同样逐字上屏、参与补全。
             val letterLanguage = service.uiState.value.let {
                 if (it.isAsciiMode) null else com.kingzcheung.xime.settings.LetterLanguage.of(it.inputProfile.language)

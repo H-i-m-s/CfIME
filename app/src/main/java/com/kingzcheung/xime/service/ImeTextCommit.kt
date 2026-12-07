@@ -256,7 +256,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             // 角标、符号面板打的标点同样跟英文选词后自动补的空格换位置（默认关）。
             if (service.keyRouter.englishAutoSpace.isArmed && service.keyRouter.consumeEnglishAutoSpace(literal)) return@literal
             // 角标、长按、标点键打的撇号：正在打英文（西、德、法、意、马来）词时接进这个词（what's、l'eau），补全接着出；
-            // 马来语的连字符同样接进词里（kanak-kanak）。
+            // 马来语的连字符同样接进词里（kanak-kanak）；打单词时按的数字只接着「英文出短语」里某条编码时接（dz1），
+            // 别的数字接不上，照旧往下走。
             if (!hardware && !emailDomain && (literal == WORD_APOSTROPHE || literal == WORD_HYPHEN || isComposingDigit(literal)) &&
                 service.keyRouter.commitWordContinuation(literal)) return@literal
             // 英文标点后自动加空格（默认关）：只管屏幕键盘，成对符号不在其中。

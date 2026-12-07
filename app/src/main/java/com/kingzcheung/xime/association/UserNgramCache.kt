@@ -85,18 +85,31 @@ class UserNgramCache(context: Context) {
      * 以前每次上屏只拿这一段自己切字学：一个词一个词上屏打的句子，词和词之间的接续（「天→开」）从来没记过，
      * 联想也就学不到「明天」后面常接「开会」（群友 12-02「我都是词组和词组打的句子，记不住词组的组合」）。
      * 现在上文最后两个字和这次上屏连起来学，只记落在这次上屏里的组合，上文自己的组合在它上屏时已经记过。
+     *
+     * [withinCommit] 是这次上屏内部切出来的词对（「明天开会」→ 明天/开会），[wordContext] 是核对过的词组上文
+     * （上上个词接上一个词，如「明天开会」），两者都由调用方用成词判定算好再传进来，默认都不记。
      */
-    fun recordInput(text: String, preceding: String = "", previousCommit: String = "") {
-        val tokens = tokenize(text)
-        if (tokens.isEmpty()) return
-        val lead = tokenize(preceding).takeLast(2)
+    fun recordInput(text: String, preceding: String = "", previousCommit: String = "",
+                    withinCommit: List<Pair<String, String>> = emptyList(), wordContext: String = "") {
+        val tokens = segments(text)
+        if (tokens.none(String::isNotEmpty)) return
+        // 先截最后两个字再切：这两个字里本身就带边界，切出来的空段留着当边界用。
+        val lead = segments(preceding.takeLast(2))
         val all = lead + tokens
         synchronized(stateLock) {
-            recentInputs.addAll(tokens)
+            tokens.filterTo(recentInputs, String::isNotEmpty)
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
-            all.windowed(2).drop(maxOf(0, lead.size - 1)).forEach { bigramTrie.insert(it) }
-            all.windowed(3).drop(maxOf(0, lead.size - 2)).forEach { trigramTrie.insert(it) }
+            // 逐位置看，不整体滑窗：未收录字符是边界，「智能@联想」里 @ 那一段是空的，
+            // 符号前后的「能」「联」不能被拼成二元组、再被拼进「能@联」三元组推出整词。
+            for (i in maxOf(lead.size, 1) until all.size) {
+                if (all[i].isEmpty() || all[i - 1].isEmpty()) continue
+                bigramTrie.insert(listOf(all[i - 1], all[i]))
+                if (i >= 2 && all[i - 2].isNotEmpty()) trigramTrie.insert(listOf(all[i - 2], all[i - 1], all[i]))
+            }
             if (TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
+            // 词组上文与这次上屏都成词才记：接续表里不会混进「明天开」这种半截词组。
+            if (wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) phrases.record(wordContext, text)
+            withinCommit.forEach { (left, right) -> phrases.record(left, right) }
             dirty = true
             // 每次保存都要把全部学习条目（上限 10 万＋10 万条）重新编码、整份写盘，原来每次上屏停顿 0.5 秒就写一次，
             // 打字时 CPU 和存储一直在忙。打字中最多每 [saveDelayMs] 写一次，键盘收起时 [flush] 立刻写。
@@ -106,9 +119,10 @@ class UserNgramCache(context: Context) {
 
     /** 仅记录前文与本次上屏之间的跨边界 2/3-gram，避免对本次词内部字对重复计数。 */
     fun recordBoundary(prefix: String, committed: String) {
-        val left = tokenize(prefix).takeLast(2)
-        val right = tokenize(committed).take(2)
-        if (left.isEmpty() || right.isEmpty()) return
+        // 和上屏学习同一条规则：边界字符两侧的字不算紧挨着。前文以 @ 或表情结尾时不记这条跨界字对。
+        val left = segments(prefix).takeLast(2)
+        val right = segments(committed).take(2)
+        if (left.isEmpty() || right.isEmpty() || left.last().isEmpty() || right.first().isEmpty()) return
         synchronized(stateLock) {
             bigramTrie.insert(listOf(left.last(), right.first()))
             if (left.size >= 2) {
@@ -141,9 +155,14 @@ class UserNgramCache(context: Context) {
         job.start()
     }
 
-    private fun tokenize(text: String): List<String> = text.filter {
-        it.isLetterOrDigit() || it in "，。！？、；：\"' \n\t"
-    }.map { it.toString() }
+    /** 能单独成段的字符：字母数字与常用标点；其余（@、表情等）是段与段之间的边界。 */
+    private fun isTokenChar(c: Char): Boolean = c.isLetterOrDigit() || c in "，。！？、；：\"' \n\t"
+
+    /** 逐字切分并保留边界：边界字符占一个空串位置，学习时据此跳过跨符号的组合。 */
+    private fun segments(text: String): List<String> = text.map { if (isTokenChar(it)) it.toString() else "" }
+
+    /** 取词：边界字符直接丢掉，空串不参与查表。 */
+    private fun tokenize(text: String): List<String> = segments(text).filter(String::isNotEmpty)
 
     fun getUserCandidates(context: String, topK: Int = 5): List<Pair<String, Float>> = synchronized(stateLock) {
         val tokens = tokenize(context)

@@ -39,6 +39,12 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     private var baseModel: BaseAssociationModel? = null
     /** 整词后面常接什么（从内置词库生成）；安装包里没有这个文件时为 null，联想照旧只用联想表。 */
     private var wordTable: WordContinuationTable? = null
+    /**
+     * 成词判定：问它认不认识一个词、两字是不是词典里的两字词。学习词组接续（「明天开会」→ 讨论）要先切词，
+     * 全靠它；默认是空实现，装上之前学习照旧只记字。
+     */
+    internal var learningLexicon = LearningLexicon()
+        private set
     
     suspend fun initialize(): Boolean {
         if (isInitialized) return true
@@ -69,14 +75,26 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             val endAt = android.os.SystemClock.elapsedRealtime()
             Log.i("CYPERF", "联想数据拆分：学习数据 ${learningAt - startAt}ms，内置联想表 ${baseAt - learningAt}ms，整词接续 ${endAt - baseAt}ms，合计 ${endAt - startAt}ms")
         }
+        // 成词判定要拿整词接续表和内置联想表的两字上下文当词库，所以放在两者之后；
+        // 计时探针只量上面三段加载，不含这一块加载。
+        learningLexicon = withContext(Dispatchers.IO) {
+            LearningLexicon.load(context, wordTable, baseModel?.let { it::hasTwoCharacterContext })
+        }
         isInitialized = result || baseModel != null
         return isInitialized
     }
     
     private fun openTextAsset(name: String): java.io.Reader = openTextAsset(context, name)
 
-    fun recordUserInput(text: String, preceding: String = "", previousCommit: String = "") {
-        userNgramCache.recordInput(text, preceding, previousCommit)
+    private val typedWordLookup = ::knownWord
+    private val lexicalPair = { word: String -> learningLexicon.inDictionary(word) }
+
+    /** 把词交给成词判定，问它认不认识。 */
+    private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
+
+    fun recordUserInput(text: String, preceding: String = "", previousCommit: String = "", wordContext: String = "") {
+        userNgramCache.recordInput(text, preceding, previousCommit,
+            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext)
     }
 
     fun recordUserBoundary(prefix: String, committed: String) {

@@ -71,6 +71,18 @@ python tools/dex_registers.py <APK 路径> [--threshold 240] [--top 20]
 
 仓库路径含空格，或通过 `subst` 映射盘符时，CMake 与 NDK 的路径处理将失败。
 
+## 三个项目的区分
+
+| 简称 | 仓库 | 本地 | 是什么 |
+| --- | --- | --- | --- |
+| Cy | Cyletix/CyIME | 挂在 Cf 里作 `upstream` | 上游 |
+| Cf | H-i-m-s/CfIME | 当前工作目录 | 本项目 |
+| Cj | onlyjco/CJIME | `cjime/` | 别人的分支，只参考 |
+
+三者源码包名相同，都从更早的 Xime 继承，只能靠 remote 区分。
+
+Cj 与 Cf 是兄弟，都从 Cy 分出。提「上游」只指 Cy。
+
 ## 派单与提交
 
 代码实现交给代码手完成。复杂的任务拆成多单，一次只派一单，上一单验收通过并提交 Git 之后，再派下一单。

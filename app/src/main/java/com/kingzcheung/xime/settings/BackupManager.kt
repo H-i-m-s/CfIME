@@ -83,7 +83,8 @@ object BackupManager {
     private val PERSONAL_LEARNING_FILES = setOf(
         "personal_assoc_boosts.tsv", "personal_assoc_penalties.tsv",
         "personal_glide_offsets.tsv", "personal_glide_phrases.tsv", "personal_glide_confusions.tsv",
-        "personal_glide_samples.tsv", "personal_glide_params.properties")
+        "personal_glide_samples.tsv", "personal_glide_params.properties",
+        "personal_glide_params_dp.properties", "personal_glide_params_pinyin.properties")
 
     /** filesDir 下允许经 `_xime_backup/files/` 往返的文件。 */
     internal fun isFilesEntry(relative: String, personal: Boolean): Boolean = when {

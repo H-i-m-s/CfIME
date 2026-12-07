@@ -348,4 +348,21 @@ class PersonalGlideCalibrationTest {
         PersonalGlideCalibration.onCommitted(tempDir, 401L, flypy.id, "jkru", "下个版本加入")
         assertEquals(0, PersonalGlideCalibration.stats(tempDir).sampleCount)
     }
+
+    @Test
+    fun paramsFallBackToLegacyFileAndSplitPinyinFromDoublePinyin() {
+        val legacy = File(tempDir, "personal_glide_params.properties")
+        legacy.writeText("hitWeight=1.40\n", Charsets.UTF_8)
+        PersonalGlideCalibration.releaseMemory()
+        // 新文件不存在：两类都取旧基线那份，升级当天读到的与以前一样。
+        assertEquals(1.40, PersonalGlideCalibration.params(tempDir, "pinyin").hitWeight.toDouble(), 1e-4)
+        assertEquals(1.40, PersonalGlideCalibration.params(tempDir, flypy.id).hitWeight.toDouble(), 1e-4)
+
+        // 全拼自己那份生效后双拼仍回落到旧基线，旧文件本身不被改写。
+        File(tempDir, "personal_glide_params_pinyin.properties").writeText("hitWeight=1.95\n", Charsets.UTF_8)
+        PersonalGlideCalibration.releaseMemory()
+        assertEquals(1.95, PersonalGlideCalibration.params(tempDir, "pinyin_simp").hitWeight.toDouble(), 1e-4)
+        assertEquals(1.40, PersonalGlideCalibration.params(tempDir, flypy.id).hitWeight.toDouble(), 1e-4)
+        assertEquals("hitWeight=1.40\n", legacy.readText())
+    }
 }

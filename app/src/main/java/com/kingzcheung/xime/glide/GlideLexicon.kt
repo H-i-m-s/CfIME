@@ -94,12 +94,24 @@ object GlideLexicon {
 
     /**
      * 中文滑行：[doublePinyin] 为空时按全拼，否则按该双拼方案的编码。词表里没有的连划另按音节逐键认（#294）。
-     * 须在后台线程调用。
+     * [schemaKey] 决定取哪一类的个人解码权重（全拼 / 双拼两类，见 [PersonalGlideCalibration.params]）；
+     * 传空时不取个人权重（实时预览走这一档），也另占一个缓存槽，不会把带权重那份踢掉。须在后台线程调用。
      */
-    fun chineseDecoder(context: Context, keyboard: GlideKeyboard, doublePinyin: DoublePinyinScheme?): GlideDecoder =
-        cachedDecoder(if (doublePinyin == null) "py" else "sp", doublePinyin, keyboard,
-            phrases = if (doublePinyin == null) context.applicationContext.let { app -> { phrases(app) } } else null,
-            syllables = { glideSyllables(pinyin(context), doublePinyin) }) { pinyinCodes(pinyin(context), doublePinyin) }
+    fun chineseDecoder(context: Context, keyboard: GlideKeyboard, doublePinyin: DoublePinyinScheme?,
+        schemaKey: String = ""): GlideDecoder {
+        val base = if (doublePinyin == null) "py" else "sp"
+        val phraseTable = if (doublePinyin == null) context.applicationContext.let { app -> { phrases(app) } } else null
+        val syllableList = { glideSyllables(pinyin(context), doublePinyin) }
+        val wordCodes = { pinyinCodes(pinyin(context), doublePinyin) }
+        if (schemaKey.isEmpty()) {
+            return cachedDecoder(base, doublePinyin, keyboard,
+                phrases = phraseTable, syllables = syllableList, words = wordCodes)
+        }
+        val params = PersonalGlideCalibration.params(context.applicationContext.filesDir, schemaKey)
+        // 权重是缓存键的一部分：调参写回新权重后键就变了，重建成新模板，不会拿旧权重继续认。
+        return cachedDecoder("$base:cal", doublePinyin to params, keyboard,
+            phrases = phraseTable, syllables = syllableList, syllableParams = params, words = wordCodes)
+    }
 
     /**
      * 抬手后的整笔识别。随包词表读不出来时（1.15.82 有人遇到 glide_pinyin.txt 找不到，一滑整个输入法闪退）
@@ -109,15 +121,14 @@ object GlideLexicon {
         xs: FloatArray, ys: FloatArray, left: String? = null, ts: LongArray? = null,
         /** 方向桶（[PersonalGlideCalibration.bucketFor]）：开个人校准时按它取本机学到的键位偏移。 */
         bucket: String = "p", personalCalibration: Boolean = false,
-        /** 方案标识：本内核（CJIME V1.5）不按方案分开记录，保留参数只为调用方签名一致。
-         *  TODO(合并 1.16)：个人校准按方案分开的偏移还没接进来（只按方向桶）。 */
-        @Suppress("UNUSED_PARAMETER") schemaKey: String = "",
+        /** 方案标识（[PersonalGlideCalibration] 按它把调参权重分成全拼、双拼两类）：按它取本类的解码权重，传空时不取。 */
+        schemaKey: String = "",
     ): List<GlideCandidate> = decodeOrEmpty {
         val calibrated = if (personalCalibration)
             com.kingzcheung.xime.glide.PersonalGlideCalibration.applyOffsets(
                 context.applicationContext.filesDir, bucket, keyboard) else keyboard
         if (!chinese) return@decodeOrEmpty decodeTrimmingTail(xs, ys, calibrated.keyUnit, decoder(context, calibrated)::decode)
-        val decoder = chineseDecoder(context, calibrated, doublePinyin)
+        val decoder = chineseDecoder(context, calibrated, doublePinyin, schemaKey)
         val times = ts?.takeIf { doublePinyin == null && it.size == xs.size }
         val candidates = decodeTrimmingTail(xs, ys, calibrated.keyUnit) { x, y ->
             // 兜底裁掉抬手的尾巴时，时间也只保留同一段。
@@ -343,11 +354,12 @@ object GlideLexicon {
 
     private fun cachedDecoder(kind: String, source: Any?, keyboard: GlideKeyboard,
         maxEndpoint: Float = GlideDecoder.MAX_ENDPOINT, syllables: (() -> List<String>)? = null,
+        syllableParams: SyllableGlideParams = SyllableGlideParams(),
         minPath: Float = GlideDecoder.MIN_PATH_KEYS, phrases: (() -> GlidePhrases?)? = null,
         words: () -> List<String>): GlideDecoder =
         synchronized(this) {
             cached[kind]?.takeIf { (cachedSource, decoder) -> cachedSource == source && decoder.revision == keyboard.revision }?.second
-                ?: GlideDecoder(keyboard, words(), maxEndpoint, syllables?.invoke(), minPath = minPath, phrases = phrases)
+                ?: GlideDecoder(keyboard, words(), maxEndpoint, syllables?.invoke(), syllableParams, minPath, phrases)
                     .also { cached[kind] = source to it }
         }
 

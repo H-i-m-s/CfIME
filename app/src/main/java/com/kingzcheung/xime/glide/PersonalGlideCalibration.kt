@@ -17,14 +17,19 @@ import kotlin.math.sqrt
  * 1. 按方向桶记录每颗字母键的个人指腹落点偏移（EMA 渐进修正，降低长期固定偏斜误触）；
  * 2. 记录用户确认/局部修改/点选备选后的「高频连续词组与整句骨架」（动态补充静态词表盲区）；
  * 3. 记录「回删重打 / 改选备选」混淆对（[badCode -> goodCode]），负反馈压低误认路径；
- * 4. 环形缓存本机真实确认轨迹样本，支持离线回放自动调优 [SyllableGlideParams]。
+ * 4. 环形缓存本机真实确认轨迹样本，支持离线回放自动调优 [SyllableGlideParams]：
+ *    调出的权重按「全拼 / 双拼」两类分开存，解码时按方案类取用；升级前那份两类共用权重保留为两者的基线。
  */
 object PersonalGlideCalibration {
     private const val OFFSETS_FILE = "personal_glide_offsets.tsv"
     private const val PHRASES_FILE = "personal_glide_phrases.tsv"
     private const val CONFUSIONS_FILE = "personal_glide_confusions.tsv"
     private const val SAMPLES_FILE = "personal_glide_samples.tsv"
+    /** 升级前那份两类共用的调参权重：只读作两类各自的基线，永不改写、永不删除。 */
     private const val PARAMS_FILE = "personal_glide_params.properties"
+    /** 双拼一类、全拼一类各一份调参权重；文件名即新旧之分，不设版本字段。 */
+    private const val PARAMS_DP_FILE = "personal_glide_params_dp.properties"
+    private const val PARAMS_PINYIN_FILE = "personal_glide_params_pinyin.properties"
 
     private const val MAX_PHRASES = 1500
     private const val MAX_CONFUSIONS = 400
@@ -108,6 +113,9 @@ object PersonalGlideCalibration {
     private val localConfusions = HashMap<String, Int>()
     private val samples = ArrayList<SampleEntry>()
     @Volatile private var currentParams: SyllableGlideParams = SyllableGlideParams()
+    /** 双拼一类、全拼一类各自的权重；本类文件不存在时等于 [currentParams]，即旧基线。 */
+    @Volatile private var currentDpParams: SyllableGlideParams = SyllableGlideParams()
+    @Volatile private var currentPinyinParams: SyllableGlideParams = SyllableGlideParams()
     @Volatile private var pendingGlide: PendingGlide? = null
     @Volatile private var lastCommittedGlide: PendingGlide? = null
     private val recentPendingGlides = ArrayDeque<PendingGlide>(4)
@@ -138,18 +146,33 @@ object PersonalGlideCalibration {
         confusions.clear()
         localConfusions.clear()
         samples.clear()
-        currentParams = loadParams(File(dir, PARAMS_FILE))
+        // 读取顺序恒为「本类文件 → 旧基线文件 → 内置默认」：本类文件不在就取基线那份值，升级当天读到的与以前一样。
+        currentParams = readParams(File(dir, PARAMS_FILE)) ?: SyllableGlideParams()
+        currentDpParams = readParams(File(dir, PARAMS_DP_FILE)) ?: currentParams
+        currentPinyinParams = readParams(File(dir, PARAMS_PINYIN_FILE)) ?: currentParams
         loadOffsets(File(dir, OFFSETS_FILE))
         loadPhrases(File(dir, PHRASES_FILE))
         loadConfusions(File(dir, CONFUSIONS_FILE))
         loadSamples(File(dir, SAMPLES_FILE))
     }
 
+    /**
+     * 中文滑行的解码权重。[schemaKey] 属全拼一类（pinyin、pinyin_*）取全拼那份，其余一律取双拼那份。
+     * 本类文件不存在时取旧基线文件的值，基线也不存在时是内置默认。
+     */
     @Synchronized
-    fun params(dir: File): SyllableGlideParams {
+    fun params(dir: File, schemaKey: String): SyllableGlideParams {
         ensureLoaded(dir)
-        return currentParams
+        return if (isPinyinSchemaKey(schemaKey)) currentPinyinParams else currentDpParams
     }
+
+    /** 全拼一类：pinyin 本身及其衍生方案（pinyin_simp 等）；其余拼音方案都按双拼一类。 */
+    private fun isPinyinSchemaKey(schemaKey: String): Boolean =
+        schemaKey == "pinyin" || schemaKey.startsWith("pinyin_")
+
+    /** 这一类的权重写进哪份文件：全拼、双拼各一份，不按单个方案再分。 */
+    private fun paramsFileNameFor(schemaKey: String): String =
+        if (isPinyinSchemaKey(schemaKey)) PARAMS_PINYIN_FILE else PARAMS_DP_FILE
 
     /** 统一忘词入口：按词面移除已学滑行短语偏好，避免长按忘词后从滑行短语中复活。 */
     @Synchronized
@@ -552,6 +575,8 @@ object PersonalGlideCalibration {
         localConfusions.clear()
         samples.clear()
         currentParams = SyllableGlideParams()
+        currentDpParams = SyllableGlideParams()
+        currentPinyinParams = SyllableGlideParams()
         pendingGlide = null
         lastCommittedGlide = null
         recentPendingGlides.clear()
@@ -570,11 +595,16 @@ object PersonalGlideCalibration {
         localConfusions.clear()
         samples.clear()
         currentParams = SyllableGlideParams()
+        currentDpParams = SyllableGlideParams()
+        currentPinyinParams = SyllableGlideParams()
         pendingGlide = null
         lastCommittedGlide = null
         recentPendingGlides.clear()
         samplesSinceAutoTune = 0
-        listOf(OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE, PARAMS_FILE).forEach {
+        listOf(
+            OFFSETS_FILE, PHRASES_FILE, CONFUSIONS_FILE, SAMPLES_FILE,
+            PARAMS_FILE, PARAMS_DP_FILE, PARAMS_PINYIN_FILE,
+        ).forEach {
             File(dir, it).delete()
         }
         phraseRevisionCounter.incrementAndGet()
@@ -608,14 +638,20 @@ object PersonalGlideCalibration {
         return tuneFromHistory(context.filesDir, sKey, kb, syllables)
     }
 
-    /** 仅还原滑行打分权重为默认值，保留指腹偏移、高频短语、混淆表与轨迹样本。 */
+    /** 仅还原滑行打分权重为默认值（全拼、双拼两份一并删掉），保留指腹偏移、高频短语、混淆表与轨迹样本。 */
     @Synchronized
     fun resetParams(dir: File): Boolean {
         ensureLoaded(dir)
-        val file = File(dir, PARAMS_FILE)
-        val hadCustom = file.isFile || currentParams != SyllableGlideParams()
-        currentParams = SyllableGlideParams()
-        file.delete()
+        val files = listOf(
+            File(dir, PARAMS_FILE), File(dir, PARAMS_DP_FILE), File(dir, PARAMS_PINYIN_FILE),
+        )
+        val def = SyllableGlideParams()
+        val hadCustom = files.any { it.isFile } ||
+            currentParams != def || currentDpParams != def || currentPinyinParams != def
+        currentParams = def
+        currentDpParams = def
+        currentPinyinParams = def
+        files.forEach { it.delete() }
         paramsRevisionCounter.incrementAndGet()
         return hadCustom
     }
@@ -623,6 +659,7 @@ object PersonalGlideCalibration {
     /**
      * 使用本机累计确认/纠错的真实轨迹做离线坐标回放调参：
      * 采用 80/20 留出验证 + 局部坐标搜索，仅在验证集确实提升且总命中不退化时才写回参数，避免小样本过拟合。
+     * 权重按「全拼 / 双拼」两类分开：基线取本类当前那份，写回也只写本类文件。
      */
     @Synchronized
     fun tuneFromHistory(
@@ -632,9 +669,10 @@ object PersonalGlideCalibration {
         syllables: List<String>,
     ): TuneResult {
         ensureLoaded(dir)
+        val scopedBaseline = if (isPinyinSchemaKey(schemaKey)) currentPinyinParams else currentDpParams
         val targetSamples = samples.filter { it.schema == schemaKey && it.code.length >= 4 }.takeLast(200)
         if (targetSamples.size < 12) {
-            val r = evaluateSamples(targetSamples, keyboard, syllables, currentParams)
+            val r = evaluateSamples(targetSamples, keyboard, syllables, scopedBaseline)
             return TuneResult(targetSamples.size, r.first, r.first, r.second, r.second, updated = false)
         }
         // 分层抽取 20% 留出验证集，兼顾早期与近期样本。
@@ -643,7 +681,7 @@ object PersonalGlideCalibration {
         targetSamples.forEachIndexed { idx, sample ->
             if (idx % 5 == 4) valSet.add(sample) else trainSet.add(sample)
         }
-        val baseline = currentParams
+        val baseline = scopedBaseline
         val baseTrain = evaluateSamples(trainSet, keyboard, syllables, baseline)
         val baseVal = evaluateSamples(valSet, keyboard, syllables, baseline)
         val baseTotalTop1 = baseTrain.first + baseVal.first
@@ -708,8 +746,9 @@ object PersonalGlideCalibration {
             (candTotalTop1 > baseTotalTop1 || (candTotalTop1 == baseTotalTop1 && candTotalTop3 > baseTotalTop3)) &&
             (candVal.first > baseVal.first || candVal.second > baseVal.second || bestTrainScore.first >= baseTrain.first + 2)
         if (improved) {
-            currentParams = bestTrainParams
-            saveParams(File(dir, PARAMS_FILE), bestTrainParams)
+            if (isPinyinSchemaKey(schemaKey)) currentPinyinParams = bestTrainParams
+            else currentDpParams = bestTrainParams
+            saveParams(File(dir, paramsFileNameFor(schemaKey)), bestTrainParams)
             paramsRevisionCounter.incrementAndGet()
             return TuneResult(targetSamples.size, baseTotalTop1, candTotalTop1, baseTotalTop3, candTotalTop3, updated = true)
         }
@@ -1125,8 +1164,9 @@ object PersonalGlideCalibration {
         }
     }
 
-    private fun loadParams(file: File): SyllableGlideParams {
-        if (!file.isFile) return SyllableGlideParams()
+    /** 读一份权重文件；文件不在或读不出来时为空，由调用方决定回落到下一层（基线或内置默认）。 */
+    private fun readParams(file: File): SyllableGlideParams? {
+        if (!file.isFile) return null
         return runCatching {
             val props = Properties()
             file.inputStream().use { props.load(it) }
@@ -1141,7 +1181,7 @@ object PersonalGlideCalibration {
                 syllablePrior = props.getProperty("syllablePrior")?.toFloatOrNull() ?: def.syllablePrior,
                 pauseBonus = props.getProperty("pauseBonus")?.toFloatOrNull() ?: def.pauseBonus,
             )
-        }.getOrElse { SyllableGlideParams() }
+        }.getOrNull()
     }
 
     private fun saveParams(file: File, p: SyllableGlideParams) {
@@ -1210,7 +1250,7 @@ object PersonalGlideCalibration {
     }
 
     /**
-     * 导出完整本机校准备份压缩包（.zip），包含全部 7 份滑行与联想原始配置/样本文件及清单。
+     * 导出完整本机校准备份压缩包（.zip），包含全部 9 份滑行与联想原始配置/样本文件及清单。
      */
     @Synchronized
     fun exportFullBackupZip(dir: File, outputFile: File): ExportSummary {
@@ -1222,6 +1262,8 @@ object PersonalGlideCalibration {
             CONFUSIONS_FILE,
             SAMPLES_FILE,
             PARAMS_FILE,
+            PARAMS_DP_FILE,
+            PARAMS_PINYIN_FILE,
             "personal_assoc_boosts.tsv",
             "personal_assoc_penalties.tsv",
         )

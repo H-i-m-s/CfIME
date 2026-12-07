@@ -117,7 +117,8 @@ fun SpaceKeyButton(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val density = LocalDensity.current
-    var pressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val pressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     var cursorActive by remember { mutableStateOf(false) }
     // 键缝动效：空格真的输入了、移光标走了一格时告诉光层（关着时这些调用什么都不做）。
     val gapLightTrigger = remember { KeyGapLightTrigger() }
@@ -240,7 +241,7 @@ fun SpaceKeyButton(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    pressed = true
+                    keyDown = true
                     // 刚移完光标的这一下不输入空格，也就不该有按键音和振动（按住照常进入移动光标）。
                     val guarded = SpaceAfterCursorGuard.blocksSpace(down.uptimeMillis)
                     // 按键落点统计（只有自用包在记）：空格只记落点，不跟手势。
@@ -371,7 +372,7 @@ fun SpaceKeyButton(
                                 movedBeforeHold = true
                                 // 进了画笔态：键面不再假装被按住；上滑 0 的进度和到位也退掉，
                                 // 不然画着一笔空格上还写着「0」。
-                                pressed = false
+                                keyDown = false
                                 swipeUpProgress = 0f
                                 swipeUpArmed = false
                                 timer.cancel()
@@ -388,7 +389,7 @@ fun SpaceKeyButton(
                             // 进画笔态时进度和到位已清零，抬手那一下也走笔迹那一条。
                             if (swipeUp != null && !drawingStroke) {
                                 val up = if (swipeDownward) change.position.y - down.position.y else down.position.y - change.position.y
-                                val vertical = !held && up > abs(change.position.x - down.position.x)
+                                val vertical = !held && !swipeCursor && up > abs(change.position.x - down.position.x)
                                 swipeUpProgress = if (vertical) (up / tapTolerance).coerceIn(0f, 1f) else 0f
                                 val armed = vertical && up > tapTolerance
                                 if (armed != swipeUpArmed) {
@@ -430,7 +431,7 @@ fun SpaceKeyButton(
                                 gapLightTrigger.cursorAt(change.position.x)
                                 if (steps != 0) gapLightTrigger.cursorStep()
                                 if (steps != 0) onMove?.invoke(steps)
-                                val rows = verticalSteps.move(dy).coerceIn(-1, 1)
+                                val rows = if (swipeCursor) 0 else verticalSteps.move(dy).coerceIn(-1, 1)
                                 if (rows != 0) onMoveVertical?.invoke(rows)
                                 if (steps != 0 || rows != 0) SpaceAfterCursorGuard.mark(change.uptimeMillis)
                             }
@@ -505,7 +506,7 @@ fun SpaceKeyButton(
                         voiceHoldStarted = false
                         swipeUpProgress = 0f
                         swipeUpArmed = false
-                        pressed = false
+                        keyDown = false
                         cursorActive = false
                         onCursorMode?.invoke(false)
                         if (!guarded) currentRelease?.invoke()
@@ -607,7 +608,8 @@ fun SpaceKeyButton(
                 fontSize = cornerSize.sp, lineHeight = (cornerSize * 1.2f).sp, maxLines = 1, softWrap = false,
                 fontFamily = AppFonts.keyFontFamily,
                 modifier = Modifier.align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 5.dp).testTag("space-corner-label"))
+                    .padding(top = 2.dp, end = 5.dp).testTag("space-corner-label")
+                    .keyFace(settings.blindTyping && cornerLabel.singleOrNull()?.isDigit() == true))
         }
     }
 }

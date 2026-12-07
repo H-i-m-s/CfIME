@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.URI
 import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.UUID
@@ -66,11 +67,16 @@ internal object VolcengineSpeechApi {
 
     fun isFlash(url: String): Boolean = "/recognize/flash" in url.lowercase()
 
-    /** 优化版双向流式端点 `/sauc/bigmodel_async`：支持二遍非流式重识别(enable_nonstream)与分句窗口。 */
+    /**
+     * 优化版双向流式端点 `/sauc/bigmodel_async`：支持二遍非流式重识别(enable_nonstream)与分句窗口。
+     * 判得严：只认 wss、官方域名、443 端口、整条路径。自定义中转地址用了同名路径也不算，
+     * 二遍参数不会发给别的服务（上游 1.16.8 的同一条判定，原先写在上游的 requestJson 里）。
+     */
     fun isAsyncStream(url: String): Boolean {
-        if (!isVolcengine(url) || isFlash(url)) return false
-        val path = endpoint(url).substringAfter("://").substringAfter('/', "").substringBefore('?').trimEnd('/').lowercase()
-        return path.endsWith("sauc/bigmodel_async")
+        val uri = runCatching { URI(endpoint(url)) }.getOrNull() ?: return false
+        return uri.scheme.equals("wss", ignoreCase = true) && HOST.equals(uri.host, ignoreCase = true) &&
+            uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+            uri.rawPath?.trimEnd('/') == "/api/v3/sauc/bigmodel_async"
     }
 
     /** 个人热词与输入框前文只发给火山官方域名，避免自定义 WebSocket 代理地址意外收到个人上下文。 */
@@ -247,9 +253,12 @@ internal object VolcengineSpeechApi {
     /** 识别结果：result.text；它是空的时把 utterances 里的句子按顺序拼起来。没有 result 时为 null。 */
     fun resultText(json: JSONObject?): String? {
         val result = json?.optJSONObject("result") ?: (json?.opt("result") as? JSONArray)?.optJSONObject(0) ?: return null
-        result.optString("text").trim().takeIf { it.isNotEmpty() }?.let { return it }
+        (result.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         val utterances = result.optJSONArray("utterances") ?: return ""
-        return (0 until utterances.length()).joinToString("") { utterances.optJSONObject(it)?.optString("text").orEmpty().trim() }
+        // 分句边界可能带有英文单词间的空格，只修剪整个结果两端。JSON null 不能上屏为 "null"。
+        return (0 until utterances.length()).joinToString("") {
+            (utterances.optJSONObject(it)?.opt("text") as? String).orEmpty()
+        }.trim()
     }
 
     /** 火山引擎的错误码 → 一句人话，后面跟接口自己给的原因。 */
@@ -347,7 +356,7 @@ internal object VolcengineSpeechApi {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                finish(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                finish(null, "服务器已断开连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
                 webSocket.close(1000, null)
             }
 
@@ -498,7 +507,7 @@ internal object VolcengineSpeechApi {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                end(null, "服务器断开了连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
+                end(null, "服务器已断开连接" + reason.takeIf { it.isNotBlank() }?.let { "：${shorten(it)}" }.orEmpty())
                 webSocket.close(1000, null)
             }
 

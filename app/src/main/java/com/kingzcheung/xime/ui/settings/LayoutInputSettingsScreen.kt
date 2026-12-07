@@ -262,27 +262,27 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                     com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.GLIDE_TYPING, true)
                 SettingsSection(title = "布局", content = {
                     SettingsToggleItem(Icons.TwoTone.Gesture, "英文滑行",
-                        "在英文 26 键上划过字母输入整个单词",
+                        "在英文 26 键上划过字母输入整个单词。打开会关掉键盘手写",
                         checked = settings.glideTyping, onCheckedChange = {
-                            // 三选一（12-04）：开滑行就关掉键盘上手写。
-                            settings = settings.copy(glideTyping = it, keyboardHandwriting = settings.keyboardHandwriting && !it); settings.save(context)
+                            settings = settings.withGlideTyping(it); settings.save(context)
                         },
                         lockMessage = glideLock?.takeIf { !settings.glideTyping }?.message,
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.GLIDE_TYPING)
                     HorizontalDivider()
                     SettingsToggleItem(Icons.TwoTone.Gesture, "中文滑行",
-                        "在全拼、双拼 26 键上划过拼音输入词语",
+                        "在全拼、双拼 26 键上划过拼音输入词语。打开会关掉键盘手写",
                         checked = settings.chineseGlideTyping, onCheckedChange = {
-                            settings = settings.copy(chineseGlideTyping = it, keyboardHandwriting = settings.keyboardHandwriting && !it); settings.save(context)
+                            settings = settings.withChineseGlideTyping(it); settings.save(context)
                         },
                         lockMessage = glideLock?.takeIf { !settings.chineseGlideTyping }?.message,
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.CHINESE_GLIDE)
                     ExternalGlideSchemeItems(settings) { settings = it; it.save(context) }
                     HorizontalDivider()
+                    // 九键滑行管的是九键，键盘手写在九键上不生效：两者不互斥。
                     SettingsToggleItem(Icons.TwoTone.Gesture, "九键滑行",
                         "在九键上一笔划过几个键输入词语，2～9 键的角标改为长按输入",
                         checked = settings.t9GlideTyping, onCheckedChange = {
-                            settings = settings.copy(t9GlideTyping = it); settings.save(context)
+                            settings = settings.withT9GlideTyping(it); settings.save(context)
                         },
                         lockMessage = glideLock?.takeIf { !settings.t9GlideTyping }?.message,
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.T9_GLIDE)
@@ -519,11 +519,10 @@ internal fun FuzzyPinyinSection() {
     val usingDoublePinyin = remember { runCatching { SpellingPatches.usingDoublePinyin(context) }.getOrDefault(false) }
     // 「模糊音也用于双拼」默认开；11-01 起只给关掉过它的人显示，好让他们开回来（用户 11-01 批准）。
     val showDoublePinyinSwitch = remember { !doublePinyin }
-    // 正在用九键、开了模糊音组却没开「九键按数字也模糊」：按数字时候选不模糊，只在左栏多给近音读音（11-25 群友「模糊音设置无效」）。
     val usingNineKey = remember { runCatching { SpellingPatches.usingNineKey(context) }.getOrDefault(false) }
     Column(Modifier.settingsSearchAnchor("模糊音")) {
         SettingsSection(title = "模糊音", content = {
-            Text("九键左栏把近音放在同一格。比如点 shu/su，就能同时选“属蛇”和“宿舍”。",
+            Text("九键左栏中，近音带下划线。同名读音占用的按键数不同。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             // 用户 11-02：九键按数字也模糊很耗性能，做成开关、默认关，开关和每组下面写实测代价，卡了自己关。

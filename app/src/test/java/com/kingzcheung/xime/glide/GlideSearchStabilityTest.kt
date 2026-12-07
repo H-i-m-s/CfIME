@@ -48,7 +48,7 @@ class GlideSearchStabilityTest {
         val layouts = listOf("nmi", "mni", "inm", "imn").map(::keyboard)
         assertEquals(1, layouts.map { it.revision }.distinct().size)
         val results = layouts.map { layout ->
-            val glide = SyllableGlide(layout, syllables, words)
+            val glide = SyllableGlide(layout, syllables)
             assertEquals(setOf("ni", "mi"), glide.decode(xs, ys).toSet())
             GlideDecoder(layout, words, syllables = syllables).decode(xs, ys)
         }
@@ -58,7 +58,7 @@ class GlideSearchStabilityTest {
 
     @Test fun repeatedVisitsToTheSameKeyDoNotReuseGeometryFromAnEarlierTurn() {
         val layout = keyboard("mni")
-        val glide = SyllableGlide(layout, syllables, words)
+        val glide = SyllableGlide(layout, syllables)
         // 同一处可以对应多个词典前缀，同一个 i 在下一段又有不同去向。
         for (target in listOf("nimini", "minimi")) {
             val path = target.map { points.getValue(it) }
@@ -70,7 +70,7 @@ class GlideSearchStabilityTest {
 
     @Test fun noRequestedCandidatesDoesNotEnterTheSearchOrReadAnEmptyHeap() {
         val layout = keyboard("nmi")
-        val glide = SyllableGlide(layout, syllables, words)
+        val glide = SyllableGlide(layout, syllables)
         val decoder = GlideDecoder(layout, listOf("ni", "mi"), syllables = syllables)
         for (limit in listOf(0, -1)) {
             assertTrue(glide.decode(xs, ys, limit).isEmpty())

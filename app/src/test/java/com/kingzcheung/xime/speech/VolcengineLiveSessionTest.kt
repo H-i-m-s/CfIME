@@ -112,9 +112,9 @@ class VolcengineLiveSessionTest {
         server.replies = { i, last ->
             if (last) serverFrame("周五开会了吗？", -(i + 1), last = true) else serverFrame("周五开花", i + 1)
         }
-        val session = VolcengineSpeechApi.LiveSession(localClient, official, "", "test", "", { _, _ -> "HTTP" }) {
-            if (it == "周五开花") partial.countDown()
-        }
+        val session = VolcengineSpeechApi.LiveSession(localClient, official, "", "test", "", { _, _ -> "HTTP" },
+            onPartial = { if (it == "周五开花") partial.countDown() },
+            options = api.optionsForEndpoint(official))
         session.feed(ByteArray(api.PACKET_BYTES + 2))
         assertTrue(partial.await(5, TimeUnit.SECONDS))
         assertEquals("周五开会了吗？", session.finish(5000))

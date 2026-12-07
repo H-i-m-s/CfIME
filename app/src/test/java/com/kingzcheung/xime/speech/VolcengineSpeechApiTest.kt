@@ -18,7 +18,7 @@ class VolcengineSpeechApiTest {
     @Test fun twoPassIsLimitedToTheOfficialAsyncRoute() {
         val official = "openspeech.bytedance.com"
         val path = "/api/v3/sauc/bigmodel_async"
-        val request = api.requestJson(api.endpoint("https://$official:443$path/?test=1")).getJSONObject("request")
+        val request = api.requestJson(api.optionsForEndpoint(api.endpoint("https://$official:443$path/?test=1"))).getJSONObject("request")
         assertTrue(request.getBoolean("enable_nonstream"))
         assertEquals(800, request.getInt("end_window_size"))
         assertTrue(request.getBoolean("show_utterances"))
@@ -29,7 +29,7 @@ class VolcengineSpeechApiTest {
         for (url in listOf(official, "https://$official/api/v3/sauc/bigmodel",
             "https://$official/api/v3/auc/bigmodel/recognize/flash", "wss://relay.example$path",
             "wss://$official.relay.example$path", "ws://$official$path", "wss://$official:444$path")) {
-            val other = api.requestJson(api.endpoint(url)).getJSONObject("request")
+            val other = api.requestJson(api.optionsForEndpoint(api.endpoint(url))).getJSONObject("request")
             for (field in listOf("enable_nonstream", "end_window_size", "show_utterances"))
                 assertFalse("$url $field", other.has(field))
         }

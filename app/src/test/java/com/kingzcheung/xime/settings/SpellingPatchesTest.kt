@@ -159,9 +159,9 @@ class SpellingPatchesTest {
     @Test fun importedFullPinyinSchemasGetNeighborCorrectionAndStrength() {
         assertEquals(listOf("\"translator/enable_correction\": true", "\"translator/cyime_neighbor_correction\": true",
             "\"t9/correction_lead_bias\": 2.3"),
-            SpellingPatches.importedCorrectionParts(TypoStrength.LEAD_DEFAULT).flatMap { it.lines })
+            SpellingPatches.importedCorrectionParts(LayoutKind.ALPHABETIC, TypoStrength.LEAD_DEFAULT).flatMap { it.lines })
         assertEquals("\"t9/correction_lead_bias\": 99.0",
-            SpellingPatches.importedCorrectionParts(TypoStrength.Lead.NEVER).flatMap { it.lines }.last())
+            SpellingPatches.importedCorrectionParts(LayoutKind.ALPHABETIC, TypoStrength.Lead.NEVER).flatMap { it.lines }.last())
     }
 
     @Test fun importedFullPinyinUsesMeasuredNeighborsOnlyOnAlphabeticLayout() {

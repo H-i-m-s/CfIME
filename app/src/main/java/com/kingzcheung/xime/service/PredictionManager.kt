@@ -213,6 +213,9 @@ class PredictionManager(
         delayedRead = null
         _lastCommittedText = ""
         learningHistory.clear()
+        // 换输入框：上一个框里展示过的联想词跟这个框无关。不清的话，两个框的上文恰好相同时
+        // （比如都是空的、或者都停在「好的」），会把一次根本没看到的展示记成「看了却没选」。
+        forgetShownAssociation()
     }
     
     fun deleteLastChar() {
@@ -221,6 +224,13 @@ class PredictionManager(
         if (_lastCommittedText.isNotEmpty()) {
             _lastCommittedText = _lastCommittedText.dropLastCharacter()
         }
+    }
+
+    /** 丢掉「候选栏展示过哪些联想词」这份记忆，上屏时拿它判断这次是选了还是忽略了。 */
+    private fun forgetShownAssociation() {
+        lastShownChineseContext = ""
+        lastShownChineseWords = emptyList()
+        suppressIgnoreOnce = false
     }
     
     fun initialize() {

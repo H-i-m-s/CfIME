@@ -36,11 +36,9 @@ internal object KeyLatencyProbe {
 
     fun composed() = Unit
 
-    class Press(val uptimeMillis: Long)
+    fun pressAt(uptimeMillis: Long): KeyTouchTiming.Press? = null
 
-    fun pressAt(uptimeMillis: Long): Press? = null
-
-    fun tap(press: Press?, onTap: () -> Unit) {
+    fun tap(press: KeyTouchTiming.Press?, onTap: () -> Unit) {
         onTap()
     }
 }

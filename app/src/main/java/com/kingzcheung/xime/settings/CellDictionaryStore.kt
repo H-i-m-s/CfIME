@@ -40,8 +40,7 @@ data class CellDictionaryState(
     val appliedEnglish: Boolean = false,
     val downloadedWordRevision: Int = 0,
     val appliedWordRevision: Int = 0,
-    /** 原文件的哈希不变，重新转换后的词频（[readingsChecked]/[weightsKept]）已经变了：保留已应用的 ID，等显式部署。 */
-    // TODO(合并 1.16)：本分支的导入路径还不写这个标记（重新导入时仍按旧结果用），字段先接上供调用方读。
+    /** 原文件的哈希不变，重新转换后的词频已经变了：保留已应用的 ID，等显式部署。 */
     val reimportPending: Boolean = false,
 ) {
     val pending: Boolean get() = reimportPending || selected != applied || selectedEnglish != appliedEnglish ||
@@ -272,6 +271,9 @@ class CellDictionaryStore(val directory: File) {
                 val entry = InstalledCellDictionary(id, "本地词库", "本地导入", summary.count, summary.skipped, "", hash,
                     summary.english.size, summary.stroke, summary.annotated, summary.known, annotator != null,
                     weightsKept = true)
+                val previous = dictionaryFile(id)
+                val reimportPending = old.reimportPending || (id in old.applied &&
+                    (!previous.isFile || previous.length() != converted.length() || !sameBytes(previous, converted)))
                 Files.move(converted.toPath(), dictionaryFile(id).toPath(), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE)
                 if (summary.stroke == 0) strokeWordsFile(id).delete()
@@ -279,7 +281,8 @@ class CellDictionaryStore(val directory: File) {
                     StandardCopyOption.ATOMIC_MOVE)
                 if (summary.english.isEmpty()) englishFile(id).delete()
                 else writeAtomic(englishFile(id), summary.english.joinToString("\n", postfix = "\n"))
-                save(old.copy(installed = old.installed.filterNot { it.id == id } + entry))
+                save(old.copy(installed = old.installed.filterNot { it.id == id } + entry,
+                    reimportPending = reimportPending))
                 entry
             }
         } finally { converted.delete(); strokeWords.delete() }
@@ -378,7 +381,9 @@ class CellDictionaryStore(val directory: File) {
     fun markApplied(ids: Set<String>, english: Boolean? = null, wordRevision: Int? = null) = synchronized(lock) {
         val old = read()
         require(ids.all { id -> old.installed.any { it.id == id } })
+        // 只有 activate 部署成功会传入词表版本。启动时单独恢复英文开关不能清掉重新导入的标记。
         save(old.copy(applied = ids, appliedEnglish = english ?: old.appliedEnglish,
+            reimportPending = old.reimportPending && wordRevision == null,
             appliedWordRevision = wordRevision ?: old.appliedWordRevision)) // preserve any newer user selection
     }
 

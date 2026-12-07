@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -62,6 +63,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.ui.theme.LocalMaterialPalette
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 留白高到这个程度才放得下左右快捷按钮（再矮就还是纯留白）。 */
 internal const val BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP = 28
@@ -313,7 +315,8 @@ private fun rememberBottomLiftCursorModifier(
     var originX by remember { mutableFloatStateOf(0f) }
     val trackOrigin = if (measuredButtons) Modifier.onGloballyPositioned { originX = it.positionInRoot().x } else Modifier
     val cursorUnitPx = rememberCursorUnitPx()
-    val rootView = LocalView.current.rootView
+    val view = LocalView.current
+    val rootView = view.rootView
     return Modifier.testTag("bottom-lift-cursor").then(trackOrigin).pointerInput(
         prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp, measuredButtons
     ) {
@@ -332,33 +335,47 @@ private fun rememberBottomLiftCursorModifier(
             }
             if (onButton) return@awaitEachGesture
             val slop = viewConfiguration.touchSlop
-            var active = false
             val steps = CursorStepAccumulator(fallbackStepPx)
             var lastX = down.position.x
+            var started = BottomLiftPhase.IDLE
             try {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        if (active) {
-                            change.consume()
-                            SpaceAfterCursorGuard.mark(change.uptimeMillis)
+                // 先等：横着滑过 slop → 移光标；按满 [BOTTOM_LIFT_SELECT_MS] 没动 → 选字；
+                // 松手、被别人用掉、先竖着走 → 什么都不做。这里只判档，不画任何东西。
+                val decided = withTimeoutOrNull(BOTTOM_LIFT_SELECT_MS) {
+                    var result: BottomLiftPhase? = null
+                    while (result == null) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed || change.isConsumed) {
+                            result = BottomLiftPhase.IDLE
+                            break
                         }
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        // 先竖着走的不是移光标（比如从这里往上划），放手不管。
+                        if (abs(dy) > slop && abs(dy) > abs(dx)) result = BottomLiftPhase.IDLE
+                        else if (abs(dx) > slop) {
+                            change.consume()
+                            lastX = change.position.x
+                            result = BottomLiftPhase.CURSOR
+                        }
+                    }
+                    result
+                } ?: BottomLiftPhase.SELECT
+                if (decided == BottomLiftPhase.IDLE) return@awaitEachGesture
+                started = decided
+                // 进哪一档振一下：移光标是轻的「哒」，进选字用长按那一下。按住期间没有进度提示，
+                // 这一下就是告诉人「已经进选字了」的唯一反馈。
+                view.performHapticFeedback(if (decided == BottomLiftPhase.SELECT) HapticFeedbackConstants.LONG_PRESS
+                    else HapticFeedbackConstants.CLOCK_TICK)
+                SpaceCursorShift.begin(select = decided == BottomLiftPhase.SELECT)
+                CursorLineMetrics.request()
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) {
+                        SpaceAfterCursorGuard.mark(change.uptimeMillis)
                         break
                     }
-                    val dx = change.position.x - down.position.x
-                    val dy = change.position.y - down.position.y
-                    if (!active) {
-                        if (change.isConsumed) break
-                        // 先竖着走的不是移光标（比如从这里往上划），放手不管。
-                        if (abs(dy) > slop && abs(dy) > abs(dx)) break
-                        if (abs(dx) <= slop) continue
-                        active = true
-                        lastX = change.position.x
-                        SpaceCursorShift.begin()
-                        CursorLineMetrics.request()
-                    }
-                    change.consume()
                     steps.stepPx = lineCursorStepPx(rootView.width / 2f, prefs.cursorSwipeLines,
                         CursorLineMetrics.charsPerLine, fallbackStepPx, cursorUnitPx)
                     val n = steps.move(change.position.x - lastX)
@@ -369,7 +386,7 @@ private fun rememberBottomLiftCursorModifier(
                     }
                 }
             } finally {
-                if (active) SpaceCursorShift.end()
+                if (started != BottomLiftPhase.IDLE) SpaceCursorShift.end()
             }
         }
     }

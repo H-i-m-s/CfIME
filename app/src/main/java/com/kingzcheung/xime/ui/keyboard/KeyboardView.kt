@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
@@ -247,7 +248,21 @@ private data class CandidateBarSources(
     val sentence: SentenceEditState,
     val preeditOrigin: MutableState<PreeditOrigin?>,
     val candidateBarScaleState: MutableFloatState,
+    // 笔画窗口：候选条和展开页共用这一组——谁画的那一笔都算，刚画完一笔的一秒内算还在画。
+    val strokeWindowState: MutableState<Boolean>,
+    val strokeDrawingState: MutableState<Boolean>,
+    val strokeRevisionState: MutableIntState,
 )
+
+/**
+ * 画完一笔：追加到与候选条、展开页共用的那一串（最多 8 笔，再多就是在猜字），并打开笔画窗口。
+ * 候选条和展开页都调这一个，不各写一份。
+ */
+private fun CandidateBarSources.addCandidateStroke(code: Char) {
+    candidateStrokeChars.value = (candidateStrokeChars.value + code).takeLast(8)
+    strokeWindowState.value = true
+    strokeRevisionState.value++
+}
 
 /**
  * 候选栏回调的稳定外壳。
@@ -375,6 +390,11 @@ private fun KeyboardCandidateBar(
     openPreeditEditor: (Int?) -> Unit,
     selectHandwriting: (Int) -> Unit,
     clearHandwriting: () -> Unit,
+    /**
+     * 展开页开着时在这条栏上画一笔的墨迹回调；null 表示这条栏不接笔画（其余两处调用）。
+     * 判定条件在栏里算：手写候选那个状态是按状态对象传下来的，在父层读值会把整块键盘绑上重组。
+     */
+    onStrokeInk: ((androidx.compose.ui.geometry.Offset?) -> Unit)? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_CANDIDATE)
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
@@ -654,6 +674,15 @@ private fun KeyboardCandidateBar(
         !(correctionScheme != null && doublePinyinKeysShown))
     // 「显示自造词角标」关着时不画小圆点，候选宽度也按没角标算；学习照常。
     val learnedMarkVisible = rememberLearnedMarkVisible()
+    // 笔画手势：只给传了墨迹回调的那条栏挂（主候选栏，上游的位置）。判据同上游：展开页开着、
+    // 非英文、不在手写候选里、码表读到了。条件不满足时它原样返回 Modifier，不接管任何触摸。
+    val strokeGesture = if (onStrokeInk == null) Modifier else Modifier.candidateStrokeGesture(
+        enabled = candidatePageExpanded && !state.isAsciiMode && !showHandwritingCandidates &&
+            candidateStrokeTable != null,
+        onStroke = { code -> sources.addCandidateStroke(code) },
+        onDrawing = { sources.strokeDrawingState.value = it },
+        onInk = onStrokeInk,
+    )
     androidx.compose.runtime.CompositionLocalProvider(
         LocalLearnedCandidates provides if (learnedMarkVisible) cs.learnedCandidates else emptySet(),
         // 「学习标记」选小铅笔就画铅笔，否则画小圆点（默认）。
@@ -673,7 +702,7 @@ private fun KeyboardCandidateBar(
         LocalCorrectionFullScheme provides correctionScheme.takeIf { !doublePinyinKeysShown }) {
     ScaledCandidateBar(candidateBarScaleState.floatValue) {
     CandidateBar(
-        modifier = Modifier.then(if (holdingBar) Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
+        modifier = strokeGesture.then(if (holdingBar) Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -2345,6 +2374,31 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter || inputPreferences.strokeInput)
             rememberCandidateStrokeTable() else null
 
+        // 空格起笔画的那一笔：只画不筛。点表按键盘本层坐标存（进来时减掉根偏移），
+        // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
+        // 展开页和候选条画的那几笔也往这里送，三处用的是同一个墨迹列表。
+        val candidateStrokeInk = remember { androidx.compose.runtime.mutableStateListOf<com.kingzcheung.xime.handwriting.StrokePoint>() }
+        var candidateStrokeRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        // 「跟随主题」的墨色无论用户选没选颜色都要推导一次，不能放进条件分支，否则组合顺序会随偏好变。
+        val candidateStrokeThemeInk = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
+        // 选了颜色就原样用，不做对比度修正；没选才回到主题墨色。手写笔与手指共用一个墨色。
+        val candidateStrokeInkColor = inputPreferences.handwritingInkColor
+            ?.let { Color(it.toInt()) } ?: candidateStrokeThemeInk
+        // 样式与粗细倍率同样取偏好值。
+        val candidateStrokeStyle = inputPreferences.handwritingInkStyle
+        val candidateStrokeParams = StrokeStyleParams(widthScale = inputPreferences.handwritingInkWidth)
+        // 这条路径上只有正在写的那一笔，已完成笔迹始终是空的；缓存照规矩由 composition 持有。
+        val candidateStrokePaths = remember { StrokePathCache() }
+        fun updateCandidateStrokeInk(point: androidx.compose.ui.geometry.Offset?) {
+            if (point == null) candidateStrokeInk.clear()
+            else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
+        }
+
+        // 笔画窗口的三个状态也放在这一层：候选条要写（画完一笔就开窗），展开页要读（开窗期间不让列表跟着手指滚）。
+        val strokeWindowState = remember { mutableStateOf(false) }
+        val strokeDrawingState = remember { mutableStateOf(false) }
+        val strokeRevisionState = remember { mutableIntStateOf(0) }
+
         // 候选栏的状态载体打成一个包：三处调用共用这一个实例，调用点只传一个引用。
         // 这里只传状态对象本身，取值仍然发生在候选栏自己的组合范围里。
         val candidateBarSources = CandidateBarSources(
@@ -2366,6 +2420,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             sentence = sentence,
             preeditOrigin = preeditOrigin,
             candidateBarScaleState = candidateBarScaleState,
+            strokeWindowState = strokeWindowState,
+            strokeDrawingState = strokeDrawingState,
+            strokeRevisionState = strokeRevisionState,
         )
         // 表情搜索区：和剪贴板搜索同一个位置——候选栏上方的一块，键盘主体（候选栏、工具栏、主键盘）
         // 整个留在下面。它算在「候选栏上面那一截」里（下面的标记量得到），面板照旧只盖按键。
@@ -2435,6 +2492,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     { initialLetters -> openPreeditEditor(initialLetters) },
                     { index -> selectHandwriting(index) },
                     { clearHandwriting() },
+                    onStrokeInk = ::updateCandidateStrokeInk,
                 )
             }
         }
@@ -2462,26 +2520,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             refreshSentenceWords = { owner -> sentence.refreshWords(owner, callbacks) },
             selectSentenceCandidate = { candidate -> sentence.selectCandidate(candidate, false, callbacks, viewModel, sentenceContext) },
             toolbarFeedback = toolbarFeedback,
+            onCandidateStrokeInk = ::updateCandidateStrokeInk,
         )
         Box(Modifier.weight(1f).fillMaxWidth().testTag("keyboard-underlay")) {
-        // 空格起笔画的那一笔：只画不筛。点表按键盘本层坐标存（进来时减掉根偏移），
-        // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
-        val candidateStrokeInk = remember { androidx.compose.runtime.mutableStateListOf<com.kingzcheung.xime.handwriting.StrokePoint>() }
-        var candidateStrokeRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-        // 「跟随主题」的墨色无论用户选没选颜色都要推导一次，不能放进条件分支，否则组合顺序会随偏好变。
-        val candidateStrokeThemeInk = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor)
-        // 选了颜色就原样用，不做对比度修正；没选才回到主题墨色。手写笔与手指共用一个墨色。
-        val candidateStrokeInkColor = inputPreferences.handwritingInkColor
-            ?.let { Color(it.toInt()) } ?: candidateStrokeThemeInk
-        // 样式与粗细倍率同样取偏好值。
-        val candidateStrokeStyle = inputPreferences.handwritingInkStyle
-        val candidateStrokeParams = StrokeStyleParams(widthScale = inputPreferences.handwritingInkWidth)
-        // 这条路径上只有正在写的那一笔，已完成笔迹始终是空的；缓存照规矩由 composition 持有。
-        val candidateStrokePaths = remember { StrokePathCache() }
-        fun updateCandidateStrokeInk(point: androidx.compose.ui.geometry.Offset?) {
-            if (point == null) candidateStrokeInk.clear()
-            else (point - candidateStrokeRoot).let { candidateStrokeInk.add(com.kingzcheung.xime.handwriting.StrokePoint(it.x, it.y)) }
-        }
         // 画完一笔（空格起笔和键盘笔画输入共用这一串）：累加成串，筛掉的候选变少时顺手把栏撑开一点。
         val triggerStroke: (Char) -> Unit = { ch ->
             // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
@@ -4459,6 +4500,27 @@ private fun ExpandedCandidatePage(
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
     val candidateState = sources.candidateState
     val candidateStrokeChars = sources.candidateStrokeChars
+    // 展开页里画笔画：笔形由 [CandidateBarSources.addCandidateStroke] 追加到与候选条共用的那一串
+    //（换字、换会话、收起时父层已有规则负责清空）；窗口的三个状态也在那个载体里，候选条与这里共用。
+    var strokeWindow by sources.strokeWindowState
+    var strokeDrawing by sources.strokeDrawingState
+    var strokeRevision by sources.strokeRevisionState
+    // 停手一秒就关窗：之后列表恢复滚动，笔画本身留着照旧筛候选。
+    LaunchedEffect(strokeRevision, strokeDrawing) {
+        if (strokeWindow && !strokeDrawing) {
+            delay(1000)
+            strokeWindow = false
+        }
+    }
+    // 收起展开页：窗口关掉（笔画串由父层按已有规则清）。
+    LaunchedEffect(sources.candidatePageExpandedState.value) {
+        if (!sources.candidatePageExpandedState.value) strokeWindow = false
+    }
+    // 换了拼音或换了一组联想：上一轮的笔画作废，窗口一起关。
+    LaunchedEffect(Unit) {
+        snapshotFlow { candidateState.value.inputText to candidateState.value.associationCandidates }
+            .drop(1).collect { strokeWindow = false }
+    }
     var candidatePageOpening by sources.candidatePageOpeningState
     val singleCharFilter by sources.singleCharFilterState
     var deletePending by sources.deletePendingState
@@ -4705,6 +4767,13 @@ private fun ExpandedCandidatePage(
             inputText = cs.inputText,
             // 拆字模式无前缀可看，展开页的读音显示靠这个标记（同候选栏）。
             radicalLookup = cs.isRadicalLookup,
+            // 刚画完一笔的一秒内算「还在画」：期间候选列表不跟着手指滚。
+            strokeInputActive = strokeWindow && !state.isAsciiMode,
+            onStroke = { code -> sources.addCandidateStroke(code) },
+            onStrokeDrawing = { strokeDrawing = it },
+            onStrokeInk = env.onCandidateStrokeInk,
+            // 单字过滤那一批有多大：笔画过滤后可见行数不变时，展开页靠它区分是不是新一批。
+            singleCharacterSourceSize = if (singleCharFilter) allExpanded.size else 0,
         ),
         callbacks = CandidatePageCallbacks(
             // 展开页里左右划收回：只在「候选滑到头回弹展开」打开时有（11-21 他：默认关，同 1.15.101）。
@@ -4820,6 +4889,8 @@ private data class ExpandedCandidatePageContext(
     val t9Controller: T9InputController,
     val underlyingPage: KeyboardPage,
     val candidateStrokeTable: CandidateStrokeTable?,
+    /** 展开页里画的一笔往哪儿送：墨迹状态在键盘场景那层，按值传进来。 */
+    val onCandidateStrokeInk: (androidx.compose.ui.geometry.Offset?) -> Unit,
     val keyboardBgColor: Color,
     val candidateTextColor: Color,
     val keyBgColor: Color,

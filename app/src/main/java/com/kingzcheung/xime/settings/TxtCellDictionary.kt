@@ -23,7 +23,6 @@ import java.text.Normalizer
  * list is 49 MB with 1.49 million words (11-03: the old 16 MB in-memory read refused it).
  */
 object TxtCellDictionary {
-    private val word = Regex("[㐀-䶿一-鿿]{2,32}")
     private val letters = Regex("[a-zv' ]+")
 
     const val MAX_BYTES = 128 * 1024 * 1024
@@ -42,8 +41,6 @@ object TxtCellDictionary {
         /** 大字表里没有的单字（生僻字）用只认唯一读音的表补；不给就不补。 */
         fun rareReadings(missing: Set<String>): Map<String, String> = emptyMap()
     }
-
-    private val chinese = Regex("[㐀-䶿一-鿿]{1,32}")
 
     fun parse(bytes: ByteArray): ScelDictionary.Parsed {
         require(bytes.size <= MAX_BYTES) { "词库超过 128 MB，请拆分后导入" }
@@ -133,7 +130,7 @@ object TxtCellDictionary {
 
     /** 行里的中文词（一到 32 个字），没有是 null。 */
     private fun chineseText(line: String): String? =
-        line.split('\t', ' ', ',', '，', '(', ')', '|').firstOrNull { chinese.matches(it) }
+        line.split('\t', ' ', ',', '，', '(', ')', '|').firstOrNull { it.isDictionaryHanWord(min = 1) }
 
     /** 单字行写的拼音（`沢 ze`），读不出一个音节是 null。 */
     private fun singleCode(line: String, text: String): String? {
@@ -180,11 +177,11 @@ object TxtCellDictionary {
     internal fun parseLine(line: String): DictEntry? {
         // Baidu mobile writes `你好(ni|hao) 20000`.
         val fields = line.split('\t', ' ', ',', '，', '(', ')', '|').filter { it.isNotEmpty() && !notPinyin.matches(it) }
-        val text = fields.firstOrNull { word.matches(it) } ?: return null
+        val text = fields.firstOrNull { it.isDictionaryHanWord() } ?: return null
         val pinyin = toneless(fields.filter { it != text && it.any(Char::isLetter) }
             .joinToString(" ").lowercase()).replace('ü', 'v').replace("u:", "v")
         if (pinyin.isEmpty() || !letters.matches(pinyin)) return null
-        val code = syllables(pinyin, text.length) ?: return null
+        val code = syllables(pinyin, text.codePointLength()) ?: return null
         return DictEntry(text, code, DEFAULT_WEIGHT)
     }
 
@@ -237,7 +234,7 @@ object TxtCellDictionary {
      */
     internal fun strokeWord(line: String): String? {
         val fields = line.split('\t', ' ', ',', '，').filter { it.isNotEmpty() }
-        val text = fields.firstOrNull { word.matches(it) } ?: return null
+        val text = fields.firstOrNull { it.isDictionaryHanWord() } ?: return null
         val codes = fields.filter { it != text && it.any(Char::isLetter) }
         if (codes.isEmpty() || !codes.all { strokeCode.matches(it.lowercase()) }) return null
         return text

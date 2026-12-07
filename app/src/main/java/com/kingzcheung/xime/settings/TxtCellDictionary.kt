@@ -40,7 +40,6 @@ object TxtCellDictionary {
     fun interface Annotator {
         fun readings(wanted: Set<String>): Map<String, String>
         /** 大字表里没有的单字（生僻字）用只认唯一读音的表补；不给就不补。 */
-        // TODO(合并 1.16)：本分支读词库时还没调这一步（导入词库的生僻字不会自动注音）。
         fun rareReadings(missing: Set<String>): Map<String, String> = emptyMap()
     }
 
@@ -101,7 +100,7 @@ object TxtCellDictionary {
                 if (text == null) { skipped++; return@lines }
                 pending += text
                 if (weight != DEFAULT_WEIGHT && text !in pendingWeights) pendingWeights[text] = weight
-                if (text.length == 1) singleCode(line, text)?.let { singleCodes[text] = it }
+                if (text.codePointLength() == 1) singleCode(line, text)?.let { singleCodes[text] = it }
                 require(seen.size + pending.size + english.size + strokeSeen.size <= MAX_ENTRIES) { "词库超过 200 万条词语，请拆分后导入" }
                 return@lines
             }
@@ -111,13 +110,17 @@ object TxtCellDictionary {
         var annotated = 0
         var known = 0
         if (pending.isNotEmpty() && annotator != null) {
-            val readings = annotator.readings(PinyinAnnotation.wanted(pending))
+            val wanted = PinyinAnnotation.wanted(pending)
+            val readings = annotator.readings(wanted)
+            // 只给缺读音的词补单字音。带拼音的单字仍按主词库去重，不误删用户手动补的生僻字。
+            val missing = wanted.filterTo(HashSet()) { it.codePointLength() == 1 && it !in readings }
+            val rare = if (missing.isEmpty()) emptyMap() else annotator.rareReadings(missing)
             for (text in pending) {
                 // 单字：内置词库里有的不再导入一份（导入的权重会把生僻读音、生僻字顶上来）；没有的照文件写的拼音导入。
-                val code = if (text.length == 1) {
+                val code = if (text.codePointLength() == 1) {
                     if (text in readings) { known++; continue }
                     singleCodes[text]
-                } else PinyinAnnotation.annotate(text, readings)?.also { annotated++ }
+                } else PinyinAnnotation.annotate(text, readings, rare)?.also { annotated++ }
                 if (code == null) { skipped++; continue }
                 if (seen.add(key(text, code))) sink(DictEntry(text, code, pendingWeights[text] ?: DEFAULT_WEIGHT))
             }

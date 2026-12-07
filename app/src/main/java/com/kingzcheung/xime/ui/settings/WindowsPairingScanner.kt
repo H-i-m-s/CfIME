@@ -61,6 +61,7 @@ internal fun WindowsPairingScanner(onDismiss: () -> Unit, onCode: (String) -> Un
     fun accept(result: PairingQrDecoder.Result?, fromImage: Boolean = false) {
         when (result) {
             is PairingQrDecoder.Result.PairingCode -> if (delivered.compareAndSet(false, true)) latestCode(result.text)
+            is PairingQrDecoder.Result.RelayCode -> if (delivered.compareAndSet(false, true)) latestCode(result.text)
             PairingQrDecoder.Result.OtherCode -> message = "已识别二维码，但不是 CyIME 配对码；请打开电脑的“手机与电脑互联”"
             PairingQrDecoder.Result.InvalidPairingCode -> message = "配对码格式不完整或版本不支持，请在电脑刷新二维码"
             null -> if (fromImage) message = "图片中未识别到二维码，请保留完整二维码和四周白边"
@@ -104,7 +105,7 @@ internal fun WindowsPairingScanner(onDismiss: () -> Unit, onCode: (String) -> Un
         Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth(.94f).fillMaxHeight(.85f)
             .testTag("pairing-scanner"), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("扫码连接电脑", style = MaterialTheme.typography.titleLarge)
+                Text("扫码连接", style = MaterialTheme.typography.titleLarge)
                 Text(if (importing) "正在识别图片…" else message, style = MaterialTheme.typography.bodyMedium)
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     if (allowed && !importing) {

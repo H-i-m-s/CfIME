@@ -39,6 +39,10 @@ class WordContinuationTable private constructor(
 
     val contextCount: Int get() = contextStart.size - 1
 
+    /** 上屏和导入只查整词上文；右侧的补全片段可能不是独立的词。 */
+    internal fun hasContext(word: String): Boolean =
+        word.length in MIN_CONTEXT_LENGTH..MAX_CONTEXT_LENGTH && find(word, 0) >= 0
+
     /** The longest word (4 down to 2 characters) the context ends with that has a row, and what follows it. */
     fun lookup(context: String, topK: Int = MAX_PER_CONTEXT): Match? {
         if (topK <= 0) return null
@@ -59,12 +63,14 @@ class WordContinuationTable private constructor(
     /**
      * 导入文字时切词用的词表：表里的上文（2–4 个字）和接续里两个字以上的，都是内置词库里的词。
      * 只在导入时建一份接续的排序下标（二十来万个 Int），不常驻；见 [PersonalLearningData.fromText]。
+     * 上游 1.16.8 加了个可选的 [knownPair]：接续片段不保证是独立词，学到的两字词另由它（[LearningLexicon]） 认。
      */
-    fun lexicon(): (String) -> Boolean {
+    fun lexicon(knownPair: ((String) -> Boolean)? = null): (String) -> Boolean {
         val words = (0 until textStart.size - 1).filter { textStart[it + 1] - textStart[it] >= 2 }
             .sortedWith { a, b -> compareCandidates(a, b) }.toIntArray()
         return { word ->
-            (word.length in MIN_CONTEXT_LENGTH..MAX_CONTEXT_LENGTH && find(word, 0) >= 0) || containsCandidate(words, word)
+            (word.length == 2 && knownPair?.invoke(word) == true) ||
+                (word.length in MIN_CONTEXT_LENGTH..MAX_CONTEXT_LENGTH && find(word, 0) >= 0) || containsCandidate(words, word)
         }
     }
 
@@ -130,6 +136,8 @@ class WordContinuationTable private constructor(
         const val ASSET = "association/dict-words-v1.gz"
         /** 打包时由同一份数据再写一遍的二进制（build-logic/tasks-word-association.gradle.kts），运行时直接读。 */
         const val BINARY_ASSET = "association/dict-words-v1.bin"
+        /** 上游 1.16.8 换掉的接续词表（LCCC）。 */
+        const val NEXT_WORD_ASSET = "association/lccc-words-v1.gz"
         const val HEADER = "# cyime-dict-word-continuations-v1"
         const val MIN_CONTEXT_LENGTH = 2
         const val MAX_CONTEXT_LENGTH = 4

@@ -230,12 +230,12 @@ private fun NumberRows(
                 modifier = Modifier.weight(NineGridFrame.SIDE).fillMaxHeight().testTag("number-operators")
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
-                    .then(keyGapLightSource(GapLightKind.NONE)))
+                    .then(keyGapLightSource(GapLightKind.NONE, gamepad = false)))
             Column(Modifier.weight(NineGridFrame.MAIN).fillMaxHeight()) {
                 digitRows.forEach { row ->
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         row.forEach { key ->
-                            KeyButton(text = key, onClick = { onKeyPress(key) },
+                            KeyButton(text = key, isTypingKey = true, onClick = { onKeyPress(key) },
                                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
                                 onPress = { onKeyPressDown?.invoke(key) }, modifier = Modifier.weight(1f).testTag("number-digit:$key"),
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
@@ -273,15 +273,18 @@ private fun NumberRows(
             }
         }
         Row(Modifier.fillMaxWidth().weight(1f)) {
-            for (slot in com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys))
+            // 分体九键只留「符」：「返回」回九键没用（九键就在旁边那半），0 补上它的宽（[LocalT9SplitHalf]）。
+            val modeSlots = if (LocalT9SplitHalf.current) listOf(1)
+                else com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)
+            for (slot in modeSlots)
                 KeyboardModeKey(slot = slot, page = KeyboardInputPage.NUMBERS,
                 onKeyPress = onKeyPress, backgroundColor = specialKeyBackgroundColor,
                 textColor = specialKeyTextColor, modifier = Modifier.weight(modeWeight),
                 onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
-            KeyButton(text = "0", onClick = { onKeyPress("0") },
+            KeyButton(text = "0", isTypingKey = true, onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(NineGridFrame.MAIN - 2 * modeWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
+                modifier = Modifier.weight(NineGridFrame.MAIN - modeSlots.size * modeWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
             // 点键上角标「:」（用户 11-09：IP 后面接端口 192.168.1.1:8080）。和空格两侧标点键同一个「底排标点固定上滑」：
@@ -344,6 +347,7 @@ private fun NumberSymbolRail(
         val rowHeight = maxHeight / NineGridFrame.SIDE_VISIBLE_SLOTS
         val railState = rememberLazyListState()
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")
+            .gamepadScrollRegion(railState, horizontal = false)
             .railScrollIndicator(railState, textColor.copy(alpha = 0.35f))) {
             itemsIndexed(symbols) { index, symbol ->
                 NumberSymbolKey(text = symbol, onClick = { onKeyPress(symbol) },
@@ -371,7 +375,8 @@ private fun NumberSymbolKey(
     onPress: (() -> Unit)? = null,
     fontSize: androidx.compose.ui.unit.TextUnit = KeyboardKeyMetrics.LabelSize,
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
@@ -379,15 +384,15 @@ private fun NumberSymbolKey(
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     BoxWithConstraints(
-        modifier = modifier
+        modifier = modifier.then(gamepadTarget(GamepadTargetKind.RAIL))
             .background(if (isPressed) frostedKeyColor(backgroundColor, textColor, frostedGlass,
                 legacyStateColor = backgroundColor.copy(alpha = 0.7f), pressed = true) else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    isPressed = true
+                    keyDown = true
                     currentOnPress?.invoke()
                     tryAwaitRelease()
-                    isPressed = false
+                    keyDown = false
                     currentOnRelease?.invoke()
                 }, onTap = { currentOnClick() })
             }, contentAlignment = Alignment.Center

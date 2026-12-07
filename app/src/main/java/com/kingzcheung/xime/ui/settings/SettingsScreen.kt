@@ -88,6 +88,8 @@ fun SettingsScreen(
         val current = navController.currentBackStackEntry
         if (target.target == SEARCH_TARGET_CUSTOM_LAYOUT) {
             context.startActivity(android.content.Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java))
+        } else if (target.target == SEARCH_TARGET_KEY_EDITOR) {
+            openKeyEditor(context)
         } else if (!settingsPageMatches(current?.destination?.route, { current?.arguments?.getString(it) }, target.target)) {
             runCatching { navController.navigate(target.target) }
         }
@@ -134,12 +136,14 @@ fun SettingsScreen(
                 onOpenSchemaResources = { navController.navigate(SettingsRoutes.Schema) },
                 onImportSchema = { navController.navigate(SettingsRoutes.SchemaImport) },
                 onOpenDoublePinyin = { navController.navigate(SettingsRoutes.DoublePinyin) },
+                onOpenAuxCode = { navController.navigate(SettingsRoutes.AuxCode) },
                 onOpenChineseInput = { navController.navigate(SettingsRoutes.ChineseInput) },
                 onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) })
         }
         composable(SettingsRoutes.ChineseInput) { ChineseInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.DoublePinyin) { DoublePinyinSettingsContent { navController.popBackStack() } }
+        composable(SettingsRoutes.AuxCode) { AuxCodeSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.Schema) {
             val leaveSchema = {
                 if (initialRoute == "schema") {
@@ -310,6 +314,9 @@ fun SettingsScreen(
         composable(SettingsRoutes.DictContribute) {
             DictContributeScreen(onBack = { navController.popBackStack() })
         }
+        composable(SettingsRoutes.TypoReport) {
+            TypoReportScreen(onBack = { navController.popBackStack() })
+        }
         composable(SettingsRoutes.CellDictionaries) {
             CellDictionarySettingsContent(onBack = { navController.popBackStack() })
         }
@@ -322,6 +329,7 @@ fun SettingsScreen(
             ClipboardSyncSettingsContent(
                 onBack = { navController.popBackStack() },
                 onNavigateToPlugins = { navController.navigate(SettingsRoutes.Plugins) },
+                onOpenWebDav = { navController.navigate(SettingsRoutes.WebDav) },
             )
         }
         composable(SettingsRoutes.ClipboardPanel) {
@@ -347,7 +355,11 @@ fun SettingsScreen(
             OtherSettingsContent(onBack = { navController.popBackStack() }, onNavigateToRoute = { navController.navigate(it) })
         }
         composable(SettingsRoutes.Backup) {
-            BackupSettingsContent(onBack = { navController.popBackStack() })
+            BackupSettingsContent(onBack = { navController.popBackStack() },
+                onOpenWebDav = { navController.navigate(SettingsRoutes.WebDav) })
+        }
+        composable(SettingsRoutes.WebDav) {
+            WebDavSettingsContent(onBack = { navController.popBackStack() })
         }
         composable(SettingsRoutes.About) {
             AboutContent(
@@ -357,6 +369,7 @@ fun SettingsScreen(
                 onNavigateToCredits = { navController.navigate(SettingsRoutes.Credits) },
                 onNavigateToReleaseNotes = { navController.navigate(SettingsRoutes.ReleaseNotes) },
                 onNavigateToLogViewer = { navController.navigate(SettingsRoutes.LogViewer) },
+                onNavigateToFeedback = { navController.navigate(SettingsRoutes.Feedback) },
                 onNavigateToStorageSpace = { navController.navigate(SettingsRoutes.StorageSpace) }
             )
         }
@@ -372,6 +385,9 @@ fun SettingsScreen(
                 onNavigateToModels = { navController.navigate(SettingsRoutes.ModelLocal) },
                 onNavigateToPerformance = { navController.navigate(SettingsRoutes.Performance) }
             )
+        }
+        composable(SettingsRoutes.Feedback) {
+            FeedbackScreen(onBack = { navController.popBackStack() })
         }
         composable(SettingsRoutes.LogViewer) {
             LogViewerScreen(

@@ -354,6 +354,13 @@ object RimeConfigHelper {
         ) { context.assets.open(it) }
         // 进共享日志：升级后第一次弹键盘慢时，看内置资源核对、替换用了多久。
         if (bundledChanged) FileLogger.w(TAG, "Bundled assets updated in ${android.os.SystemClock.elapsedRealtime() - bundledStartedAt}ms")
+        // 扩展汉字由设备的实际字体决定。只在系统或字表更新后重建，索引失败不能挡住输入法。
+        try {
+            val paint by lazy { android.graphics.Paint() }
+            ExtendedHanziGlyphs.prepare(rimeDir, android.os.Build.FINGERPRINT) { paint.hasGlyph(it) }
+        } catch (e: Exception) {
+            FileLogger.e(TAG, "Cannot check optional character glyphs", e)
+        }
         // 日语词典装不上只影响日语转换，不能连累其它输入方案启动。
         // 词典和引擎在安装包里或是「日语」插件下载的（JapanesePack）；告诉日语翻译器下载的引擎在哪。
         PreparationProgress.touch("安装日语词典")
@@ -1232,6 +1239,9 @@ object RimeConfigHelper {
             if (dest.exists()) {
                 if (!conflicts.isDirectory && !conflicts.mkdirs()) continue
                 dest = File(conflicts, entry.name)
+                // 归档里已有同名的（以前迁移留下的）：另起名字，不然这一项永远搬不走，每次启动都告警。
+                var copy = 1
+                while (dest.exists()) dest = File(conflicts, "${entry.name}.${copy++}")
             }
             try {
                 java.nio.file.Files.move(entry.toPath(), dest.toPath())

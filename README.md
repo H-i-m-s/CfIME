@@ -11,7 +11,7 @@
 我想做出世界上最好用的开源输入法：最好的词库、最好的算法、最好的性能优化、最全面的多模态辅助输入、最好看的主题、音效、震动，最合理的排布，最全面的输入法，以及离线语音手写拍照识别。
 
 - **全功能离线服务**：词库、手写、语音识别、拍照识字、实时字幕都在手机上运行，完整版装上就能离线用。
-- **个人算法模型**：九键用 CyIME 自己训练的词组模型，长句一口气打完，逐键选词。
+- **个人算法模型**：九键、14 键、26 键、双拼都用 CyIME 自己训练的整句模型，长句一口气打完，逐键选词。
 - **多语言布局方案**：全拼 26 键、九键、14 键；六种内置双拼，还能自建方案；五笔、笔画、仓颉、注音；英语、日语、韩语、西班牙语、俄语、法语、德语、意大利语、越南语、马来语。
 - **手写**：中文、英文、日语连写，LaTeX公式识别，支持 S Pen。
 - **自定义外观**：固定、悬浮、分体三种放法，悬浮键盘能拖动、缩放、旋转；多套配色、玻璃效果、自己的图片做背景。
@@ -23,7 +23,7 @@
 
 1. 在 此GitHub页面的[Releases](https://github.com/H-i-m-s/CfIME/releases) 或[魔搭社区](https://www.modelscope.cn/models/TensorFlow/cfime-app/files)（国内，`app/<版本>/` 文件夹）下载安装包，两个包源码相同，区别只是带不带离线模型：
    - **轻量版** `CfIME-<版本>-arm64-v8a.apk`：不带语音、手写、联想等模型，需要时在「扩展 › 模型」下载。
-   - **完整版** `CfIME-<版本>-full-arm64-v8a.apk`：内置 SenseVoice 语音、手写、声纹、联想模型和九键词组模型，装上就能离线用。边说边出字的 Paraformer 不内置，需要时在应用里下载。
+   - **完整版** `CfIME-<版本>-full-arm64-v8a.apk`：内置 SenseVoice 语音、手写、声纹、联想模型和整句模型，装上就能离线用。边说边出字的 Paraformer 不内置，需要时在应用里下载。
 2. 安装后在系统设置里启用 **CfIME**，并把它设为当前输入法。
 3. 以后在「设置 › 关于 › 检查更新」更新，会下载和现在同一种（轻量／完整）的安装包交给系统安装，国内先从魔搭下载。
 
@@ -58,7 +58,7 @@ GitHub 上有很多 fork 在发自己改过的安装包，有的也叫 CyIME、�
 
 **中文**
 
-- 全拼 26 键、九键、14 键，词库用雾凇拼音；九键可下载词组模型和语法增强模型，长句逐键选词。
+- 全拼 26 键、九键、14 键，词库用雾凇拼音；可下载整句模型（九键、14 键、26 键、双拼都用），长句逐键选词。
 - 双拼：内置小鹤、首道、自然码、智能ABC、拼音加加、微软双拼，可以复制修改或新建自己的方案；每个双拼方案都有 14 键版本，小鹤、首道和自建方案另有九键版本（默认关）。
 - 笔画、仓颉五代、仓颉速成、注音大千键盘随包，五笔 86、五笔 98 在「扩展 › 方案」下载（约 2 MB），都在「语言与方案」里启用。
 - 繁体输出（按台湾用字，默认关）、模糊音（默认关）、生僻字（默认关）、中英混输（默认关）、中文滑行输入（默认关）。
@@ -97,7 +97,8 @@ GitHub 上有很多 fork 在发自己改过的安装包，有的也叫 CyIME、�
 
 - 剪贴板历史、固定、搜索、自定义分组，导出 TXT／Markdown／JSON；短信验证码在候选栏提示。
 - 和 Windows 版 CyIME（还没公开）扫码配对后，两边剪贴板互相同步。
-- 本地备份与恢复。
+- Android 换机用手机 ZIP。和其他平台交换数据时，在「备份与恢复」选择[跨端 JSON](docs/portable-backup.schema.json)，可以分别合并输入偏好、外观和个人数据。导出词库、短语、联想和选词记录前需开启「包含词库和学习记录」。
+- 跨端 JSON 也可通过 WebDAV 手动上传和合并。文件未加密，不含账号、剪贴板和本机布局。导入新增的拼音词库后，到词库管理应用更改。
 
 **扩展与设置**
 
@@ -200,8 +201,8 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 
 | 语料 | 作者 | 用途 | 许可证 |
 | --- | --- | --- | --- |
-| [LCCC](https://github.com/thu-coai/CDial-GPT) | 清华大学 CoAI 小组 | 九键词组模型、联想底表、26 键词频 | MIT |
-| [OpenSubtitles](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles) | opensubtitles.org；OPUS | 九键词组模型、联想底表的口语部分 | 未标明 |
+| [LCCC](https://github.com/thu-coai/CDial-GPT) | 清华大学 CoAI 小组 | 整句模型、联想底表、26 键词频 | MIT |
+| [OpenSubtitles](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles) | opensubtitles.org；OPUS | 整句模型、联想底表的口语部分 | 未标明 |
 | [Natural Language Corpus Data](https://github.com/norvig/pytudes) | Peter Norvig | 英文滑行的词频和词对 | MIT |
 | [Cornell Movie-Dialogs Corpus](https://www.cs.cornell.edu/~cristian/Cornell_Movie-Dialogs_Corpus.html) | Cristian Danescu-Niculescu-Mizil、Lillian Lee | 英文滑行的口语词对 | 研究用公开数据 |
 | [MathWriting](https://github.com/google-research/google-research/tree/master/mathwriting) | Google | 公式手写模型 | CC BY-NC-SA 4.0 |
@@ -238,7 +239,7 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 | --- | --- | --- | --- |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Microsoft | 手写、联想、识字等模型推理 | MIT |
 | [slimt](https://github.com/jerinphilip/slimt) | Jerin Philip；David Ventura | 离线翻译引擎 | GPL-2.0 |
-| [Firefox 翻译模型](https://github.com/mozilla/translations) | Mozilla | 中英离线翻译（可下载） | MPL-2.0 |
+| [Firefox 翻译模型](https://github.com/mozilla/translations) | Mozilla | 中英、英日离线翻译，中日互译在本机经英语中转（可下载） | MPL-2.0 |
 | [UER-py](https://github.com/dbiir/UER-py) 中文 RoBERTa | UER 团队 | 九键整句打分（已停用，词表仍在包里） | Apache-2.0 |
 
 ### Android 库
@@ -284,14 +285,14 @@ CyIME 输入法是我空闲时间制作的一款输入法, 遵循GPL协议, 所�
 
 如果它帮到了你, 愿意的话可以请我喝杯咖啡, 用来支付agent开销 模型训练和个人测试的时间开销, 感谢支持, 不打赏也完全没关系, 欢迎反馈问题, 同样是很大的支持
 
-我的[爱发电](https://afdian.com/a/cyletix)账号已通过认证。你可以在爱发电支持我，也可以用支付宝或微信扫描对应的个人收款码。
+我的[爱发电](https://afdian.com/a/cyletix)账号已通过认证。你可以在爱发电支持我，也可以用支付宝扫个人收款码，或用微信扫赞赏码。
 
 支付宝
 
 <img src="docs/images/alipay.jpg" alt="作者的支付宝个人收款码" width="240">
 
-微信支付
+微信赞赏
 
-<img src="docs/images/wechat-pay.png" alt="微信支付" width="240">
+<img src="docs/images/wechat-zanshang.png" alt="作者的微信赞赏码" width="240">
 
 海外也可以通过 [Ko-fi](https://ko-fi.com/cyletix) 支持我。

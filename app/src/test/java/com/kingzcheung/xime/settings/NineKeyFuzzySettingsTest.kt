@@ -47,12 +47,16 @@ class NineKeyFuzzySettingsTest {
         val double = File(dir, "$doubleNine.custom.yaml")
         val personal = "patch:\n  \"menu/page_size\": 12\n"
         full.writeText(personal)
+        // 笔画编码显示成笔画现在默认开，会给 stroke 写一份补丁；这条只看模糊音，先关掉。
+        SpellingPatches.setStrokeGlyphPreedit(app, false)
         assertFalse(SpellingPatches.sync(app, dir))
         for (group in listOf(SpellingPatches.Fuzzy.S, SpellingPatches.Fuzzy.IN)) SpellingPatches.setFuzzy(app, group, true)
         assertTrue(SpellingPatches.sync(app, dir))
         val fullRules = full.readText()
-        assertTrue(fullRules.contains("fuzz/^sh/s/") && fullRules.contains("fuzz/ing$/in/"))
-        assertTrue(fullRules.indexOf("fuzz/^sh/s/") > fullRules.lastIndexOf("derive/[wxyz]/9/"))
+        val rail = fullRules.substringAfter("derive/[wxyz]/9/")
+        assertTrue("derive/^(su)$/ⓢⓗⓤ/" in rail && "derive/^(shu)$/ⓢⓤ/" in rail)
+        assertTrue("derive/^(xin)$/ⓧⓘⓝⓖ/" in rail && "derive/^(xing)$/ⓧⓘⓝ/" in rail)
+        assertFalse("fuzz/" in rail)
         assertFalse(fullRules.contains("fuzz/^n/l/"))
         assertTrue(double.readText().contains("\"t9/left_panel_mode\": pinyin"))
         val groups = SpellingPatches.fuzzy(app)
@@ -77,7 +81,7 @@ class NineKeyFuzzySettingsTest {
         SpellingPatches.setFuzzyDoublePinyin(app, false)
         assertTrue(SpellingPatches.sync(app, dir))
         assertFalse(double.exists())
-        assertTrue(full.readText().contains("fuzz/^sh/s/"))
+        assertTrue(full.readText().contains("derive/^(shu)$/ⓢⓤ/"))
         for (group in listOf(SpellingPatches.Fuzzy.S, SpellingPatches.Fuzzy.IN)) SpellingPatches.setFuzzy(app, group, false)
         assertTrue(SpellingPatches.sync(app, dir))
         assertEquals(personal, full.readText())
@@ -111,6 +115,7 @@ class NineKeyFuzzySettingsTest {
             assertFalse(file.name, text.contains("derive/^sh/s/"))
             assertFalse(file.name, text.contains("/^n/l/"))
         }
+        // 上游口径：九键这一段仍写同权 derive（derive/^(shu)$/ⓢⓤ/），不写降权的 fuzz。
         assertTrue(full.readText().lastIndexOf("fuzz/^sh/s/") > full.readText().indexOf("derive/[wxyz]/9/"))
         // 26 键的全拼方案不受这个开关影响（26 键写降权的 fuzz）。
         val qwerty = File(dir, "rime_ice.custom.yaml").readText()
@@ -120,6 +125,7 @@ class NineKeyFuzzySettingsTest {
         SpellingPatches.setFuzzyT9Digits(app, false)
         assertTrue(SpellingPatches.sync(app, dir))
         assertFalse(full.readText().substringBefore("derive/[abc]/2/").contains("/^sh/s/"))
+        // 上游口径：关九键数字模糊后剩下的是 derive/^(shu)$/ⓢⓤ/，不是 fuzz/^sh/s/。
         assertTrue(full.readText().contains("fuzz/^sh/s/"))
         SpellingPatches.setFuzzy(app, SpellingPatches.Fuzzy.S, false)
     }

@@ -37,7 +37,12 @@ object TxtCellDictionary {
         val annotated: Int = 0, val known: Int = 0)
 
     /** 没写拼音的词按内置词库注音（[PinyinAnnotation]）：给要查的文字，返回它们在词库里的读音。 */
-    fun interface Annotator { fun readings(wanted: Set<String>): Map<String, String> }
+    fun interface Annotator {
+        fun readings(wanted: Set<String>): Map<String, String>
+        /** 大字表里没有的单字（生僻字）用只认唯一读音的表补；不给就不补。 */
+        // TODO(合并 1.16)：本分支读词库时还没调这一步（导入词库的生僻字不会自动注音）。
+        fun rareReadings(missing: Set<String>): Map<String, String> = emptyMap()
+    }
 
     private val chinese = Regex("[㐀-䶿一-鿿]{1,32}")
 

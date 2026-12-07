@@ -49,6 +49,9 @@ engine:
   translators:
     - punct_translator
     - script_translator
+    # 中英混输（设置「中英混输」，默认关；关着时只看一下开关就返回）：一句里夹英文单词，整句一起出，和 26 键同一套
+    # （引擎 librime_jni/mixed_input.cc，英文按 14 键的合并键查词，下面 cyime_mixed_order 用词模型决定排第几）。
+    - cyime_mixed_input
     # 生僻字（设置「生僻字」，默认关；关着时只看一下开关就返回），见 lua/cyime_rare_chars.lua。
     - lua_translator@*cyime_rare_chars
     - reverse_lookup_translator
@@ -57,6 +60,7 @@ engine:
   # 与 26 键、九键同一套候选规则：长按删掉的候选不再出现、同字候选去重（cyime_candidate_policy），再去重一次。
   filters:
     - cyime_candidate_policy
+    - cyime_mixed_order
     # 时间、日期、星期后面接当前时间和日期（设置 › 语言与方案 › 中文输出，默认关）。
     - cyime_datetime
     - simplifier@emoji
@@ -247,6 +251,10 @@ t9:
   sentence_rescore: true
   ngram_model: t9_ngram
   ngram_sentence_start: false
+  # 2026-12-04 上文（光标前已上屏的字，同九键）：整句重排时句子的分数往「接在上文后」的分数挪一半；输入框空着或上文以
+  # 标点结尾 = 句首。云端 3ec5d6b + v10d：接真上文 2000 句首选 +20（28/8），另 1146 句 +10（16/6）；空输入框 2153 句
+  # +14（25/11）；上文和这句无关（最坏）1146 句 −7（3/10）。每键耗时中位、p90 变化 ≤0.05 ms。0 = 不用。
+  context_weight: 0.5
   # 最后一个合并键按声母读出的整词（DOUA 的 A 读 s：都是）平时排在按字母拼出的整句（都啊）后面；词组模型认为它
   # 常见 20 倍以上（ln 20 ≈ 3）时排第一，整句退第二。2026-11-02「啊的权重太高」：都是、就是、我也是 排第一；
   # 真的啊、好啊、对啊、智商啊 不变。常用词 + A 键 2000 条里 179 条首选换成整词，原来的「X啊」都在第二位。

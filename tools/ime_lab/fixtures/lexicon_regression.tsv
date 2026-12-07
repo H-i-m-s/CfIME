@@ -6,6 +6,24 @@ sc-daihuilaile	26	daihuilaile	带回来了	1	对照	2026-11-28	补前 待会来�
 sc-jiqilaile	26	jiqilaile	记起来了	1	对照	2026-11-28	补前 及其来了
 sc-9-jiuqilaile	9	5487452453	就起来了	3	对照	2026-11-28	九键
 sc-ctl-shanghaolema	26	shanghaolema	伤好了吗	1	对照	2026-11-28	语料 伤好了吗 30 次多于 上好了吗 9 次，不动
+t9k-fensi	9	33674	粉丝	1	对照	2026-11-28	九键同键，补前第 5（分歧 等在前）
+t9k-siwang	9	749264	死亡	1	对照	2026-11-28	补前 期望 在前
+t9k-yusuan	9	987826	预算	1	对照	2026-11-28	补前 无权 在前
+t9k-zhadan	9	942326	炸弹	1	对照	2026-11-28	补前第 7（吓到 等在前）
+t9k-duli	9	3854	独立	1	对照	2026-11-28	补前 地理 在前
+t9k-14-yiliao	14	TUlUAO	医疗	1	对照	2026-11-28	14 键同键，补前 涂料 在前
+t9k-14-zidan	14	ZUDAB	子弹	1	对照	2026-11-28	补前 稀饭 在前
+t9k-14-zhanghao	14	ZGABGGAO	账号	1	对照	2026-11-28	补前 长高 在前
+t9k-fangan	9	326426	方案	3	user	2026-11-28	他报 方案 被 蛋糕 压；三类语料平均 蛋糕 更常用，这次不动，只保证前三
+t9k-ctl-shengmu	26	shengmu	声母	1	对照	2026-11-28	圣母 提了也不能越过 声母
+contrib-zhegeshi	26	zhegeshi	这个是	1	用户贡献	2026-11-27	补前首选 这个事
+contrib-lide	26	lide	里的	1	用户贡献	2026-11-27	补前首选 离得
+contrib-moban	26	moban	模板	1	用户贡献	2026-11-27	补前首选 末班；词库只有 mu ban
+contrib-muban	26	muban	模板	1	对照	2026-11-27	原读音仍第一
+contrib-bengtie	26	bengtie	崩铁	1	用户贡献	2026-11-27	新词，补前 蹦+铁
+contrib-leiyuansheng	26	leiyuansheng	类原生	1	用户贡献	2026-11-27	新词
+contrib-qianwen	26	qianwen	千问	2	用户贡献	2026-11-27	新词，按新词公式排在 前文 后面
+contrib-ctl-zhegeshi	26	zhegeshi	这个事	2	对照	2026-11-27	补后仍前二
 issue539-sx	26	sx	!S形	1	GitHub #539	2026-11-27	没打全的中英混合词（sxing 只打了 sx）不能排在常用中文词前面；不装整句模型时原来首选 S形，现在 实现
 issue539-kb	26	kb	!K宝	1	GitHub #539	2026-11-27	同上，原来首选 K宝，现在 恐怖
 issue539-xg	26	xg	!X光	1	GitHub #539	2026-11-27	报告里的另一个；108 不装模型时 X光 排第四，现在排到 西瓜 后面

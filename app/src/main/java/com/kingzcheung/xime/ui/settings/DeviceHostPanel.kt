@@ -57,7 +57,7 @@ internal fun DeviceHostPanelContent(
                 Button(onClick = onShowCode, modifier = Modifier.fillMaxWidth().testTag("device-host-show-code")) {
                     Text("显示连接二维码")
                 }
-                Text("在另一台设备上点“扫码添加另一台设备”，扫这个二维码。",
+                Text("在另一台设备的剪贴板同步页点击「扫码连接」并扫描二维码。两台设备需连接同一 Wi-Fi。",
                     style = MaterialTheme.typography.bodyMedium)
                 devices.forEach { device ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -87,7 +87,7 @@ internal fun DeviceHostPanelContent(
     }
 }
 
-private fun qrBitmap(text: String): ImageBitmap {
+internal fun qrBitmap(text: String): ImageBitmap {
     val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0,
         mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 2))
     val bitmap = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)

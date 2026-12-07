@@ -33,10 +33,20 @@ internal fun FrostedThemeControls(config: FrostedGlassConfig, isDark: Boolean,
     }
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
         if (!compact) Text(if (isDark) "深色玻璃效果" else "浅色玻璃效果", style = MaterialTheme.typography.titleMedium)
-        GlassSlider("模糊强度", "${config.blurRadiusDp.roundToInt()} dp" +
-            if (blurAvailable) "" else " · 当前系统不可用", config.blurRadiusDp, 0f..40f, enabled = blurAvailable) {
+        // 系统中途关掉模糊（多半是省电模式）时滑条照样能调，存下的值等模糊回来就用上；下面写出是谁关的、怎么打开（11-25 群友反馈）。
+        val context = LocalContext.current
+        val blurOff = if (blurAvailable) null else remember(blurAvailable) { blurOffReason(context) }
+        // 「我的图片」开玻璃时背景图保持清楚（959b56d5c，用户 10-31），模糊对它不起作用：写明，免得拖了半天以为坏了。
+        val ownImage = themeId == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID
+        GlassSlider("模糊强度", "${config.blurRadiusDp.roundToInt()} dp" + when {
+            ownImage -> " · 我的图片不模糊"
+            blurOff != null -> " · 现在没有模糊"
+            else -> ""
+        }, config.blurRadiusDp, 0f..40f, enabled = AndroidPlatform.windowBlur && !ownImage) {
             onChange(config.copy(blurRadiusDp = it.roundToInt().toFloat()))
         }
+        if (blurOff != null && !ownImage) Text(blurOff, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         // 白色玻璃底色最少 WHITE_GLASS_PANEL_OPACITY（见 FrostedKeyColors），没拖过时写出实际值；
         // 在浅色页拖过就按滑条显示，工具栏也跟着（lightPanelCustom）。
         val whiteGlassFloor = com.kingzcheung.xime.ui.keyboard.WHITE_GLASS_PANEL_OPACITY
@@ -78,8 +88,13 @@ private fun GlassSlider(label: String, valueLabel: String, value: Float,
     }
 }
 
+/**
+ * 系统现在给不给跨窗口模糊（键盘后面的应用能不能被模糊）。系统设置改了会跟着变。
+ * 原生安卓在省电模式、开发者选项「允许窗口级模糊」关掉时不给；有的机型出厂就不给（厂商没开
+ * SurfaceFlinger 的背景模糊，部分 ColorOS、OriginOS 中低端机就这样，未逐台核实），这时玻璃只剩半透明，键盘里没法自己补出模糊。
+ */
 @Composable
-private fun rememberCrossWindowBlurAvailable(): Boolean {
+internal fun rememberCrossWindowBlurAvailable(): Boolean {
     if (!AndroidPlatform.windowBlur) return false
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(android.view.WindowManager::class.java) }
@@ -95,4 +110,25 @@ private fun rememberCrossWindowBlurAvailable(): Boolean {
         }
     }
     return available || SamsungWindowBlur.isAvailable
+}
+
+/**
+ * 系统为什么不给窗口模糊。安卓 12 起系统在这几种情况下关掉所有应用的窗口模糊（isCrossWindowBlurEnabled 变 false）：
+ * 省电模式、开发者选项「停用窗口级模糊」、正在用硬件通道播放视频，还有机器本身不支持。前两种能查到，直接说怎么打开。
+ */
+internal fun blurOffReason(context: android.content.Context): String {
+    if (!AndroidPlatform.windowBlur) return "安卓 12 起系统才支持窗口模糊，这台手机的系统用不了"
+    val powerSave = runCatching {
+        context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+    }.getOrDefault(false)
+    val developerOff = runCatching {
+        android.provider.Settings.Global.getInt(context.contentResolver, "disable_window_blurs", 0) != 0
+    }.getOrDefault(false)
+    return blurOffText(powerSave, developerOff)
+}
+
+internal fun blurOffText(powerSave: Boolean, developerOff: Boolean): String = when {
+    powerSave -> "省电模式已停用系统模糊效果。退出省电模式后将恢复原有强度。"
+    developerOff -> "开发者选项中的「停用窗口级模糊」已开启。关闭该选项后将恢复原有强度。"
+    else -> "系统暂时停用模糊效果，或此设备不支持该效果。恢复后将自动应用原有强度。"
 }

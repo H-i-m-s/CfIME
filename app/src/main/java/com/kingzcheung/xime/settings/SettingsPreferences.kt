@@ -70,6 +70,14 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_PAIRED_SYMBOLS, enabled).apply()
     }
 
+    /** 数字后输入「。」「，」「、」先上半角 . ,，后续非数字再改回全角；默认开，关掉时原样上屏且按一次退格仍可转半角。 */
+    const val KEY_DIGIT_SMART_PUNCTUATION = "digit_smart_punctuation"
+    fun isDigitSmartPunctuationEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_DIGIT_SMART_PUNCTUATION, true)
+    fun setDigitSmartPunctuationEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_DIGIT_SMART_PUNCTUATION, enabled).apply()
+    }
+
     /**
      * 选完符号自动返回：在符号页点一个符号后回到打字键盘；默认关 = 留在符号页接着点（原来的样子）。
      * 只管符号页的符号格子；删除、分类、数字键照旧（群友 11-24：选完要点「中文」才回去）。
@@ -79,6 +87,13 @@ object SettingsPreferences {
         getPrefs(context).getBoolean(KEY_SYMBOL_RETURN_AFTER_PICK, false)
     fun setSymbolReturnAfterPickEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SYMBOL_RETURN_AFTER_PICK, enabled).apply()
+    }
+
+    const val KEY_EMOJI_RETURN_AFTER_PICK = "emoji_return_after_pick"
+    fun isEmojiReturnAfterPickEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_EMOJI_RETURN_AFTER_PICK, false)
+    fun setEmojiReturnAfterPickEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_EMOJI_RETURN_AFTER_PICK, enabled).apply()
     }
 
     /**
@@ -131,12 +146,14 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_LEFT_CONTEXT = "cyime_candidate_left_context"
     /** 候选随选择调整（默认开）：同上文下常选的词提前，见 isCandidateSelectionBiasEnabled。 */
     const val KEY_CANDIDATE_SELECTION_BIAS = "cyime_candidate_selection_bias"
+    const val KEY_CHINESE_PREDICTION = "chinese_prediction_enabled"
+    const val KEY_DIRECT_COMPLETION = "direct_word_completion_enabled"
     private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     internal const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
     /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 迁移旧值。 */
     private const val KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION = "clear_swipe_skips_association"
     private const val KEY_DELETE_SKIPS_ASSOCIATION = "delete_skips_association"
-    private const val KEY_DELETE_RECOVERY = "delete_recovery_candidates"
+    internal const val KEY_DELETE_RECOVERY = "delete_recovery_candidates"
     private const val KEY_UNLEARN_REJECTED_COMMIT = "unlearn_rejected_commit"
     
     const val KEY_STT_ENABLED = "stt_enabled"
@@ -207,6 +224,18 @@ object SettingsPreferences {
 
     fun setSplitRightGEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_RIGHT_G, enabled).apply()
+    }
+
+    const val KEY_T9_SPLIT_NUMBERS_RIGHT = "t9_split_numbers_right"
+
+    /**
+     * 开分体时九键拆成两半：默认左半数字、右半九宫格字母（他 12-04 选）；中缝的对调按钮点一下换边并记住。
+     * true = 数字在右边。只影响分体九键，不进设置页。
+     */
+    fun isT9SplitNumbersRight(context: Context): Boolean = getPrefs(context).getBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, false)
+
+    fun setT9SplitNumbersRight(context: Context, right: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, right).apply()
     }
 
     const val KEY_FILL_KEYBOARD_BLANK = "fill_keyboard_blank"
@@ -358,7 +387,48 @@ object SettingsPreferences {
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
-        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu).menu
+        // 已放进底部按钮栏的不在菜单里重复出现（插件按钮、新开关「插进菜单一次」时可能撞上）。
+        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu,
+            if (isBottomRowEnabled(context)) savedBottomButtons(context) else emptyList()).menu
+    }
+
+    /**
+     * 键盘下方那排按钮（用户 12-01，照他发的别家键盘截图：字母区下面、导航条上面一排截图、常用语、编辑、剪贴板）。
+     * 开关默认关：现有用户的键盘一点不变；打开后只在竖屏、固定键盘、屏幕够高时显示（[bottomButtonRowDp]）。
+     */
+    const val KEY_BOTTOM_ROW_ENABLED = "keyboard_bottom_row"
+    /** 底部那排放哪些按钮、什么顺序；和工具栏、菜单共用一组入口，同一个只在一处（QuickActionLayout）。 */
+    const val KEY_BOTTOM_ROW_BUTTONS = "keyboard_bottom_row_buttons"
+
+    fun isBottomRowEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_BOTTOM_ROW_ENABLED, false)
+
+    private fun savedBottomButtons(context: Context): List<String> =
+        getPrefs(context).getString(KEY_BOTTOM_ROW_BUTTONS, null)?.split(",")?.filter { it.isNotEmpty() }.orEmpty()
+
+    /** 底部那排的按钮；开关关着时是空的。 */
+    fun getBottomButtons(context: Context): List<String> {
+        if (!isBottomRowEnabled(context)) return emptyList()
+        val toolbar = getToolbarButtons(context)
+        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, emptyList(), savedBottomButtons(context)).bottom
+    }
+
+    /**
+     * 打开：底部还是空的就先放几个（[QuickActionLayout.seedBottom]，已在工具栏上的不抢）。
+     * 关掉：那几个按钮放回菜单「排列」前面，底部清空，不会有按钮从此找不到。
+     */
+    fun setBottomRowEnabled(context: Context, enabled: Boolean) {
+        val layout = com.kingzcheung.xime.keyboard.QuickActionLayout(getToolbarButtons(context), getMenuButtons(context),
+            savedBottomButtons(context))
+        val next = if (enabled) {
+            if (layout.bottom.isNotEmpty()) layout
+            else com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(layout.toolbar, layout.menu,
+                com.kingzcheung.xime.keyboard.QuickActionLayout.seedBottom(layout.toolbar))
+        } else com.kingzcheung.xime.keyboard.QuickActionLayout.withoutBottom(layout)
+        getPrefs(context).edit()
+            .putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
+            .putString(KEY_BOTTOM_ROW_BUTTONS, next.bottom.joinToString(","))
+            .putBoolean(KEY_BOTTOM_ROW_ENABLED, enabled)
+            .apply()
     }
 
     /**
@@ -436,7 +506,7 @@ object SettingsPreferences {
         // 字幕插件的按钮是内置的 caption：卸载时一起拿掉，再装上时放回菜单「排列」前。
         val caption = pluginId == com.kingzcheung.xime.ui.caption.CaptionPlugin.ID
         val gone = buttonIds.toSet() + listOfNotNull(com.kingzcheung.xime.ui.caption.CaptionPlugin.BUTTON_ID.takeIf { caption })
-        for (key in listOf(KEY_TOOLBAR_BUTTONS, KEY_MENU_BUTTONS, KEY_PLUGIN_BUTTONS_PLACED)) {
+        for (key in listOf(KEY_TOOLBAR_BUTTONS, KEY_MENU_BUTTONS, KEY_BOTTOM_ROW_BUTTONS, KEY_PLUGIN_BUTTONS_PLACED)) {
             val raw = prefs.getString(key, null) ?: continue
             val ids = raw.split(",").filter { it.isNotEmpty() }
             val kept = ids.filter { it !in gone }
@@ -451,6 +521,7 @@ object SettingsPreferences {
     /** 插件按钮现在在哪：设置里「用法」那一行照这个写。 */
     fun pluginButtonPlace(context: Context, id: String): String = when (id) {
         in getToolbarButtons(context) -> "toolbar"
+        in getBottomButtons(context) -> "bottom"
         in getMenuButtons(context) -> "menu"
         else -> "unused"
     }
@@ -459,6 +530,7 @@ object SettingsPreferences {
         getPrefs(context).edit()
             .putString(KEY_TOOLBAR_BUTTONS, com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(layout.toolbar).joinToString(","))
             .putString(KEY_MENU_BUTTONS, layout.menu.joinToString(","))
+            .putString(KEY_BOTTOM_ROW_BUTTONS, layout.bottom.joinToString(","))
             .apply()
     }
 
@@ -533,12 +605,18 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_COMMENT_CONTENT = "candidate_comment_content"
     const val KEY_SHOW_CORRECTION_MARKS = "show_correction_marks"
     const val KEY_SHOW_LEARNED_MARK = "show_learned_mark"
+    const val KEY_LEARNED_MARK_STYLE = "learned_mark_style"
     const val KEY_SHOW_CANDIDATE_CANCEL_BUTTON = "show_candidate_cancel_button"
     const val KEY_ASSOCIATION_CANCEL_CROSS = "association_cancel_cross"
     const val KEY_HANDWRITING_WUBI_HINTS = "handwriting_wubi_hints"
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     /** 候选滑到头回弹展开（11-21 他：默认关，关着时候选栏和 1.15.101 完全一样）。 */
     const val KEY_CANDIDATE_SWIPE_EXPAND = "candidate_swipe_expand"
+    /** 左右滑展开候选的拉出距离门槛（dp），默认 48dp（和以前写死的一样，12-04 他：手机上现在这样挺好），范围 16–64dp，步进 4dp。 */
+    const val KEY_CANDIDATE_PULL_THRESHOLD_DP = "candidate_pull_threshold_dp"
+    const val DEFAULT_CANDIDATE_PULL_THRESHOLD_DP = 48f
+    const val MIN_CANDIDATE_PULL_THRESHOLD_DP = 16f
+    const val MAX_CANDIDATE_PULL_THRESHOLD_DP = 64f
     /** 首选上拖选改局部（默认开，见 [isSentenceDragEdit]）。 */
     const val KEY_SENTENCE_DRAG_EDIT = "sentence_drag_edit"
     /** 开了「候选滑到头回弹展开」时，取消／关联想键放右边画成「×」（11-22 他：和收起键盘同一个位置）；默认左边。 */
@@ -628,6 +706,7 @@ object SettingsPreferences {
         getPrefs(context).edit().putFloat(KEY_PREEDIT_BUBBLE_OPACITY, normalizePreeditBubbleOpacity(opacity)).apply()
     private const val KEY_PAGE_SIZE = "page_size"
     private const val KEY_CANDIDATE_TEXT_SIZE = "candidate_text_size"
+    const val KEY_EMPHASIZE_SELECTED_CANDIDATE = "emphasize_selected_candidate"
     const val KEY_WIDE_CANDIDATE_SPACING = "wide_candidate_spacing"
     const val INPUT_TEXT_INPUT_BOX = "input_box"
     const val INPUT_TEXT_CANDIDATE_BAR = "candidate_bar"
@@ -648,6 +727,22 @@ object SettingsPreferences {
 
     fun setShowLearnedMark(context: Context, show: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SHOW_LEARNED_MARK, show).apply()
+    }
+
+    /**
+     * 「学习标记」画成什么（用户 11-27：笔／点／关自己选）：点是默认（11-25 起的样子），关就是 [KEY_SHOW_LEARNED_MARK] 关着，
+     * 所以以前关掉的人还是关；笔另记一个值，关了再开回到上次选的样子。
+     */
+    fun learnedMarkStyle(context: Context): LearnedMarkStyle = when {
+        !showLearnedMark(context) -> LearnedMarkStyle.OFF
+        getPrefs(context).getString(KEY_LEARNED_MARK_STYLE, null) == LearnedMarkStyle.PEN.id -> LearnedMarkStyle.PEN
+        else -> LearnedMarkStyle.DOT
+    }
+
+    fun setLearnedMarkStyle(context: Context, style: LearnedMarkStyle) {
+        val edit = getPrefs(context).edit().putBoolean(KEY_SHOW_LEARNED_MARK, style != LearnedMarkStyle.OFF)
+        if (style != LearnedMarkStyle.OFF) edit.putString(KEY_LEARNED_MARK_STYLE, style.id)
+        edit.apply()
     }
 
     fun candidateCommentMode(context: Context): CandidateCommentMode {
@@ -736,6 +831,17 @@ object SettingsPreferences {
 
     fun setCandidateSwipeExpand(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_SWIPE_EXPAND, enabled).apply()
+    }
+
+    fun normalizeCandidatePullThresholdDp(value: Float): Float =
+        if (!value.isFinite()) DEFAULT_CANDIDATE_PULL_THRESHOLD_DP
+        else kotlin.math.round(value.coerceIn(MIN_CANDIDATE_PULL_THRESHOLD_DP, MAX_CANDIDATE_PULL_THRESHOLD_DP) / 4f) * 4f
+
+    fun candidatePullThresholdDp(context: Context): Float =
+        normalizeCandidatePullThresholdDp(getPrefs(context).getFloat(KEY_CANDIDATE_PULL_THRESHOLD_DP, DEFAULT_CANDIDATE_PULL_THRESHOLD_DP))
+
+    fun setCandidatePullThresholdDp(context: Context, dp: Float) {
+        getPrefs(context).edit().putFloat(KEY_CANDIDATE_PULL_THRESHOLD_DP, normalizeCandidatePullThresholdDp(dp)).apply()
     }
 
     /**
@@ -831,6 +937,13 @@ object SettingsPreferences {
      */
     fun isWideCandidateSpacing(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_WIDE_CANDIDATE_SPACING, false)
+
+    fun emphasizeSelectedCandidate(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, true)
+
+    fun setEmphasizeSelectedCandidate(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, enabled).apply()
+    }
 
     fun setWideCandidateSpacing(context: Context, wide: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_WIDE_CANDIDATE_SPACING, wide).apply()
@@ -1179,11 +1292,25 @@ object SettingsPreferences {
     }
     
     fun isSmartPredictionEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SMART_PREDICTION_ENABLED, true)
+        val prefs = getPrefs(context)
+        return if (prefs.contains(KEY_CHINESE_PREDICTION)) prefs.getBoolean(KEY_CHINESE_PREDICTION, true)
+        else prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, true)
     }
     
     fun setSmartPredictionEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_SMART_PREDICTION_ENABLED, enabled).apply()
+        getPrefs(context).edit().putBoolean(KEY_CHINESE_PREDICTION, enabled).apply()
+    }
+
+    fun isDirectWordCompletionEnabled(context: Context): Boolean {
+        val prefs = getPrefs(context)
+        if (prefs.contains(KEY_DIRECT_COMPLETION)) return prefs.getBoolean(KEY_DIRECT_COMPLETION, true)
+        // The old master switch, and the optional #712 preference in builds which had it.
+        return prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, true) &&
+            prefs.getBoolean("english_completion_enabled", true)
+    }
+
+    fun setDirectWordCompletionEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_DIRECT_COMPLETION, enabled).apply()
     }
 
     /**
@@ -1257,10 +1384,7 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_DELETE_SKIPS_ASSOCIATION, enabled).apply()
     }
 
-    /**
-     * 删字后给同音字（用户反馈 10-31，别人的需求，默认关）：退格删掉一个字后，候选栏先放回删掉的字，后面跟同音字，
-     * 删错了点一下补回来，打错了同音字直接点对的。不挡接着删。见 DeletionRecovery。
-     */
+    /** 默认关。只为单次删字短暂提供其它同音字，不拦截退格。 */
     fun isDeleteRecovery(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_DELETE_RECOVERY, false)
 
@@ -1653,7 +1777,7 @@ object SettingsPreferences {
      * 没选过时，关过贴底的老用户算「留出导航按钮」，其余算「自动」。
      */
     enum class KeyboardBottomPosition(val label: String, val description: String) {
-        AUTO("自动", "按导航方式自动选择"),
+        AUTO("自动", "按机型和导航按钮自动留位，不重复加高"),
         FLUSH("贴到最底", "键盘贴到屏幕最底边"),
         KEEP_BUTTONS("留出导航按钮", "给底部的导航按钮留出位置"),
     }
@@ -2006,3 +2130,8 @@ object SettingsPreferences {
  * [CLOSE]「经典」= 右 × 先关候选／联想，同一处再点收起键盘。后两种展开候选靠左右滑。
  */
 enum class CandidateRightKey { EXPAND, HIDE, CLOSE }
+
+/** 候选上「学过的词」的标记（设置 › 智能预测 › 学习标记），见 [SettingsPreferences.learnedMarkStyle]。 */
+enum class LearnedMarkStyle(val id: String, val label: String) {
+    PEN("pen", "笔"), DOT("dot", "点"), OFF("off", "关")
+}

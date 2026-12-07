@@ -16,7 +16,17 @@ data class AppRelease(
     val pageUrl: String,
     /** 这台设备该装的安装包（同版本类型、同架构）；发布里没有时为 null，只能去发布页。 */
     val asset: AppReleaseAsset?,
-)
+    /**
+     * 这一版和中间跳过的各版的发布说明（Release 正文，即 docs/<x.y.z>.md），新的在前；
+     * 只收比现在装的新的版本，见 [AppUpdateCatalog.latest] 的 current。取不到时为空。
+     */
+    val notes: List<ReleaseNote> = emptyList(),
+    /** 同架构的另一种版本：装着完整版时是轻量版，装着轻量版时是完整版；发布里没有时为 null。用户可以改下这一个。 */
+    val otherEdition: AppReleaseAsset? = null,
+) {
+    /** 改下另一种版本（轻量版 ↔ 完整版）。 */
+    fun switchEdition(): AppRelease = copy(asset = otherEdition, otherEdition = asset)
+}
 
 data class AppReleaseAsset(
     val name: String,
@@ -51,10 +61,15 @@ object AppUpdateCatalog {
 
     /** 给安装包补上另一边的同名文件作备用线路。 */
     fun withMirror(release: AppRelease, fromModelScope: Boolean): AppRelease {
-        val asset = release.asset ?: return release
-        val other = if (fromModelScope) githubAssetUrl(release.tag, asset.name) else modelscopeAssetUrl(release.tag, asset.name)
-        return release.copy(asset = asset.copy(mirrors = (asset.mirrors + other).filter { it != asset.url }.distinct()))
+        fun mirrored(asset: AppReleaseAsset?): AppReleaseAsset? = asset?.let {
+            val other = if (fromModelScope) githubAssetUrl(release.tag, it.name) else modelscopeAssetUrl(release.tag, it.name)
+            it.copy(mirrors = (it.mirrors + other).filter { url -> url != it.url }.distinct())
+        }
+        return release.copy(asset = mirrored(release.asset), otherEdition = mirrored(release.otherEdition))
     }
+
+    /** 安装包名带 -full 的是完整版（内置模型）。 */
+    fun isFullEdition(asset: AppReleaseAsset): Boolean = apkName.find(asset.name)?.groupValues?.get(1) == "-full"
 
     /**
      * F-Droid 和用它仓库的客户端。从这些商店装的包由商店推送更新：F-Droid 收录规则不许应用绕过商店自己下载安装新版，
@@ -95,12 +110,21 @@ object AppUpdateCatalog {
 
     /**
      * 发布列表里版本号最大的 Android 正式版。[full] 是否完整版（内置模型），[abis] 设备支持的架构，按偏好排序；
-     * 安装包按这两项挑，找不到时退到 universal，再没有就只给发布页。
+     * 安装包按这两项挑，找不到时退到 universal，再没有就只给发布页。同架构的另一种版本放在 [AppRelease.otherEdition]，
+     * 用户想换（完整版换轻量版省空间，或反过来）时可以改下它。
+     * 给了 [current]（现在装的版本）时，[AppRelease.notes] 收齐比它新、到最新这一版为止的各版说明，让用户更新前先看改了什么。
      */
-    fun latest(releasesJson: String, full: Boolean, abis: List<String>): AppRelease? {
+    fun latest(releasesJson: String, full: Boolean, abis: List<String>, current: String? = null): AppRelease? {
         val releases = json.parseToJsonElement(releasesJson) as? JsonArray ?: return null
-        return releases.mapNotNull { (it as? JsonObject)?.let { release -> parseRelease(release, full, abis) } }
-            .maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
+        val parsed = releases.mapNotNull { (it as? JsonObject)?.let { release -> parseRelease(release, full, abis) } }
+        val newest = parsed.maxWithOrNull { a, b -> compareVersions(a.version, b.version) } ?: return null
+        if (current == null) return newest
+        val notes = parsed
+            .filter { isNewer(it.version, current) && compareVersions(it.version, newest.version) <= 0 }
+            .flatMap { it.notes }
+            .distinctBy { it.version }
+            .sortedWith { a, b -> compareVersions(b.version, a.version) }
+        return newest.copy(notes = notes)
     }
 
     private fun parseRelease(release: JsonObject, full: Boolean, abis: List<String>): AppRelease? {
@@ -113,13 +137,15 @@ object AppUpdateCatalog {
             .mapNotNull { asset ->
                 val name = asset.text("name") ?: return@mapNotNull null
                 val match = apkName.find(name) ?: return@mapNotNull null
-                if ((match.groupValues[1] == "-full") != full) return@mapNotNull null
                 val url = asset.text("browser_download_url") ?: return@mapNotNull null
                 val sha = asset.text("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
-                match.groupValues[2] to AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha)
+                Triple(match.groupValues[1] == "-full", match.groupValues[2], AppReleaseAsset(name, url, asset.number("size") ?: 0L, sha))
             }
-        val chosen = (abis + "universal").firstNotNullOfOrNull { abi -> assets.firstOrNull { it.first == abi }?.second }
-        return AppRelease(version, tag, page, chosen)
+        fun pick(edition: Boolean): AppReleaseAsset? = (abis + "universal").firstNotNullOfOrNull { abi ->
+            assets.firstOrNull { it.first == edition && it.second == abi }?.third
+        }
+        val note = release.text("body")?.trim()?.takeIf { it.isNotEmpty() }?.let { ReleaseNote(version, it) }
+        return AppRelease(version, tag, page, pick(full), listOfNotNull(note), pick(!full))
     }
 
     private fun JsonObject.text(key: String): String? =

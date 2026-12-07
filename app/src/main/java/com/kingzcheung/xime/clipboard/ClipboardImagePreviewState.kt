@@ -54,10 +54,10 @@ internal class ClipboardImagePreviewState(lastCopyKey: String?) {
     }
 
     @Synchronized
-    fun prepared(key: String, image: ClipboardImage, now: Long) {
+    fun prepared(key: String, image: ClipboardImage, now: Long, kept: Boolean = false) {
         // 读取文件期间可能已收起键盘，或复制了另一张图片；旧结果不能重新弹出。
         if (pendingKey != key) return
-        if (image.timestamp <= 0 || now - image.timestamp >= MAX_AGE_MS) {
+        if (kept || image.timestamp <= 0 || now - image.timestamp >= MAX_AGE_MS) {
             dismiss()
         } else {
             _preview.value = image

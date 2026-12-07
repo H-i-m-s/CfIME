@@ -36,6 +36,9 @@ class BaseAssociationModel private constructor(
 
     private fun completesWord(row: Int, index: Int): Boolean = rowMask[row] and (1 shl index) != 0
 
+    internal fun hasTwoCharacterContext(word: String): Boolean =
+        word.length == 2 && contexts.binarySearch(word) >= 0
+
     private fun candidate(index: Int): AssociationCandidate =
         AssociationCandidate(String(text, textStart[index], textStart[index + 1] - textStart[index]), scores[index])
 
@@ -185,6 +188,15 @@ class BaseAssociationModel private constructor(
         }
 
         fun read(reader: Reader): BaseAssociationModel = build(reader, emptyMap())
+
+        /** 联想关着时，导入文字只需要二字上文，无需反序列化几十万条候选和权重。 */
+        internal fun readTwoCharacterContexts(reader: Reader): (String) -> Boolean {
+            val words = HashSet<String>()
+            reader.buffered().forEachLine { line ->
+                if (line.indexOf('\t') == 2 && !line.startsWith('#')) words.add(line.substring(0, 2))
+            }
+            return words::contains
+        }
 
         /** [wordCompletions] from [readWordCompletions] for the same table file. */
         fun readWithWordCompletions(table: Reader, wordCompletions: Map<String, Int>): BaseAssociationModel =

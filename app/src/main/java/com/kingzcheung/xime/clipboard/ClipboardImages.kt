@@ -79,7 +79,10 @@ class ClipboardImages internal constructor(
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
     private val explicitRefreshPending = AtomicBoolean(false)
     private val pinListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "pins" || key == "group_members") refresh()
+        if (key == "pins" || key == "group_members") {
+            dismissKeptImageHint()
+            refresh()
+        }
     }
     // 11-29: in filesDir, not cacheDir. Clearing the cache (storage settings or the system) used to delete
     // fixed and grouped images too. Same folder name: the FileProvider URIs and the saved keys stay valid.
@@ -209,7 +212,8 @@ class ClipboardImages internal constructor(
                     prefs.edit().putStringSet("hidden_images", hidden).apply()
                     history = retainHistory(listOf(image.copy(timestamp = timestamp)) + history.filterNot { it.uri == image.uri })
                     linkCopiedScreenshotsToMediaLocked()
-                    previewState.prepared(key, image.copy(timestamp = timestamp), System.currentTimeMillis())
+                    previewState.prepared(key, image.copy(timestamp = timestamp), now(),
+                        kept = image.isKeptImage(pinnedKeys(), history))
                     save()
                     publish()
                 }
@@ -245,6 +249,11 @@ class ClipboardImages internal constructor(
 
     /** Images kept out of the recent budget: fixed ones and ones in a group. */
     private fun pinnedKeys(): Set<String> = keptKeys(boardPrefs)
+
+    private fun dismissKeptImageHint() {
+        val current = preview.value ?: return
+        if ("image:${current.uri}" in pinnedKeys()) dismissPreview(current.uri)
+    }
 
     /** Readers may still hold a granted URI: delete only files no record uses that are [ageMs] old. Call under [mutex]. */
     private fun reclaimUnreferenced(ageMs: Long = 24 * 60 * 60_000L) {
@@ -457,6 +466,7 @@ class ClipboardImages internal constructor(
             // Only a screenshot gets the hint; a photo just taken with the camera is not offered for pasting.
             if (includeRecent) media.filter { it.uri !in hidden && it.label != ScreenshotImageSource.PHOTO_LABEL }
                 .maxByOrNull { it.timestamp }
+                ?.takeUnless { it.isKeptImage(pinnedKeys(), history) }
                 ?.let { previewState.offerScreenshot(it, now()) }
             val watch = recentScreenshotsEnabled() && keyboardShown
             if (watch && !observing) {
@@ -632,7 +642,9 @@ class ClipboardImages internal constructor(
 
     private fun publish() {
         val screenshotsEnabled = recentScreenshotsEnabled()
-        val publishedImages = retainedClipboardImages(history, media, pinnedKeys(), hidden)
+        val kept = pinnedKeys()
+        preview.value?.takeIf { it.isKeptImage(kept, history) }?.let { dismissPreview(it.uri) }
+        val publishedImages = retainedClipboardImages(history, media, kept, hidden)
         _boardSnapshot.value = ClipboardImageBoardSnapshot(
             publishedImages, screenshotsEnabled, screenshotsEnabled && recentPhotosWanted())
         _recentScreenshotsEnabled.value = screenshotsEnabled

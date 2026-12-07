@@ -2,6 +2,7 @@ package com.kingzcheung.xime.service
 
 import android.content.Context
 import android.graphics.Paint
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -20,9 +21,12 @@ class VoiceKeyboardContainer(
     private val onTouchCancel: () -> Unit = {},
     private val acceptTouchDown: (Long) -> Boolean = { true },
     private val allowPreviewTouch: (MotionEvent) -> Boolean = { true },
+    /** 手指按下（不是手柄模拟的那一下）：手柄模式退出、焦点框消失。 */
+    private val onFingerDown: () -> Unit = {},
 ) : FrameLayout(context) {
 
     private var discardTouchGesture = false
+    private var primaryMouseDown = false
     private var isTrackingVoiceButtons = false
     private var lastLeftActive = false
     private var lastRightActive = false
@@ -67,20 +71,69 @@ class VoiceKeyboardContainer(
         }
     }
 
+    /**
+     * 鼠标指针此刻停在键盘窗口上（悬停事件，11-26）。三星等可以把鼠标右键设成「返回」，应用只收到返回键，
+     * 指着键盘按右键也会把键盘收起；服务看这个决定来自鼠标的返回收不收键盘。
+     */
+    var mouseOverKeyboard = false
+        private set
+
+    fun clearMouseHover() { mouseOverKeyboard = false }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE))
+            mouseOverKeyboard = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+        return super.dispatchHoverEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        mouseOverKeyboard = false
+        primaryMouseDown = false
+        super.onDetachedFromWindow()
+    }
+
+    // 指针停住再按别的鼠标键时，Compose 会跳过同坐标的 MOVE。让已开始的左键操作收到
+    // CANCEL，避免最后松开时提交半个词。右键起手仍可拖选菜单，滚轮和悬停照常分发。
+    private fun cancelMouseChord(event: MotionEvent) {
+        if (!primaryMouseDown || !event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+            event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() == 0) return
+        primaryMouseDown = false
+        discardTouchGesture = true
+        val cancel = MotionEvent.obtain(event)
+        try {
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) cancelMouseChord(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         // Android may deliver old touches only after a blocked main thread resumes.
         // Consume the whole stale gesture, including its UP, rather than replaying a key.
-        if (ev?.actionMasked == MotionEvent.ACTION_DOWN)
-            discardTouchGesture = !acceptTouchDown(ev.downTime) || !allowPreviewTouch(ev)
+        when (ev?.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                discardTouchGesture = !acceptTouchDown(ev.downTime) || !allowPreviewTouch(ev)
+                primaryMouseDown = !discardTouchGesture && ev.isFromSource(InputDevice.SOURCE_MOUSE) &&
+                    ev.buttonState == MotionEvent.BUTTON_PRIMARY
+            }
+            MotionEvent.ACTION_MOVE -> if (primaryMouseDown) cancelMouseChord(ev)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> primaryMouseDown = false
+        }
         if (discardTouchGesture) {
             if (ev?.actionMasked == MotionEvent.ACTION_UP || ev?.actionMasked == MotionEvent.ACTION_CANCEL) discardTouchGesture = false
             return true
         }
-        ev?.let(KeyLatencyProbe::touch)
         ev?.let(::logCanceledTouch)
         ev?.let {
             when (it.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    onFingerDown()
                     handleActionDown(it)
                 }
 
@@ -98,7 +151,9 @@ class VoiceKeyboardContainer(
                 }
             }
         }
-        return super.dispatchTouchEvent(ev)
+        if (!KeyLatencyProbe.enabled || ev == null) return super.dispatchTouchEvent(ev)
+        KeyLatencyProbe.touch(ev)
+        return try { super.dispatchTouchEvent(ev) } finally { KeyLatencyProbe.endTouch() }
     }
 
     /**

@@ -5,6 +5,14 @@ import com.kingzcheung.xime.rime.RimeComposition
 import com.kingzcheung.xime.rime.RimeProcessResult
 import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
 
+/**
+ * 键盘的全部回调。
+ *
+ * 上游 1.16.8 把这一长串参数拆成了 [GlideCallbacks]、[T9Callbacks]、[ClipboardCallbacks] 等几个小类，
+ * 在 [KeyboardCallbacks] 上留同名转发属性，构造函数按类分组传（理由是正式包里这个构造函数 R8 之后用到 253 个寄存器，
+ * 再添回调就过 256 的天花板）。我们这边保持一个平的构造函数：拆组要同时改所有构造处（键盘、服务、按键路由），
+ * 属于另一件事，先按我们的写法合入。
+ */
 data class KeyboardCallbacks(
     val onKeyPress: (String, Boolean) -> Unit,
     val onLetterNeighbors: ((String, String) -> Unit)? = null,
@@ -279,4 +287,23 @@ data class KeyboardCallbacks(
      *  before the caret, or minus the number to remove after it (right swipe = forward delete). */
     val startDeleteDrag: (() -> DeleteDragSession)? = null,
     val isDeleteDragging: () -> Boolean = { false },
+
+    // ---- 上游 1.16.8 新增的回调（它那边分在小类里，这里按平的写法加在同一组参数末尾） ----
+
+    /** 菜单「打错了」：记下正在打的键和候选，打开「打错的句子」页。 */
+    val onTypoReport: (() -> Unit)? = null,
+    /** 菜单「录日志」：开始录；正在录时结束并打开「问题反馈」。 */
+    val onFeedbackLog: (() -> Unit)? = null,
+    /** 「正在准备」时点「先不换」：不等了，留在现在的键盘。 */
+    val onCancelSchemePreparing: (() -> Unit)? = null,
+    /** 滑行（九键、中文 26 键）按前文排序用的上文：光标前已上屏的字，正在组合时再接上组合里排第一的那句；null 表示未知。 */
+    val glideLeftContext: () -> String? = { null },
+    val onCalibratedGlide: ((String, List<String>, Long?, com.kingzcheung.xime.glide.GlideEndpoints?) -> Unit)? = null,
+    /** 在原按键队列里提交空闲状态的 1，返回 false 时仍按分词键处理。 */
+    val onT9CommitIdleOne: (suspend () -> Boolean)? = null,
+    /** Revalidate only a short tap when the rendered list has since been replaced. */
+    val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = { _, _, _ -> null },
+    /** 表情搜索：同一个搜索框（打开、关闭、回车同剪贴板搜索），[onEmojiSearchSelect] 上屏点中的表情。 */
+    val onEmojiSearchOpen: (() -> Unit)? = null,
+    val onEmojiSearchSelect: ((String) -> Unit)? = null,
 )

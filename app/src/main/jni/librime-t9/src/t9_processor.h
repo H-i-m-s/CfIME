@@ -95,8 +95,29 @@ public:
     T9SyllableCode FindPhraseCode(const std::string& text,
                                   const std::string& normalized_comment) const;
 
+    // Borrow only the live session's full-pinyin dictionary. Never create a
+    // second T9 processor for a sentence edit or touch the buffer/undo history.
+    const Dictionary* SentenceDictionary(const Engine* owner, const std::string& input) const {
+        return owner == engine_ && full_pinyin_ && !input.empty() &&
+            pending_action_ == RimePendingAction::kNone && !undo_model_.HasPendingCommit() &&
+            input_buffer_.selections.empty() && input_buffer_.separator_positions.empty() &&
+            !HasLetterConstraints() && input_buffer_.consumed_count == 0 &&
+            input_buffer_.digit_sequence == input ? dict_.get() : nullptr;
+    }
+
     // 获取 partial commit 后剩余的数字串
     std::string GetRemainingDigits() const;
+
+    // 只读回显。左栏选音也会给 Rime 插入撇号，不能拿引擎串里的撇号代替分词按键。
+    // 右选上屏的前缀已不在编码里，左选的音节仍在编码里。
+    std::vector<int> ManualSeparatorPositions() const {
+        if (!input_buffer_.has_separator()) return {};
+        const int committed = input_buffer_.consumed_count - input_buffer_.selections_digit_length();
+        std::vector<int> positions;
+        for (int pos : input_buffer_.separator_positions)
+            if (pos > committed) positions.push_back(pos - committed);
+        return positions;
+    }
 
     // 获取首音节候选列表（P3 方案 A：替代 Kotlin T9PinyinMap.firstSyllableOptions）
     // 委托给 T9PinyinMap::Instance().FirstSyllableOptions()
@@ -320,6 +341,8 @@ private:
         kClear,            // 空 buffer：ctx->Clear()
         kZombieClear,      // 僵尸 RC：清 composition + 置空 input
     };
+    bool rail_choice_active_ = false;
+    void UpdateRailChoice(bool composing);
     RimePendingAction pending_action_ = RimePendingAction::kNone;
     std::string pending_input_;                          // kSetInput 时的参数
 };

@@ -1,6 +1,10 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import com.kingzcheung.xime.settings.PinGroups
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -169,6 +173,10 @@ internal fun DictionaryEmptyLine(text: String) {
     }
 }
 
+/** 导入短语那里的说明：文件每行几列、认哪些别的格式。 */
+private const val PHRASE_FILE_FORMAT = "每行：短语 Tab 编码 Tab 排序 Tab 固定在第几位，后两列可不填" +
+    "（只填固定位置时排序留空）。也认 Gboard 导出的个人词库、搜狗和 QQ 拼音的短语（编码,位置=短语）"
+
 @Composable
 private fun CustomPhraseTabContent(
     viewModel: CustomPhraseViewModel,
@@ -207,6 +215,9 @@ private fun CustomPhraseTabContent(
     // 从文件导入短语（#298）：Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本。
     val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::importPhrases) }
+    // 导出我的短语：和导入同一种格式，再导入原样还原（排序、固定位置都在）。
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri -> uri?.let(viewModel::exportPhrases) }
     LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp)) {
         item {
@@ -215,9 +226,14 @@ private fun CustomPhraseTabContent(
         }
         item(key = "phrase_import") {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) },
-                    modifier = Modifier.testTag("phrase-import")) { Text("从文件导入短语") }
-                Text(uiState.importMessage ?: "Gboard 导出的个人词库，或每行「短语 Tab 编码」的文本",
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) },
+                        modifier = Modifier.testTag("phrase-import")) { Text("从文件导入短语") }
+                    if (uiState.entries.isNotEmpty())
+                        TextButton(onClick = { exportLauncher.launch("我的短语.txt") },
+                            modifier = Modifier.testTag("phrase-export")) { Text("导出短语") }
+                }
+                Text(uiState.importMessage ?: PHRASE_FILE_FORMAT,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

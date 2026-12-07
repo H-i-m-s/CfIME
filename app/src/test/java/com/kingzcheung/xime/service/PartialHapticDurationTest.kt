@@ -19,6 +19,7 @@ class PartialHapticDurationTest {
     /**
      * 本地行为：设备有线性马达的 click 原语时，按下和长按都交给原语，时长相不参与；
      * 自定义时长只在没有原语可用、也没被厂商通道接走时才生效。
+     * （上游同名用例名 `exposedPressAndLongPressDurationsReachTheMotor`，口径是自定义的 37/63 毫秒直达马达。）
      */
     @Test fun hardwareClickPrimitiveWinsOverTheCustomDurations() {
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -40,6 +41,7 @@ class PartialHapticDurationTest {
             feedback.hapticFeedback(view)
             assertEquals(click, motor.primitiveSegmentsInPrimitiveEffects.single().id)
             // 长按也是满强度一下，走同一个原语，不换成 63 毫秒的单震。
+            // （上游口径：按下 37L、长按 63L 两个毫秒值直接到马达。）
             feedback.hapticFeedback(view, longPress = true)
             assertEquals(click, motor.primitiveSegmentsInPrimitiveEffects.last().id)
             assertEquals(-1L, motor.milliseconds)

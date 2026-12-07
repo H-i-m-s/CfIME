@@ -464,6 +464,7 @@ class FeedbackManager(private val context: Context) {
      * 剪贴板上屏的那一下：回车音加按键振动，同主键盘的回车（以前只响不震）。
      * 实体键盘刚选中的跳过：那一下键自己已经出过声，实体键也不振动。
      * 没有 [view]（屏幕上没有可归的视图）时只出声。
+     * （上游 1.16.8 把这条注释译成了英文，意思一样，这里按仓库习惯留中文。）
      */
     fun clipboardCommitFeedback(view: View?, nowUptime: Long = android.os.SystemClock.uptimeMillis()) {
         if (!clipboardCommitNeedsSound(nowUptime, lastHardwareKeyUptime)) return
@@ -547,7 +548,9 @@ class FeedbackManager(private val context: Context) {
         // 时长由马达决定，振幅设置只调强弱。三星上系统默认时不再交给 KEYBOARD_TAP（偏重）。
         val primitive = if (light) VibrationEffect.Composition.PRIMITIVE_TICK else VibrationEffect.Composition.PRIMITIVE_CLICK
         val defaultScale = if (light) 0.8f else 1f
-        if (vibratePrimitive(primitive, amplitude, defaultScale)) return
+        // The duration controls are visible if either CLICK or TICK is missing.
+        // On those motors an explicit duration must also apply to the supported primitive.
+        if ((duration == 0L || primitivesSupported) && vibratePrimitive(primitive, amplitude, defaultScale)) return
         if (duration == 0L && amplitude == 0 && vibratePredefined(if (light) VibrationEffect.EFFECT_TICK else VibrationEffect.EFFECT_CLICK)) return
         // 普通转子马达（如 Tab S8）：系统 KEYBOARD_TAP 只给 20 ms，马达还没转起来就停了，几乎感觉不到；
         // 改用与三星系统界面相同量级的短震（按键 45 ms、光标/抬起 30 ms、长按 70 ms）。

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.twotone.ViewModule
+import androidx.compose.material.icons.twotone.FilterAlt
 import androidx.compose.material.icons.twotone.Inventory
 import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material.icons.twotone.Abc
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDoublePinyin: () -> Unit = {},
+    onOpenAuxCode: () -> Unit = {},
     onOpenChineseInput: () -> Unit = {}, onOpenEnglishInput: () -> Unit = {}, onImportSchema: () -> Unit = {},
     onBack: () -> Unit) {
     val context = LocalContext.current
@@ -183,7 +185,7 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                                         }
                                     }
                                     message = "已打开：${language.displayName} · ${entry.selectionLabel}，" +
-                                        if (active) "几秒后键盘自动换上" else "下次切换到该语言时使用"
+                                        if (active) "预计几秒后生效" else "下次切换到该语言时使用"
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                                 catch (error: Exception) { message = error.message ?: "打开方案失败，请稍后再试" }
                                 finally { saving = false }
@@ -206,6 +208,8 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                         "启用、停用和排序输入方案", onClick = onOpenSchemaResources, showArrow = true)
                     SettingsItem(Icons.TwoTone.ViewModule, "双拼方案",
                         "选择双拼方案，或自建方案", onClick = onOpenDoublePinyin, showArrow = true)
+                    SettingsItem(Icons.TwoTone.FilterAlt, "辅助码",
+                        "打完拼音再补声调、笔画或形码筛字，整句也能用", onClick = onOpenAuxCode, showArrow = true)
                 }
             }
             // 没写语言的导入方案（声笔等，GitHub #86）：在这里选一次语言，字母布局、语音、手写跟着走。
@@ -228,7 +232,7 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                         profilesModel.setSchemaLanguage(target.schemaId, language) {
                             languages = LanguagePreferences.enabled(context)
                             orderedLanguages = InputModes.languageOrder(context)
-                            message = if (language == null) "已改回未标注语言" else "已设为${language.displayName}，切到这个方案时生效"
+                            message = if (language == null) "已改回未标注语言" else "已设置为${language.displayName}，下次切换到此方案时生效"
                         }
                     }, onDismiss = { picking = null })
                 }

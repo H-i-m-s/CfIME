@@ -23,6 +23,7 @@ data class CandidateState(
     val englishReplaceSupported: Boolean = true,
     /** 英文直接输入打这个词时「智能联想」关着：不补词，原词也不单独放上候选栏，见 [showsTypedEnglishWord]。 */
     val englishCompletionOff: Boolean = false,
+    val englishCapitalIFirst: Boolean = false,
     /** 候选词变换映射（插件 candidate_transform 能力）：与 [candidates] 平行；
      *  空列表 = 纯引擎语义（显示 index 即引擎 index）。见 CandidateAction。 */
     val candidateActions: List<CandidateAction> = emptyList(),
@@ -41,11 +42,13 @@ data class CandidateState(
     val smsVerificationCode: String? = null,
     val clipboardImage: com.kingzcheung.xime.clipboard.ClipboardImage? = null,
     val candidateFocus: CandidateFocus? = null,
-    /** 「删字后给同音字」放上去的那一组（第一项是删掉的那一段）；联想位置换成别的词后自然不再算。见 DeletionRecovery。 */
+    /** 只在同一批临时同音候选仍显示时有效，不把后来内容相同的普通联想误认作同音字。 */
     val deletionRecovery: List<String> = emptyList(),
     /** 「打数字出短语」放上去的那一组；[digitPhraseText] 是光标前那串数字（原样），选了就换掉它。见 DigitPhrases。 */
     val digitPhrases: List<String> = emptyList(),
     val digitPhraseText: String = "",
+    /** 号码框里给的号码短语（空框一弹出就给，或英文键盘打了编码字母）；选了按键填进框。见 ImeKeyRouter.offerEmptyFieldPhrases。 */
+    val fieldPhrases: List<String> = emptyList(),
     /**
      * 数字键盘算式放上去的那一组（结果、算式 = 结果）；[candidates] 还是这一组时候选栏按计算器显示（能滑、没有展开键）。
      * 计算器引擎不是界面状态，界面按它判断会停在旧值：长算式被当成打字候选，展开页是空的（GitHub #289）。
@@ -56,6 +59,12 @@ data class CandidateState(
      * 点选不能走 selectCandidate*，上屏要另开一条路（见 RadicalLookupController）。
      */
     val isRadicalLookup: Boolean = false,
+    /** 辅助码（AuxCodeController.label）：候选栏拼音后面显示，如“辅 ky·ˋ”；没有时为空。不进编码，不随回车上屏。 */
+    val auxCodeLabel: String = "",
+    /** 「辅」开着、用笔画 + 声调小键盘（九键、14 键、没选形码表的 26 键）。 */
+    val auxCodePad: Boolean = false,
+    /** 「辅」开着（「辅」键高亮，再按收起）。 */
+    val auxCodeOpen: Boolean = false,
 ) {
     /** 候选栏现在放的是不是计算器结果。 */
     val showsCalculator: Boolean get() = calculatorCandidates.isNotEmpty() && calculatorCandidates == candidates
@@ -67,15 +76,27 @@ data class CandidateState(
  */
 internal val CandidateState.showsTypedEnglishWord: Boolean
     get() = pendingEnglishText.isNotEmpty() && englishReplaceSupported &&
-        !(englishCompletionOff && associationCandidates.isEmpty())
+        !(englishCompletionOff && associationCandidates.isEmpty()) &&
+        !(englishCapitalIFirst && pendingEnglishText == "i" && associationCandidates.firstOrNull() == "I")
 
 /** 候选栏上现在是删字后放回的那一组：不挡退格、不被空格上屏、不进九键选词。 */
 internal val CandidateState.isDeletionRecovery: Boolean
-    get() = deletionRecovery.isNotEmpty() && associationCandidates == deletionRecovery
+    get() = deletionRecovery.isNotEmpty() && associationCandidates === deletionRecovery
+
+/** 过期回调只能收走自己发布的那批，不能误伤下一次同音候选、普通联想或新编码。 */
+internal fun CandidateState.withoutDeletionRecovery(expected: List<String> = deletionRecovery): CandidateState {
+    if (expected.isEmpty() || deletionRecovery !== expected) return this
+    return if (isDeletionRecovery) copy(associationCandidates = emptyList(), deletionRecovery = emptyList(), candidateFocus = null)
+    else copy(deletionRecovery = emptyList())
+}
 
 /** 候选栏上现在是打数字给的短语：不挡退格、不被空格上屏、不进九键选词，选了换掉光标前那串数字。 */
 internal val CandidateState.isDigitPhraseList: Boolean
     get() = digitPhrases.isNotEmpty() && digitPhraseText.isNotEmpty() && associationCandidates == digitPhrases
+
+/** 候选栏上现在是号码框给的号码短语。 */
+internal val CandidateState.isFieldPhraseList: Boolean
+    get() = fieldPhrases.isNotEmpty() && associationCandidates == fieldPhrases
 
 /** Appending expanded pages or updating suggestions does not change existing candidate identities. */
 internal fun CandidateState.hasSameSelectionSource(current: CandidateState): Boolean =
@@ -91,6 +112,9 @@ internal fun CandidateState.englishForHeldSelection(index: Int, global: Boolean)
     val text = if (global) expandedCandidates.getOrNull(index)?.text else candidates.getOrNull(index)
     return text?.let(com.kingzcheung.xime.gloss.CandidateGlossary::englishFor)
 }
+
+/** T9 consumes one syllable per character. A supplementary Han character occupies two UTF-16 units. */
+internal fun String?.t9CandidateLength(): Int = if (this == null) 0 else codePointCount(0, length)
 
 /** A refreshed row elsewhere in the bar does not invalidate the actual item under the finger. */
 internal fun CandidateState.stillOffers(current: CandidateState, index: Int, expanded: RimeCandidate?): Boolean {

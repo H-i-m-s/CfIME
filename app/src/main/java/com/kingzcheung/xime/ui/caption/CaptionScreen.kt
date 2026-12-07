@@ -4,6 +4,11 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatSize
@@ -11,7 +16,6 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -31,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
@@ -55,6 +60,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -96,7 +103,25 @@ private val LightText = Color(0xFF111111)
 private val DarkBackground = Color(0xFF121212)
 private val DarkText = Color(0xFFEDEDED)
 
-internal fun speakerColor(index: Int) = Color(CaptionController.COLORS[index.coerceIn(0, CaptionController.COLORS.size - 1)])
+/** A person's colour from the theme in use (see [SpeakerColors]); 「我」 and replies take the theme's quiet text colour. */
+@Composable
+internal fun speakerColor(index: Int): Color {
+    val scheme = MaterialTheme.colorScheme
+    if (index !in 0 until SpeakerColors.COUNT) return scheme.onSurfaceVariant
+    val dark = scheme.onSurface.luminance() > .5f
+    val accent = scheme.primary
+    return remember(accent, dark, index) { Color(SpeakerColors.argb(accent.toArgb(), index, dark)) }
+}
+
+/** The same family for the call bar, which is always dark and is drawn outside the themed page. */
+@Composable
+internal fun speakerColorOnDark(index: Int): Color {
+    if (index !in 0 until SpeakerColors.COUNT) return Color(0xFFBDBDBD)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val accent = remember { com.kingzcheung.xime.ui.theme.KeyboardThemes.getAccentColor(
+        com.kingzcheung.xime.settings.SettingsPreferences.getKeyboardTheme(context), true) }
+    return remember(accent, index) { Color(SpeakerColors.argb(accent.toArgb(), index, true)) }
+}
 
 @Composable
 fun CaptionScreen(controller: CaptionController, onExit: () -> Unit) {
@@ -122,12 +147,16 @@ fun CaptionScreen(controller: CaptionController, onExit: () -> Unit) {
 private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
     val fontSp = CaptionController.FONT_SP[controller.fontLevel]
     var menuSpeaker by remember { mutableStateOf<SpeakerUi?>(null) }
-    var reassignTurn by remember { mutableStateOf<Turn?>(null) }
+    // 点一句 / 长按 / 多选（user 2026-11-29）: what is picked and the sheets it opens.
+    val selection = remember { CaptionSelection() }
+    val actions = remember(controller) { CaptionActions(controller, selection) }
     var confirmExit by remember { mutableStateOf(false) }
     var replying by remember { mutableStateOf(false) }
     var writing by remember { mutableStateOf(false) }
     // 横屏快捷回复是页面里的一条（不是对话框）：返回键只收起它，回到字幕；字幕主界面按返回才退出。
     androidx.activity.compose.BackHandler(enabled = replying) { replying = false }
+    // 返回键先放开选中的句子，再退出。
+    androidx.activity.compose.BackHandler(enabled = !replying && selection.active) { selection.clear() }
     var flipped by remember { mutableStateOf<String?>(null) }
 
     // The navigation bar stays (with its back button); bottom buttons sit above it and the
@@ -137,8 +166,12 @@ private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
     val statusBarSpace = androidx.compose.foundation.layout.WindowInsets.statusBarsIgnoringVisibility
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val portrait = configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-    // 手机横屏高度只有约 400 dp：控制条和按钮挪到右侧一栏，字幕占满左边整个高度。
+    // 手机横屏高度只有约 400 dp：快捷回复是字幕下面的一条，不是整页。
     val sideRail = !portrait && configuration.screenHeightDp < 600
+    // 横屏（平板和手机）：状态和三个按钮合成一行，字幕拿到几乎全部高度（user 2026-11-30：平板横屏字不到 5%）。
+    val oneBar = !portrait
+    var more by remember { mutableStateOf(false) }
+    var searchingAll by remember { mutableStateOf(false) }
     val pageInsets = Modifier.fillMaxSize().windowInsetsPadding(statusBarSpace.only(androidx.compose.foundation.layout.WindowInsetsSides.Top))
         .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
         .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.systemGestures.only(
@@ -148,7 +181,15 @@ private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
     // 保存本次字幕：同一次字幕始终是同一个文件（再点只是更新它），另可复制全部或分享。
     var saving by remember { mutableStateOf(false) }
     val save: () -> Unit = { saving = true }
+    // Why 朗读 / 翻译 did not work, said once.
+    LaunchedEffect(controller.notice) {
+        if (controller.notice.isNotEmpty()) {
+            com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, controller.notice, android.widget.Toast.LENGTH_LONG).show()
+            controller.notice = ""
+        }
+    }
     val banners: @Composable () -> Unit = {
+        OnlySpeakerBanner(controller)
         // 换成没下载过的语言时：在这里看下载进度，下完自动开始听。
         val languageDownload = controller.languageDownload(controller.language)
         if (languageDownload !is ModelDownloadState.Idle && controller.missingModel(controller.language) != null)
@@ -158,6 +199,7 @@ private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
         if (!controller.refinementReady) ModelBanner("没有 SenseVoice 校正：字幕没有标点、错字多", "下载 SenseVoice（228 MB）",
             controller.refinementDownload) { controller.downloadRefinement() }
         // 通话字幕要开无障碍，有的银行应用见到无障碍开着就不让用：可以“不用了”关掉，以后不再出现。
+        // （上游 1.16.8 把「去开启通话字幕」挪进了「更多」，不再在字幕上方占一行；我们这边留着这张可关的卡。）
         if (!controller.callCaptionEnabled && !controller.callCaptionCardDismissed) {
             val context = androidx.compose.ui.platform.LocalContext.current
             ModelBanner("打电话、微信视频时也想看字幕？开启后通话中会自动在屏幕底部显示", "去开启通话字幕", ModelDownloadState.Idle,
@@ -177,10 +219,15 @@ private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
             controller.newSegment()
             com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "已开始新的一段，刚才的字幕已保存", android.widget.Toast.LENGTH_SHORT).show()
         }) {
-            // Landscape: one track per speaker on a time axis. Portrait: a chat log of messages.
+            // The reader's chosen layout (「更多 → 显示」); turning the screen only reflows it (user 2026-11-30).
             RevealTicker(controller)
-            if (portrait) CaptionChat(controller, fontSp, onSpeakerTap = { menuSpeaker = it }, onMessageLongPress = { reassignTurn = it })
-            else CaptionTimeline(controller, fontSp, onSpeakerTap = { menuSpeaker = it }, onBlockLongPress = { reassignTurn = it })
+            when (controller.display) {
+                CaptionDisplay.TIMELINE -> CaptionTimeline(controller, fontSp, selection, onSpeakerTap = { menuSpeaker = it },
+                    onBlockTap = actions::tap, onBlockLongPress = actions::longPress)
+                else -> CaptionChat(controller, fontSp, continuous = controller.display == CaptionDisplay.CONTINUOUS, selection,
+                    onSpeakerTap = { menuSpeaker = it }, onMessageTap = actions::tap, onMessageLongPress = actions::longPress)
+            }
+            CaptionSelectionBars(actions)
             if (controller.status == CaptionController.Status.Paused) PausedOverlay { controller.resume() }
             if (controller.status == CaptionController.Status.Starting) LoadingOverlay(controller.message)
             if (controller.status == CaptionController.Status.Error) ErrorOverlay(controller.message) { controller.start() }
@@ -192,49 +239,49 @@ private fun CaptionPage(controller: CaptionController, onExit: () -> Unit) {
             Modifier.fillMaxWidth().height(height))
     }
 
-    if (sideRail) Row(pageInsets, horizontalArrangement = Arrangement.spacedBy(CaptionStyle.Gap)) {
-        // 字幕占左边几乎整个屏幕：提示条限高、底下一条状态和声音丝带。
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.fillMaxWidth().heightIn(max = (configuration.screenHeightDp * .3f).dp).verticalScroll(rememberScrollState())) {
-                banners()
-            }
-            transcript(Modifier.weight(1f).fillMaxWidth())
-            RailStatus(controller) { ribbon(it) }
-            // 横屏快捷回复：字幕下面一条矮横排（分组一行、常用的话一行，左右滑），字幕仍占大半屏。
-            if (replying) ReplyStrip(controller, onShow = { flipped = it }, onWrite = { replying = false; writing = true },
-                onClose = { replying = false })
-        }
-        // 右边一条窄栏（约屏宽一成）：五个按钮竖排，图标在上字在下，每个仍有老人好按的高度。
-        SlimRail(controller, onSave = save, onExit = { confirmExit = true }, onReply = { replying = true }, onRepeat = { flipped = "请再说一遍" })
-    } else Column(pageInsets, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 顶部一块玻璃面板：三个大按钮 + 状态与音量，按钮同高同宽同间距。
-        CaptionPanel(Modifier.fillMaxWidth()) {
-            TopControls(controller, onSave = save, onExit = { confirmExit = true })
-        }
+    // 常驻只留三个：快捷回复、请再说一遍、更多（字号、显示、暂停、记录、搜索、新开一段、退出都在「更多」里）。
+    val reply = { replying = true }
+    val askAgain = { flipped = "请再说一遍" }
+    Column(pageInsets, verticalArrangement = Arrangement.spacedBy(if (oneBar) 6.dp else 8.dp)) {
         // 提示条最多占屏高约三成，多了就在这一块里滚动：字幕区和底部按钮永远留得住。
         Column(Modifier.fillMaxWidth().heightIn(max = (configuration.screenHeightDp * .3f).dp).verticalScroll(rememberScrollState())) {
             banners()
         }
         transcript(Modifier.weight(1f).fillMaxWidth())
-        // 横竖屏同一条规则：只有一个声音指示（状态 + 声音丝带），在字幕下面单独一行，不放进按钮面板。
-        RailStatus(controller) { ribbon(it) }
-        CaptionPanel(Modifier.fillMaxWidth(), padding = 10.dp) {
-            BottomButtons(onReply = { replying = true }, onRepeat = { flipped = "请再说一遍" })
+        // 手机横屏快捷回复：字幕下面一条矮横排（分组一行、常用的话一行，左右滑），字幕仍占大半屏。
+        if (sideRail && replying) ReplyStrip(controller, onShow = { flipped = it }, onWrite = { replying = false; writing = true },
+            onClose = { replying = false })
+        // 横竖屏同一条规则：只有一个声音指示（状态 + 声音丝带），在字幕下面。横屏和按钮同一行。
+        if (oneBar) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { RailStatus(controller) { ribbon(it) } }
+            BottomButtons(Modifier, compact = true, onReply = reply, onRepeat = askAgain, onMore = { more = true })
+        } else {
+            RailStatus(controller) { ribbon(it) }
+            CaptionPanel(Modifier.fillMaxWidth(), padding = 10.dp) {
+                BottomButtons(Modifier.fillMaxWidth(), compact = false, onReply = reply, onRepeat = askAgain, onMore = { more = true })
+            }
         }
     }
 
     menuSpeaker?.let { speaker ->
         SpeakerMenu(speaker, controller, onDismiss = { menuSpeaker = null })
     }
-    reassignTurn?.let { turn ->
-        ReassignDialog(turn, controller, onDismiss = { reassignTurn = null })
-    }
+    CaptionActionDialogs(actions)
     if (confirmExit) BigChoiceDialog("真的退出字幕吗？", "退出", "继续听", onYes = { confirmExit = false; controller.exit(); onExit() }, onNo = { confirmExit = false })
     if (replying && !sideRail) ReplyDialog(controller, fontSp, onDismiss = { replying = false })
     // 横屏要自己写字：要弹出键盘，才打开整页回话。
     if (writing) ReplyDialog(controller, fontSp, onDismiss = { writing = false })
     flipped?.let { text -> FlippedCard(text) { flipped = null } }
     if (saving) SaveDialog(controller, onDismiss = { saving = false })
+    if (searchingAll) SearchDialog(controller, onDismiss = { searchingAll = false })
+    if (more) MoreSheet(controller, onDismiss = { more = false },
+        onSave = { more = false; save() }, onSearch = { more = false; searchingAll = true },
+        onNewSegment = {
+            more = false
+            controller.newSegment()
+            com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "已开始新的一段，刚才的字幕已保存", android.widget.Toast.LENGTH_SHORT).show()
+        },
+        onExit = { more = false; confirmExit = true })
 }
 
 /** 保存：写好这次的文件并告诉在哪；复制全部、分享给别的应用。 */
@@ -396,56 +443,22 @@ internal fun BigButton(text: String, modifier: Modifier = Modifier, outlined: Bo
     CaptionButton(text, modifier, icon = icon, emphasis = if (outlined) CaptionEmphasis.Normal else CaptionEmphasis.Primary, onClick = onClick)
 }
 
+/**
+ * The status line itself; [language] null hides the language button (one language offered), [source]
+ * null hides 「听哪里」 (Android 9 cannot hear the phone's own sound).
+ */
 @Composable
-private fun TopControls(controller: CaptionController, onSave: () -> Unit, onExit: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Phone width: four equal buttons, icon above the word; tablet: font on the left, the rest on the right.
-        val narrow = maxWidth < 600.dp
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else CaptionStyle.Gap)) {
-            val share = if (narrow) Modifier.weight(1f) else Modifier.width(160.dp)
-            @Composable fun button(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, emphasis: CaptionEmphasis = CaptionEmphasis.Normal, onClick: () -> Unit) =
-                if (narrow) CaptionButton(text, share, icon = icon, emphasis = emphasis, height = 64.dp, fontSize = 15.sp, stacked = true, onClick = onClick)
-                else CaptionButton(text, share, icon = icon, emphasis = emphasis, onClick = onClick)
-            button("字号" + CaptionController.FONT_LABEL[controller.fontLevel], Icons.Rounded.FormatSize) { controller.cycleFont() }
-            if (!narrow) Spacer(Modifier.weight(1f))
-            when (controller.status) {
-                CaptionController.Status.Paused -> button("继续", Icons.Rounded.PlayArrow, CaptionEmphasis.Primary) { controller.resume() }
-                else -> button("暂停", Icons.Rounded.Pause) { controller.pause() }
-            }
-            button("记录", Icons.Rounded.Save, onClick = onSave)
-            button("退出", Icons.Rounded.Close, onClick = onExit)
-        }
-    }
-}
-
-/** 横屏侧栏：同样三个按钮，竖着排、等宽。 */
-@Composable
-private fun SlimRail(controller: CaptionController, onSave: () -> Unit, onExit: () -> Unit, onReply: () -> Unit, onRepeat: () -> Unit) {
-    Column(Modifier.width(RAIL_WIDTH).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val each = Modifier.fillMaxWidth().weight(1f)
-        CaptionButton("字号" + CaptionController.FONT_LABEL[controller.fontLevel], each, icon = Icons.Rounded.FormatSize,
-            height = RAIL_BUTTON, fontSize = 15.sp, stacked = true) { controller.cycleFont() }
-        when (controller.status) {
-            CaptionController.Status.Paused -> CaptionButton("继续", each, icon = Icons.Rounded.PlayArrow, emphasis = CaptionEmphasis.Primary,
-                height = RAIL_BUTTON, fontSize = 15.sp, stacked = true) { controller.resume() }
-            else -> CaptionButton("暂停", each, icon = Icons.Rounded.Pause,
-                height = RAIL_BUTTON, fontSize = 15.sp, stacked = true) { controller.pause() }
-        }
-        CaptionButton("快捷回复", each, icon = Icons.Rounded.Forum, emphasis = CaptionEmphasis.Primary,
-            height = RAIL_BUTTON, fontSize = 15.sp, stacked = true, onClick = onReply)
-        CaptionButton("再说一遍", each, icon = Icons.Rounded.Replay, height = RAIL_BUTTON, fontSize = 15.sp, stacked = true, onClick = onRepeat)
-        CaptionButton("记录", each, icon = Icons.Rounded.Save, height = RAIL_BUTTON, fontSize = 15.sp, stacked = true, onClick = onSave)
-        CaptionButton("退出", each, icon = Icons.Rounded.Close, height = RAIL_BUTTON, fontSize = 15.sp, stacked = true, onClick = onExit)
-    }
-}
-
-/** The status line itself; [language] null hides the language button (one language offered). */
-@Composable
-internal fun StatusRow(language: String?, dotColor: Color, text: String, onPickLanguage: () -> Unit, ribbon: @Composable (Dp) -> Unit) {
+internal fun StatusRow(language: String?, dotColor: Color, text: String, onPickLanguage: () -> Unit,
+    source: String? = null, onPickSource: () -> Unit = {}, ribbon: @Composable (Dp) -> Unit) {
     Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // 听哪种语言：放在状态这一行最前面，一眼看得到、一点就换；字幕区和按钮都不挤。
         if (language != null) {
             CaptionButton("$language ▾", height = 40.dp, fontSize = 17.sp, onClick = onPickLanguage)
+            Spacer(Modifier.width(10.dp))
+        }
+        // 听哪里（悬浮字幕 11-20）：和语言同样的按钮，紧挨着。
+        if (source != null) {
+            CaptionButton("$source ▾", height = 40.dp, fontSize = 17.sp, onClick = onPickSource)
             Spacer(Modifier.width(10.dp))
         }
         Box(Modifier.size(12.dp).clip(CircleShape).background(dotColor))
@@ -461,8 +474,18 @@ internal fun StatusRow(language: String?, dotColor: Color, text: String, onPickL
 private fun RailStatus(controller: CaptionController, ribbon: @Composable (Dp) -> Unit) {
     val (dotColor, text) = statusOf(controller)
     var choosing by remember { mutableStateOf(false) }
+    var choosingSource by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     StatusRow(controller.language.label.takeIf { CaptionLanguage.supported.size > 1 }, dotColor, text,
-        onPickLanguage = { choosing = true }, ribbon = ribbon)
+        onPickLanguage = { choosing = true },
+        source = forDevice(sourceLabel(controller.source), context).takeIf { CaptionCapture.supported }, onPickSource = { choosingSource = true },
+        ribbon = ribbon)
+    if (choosingSource) SourceDialog(controller.source, onPick = { picked ->
+        choosingSource = false
+        // Floating over a video needs a window over other apps: ask for it first, then pick again.
+        if (picked == CaptionSource.Playback && !CaptionCapture.canFloat(context)) CaptionCapture.askOverlay(context)
+        else controller.chooseSource(picked)
+    }, onDismiss = { choosingSource = false })
     if (choosing) LanguageDialog(controller.language, missing = { controller.missingModel(it)?.second },
         onPick = { picked ->
             controller.chooseLanguage(picked)
@@ -470,6 +493,32 @@ private fun RailStatus(controller: CaptionController, ribbon: @Composable (Dp) -
             if (controller.missingModel(picked) != null) controller.downloadLanguage(picked)
             choosing = false
         }, onDismiss = { choosing = false })
+}
+
+private fun sourceLabel(source: CaptionSource) = when (source) {
+    CaptionSource.Mic -> "周围"
+    CaptionSource.Playback -> "手机声音"
+}
+
+/** 听哪里：两个整行大按钮（和选语言同一个样子），当前的那个打勾。 */
+@Composable
+private fun SourceDialog(current: CaptionSource, onPick: (CaptionSource) -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = captionDialogColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("字幕听哪里的声音？", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                for ((source, hint) in listOf(
+                    CaptionSource.Mic to "用麦克风，和以前一样",
+                    CaptionSource.Playback to "视频、直播、网课、会议；离开字幕页会浮在上面")) {
+                    val chosen = source == current
+                    CaptionButton((if (chosen) "✓ " else "") + (if (source == CaptionSource.Mic) "周围的人说话" else "${deviceWord(androidx.compose.ui.platform.LocalContext.current)}里放的声音"),
+                        Modifier.fillMaxWidth(), emphasis = if (chosen) CaptionEmphasis.Primary else CaptionEmphasis.Normal) { onPick(source) }
+                    Text(hint, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+                }
+                BigButton("取消", Modifier.fillMaxWidth(), outlined = true, onClick = onDismiss)
+            }
+        }
+    }
 }
 
 /** 字幕语言：三个整行大按钮，当前的那个打勾；没下载的模型写明要下多大。 */
@@ -495,13 +544,15 @@ internal fun LanguagePickerCard(current: CaptionLanguage, missing: (CaptionLangu
     }
 }
 
-private val RAIL_WIDTH = 104.dp
-private val RAIL_BUTTON = 48.dp
 
 @Composable
-private fun statusOf(controller: CaptionController) = when {
-    controller.micTaken -> MaterialTheme.colorScheme.error to "麦克风被别的应用占着（比如带声音的录屏），这会儿听不到"
-    controller.micMuted -> MaterialTheme.colorScheme.error to "手机的麦克风被关了，请家人看一下"
+private fun statusOf(controller: CaptionController): Pair<Color, String> = statusOf(controller, deviceWord(androidx.compose.ui.platform.LocalContext.current))
+
+@Composable
+private fun statusOf(controller: CaptionController, device: String): Pair<Color, String> = when {
+    controller.micTaken -> MaterialTheme.colorScheme.error to "麦克风正被其他应用占用，暂时无法识别语音"
+    controller.micMuted -> MaterialTheme.colorScheme.error to "${device}的麦克风被关了，请家人看一下"
+    controller.quiet && controller.status == CaptionController.Status.Listening -> MaterialTheme.colorScheme.outline to "${device}这会儿没在放声音"
     controller.status == CaptionController.Status.Listening -> MaterialTheme.colorScheme.primary to "正在听"
     controller.status == CaptionController.Status.Starting -> MaterialTheme.colorScheme.tertiary to controller.message.ifEmpty { "正在准备…" }
     controller.status == CaptionController.Status.Paused -> MaterialTheme.colorScheme.outline to "已暂停"
@@ -620,7 +671,7 @@ private fun Transcript(controller: CaptionController, fontSp: Int, onSpeakerTap:
 private fun TurnRow(turn: Turn, fontSp: Int, onSpeakerTap: (SpeakerUi) -> Unit, onLongPress: (Turn) -> Unit) {
     val speaker = turn.speaker
     val color = speaker?.let { speakerColor(it.colorIndex) } ?: Color.Gray
-    val time = remember(turn.key) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(turn.segments.first().wallMs)) }
+    val time = remember(turn.key) { SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(turn.segments.first().wallMs)) }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = .10f))
         .combinedClickable(onClick = {}, onLongClick = { if (speaker != null) onLongPress(turn) })) {
         Box(Modifier.width(10.dp).fillMaxHeight().background(color))
@@ -638,19 +689,116 @@ private fun TurnRow(turn: Turn, fontSp: Int, onSpeakerTap: (SpeakerUi) -> Unit, 
 
 
 @Composable
-private fun BottomButtons(onReply: () -> Unit, onRepeat: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CaptionStyle.Gap)) {
-        CaptionButton("快捷回复", Modifier.weight(1f), icon = Icons.Rounded.Forum,
-            emphasis = CaptionEmphasis.Primary, height = CaptionStyle.PrimaryHeight, onClick = onReply)
-        CaptionButton("请再说一遍", Modifier.weight(1f), icon = Icons.Rounded.Replay,
-            height = CaptionStyle.PrimaryHeight, onClick = onRepeat)
+private fun BottomButtons(modifier: Modifier, compact: Boolean, onReply: () -> Unit, onRepeat: () -> Unit, onMore: () -> Unit) {
+    val height = if (compact) 52.dp else CaptionStyle.PrimaryHeight
+    val size = if (compact) 18.sp else 20.sp
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else CaptionStyle.Gap)) {
+        val wide = if (compact) Modifier else Modifier.weight(1f)
+        CaptionButton("快捷回复", wide, icon = Icons.Rounded.Forum, emphasis = CaptionEmphasis.Primary, height = height, fontSize = size, onClick = onReply)
+        CaptionButton("请再说一遍", wide, icon = Icons.Rounded.Replay, height = height, fontSize = size, onClick = onRepeat)
+        CaptionButton("更多", if (compact) Modifier else Modifier.weight(.6f), icon = Icons.Rounded.MoreHoriz, height = height, fontSize = size, onClick = onMore)
+    }
+}
+
+/**
+ * 「更多」: everything that used to sit in the top bar and the side rail, so the words get the screen
+ * (user 2026-11-30). 显示 picks the layout (remembered); 字号 is a direct choice, not a cycle.
+ */
+@Composable
+private fun MoreSheet(controller: CaptionController, onDismiss: () -> Unit, onSave: () -> Unit, onSearch: () -> Unit,
+    onNewSegment: () -> Unit, onExit: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.BottomCenter) {
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = captionDialogColor(),
+                contentColor = MaterialTheme.colorScheme.onSurface) {
+                Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("显示", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (choice in CaptionDisplay.entries) {
+                            val on = controller.display == choice
+                            CaptionButton(if (on) "✓ ${choice.label}" else choice.label, Modifier.weight(1f), height = 56.dp, fontSize = 18.sp,
+                                emphasis = if (on) CaptionEmphasis.Primary else CaptionEmphasis.Normal) { controller.chooseDisplay(choice) }
+                        }
+                    }
+                    Text(controller.display.hint, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (controller.speakerModelReady) {
+                        // Too many people found in a noisy room: saying how many talk fixes the grouping.
+                        Text("几个人在说话", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (count in 0..CaptionController.PEOPLE_MAX) {
+                                val on = controller.people == count
+                                CaptionButton(if (count == 0) "自动" else "$count", Modifier.weight(if (count == 0) 1.6f else 1f), height = 56.dp, fontSize = 18.sp,
+                                    emphasis = if (on) CaptionEmphasis.Primary else CaptionEmphasis.Normal) { controller.choosePeople(count) }
+                            }
+                        }
+                    }
+                    Text("字号", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CaptionController.FONT_LABEL.forEachIndexed { level, label ->
+                            val on = controller.fontLevel == level
+                            CaptionButton(label, Modifier.weight(1f), height = 56.dp, fontSize = 18.sp,
+                                emphasis = if (on) CaptionEmphasis.Primary else CaptionEmphasis.Normal) { controller.chooseFont(level) }
+                        }
+                    }
+                    BackgroundRow(controller)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (controller.status == CaptionController.Status.Paused)
+                            CaptionButton("继续听", Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, emphasis = CaptionEmphasis.Primary) { controller.resume(); onDismiss() }
+                        else CaptionButton("暂停", Modifier.weight(1f), icon = Icons.Rounded.Pause) { controller.pause(); onDismiss() }
+                        CaptionButton("记录", Modifier.weight(1f), icon = Icons.Rounded.Save, onClick = onSave)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CaptionButton("搜索字幕", Modifier.weight(1f), icon = Icons.Rounded.Search, onClick = onSearch)
+                        CaptionButton("新开一段", Modifier.weight(1f), icon = Icons.Rounded.Add, onClick = onNewSegment)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CaptionButton("退出字幕", Modifier.weight(1f), icon = Icons.Rounded.Close, onClick = onExit)
+                        CaptionButton("关闭", Modifier.weight(1f), onClick = onDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 「离开字幕页后继续显示」 and call captions: both are drawn by the 「CyIME 通话字幕」 accessibility service,
+ * so a reader without it is sent to the system's switch first (the page itself never needs it).
+ */
+@Composable
+private fun BackgroundRow(controller: CaptionController) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun openAccessibility() = runCatching {
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "打开“CyIME 通话字幕”后回到这里", android.widget.Toast.LENGTH_LONG).show()
+    }
+    Row(Modifier.fillMaxWidth().clickable {
+            val on = !controller.floatOn
+            controller.chooseFloat(on)
+            if (on && !controller.callCaptionEnabled) openAccessibility()
+        }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("离开字幕页后继续显示", fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            Text(if (controller.callCaptionEnabled) "切换到其他应用后，字幕仍在屏幕底部显示，支持通话和微信视频。"
+                else "需要在系统无障碍里打开“CyIME 通话字幕”，打开后通话时也会显示字幕",
+                fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Switch(controller.floatOn && controller.callCaptionEnabled, onCheckedChange = { on ->
+            controller.chooseFloat(on)
+            if (on && !controller.callCaptionEnabled) openAccessibility()
+        })
     }
 }
 
 @Composable
 private fun PausedOverlay(onResume: () -> Unit) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .78f)), contentAlignment = Alignment.Center) {
-        CaptionButton("已暂停，点这里继续", Modifier.fillMaxWidth(.8f), icon = Icons.Rounded.PlayArrow,
+        CaptionButton("已暂停，点击继续", Modifier.fillMaxWidth(.8f), icon = Icons.Rounded.PlayArrow,
             emphasis = CaptionEmphasis.Primary, height = 110.dp, fontSize = 28.sp, maxLines = 2, onClick = onResume)
     }
 }
@@ -717,45 +865,43 @@ private fun SpeakerMenu(speaker: SpeakerUi, controller: CaptionController, onDis
                 }
                 Text("或者点一个：", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Existing names first: picking one means "same person", and the rows merge.
-                    for (other in others.filter { it.named && !it.ignored }) {
-                        BigButton(other.name) { controller.mergeInto(speaker.id, other.id); onDismiss() }
-                    }
                     for (preset in CaptionController.PRESET_NAMES) {
                         if (others.any { it.name == preset && it.named }) continue
                         BigButton(preset, outlined = true) { name(if (preset == "这是我") "我" else preset) }
                     }
                     BigButton("这是电视", outlined = true) { controller.markTelevision(speaker.id); onDismiss() }
                 }
+                // 和谁是同一个人：页面上每个别的人（有名字的、「第 N 个人」都在），点了两行合成一行。
+                val sameAs = others.filter { !it.ignored }
+                if (sameAs.isNotEmpty()) {
+                    Text("和谁是同一个人？点了合成一个", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (other in sameAs) BigButton(other.name, outlined = !other.named) { controller.mergeInto(speaker.id, other.id); onDismiss() }
+                    }
+                }
+                // 只看这个人 / 复制这个人说的全部。
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val only = controller.onlySpeaker == speaker.id
+                    BigButton(if (only) "显示全部人" else "只看这个人", Modifier.weight(1f), outlined = true) {
+                        controller.showOnly(if (only) null else speaker.id); onDismiss()
+                    }
+                    BigButton("复制此人的话", Modifier.weight(1f), outlined = true) {
+                        if (controller.copy(controller.textOfSpeaker(speaker.id)))
+                            com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "已复制${speaker.name}说的话", android.widget.Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }
+                }
                 // 整行开关（设置页同一写法）：标题 + 一行说明 + 右侧开关。
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("记住这个人的声音", fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                        Text("下次打开字幕自动认出来；声音特征只存在这部手机里", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("下次打开字幕自动认出来；声音特征只存在这部${deviceWord(androidx.compose.ui.platform.LocalContext.current)}里", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     androidx.compose.material3.Switch(remember, { remember = it })
                 }
                 if (controller.isRemembered(speaker.id)) {
                     BigButton("忘掉这个人的声音", Modifier.fillMaxWidth(), outlined = true) { controller.forgetVoice(speaker.id); onDismiss() }
-                }
-                BigButton("关闭", Modifier.fillMaxWidth(), outlined = true, onClick = onDismiss)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReassignDialog(turn: Turn, controller: CaptionController, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(.9f).padding(16.dp), shape = RoundedCornerShape(28.dp), color = captionDialogColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("这句话是谁说的？", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                androidx.compose.material3.Text(turn.text, fontSize = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (speaker in controller.speakers.filter { it.id != CaptionController.REPLY_SPEAKER && !it.ignored }) {
-                        BigButton(speaker.name, outlined = speaker.id != turn.speaker?.id) { turn.segments.forEach { controller.reassign(it.id, speaker.id) }; onDismiss() }
-                    }
                 }
                 BigButton("关闭", Modifier.fillMaxWidth(), outlined = true, onClick = onDismiss)
             }
@@ -800,9 +946,9 @@ private fun FlippedCard(text: String, onDismiss: () -> Unit) {
 @Composable
 private fun ReplyStrip(controller: CaptionController, onShow: (String) -> Unit, onWrite: () -> Unit, onClose: () -> Unit) {
     var group by remember { mutableStateOf(0) }
-    val groups = CaptionController.PHRASE_GROUPS
-    fun say(phrase: String) { controller.addReply(phrase); onShow(phrase) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val groups = CaptionController.PHRASE_GROUPS.map { (title, phrases) -> title to phrases.map { forDevice(it, context) } }
+    fun say(phrase: String) { controller.addReply(phrase); onShow(phrase) }
     val underline = MaterialTheme.colorScheme.onSurface
     CaptionPanel(Modifier.fillMaxWidth(), padding = 8.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -874,25 +1020,16 @@ private fun ReplyDialog(controller: CaptionController, fontSp: Int, onDismiss: (
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).captionPageBackground()
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
             .padding(horizontal = CaptionStyle.Edge, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 倒过来 / 正过来：一个随时能按的按钮（以前卡片倒过来、字又清掉后就点不动，正不过来）。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("快捷回复", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                CaptionButton(if (controller.replyFlipped) "正过来" else "倒过来", height = 48.dp, fontSize = 18.sp,
+                    icon = Icons.AutoMirrored.Rounded.RotateRight) { controller.turnReplyCard(!controller.replyFlipped) }
             }
             // The display card: turned the way the user last left it (remembered), upright at first.
             CaptionPanel(Modifier.weight(1f).fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The holder can always read what the other person sees: it is the header itself,
-                    // so the upside-down text keeps the card's whole height.
-                    Text(when {
-                        controller.replyFlipped && text.isNotEmpty() -> "对方看到：$text"
-                        controller.replyFlipped -> "给对面的人看（已倒过来）"
-                        text.isNotEmpty() -> "点一下大字，倒过来给对面看"
-                        else -> "屏幕上显示"
-                    }, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-
-                }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(CaptionStyle.Corner))
-                    .clickable(enabled = text.isNotEmpty()) { controller.turnReplyCard(!controller.replyFlipped) }
+                    .clickable { controller.turnReplyCard(!controller.replyFlipped) }
                     .background(if (emergency) MaterialTheme.colorScheme.error.copy(alpha = .9f) else Color.Transparent),
                     contentAlignment = Alignment.Center) {
                     // 卡片矮时（小屏、横屏）字跟着缩，至少两行写得下，不被切掉。
@@ -917,7 +1054,8 @@ private fun ReplyDialog(controller: CaptionController, fontSp: Int, onDismiss: (
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
                 // Groups as underlined tabs: clearly not phrases. 下面的话也可以左右滑动换组，和标签同步。
-                val groups = CaptionController.PHRASE_GROUPS
+                val device = androidx.compose.ui.platform.LocalContext.current
+                val groups = CaptionController.PHRASE_GROUPS.map { (title, phrases) -> title to phrases.map { forDevice(it, device) } }
                 val pager = androidx.compose.foundation.pager.rememberPagerState { groups.size }
                 val pageScope = androidx.compose.runtime.rememberCoroutineScope()
                 androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = pager.currentPage, edgePadding = 0.dp,
@@ -977,6 +1115,13 @@ private fun ReplyDialog(controller: CaptionController, fontSp: Int, onDismiss: (
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CaptionButton("返回", Modifier.weight(1f), height = 52.dp, fontSize = 19.sp, onClick = onDismiss)
+                    // 念出来：手机替不能说话的人把写好的话念给对方听（GPT 审计 11-30：朗读先服务「我写的回复」）。
+                    CaptionButton("念出来", Modifier.weight(1f), height = 52.dp, fontSize = 19.sp, icon = Icons.AutoMirrored.Rounded.VolumeUp) {
+                        if (text.isNotBlank()) {
+                            if (text != sent) { controller.addReply(text); sent = text }
+                            controller.speak(text)
+                        }
+                    }
                     // 发送：写进对话（点过的常用句已经记过，不重复），然后回到字幕；识别一直在跑。
                     CaptionButton("发送", Modifier.weight(1f), height = 52.dp, fontSize = 19.sp) {
                         if (text.isNotBlank() && text != sent) controller.addReply(text)

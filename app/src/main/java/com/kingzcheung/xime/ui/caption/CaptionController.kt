@@ -21,6 +21,7 @@ import com.kingzcheung.xime.speech.caption.CaptionRecorder
 import com.kingzcheung.xime.speech.caption.CaptionSpectrum
 import com.kingzcheung.xime.speech.caption.KnownVoices
 import com.kingzcheung.xime.speech.caption.CaptionTranscript
+import com.kingzcheung.xime.speech.caption.StableText
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +47,8 @@ class SpeakerUi(val id: Int, ordinal: Int) {
     var ignored by mutableStateOf(false)
     val colorIndex: Int get() = when (id) {
         CaptionController.REPLY_SPEAKER, CaptionController.SELF_SPEAKER -> 7
-        CaptionController.SINGLE_SPEAKER -> 1
-        else -> (ordinal - 1).mod(7)
+        CaptionController.SINGLE_SPEAKER -> 0
+        else -> (ordinal - 1).mod(SpeakerColors.COUNT)
     }
 
     private companion object {
@@ -76,6 +77,12 @@ class SegmentUi(val id: Long, val wallMs: Long) {
     var durationMs by mutableStateOf(0L)
     /** Shown in a lane once it has a speaker and something to read. */
     val placed: Boolean get() = speakerId != null && text.isNotEmpty()
+    /** The reader changed the words (「改字」); shown as 「已改」. */
+    var edited by mutableStateOf(false)
+    /** Begins its own message even right after the same speaker (the second half of 「拆成两句」). */
+    var startsMessage by mutableStateOf(false)
+    /** Offline translation asked for with 「翻译」, shown under the words; null = not asked. */
+    var translation by mutableStateOf<String?>(null)
 }
 
 /**
@@ -107,11 +114,45 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         // An error (e.g. the previous language's model missing) must not keep the new language from starting.
         else if (status == Status.Error) start()
     }
+    /**
+     * Where the captions listen (悬浮字幕, 11-20): the microphone, as always, unless the user picks the
+     * phone's own sound. Not remembered: each page starts on the microphone, so the system's capture
+     * dialog never appears unasked.
+     */
+    var source by mutableStateOf(CaptionSource.Mic); private set
+    fun chooseSource(next: CaptionSource) {
+        if (next == source) return
+        if (next == CaptionSource.Playback && !CaptionCapture.supported) return
+        source = next
+        quiet = false
+        val running = status == Status.Listening || status == Status.Starting
+        if (running) pause()
+        if (next == CaptionSource.Mic) releaseCapture()
+        if (running || status == Status.Error) start()
+    }
+    /** The system's capture dialog is up: the page going to the background for it is not "leaving". */
+    var awaitingGrant = false; private set
+    /** Captions of the phone's sound: nothing has played for a while (the floating bar shrinks). */
+    var quiet by mutableStateOf(false); private set
+    /** Lets go of the capture grant (and the system's capture icon); the next start asks again. */
+    fun releaseCapture() { if (source == CaptionSource.Playback) CaptionCapture.stop(app) }
+    private val captureLost: () -> Unit = {
+        if (source == CaptionSource.Playback && (status == Status.Listening || status == Status.Starting))
+            fail("系统停掉了抓${deviceWord(app)}声音（比如锁屏或点了系统的停止），点「重新开始」再开")
+    }
+    init { CaptionCapture.addLostListener(captureLost) }
     fun turnReplyCard(flipped: Boolean) { replyFlipped = flipped; flipMemory.write(flipped) }
     private val transcript = CaptionTranscript()
     private val recorder = CaptionRecorder(
         onChunk = { pcm -> client.push(pcm) },
-        onLevel = { level -> if (level > .002f) lastLoudAt = SystemClock.elapsedRealtime(); main.post { amplitude = level } },
+        onLevel = { level ->
+            if (level > .002f) lastLoudAt = SystemClock.elapsedRealtime()
+            main.post {
+                amplitude = level
+                val hushed = source == CaptionSource.Playback && SystemClock.elapsedRealtime() - lastLoudAt > QUIET_MS
+                if (hushed != quiet) quiet = hushed
+            }
+        },
         onFailure = { message -> main.post { fail(message) } },
         onChunkRead = { peak -> chunks++; if (peak > peakSinceLog) peakSinceLog = peak },
         onSpectrum = { frames -> frames.forEachIndexed { k, bands -> main.postDelayed({ if (status == Status.Listening) spectrum = bands }, k * 33L) } })
@@ -157,10 +198,31 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
     val speakers = mutableStateListOf<SpeakerUi>()
     val segments = mutableStateListOf<SegmentUi>()
-    var fontLevel by mutableStateOf(prefs.getInt("font", 1)); private set
+    /**
+     * Index into [FONT_SP]. 小 and 中 were added in front (user 2026-12-01: 「只有大 特大 没有小 中」), so
+     * the size stored before ("font": 0 大, 1 特大, 2 巨大) moves up by two and nobody's size changes.
+     */
+    var fontLevel by mutableStateOf(
+        if (prefs.contains(KEY_FONT)) prefs.getInt(KEY_FONT, DEFAULT_FONT).coerceIn(0, FONT_SP.size - 1)
+        else (prefs.getInt("font", 1) + 2).coerceIn(0, FONT_SP.size - 1)); private set
     var darkTheme by mutableStateOf(prefs.getBoolean("dark", false)); private set
-    /** true: one horizontal track per speaker on a time axis (default); false: vertical transcript. */
-    var timeline by mutableStateOf(prefs.getBoolean("timeline", true)); private set
+    /**
+     * How the words are laid out, chosen by the reader (user 2026-11-30: not by turning the screen; the
+     * landscape lanes left a tablet almost empty). The old "timeline" flag never drove the page, so it is
+     * not read: everyone starts on 连续字幕.
+     */
+    var display by mutableStateOf(CaptionDisplay.fromKey(prefs.getString(KEY_DISPLAY, null))); private set
+    /**
+     * 「几个人在说话」 (user 2026-12-01: 「区分说话人太碎了 远超实际说话人数」): 0 = find out (at most six),
+     * else the speakers are grouped into exactly that many. Not remembered: the next conversation may
+     * have other people, and a stale count would quietly put two of them together.
+     */
+    var people by mutableStateOf(0); private set
+    fun choosePeople(count: Int) {
+        people = count.coerceIn(0, PEOPLE_MAX)
+        io.execute { client.setPeopleCount(people) }
+    }
+    fun chooseDisplay(next: CaptionDisplay) { display = next; prefs.edit().putString(KEY_DISPLAY, next.key).apply() }
     var speakerModelReady by mutableStateOf(speakerModelFile() != null); private set
     var downloadState by mutableStateOf<ModelDownloadState>(ModelDownloadState.Idle); private set
     /** Wall-clock millis of session audio time zero; segment times are relative to it. */
@@ -180,9 +242,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         return n
     }
     private val firstPartialAt = HashMap<Long, Long>()
+    /** Unfinished sentences: what of each is on screen (see [StableText]). */
+    private val stable = HashMap<Long, StableText>()
     private val muteCheck = object : Runnable {
         override fun run() {
-            micMuted = status == Status.Listening && SystemClock.elapsedRealtime() - lastLoudAt > 15_000
+            // The phone's own sound is silent whenever nothing plays; that is not a muted microphone.
+            micMuted = source == CaptionSource.Mic && status == Status.Listening && SystemClock.elapsedRealtime() - lastLoudAt > 15_000
             main.postDelayed(this, 5_000)
         }
     }
@@ -194,6 +259,24 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
 
     fun start() {
         if (status == Status.Starting || status == Status.Listening) return
+        if (source == CaptionSource.Playback && CaptionCapture.projection == null) {
+            // The phone's sound needs the system's yes first (every time on Android 14+).
+            status = Status.Starting
+            message = "在系统的确认框里点「开始」"
+            awaitingGrant = true
+            CaptionCapture.request(app) { granted ->
+                awaitingGrant = false
+                if (status != Status.Starting) {
+                    // Closed meanwhile: a late yes must not leave the capture running with nobody listening.
+                    if (granted && status == Status.Idle) CaptionCapture.stop(app)
+                    return@request // closed or paused meanwhile
+                }
+                status = Status.Paused
+                if (!granted) { source = CaptionSource.Mic; FileLogger.i(TAG, "capture refused, back to mic") }
+                start()
+            }
+            return
+        }
         status = Status.Starting
         message = "正在加载语音模型…"
         micMuted = false
@@ -213,9 +296,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                 check(client.bind()) { "无法连接语音服务" }
                 check(client.start(mode, speakerPath, sessionListener(epoch), chosen.id)) {
                     if (client.isHeld()) HELD_FOR_DICTATION else "语音模型启动失败" }
+                client.setPeopleCount(people)
                 // Closed or paused while the model loaded: the page already stopped the recorder, so
                 // a microphone opened now would stay on with nobody to close it.
-                check(startUnlessStale({ epoch == sessionEpoch }, recorder::start, recorder::stop)) { "麦克风启动失败" }
+                val grant = if (source == CaptionSource.Playback) checkNotNull(CaptionCapture.projection) { "系统停掉了抓${deviceWord(app)}声音，点「重新开始」再开" } else null
+                check(startUnlessStale({ epoch == sessionEpoch }, { recorder.start(grant) }, recorder::stop)) {
+                    if (grant != null) "抓${deviceWord(app)}声音启动失败" else "麦克风启动失败" }
             }
             main.post {
                 if (epoch != sessionEpoch) return@post
@@ -226,7 +312,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                     main.removeCallbacks(muteCheck); main.postDelayed(muteCheck, 5_000)
                     main.removeCallbacks(diagnostics); main.postDelayed(diagnostics, 5_000)
                     recordingCallback?.let { callback -> audioManager.registerAudioRecordingCallback(callback, main) }
-                    FileLogger.i(TAG, "session started speakerModel=${speakerModelReady}")
+                    FileLogger.i(TAG, "session started speakerModel=${speakerModelReady} source=$source")
                 }.onFailure { if (it.message == HELD_FOR_DICTATION) hold() else fail(it.message ?: "字幕启动失败") }
             }
         }
@@ -274,6 +360,8 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
             return
         }
         if (status != Status.Listening && status != Status.Starting) return
+        // Still waiting on the system's capture dialog: nothing runs yet; its answer finds the page paused.
+        if (awaitingGrant) { status = Status.Paused; message = ""; return }
         ++sessionEpoch
         recorder.stop()
         stopDiagnostics()
@@ -292,6 +380,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         stopDiagnostics()
         main.removeCallbacks(muteCheck)
         status = Status.Idle
+        releaseCapture()
         io.execute { client.cancel(); client.resetSpeakers(); client.unbind() }
         scope.cancel()
     }
@@ -315,7 +404,21 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     override fun onSegment(id: Long, text: String, startMs: Long, endMs: Long, boundary: Int, confirmed: Boolean, event: String) {
         val now = SystemClock.elapsedRealtime()
         main.post {
-            val line = transcript.update(id, text, startMs, endMs, boundary, confirmed, event) ?: return@post
+            if (id in deleted) return@post
+            // 「朗读」 plays through the speaker and the microphone hears it. A sentence begun while the phone
+            // reads aloud is kept (someone may answer over it, e.g. 「对，三号窗口」); only if its final words
+            // are the read-aloud words themselves is it dropped as the phone's own voice.
+            if (transcript[id] == null && (ttsSpeaking || SystemClock.elapsedRealtime() - ttsEndedAt < TTS_ECHO_MS)) heardWhileSpeaking += id
+            if (transcript[id]?.confirmed == true) return@post
+            // While the sentence is being said only words two readings agree on are shown, and only added
+            // at the end; the final replaces it once (user 12-01: 「一句话被反复修改了11次」).
+            val shown = if (confirmed) { stable.remove(id); text } else stable.getOrPut(id) { StableText() }.partial(text)
+            val line = transcript.update(id, shown, startMs, endMs, boundary, confirmed, event) ?: return@post
+            if (confirmed && heardWhileSpeaking.remove(id) && com.kingzcheung.xime.speech.caption.isReadAloudEcho(text, spokenText)) {
+                transcript.remove(id); deleted += id
+                segments.firstOrNull { it.id == id }?.let { segments.remove(it) }
+                return@post
+            }
             // Placed by when it was said (session time), not when its text arrived: split pieces of an
             // earlier sentence come after SenseVoice and must not land behind the next sentence.
             val ui = segments.firstOrNull { it.id == id } ?: SegmentUi(id, sessionStartedAt + startMs).also {
@@ -324,7 +427,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                 segments.add(insertionIndex(segments, it.wallMs), it)
             }
             if (text.isNotEmpty()) lastTextAt = now
-            if (text.isNotEmpty() && firstPartialAt.put(id, now) == null) FileLogger.i(TAG, "seg=$id firstTextMs=${now - startAtElapsed()}")
+            if (shown.isNotEmpty() && firstPartialAt.put(id, now) == null) FileLogger.i(TAG, "seg=$id firstTextMs=${now - startAtElapsed()}")
             ui.text = displayText(line)
             ui.event = event
             ui.confirmed = confirmed
@@ -406,7 +509,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
 
     private fun trimHistory() {
         while (segments.size > MAX_LINES) {
-            val old = segments.removeAt(0); transcript.remove(old.id)
+            val old = segments.removeAt(0); transcript.remove(old.id); stable.remove(old.id); firstPartialAt.remove(old.id)
             lineOf(old)?.let { archived.append(it).append('\n') }
         }
     }
@@ -426,7 +529,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
             if (!remember) return@execute
             val id = client.rememberSpeaker(speakerId, name)
             main.post {
-                if (id <= 0) { message = "没能记住这个声音：他说的话还太少，多说几句再试"; return@post }
+                if (id <= 0) { message = "语音样本不足，请在对方继续说话后重试"; return@post }
                 knownNames[id] = name
                 if (id != speakerId) {
                     transcript.mergeSpeakers(speakerId, id)
@@ -607,7 +710,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         if (from == into) return
         transcript.mergeSpeakers(from, into)
         for (segment in segments) if (segment.speakerId == from) { segment.speakerId = into; segment.confident = true }
+        val gone = speakers.firstOrNull { it.id == from }
         speakers.removeAll { it.id == from }
+        // Same rule as the automatic merge: the person who stays takes the earlier number.
+        val kept = speakers.firstOrNull { it.id == into }
+        if (gone != null && kept != null && kept.id in 1 until SELF_SPEAKER && !kept.named && gone.ordinal in 1 until kept.ordinal) kept.renumber(gone.ordinal)
+        if (onlySpeaker == from) onlySpeaker = into
         io.execute { client.mergeSpeakers(from, into) }
     }
 
@@ -654,8 +762,201 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         trimHistory()
     }
 
-    fun cycleFont() { fontLevel = (fontLevel + 1) % FONT_SP.size; prefs.edit().putInt("font", fontLevel).apply() }
-    fun toggleLayout() { timeline = !timeline; prefs.edit().putBoolean("timeline", timeline).apply() }
+    // ---- what the reader does with the lines (点一句 / 长按 / 多选 / 人物卡) ----
+
+    /** A short note for the page to show once (toast), e.g. why 朗读 or 翻译 did not work; the page clears it. */
+    var notice by mutableStateOf("")
+
+    /** Lines the reader deleted: a late result for one of them must not bring it back. */
+    private val deleted = HashSet<Long>()
+
+    /** 「只看这个人」: only this speaker's lines are shown; null = everyone. */
+    var onlySpeaker by mutableStateOf<Int?>(null); private set
+    fun showOnly(speakerId: Int?) { onlySpeaker = speakerId }
+    /** Whether a line is on the page under the 「只看这个人」 filter. */
+    fun shows(line: SegmentUi): Boolean = onlySpeaker.let { it == null || line.speakerId == it }
+
+    fun linesOf(ids: Collection<Long>): List<SegmentUi> {
+        val wanted = ids.toHashSet()
+        return segments.filter { it.id in wanted }
+    }
+
+    /** The words alone (one message), or one line per sentence with who and when (several messages). */
+    fun textOf(ids: Collection<Long>, withNames: Boolean): String {
+        val lines = linesOf(ids)
+        return if (withNames) lines.mapNotNull { lineOf(it) }.joinToString("\n") else lines.joinToString("") { it.text }
+    }
+
+    fun copy(text: String): Boolean {
+        if (text.isEmpty()) return false
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("字幕", text))
+        return true
+    }
+
+    /** Everything one person said, with times (人物卡 「复制这个人说的全部」). */
+    fun textOfSpeaker(speakerId: Int): String = segments.filter { it.speakerId == speakerId }.mapNotNull { lineOf(it) }.joinToString("\n")
+
+    /**
+     * 「改字」: the words of a message become [text]. A message may hold several recognised sentences;
+     * the first takes the new words and the others go. A sentence still being spoken is not edited.
+     */
+    fun editText(ids: List<Long>, text: String): Boolean {
+        val lines = linesOf(ids)
+        val first = lines.firstOrNull() ?: return false
+        if (lines.any { !it.confirmed }) return false
+        val words = text.trim()
+        if (words.isEmpty()) { delete(ids); return true }
+        if (words == lines.joinToString("") { it.text }) return true
+        first.text = words; first.reveal.showAll(); first.edited = true; first.translation = null
+        transcript.edit(first.id, words)
+        for (line in lines.drop(1)) { segments.remove(line); transcript.remove(line.id); deleted += line.id }
+        scheduleSave()
+        return true
+    }
+
+    /**
+     * 「拆成两句」 at [at] in [text]: the words before stay, the rest becomes its own message by the same
+     * person, right after it; returns the new line's id so the page can ask who said it.
+     */
+    fun splitAt(ids: List<Long>, text: String, at: Int): Long? {
+        val head = text.substring(0, at.coerceIn(0, text.length)).trim()
+        val tail = text.substring(at.coerceIn(0, text.length)).trim()
+        if (head.isEmpty() || tail.isEmpty()) return null
+        val lines = linesOf(ids)
+        val first = lines.firstOrNull() ?: return null
+        val last = lines.last()
+        if (!editText(ids, head)) return null
+        val id = -System.nanoTime().coerceAtLeast(1L)
+        val line = SegmentUi(id, last.wallMs + 1)
+        line.text = tail; line.reveal.showAll(); line.confirmed = true; line.edited = true; line.startsMessage = true
+        line.speakerId = first.speakerId; line.confident = true
+        transcript.add(id, tail, 0L, 0L, first.speakerId)
+        segments.add(segments.indexOf(first) + 1, line)
+        scheduleSave()
+        return id
+    }
+
+    /**
+     * 「并到上一句」: a sentence cut in two joins the message before it. It takes that speaker (and
+     * teaches the voice model so, like 「是谁说的」); the joined words show as one message.
+     */
+    fun joinWithPrevious(ids: List<Long>): Boolean {
+        val lines = linesOf(ids)
+        val first = lines.firstOrNull() ?: return false
+        if (lines.any { !it.confirmed }) return false
+        val previous = segments.subList(0, segments.indexOf(first)).lastOrNull { it.text.isNotEmpty() && it.confirmed &&
+            it.speakerId != REPLY_SPEAKER && shows(it) && speakers.none { s -> s.id == it.speakerId && s.ignored } } ?: return false
+        previous.speakerId?.let { who -> for (line in lines) if (line.speakerId != who) reassign(line.id, who) }
+        val joined = previous.text + lines.joinToString("") { it.text }
+        previous.text = joined; previous.reveal.showAll(); previous.edited = true; previous.translation = null
+        transcript.edit(previous.id, joined)
+        for (line in lines) { segments.remove(line); transcript.remove(line.id); deleted += line.id }
+        scheduleSave()
+        return true
+    }
+
+    /** 「删除」: returns how to put the lines back (「撤销」), or null when nothing was removed. */
+    fun delete(ids: Collection<Long>): (() -> Unit)? {
+        val gone = linesOf(ids).filter { it.confirmed }.map { segments.indexOf(it) to it }
+        if (gone.isEmpty()) return null
+        val entries = gone.mapNotNull { (_, line) -> transcript[line.id] }
+        for ((_, line) in gone) { segments.remove(line); transcript.remove(line.id); deleted += line.id }
+        scheduleSave()
+        return {
+            for ((index, line) in gone.sortedBy { (at, _) -> at }) {
+                if (segments.any { it.id == line.id }) continue
+                segments.add(index.coerceIn(0, segments.size), line)
+                deleted -= line.id
+            }
+            entries.forEach { transcript.restore(it) }
+            scheduleSave()
+        }
+    }
+
+    /** 「改成某人」 for several messages at once. */
+    fun reassignAll(ids: Collection<Long>, speakerId: Int) { for (line in linesOf(ids)) reassign(line.id, speakerId) }
+
+    // 「朗读」: the phone's own text-to-speech, started on first use and shut with the page.
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsPending: String? = null
+    @Volatile private var ttsSpeaking = false
+    @Volatile private var ttsEndedAt = 0L
+    /** What the phone last read aloud, and the sentences that began while it did. */
+    private var spokenText = ""
+    private val heardWhileSpeaking = HashSet<Long>()
+    /** The phone is reading aloud (shown with a 「停止」 button). */
+    var speaking by mutableStateOf(false); private set
+    fun stopSpeaking() { tts?.stop(); speaking = false; ttsSpeaking = false; ttsEndedAt = SystemClock.elapsedRealtime() }
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        val engine = tts
+        if (engine != null && ttsReady) { say(engine, text); return }
+        ttsPending = text
+        if (engine != null) return
+        tts = android.speech.tts.TextToSpeech(app) { status ->
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) { ttsSpeaking = true; main.post { speaking = true } }
+                override fun onDone(utteranceId: String?) = ended()
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = ended()
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = ended()
+                private fun ended() { ttsSpeaking = false; ttsEndedAt = SystemClock.elapsedRealtime(); main.post { speaking = false } }
+            })
+            main.post {
+                ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                if (!ttsReady) {
+                    notice = "这部${deviceWord(app)}没有可用的朗读（文字转语音），可以在系统设置里装一个"
+                    ttsPending = null; tts?.shutdown(); tts = null
+                    return@post
+                }
+                val pending = ttsPending
+                ttsPending = null
+                tts?.let { if (pending != null) say(it, pending) }
+            }
+        }
+    }
+
+    private fun say(engine: android.speech.tts.TextToSpeech, text: String) {
+        spokenText = text
+        val chinese = text.any { it in '\u4e00'..'\u9fff' }
+        runCatching { engine.setLanguage(if (chinese) java.util.Locale.SIMPLIFIED_CHINESE else java.util.Locale.US) }
+        engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "caption")
+    }
+
+    /**
+     * 「翻译」: Chinese ↔ English with the offline translation models (same as the translate bar); the
+     * result shows under the words. Returns a reason when it cannot (e.g. model not downloaded yet,
+     * in which case the download starts).
+     */
+    fun translate(ids: List<Long>): String? {
+        val lines = linesOf(ids)
+        val first = lines.firstOrNull() ?: return null
+        val text = lines.joinToString("") { it.text }
+        val chinese = text.any { it in '\u4e00'..'\u9fff' }
+        val (from, to) = if (chinese) "zh" to "en" else "en" to "zh"
+        val translation = com.kingzcheung.xime.translate.OfflineTranslation
+        val status = translation.status(app, from, to)
+        when (status.state) {
+            com.kingzcheung.xime.plugin.core.lua.OfflineTranslateHostApi.STATE_UNSUPPORTED ->
+                return "用不了离线翻译" + status.reason.let { if (it.isEmpty()) "" else "：$it" }
+            com.kingzcheung.xime.plugin.core.lua.OfflineTranslateHostApi.STATE_MISSING -> {
+                translation.download(app, from, to)
+                return "正在下载离线翻译模型（${status.sizeMb} MB），下完再点「翻译」"
+            }
+            com.kingzcheung.xime.plugin.core.lua.OfflineTranslateHostApi.STATE_DOWNLOADING -> return "离线翻译模型正在下载（${status.progress}%）"
+        }
+        first.translation = "…"
+        translation.translate(app, text, from, to, object : com.kingzcheung.xime.plugin.core.lua.OfflineTranslateListener {
+            override fun onDone(text: String) { main.post { first.translation = text.trim() } }
+            override fun onError(message: String) { main.post { first.translation = null; notice = "翻译没成功：$message" } }
+        })
+        return null
+    }
+
+    fun cycleFont() = chooseFont((fontLevel + 1) % FONT_SP.size)
+    fun chooseFont(level: Int) { fontLevel = level.coerceIn(0, FONT_SP.size - 1); prefs.edit().putInt(KEY_FONT, fontLevel).apply() }
     fun toggleTheme() { darkTheme = !darkTheme; prefs.edit().putBoolean("dark", darkTheme).apply() }
 
     /**
@@ -721,7 +1022,15 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
 
     /** Whether the call-caption accessibility service is on; refreshed whenever the page comes back. */
     var callCaptionEnabled by mutableStateOf(true)
-    fun refreshCallCaption() { callCaptionEnabled = CallCaptionService.isEnabled(app) }
+    fun refreshCallCaption() { callCaptionEnabled = CallCaptionService.isEnabled(app); floatOn = CaptionFloat.isOn(app) }
+    /**
+     * 「离开字幕页后继续显示」 (user 2026-12-01: 「也不支持后台字幕，明明都支持通话字幕了」): the 「后台浮窗」
+     * setting, which was only in the plugin settings page, now also on the caption page itself.
+     */
+    var floatOn by mutableStateOf(CaptionFloat.isOn(app)); private set
+    fun chooseFloat(on: Boolean) { CaptionFloat.setOn(app, on); floatOn = on }
+    /** Leaving paused the captions and the page said once where to keep them going. */
+    var toldAboutFloat = false
     /**
      * The "去开启通话字幕" card was closed with "不用了": it stays closed. Call captions need an
      * accessibility service, which some bank apps refuse to run beside; the page itself never needs it.
@@ -787,6 +1096,8 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
 
     fun release() {
+        CaptionCapture.removeLostListener(captureLost)
+        tts?.shutdown(); tts = null
         exit()
         io.shutdown()
     }
@@ -805,11 +1116,23 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         const val SESSION_STRIDE = 1_000_000_000_000_000L
         const val MAX_LINES = 400
         private const val AUTO_SAVE_DELAY_MS = 3_000L
+        /** 字幕保存目录名（上游 1.16.8 叫「CyIME字幕」，我们这边一直是 CfIME）。 */
         const val SAVE_FOLDER = "CfIME字幕"
-        val FONT_SP = intArrayOf(24, 32, 44)
-        val FONT_LABEL = arrayOf("大", "特大", "巨大")
+        /** Phone's sound silent this long: the floating bar shrinks to a small pill. */
+        private const val QUIET_MS = 4_000L
+        private const val KEY_DISPLAY = "display"
+        /** After 「朗读」 ends, the room echo and the last words still in the recognizer belong to the phone. */
+        private const val TTS_ECHO_MS = 800L
+        /** Choices of 「几个人在说话」 besides 「自动」. */
+        const val PEOPLE_MAX = 6
+        // 我们这边原来只给 24/32/44 三档（大/特大/巨大）；上游 1.16.8 加了 16/20 两档和记住字号，
+        // 三档的位置没变（24 是大、32 是特大、44 是巨大），所以取五档。
+        val FONT_SP = intArrayOf(16, 20, 24, 32, 44)
+        val FONT_LABEL = arrayOf("小", "中", "大", "特大", "巨大")
+        /** 特大, the size every page opened with before. */
+        const val DEFAULT_FONT = 3
+        private const val KEY_FONT = "font_size"
         /** Okabe-Ito colour-blind safe palette: orange, sky blue, bluish green, blue, vermillion, reddish purple, yellow, grey. */
-        val COLORS = longArrayOf(0xFFE69F00, 0xFF56B4E9, 0xFF009E73, 0xFF0072B2, 0xFFD55E00, 0xFFCC79A7, 0xFFF0E442, 0xFF999999)
         val PRESET_NAMES = listOf("这是我", "儿子", "女儿", "老伴", "孙子", "孙女", "医生", "邻居")
         /** Ready-made replies for a hard-of-hearing reader, by situation; one tap shows them to the other person. */
         val PHRASE_GROUPS: List<Pair<String, List<String>>> = listOf(

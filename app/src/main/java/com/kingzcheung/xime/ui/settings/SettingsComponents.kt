@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -240,8 +241,10 @@ fun SettingsToggleItem(
     costItem: com.kingzcheung.xime.settings.PerformanceCosts.Item? = null,
     /** [costItem] 下面再加的代价行（如同一组模糊音在九键上的代价）。 */
     extraCost: (@Composable () -> Unit)? = null,
+    /** 暂时拨不了（如正在加载模型）：和 [lockMessage] 一样置灰不可点，但不加红字说明。 */
+    enabled: Boolean = true,
 ) {
-    val locked = lockMessage != null
+    val locked = lockMessage != null || !enabled
     Row(
         modifier = Modifier
             .settingsSearchAnchor(searchKey)
@@ -1373,8 +1376,8 @@ fun CandidateTextSizeCard(
                         Text(
                             text = "输入法",
                             fontSize = candidateTextSize.sp,
-                            color = primary,
-                            fontWeight = FontWeight.Medium,
+                            color = if (LocalSelectedCandidateWeight.current == FontWeight.Normal) onSurface else primary,
+                            fontWeight = LocalSelectedCandidateWeight.current,
                             maxLines = 1
                         )
                     }

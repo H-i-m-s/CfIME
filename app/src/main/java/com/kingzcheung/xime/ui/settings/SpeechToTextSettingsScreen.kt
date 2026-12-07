@@ -412,7 +412,7 @@ internal fun OnlineSpeechApiSection() {
         // 装了语音插件才出现：上面的内置接口和每个插件各一行，点哪行用哪一路；插件的接口在它自己的插件页里填。
         if (routes.isNotEmpty()) {
             SettingsItem(icon = Icons.TwoTone.GraphicEq, title = "上面填的接口",
-                subtitle = if (route == api.BUILTIN_ID) "在线语音用这一路" else "点一下改用这一路",
+                subtitle = if (route == api.BUILTIN_ID) "在线语音用这一路" else "点击切换语音服务",
                 status = if (route == api.BUILTIN_ID) "正在用" else null,
                 onClick = { choose(api.BUILTIN_ID) })
             routes.forEach { row ->

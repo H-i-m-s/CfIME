@@ -11,6 +11,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.SCHEMA to "语言与方案",
     ToolbarButton.CLIPBOARD to "剪贴板",
+    ToolbarButton.PHRASES to "剪贴板",
     ToolbarButton.OCR to "已安装的模型",
     ToolbarButton.FLOAT to "键盘尺寸与位置",
     ToolbarButton.FLOATING to "键盘尺寸与位置",
@@ -30,6 +31,8 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.FOURTEEN_SWIPE to "左右滑动选字母",
     ToolbarButton.KANA_HINTS to "假名方向提示",
     ToolbarButton.FLICK_DISC to "拂动时显示方向圆盘",
+    ToolbarButton.TYPO_REPORT to "输入纠错记录",
+    ToolbarButton.FEEDBACK_LOG to "问题反馈",
 )
 
 /** [item] 长按要去的设置；插件按钮去这个插件的那一页（[pluginPageRoute]）。没有对应设置时为 null。 */
@@ -37,4 +40,5 @@ internal fun menuSettingsEntry(item: ToolbarButtonItem): SettingsSearchEntry? = 
     is ToolbarButtonItem.Builtin ->
         MenuSettingsTitles[item.button]?.let { label -> SettingsSearchIndex.firstOrNull { it.title == label } }
     is ToolbarButtonItem.Plugin -> SettingsSearchEntry(item.label, "", pluginPageRoute(item.pluginId), anchor = null)
+    is ToolbarButtonItem.Blank -> null
 }

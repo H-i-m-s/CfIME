@@ -269,33 +269,66 @@ fun KeyboardLayoutScreen(
 
             is KeyboardLayoutState.T9Pinyin -> {
                 if (t9Controller != null) {
-                    // 26 键那一条自己提供了控制器，九键以前取到 null 所以起不了笔；这里同样往下发一份，
-                    // 空格手势和空格上的「0」角标都靠它判断这一刻能不能画笔画。
-                    CompositionLocalProvider(LocalSpaceStrokeController provides spaceStroke) {
-                        T9KeyboardLayout(
-                            onKeyPress = onKeyPress,
-                            callbacks = callbacks,
-                            uiState = uiState,
-                            t9Controller = t9Controller,
-                            candidateState = candidateState,
-                            keyBackgroundColor = keyBgColor,
-                            keyTextColor = keyTextColor,
-                            specialKeyBackgroundColor = specialKeyBgColor,
-                            bubbleBackgroundColor = themeSpecialKeyColor,
-                            accentColor = accentColor,
-                            keyboardBackgroundColor = keyboardBgColor,
-                            shadowEnabled = kbShadow.enabled,
-                            shadowElevation = kbShadow.elevation.dp,
-                            shadowShapeRadius = kbShadow.shapeRadius.dp,
-                            keyCornerRadius = kbKey.cornerRadius.dp,
-                            keySpacingX = kbKey.spacingFor("t9").first?.dp,
-                            keySpacingY = kbKey.spacingFor("t9").second?.dp,
-                            modifier = modifier,
-                            onKeyPressDown = callbacks.onKeyPressDown,
-                            isFloatingMode = uiState.isFloatingMode,
-                            specialKeyTextColor = specialKeyTextColor,
-                            onGestureAction = onGestureAction,
-                        )
+                    // 开分体：九宫格字母和数字键盘各占一边，折叠屏上各自居中在折痕两边（他 12-04 定），见 [T9SplitKeyboard]。
+                    // 悬浮、没开分体（屏幕窄时也算没开）时直接整块画九键，和原来一样。
+                    T9SplitKeyboard(
+                        enabled = LocalKeyboardInputPreferences.current.splitKeyboardEnabled && !uiState.isFloatingMode,
+                        modifier = modifier,
+                        controller = t9Controller,
+                        callbacks = callbacks,
+                        onKeyPress = onKeyPress,
+                        swapButtonColor = specialKeyBgColor,
+                        swapIconColor = specialKeyTextColor,
+                        numbers = { numberModifier, numberKeyPress ->
+                            val numberSpacing = kbKey.spacingFor("number")
+                            NumberKeyboardLayout(
+                                onKeyPress = numberKeyPress,
+                                keyBackgroundColor = keyBgColor,
+                                keyTextColor = keyTextColor,
+                                specialKeyBackgroundColor = specialKeyBgColor,
+                                bubbleBackgroundColor = themeSpecialKeyColor,
+                                keyboardBackgroundColor = keyboardBgColor,
+                                shadowEnabled = kbShadow.enabled,
+                                shadowElevation = kbShadow.elevation.dp,
+                                shadowShapeRadius = kbShadow.shapeRadius.dp,
+                                keyCornerRadius = kbKey.cornerRadius.dp,
+                                keySpacingX = numberSpacing.first?.dp,
+                                keySpacingY = numberSpacing.second?.dp,
+                                enterKeyText = uiState.enterKeyText,
+                                onKeyPressDown = callbacks.onKeyPressDown,
+                                specialKeyTextColor = specialKeyTextColor,
+                                modifier = numberModifier,
+                            )
+                        },
+                    ) { t9Modifier ->
+                        // 26 键那一条自己提供了控制器，九键以前取到 null 所以起不了笔；这里同样往下发一份，
+                        // 空格手势和空格上的「0」角标都靠它判断这一刻能不能画笔画。
+                        CompositionLocalProvider(LocalSpaceStrokeController provides spaceStroke) {
+                            T9KeyboardLayout(
+                                onKeyPress = onKeyPress,
+                                callbacks = callbacks,
+                                uiState = uiState,
+                                t9Controller = t9Controller,
+                                candidateState = candidateState,
+                                keyBackgroundColor = keyBgColor,
+                                keyTextColor = keyTextColor,
+                                specialKeyBackgroundColor = specialKeyBgColor,
+                                bubbleBackgroundColor = themeSpecialKeyColor,
+                                accentColor = accentColor,
+                                keyboardBackgroundColor = keyboardBgColor,
+                                shadowEnabled = kbShadow.enabled,
+                                shadowElevation = kbShadow.elevation.dp,
+                                shadowShapeRadius = kbShadow.shapeRadius.dp,
+                                keyCornerRadius = kbKey.cornerRadius.dp,
+                                keySpacingX = kbKey.spacingFor("t9").first?.dp,
+                                keySpacingY = kbKey.spacingFor("t9").second?.dp,
+                                modifier = t9Modifier,
+                                onKeyPressDown = callbacks.onKeyPressDown,
+                                isFloatingMode = uiState.isFloatingMode,
+                                specialKeyTextColor = specialKeyTextColor,
+                                onGestureAction = onGestureAction,
+                            )
+                        }
                     }
                 }
             }

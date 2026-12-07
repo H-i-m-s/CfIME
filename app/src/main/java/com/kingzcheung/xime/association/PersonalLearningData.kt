@@ -174,7 +174,7 @@ data class PersonalLearningData(
         }
 
         /** 一行里每段连着的汉字（标点、字母、空格都断开，和打字时标点单独上屏、接不上词一样）。 */
-        private fun hanRuns(line: String): List<String> {
+        internal fun hanRuns(line: String): List<String> {
             val runs = ArrayList<String>()
             val current = StringBuilder()
             line.codePoints().forEach { point ->
@@ -190,7 +190,12 @@ data class PersonalLearningData(
          * 在所有切法里取段数最少的；段数一样时取单字段少的（「研究生命起源」→ 研究 / 生命 / 起源，不切成 研究生 / 命 / 起源）；
          * 再一样时取前面的词更长的。「明天下午开会」→ 明天下午 / 开会。
          */
-        internal fun segmentWords(run: String, isWord: (String) -> Boolean): List<String> {
+        /** 分段。上游 1.16 传入最大词长（[WordContinuationTable.MAX_CONTEXT_LENGTH] 或 [TypedPhraseTable.MAX_LENGTH]），
+         *  默认仍按整词上屏学习用的上限。 */
+        internal fun segmentWords(run: String, isWord: (String) -> Boolean): List<String> =
+            segmentWords(run, TypedPhraseTable.MAX_LENGTH, isWord)
+
+        internal fun segmentWords(run: String, maxLength: Int, isWord: (String) -> Boolean): List<String> {
             val points = run.codePoints().toArray()
             val size = points.size
             if (size == 0) return emptyList()
@@ -202,7 +207,7 @@ data class PersonalLearningData(
                 fewest[start] = fewest[start + 1] + 1
                 singles[start] = singles[start + 1] + 1
                 next[start] = start + 1
-                for (end in minOf(size, start + TypedPhraseTable.MAX_LENGTH) downTo start + 2) {
+                for (end in minOf(size, start + maxLength) downTo start + 2) {
                     val segments = fewest[end] + 1
                     val better = segments < fewest[start] || (segments == fewest[start] && singles[end] < singles[start])
                     if (better && isWord(String(points, start, end - start))) {

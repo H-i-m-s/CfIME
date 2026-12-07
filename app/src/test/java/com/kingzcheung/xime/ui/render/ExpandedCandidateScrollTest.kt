@@ -22,6 +22,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.kingzcheung.xime.rime.RimeCandidate
@@ -97,6 +99,27 @@ class ExpandedCandidateScrollTest {
         File(out, name + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun groupedT9SyllablesUseOneSlotAndReturnTheSameIndexOnExpandedPage() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AppFonts.initialize(app)
+        KeyboardThemes.initFromConfig(app)
+        var picked = -1
+        rule.setContent {
+            CandidatePage(
+                state = CandidatePageState(
+                    candidates = listOf("宿舍", "属蛇", "书社", "速射").mapIndexed { index, word ->
+                        CandidateEntry(word, globalIndex = index)
+                    }, railPinyinOptions = listOf("qiu", "shu/su", "pi", "qi"), railSelectedPinyinIndex = 1,
+                    matchT9Geometry = true, backgroundColor = Color.White, textColor = Color.Black, railAccentColor = Color.Blue),
+                callbacks = CandidatePageCallbacks(onCandidateSelect = {}, onRailPinyinSelect = { picked = it }),
+                modifier = Modifier.size(320.dp, 200.dp).testTag("panel"))
+        }
+        rule.waitForIdle()
+        shot("nine-fuzzy-expanded")
+        rule.onNodeWithText("shu/su", useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
+        rule.runOnIdle { assertEquals(1, picked) }
+    }
+
     @Test fun predictionsArriveBeforeFirstCandidateBatch_panelStaysAtStart() {
         val scene = ExpandedScrollScene()
         show(scene)
@@ -145,6 +168,51 @@ class ExpandedCandidateScrollTest {
         page.assertDoesNotExist()
         rule.runOnIdle { scene.open = true }
         rule.onNodeWithTag("expanded-page-previous").assertIsNotEnabled()
+    }
+
+    @Test fun onlyTheSingleCharacterPageFetchesTheTailAndKeepsItsEngineIndex() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AppFonts.initialize(app)
+        KeyboardThemes.initFromConfig(app)
+        val first = List(120) { CandidateEntry((0x4e00 + it).toChar().toString(), globalIndex = it) }
+        var filtered by mutableStateOf(false)
+        var appended by mutableStateOf(false)
+        var requests = 0
+        var selected = -1
+        rule.setContent {
+            CandidatePage(
+                state = CandidatePageState(
+                    candidates = if (appended) first + CandidateEntry("暃", globalIndex = 720) else first,
+                    engineRevision = 42, singleCharFilter = filtered,
+                    singleCharacterSourceSize = if (appended) 721 else 500,
+                    backgroundColor = Color.White, textColor = Color.Black
+                ),
+                callbacks = CandidatePageCallbacks(
+                    onCandidateSelect = { selected = it.globalIndex },
+                    onMoreSingleCharacters = if (appended) null else {
+                        { requests++; appended = true }
+                    }
+                ),
+                modifier = Modifier.size(360.dp, 210.dp).testTag("panel")
+            )
+        }
+        fun browseToEnd() {
+            val next = rule.onNodeWithTag("expanded-page-next")
+            repeat(16) {
+                if (next.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled)) return
+                next.performClick()
+                rule.waitForIdle()
+            }
+            next.assertIsNotEnabled()
+        }
+        browseToEnd()
+        rule.runOnIdle { assertEquals(0, requests); filtered = true }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(0, requests) }
+        browseToEnd()
+        rule.onNodeWithTag("expanded-candidate:720", true).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(1, requests); assertEquals(720, selected) }
+        shot("single-character-tail")
     }
 
     @Test fun reopeningWithArrowDuringCloseAnimationStartsAtHead() {

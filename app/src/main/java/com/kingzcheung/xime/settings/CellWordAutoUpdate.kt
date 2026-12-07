@@ -40,7 +40,7 @@ object CellWordAutoUpdate {
 
     /** Apply only a downloaded word revision, never a cell selection the user has not confirmed. */
     internal fun shouldApply(state: CellDictionaryState): Boolean =
-        state.downloadedWordRevision != state.appliedWordRevision &&
+        !state.reimportPending && state.downloadedWordRevision != state.appliedWordRevision &&
             state.selected == state.applied && state.selectedEnglish == state.appliedEnglish
 
     /** Called when the keyboard hides. Returns at once; nothing runs while the user types. */

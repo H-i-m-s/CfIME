@@ -41,6 +41,39 @@ class AppUpdateCatalogTest {
     }
 
     @Test
+    fun otherEditionIsOfferedForTheSameAbi() {
+        // 1.15.109 的真实资产：轻量 arm64、32 位、完整 arm64。
+        val list = "[" + release("1.15.109", asset("CyIME-1.15.109-arm64-v8a.apk", 78303167),
+            asset("CyIME-1.15.109-armeabi-v7a.apk", 75404995), asset("CyIME-1.15.109-full-arm64-v8a.apk", 520304978)) + "]"
+        val full = AppUpdateCatalog.latest(list, full = true, abis = listOf("arm64-v8a", "armeabi-v7a", "armeabi"))!!
+        assertEquals("CyIME-1.15.109-full-arm64-v8a.apk", full.asset!!.name)
+        assertEquals("CyIME-1.15.109-arm64-v8a.apk", full.otherEdition!!.name)
+        assertTrue(AppUpdateCatalog.isFullEdition(full.asset!!))
+        assertFalse(AppUpdateCatalog.isFullEdition(full.otherEdition!!))
+        val switched = full.switchEdition()
+        assertEquals("CyIME-1.15.109-arm64-v8a.apk", switched.asset!!.name)
+        assertEquals(78303167L, switched.asset!!.sizeBytes)
+        assertEquals(full, switched.switchEdition())
+
+        val lite = AppUpdateCatalog.latest(list, full = false, abis = listOf("arm64-v8a", "armeabi-v7a", "armeabi"))!!
+        assertEquals("CyIME-1.15.109-arm64-v8a.apk", lite.asset!!.name)
+        assertEquals("CyIME-1.15.109-full-arm64-v8a.apk", lite.otherEdition!!.name)
+
+        // 32 位设备：只有轻量 32 位包，没有另一种可换。
+        val armv7 = AppUpdateCatalog.latest(list, full = false, abis = listOf("armeabi-v7a", "armeabi"))!!
+        assertEquals("CyIME-1.15.109-armeabi-v7a.apk", armv7.asset!!.name)
+        assertNull(armv7.otherEdition)
+    }
+
+    @Test
+    fun otherEditionGetsTheMirrorToo() {
+        val list = "[" + release("1.15.109", asset("CyIME-1.15.109-arm64-v8a.apk"), asset("CyIME-1.15.109-full-arm64-v8a.apk")) + "]"
+        val release = AppUpdateCatalog.withMirror(AppUpdateCatalog.latest(list, true, listOf("arm64-v8a"))!!, false)
+        assertEquals(listOf(AppUpdateCatalog.modelscopeAssetUrl("1.15.109", "CyIME-1.15.109-arm64-v8a.apk")),
+            release.otherEdition!!.mirrors)
+    }
+
+    @Test
     fun noMatchingAbiLeavesOnlyThePage() {
         val latest = AppUpdateCatalog.latest(releases, full = false, abis = listOf("x86_64"))!!
         assertEquals("1.14.156", latest.version)
@@ -174,5 +207,56 @@ class AppUpdateCatalogTest {
         assertFalse(AppUpdateCatalog.isStoreInstaller(null))
         assertFalse(AppUpdateCatalog.isStoreInstaller("com.google.android.packageinstaller"))
         assertFalse(AppUpdateCatalog.isStoreInstaller("com.android.shell"))
+    }
+
+    private fun noted(tag: String, body: String?, vararg assets: String, prerelease: Boolean = false) =
+        """{"tag_name":"$tag","draft":false,"prerelease":$prerelease,"html_url":"https://github.com/Cyletix/CyIME/releases/tag/$tag",""" +
+            (body?.let { "\"body\":${kotlinx.serialization.json.JsonPrimitive(it)}," } ?: "") +
+            """"assets":[${assets.joinToString(",")}]}"""
+
+    // 1.15.103 has no note, 1.15.104 is a prerelease, the Windows release has its own note.
+    private val notedReleases = "[" + listOf(
+        noted("1.15.104", "# CyIME 1.15.104\n\n- pre", asset("CyIME-1.15.104-arm64-v8a.apk"), prerelease = true),
+        noted("windows-2026.11.19", "Windows note"),
+        noted("1.15.102", "# CyIME 1.15.102\r\n\r\n- **九键**。修好了。\r\n", asset("CyIME-1.15.102-arm64-v8a.apk")),
+        noted("1.15.103", null, asset("CyIME-1.15.103-arm64-v8a.apk")),
+        noted("1.15.101", "# CyIME 1.15.101\n\n- current", asset("CyIME-1.15.101-arm64-v8a.apk")),
+        noted("1.15.100", "# CyIME 1.15.100\n\n- older", asset("CyIME-1.15.100-arm64-v8a.apk")),
+    ).joinToString(",") + "]"
+
+    @Test
+    fun notesCoverEverySkippedVersionNewestFirst() {
+        val latest = AppUpdateCatalog.latest(notedReleases, false, listOf("arm64-v8a"), current = "1.15.100")!!
+        assertEquals("1.15.103", latest.version)
+        // 1.15.103 has no body; 1.15.104 is a prerelease; 1.15.100 is the installed one.
+        assertEquals(listOf("1.15.102", "1.15.101"), latest.notes.map { it.version })
+        assertTrue(latest.notes.first().markdown.startsWith("# CyIME 1.15.102"))
+    }
+
+    @Test
+    fun notesStopAtTheInstalledVersion() {
+        val latest = AppUpdateCatalog.latest(notedReleases, false, listOf("arm64-v8a"), current = "1.15.102")!!
+        assertTrue(latest.notes.isEmpty())
+        assertEquals("1.15.103", latest.version)
+    }
+
+    @Test
+    fun manifestWithoutBodiesGivesNoNotes() {
+        val latest = AppUpdateCatalog.latest(releases, false, listOf("arm64-v8a"), current = "1.14.0")!!
+        assertEquals("1.14.156", latest.version)
+        assertTrue(latest.notes.isEmpty())
+    }
+
+    @Test
+    fun noteEntriesWithoutApksDoNotChangeTheOfferedRelease() {
+        // The ModelScope manifest carries earlier versions' notes as entries without APKs.
+        val manifest = "[" + listOf(
+            noted("1.15.102", "# CyIME 1.15.102\n\n- new", asset("CyIME-1.15.102-arm64-v8a.apk")),
+            noted("1.15.101", "# CyIME 1.15.101\n\n- mid"),
+        ).joinToString(",") + "]"
+        val latest = AppUpdateCatalog.latest(manifest, false, listOf("arm64-v8a"), current = "1.15.100")!!
+        assertEquals("CyIME-1.15.102-arm64-v8a.apk", latest.asset!!.name)
+        assertEquals(listOf("1.15.102", "1.15.101"), latest.notes.map { it.version })
+        assertEquals("1.15.102", AppUpdateCatalog.latest(manifest, false, listOf("arm64-v8a"))!!.version)
     }
 }

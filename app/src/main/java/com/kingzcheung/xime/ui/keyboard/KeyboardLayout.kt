@@ -629,7 +629,7 @@ fun KeyboardLayout(
     // 写出现在抬手会出的词；同一时间只算一个，抬手时作废没算完的，不拖慢抬手后的识别。
     val glidePreviewOn = glideEnabled && glidePrefs.glidePreview
     val glidePreview = remember { GlidePreviewJob() }
-    val onGlideProgress: ((() -> Pair<FloatArray, FloatArray>) -> Unit)? = if (!glidePreviewOn) null else progress@{ points ->
+    val onGlideProgress: ((() -> GlideTrace) -> Unit)? = if (!glidePreviewOn) null else progress@{ points ->
         // 拆字模式没有滑行预览（抬手才结算）：拼音/英文的预览一条都不开，也不往候选栏写。
         if (radicalGlideOn()) return@progress
         val gesture = glideTrail.gesture
@@ -651,7 +651,9 @@ fun KeyboardLayout(
             do {
                 glidePreview.moved = false
                 val keys = geometry.snapshot()
-                val (xs, ys) = glidePreview.points?.invoke() ?: break
+                val traced = glidePreview.points?.invoke() ?: break
+                val xs = traced.xs
+                val ys = traced.ys
                 if (keys.size < 26) break
                 val preview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     runCatching {
@@ -700,7 +702,9 @@ fun KeyboardLayout(
             kotlinx.coroutines.withContext(inputContext) { callbacks.onRadicalGlideCode?.invoke(letters) }
         }
     }
-    val onGlideTrace: (FloatArray, FloatArray) -> Unit = trace@{ xs, ys ->
+    val onGlideTrace: (GlideTrace) -> Unit = trace@{ stroke ->
+        val xs = stroke.xs
+        val ys = stroke.ys
         // 拆字模式：滑行只做几何换码（RadicalGlidePath），不走原有的中文/英文解码，也不进 Rime。
         if (radicalGlideOn()) {
             onRadicalGlideTrace(xs, ys)
@@ -730,7 +734,7 @@ fun KeyboardLayout(
         val left = if (!chinese) null else com.kingzcheung.xime.glide.ChineseGlideContext.leftAtRelease(
             glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.t9LeftContext() }.getOrNull() }
         // 这一笔的采样时刻（与 xs/ys 同一批）：中文滑行记轨迹用，对不上就当一个都不给（样本里会按等间隔补）。
-        val glideTs = glideTrail.lastTraceTs.let { if (it.size == xs.size) it else LongArray(0) }
+        val glideTs = stroke.ts.let { if (it.size == xs.size) it else LongArray(0) }
         // 中文滑行的本机自学习（默认开）：无痕、密码框、终端里一律不记。
         val learningGlide = chineseGlide && glidePrefs.personalChineseGlideLearning &&
             !com.kingzcheung.xime.settings.IncognitoState.active &&

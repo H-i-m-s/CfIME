@@ -10,6 +10,21 @@ import org.junit.Test
 
 /** 整句定稿 keeps the model's sentence and clause marks; the 6 s mode keeps turning them into spaces. */
 class SpeechPunctuationTest {
+    @Test fun punctuationNamesAndMixedSentenceEndings() {
+        for (keep in listOf(false, true)) {
+            assertEquals("我今天学习了句号这个符号", normalizeVoiceText("我今天学习了句号这个符号", keepMarks = keep))
+            assertEquals("逗号的用法", normalizeVoiceText("逗号的用法", keepMarks = keep))
+            assertEquals("你好，今天学习问号这两个字。", normalizeVoiceText("你好逗号今天学习问号这两个字句号", keepMarks = keep))
+        }
+        fun norm(text: String) = normalizeVoiceText(text, keepMarks = true)
+        assertEquals("我今天学习了句号，这个符号", norm("我今天学习了句号，这个符号"))
+        assertEquals("我的流量还剩50个G。", norm("我的流量还剩50个G."))
+        assertEquals("流量还剩1.5GB。", norm("流量还剩1.5GB."))
+        assertEquals("你好。Hello world.", norm("你好。Hello world."))
+        assertEquals("Use 5G.", norm("Use 5G."))
+        assertEquals("我用 iPhone, 很好用。", norm("我用 iPhone，很好用。"))
+    }
+
     @Test fun `kept marks become full width after Chinese and survive repeated cleanup`() {
         val once = cleanSenseVoiceText("<|zh|><|NEUTRAL|><|Speech|><|withitn|>今天天气不错, 我们出去走走吧.", keepMarks = true)
         assertEquals("今天天气不错，我们出去走走吧。", once)

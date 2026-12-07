@@ -73,7 +73,8 @@ Features marked "off by default" have to be turned on in the settings.
 
 - Clipboard history, pinning, search, custom groups, export to TXT / Markdown / JSON; SMS codes show up in the candidate bar.
 - Pair with CyIME for Windows (not public yet) by QR code to sync the clipboard both ways.
-- Local backup and restore.
+- Use a phone ZIP for Android migration or a [cross-device JSON file](docs/portable-backup.schema.json) to merge typing preferences, appearance and personal data separately. Enable “Include dictionaries and learning history” to export pinyin dictionaries, phrases, predictions and Rime selections.
+- You can also upload and merge JSON backups manually via WebDAV. Files are unencrypted and exclude accounts, clipboard contents and local layouts. Apply imported pinyin dictionaries in Dictionary Management.
 
 **Settings**
 
@@ -118,15 +119,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese): open an issue first, then a mi
 
 CyIME is free and open source, built in my spare time. If it helps you, you can buy me a coffee on [Ko-fi](https://ko-fi.com/cyletix). Bug reports are just as welcome.
 
-My [Afdian](https://afdian.com/a/cyletix) account is now verified. You can support me there or scan the corresponding code below with Alipay or WeChat Pay.
+My [Afdian](https://afdian.com/a/cyletix) account is now verified. You can support me there or scan the Alipay payment code or the WeChat reward code below.
 
 Alipay
 
 <img src="docs/images/alipay.jpg" alt="Author’s personal Alipay payment code" width="240">
 
-WeChat Pay
+WeChat reward code
 
-<img src="docs/images/wechat-pay.png" alt="WeChat Pay" width="240">
+<img src="docs/images/wechat-zanshang.png" alt="Author’s WeChat reward code" width="240">
 
 ## Credits
 

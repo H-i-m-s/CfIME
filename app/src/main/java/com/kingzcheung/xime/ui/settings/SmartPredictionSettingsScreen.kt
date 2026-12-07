@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -131,6 +132,8 @@ fun SmartPredictionSettingsContent(
         ) {
             item {
                 SettingsSection(title = "功能开关", content = {
+                    // 上游 1.16.8 把这几个开关抽成了 [PredictionSwitches]（只包启用联想那一个开关）。这里保留我们的整段：
+                    // 除了启用联想，还有「候选按前文排序」「候选随选择调整」，都是我们这边加的开关。
                     Row(
                         modifier = Modifier.settingsSearchAnchor("启用智能联想")
                             .fillMaxWidth()
@@ -483,18 +486,12 @@ fun SmartPredictionSettingsContent(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
-                    // 自造词角标（用户 11-19 要开关，默认显示，同以前）：关掉只是候选上不画角标，照常学习。角标 11-25 从小铅笔改成实心小圆点（cc17f3c0f），这里的图标和说明跟着改。
-                    var showLearnedMark by remember { mutableStateOf(SettingsPreferences.showLearnedMark(context)) }
-                    SettingsToggleItem(
-                        icon = Icons.TwoTone.FiberManualRecord,
-                        title = "显示自造词角标",
-                        subtitle = "学到的词在候选右上角显示小圆点",
-                        checked = showLearnedMark,
-                        onCheckedChange = {
-                            showLearnedMark = it
-                            SettingsPreferences.setShowLearnedMark(context, it)
-                        },
-                    )
+                    // 学习标记（用户 11-19 要开关；11-25 小铅笔换成小圆点；11-27 他要笔／点／关自己选，默认点）：关掉只是不画，照常学习。
+                    var learnedMarkStyle by remember { mutableStateOf(SettingsPreferences.learnedMarkStyle(context)) }
+                    LearnedMarkChoice(learnedMarkStyle) {
+                        learnedMarkStyle = it
+                        SettingsPreferences.setLearnedMarkStyle(context, it)
+                    }
                 })
             }
 
@@ -511,6 +508,25 @@ fun SmartPredictionSettingsContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun PredictionSwitches(chineseEnabled: Boolean, loading: Boolean, onChineseChange: (Boolean) -> Unit) {
+    SettingsSection(title = "功能开关") {
+        SettingsToggleItem(
+            icon = Icons.TwoTone.AutoAwesome,
+            title = "中文上屏联想",
+            subtitle = "上屏后提示常接的中文词语",
+            checked = chineseEnabled,
+            onCheckedChange = onChineseChange,
+            costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.PREDICTION,
+            // 模型加载中不能再拨：加载在后台线程里取消不掉，这时关掉，加载跑完模型又装回去，开关显示关、联想实际还开着。
+            enabled = !loading,
+        )
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        HorizontalDivider()
+        EnglishSuggestionToggles()
     }
 }
 

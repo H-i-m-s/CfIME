@@ -1,7 +1,20 @@
 package com.kingzcheung.xime.clipboard
 
 enum class ClipboardFilter(val label: String) {
-    ALL("全部"), TEXT("文本"), LINK("链接"), ADDRESS("地址"), PHONE("电话"), EMAIL("邮箱"), IMAGE("图片")
+    ALL("全部"), TEXT("文本"), LINK("链接"), UNGROUPED("未分类"), ADDRESS("地址"), PHONE("电话"), EMAIL("邮箱"), IMAGE("图片")
+}
+
+/** 只在进程内记住普通剪贴板的位置。没有卡片内容、搜索词、选中项或解锁状态。 */
+internal data class ClipboardBoardPosition(
+    val tabKey: String,
+    val pinsExpanded: Boolean,
+    val anchor: String?,
+    val index: Int,
+    val offset: Int,
+    val historySize: Int,
+) {
+    fun indexIn(keys: List<String>): Int =
+        anchor?.let { keys.indexOf(it).takeIf { i -> i >= 0 } } ?: index.coerceAtMost(keys.lastIndex)
 }
 
 sealed interface ClipboardCard {
@@ -24,6 +37,7 @@ private val addressPattern = Regex("〒\\s*[0-9]{3}|[都道府県].*[市区町�
 
 internal fun clipboardMatches(card: ClipboardCard, filter: ClipboardFilter): Boolean {
     if (filter == ClipboardFilter.ALL) return true
+    if (filter == ClipboardFilter.UNGROUPED) return card !is ClipboardCard.Text || !card.item.grouped
     if (card is ClipboardCard.Image) return filter == ClipboardFilter.IMAGE
     val text = (card as ClipboardCard.Text).item.text
     return when (filter) {
@@ -36,11 +50,33 @@ internal fun clipboardMatches(card: ClipboardCard, filter: ClipboardFilter): Boo
     }
 }
 
+/** Fixed records first, in the order the user dragged them to ([pinOrder]); the rest newest first. */
 internal fun clipboardCards(text: List<ClipboardItem>, images: List<ClipboardImage>, filter: ClipboardFilter,
-    pinned: Set<String>): List<ClipboardCard> =
+    pinned: Set<String>, pinOrder: List<String> = emptyList()): List<ClipboardCard> =
     (text.map { ClipboardCard.Text(it) } + images.map { ClipboardCard.Image(it) })
         .distinctBy { it.key }.filter { clipboardMatches(it, filter) }
         .sortedWith(compareByDescending<ClipboardCard> { it.key in pinned }.thenByDescending { it.timestamp })
+        .let { cards ->
+            if (pinOrder.isEmpty()) cards
+            else cards.partition { it.key in pinned }.let { (fixed, rest) -> inPinOrder(fixed, pinOrder) + rest }
+        }
+
+/**
+ * 固定内容手动排序（用户 12-01：收藏要能排序）：[order] 是拖好的顺序。之后新固定的排在最前（新的在上），
+ * 拖过的按拖的顺序；粘贴、再复制、编辑都不再改它们的先后。
+ */
+internal fun inPinOrder(fixed: List<ClipboardCard>, order: List<String>): List<ClipboardCard> {
+    val index = order.withIndex().associate { it.value to it.index }
+    val (added, sorted) = fixed.partition { it.key !in index }
+    return added + sorted.sortedBy { index.getValue(it.key) }
+}
+
+/** Preference (board prefs): the dragged order of the fixed records, one record key per line. */
+internal const val CLIPBOARD_PIN_ORDER_KEY = "pin_order"
+
+internal fun decodePinOrder(raw: String?): List<String> = raw.orEmpty().lines().filter { it.isNotBlank() }.distinct()
+
+internal fun encodePinOrder(keys: List<String>): String = keys.distinct().joinToString("\n")
 
 /** Text pins live in Room; the board preferences retain only image identities. */
 internal fun clipboardPinnedKeys(text: List<ClipboardItem>, storedPins: Set<String>,

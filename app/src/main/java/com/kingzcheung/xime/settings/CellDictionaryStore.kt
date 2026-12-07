@@ -40,8 +40,11 @@ data class CellDictionaryState(
     val appliedEnglish: Boolean = false,
     val downloadedWordRevision: Int = 0,
     val appliedWordRevision: Int = 0,
+    /** 原文件的哈希不变，重新转换后的词频（[readingsChecked]/[weightsKept]）已经变了：保留已应用的 ID，等显式部署。 */
+    // TODO(合并 1.16)：本分支的导入路径还不写这个标记（重新导入时仍按旧结果用），字段先接上供调用方读。
+    val reimportPending: Boolean = false,
 ) {
-    val pending: Boolean get() = selected != applied || selectedEnglish != appliedEnglish ||
+    val pending: Boolean get() = reimportPending || selected != applied || selectedEnglish != appliedEnglish ||
         downloadedWordRevision != appliedWordRevision
 }
 
@@ -304,6 +307,51 @@ class CellDictionaryStore(val directory: File) {
             applied = if (enable) old.applied + builtin.id else old.applied,
             seeded = old.seeded + builtin.id,
         ))
+    }
+
+    /**
+     * 把一份跨端备份里的词库一次性写入：已有的选择（包括用户故意关掉的）和引擎已应用的集合都不动。
+     * 返回新装了几份；中途出错时把这次写的文件删掉再抛。
+     */
+    internal fun mergePortable(cells: List<PortableBackup.Cell>): Int = synchronized(lock) {
+        if (cells.isEmpty()) return@synchronized 0
+        val old = read()
+        val installed = old.installed.toMutableList()
+        val selected = old.selected.toMutableSet()
+        val added = mutableListOf<File>()
+        // 原机的 id 是按源文件哈希的，不是导出词库里的行。
+        val counts = cells.mapTo(hashSetOf()) { it.count }
+        val localRows = old.installed.asSequence().filter { !it.id.startsWith("builtin_") && it.count in counts }
+            .mapNotNull { item ->
+                dictionaryFile(item.id).takeIf { it.isFile }?.useLines { lines ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    lines.dropWhile { it != "..." }.drop(1).forEach { digest.update((it + "\n").toByteArray()) }
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            }.toSet()
+        try {
+            for (cell in cells.distinctBy { it.hash }) {
+                val id = "local_${cell.hash.take(24)}"
+                val file = dictionaryFile(id)
+                val existing = installed.find { it.id == id }
+                if (existing != null) {
+                    require(existing.sha256 == cell.hash && file.isFile) { "已安装词库损坏，请先检查本地词库" }
+                    continue
+                }
+                if (cell.hash in localRows) continue
+                require(!file.exists()) { "存在同名词库文件，已保留原文件" }
+                writeAtomic(file, ScelDictionary.rimeHeader("cell_$id") + cell.rows)
+                added += file
+                installed += InstalledCellDictionary(id, cell.name, "跨端导入", cell.count, sha256 = cell.hash,
+                    weightsKept = true)
+                if (cell.enabled) selected += id
+            }
+            if (added.isNotEmpty()) save(old.copy(installed = installed, selected = selected))
+            added.size
+        } catch (e: Exception) {
+            added.forEach { it.delete() }
+            throw e
+        }
     }
 
     fun select(id: String, enabled: Boolean) = synchronized(lock) {

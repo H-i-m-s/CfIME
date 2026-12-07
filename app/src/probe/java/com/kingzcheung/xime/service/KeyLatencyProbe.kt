@@ -105,6 +105,13 @@ internal object KeyLatencyProbe {
         }
     }
 
+    /**
+     * 系统分发这次触摸结束（容器在 super.dispatchTouchEvent 之后调）。
+     * 本实现按「事件时间 → 到达时刻」记账，没有按手指分开的分发表，这一步只留钩子。
+     * TODO(合并 1.16)：上游按手指记分发耗时（dispatch 段），这里尚未接上。
+     */
+    fun endTouch() = Unit
+
     /** 主线程把这次按键交进输入队列。 */
     fun fired(layoutId: String) {
         if (!enabled) return
@@ -221,5 +228,19 @@ internal object KeyLatencyProbe {
             }
         }
         lines.forEach { Log.d(TAG, it) }
+    }
+
+    /** 按下这一下的计时起点（[tap] 用）。 */
+    class Press(val uptimeMillis: Long)
+
+    fun pressAt(uptimeMillis: Long): Press? = if (enabled) Press(uptimeMillis) else null
+
+    /** 抬手确认是点按：执行 [onTap]，顺带记下按下到执行的间隔。 */
+    fun tap(press: Press?, onTap: () -> Unit) {
+        onTap()
+        if (press != null) {
+            val elapsed = android.os.SystemClock.uptimeMillis() - press.uptimeMillis
+            Log.d(TAG, "tap pressToTap=${elapsed}ms")
+        }
     }
 }

@@ -75,4 +75,24 @@ class EnglishPhrasesTest {
             file.delete()
         }
     }
+
+    // 上游 1.16.8 新增的用例，原样保留。注意它吃的是上游口径（三参里的门槛未传、编码保留大小写、
+    // 字母数字混排的编码也收进英文表）；我们的实现是有意把这些改成「只收纯字母编码、统一小写」，
+    // 所以这条在合并后需要主代理确认是按上游放宽实现，还是改写成我们的口径。
+    @Test
+    fun mixedCodeRemainsSelectableAfterTypingTheDigit() {
+        val file = File.createTempFile("custom_phrase", ".txt")
+        try {
+            file.writeText("我的邮箱\tyx\t5\n13800138000\t138\n项目A2\tOK2\n第一行\u2028第二行\tdz\n")
+            val entries = EnglishPhrases.phrases(file)
+            assertEquals(listOf("yx", "OK2"), entries.map { it.code })
+            assertEquals(true, EnglishPhrases.hasPrefix("ok2", entries))
+            assertEquals(false, EnglishPhrases.hasPrefix("ok3", entries))
+            assertEquals(false, EnglishPhrases.hasPrefix("2", entries))
+            val typed = commitEnglishLetter(CandidateState(pendingEnglishText = "Ok"), "2", false, { true }) { true }!!
+            assertEquals(listOf("项目A2"), EnglishPhrases.matching(typed.pendingEnglishText, entries))
+        } finally {
+            file.delete()
+        }
+    }
 }

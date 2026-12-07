@@ -24,7 +24,7 @@
     <string name="item_gestures_title">Keys and gestures</string>
     <string name="item_gestures_summary">Corner symbols, delete key, long-press space, moving the cursor</string>
     <string name="item_hardware_title">Physical keyboard</string>
-    <string name="item_hardware_summary">Language-switch shortcut, candidates that follow the cursor, floating bar</string>
+    <string name="item_hardware_summary">Language-switch shortcut, candidate window and toolbar</string>
     <string name="status_connected">Connected</string>
     <string name="status_not_connected">Not connected</string>
     <string name="section_look">Appearance</string>
@@ -39,7 +39,7 @@
     <string name="item_dictionary_title">Dictionaries</string>
     <string name="item_dictionary_summary">My phrases, imported dictionaries, removed candidates, word lookup</string>
     <string name="item_prediction_title">Smart prediction</string>
-    <string name="item_prediction_summary">Basic prediction, personal learning and optional model boost</string>
+    <string name="item_prediction_summary">Chinese predictions, English completions and next-word suggestions</string>
     <string name="item_speech_title">Voice to text</string>
     <string name="item_speech_summary">Models, online voice, punctuation, corrections</string>
     <string name="item_handwriting_title">Handwriting</string>

@@ -164,8 +164,17 @@ private fun ThemeSettingsPage(
             
             item {
                 SettingsSection(title = "材质效果") {
+                    // 开着玻璃却看不出模糊的两种情况直接写在这里（11-26 OPPO 用户：「玻璃效果不生效」）：
+                    // 背景是「我的图片」时图本来就不模糊；系统不给窗口模糊时只剩半透明。
+                    val blurAvailable = rememberCrossWindowBlurAvailable()
                     SettingsToggleItem(icon = Icons.TwoTone.BlurOn, title = "玻璃效果",
-                        subtitle = "键盘变成半透明玻璃，换主题时保留", checked = glass.dark.enabled,
+                        subtitle = when {
+                            !glass.dark.enabled -> "键盘变成半透明玻璃，换主题时保留"
+                            uiState.colorTheme == com.kingzcheung.xime.ui.theme.CustomImageTheme.ID ->
+                                "背景是我的图片：图保持清楚，只有按键半透明"
+                            !blurAvailable -> "系统没开窗口模糊：只半透明，不模糊"
+                            else -> "键盘变成半透明玻璃，换主题时保留"
+                        }, checked = glass.dark.enabled,
                         onCheckedChange = { enabled ->
                             changeAppearance(context, onThemeChanged) {
                                 FrostedGlassPreferences.saveProfiles(context, glass.withEnabled(enabled))
@@ -334,11 +343,11 @@ private fun ThemeSettingsPage(
 
 /**
  * 「我的图片」上压的遮罩，一行一条：左边浅色／深色，中间滑条，右边百分比。越高图片越淡、按键文字越清楚，0% 是原图。
- * 浅色、深色键盘底色不同，同一张图要淡的程度不同，所以各一条。滑条按 5% 一档吸附，不画刻度点（原来 18 个点挤成一排）。
+ * 浅色、深色各一条，按显示的 1% 精度吸附，能滑回默认的 72%。
  * 拖动时只改数字，松手才存并刷新键盘；默认 72%，与原来一样。
  */
 @Composable
-private fun CustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
+internal fun CustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
     val context = LocalContext.current
     val title = if (dark) "深色遮罩" else "浅色遮罩"
     var veil by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.veil(context, dark)) }
@@ -348,7 +357,7 @@ private fun CustomImageVeilSlider(dark: Boolean, onChanged: () -> Unit) {
             modifier = Modifier.width(40.dp))
         androidx.compose.material3.Slider(
             value = veil,
-            onValueChange = { veil = kotlin.math.round(it * 20f) / 20f },
+            onValueChange = { veil = kotlin.math.round(it * 100f) / 100f },
             onValueChangeFinished = {
                 changeAppearance(context, onChanged) {
                     com.kingzcheung.xime.ui.theme.CustomImageTheme.setVeil(context, dark, veil)
@@ -417,7 +426,7 @@ private fun CustomImageThemeSection(currentThemeId: String, imageTheme: Boolean,
         val main = if (hasImage) com.kingzcheung.xime.ui.theme.CustomImageTheme.imageSource(context) else null
         if (main == null) {
             SettingsItem(icon = Icons.TwoTone.Image, title = "用自己的图片",
-                subtitle = "用相册里的图片做键盘背景",
+                subtitle = "从相册选择照片或 GIF 动图",
                 onClick = { pickOne() }, showArrow = true)
         } else {
             SettingsToggleItem(icon = Icons.TwoTone.Image, title = "用自己的图片",

@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -141,6 +142,9 @@ internal fun crispShadowColor(backgroundColor: Color): Color {
     }
 }
 
+// 只跳过键面绘制，保留读屏所需的文字语义、键帽底色、触控范围和手势反馈。
+internal fun Modifier.keyFace(hidden: Boolean): Modifier = if (hidden) drawWithContent { } else this
+
 @Composable
 fun KeyButton(
     text: String,
@@ -166,10 +170,10 @@ fun KeyButton(
     shadowShapeRadius: Dp = 8.dp,
     /** 手势由外层接管时（符号键按住当 Ctrl），按下的样子由外层给。 */
     externalPressed: Boolean = false,
+    isTypingKey: Boolean = false,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     var ownPressed by remember { mutableStateOf(false) }
-    val isPressed = ownPressed || externalPressed
     val release = keyReleaseOrShared(onRelease, onPress != null)
     var flickPreview by remember { mutableStateOf<KeyFlickPreview?>(null) }
     val density = LocalDensity.current
@@ -212,35 +216,17 @@ fun KeyButton(
     val keyCornerRadius = LocalKeyCornerRadius.current
     val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
     
-    // 辅助函数：生成更深的颜色（混合黑色）
-    fun darkenColor(color: Color, factor: Float = 0.15f): Color {
-        return Color(
-            red = (color.red * (1 - factor)).coerceIn(0f, 1f),
-            green = (color.green * (1 - factor)).coerceIn(0f, 1f),
-            blue = (color.blue * (1 - factor)).coerceIn(0f, 1f),
-            alpha = color.alpha
-        )
-    }
-    
-        BoxWithConstraints(
-            modifier = modifier
-                .fillMaxHeight()
-                .fillMaxWidth()
-                .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxHeight()
+            .fillMaxWidth()
+            .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadowModifier)
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
-            .background(frostedKeyColor(
-                backgroundColor, textColor, frostedGlass,
-                legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.2f)
-                else if (isHighlighted) backgroundColor.copy(alpha = 0.8f)
-                else backgroundColor,
-                pressed = isPressed, highlighted = isHighlighted,
-                opacityScale = glassFunctionKeyScale(backgroundColor),
-                functionDepth = glassFunctionKeyDepth(backgroundColor),
-            )).keyHeldHighlight(isPressed),
+            .pressableKeyFill(backgroundColor, textColor, isHighlighted) { ownPressed || externalPressed },
                 // 键缝动效的长按进度：这个键有长按动作才画。
                 gapLightHoldMillis = keyActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis)),
@@ -256,7 +242,8 @@ fun KeyButton(
             maxWidth.value, maxHeight.value, density.fontScale,
             LocalKeyboardInputPreferences.current.keyTextScale)
         val keyHeight = maxHeight
-        Box(Modifier.fillMaxSize().graphicsLayer {
+        val hideFace = isTypingKey && LocalKeyboardInputPreferences.current.blindTyping
+        Box(Modifier.fillMaxSize().keyFace(hideFace).graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
             Text(
@@ -399,6 +386,7 @@ fun SwipeableKeyButton(
      * 拖到这个键上或另一根手指点它发 Ctrl+这个字母，键面换成这个字母的用途。null 时按键自己的字母（26/14 键）。
      */
     ctrlShortcutLetter: Char? = null,
+    isTypingKey: Boolean = letterGroup != null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     val customLayout = LocalCustomLayout.current
@@ -474,8 +462,9 @@ fun SwipeableKeyButton(
     val letterGlideOwnsDrag = LocalLetterGlide.current && isLetterKey
     // 滑行占着拖动：按键不认方向、不做上下滑，角标走长按菜单。
     // 只有角标模式是「长按输入」时才这样：选「滑动输入」时按键照旧判方向，
-    // 26 键滑行的快速竖向拂动靠 GlideTracker 的 260ms 时限让路（CJIME 的方案）。
+    // 26 键滑行的快速竖向拂动靠 GlideTracker 的 260ms 时限让路（CJIME 的方案）；上游 1.16.8 滑行占着拖动就不分模式。
     val reserveDragForGlide = (letterGlideOwnsDrag && symbolInputMode == SymbolInputMode.LONG_PRESS) || t9GlideOwnsDrag
+    val letterDragClaimKeys = LocalLetterDragClaimKeys.current
     // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
     // 手写不占拖动（用户 11-25）：上下滑、预览都归按键，手写只在判定成立后才遮断，角标照旧画。
@@ -613,7 +602,12 @@ fun SwipeableKeyButton(
         longPressItems = longPressItems.orEmpty(),
         longPressCenterItems = longPressCenterItems,
         longPressFixedOrder = longPressFixedOrder,
-        onLeft = letters?.let { { onLetterSelection?.invoke(it.first); Unit } } ?: onSwipeLeft,
+        onLeft = letters?.let { pair -> {
+            onLetterSelection?.let { select ->
+                com.kingzcheung.xime.service.CustomMergedSwipe.dispatch(customLayout, letterGroup, pair.first, select)
+            }
+            Unit
+        } } ?: onSwipeLeft,
         // 「字母键显示大写」只改显示：方向提示跟键帽一样大写，送出的仍是 letters 原样。
         leftText = letters?.first?.let { if (inputPreferences.uppercaseKeyLabels) it.uppercase() else it } ?: swipeLeftText,
         onRight = letters?.let { { onLetterSelection?.invoke(it.second); Unit } } ?: onSwipeRight,
@@ -720,7 +714,7 @@ fun SwipeableKeyButton(
             if (!longPressShown) onSwipeStateChange?.invoke(SwipeState(), liveBounds.current(buttonBounds, "key $text"))
         }
     }
-    val showDisc = inputPreferences.flickDirectionDisc && isPressed && discRevealed && !longPressShown &&
+    val showDisc = discKey && discRevealed && isPressed && !longPressShown &&
         discLabels != null && discLabels.size > 1
     val flickFade = rememberKeyFlickFade(flickPreview)
 
@@ -758,11 +752,10 @@ fun SwipeableKeyButton(
         } else shiftTargets?.removeSlideTap(slideToken)
     }
     val slideHovered = shiftTargets?.slideHovered === slideToken
-    val pressedLook = (isPressed && !(shiftTargets?.sliding == true && !slideHovered)) || shiftHovered || slideHovered
     // 炫光跟着手指走（用户 11-16）：滑到的键亮，起手的键滑走就淡出；其余键不参与（null），不因开始滑动而重组动画。
     val slideGlow = when {
         slideHovered -> true
-        isPressed && shiftTargets?.sliding == true -> false
+        shiftTargets?.sliding == true && isPressed -> false
         else -> null
     }
     // 按住符号键当 Ctrl：单字母键换成快捷键键面（用户 10-24）；按满时限才换，渐变出来，松手立刻换回（用户 10-31）。
@@ -819,9 +812,10 @@ fun SwipeableKeyButton(
                     ctrlTapFraction[0] = if (size.width > 0) down.position.x / size.width else 0.5f
                 }
             } else Modifier)
-            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag) {
-                // 滑行没接管的拖动抬手仍算点按（用户 11-10：快打一句吞一半的键）。
-                detectExclusiveKeyGestures(reserveDragForGlide, letterGlide = letterGlideOwnsDrag) { currentActions }
+            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag, letterDragClaimKeys) {
+                // 滑行没接管的拖动抬手仍算点按（用户 11-10：快打一句吞一半的键）。键盘上手写接管得更远，没到也算点按。
+                detectExclusiveKeyGestures(reserveDragForGlide, letterGlide = letterGlideOwnsDrag,
+                    claimSpanKeys = letterDragClaimKeys) { currentActions }
             }
             .padding(edgeContentPadding)
             .onGloballyPositioned { coordinates ->
@@ -840,15 +834,9 @@ fun SwipeableKeyButton(
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
-            .background(frostedKeyColor(
-                resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, frostedGlass,
-                legacyStateColor = if (pressedLook) resolvedBackground.copy(alpha = 0.7f)
-                else if (isHighlighted) resolvedBackground.copy(alpha = 0.8f)
-                else resolvedBackground,
-                pressed = pressedLook, highlighted = isHighlighted,
-                opacityScale = glassFunctionKeyScale(resolvedBackground),
-                functionDepth = glassFunctionKeyDepth(resolvedBackground),
-            )).keyHeldHighlight(pressedLook),
+            .pressableKeyFill(resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, isHighlighted) {
+                shiftHovered || slideHovered || (isPressed && shiftTargets?.sliding != true)
+            },
                 // 键缝动效的长按进度：按这个键实际生效的那套手势算（角标长按、长按菜单、九键数字），没有长按就不画。
                 gapLightHoldMillis = effectiveActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
@@ -888,7 +876,7 @@ fun SwipeableKeyButton(
         val downLine = if (longSwipeDownLabels && hintsVisible && !dpHidesCorners && dpHint == null &&
             !downCornerLabel.isNullOrBlank()) fitSwipeDownLine(downCornerLabel, maxWidth.value - 6f, maxHeight.value * 0.42f,
             effectiveSwipeFontSize.value, density.fontScale) else null
-        Box(Modifier.fillMaxSize().graphicsLayer {
+        Box(Modifier.fillMaxSize().keyFace(isTypingKey && inputPreferences.blindTyping).graphicsLayer {
             alpha = (1f - if (ctrlLetter != null) ctrlFade.value else 0f) * (if (showDisc) 1f else 1f - flickFade.strongest)
         }, contentAlignment = if (layoutMode == ButtonLayout.COMPACT) Alignment.TopStart else Alignment.Center) {
             if (layoutMode == ButtonLayout.COMPACT) {
@@ -1041,7 +1029,7 @@ fun SwipeableKeyButton(
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         lineHeight = 1.sp,
-                        modifier = Modifier
+                        modifier = Modifier.keyFace(inputPreferences.blindTyping && badgeText.singleOrNull()?.isDigit() == true)
                             .align(Alignment.TopEnd)
                             .padding(top = 6.dp, end = 6.dp)
                     )
@@ -1148,7 +1136,8 @@ fun IconKeyButton(
     /** 长按做的事；为空时长按松手照旧算点一下（和以前一样）。 */
     onLongClick: (() -> Unit)? = null,
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(onRelease, onPress != null))
@@ -1194,10 +1183,10 @@ fun IconKeyButton(
             .pointerInput(hasLongClick) {
                 detectTapGestures(
                     onPress = {
-                        isPressed = true
+                        keyDown = true
                         currentOnPress?.invoke()
                         tryAwaitRelease()
-                        isPressed = false
+                        keyDown = false
                         currentOnRelease?.invoke()
                     },
                     onLongPress = if (hasLongClick) ({ currentOnLongClick?.invoke() }) else null,
@@ -1281,12 +1270,15 @@ fun SwipeableIconKeyButton(
     deleteKey: Boolean = distanceDelete,
     /** 键缝动效：删除键往里收，其余功能键按下亮；九键合并的大回车传 SWEEP，和普通回车一样。 */
     gapLight: GapLightKind = if (deleteKey) GapLightKind.PULL else GapLightKind.PRESS,
+    /** 单次长按，例如合并回车换行。onLongClick 仍用于连删等连续动作。 */
+    onLongPressOnce: (() -> Unit)? = null,
 ) {
     // Gesture coroutines survive recomposition; route to the current editor/input callbacks.
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(onRelease, onPress != null))
     val currentOnPress by rememberUpdatedState(onPress)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val currentOnLongPressOnce by rememberUpdatedState(onLongPressOnce)
     val currentOnSwipe by rememberUpdatedState(onSwipe)
     val currentOnSwipeUp by rememberUpdatedState(onSwipeUp)
     val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
@@ -1302,7 +1294,8 @@ fun SwipeableIconKeyButton(
     // 删除键另有「删除键单独反向」，实际方向见 deleteSwipeReversed；其他键只跟「反转上下滑方向」。
     val swapVertical by rememberUpdatedState(followSymbolSwipeDirection &&
         !LocalKeyboardInputPreferences.current.let { if (deleteKey) it.deleteSwipeReversed else it.reverseSymbolSwipe })
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     var flickPreview by remember { mutableStateOf<KeyFlickPreview?>(null) }
     var buttonBounds by remember { mutableStateOf(Rect(0f, 0f, 0f, 0f)) }
     val liveBounds = remember { LiveBounds() }
@@ -1362,9 +1355,10 @@ fun SwipeableIconKeyButton(
                 detectRepeatingKeyGestures {
                     RepeatingKeyActions(
                         onTap = { currentOnClick() },
-                        onPress = { isPressed = true; currentOnPress?.invoke() },
-                        onRelease = { isPressed = false; currentOnRelease?.invoke() },
+                        onPress = { keyDown = true; currentOnPress?.invoke() },
+                        onRelease = { keyDown = false; currentOnRelease?.invoke() },
                         onRepeat = currentOnLongClick?.let { { currentOnLongClick?.invoke(); Unit } },
+                        onLongPressOnce = currentOnLongPressOnce?.let { { currentOnLongPressOnce?.invoke(); Unit } },
                         onUp = (currentOnSwipeUp ?: currentOnSwipe)?.let {
                             { (currentOnSwipeUp ?: currentOnSwipe)?.invoke(); Unit }
                         },
@@ -1430,7 +1424,8 @@ fun SwipeableIconKeyButton(
                 fontWeight = FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
-                modifier = Modifier.offset(y = -hintOffset),
+                modifier = Modifier.offset(y = -hintOffset)
+                    .keyFace(LocalKeyboardInputPreferences.current.blindTyping && swipeText.singleOrNull()?.isDigit() == true),
                 fontFamily = keyLabelFontFamily
             )
         }

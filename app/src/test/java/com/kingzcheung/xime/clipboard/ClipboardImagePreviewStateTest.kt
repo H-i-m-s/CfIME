@@ -178,4 +178,16 @@ class ClipboardImagePreviewStateTest {
         assertTrue(state.offerScreenshot(newer, now + 6_000))
         assertEquals(newer, state.preview.value)
     }
+
+    @Test fun keptCopyIsNotOfferedAndItsDelayedResultDoesNotHideANewerCopy() {
+        val state = ClipboardImagePreviewState(null)
+        val kept = state.beginCopy("content://source/kept", now)!!
+        state.prepared(kept, image, now, kept = true)
+        assertNull(state.preview.value)
+        assertNull(state.beginCopy("content://source/kept", now))
+        val fresh = state.beginCopy("content://source/fresh", now + 1)!!
+        state.prepared(fresh, image, now + 1)
+        state.prepared(kept, image, now + 2, kept = true)
+        assertEquals(image, state.preview.value)
+    }
 }

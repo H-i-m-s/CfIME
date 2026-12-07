@@ -13,7 +13,7 @@ import java.io.File
  * 只看本机的短语表，不联网，不学习。多行短语不给（英文补全按一行替换，换不了行）。
  */
 internal object EnglishPhrases {
-    /** 设置键，默认关。 */
+    /** 设置键，默认关。上游 1.16.8 改成默认开（`getBoolean(PREF_KEY, true)`）：只认完整编码、排在原词后面，不打编码时不多给。 */
     const val PREF_KEY = "english_phrase_candidates"
 
     /** 候选栏最多给几条。 */
@@ -29,9 +29,23 @@ internal object EnglishPhrases {
     private fun isCodeLetter(c: Char) = c in 'a'..'z' || c in 'A'..'Z'
 
     /**
+     * 上游 1.16.8 的编码判定：字母开头、后面字母数字都算（`ok2` 这类带数字的编码）。
+     * 我们这边的短语表只收纯字母编码（见 [phrases]），所以这个判定只用在 [hasPrefix] 上。
+     */
+    private fun isEnglishCode(code: String) = code.firstOrNull()?.let(::isCodeLetter) == true &&
+        code.all { isCodeLetter(it) || it in '0'..'9' }
+
+    /** 上游 1.16.8：打的这一串还能接成某条短语的编码开头时（打数字要不要接着算这个词）才算数。 */
+    fun hasPrefix(code: String, phrases: List<DictEntry>): Boolean =
+        isEnglishCode(code) && phrases.any { it.code.startsWith(code, ignoreCase = true) }
+
+    /**
      * 编码以 [typed]（不分大小写）开头、且打够门槛的短语：按权重、再按表里的先后；和打的字母本身一样的不给。
      * 编码里的大写按小写比：存成 `HW` 的短语，打 `hw` 也命中。门槛 [minTyped] 按这条短语自己的编码长度算，
      * 见 [PhraseMatchPreferences.reached]。
+     *
+     * 上游 1.16.8 把这里改成只认整串编码（编码正好等于打的字母，不认开头），我们这边留着按开头对 + 用户自己调门槛这套，
+     * 门槛打全时就等于上游的行为，即下面那个两参的重载。
      */
     fun matching(typed: String, phrases: List<DictEntry>, minTyped: Int): List<String> {
         if (typed.isEmpty() || typed.any { it !in 'a'..'z' && it !in 'A'..'Z' }) return emptyList()
@@ -46,6 +60,10 @@ internal object EnglishPhrases {
             .sortedWith(compareBy<IndexedValue<DictEntry>>({ -(it.value.weight ?: 0) }, { it.index }))
             .map { it.value.word }.distinct().take(LIMIT)
     }
+
+    /** 上游 1.16.8 的调用形式（只认整串编码）：等价于门槛打全 [PhraseMatchPreferences.FULL]。 */
+    fun matching(typed: String, phrases: List<DictEntry>): List<String> =
+        matching(typed, phrases, PhraseMatchPreferences.FULL)
 
     /** 短语放在补全词前面（候选栏里原词仍是第一个）；重复的只留短语那条。 */
     fun merge(phrases: List<String>, completions: List<String>, limit: Int): List<String> =

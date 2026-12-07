@@ -47,7 +47,17 @@ import androidx.compose.ui.unit.Dp
 internal object SplitKeyboardGeometry {
     const val MIDLINE_UNITS = 5f
     const val MIN_GAP_FRACTION = 0.05f
+    /** 调节中向内拉到这里开始吸合，留给动画一段可见的行程。旧设置仍按原来的范围读取。 */
+    const val JOIN_GAP_FRACTION = 0.08f
     const val MAX_GAP_FRACTION = 0.6f
+    /** 从多窄的缝开始拖，都要再往里拖这么多（占键盘宽）才合拢。 */
+    const val JOIN_TRAVEL_FRACTION = 0.03f
+
+    /**
+     * 这次拖动拉到多窄开始合拢：一般是 [JOIN_GAP_FRACTION]；已存的缝本来就比它窄（0.05–0.08）时，
+     * 从起点再往里拖 [JOIN_TRAVEL_FRACTION] 才合拢，不会一碰就合上。
+     */
+    fun joinAt(startFraction: Float): Float = minOf(JOIN_GAP_FRACTION, startFraction - JOIN_TRAVEL_FRACTION)
     /** 自动缝宽的范围：窄屏仍留出两拇指之间的空隙，宽屏不把两半挤成两小块。 */
     const val AUTO_MIN_GAP_FRACTION = 0.12f
     const val AUTO_MAX_GAP_FRACTION = 0.4f
@@ -73,19 +83,42 @@ internal object SplitKeyboardGeometry {
         return MIN_GAP_FRACTION..usable.coerceIn(MIN_GAP_FRACTION, MAX_GAP_FRACTION)
     }
 
-    /** 自动缝宽：让每半的按键回到标定的实体键距；屏幕不够宽时只留最小可用缝。 */
-    fun defaultGap(widthDp: Float, gutterDp: Float, pitchDp: Float?): Float {
+    /**
+     * 宽 [widthDp] 的分体键盘居中铺在输入法窗口里时，竖折痕左右两块屏的宽（[FoldKeyboardGeometry.splitPanels]）；
+     * 不是折叠屏内屏、键盘没铺满窗口（悬浮）时为 null，一切照旧。
+     */
+    fun foldPanels(widthDp: Float, fold: KeyboardFold? = KeyboardFoldState.fold): Pair<Float, Float>? {
+        val current = fold ?: return null
+        val left = (current.windowWidth - widthDp) / 2f
+        return FoldKeyboardGeometry.splitPanels(current, left, left + widthDp)
+    }
+
+    /**
+     * 拖中缝内侧边时，缝宽（两半之外的全部空余）每像素变几倍：平常两边各让一半，是 2；
+     * 折叠屏两半居中在各自那块屏时，空余一半给中缝、一半给外侧留白，中缝的边只走四分之一，要 4 倍才跟手。
+     */
+    fun gapDragFactor(widthDp: Float): Float = if (foldPanels(widthDp) != null) 4f else 2f
+
+    /**
+     * 自动缝宽：让每半的按键回到标定的实体键距；屏幕不够宽时只留最小可用缝。
+     * 折叠屏内屏（[foldPanels] 不为 null）每半占较窄那块屏的 [FoldKeyboardGeometry.DEFAULT_HALF_PANEL_FRACTION]。
+     */
+    fun defaultGap(widthDp: Float, gutterDp: Float, pitchDp: Float?,
+        panels: Pair<Float, Float>? = foldPanels(widthDp)): Float {
         val range = gapRange(widthDp, gutterDp)
+        if (panels != null) return FoldKeyboardGeometry.defaultGap(widthDp, gutterDp, panels)
+            .coerceIn(range.start, range.endInclusive)
         val wanted = if (pitchDp == null || !pitchDp.isFinite() || pitchDp <= 0f) FALLBACK_GAP_FRACTION
             else (widthDp - 2f * gutterDp - 10f * pitchDp) / widthDp
         return wanted.coerceIn(AUTO_MIN_GAP_FRACTION, AUTO_MAX_GAP_FRACTION)
             .coerceIn(range.start, range.endInclusive)
     }
 
-    fun resolvedGap(saved: Float?, widthDp: Float, gutterDp: Float, pitchDp: Float?): Float {
+    fun resolvedGap(saved: Float?, widthDp: Float, gutterDp: Float, pitchDp: Float?,
+        panels: Pair<Float, Float>? = foldPanels(widthDp)): Float {
         val range = gapRange(widthDp, gutterDp)
         return saved?.takeIf { it.isFinite() && it > 0f }?.coerceIn(range.start, range.endInclusive)
-            ?: defaultGap(widthDp, gutterDp, pitchDp)
+            ?: defaultGap(widthDp, gutterDp, pitchDp, panels)
     }
 
     /** 键区（去掉外边距后）留给按键的宽度比例。 */
@@ -190,6 +223,8 @@ internal class SplitKeyboardGap {
     private var areaTop by mutableFloatStateOf(Float.NaN)
     /** 工具栏／候选栏也分到两侧时，中缝从栏顶开始；NaN 表示栏仍是整条。 */
     private var barTop by mutableFloatStateOf(Float.NaN)
+    /** 底部快捷按钮与滑动区共用的整行高度，单位 px。中缝只能让出这行上方的触摸。 */
+    private var footerHeightPx by mutableFloatStateOf(0f)
     /** 面板、候选展开等盖住字母键盘时，中缝不能再挖空它们。 */
     var exposed by mutableStateOf(true)
         private set
@@ -202,10 +237,20 @@ internal class SplitKeyboardGap {
         onChanged?.invoke()
     }
 
+    /** 只在吸合起点取一次，之后图层移动不会反过来改变这次的裁切范围。 */
+    fun joinRows(origin: Offset): List<Rect> =
+        rows.values.sortedBy { it.top }.map { it.translate(-origin) }
+
     fun reportBarTop(top: Float?) {
         val next = top ?: Float.NaN
         if (barTop == next || (barTop.isNaN() && next.isNaN())) return
         barTop = next
+        onChanged?.invoke()
+    }
+
+    fun updateFooterHeight(heightPx: Float) {
+        if (footerHeightPx == heightPx) return
+        footerHeightPx = heightPx
         onChanged?.invoke()
     }
 
@@ -256,6 +301,18 @@ internal class SplitKeyboardGap {
         onChanged?.invoke()
     }
 
+    /**
+     * 两半最外侧的边（窗口横坐标 px）：折叠屏两半居中在各自那块屏、外侧留白时才有，平常为 null（两半贴着键盘边）。
+     * 分到两侧的工具栏按它排，不把图标排进留白里。
+     */
+    var outerX by mutableStateOf<Pair<Float, Float>?>(null)
+        private set
+
+    fun updateOuter(value: Pair<Float, Float>?) {
+        if (outerX == value) return
+        outerX = value
+    }
+
     /** 卡片外侧圆角（像素）和上下两角是否圆；两半靠中缝的那侧照这个画圆角（GitHub #78）。 */
     private var cornerRadius by mutableFloatStateOf(0f)
     private var cornerTop by mutableStateOf(false)
@@ -304,7 +361,7 @@ internal class SplitKeyboardGap {
 
     /**
      * 中缝矩形：各行缝的公共部分，两半因此是两块矩形面板（键在面板内照常错位）。
-     * 上沿补到键区顶边，下沿补到 [bottom]（卡片底边，含底部留白）。
+     * 上沿补到键区顶边，下沿补到整宽底栏上沿；没有底栏时延伸至卡片底边 [bottom]。
      */
     fun hole(bottom: Float): Rect? {
         if (!exposed || filled || rows.isEmpty()) return null
@@ -314,7 +371,9 @@ internal class SplitKeyboardGap {
         if (right - left < 1f) return null
         val top = all.minOf { it.top }.let { if (areaTop.isNaN()) it else minOf(it, areaTop) }
             .let { if (barTop.isNaN()) it else minOf(it, barTop) }
-        return Rect(left, top, right, maxOf(all.maxOf { it.bottom }, bottom))
+        // 刚打开底栏时各行可能仍是上一帧的坐标，也不能把底栏的触摸交给后方应用。
+        val end = if (footerHeightPx > 0f) bottom - footerHeightPx else maxOf(all.maxOf { it.bottom }, bottom)
+        return if (end > top) Rect(left, top, right, end) else null
     }
 }
 
@@ -377,6 +436,7 @@ internal fun rememberCalibratedKeyPitchDp(): Float? {
 internal fun Modifier.clipSplitGapColumn(
     gapWindowX: Pair<Float, Float>?,
     gap: SplitKeyboardGap? = null,
+    topInsetPx: Float = 0f,
     origin: () -> Offset,
 ): Modifier =
     if (gapWindowX == null) this else drawWithContent {
@@ -385,7 +445,7 @@ internal fun Modifier.clipSplitGapColumn(
         if (cutout != null) {
             cutout.translate(Offset(-o.x, -o.y))
             clipPath(cutout, ClipOp.Difference) { this@drawWithContent.drawContent() }
-        } else clipRect(gapWindowX.first - o.x, 0f, gapWindowX.second - o.x, size.height, ClipOp.Difference) {
+        } else clipRect(gapWindowX.first - o.x, topInsetPx, gapWindowX.second - o.x, size.height, ClipOp.Difference) {
             this@drawWithContent.drawContent()
         }
     }
@@ -398,6 +458,8 @@ internal fun Modifier.clipSplitGapColumn(
 internal fun SplitGapRow(
     gapWindowX: Pair<Float, Float>,
     modifier: Modifier = Modifier,
+    /** 两半最外侧的边（窗口横坐标，[SplitKeyboardGap.outerX]）；给了就只排在两半上面，外侧留白空着。 */
+    outerWindowX: Pair<Float, Float>? = LocalSplitKeyboardGap.current?.outerX,
     left: @Composable (leftWidth: Dp, rightWidth: Dp) -> Unit,
     right: @Composable (leftWidth: Dp, rightWidth: Dp) -> Unit,
 ) {
@@ -407,9 +469,12 @@ internal fun SplitGapRow(
         val width = constraints.maxWidth.toFloat()
         val leftPx = if (originX.isNaN()) width / 2f else (gapWindowX.first - originX).coerceIn(0f, width)
         val rightStart = if (originX.isNaN()) width / 2f else (gapWindowX.second - originX).coerceIn(leftPx, width)
-        val leftDp = (leftPx / density).dp
-        val rightDp = ((width - rightStart) / density).dp
-        androidx.compose.foundation.layout.Box(Modifier.width(leftDp).fillMaxHeight()) { left(leftDp, rightDp) }
+        val leftStart = if (originX.isNaN() || outerWindowX == null) 0f else (outerWindowX.first - originX).coerceIn(0f, leftPx)
+        val rightEnd = if (originX.isNaN() || outerWindowX == null) width else (outerWindowX.second - originX).coerceIn(rightStart, width)
+        val leftDp = ((leftPx - leftStart) / density).dp
+        val rightDp = ((rightEnd - rightStart) / density).dp
+        androidx.compose.foundation.layout.Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(leftStart.toInt(), 0) }
+            .width(leftDp).fillMaxHeight()) { left(leftDp, rightDp) }
         androidx.compose.foundation.layout.Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(rightStart.toInt(), 0) }
             .width(rightDp).fillMaxHeight()) { right(leftDp, rightDp) }
     }

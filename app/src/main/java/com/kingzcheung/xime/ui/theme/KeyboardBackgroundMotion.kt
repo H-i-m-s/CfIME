@@ -352,7 +352,8 @@ internal fun rememberSystemAllowsBackgroundMotion(listen: Boolean): Boolean {
 
 /** 屏幕亮着没有（ACTION_SCREEN_ON/OFF）。只在动态背景开着时注册。 */
 @Composable
-private fun rememberScreenInteractive(): Boolean {
+// 我们这边原来是 private，只给本文件用；上游 1.16.8 新增的 [KeyboardGif] 也调它，所以改成 internal。
+internal fun rememberScreenInteractive(): Boolean {
     val context = LocalContext.current.applicationContext
     var on by remember(context) { mutableStateOf(screenInteractive(context)) }
     DisposableEffect(context) {

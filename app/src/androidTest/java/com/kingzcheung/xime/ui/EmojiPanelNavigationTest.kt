@@ -2,6 +2,8 @@ package com.kingzcheung.xime.ui
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.data.EmojiCategory
+import com.kingzcheung.xime.data.ExpressionPanelMemory
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.ui.keyboard.EmojiKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -38,13 +41,17 @@ class EmojiPanelNavigationTest {
     private val savedRecent = recentPrefs.getString(RecentUsageStore.KEY_RECENT_EMOJIS, null)
     // 切到颜文字页时它也会先看自己的记录：两个都清空，打开停在哪一页才是定的。
     private val savedKaomojiRecent = recentPrefs.getString(RecentUsageStore.KEY_RECENT_KAOMOJI, null)
+    // 上次看的那一页也记在这里（11-29 打开回到上次那页）：同样从空开始，结束后放回。
+    private val pageKeys = listOf(ExpressionPanelMemory.KEY_MODE, ExpressionPanelMemory.KEY_EMOJI_PAGE)
+    private val savedPages = pageKeys.associateWith { recentPrefs.getString(it, null) }
     @Before fun clearRecent() {
         recentPrefs.edit().remove(RecentUsageStore.KEY_RECENT_EMOJIS)
-            .remove(RecentUsageStore.KEY_RECENT_KAOMOJI).commit()
+            .remove(RecentUsageStore.KEY_RECENT_KAOMOJI).apply { pageKeys.forEach(::remove) }.commit()
     }
     @After fun restoreRecent() {
         recentPrefs.edit().putString(RecentUsageStore.KEY_RECENT_EMOJIS, savedRecent)
-            .putString(RecentUsageStore.KEY_RECENT_KAOMOJI, savedKaomojiRecent).commit()
+            .putString(RecentUsageStore.KEY_RECENT_KAOMOJI, savedKaomojiRecent)
+            .apply { savedPages.forEach { (key, value) -> putString(key, value) } }.commit()
     }
 
     @Test fun opensOnRecentWhenThereIsHistory() {
@@ -57,6 +64,45 @@ class EmojiPanelNavigationTest {
     @Test fun opensOnTheFirstBuiltinCategoryWhenRecentIsEmpty() {
         show(com.kingzcheung.xime.data.EmojiData.categories)
         rule.onNodeWithTag("emoji-category:1").assertIsSelected()
+    }
+
+    // 以下两条是上游 1.16.8 新增的用例，原样保留。
+    // 注意：searchButtonOpensSearchAndIsOnlyOnTheEmojiSide 吃上游的表情面板搜索入口（EmojiKeyboardLayout 的
+    // onOpenSearch 参数与 "emoji-search" 标签）。我们这边的面板只有 onSearchToggle，合并后的主源码若没带上
+    // 上游这一部分，这条会编译不过，需要主代理定是补上搜索入口还是调整这条用例。
+    @Test fun searchButtonOpensSearchAndIsOnlyOnTheEmojiSide() {
+        var opened = 0
+        categories.value = com.kingzcheung.xime.data.EmojiData.categories
+        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) { MaterialTheme {
+            EmojiKeyboardLayout(onEmojiSelect = {}, onBack = {}, backgroundColor = Color(0xFF211E29),
+                textColor = Color.White, accentColor = Color(0xFFCEB7F7), modifier = Modifier.size(400.dp, 184.dp),
+                onOpenSearch = { opened++ })
+        } } }
+        rule.onNodeWithTag("emoji-search").assertIsDisplayed().performClick()
+        org.junit.Assert.assertEquals(1, opened)
+        rule.onNodeWithTag("expression-kaomoji").performClick()
+        rule.onNodeWithTag("emoji-search").assertDoesNotExist()
+    }
+
+    @Test fun reopensOnTheLastBrowsedCategory() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_EMOJIS, "😀")
+        var shown by androidx.compose.runtime.mutableStateOf(true)
+        categories.value = com.kingzcheung.xime.data.EmojiData.categories
+        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) { MaterialTheme {
+            if (shown) EmojiKeyboardLayout(onEmojiSelect = {}, onBack = {}, backgroundColor = Color(0xFF211E29),
+                textColor = Color.White, accentColor = Color(0xFFCEB7F7), modifier = Modifier.size(400.dp, 184.dp))
+        } } }
+        rule.onNodeWithTag("emoji-category:0").assertIsSelected()
+        rule.onNodeWithTag("emoji-category:3").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("emoji-category:3").assertIsSelected()
+        shown = false
+        rule.waitForIdle()
+        shown = true
+        rule.waitForIdle()
+        // 有最近记录也回到上次那一页，不再回「最近使用」。
+        rule.onNodeWithTag("emoji-category:3").assertIsSelected()
     }
 
     private fun show(items: List<EmojiCategory>, width: Int = 400, height: Int = 184, bottomPadding: Int = 0,
@@ -78,6 +124,7 @@ class EmojiPanelNavigationTest {
         val categories = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
         // 顶部拆成两行：模式页签一行，分类条一行，内容区接在分类条底下。
+        // （上游口径：分类条在底部、正文键在右侧，量的是 selector 与 pages 的相对位置；这里按我们的两行布局。）
         org.junit.Assert.assertTrue(modes.top >= panel.top)
         org.junit.Assert.assertTrue(categories.top >= modes.bottom)
         org.junit.Assert.assertTrue(pages.top >= categories.bottom)
@@ -127,6 +174,7 @@ class EmojiPanelNavigationTest {
         rule.onNodeWithText("结果11").assertIsDisplayed()
     }
 
+    // 以下三条为本分支用例（上游把这一组改写成单一的 minimumPanelKeepsBottomCategoriesAndRightActionsInBothModes）。
     @Test fun theModeRowHoldsOnlyEmojiAndKaomojiAndSwitchesPages() {
         show(com.kingzcheung.xime.data.EmojiData.categories)
         val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
@@ -204,6 +252,8 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertTrue("Content keeps the larger share", pages.height >= 87f)
         org.junit.Assert.assertTrue("Content is taller than both control rows together",
             pages.height >= modes.height + bar.height)
+        // 上游口径不同：分类条在底部（pages.bottom == bar.top）、删除/换行在网格右侧，且要求内容至少 120f；
+        // 下面切到颜文字页后的那一段两边一致。
         rule.onNodeWithTag("expression-kaomoji").performClick()
         val kaomojiModes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
         val kaomojiBar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot

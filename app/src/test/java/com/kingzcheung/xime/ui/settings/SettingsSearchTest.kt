@@ -10,10 +10,48 @@ import androidx.compose.ui.text.TextRange
 class SettingsSearchTest {
     private fun titles(q: String) = searchSettings(q).map { it.title }
 
+    @Test fun portableSearchLeadsToTheJsonSection() {
+        for (q in listOf("跨端", "JSON", "选词记忆")) {
+            val entry = searchSettings(q).first { it.title == "跨端备份（JSON）" }
+            assertEquals(SettingsRoutes.Backup, entry.target)
+            assertEquals(entry.title, entry.anchor)
+        }
+    }
+
+    @Test fun gifSearchOpensTheImagePicker() {
+        assertTrue("用自己的图片" in titles("gif"))
+    }
+
+    @Test fun emojiReturnHasItsOwnSearchableSwitch() {
+        for (query in listOf("emoji", "表情锁定", "非锁定", "输入界面")) {
+            assertTrue(query, "选完 Emoji 自动返回" in titles(query))
+        }
+    }
+
+    @Test fun enterBehaviorAndPhoneShortcutFindTheSendSwitch() {
+        for (query in listOf("换行变空格", "回车变空格", "发送不了", "发不出去", "Ctrl+Enter")) {
+            assertTrue(query, "回车发送" in titles(query))
+        }
+    }
+
+    @Test fun oldKeyLightNamesPointToTheSingleLightingControl() {
+        for (query in listOf("按下亮起", "键内炫光", "仅亮灭", "按键反馈")) {
+            val entry = searchSettings(query).single { it.target == SettingsRoutes.KeyEffect && it.title == "键面光效" }
+            assertEquals("键面光效", entry.anchor)
+        }
+        assertTrue("键帽回弹" in titles("按键动效"))
+        assertFalse(SettingsSearchIndex.any { it.target == SettingsRoutes.KeyEffect && it.title in listOf("按下亮起", "键内炫光", "按键动效") })
+    }
+
     @Test fun layoutManagementIsReachableWithThePreviousName() {
         for (query in listOf("布局管理", "自定义布局", "布局排序")) {
             assertTrue(searchSettings(query).any { it.title == "布局管理" && it.target == SEARCH_TARGET_CUSTOM_LAYOUT })
         }
+    }
+
+    @Test fun candidateEmphasisIsSearchable() {
+        for (name in listOf("太黑", "首选词", "候选字", "字重", "加粗")) assertTrue(name, "突出显示选中词" in titles(name))
+        for (name in listOf("英文补全单词", "单词补全", "英文补全")) assertEquals(name, "英文补全建议", titles(name).first())
     }
 
     @Test fun everydayWordsFindTheSwitch() {
@@ -46,7 +84,8 @@ class SettingsSearchTest {
     @Test fun chineseAndEnglishInputItemsOpenTheirOwnPages() {
         val chinese = listOf("繁体输出", "生僻字", "日文汉字", "韩文汉字", "粤语字", "时间日期候选", "候选里显示表情", "打符号名出符号", "化学式", "希腊字母",
             "邻键纠错", "双拼邻键纠错", "九键按数字也模糊", "模糊音也用于双拼", "模糊音")
-        val english = listOf("网址、邮箱框自动切英文", "选词后自动加空格", "标点后自动加空格", "打 @ 时给邮箱后缀")
+        val english = listOf("网址、邮箱框自动切英文", "选词后自动加空格", "标点后自动加空格", "拼错时给正确的词", "单独的 i 改成 I",
+            "打 @ 时给邮箱后缀")
         for (title in chinese) SettingsSearchIndex.single { it.title == title }.let {
             assertEquals(title, SettingsRoutes.ChineseInput, it.target)
             assertEquals(title, "输入 › 语言与方案 › 中文输入", it.path)
@@ -125,6 +164,11 @@ class SettingsSearchTest {
         assertTrue("靠边停靠" in titles("扶窗"))
         assertTrue("游戏直通" in titles("打游戏"))
         assertTrue("游戏直通" in titles("WASD"))
+        assertTrue("鼠标侧键" in titles("鼠标"))
+        assertTrue("鼠标侧键" in titles("侧键"))
+        assertTrue("手柄操作" in titles("手柄"))
+        assertTrue("手柄操作" in titles("xbox"))
+        assertTrue("手柄操作" in titles("遥控器"))
         assertTrue("显示模式" in titles("夜间模式"))
         assertTrue("玻璃效果" in titles("毛玻璃"))
         assertTrue("卡片显示行数" in titles("剪切板"))
@@ -154,6 +198,8 @@ class SettingsSearchTest {
     @Test fun symbolNameCandidatesAreSearchable() {
         assertTrue("打符号名出符号" in titles("加号"))
         assertTrue("打符号名出符号" in titles("符号名"))
+        assertTrue("打符号名出符号" in titles("带圈数字"))
+        assertTrue("打符号名出符号" in titles("①"))
     }
 
     /** 「希腊字母」按字母名和说法能搜到。 */
@@ -200,6 +246,8 @@ class SettingsSearchTest {
         assertTrue("数字转阿拉伯数字" in titles("中文数字"))
         assertTrue("语音纠错" in titles("纠错"))
         assertTrue("语音纠错" in titles("同音字"))
+        assertTrue("数字后标点自动半角" in titles("数字 标点 半角"))
+        assertTrue("左右滑展开距离" in titles("左右滑 灵敏度"))
     }
 
     /** 11-09 反馈：按「取消候选按钮」「关闭候选按钮」找候选栏最左边的取消键，排第一。 */

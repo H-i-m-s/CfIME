@@ -143,8 +143,9 @@ object SpellingPatches {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(DOUBLE_PINYIN_RAW_PREEDIT_KEY, enabled).apply()
     }
 
+    /** 默认开（11-27 他：「用笔画显示的不是笔画 是拼音」）；以前手动关掉的存着 false，照旧显示字母。 */
     fun strokeGlyphPreedit(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, true)
     fun setStrokeGlyphPreedit(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(STROKE_GLYPH_PREEDIT_KEY, enabled).apply()
     }
@@ -156,9 +157,7 @@ object SpellingPatches {
      * 双拼辅助码（用户 11-15：很多人要辅助码，「先做出来个能用的」）：双拼 26 键打完拼音，点「辅」（打字时左下角的 Shift 键，
      * 实体键盘 `）再打这个字的形码，候选只留第一个字形码对得上的。默认关，关着时方案一点不改。
      * 用的是雾凇双拼方案里现成的辅码筛选（lua/search.lua，引导符 key_binder/search 就是 `，已在 speller/alphabet 里、
-     * 不在 initials 里）：那一行本来查的是部件拼音（radical_pinyin）。拆字配置已从构建产物里摘掉（见构建脚本的 withoutRadical），
-     * 出厂方案里不再有这一行，开了辅助码就把形码表那一道插在 uniquifier 前一位；用户自己改过、还留着旧行的方案照旧替换掉。
-     * 码表方案加进 schema/dependencies 一起编。
+     * 不在 initials 里）：本来查的是部件拼音（radical_pinyin），开了就换成这里选的形码表，码表方案加进 schema/dependencies 一起编。
      * 筛选是方案最后一道滤镜，纠错、模糊音、模型排序都在它前面照常做完，辅助码只从结果里挑，不进拼音解码。
      */
     const val AUX_CODE_KEY = "double_pinyin_aux_code"
@@ -203,9 +202,10 @@ object SpellingPatches {
     internal fun otherFullPinyinSchemas(rimeDir: File, known: Set<String>): List<String> = rimeDir.listFiles().orEmpty()
         .mapNotNull { file -> file.name.removeSuffix(".schema.yaml").takeIf { file.isFile && file.name.endsWith(".schema.yaml") } }
         .filter { id ->
-            id !in known && id !in CyimeInputDefaults.dependencies && InputProfiles.describe(id).let {
-                it.language == InputLanguage.CHINESE && it.scheme == InputScheme.PINYIN && it.layout.kind != LayoutKind.T9
-            }
+            id !in known && !CyimeInputDefaults.isDependency(id) && DoublePinyinSchemes.importedLayoutBase(id) == null &&
+                InputProfiles.describe(id).let {
+                    it.language == InputLanguage.CHINESE && it.scheme == InputScheme.PINYIN && it.layout.kind != LayoutKind.T9
+                }
         }.sorted()
 
     /**
@@ -222,7 +222,9 @@ object SpellingPatches {
      */
     internal fun doublePinyinLayoutVariants(rimeDir: File): List<String> = rimeDir.listFiles().orEmpty()
         .mapNotNull { file -> file.name.removeSuffix(".schema.yaml").takeIf { file.isFile && file.name.endsWith(".schema.yaml") } }
-        .filter { DoublePinyinScheme.splitLayoutVariant(it) != null }.sorted()
+        .filter { id -> DoublePinyinScheme.splitLayoutVariant(id)?.first?.let { base ->
+            DoublePinyinSchemes.isCustom(base) || DoublePinyinSchemes.find(base) != null
+        } == true }.sorted()
 
     /**
      * 双拼的 14 键版本（小鹤随应用内置，其余由键位表生成）：和合并键布局一样只写模糊音和简拼，模糊音排在最前，
@@ -234,9 +236,10 @@ object SpellingPatches {
     /** 模糊音设置据此提醒双拼用户打开「模糊音也用于双拼」。 */
     fun usingDoublePinyin(context: Context): Boolean {
         val id = SettingsPreferences.getCurrentSchema(context)
-        return id in doublePinyinSchemas(context) || DoublePinyinScheme.splitLayoutVariant(id) != null || DoublePinyinSchemes.isT9(id) || DoublePinyinSchemes.isK14(id)
+        return DoublePinyinSchemes.baseId(id) in doublePinyinSchemas(context)
     }
 
+    /** 现在用的是不是中文九键（全拼或双拼的九键）。 */
     fun usingNineKey(context: Context): Boolean = InputProfiles.describe(SettingsPreferences.getCurrentSchema(context))
         .let { it.language == InputLanguage.CHINESE && it.layout.kind == LayoutKind.T9 &&
             (it.scheme == InputScheme.PINYIN || it.scheme == InputScheme.DOUBLE_PINYIN) }
@@ -263,7 +266,6 @@ object SpellingPatches {
         val rawPreedit = doublePinyinRawPreedit(context)
         val strokeGlyphs = strokeGlyphPreedit(context)
         val typos = enabledTypos(context)
-        val auxCode = auxCode(context)
         val lead = TypoStrength.lead(context)
         val digit = TypoStrength.digit(context)
         var changed = false
@@ -273,27 +275,37 @@ object SpellingPatches {
                 // 三种都开着（默认）时不读方案文件：什么都不写，同以前。
                 listOf(fuzzyPart(schema, fuzzy) ?: return@write null) +
                     (if (typos.size == Typo.entries.size) emptyList<Part>() else typoParts(schema(), typos)) +
-                    Part(LEAD_BIAS, leadLines(schema, lead))
+                    Part(LEAD_BIAS, leadLines(schema, lead)) +
+                    Part(SymbolShortcodes.KEY, SymbolShortcodes.lines(schema()))
             } || changed
         }
-        // 导入、扩展里装的全拼方案（朙月拼音、18 键等）：设置页把它们当 26 键全拼，「邻键纠错」开关和强度滑条都能动，
-        // 但方案里没有纠错的键，引擎从来不纠（「按到旁边的键时也能出想打的词」做不到）。现在和模糊音一起补上纠错和强度；
-        // 开关关着时键盘不交键位表，引擎照样不纠。只给 26 键的（设置页也只对 26 键开这两个设置），17、18 键这类合并键方案不动。
-        // 打反、漏键这些错字开关是按自带方案调的，不动。
+        // 导入的 26 键全拼也用键盘实测的邻键表。合并键方案保留自己的拼写规则。
         for (id in otherFullPinyinSchemas(rimeDir, fullPinyin.toSet())) {
-            val correctionParts = if (InputProfiles.describe(id).layout.kind == LayoutKind.ALPHABETIC) importedCorrectionParts(lead) else emptyList()
+            val correctionParts = importedCorrectionParts(InputProfiles.describe(id).layout.kind, lead)
             changed = write(rimeDir, id) { schema ->
-                if (correctionParts.isEmpty()) listOf(fuzzyPart(schema, fuzzy) ?: return@write null)
-                else listOfNotNull(fuzzyPart(schema, fuzzy)) + correctionParts
+                val fuzzyRules = fuzzyPart(schema, fuzzy)
+                if (fuzzyRules == null && correctionParts.isEmpty()) return@write null
+                listOfNotNull(fuzzyRules) + correctionParts
             } || changed
         }
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
+        val particleRows by lazy {
+            runCatching { particlePhrases(File(rimeDir, "cyime_particle_shortcuts.yaml").readText()) }
+                .getOrDefault(emptyList())
+        }
         for (id in doublePinyinSchemas(context)) {
             changed = write(rimeDir, id) { schema ->
+                val scheme = DoublePinyinSchemes.find(id)
+                val shortcuts = if (scheme == null || scheme.ownLayout != null || schema().contains("cyime_particle_shortcuts:"))
+                    emptyList() else particleLines(scheme, particleRows, abbreviation)
                 listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null,
+                    Part("cyime_particle_shortcuts", shortcuts),
                     Part(CORRECTION, if (correction) listOf("\"$CORRECTION\": true") else emptyList()),
-                    Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList())) +
-                    auxCodeParts(if (auxCode == null) null else schema(), auxCode)
+                    Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList()),
+                    Part(SymbolShortcodes.KEY, SymbolShortcodes.lines(schema()))) +
+                    // 12-01 统一辅助码：形码不再靠方案里的 search.lua 筛（只能筛第一个字、整句被丢掉），改由输入法交给引擎
+                    // （AuxCodeController）；这里只把以前写进去的那几项清掉，方案恢复原样。
+                    auxCodeParts(null, null)
             } || changed
         }
         for (id in doublePinyinK14Schemas(context) + doublePinyinLayoutVariants(rimeDir)) {
@@ -301,7 +313,7 @@ object SpellingPatches {
                 listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null)
             } || changed
         }
-        // 笔画：关着（默认）时什么都不写，方案自己显示 h s p n z。
+        // 笔画：开着（默认）时编码换成 一丨丿丶乛；关掉时什么都不写，方案自己显示 h s p n z。
         changed = write(rimeDir, STROKE_SCHEMA) { _ -> strokeGlyphParts(strokeGlyphs) } || changed
         for (file in rimeDir.listFiles().orEmpty()) {
             if (!file.isFile || !file.name.endsWith(".schema.yaml")) continue
@@ -317,8 +329,7 @@ object SpellingPatches {
             changed = write(rimeDir, id) { schema ->
                 val lines = if (groups.isEmpty()) emptyList() else {
                     val algebra = algebraOf(schema()) ?: return@write null
-                    val near = if (doubleScheme == null) groups.flatMap { g -> g.rules.map { it.replaceFirst("derive/", "fuzz/") } }
-                        else NineKeyFuzzyReadings.doubleRules(doubleScheme, groups)
+                    val near = NineKeyFuzzyReadings.railRules(doubleScheme, groups)
                     algebraLines(nineKeyRules(algebra, groups, near, t9Digits))
                 }
                 listOf(Part(ALGEBRA, lines), Part("t9/left_panel_mode",
@@ -332,7 +343,7 @@ object SpellingPatches {
     /**
      * 九键的整张拼写规则。[near] 放在数字映射之后：只有点选读音传入字母时才查近音，普通数字不扩大词图。
      * [digits] 开着时再把各组派生排在最前（同 26 键全拼、双拼的位置），先派生出近音拼音再换成数字，按数字就模糊。
-     * 这一段也降权（fuzz，同 26 键）：原来写 derive，近音和打准的同权，只比词频。11 组全开时 526326 首选难道（k 当 l、
+     * 只有数字阶段降权（fuzz，同 26 键），左栏明确点选的同组读音等权：原来写 derive，近音和打准的同权，只比词频。11 组全开时 526326 首选难道（k 当 l、
      * l 当 n）不是看到，43632 首选很好不是很大；5638 个打对的词里 1855 个被近音抢了第一（11-29 云端回放）。
      */
     internal fun nineKeyRules(algebra: List<String>, groups: Set<Fuzzy>, near: List<String>, digits: Boolean): List<String> =
@@ -386,38 +397,21 @@ object SpellingPatches {
     private const val DEPENDENCIES = "schema/dependencies"
     /** 标记这个方案的辅助码开着、用的哪张表；输入法读它决定要不要把 ` 送进 Rime、Shift 键换不换成「辅」（RimeEngine.auxCodeActive）。 */
     internal const val AUX_CODE_MARK = "cyime_aux_code/table"
-    /**
-     * 旧方案里那一道查部件拼音的筛选。拆字配置已从构建产物里摘掉，出厂方案里没有它了，
-     * 现在只用于兼容用户自己改过、还留着这一行的方案（有它就换掉，没它就按 [AUX_ANCHOR] 插）。
-     */
+    /** 雾凇双拼方案原有的辅码筛选：查部件拼音。辅助码开着时换成形码表。 */
     internal const val RADICAL_SEARCH = "lua_filter@*search@radical_pinyin"
 
     /**
-     * 插辅码筛选的锚点：雾凇方案 filters 的最后一条，Rime 内置的去重滤镜。
-     * 方案里原来靠「有没有部件拼音那一道筛选」判断能不能开辅助码，而那一行已经被拆字配置的清理一起摘掉了，
-     * 再拿它当条件等于永远判假、辅助码静默关掉。换成 uniquifier 的理由：它是 Rime 自己的滤镜，不靠 lua 库，
-     * 比任何 lua 滤镜都稳；位置固定在最后，插在它前面正好保住「辅助码是最后一道」这个顺序。
-     */
-    private const val AUX_ANCHOR = "uniquifier"
-
-    /**
-     * 辅助码的三个补丁键。[schema] 为 null（辅助码关着）或方案里连 [AUX_ANCHOR] 都没有（自己改过的方案）时三个都不写，方案原样。
-     * 滤镜整张表照抄：还留着部件拼音那一道的方案把那一项换成形码表，没有的就插在 uniquifier 前一位，其余顺序不动。
-     * 依赖表照抄再加上码表方案（Rime 部署时编出码表），不要求依赖里还有拆字表。
+     * 辅助码的三个补丁键。[schema] 为 null（辅助码关着）或方案里没有雾凇的辅码筛选（自己改过的方案）时三个都不写，方案保持原样。
+     * 滤镜整张表照抄，只把部件拼音那一项换成形码表；依赖表照抄再加上码表方案（Rime 部署时编出码表）。
      */
     internal fun auxCodeParts(schema: String?, code: AuxCode?): List<Part> {
-        // 读不出来（没这个键、不是表）当空表：空表里没有锚点，下面直接判不可用。
-        val filters = schema?.let { stringListAt(it, "engine", "filters") }.orEmpty()
-        if (code == null || AUX_ANCHOR !in filters) {
-            return listOf(Part(FILTERS, emptyList()), Part(DEPENDENCIES, emptyList()), Part(AUX_CODE_MARK, emptyList()))
-        }
-        val auxFilter = "lua_filter@*search@${code.schemaId}"
-        val patched = if (RADICAL_SEARCH in filters) filters.map { if (it == RADICAL_SEARCH) auxFilter else it }
-        // 旧行没了（拆字配置不再随包）：插在锚点前一位，其余顺序不动。
-        else filters.toMutableList().apply { add(filters.indexOf(AUX_ANCHOR), auxFilter) }
+        val filters = schema?.let { stringListAt(it, "engine", "filters") }
+        val usable = code != null && filters != null && RADICAL_SEARCH in filters
+        if (!usable) return listOf(Part(FILTERS, emptyList()), Part(DEPENDENCIES, emptyList()), Part(AUX_CODE_MARK, emptyList()))
+        code!!
         val dependencies = stringListAt(schema!!, "schema", "dependencies").orEmpty()
         return listOf(
-            Part(FILTERS, listLines(FILTERS, patched)),
+            Part(FILTERS, listLines(FILTERS, filters!!.map { if (it == RADICAL_SEARCH) "lua_filter@*search@${code.schemaId}" else it })),
             Part(DEPENDENCIES, listLines(DEPENDENCIES, (dependencies.filterNot { it in AuxCode.schemaIds } + code.schemaId).distinct())),
             Part(AUX_CODE_MARK, listOf("\"$AUX_CODE_MARK\": ${code.id}")),
         )
@@ -449,17 +443,16 @@ object SpellingPatches {
     /** 原来的编码显示规则抄在这里：希腊字母（cyime_greek_letters.lua）按它把双拼键换回全拼再比对名字。 */
     internal const val DOUBLE_PINYIN_READING = "cyime_double_pinyin_reading"
     private const val CORRECTION = "translator/enable_correction"
+
     private const val NEIGHBOR_CORRECTION = "translator/cyime_neighbor_correction"
 
-    /**
-     * 导入的全拼方案的邻键纠错：打开纠错、用键盘量出来的键位（引擎建 NearSearchCorrector），强度按滑条写，
-     * 默认档和雾凇同一个值（纠正的词要比打出来的常见很多倍才排前面，打对的不被挤下去）。
-     */
-    internal fun importedCorrectionParts(lead: TypoStrength.Lead): List<Part> = listOf(
-        Part(CORRECTION, listOf("\"$CORRECTION\": true")),
-        Part(NEIGHBOR_CORRECTION, listOf("\"$NEIGHBOR_CORRECTION\": true")),
-        Part(LEAD_BIAS, listOf("\"$LEAD_BIAS\": ${lead.bias}")),
-    )
+    // 启用邻键表的能力，是否传入键位仍由键盘开关控制。write 会保留用户在托管区外指定的同名项。
+    internal fun importedCorrectionParts(layout: LayoutKind, lead: TypoStrength.Lead): List<Part> =
+        if (layout != LayoutKind.ALPHABETIC) emptyList() else listOf(
+            Part(CORRECTION, listOf("\"$CORRECTION\": true")),
+            Part(NEIGHBOR_CORRECTION, listOf("\"$NEIGHBOR_CORRECTION\": true")),
+            Part(LEAD_BIAS, listOf("\"$LEAD_BIAS\": ${lead.bias}")),
+        )
 
     /** 补丁里的一个键：[lines] 为空表示不写这个键。 */
     internal class Part(val key: String, val lines: List<String>)
@@ -487,6 +480,38 @@ object SpellingPatches {
         (listOf("abbrev/^([a-z]).*$/\$1#/") + listOf("zh", "ch", "sh").mapNotNull { initial ->
             scheme?.initials?.get(initial)?.let { key -> "abbrev/^$initial.+$/$key#/" }
         }) to listOf("xform/#$//")
+
+    internal fun particlePhrases(source: String): List<List<String>> {
+        val root = SchemaManager.yaml.parseToYamlNode(source) as? YamlMap ?: return emptyList()
+        val list = (root.node("common") as? YamlMap)?.node("phrases") as? YamlList ?: return emptyList()
+        return list.items.mapNotNull { (it as? YamlScalar)?.content?.trim()?.split(Regex("\\s+")) }
+            .filter { it.size >= 2 && it.drop(1).all { s -> s.isNotEmpty() && s.all { c -> c in 'a'..'z' } } }
+    }
+
+    /** 简拼关闭时只提已有的末音节补全。开启后按本方案键位补末声母、全声母两种短码。 */
+    internal fun particleLines(scheme: DoublePinyinScheme, phrases: List<List<String>>, abbreviation: Boolean): List<String> {
+        val rows = linkedSetOf<String>()
+        for (phrase in phrases) {
+            val syllables = phrase.drop(1)
+            val codes = syllables.mapNotNull(scheme::code)
+            if (codes.size != syllables.size) continue
+            fun add(keys: List<String>) {
+                rows += if (abbreviation) phrase.first() + " " +
+                    syllables.zip(keys).joinToString(" ") { (syllable, key) -> "$syllable:$key" }
+                else keys.joinToString("") + " " + phrase.first()
+            }
+            val lastInitial = syllables.last().take(1)
+            add(codes.dropLast(1) + if (abbreviation) lastInitial else codes.last().take(1))
+            if (abbreviation) {
+                add(syllables.map { it.take(1) })
+                add(syllables.map { scheme.initials[it.take(2)]?.toString() ?: it.take(1) })
+            }
+        }
+        if (rows.isEmpty()) return emptyList()
+        val kind = if (abbreviation) "encoded" else "exact"
+        return listOf("cyime_particle_shortcuts:", "  selected_tail: true", "  double_pinyin_tails: true", "  $kind:") +
+            rows.map { "    - " + quote(it) }
+    }
 
     /** 模糊音在最前（方案删掉的音节先删，见 [erasedFirst]），简拼规则夹在原有规则两头。 */
     internal fun doublePinyinLines(algebra: List<String>, fuzzy: Set<Fuzzy>, abbreviation: Pair<List<String>, List<String>>): List<String> =

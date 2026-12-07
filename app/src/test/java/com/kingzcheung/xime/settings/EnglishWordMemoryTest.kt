@@ -16,6 +16,21 @@ class EnglishWordMemoryTest {
     private fun words(dir: File) = File(dir, EnglishWordMemory.FILE_NAME).readLines()
 
     @Test
+    fun privateEnterDoesNotRestoreDemotedWordOrLearnSpelling() {
+        val dir = tempDir.root
+        EnglishWordMemory.demote(dir, "appointment")
+        val original = IncognitoState.manual
+        try {
+            IncognitoState.manual = true
+            EnglishWordMemory.remember(dir, "Appointment")
+            assertEquals(listOf("appointment"), File(dir, EnglishWordMemory.DEMOTED_FILE_NAME).readLines())
+            assertFalse(File(dir, EnglishWordMemory.FILE_NAME).exists())
+        } finally {
+            IncognitoState.manual = original
+        }
+    }
+
+    @Test
     fun remembersWordsAsTyped() {
         val dir = tempDir.root
         EnglishWordMemory.remember(dir, "Obsidian")
@@ -129,5 +144,16 @@ class EnglishWordMemoryTest {
     fun backupIncludesDeletedCandidateLists() {
         assertTrue(BackupManager.isRimePersonalFile("t9-suppressed-v1.txt"))
         assertTrue(BackupManager.isRimePersonalFile("cyime-hidden-candidates.txt"))
+    }
+
+    /** 刚点的英文联系人名字后面打标点、空格或数字：看的是同一个词，调用方据此不记（联系人不进英文记忆）。 */
+    @Test
+    fun endsWithWordSeesTheWordRememberTypedWouldTake() {
+        val contacts = setOf("McAdams")
+        assertTrue(EnglishWordMemory.endsWithWord("约了 McAdams，", contacts::contains))
+        assertTrue(EnglishWordMemory.endsWithWord("McAdams ", contacts::contains))
+        assertTrue(EnglishWordMemory.endsWithWord("McAdams12", contacts::contains))
+        assertFalse(EnglishWordMemory.endsWithWord("iPhone，", contacts::contains))
+        assertFalse(EnglishWordMemory.endsWithWord("，", contacts::contains))
     }
 }

@@ -27,7 +27,11 @@ data class CustomKeyboardLayout(
     /** Four staggered rows of single letters (6/7/6/7, Typewise): a honeycomb, not the ten-unit frame. */
     val honeycomb: Boolean get() = rows.map { it.size } == HONEYCOMB_ROWS
 
-    /** 这个键占几格：用户调过就按调过的，否则按字母数。 */
+    // 功能键只存宽度，不写进字母行，避免改变方案、编码和合并键。
+    fun supportsSideKey(key: String) = isSideKey(key) && rows.size == 3
+    fun sideWidth(key: String): Float? = if (supportsSideKey(key)) widths[key] else null
+
+    /** 字母区按键的相对宽度。 */
     fun widthOf(key: String): Float = widths[key] ?: key.length.toFloat()
     /**
      * 一排按键按原本的格数（10/9/7）等比缩放后的宽度：调宽一个键，同排其它键按比例让出，
@@ -40,9 +44,10 @@ data class CustomKeyboardLayout(
     }
     /** 调宽一个键，按 0.1 格取整并限制在可用的范围；调回默认宽度就删掉条目。 */
     fun withWidth(key: String, width: Float): CustomKeyboardLayout {
-        if (rows.none { key in it }) return this
-        val rounded = (width.coerceIn(MIN_WIDTH, MAX_WIDTH) * 10f).roundToInt() / 10f
-        return copy(widths = if (rounded == key.length.toFloat()) widths - key else widths + (key to rounded))
+        val side = supportsSideKey(key)
+        if (!width.isFinite() || (!side && rows.none { key in it })) return this
+        val rounded = (width.coerceIn(if (side) MIN_SIDE_WIDTH else MIN_WIDTH, MAX_WIDTH) * 10f).roundToInt() / 10f
+        return copy(widths = if (!side && rounded == key.length.toFloat()) widths - key else widths + (key to rounded))
     }
 
     fun valid(): Boolean {
@@ -180,7 +185,14 @@ data class CustomKeyboardLayout(
             val speller = Regex("(?ms)^speller:.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text)
                 ?: error("中文26键缺少拼写器配置")
             check(speller.value.contains("  algebra:")) { "中文26键缺少编码规则" }
-            text = text.replaceRange(speller.range, typoRulesAsFuzz(speller.value).trimEnd() + "\n" + mergedRules() + "\n")
+            // 上游 1.16.8 在拼写器里多加一行 cyime_exact_letters（合并键的精确字母），再跟一组 alias 派生：
+            // 最长全拼音节六个字母（如 zhuang），同一音节可以混用点按和精确字母。
+            val exact = MergedLetterSpelling(mergedGroups, MergedLetterSpelling.reservedKeys(speller.value))
+            val rules = typoRulesAsFuzz(speller.value).replaceFirst("speller:",
+                "speller:\n  cyime_exact_letters: \"${exact.aliases}\"")
+            // 最长全拼音节六个字母（如 zhuang），同一音节可以混用点按和精确字母。
+            val exactRules = exact.derives(0..5).joinToString("") { "    - \"$it\"\n" }
+            text = text.replaceRange(speller.range, rules.trimEnd() + "\n" + exactRules + mergedRules() + "\n")
             text = text.replace(Regex("(?m)^  prism:.*$"), "  prism: $id")
             if (!text.contains("  prism: $id")) text = text.replace("translator:\n", "translator:\n  prism: $id\n")
             val letters = "abcdefghijklmnopqrstuvwxyz"
@@ -211,6 +223,10 @@ data class CustomKeyboardLayout(
 
     companion object {
         const val EMPTY_SLOT = "_"
+        const val SHIFT = "@shift"
+        const val DELETE = "@delete"
+        const val MIN_SIDE_WIDTH = 0.8f
+        fun isSideKey(key: String) = key == SHIFT || key == DELETE
         /** 雾凇方案「v u 转换」的最后一条；它后面到拼写器结束都是「自动纠错」的拼错写法。 */
         internal const val TYPO_RULES_AFTER = "- abbrev/^(.*[A-Z].*)\$/\\L\$1/"
         /** 单键可调的最窄/最宽格数；再宽会挤压同排其它键的可点区域。 */
@@ -229,6 +245,7 @@ object CustomKeyboardLayouts {
     const val REVISION = "custom_keyboard_layout_revision"
     const val STATUS = "custom_keyboard_layout_status"
     private var cached: List<CustomKeyboardLayout> by mutableStateOf(emptyList())
+    internal val saved: List<CustomKeyboardLayout> get() = cached
     fun find(id: String) = cached.firstOrNull { it.id == id } ?: BuiltinLetterLayouts.find(id)
     /** 方案用的自建布局：布局自己的拼音方案，或双拼在这个布局上的版本（见 DoublePinyinSchemes.isOnLayout）。 */
     fun forSchema(id: String) = find(id) ?: DoublePinyinSchemes.layoutOf(id)?.let { cached.firstOrNull { layout -> layout.id == it } }
@@ -254,8 +271,13 @@ object CustomKeyboardLayouts {
                     buildMap {
                         saved?.keys()?.forEach { key ->
                             val width = saved.optDouble(key).toFloat()
-                            if (key in cells && width.isFinite() && width > 0f)
-                                put(key, width.coerceIn(CustomKeyboardLayout.MIN_WIDTH, CustomKeyboardLayout.MAX_WIDTH))
+                            if (width.isFinite() && width > 0f) {
+                                val side = migratedRows.size == 3 && CustomKeyboardLayout.isSideKey(key)
+                                if (side || key in cells) {
+                                    val min = if (side) CustomKeyboardLayout.MIN_SIDE_WIDTH else CustomKeyboardLayout.MIN_WIDTH
+                                    put(key, width.coerceIn(min, CustomKeyboardLayout.MAX_WIDTH))
+                                }
+                            }
                         }
                     }
                 } else emptyMap()

@@ -30,6 +30,25 @@ private fun mockContext(): Context {
 }
 
 class PersonalDictManagerTest {
+    @Test fun customMergedLayoutPhraseUsesItsActualKeysAndKeepsTheOriginalCode() {
+        val layout = CustomKeyboardLayout("custom_pinyin_test", "18键", listOf(
+            listOf("qw", "er", "t", "y", "u", "io", "p"),
+            listOf("as", "df", "g", "h", "jk", "l"), listOf("zx", "cv", "b", "n", "m")))
+        val table = requireNotNull(PersonalDictManager.keyedPhrases(layout.id, null, layout))
+        assertEquals(listOf("ok", "ij"), table.codes("ok"))
+        assertEquals(listOf("ok2", "ij2"), table.codes("ok2"))
+        assertEquals(setOf("ok2", "ij2"), PersonalDictManager.phraseDigitPrefixes(table.codes("ok2")))
+        val dir = createTempDir()
+        val source = File(dir, "custom_phrase.txt")
+        val original = "[OK]\tok\t90\n项目A2\tok2\t80\n"
+        source.writeText(original)
+        PersonalDictManager.writeKeyedPhrases(dir, table)
+        val entries = PersonalDictManager.parseStableDbEntries(File(dir, table.dictName + ".txt").readText())
+        assertTrue(entries.any { it.word == "[OK]" && it.code == "ij" })
+        assertTrue(entries.any { it.word == "项目A2" && it.code == "ij2" })
+        assertEquals(original, source.readText())
+    }
+
 
     @Test fun phraseEnterUsesItsOwnCodeWhenSeveralReadingsShareTheDigits() {
         val dir = java.nio.file.Files.createTempDirectory("t9-phrase-reading").toFile()
@@ -258,6 +277,31 @@ class PersonalDictManagerTest {
         val configs = schemas.associateWith { File(dir, "$it.custom.yaml").readText() }
         runBlocking { schemas.forEach { PersonalDictManager.ensureSchemaPack(context, it) } }
         for ((schema, config) in configs) assertEquals(config, File(dir, "$schema.custom.yaml").readText())
+    }
+
+    @Test
+    fun `my phrases work in zhuyin with the keys the daqian keyboard sends`() {
+        // 注音用户 11-29：注音不支持自定义短语。拼音码、注音码都换成大千键码另存一份，拼音条显示注音。
+        val context = mockContext()
+        val dir = File(context.filesDir, "rime").apply { mkdirs() }
+        File(dir, "cyime_zhuyin.schema.yaml").writeText("schema:\n  schema_id: cyime_zhuyin\n")
+        PersonalDictManager.saveCustomPhrases(context, entries = listOf(DictEntry("地址", "dz", 1),
+            DictEntry("你好", "ㄋㄏ", 1), DictEntry("电话1", "dh1", 1)))
+        runBlocking { PersonalDictManager.ensureSchemaPack(context, "cyime_zhuyin") }
+        val entries = PersonalDictManager.parseStableDbEntries(File(dir, "custom_phrase_zhuyin.txt").readText())
+        assertEquals(listOf("2y", "25"), entries.filter { it.word == "地址" }.map { it.code })
+        assertEquals(listOf("sc"), entries.filter { it.word == "你好" }.map { it.code })
+        // 带数字的拼音码在大千键盘上打不出来，不进副本；数字行本来就是注音键，不加数字编码规则。
+        assertTrue(entries.none { it.word == "电话1" })
+        val patch = File(dir, "cyime_zhuyin.custom.yaml").readText()
+        assertTrue(patch.contains("table_translator@custom_phrase"))
+        assertTrue(patch.contains("user_dict: custom_phrase_zhuyin"))
+        assertTrue(patch.contains("preedit_format: [\"xlit|"))
+        assertTrue(patch.contains("comment_format: [\"xlit|"))
+        assertTrue(!patch.contains("recognizer/patterns"))
+        // 再跑一遍不再改配置。
+        runBlocking { PersonalDictManager.ensureSchemaPack(context, "cyime_zhuyin") }
+        assertEquals(patch, File(dir, "cyime_zhuyin.custom.yaml").readText())
     }
 
     @Test

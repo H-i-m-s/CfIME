@@ -384,8 +384,9 @@ internal fun SetupWizardContent(
             }
             if (showSkipDetection) {
                 Text("已经在系统设置里启用、也能用 CfIME 打字，这里还是没变？有的手机读不到启用状态。",
+                    // 上游 1.16.8 的同一句是「部分设备无法读取启用状态。若已在系统设置中启用 CyIME 且可正常输入，可跳过此步骤。」
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onSkipDetection, modifier = Modifier.fillMaxWidth()) { Text("已经能用了，直接开始使用") }
+                TextButton(onClick = onSkipDetection, modifier = Modifier.fillMaxWidth()) { Text("跳过检测并开始使用") }
             }
         }
     }

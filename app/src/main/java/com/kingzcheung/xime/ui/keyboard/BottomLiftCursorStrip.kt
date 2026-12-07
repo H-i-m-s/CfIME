@@ -278,6 +278,17 @@ private fun BottomLiftActionButton(
     }
 }
 
+/**
+ * 整条底栏（共用底栏 [KeyboardBottomRow]）上的滑动移光标：左右两头各让出一个按钮宽，从按钮上起手的滑动归按钮自己。
+ * TODO(合并 1.16)：还没按调用方传进来的 [buttonsInRoot] 实际边界算（重排后按钮宽度会变）；
+ * 目前同 [BottomLiftSpacer]，按固定按钮宽排除。
+ */
+@Composable
+internal fun Modifier.bottomLiftCursor(
+    onCursorMove: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") buttonsInRoot: (() -> List<Rect>)? = null,
+): Modifier = rememberBottomLiftCursorModifier(true, BOTTOM_LIFT_BUTTON_WIDTH_DP.dp, onCursorMove)
+
 @Composable
 private fun rememberBottomLiftCursorModifier(
     cursorEnabled: Boolean,

@@ -16,9 +16,17 @@ internal class SelectedEnglishCompletion {
     private var delivering: Pick? = null
     private var spaceCommitted = false
 
-    fun arm(prefix: String, word: String, session: Long, caret: Int?, phrasesEnabled: Boolean) {
-        pending = if (caret != null && caret >= prefix.length && prefix.isNotEmpty() &&
-            word != prefix && word.startsWith(prefix, ignoreCase = true) && EnglishNextWords.key(word) != null)
+    fun accepts(prefix: String, word: String, spellingSuggestions: Boolean): Boolean {
+        if (prefix.isEmpty() || word == prefix || EnglishNextWords.key(word) == null) return false
+        if (word.startsWith(prefix, ignoreCase = true)) return true
+        // Other Latin-word candidates here come from spelling suggestions or user shortcuts.
+        // Shortcuts are checked against the selected code before offering a following word.
+        return spellingSuggestions && prefix.length >= 3 && prefix.all { it in 'a'..'z' || it in 'A'..'Z' }
+    }
+
+    fun arm(prefix: String, word: String, session: Long, caret: Int?, phrasesEnabled: Boolean,
+            spellingSuggestions: Boolean = false) {
+        pending = if (caret != null && caret >= prefix.length && accepts(prefix, word, spellingSuggestions))
             Pick(word, prefix.takeIf { phrasesEnabled }, session, caret + word.length - prefix.length) else null
     }
 

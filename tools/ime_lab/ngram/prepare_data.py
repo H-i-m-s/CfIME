@@ -12,10 +12,124 @@ import re
 from pathlib import Path
 
 HAN_RUN = re.compile(r"[㐀-䶿一-鿿〇]+")
+LATIN = re.compile(r"[A-Za-z]")
+FULLWIDTH = {c: c - 0xFEE0 for c in range(0xFF10, 0xFF5B) if chr(c - 0xFEE0).isalnum()}
+
+
+def is_mixed_word(text):
+    """A word of Han characters with Latin letters or digits in it (B站, T恤, 卡拉OK, 哆啦A梦), 2026-11-26."""
+    return bool(re.fullmatch(r"[㐀-䶿一-鿿〇A-Za-z0-9]+", text)) and bool(HAN_RUN.search(text)) and bool(LATIN.search(text))
+
+
+def mixed_matcher(path):
+    """Runs of Han characters that may contain the mixed words listed in path (first column; cn_en.txt,
+    data/cyime_mixed_word_counts.tsv). Before 2026-11-26 every run stopped at a Latin letter, so the model never
+    counted B站 or T恤 and a sentence with one could not be scored. A word matches in any letter case (b站 → B站)
+    and only where its letters are not part of a longer Latin word. Returns None without a list."""
+    if not path:
+        return None
+    words = {}
+    for line in open(path, encoding="utf-8"):
+        text = line.split("\t")[0].strip()
+        if text and not text.startswith("#") and is_mixed_word(text):
+            words.setdefault(text.lower(), text)
+    if not words:
+        return None
+    alt = []
+    for w in sorted(words.values(), key=len, reverse=True):
+        piece = re.escape(w)
+        if w[0].isascii(): piece = r"(?<![A-Za-z0-9])" + piece
+        if w[-1].isascii(): piece = piece + r"(?![A-Za-z0-9])"
+        alt.append(piece)
+    run = re.compile("(?:" + "|".join(alt) + r"|[㐀-䶿一-鿿〇])+", re.IGNORECASE)
+    word = re.compile("|".join(alt), re.IGNORECASE)
+
+    def runs(line):
+        out = []
+        for m in run.finditer(line.translate(FULLWIDTH)):
+            out.append(word.sub(lambda x: words[x.group(0).lower()], m.group(0)))
+        return out
+    return runs
+def load_english(path):
+    """English words from rime_ice en_dicts/en.dict.yaml (or any list: first column, # comments), 2026-11-26:
+    lowercase spelling -> the dictionary's spelling (the plain lowercase entry wins, as in cyime_mixed_input.lua).
+    Letters only, two or more, so a stray letter is never a word."""
+    words = {}
+    for line in open(path, encoding="utf-8"):
+        text = line.split("\t")[0].strip()
+        if re.fullmatch(r"[A-Za-z]{2,}", text):
+            key = text.lower()
+            if key not in words or text == key:
+                words[key] = text
+    return words
+
+
+def english_matcher(english_path, mixed_path=None):
+    """Like mixed_matcher(), and also common English words written next to Chinese (这个真nice, 开meeting), so the
+    model can compare an English reading with a Chinese one (nicesuoshanghaolema: nice锁上好了吗 against
+    你厕所上好了吗). Spaces are dropped except between two Latin letters or digits. An English word stays in a run
+    only in a group of at most two such words that touches Chinese, so English sentences in subtitles are not
+    counted as Chinese text; anything else Latin ends the run as before."""
+    english = load_english(english_path)
+    mixed = {}
+    if mixed_path:
+        for line in open(mixed_path, encoding="utf-8"):
+            text = line.split("\t")[0].strip()
+            if text and not text.startswith("#") and is_mixed_word(text):
+                mixed.setdefault(text.lower(), text)
+    alt = []
+    for w in sorted(mixed.values(), key=len, reverse=True):
+        piece = re.escape(w)
+        if w[0].isascii(): piece = r"(?<![A-Za-z0-9])" + piece
+        if w[-1].isascii(): piece = piece + r"(?![A-Za-z0-9])"
+        alt.append(piece)
+    token = re.compile(("(?P<mix>" + "|".join(alt) + ")|" if alt else "")
+                       + r"(?P<han>[㐀-䶿一-鿿〇]+)|(?P<lat>[A-Za-z]+)|(?P<sp> )|(?P<other>.)", re.IGNORECASE | re.S)
+    space = re.compile(r"(?<![A-Za-z0-9]) +| +(?![A-Za-z0-9])")
+
+    def runs(line):
+        toks = []  # (kind, text): han / en / break
+        for m in token.finditer(space.sub("", line.translate(FULLWIDTH))):
+            kind = m.lastgroup
+            if kind == "mix":
+                toks.append(("han", mixed[m.group(0).lower()]))
+            elif kind == "han":
+                toks.append(("han", m.group(0)))
+            elif kind == "lat":
+                w = english.get(m.group(0).lower())
+                toks.append(("en", w) if w else ("break", ""))
+            elif kind == "other":
+                toks.append(("break", ""))
+        i = 0
+        while i < len(toks):  # English groups: at most two words, touching Chinese
+            if toks[i][0] != "en":
+                i += 1
+                continue
+            j = i
+            while j < len(toks) and toks[j][0] == "en":
+                j += 1
+            touches = (i > 0 and toks[i - 1][0] == "han") or (j < len(toks) and toks[j][0] == "han")
+            if j - i > 2 or not touches:
+                for k in range(i, j):
+                    toks[k] = ("break", "")
+            i = j
+        out, cur = [], []
+        for kind, text in toks + [("break", "")]:
+            if kind == "break":
+                if any(k == "han" for k, _ in cur):
+                    out.append("".join(t for _, t in cur))
+                cur = []
+            else:
+                cur.append((kind, text))
+        return out
+    return runs
+
+
 TABLES = ("8105", "base", "ext", "tencent", "others")
 
 
-def corpus(source, output, exclude=None, holdout_sessions=0, holdout_output=None, seed="20261018"):
+def corpus(source, output, exclude=None, holdout_sessions=0, holdout_output=None, seed="20261018", mixed=None,
+           english=None):
     """LCCC dialogues (gzip JSONL, one utterance list per line) -> Han runs, one per line.
     exclude: file of sentences never to emit verbatim (evaluation items; see eval_exclude.py).
     holdout_sessions: that many dialogues, chosen by a salted hash of their position, go to
@@ -26,6 +140,8 @@ def corpus(source, output, exclude=None, holdout_sessions=0, holdout_output=None
         with open(exclude, encoding="utf-8") as lines:
             excluded = {line.strip() for line in lines if line.strip()}
     runs = utterances = chars = dropped = held = 0
+    find_runs = english_matcher(english, mixed) if english else (mixed_matcher(mixed) or HAN_RUN.findall)
+    keep_spaces = bool(english)
     holdout = open(holdout_output, "w", encoding="utf-8") if holdout_sessions and holdout_output else None
     with gzip.open(source, "rt", encoding="utf-8") as reader, open(output, "w", encoding="utf-8") as writer:
         for index, line in enumerate(reader):
@@ -48,7 +164,7 @@ def corpus(source, output, exclude=None, holdout_sessions=0, holdout_output=None
                 if not isinstance(utterance, str):
                     continue
                 utterances += 1
-                for run in HAN_RUN.findall(utterance.replace(" ", "")):
+                for run in find_runs(utterance if keep_spaces else utterance.replace(" ", "")):
                     if run in excluded:
                         dropped += 1
                         continue
@@ -92,16 +208,18 @@ def t2s_converter(opencc_dir):
     return convert
 
 
-def text(source, output, opencc_dir=None):
+def text(source, output, opencc_dir=None, mixed=None, english=None):
     """Plain text lines (e.g. OPUS OpenSubtitles mono, gzip) -> Han runs, one per line.
     Some files marked simplified are traditional: with opencc_dir they are converted."""
     runs = lines = chars = 0
     convert = t2s_converter(opencc_dir) if opencc_dir else (lambda s: s)
+    find_runs = english_matcher(english, mixed) if english else (mixed_matcher(mixed) or HAN_RUN.findall)
+    keep_spaces = bool(english)
     opener = gzip.open if str(source).endswith(".gz") else open
     with opener(source, "rt", encoding="utf-8", errors="replace") as reader, open(output, "w", encoding="utf-8") as writer:
         for line in reader:
             lines += 1
-            for run in HAN_RUN.findall(convert(line.replace(" ", ""))):
+            for run in find_runs(convert(line.rstrip("\n") if keep_spaces else line.replace(" ", ""))):
                 writer.write(run + "\n")
                 runs += 1
                 chars += len(run)
@@ -224,11 +342,41 @@ def wiki(source, output, opencc_dir, min_chars=2, max_chars=60):
     print(json.dumps({"source": str(source), "pages": pages, "kept": kept, "runs": runs, "chars": chars}))
 
 
-def vocab(dict_dir, output, max_len):
+# CyIME's own word tables next to cn_dicts/ (generated rime_ice dir). Without them the model's vocabulary missed words
+# the lexicon has (2026-11-23: 76 of 426 current phrases such as 显眼包、数字游民 were in the lexicon but not the model).
+OWN_TABLES = ("cyime_terms",)
+
+
+def vocab(dict_dir, output, max_len, drop_fragments=0, split_particles=None, keep=None, split_sentences=False,
+          english=None):
+    """drop_fragments N (experiment, 2026-11-24): leave out of the model's word list the dictionary entries that are
+    one of the N most frequent characters (8105 weights) joined to another word of the list (我就, 也是, 也打, 去喝,
+    我就去 = 我 + 就去; 了吧 at the end). The corpus is cut with this list, and with those entries in it the common
+    characters were almost never counted on their own, so text built from them scored as rare. The engine splits
+    words the model lacks into model words, so the dictionary itself is unchanged. CyIME's own tables are kept.
+
+    split_particles PATH (2026-11-24): also leave out every entry that is another entry of the list followed by a
+    sentence-final particle from PATH (app/data/sentence_final_particles.txt: 吗 吧 呢 嘛 啊…), so the particle is always
+    counted on its own. Before, 的吗/真的吗 were whole words while 的嘛 was cut 的+嘛, so at a sentence end the two
+    particles were counted in different ways and 嘛 won 失效的嘛 over 失效的吗.
+
+    keep PATH (2026-11-25): one word per line (# comments) added to the list like CyIME's own tables, presence only,
+    and never dropped by the two options above. First use: the x没x questions (做没做, 交没交作业), which the corpus
+    otherwise cut as 做|没做, so the model never counted 做 after 做没 and spelled them with rare words.
+
+    split_sentences (2026-11-26, needs split_particles): also leave out entries of 4+ characters that end in one of
+    those particles when the part before it can be cut into other entries of the list (伤好了吗 = 伤 + 好了 + 吗).
+    split_particles only catches 好吧 = 好 + 吧, where the part before is itself one entry. With 伤好了吗 as one word
+    the model scored it -16.5 against 上 + 好了吗 -18.9, so 你厕所上好了吗 lost even though, cut the same way, the
+    model prefers 上 by 4.5. Kept entries and CyIME's own tables stay."""
     counts = {}
-    for table in TABLES:
+    kept_tables = {}
+    paths = [(table, Path(dict_dir) / f"{table}.dict.yaml") for table in TABLES]
+    paths += [(table, Path(dict_dir).parent / f"{table}.dict.yaml") for table in OWN_TABLES
+              if (Path(dict_dir).parent / f"{table}.dict.yaml").is_file()]
+    for table, path in paths:
         body = False
-        for line in open(Path(dict_dir) / f"{table}.dict.yaml", encoding="utf-8"):
+        for line in open(path, encoding="utf-8"):
             if line.startswith("..."):
                 body = True
                 continue
@@ -239,14 +387,59 @@ def vocab(dict_dir, output, max_len):
             if not HAN_RUN.fullmatch(text) or len(text) > max_len:
                 continue
             weight = int(fields[-1]) if len(fields) >= 3 and fields[-1].isdigit() else 0
-            # ext/tencent carry a flat placeholder (100), not a frequency: presence only.
+            # ext/tencent carry a flat placeholder (100), not a frequency, and cyime_terms hand-set ranks: presence only.
             if table not in ("8105", "base"):
                 weight = 0
             counts[text] = max(counts.get(text, 0), weight)
+            if table in OWN_TABLES:
+                kept_tables[text] = True
+    for keep_path in ([keep] if isinstance(keep, str) else keep or []):
+        for line in open(keep_path, encoding="utf-8"):
+            text = line.strip().split("\t")[0]
+            if text and not text.startswith("#") and (HAN_RUN.fullmatch(text) or is_mixed_word(text)) and len(text) <= max_len:
+                counts.setdefault(text, 0)
+                kept_tables[text] = True
+    if english:  # 2026-11-26: see english_matcher(); presence only, never dropped
+        for text in load_english(english).values():
+            if len(text) <= max_len:
+                counts.setdefault(text, 0)
+                kept_tables[text] = True
+    dropped = 0
+    if drop_fragments > 0:
+        chars = sorted(((w, t) for t, w in counts.items() if len(t) == 1), reverse=True)
+        top = {t for _, t in chars[:drop_fragments]}
+        fragments = [t for t in counts if len(t) >= 2 and t not in kept_tables and (
+            (t[0] in top and t[1:] in counts) or (t[-1] in top and t[:-1] in counts))]
+        for t in fragments:
+            del counts[t]
+        dropped = len(fragments)
+    split = 0
+    split_sentence_entries = 0
+    if split_particles:
+        particles = {line.strip() for line in open(split_particles, encoding="utf-8")
+                     if line.strip() and not line.startswith("#")}
+        endings = [t for t in counts if len(t) >= 2 and t not in kept_tables
+                   and t[-1] in particles and t[:-1] in counts]
+        for t in endings:
+            del counts[t]
+        split = len(endings)
+        if split_sentences:
+            def cuttable(stem):
+                ok = [True] + [False] * len(stem)
+                for e in range(1, len(stem) + 1):
+                    ok[e] = any(ok[b] and stem[b:e] in counts for b in range(max(0, e - max_len), e))
+                return ok[-1]
+            sentences = [t for t in counts if len(t) >= 4 and t not in kept_tables
+                         and t[-1] in particles and cuttable(t[:-1])]
+            for t in sentences:
+                del counts[t]
+            split_sentence_entries = len(sentences)
     with open(output, "w", encoding="utf-8") as writer:
         for text, weight in counts.items():
             writer.write(f"{text}\t{weight}\n")
-    print(json.dumps({"words": len(counts), "with_counts": sum(1 for w in counts.values() if w > 0)}))
+    print(json.dumps({"words": len(counts), "with_counts": sum(1 for w in counts.values() if w > 0),
+                      "dropped_fragments": dropped, "split_particles": split,
+                      "split_sentence_entries": split_sentence_entries}))
 
 
 def readings(dict_dir):
@@ -324,21 +517,34 @@ if __name__ == "__main__":
     c = sub.add_parser("corpus"); c.add_argument("source"); c.add_argument("output")
     c.add_argument("--exclude", help="sentences never emitted verbatim (eval_exclude.py output)")
     c.add_argument("--holdout-sessions", type=int, default=0); c.add_argument("--holdout-output")
+    c.add_argument("--english-words", help="rime_ice en_dicts/en.dict.yaml: keep English words next to Chinese, "
+                   "see english_matcher()")
+    c.add_argument("--mixed-words", help="keep these Latin+Han words (B站, T恤) inside runs: see mixed_matcher()")
     t = sub.add_parser("text"); t.add_argument("source"); t.add_argument("output"); t.add_argument("--t2s")
+    t.add_argument("--mixed-words", help="as for corpus")
+    t.add_argument("--english-words", help="as for corpus")
     w = sub.add_parser("wiki"); w.add_argument("source"); w.add_argument("output"); w.add_argument("--t2s", required=True)
     v = sub.add_parser("vocab"); v.add_argument("dict_dir"); v.add_argument("output"); v.add_argument("--max-len", type=int, default=12)
+    v.add_argument("--drop-fragments", type=int, default=0, help="experiment: see vocab(); 0 keeps every entry")
+    v.add_argument("--split-particles", help="sentence-final particle list (app/data/sentence_final_particles.txt): see vocab()")
+    v.add_argument("--english-words", help="add these English words (en.dict.yaml), as for corpus")
+    v.add_argument("--split-sentences", action="store_true", help="with --split-particles: see vocab()")
+    v.add_argument("--keep", action="append", help="extra words to add and never drop, one per line (repeatable; "
+                   "Latin+Han words such as B站 allowed): see vocab()")
     d = sub.add_parser("dev"); d.add_argument("segmented"); d.add_argument("dict_dir"); d.add_argument("output_dir")
     d.add_argument("--count", type=int, default=400); d.add_argument("--min-chars", type=int, default=4)
     d.add_argument("--max-chars", type=int, default=12)
     d.add_argument("--raw", action="store_true", help="input is unsegmented Han runs; split by dictionary greedy match")
     args = parser.parse_args()
     if args.command == "corpus":
-        corpus(args.source, args.output, args.exclude, args.holdout_sessions, args.holdout_output)
+        corpus(args.source, args.output, args.exclude, args.holdout_sessions, args.holdout_output, mixed=args.mixed_words,
+               english=args.english_words)
     elif args.command == "text":
-        text(args.source, args.output, args.t2s)
+        text(args.source, args.output, args.t2s, args.mixed_words, args.english_words)
     elif args.command == "wiki":
         wiki(args.source, args.output, args.t2s)
     elif args.command == "vocab":
-        vocab(args.dict_dir, args.output, args.max_len)
+        vocab(args.dict_dir, args.output, args.max_len, args.drop_fragments, args.split_particles, args.keep,
+              args.split_sentences, args.english_words)
     else:
         dev(args.segmented, args.dict_dir, args.output_dir, args.count, args.min_chars, args.max_chars, args.raw)

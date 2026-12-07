@@ -7,6 +7,7 @@ object SettingsRoutes {
     /** 「已安装的方案」并直接开始选文件导入（语言与方案页的「导入方案」）。 */
     const val SchemaImport = "schema_import"
     const val DoublePinyin = "double_pinyin"
+    const val AuxCode = "aux_code"
     const val ChineseInput = "chinese_input"
     const val EnglishInput = "english_input"
     const val Market = "market"
@@ -23,6 +24,7 @@ object SettingsRoutes {
     const val LayoutDisplay = "layout_display"
     const val Dictionary = "dictionary"
     const val DictContribute = "dict_contribute"
+    const val TypoReport = "typo_report"
     const val CellDictionaries = "cell_dictionaries"
     const val Plugins = "plugins"
     const val PluginSettings = "plugin_settings"
@@ -36,6 +38,7 @@ object SettingsRoutes {
     const val Credits = "credits"
     const val ReleaseNotes = "release_notes"
     const val LogViewer = "log_viewer"
+    const val Feedback = "feedback"
     const val HandwritingTraining = "handwriting_training"
     const val HandwritingContribute = "handwriting_contribute"
     const val GlideContribute = "glide_contribute"
@@ -44,6 +47,7 @@ object SettingsRoutes {
     const val ClipboardGroups = "clipboard_groups"
     const val ClipboardPanel = "clipboard_panel"
     const val Backup = "backup"
+    const val WebDav = "webdav_sync"
     const val RimeFileBrowser = "rime_file_browser"
     const val KeyboardResize = "keyboard_resize"
     /** 「面板高度」：手写、剪贴板、表情等页面各自比主体键盘高多少。 */

@@ -200,6 +200,25 @@ class SplitKeyboardGeometryTest {
         assertTrue(gap.hole(300f) != null)
     }
 
+    @Test fun sharedFooterKeepsItsBackgroundAndTouchesWhileTheKeyGapStaysOpen() {
+        val gap = SplitKeyboardGap()
+        gap.reportRow(0, androidx.compose.ui.geometry.Rect(400f, 100f, 600f, 160f))
+        gap.reportRow(3, androidx.compose.ui.geometry.Rect(380f, 220f, 620f, 298f))
+        var changes = 0
+        gap.onChanged = { changes++ }
+        gap.updateFooterHeight(44f)
+        gap.updateFooterHeight(44f)
+        val expected = androidx.compose.ui.geometry.Rect(400f, 100f, 600f, 256f)
+        assertEquals(expected, gap.hole(300f))
+        assertEquals(expected, gap.touchHole(300f))
+        assertEquals(1, changes)
+        gap.updateFooterHeight(80f)
+        assertEquals(220f, gap.touchHole(300f)!!.bottom, 0f)
+        gap.updateFooterHeight(0f)
+        assertEquals(300f, gap.touchHole(300f)!!.bottom, 0f)
+        assertEquals(3, changes)
+    }
+
     /** 外层要不要离屏图跟着「这一刻挖不挖缝」走：填满、被面板盖住、没有分体时都不挖。 */
     @Test fun cutsKeyboardOnlyWhileAHoleIsCut() {
         val gap = SplitKeyboardGap()
@@ -237,5 +256,13 @@ class SplitKeyboardGeometryTest {
         gap.releaseTouches()
         assertEquals(hole, gap.touchHole(300f))
         assertEquals(4, changes)
+    }
+
+    /** 已存缝宽比吸合门槛还窄（0.05–0.08）：要再往里拖一段才合拢，不是一碰就合；宽缝照旧在 0.08 合拢。 */
+    @Test fun narrowSavedGapNeedsInwardTravelBeforeJoining() {
+        assertEquals(SplitKeyboardGeometry.JOIN_GAP_FRACTION, SplitKeyboardGeometry.joinAt(0.25f), 1e-6f)
+        assertEquals(SplitKeyboardGeometry.JOIN_GAP_FRACTION, SplitKeyboardGeometry.joinAt(0.11f), 1e-6f)
+        val start = SplitKeyboardGeometry.MIN_GAP_FRACTION + 0.01f
+        assertTrue(SplitKeyboardGeometry.joinAt(start) < start - 0.02f)
     }
 }

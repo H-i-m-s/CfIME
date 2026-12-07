@@ -468,7 +468,7 @@ private fun StrokeKeyboardContent(
                     .weight(NineGridFrame.SIDE_PANEL_ROWS)
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
-                    .then(keyGapLightSource(GapLightKind.NONE))
+                    .then(keyGapLightSource(GapLightKind.NONE, gamepad = false))
                     .then(symbolPanelShadowModifier)
                     .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                     .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
@@ -480,6 +480,7 @@ private fun StrokeKeyboardContent(
                     LazyColumn(
                         state = railState,
                         modifier = Modifier.fillMaxSize().testTag("stroke-side-symbols")
+                            .gamepadScrollRegion(railState, horizontal = false)
                             .railScrollIndicator(railState, keyTextColor.copy(alpha = 0.35f)),
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
@@ -679,8 +680,13 @@ private fun StrokeKeyboardContent(
                 shadowShapeRadius = shadowShapeRadius,
             )
             val cornerSymbolInput = LocalKeyboardInputPreferences.current.cornerSymbolInput
+            // 和九键共用合并回车，普通、合并两种模式都保留长按换行（#418、#801）。
+            val onEnterHold = enterLongPressNewline(enterKeyText, onGestureAction?.let { action ->
+                { action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND) }
+            })
             if (mergeZero) T9MergedEnterKey(
                 text = "确定", onClick = { onKeyPress("enter") },
+                onLongClick = onEnterHold,
                 // 往角标方向滑打 0，和 1～9 的上滑数字同一条路；关了「上下滑输入符号」就不接，键上也不画 0。
                 // 和九键一样，打着笔画时不接（那时原来的 0 键是「下一项」）。
                 onZero = if (cornerSymbolInput && !nextCandidate) ({ onKeyPress("0") }) else null,
@@ -693,10 +699,7 @@ private fun StrokeKeyboardContent(
             ) else ActionKeyButton(
                 text = "确定",
                 onClick = { onKeyPress("enter") },
-                // 「回车发送」开着、回车会发送时，长按回车换行，和 26 键、九键一样（#418 笔画用户在微信里换不了行）。
-                onLongClick = enterLongPressNewline(enterKeyText) {
-                    onGestureAction?.invoke(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND)
-                },
+                onLongClick = onEnterHold,
                 backgroundColor = specialKeyBackgroundColor,
                 textColor = specialKeyTextColor,
                 modifier = Modifier.weight(1f).testTag("stroke-enter-key"),
@@ -723,7 +726,8 @@ private fun StrokeSymbolItem(
     fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
     preserveWidth: Boolean = false,
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
@@ -731,7 +735,7 @@ private fun StrokeSymbolItem(
     // 面板样式与九键左栏（CandidateItem）一致：条目自身透明、按压时垫底层加深，
     // 圆角/阴影由外层面板统一负责
     BoxWithConstraints(
-        modifier = modifier
+        modifier = modifier.then(gamepadTarget(GamepadTargetKind.RAIL))
             .fillMaxWidth()
             .background(if (isPressed) frostedKeyColor(
                 backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
@@ -739,10 +743,10 @@ private fun StrokeSymbolItem(
             ) else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    isPressed = true
+                    keyDown = true
                     currentOnPress?.invoke()
                     tryAwaitRelease()
-                    isPressed = false
+                    keyDown = false
                     currentOnRelease?.invoke()
                 }, onTap = { currentOnClick() })
             },

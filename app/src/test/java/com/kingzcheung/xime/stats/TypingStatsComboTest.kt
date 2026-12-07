@@ -111,6 +111,8 @@ class TypingStatsComboTest {
 
     @Test
     fun shareTextHasOnlyBuiltInNamesAndNumbers() {
+        // 上游口径：分享不接 TypingStatsMode（三参 shareText）、应用名写「CyIME」、每行不带占比，
+        // 并且不到 100 字的那一行不列出来（打九键 5 字会被筛掉）。这里按我们的行为：四参分视图、CfIME、带占比、字少也列。
         val text = TypingStatsText.shareText(sampleStats(), "手机", "1.15.40", TypingStatsMode.ALL)
         assertEquals("""
             我的 CfIME 打字速度(手机)

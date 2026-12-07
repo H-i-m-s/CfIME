@@ -12,14 +12,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.indexOfLastPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.glide.GlideTracker
 
+/** 26 键字母键的拖动留给了键盘层（滑行或键盘上手写，12-04 三选一）：键自己不做上下滑，角标改长按。 */
 internal val LocalLetterGlide = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** 字母键的拖动走多远（键宽的倍数）才被键盘层接管；没走到抬手算点按。键盘上手写用 [KEYBOARD_HANDWRITING_CLAIM_KEYS]。 */
+internal val LocalLetterDragClaimKeys = androidx.compose.runtime.staticCompositionLocalOf { GlideTracker.MIN_SPAN_KEYS }
 
 /**
  * 滑行时手指走过的轨迹（键盘本地坐标），抬手即清空。
@@ -35,6 +46,21 @@ internal class GlideTrail {
     fun startGesture() { gesture++ }
 }
 
+internal data class GlideTrace(val xs: FloatArray, val ys: FloatArray, val ts: LongArray)
+
+/** 鼠标小幅起拖就应取消长按，仍须跨键才接管。按键与滑行必须用同一阈值。 */
+internal fun AwaitPointerEventScope.glideStartSlop(down: PointerInputChange): Float =
+    if (down.type == PointerType.Mouse) minOf(viewConfiguration.touchSlop, 2.dp.toPx())
+    else viewConfiguration.touchSlop
+
+/** 只跟随单独按住的鼠标主键。正常松开时按钮已经清空，系统取消的合成抬起已被消费。 */
+internal fun PointerEvent.allowsGlide(down: PointerInputChange, change: PointerInputChange = down): Boolean {
+    if (down.type != PointerType.Mouse) return true
+    if (change.type != down.type || change.isConsumed) return false
+    return if (change.pressed) buttons.isPrimaryPressed && buttons.indexOfLastPressed() == 0
+    else type == PointerEventType.Release && !buttons.areAnyPressed
+}
+
 /**
  * 滑行实时预览的后台识别：每笔一份（[gesture]），[english] 是这一笔开头取的英文上下文规则。
  * 同一时间只有一个 [job]；它在算或歇着时手指又动了就记 [moved]，算完歇够再按最新轨迹算一次。
@@ -44,7 +70,7 @@ internal class GlidePreviewJob {
         private set
     var job: kotlinx.coroutines.Job? = null
     var moved = false
-    var points: (() -> Pair<FloatArray, FloatArray>)? = null
+    var points: (() -> GlideTrace)? = null
     var english: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> GlideEnglishPreview)? = null
     /** 中文：这一笔开头取的前文，预览和抬手后按同一前文选编码。 */
     var left: String? = null
@@ -77,9 +103,9 @@ internal fun Modifier.glideTyping(
     letterGeometry: LetterGeometry?,
     rootOrigin: () -> Offset,
     trail: GlideTrail,
-    onTrace: (xs: FloatArray, ys: FloatArray) -> Unit,
+    onTrace: (GlideTrace) -> Unit,
     /** 确认为滑行后手指每移动一批调用一次（实时预览用），参数取当前整条轨迹（根坐标），只能在主线程调用。 */
-    onProgress: ((points: () -> Pair<FloatArray, FloatArray>) -> Unit)? = null,
+    onProgress: ((points: () -> GlideTrace) -> Unit)? = null,
     onEnd: (() -> Unit)? = null,
 ): Modifier {
     // 回调每次重组都会换新，不能作为 pointerInput 的 key，否则正在进行的滑行会被打断。
@@ -97,10 +123,11 @@ internal fun Modifier.glideTyping(
         while (next != null) {
             val down: PointerInputChange = next ?: break
             next = null
+            if (!currentEvent.allowsGlide(down)) break
             val keys = letterGeometry.snapshot()
             if (keys.size < 26) break
             val origin = currentOrigin()
-            val tracker = GlideTracker(keys, viewConfiguration.touchSlop,
+            val tracker = GlideTracker(keys, glideStartSlop(down),
                 down.position.x + origin.x, down.position.y + origin.y, down.uptimeMillis, holdMs)
             val local = arrayListOf(down.position)
             var traced = false
@@ -118,6 +145,10 @@ internal fun Modifier.glideTyping(
                         next = awaitNextDown(event)
                         break
                     }
+                    if (!event.allowsGlide(down, change)) {
+                        change.consume()
+                        break
+                    }
                     // 抬手也是最后一个轨迹点：短滑行可能在这里才到达相邻字母。
                     // 历史采样必须用各自的时刻，不能把整批都算成最后一刻。
                     change.historical.forEach { sample ->
@@ -131,11 +162,12 @@ internal fun Modifier.glideTyping(
                         if (tracker.claimed) {
                             change.consume()
                             traced = true
-                            val xs = tracker.xs(); val ys = tracker.ys(); val ts = tracker.ts()
-                            trail.lastTraceTs = ts
+                            val trace = GlideTrace(tracker.xs(), tracker.ys(), tracker.ts())
+                            // 抬手这一刻的时刻表留着（26 键根坐标那条跟手轨迹要给九键/手写算停留，见 KeyboardLayout）。
+                            trail.lastTraceTs = trace.ts
                             // 「贡献滑行轨迹」页开着时才有人收，平时直接返回。
-                            com.kingzcheung.xime.glide.GlideSampleRecorder.record("qwerty", keys, xs, ys, ts)
-                            currentOnTrace(xs, ys)
+                            com.kingzcheung.xime.glide.GlideSampleRecorder.record("qwerty", keys, trace.xs, trace.ys, trace.ts)
+                            currentOnTrace(trace)
                         } else next = awaitNextDown(event)
                         break
                     }
@@ -143,7 +175,7 @@ internal fun Modifier.glideTyping(
                         if (trail.points.isEmpty()) trail.startGesture()
                         change.consume()
                         trail.points = local.toList()
-                        currentOnProgress?.invoke { tracker.xs() to tracker.ys() }
+                        currentOnProgress?.invoke { GlideTrace(tracker.xs(), tracker.ys(), tracker.ts()) }
                     }
                 }
             } finally {

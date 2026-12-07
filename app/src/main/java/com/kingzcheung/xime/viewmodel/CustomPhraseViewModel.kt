@@ -269,6 +269,25 @@ class CustomPhraseViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /** 导出我的短语：和导入同一种格式（[com.kingzcheung.xime.settings.PhraseImport.export]），再导入能原样还原。 */
+    fun exportPhrases(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val entries = _uiState.value.entries
+            val ok = withContext(Dispatchers.IO) {
+                val text = com.kingzcheung.xime.settings.PhraseImport.export(entries) { entry ->
+                    placeOf(entry.word, entry.code)
+                }
+                runCatching {
+                    context.contentResolver.openOutputStream(uri, "wt")
+                        ?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+                }.getOrDefault(false)
+            }
+            _uiState.update {
+                it.copy(importMessage = if (ok) "已导出 ${entries.size} 条短语" else "无法写入文件")
+            }
+        }
+    }
+
     /**
      * 编辑这一组：编码以框里填的为准（覆盖，不是并集）。框里清空就变成无编码短语，搬进旁挂文件；
      * 原来无编码的填上编码就搬进短语表。权重按一个值写到这一组的每一行，固定位写到每个编码上。

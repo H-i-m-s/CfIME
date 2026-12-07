@@ -94,6 +94,37 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
         !service.uiState.value.inputTarget.isInternal
 
+    /** 号码框里正在打的字母编码（给对得上的短语用）；空表示没在打。 */
+    private var fieldPhraseCode = ""
+
+    /** 号码框：电话框，和提示字、字段名像填手机号的数字框。 */
+    private fun isNumberEntryField(): Boolean {
+        val field = service.editorInputPolicy.field
+        if (field.kind == EditorFieldPolicy.Kind.PHONE) return true
+        if (field.kind != EditorFieldPolicy.Kind.NUMBER) return false
+        val info = service.currentInputEditorInfo
+        return DigitPhrases.namesPhone(info?.hintText, info?.fieldName)
+    }
+
+    /** 号码框空着时把号码短语交给候选栏（空框一弹出就给，见 EditorInputPreparation）。 */
+    internal fun offerEmptyFieldPhrases(phrases: List<com.kingzcheung.xime.settings.DictEntry>) {
+        fieldPhraseCode = ""
+        if (phrases.isEmpty() || !usesDirectFieldInput || service.hasHardwareKeyboard || service.isSecretEditor()) return
+        if (!isNumberEntryField()) return
+        val state = service.candidateState.value
+        if (state.isShowingRecentClipboard || state.isComposing || state.associationCandidates.isNotEmpty()) return
+        val ic = service.currentInputConnection ?: return
+        val empty = runCatching {
+            ic.getTextBeforeCursor(1, 0).isNullOrEmpty() && ic.getTextAfterCursor(1, 0).isNullOrEmpty()
+        }.getOrDefault(false)
+        if (!empty) return
+        val field = service.editorInputPolicy.field
+        val words = DigitPhrases.forEmptyField(phrases) { field.typedLiteral(it) == it }
+        if (words.isEmpty()) return
+        service.predictionManager.invalidatePendingPredictions()
+        service.candidateState.value = state.copy(associationCandidates = words, fieldPhrases = words)
+    }
+
     /**
      * 没在打字时的回车、Shift+回车、Ctrl+回车，所有入口同一规则（[EnterKeyAction]）：键面写什么就做什么，
      * Shift+回车换行，Ctrl+回车发送。换行直接上屏 "\n"，不发模拟回车键，聊天软件不会把它当实体键盘的回车发出去（用户 11-03）。
@@ -850,6 +881,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return true
     }
 
+    /**
+     * 打单词时把标点/数字接进这个词（[ImeTextCommit] 的入口）：撇号和马来语连字符走 [commitWordApostrophe]，
+     * 英文短语编码里的数字本分支还没有前缀表，不接（返回 false，数字照常上屏）。
+     * TODO(合并 1.16)：英文短语编码（dz1 这类）的数字还没接进来。
+     */
+    internal suspend fun commitWordContinuation(mark: String): Boolean = commitWordApostrophe(mark)
+
     /** 实体键盘：中文、没在打字、光标前是数字时，. , : 照半角上屏（#527、#548）。 */
     private suspend fun keepsDigitSeparatorHalfWidth(key: String): Boolean =
         !service.uiState.value.isAsciiMode && service.t9PartialSegments.isEmpty() &&
@@ -1003,6 +1041,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (state.inputTarget.isInternal || service.editorInputPolicy.field.scoped || service.isSecretEditor() ||
             service.isTerminalEditor() || service.textCommit.isJapaneseProfile()) return false
         return englishSentenceStart(service, service.editorConnection(),
+            service.currentInputEditorInfo?.inputType ?: 0,
             wordStart = service.candidateState.value.pendingEnglishText.isEmpty())
     }
 
@@ -3417,6 +3456,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         )
     }
 
+    // 局部改字点候选时那次改动的归属：只认同一个引擎版本，不转给后来的候选刷新。
+    private var localEdit: Pair<Long, SentenceEditSession>? = null
+
+    /** 句子里改了某个字的读音（[ImeSentenceEditor]）、接着点候选时把那次改动记下，上屏对得上才学习。 */
+    internal fun rememberLocalEdit(revision: Long, owner: SentenceEditSession) {
+        localEdit = if (owner.t9SameReading || service.isSecretEditor() ||
+            com.kingzcheung.xime.settings.IncognitoState.active || service.uiState.value.inputTarget.isInternal) null
+            else revision to owner
+    }
+
     suspend fun selectCandidateAsync(index: Int, expandedCandidate: RimeCandidate? = null, snapshot: CandidateState = service.candidateState.value) {
         InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
         if (usesDirectFieldInput) return
@@ -3486,6 +3535,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         } else {
             false
         }
+
+        // 局部改字后点候选：那次改动的归属一次性用掉，不转给后来的候选刷新。
+        // TODO(合并 1.16)：上游在这条路上还接一步「按改过的句子配一次读音」（editedPairs + learnEditedPairs）；
+        // 本分支的改字学习已经由 ImeSentenceEditor 经 SentenceEditPairLearning 记过，再走原生会重复学一遍，
+        // 所以这里只清归属、不接原生配读。
+        localEdit = null
 
         // T9：跳过 service.rimeEngine.selectCandidate，消费已由 T9 处理器（t9_processor）
         // 独立完成。selectCandidate 会遗留 [confirmed, phony] 残留 composition 状态，

@@ -46,22 +46,29 @@
     native <methods>;
 }
 
-# 九键键盘的组合函数钉住，不让 R8 把里面的 lambda 内联进来。
+# ---- 寄存器上限：钉住大函数，不让 R8 把 lambda 内联进来 ----
 # dex 指令的寄存器号只有 8 位，单个方法最多用 v0-v255；内联得越多寄存器越吃紧，
 # 越过 255 后打包器会把第 256 号寄存器写进只认 8 位的指令，ART 字节码校验不通过，输入法进程直接崩。
-# 这里属于预防：当前正式包里该函数是 238 个寄存器，距上限还有 17。
-# 钉住不等于永久安全，函数继续长照样会再撞线，接近 245 时先拆函数，别指望这条规则兜底。
+# 11-30 那个正式包就是这么崩的：九键主体被内联到 257 个寄存器，最后一个参数落在 v256，
+# R8 写进只有 8 位的指令时 256 截成了 v0，ART 报「register v0 has type Float but expected Integer」，
+# 整个九键布局类加载不了。钉住后 lambda 留在外面，方法体照常优化、照常裁剪。
+# 钉住不等于永久安全：函数继续长照样会再撞线，接近 245 时先拆函数，别指望这条规则兜底。
 -keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.T9KeyboardLayoutKt {
     *** T9KeyboardContent*(...);
 }
 
-# 键盘主体拆出来的组合函数，同样钉住，不让 R8 再内联回父方法。
-# 拆了不钉住等于没拆：第一次拆分后实测，五段里只有留白按钮独立成方法（父方法 313 降到 282），
-# 另外四段全被内联回去。钉住之后父方法才能继续往下降。
+# 键盘主体拆出来的组合函数同样钉住，不让 R8 再内联回父方法。
+# 拆了不钉住等于没拆：第一次拆分后实测，五段里只有留白按钮独立成方法，其余四段全被内联回去。
+# 上游 12-01 又加了下方的按钮排，内容 lambda 到了 261 个寄存器（上一个包 252），
+# 把那一排的外壳挪成单独的宿主函数后还有 257，所以键盘主体和它的 lambda 一并钉住。
 -keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.KeyboardViewKt {
+    *** KeyboardView*(...);
     *** KeyboardBottomLiftStrip(...);
     *** KeyboardQuickSendFormArea(...);
     *** KeyboardToolPanelArea(...);
     *** KeyboardClipboardSearchArea(...);
-    *** KeyboardDeployOverlay(...);
+    *** KeyboardBottomRowHost*(...);
+    *** KeyboardVoiceNoticeLayer*(...);
+    *** KeyboardSchemePreparingLayer*(...);
+    *** KeyboardDeployOverlay*(...);
 }

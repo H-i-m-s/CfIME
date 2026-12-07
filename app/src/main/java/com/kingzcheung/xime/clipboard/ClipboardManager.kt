@@ -416,6 +416,24 @@ class ClipboardManager private constructor(private val context: Context) {
     val quickSendItems: StateFlow<List<ClipboardItem>> = _quickSendItems.asStateFlow()
 
     private val historyWindow = MutableStateFlow(HISTORY_PAGE)
+    // 只标记已写入本机历史的普通复制。面板补读和 Room 更新可以任意先后，不另存剪贴板正文。
+    private val _pendingBoardCopy = MutableStateFlow<Long?>(null)
+    internal val pendingBoardCopy = _pendingBoardCopy.asStateFlow()
+    internal fun acknowledgeBoardCopy(timestamp: Long) {
+        _pendingBoardCopy.compareAndSet(timestamp, null)
+    }
+
+    internal var boardPosition: ClipboardBoardPosition? = null
+        private set
+
+    internal fun rememberBoardPosition(position: ClipboardBoardPosition) {
+        boardPosition = position
+    }
+
+    /** 关闭时仍释放旧页，重新打开时只读到上次浏览过的范围。 */
+    internal fun restoreHistoryWindow(size: Int) {
+        historyWindow.value = maxOf(HISTORY_PAGE, minOf(size, _unpinnedCount.value))
+    }
     private val _room = MutableStateFlow(ClipboardRoom())
     /** Stored size against what this device can hold; full means new copies are not saved. */
     internal val room: StateFlow<ClipboardRoom> = _room.asStateFlow()
@@ -788,7 +806,7 @@ class ClipboardManager private constructor(private val context: Context) {
     private fun updateRecentItems() {
         val now = System.currentTimeMillis()
         val cutoff = now - 10 * 1000L
-        _recentItems.value = _clipboardItems.value.filter { it.timestamp >= cutoff }
+        _recentItems.value = _clipboardItems.value.filter { !it.isKept && it.timestamp >= cutoff }
     }
 
     private fun deserializeItems(json: String): List<ClipboardItem> {
@@ -879,7 +897,11 @@ class ClipboardManager private constructor(private val context: Context) {
                 val same = dao.findSameText(text)
                 val needsRoom = same == null || (same.fromDevice && !same.isPinned)
                 if (needsRoom && !hasRoomFor(text, key)) return@launch
-                dao.upsert(text, now, key, sensitive = sensitive)
+                dao.upsert(text, now, key, sensitive = sensitive).also {
+                    if (!sensitive && same?.isPinned != true && same?.grouped != true) {
+                        _pendingBoardCopy.value = now
+                    }
+                }
             }
             // A new record: the oldest history beyond 「数量上限」 makes way (fixed and grouped ones stay).
             if (added) trimHistory()
@@ -1011,22 +1033,24 @@ class ClipboardManager private constructor(private val context: Context) {
         addPinnedText(text, code)
     }
 
-    /**
-     * [groupId]: added from that group's tab, the record goes into the group and is not fixed (a group
-     * keeps its records without moving them to the top); otherwise it is a fixed record.
-     */
+    /** 新增到「收藏」同时固定。其他自建分组仍然只分组，分类页新增只固定。 */
     fun addPinnedText(text: String, code: String = "", groupId: String? = null) {
-        if (text.isBlank() || !ClipboardCapacity.fitsRow(text)) return
-        scope.launch {
+        scope.launch { savePinnedText(text, code, groupId) }
+    }
+
+    internal suspend fun savePinnedText(text: String, code: String, groupId: String?): ClipboardDraftSaveResult =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (text.isBlank()) return@withContext ClipboardDraftSaveResult.EMPTY_TEXT
+            if (!ClipboardCapacity.fitsRow(text)) return@withContext ClipboardDraftSaveResult.TOO_LONG
             clipboardPinsReady.await()
             val key = searchKey(text)
             // Text already saved is fixed (or grouped) in place and needs no room.
-            if (dao.findSameText(text) == null && !hasRoomFor(text, key)) return@launch
+            if (dao.findSameText(text) == null && !hasRoomFor(text, key)) return@withContext ClipboardDraftSaveResult.FULL
             val now = System.currentTimeMillis()
             if (groupId == null) dao.addPinned(text, code.trim(), now, key)
-            else ClipboardGroupStore.getInstance(context).assign(setOf("text:${dao.addToGroup(text, code.trim(), now, key)}"), groupId)
+            else ClipboardGroupStore.getInstance(context).addText(dao, groupId, text, code.trim(), now, key)
+            ClipboardDraftSaveResult.ACCEPTED
         }
-    }
 
     fun copyToSystemClipboard(text: String) {
         val clip = ClipData.newPlainText("kime_clipboard", text)

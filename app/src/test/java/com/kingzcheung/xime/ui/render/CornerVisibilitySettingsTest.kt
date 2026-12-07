@@ -55,15 +55,18 @@ class CornerVisibilitySettingsTest {
         rule.setContent {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.requiredSize(width.dp, 920.dp).testTag("settings-root")) {
+                    // 12-04 角标的输入方式和显示搬进「自定义按键」：原来两处入口换成自定义按键页本身；
+                    // 「主题与外观」那边只剩一行指路，开关不再出现第二份。
                     if (appearance) KeyboardAppearanceSettings()
-                    else LayoutDisplaySettingsContent(onBack = {}, initialPage = "gestures")
+                    else QwertySymbolEditor(onBack = {})
                 }
             }
         }
-        rule.onNodeWithTag("settings-search-anchor:上方角标提示").assertIsOff()
+        rule.onNodeWithTag("settings-search-anchor:上方角标提示").performScrollTo().assertIsOff()
         rule.onNodeWithTag("settings-search-anchor:下方角标提示").assertIsOn()
-        rule.onNodeWithTag("settings-search-anchor:上方角标提示").performClick()
-        rule.onNodeWithTag("settings-search-anchor:下方角标提示").performClick()
+        // 页底浮着「显示键盘」按钮，performScrollTo 只把行滚到刚露出、正在按钮底下，按坐标点会点到按钮：开关一律走语义点击。
+        rule.onNodeWithTag("settings-search-anchor:上方角标提示").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag("settings-search-anchor:下方角标提示").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithTag("settings-search-anchor:上方角标提示").assertIsOn()
         rule.onNodeWithTag("settings-search-anchor:下方角标提示").assertIsOff()
         rule.runOnIdle {
@@ -73,10 +76,10 @@ class CornerVisibilitySettingsTest {
             assertTrue(SettingsPreferences.isSwipeUpHintsEnabled(rule.activity))
             assertFalse(SettingsPreferences.isSwipeDownHintsEnabled(rule.activity))
         }
-        rule.onNodeWithTag("corner-input:SWIPE").performScrollTo().performClick()
+        rule.onNodeWithTag("corner-input:SWIPE").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithTag("settings-search-anchor:上方角标提示").performScrollTo().assertIsOn()
         rule.onNodeWithTag("settings-search-anchor:下方角标提示").assertIsOff()
-        rule.onNodeWithTag("settings-search-anchor:下方角标提示").performClick()
+        rule.onNodeWithTag("settings-search-anchor:下方角标提示").performSemanticsAction(SemanticsActions.OnClick)
         for (w in listOf(320, 400)) for (isDark in listOf(true, false)) {
             rule.runOnIdle { width = w; dark = isDark }
             rule.waitForIdle()
@@ -98,13 +101,13 @@ class CornerVisibilitySettingsTest {
             shot("corner-settings-$w-" + if (isDark) "dark" else "light")
         }
         rule.runOnIdle { appearance = true }
-        rule.onNodeWithTag("settings-search-anchor:上方角标提示").assertIsOn().performClick()
+        rule.onAllNodesWithTag("settings-search-anchor:上方角标提示").assertCountEquals(0)
+        rule.onNodeWithTag("theme-key-editor-jump").assertExists()
         rule.runOnIdle { appearance = false }
-        rule.onNodeWithTag("settings-search-anchor:上方角标提示").assertIsOff()
+        rule.onNodeWithTag("settings-search-anchor:上方角标提示").performScrollTo().assertIsOn()
         rule.onNodeWithTag("settings-search-anchor:下方角标提示").assertIsOn()
-        for (title in listOf("上方角标提示", "下方角标提示")) {
-            assertEquals(SettingsRoutes.LayoutDisplay + "?page=gestures",
-                SettingsSearchIndex.single { it.title == title }.target)
+        for (title in listOf("上方角标提示", "下方角标提示", "角标不透明度", "按键角标的符号和数字", "反转上下滑方向")) {
+            assertEquals(title, SEARCH_TARGET_KEY_EDITOR, SettingsSearchIndex.single { it.title == title }.target)
         }
     }
 }

@@ -1566,6 +1566,8 @@ internal fun candidateTwoLineTextStyle(primary: TextStyle, fontSize: androidx.co
 
 /** 当前候选中用户以前打过的词（按文字），由键盘根部提供。 */
 internal val LocalLearnedCandidates = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+/** 学过的词的标记画成小铅笔（true）还是实心圆点（false）；设置页「学习标记」的插图与测试用它指定样子。 */
+internal val LocalLearnedMarkPen = androidx.compose.runtime.compositionLocalOf { false }
 internal val LocalCorrectedCandidates = androidx.compose.runtime.compositionLocalOf<Map<String, String>> { emptyMap() }
 internal val LocalCorrectionFullScheme = androidx.compose.runtime.compositionLocalOf<com.kingzcheung.xime.settings.DoublePinyinScheme?> { null }
 /** 「紧贴候选上方」小签用的纠错读音：不受「显示纠错标记」影响，由键盘根部提供。 */
@@ -1678,13 +1680,6 @@ internal fun correctionAnnotatedString(marks: String, plain: Color,
  * 手指按下去的一瞬间没人知道是要点选还是滑。一秒到点才当长按。
  */
 internal const val CANDIDATE_LONG_PRESS_TIMEOUT_MS = 1000L
-
-/**
- * 首选上按住后松手：拖到了别的字上（选区至少两个字）才改局部，返回选中的字；否则是长按，返回 null，出调词频、固定、
- * 删除的卡片。按住时手指抖出一点、还停在同一个字上也算长按（11-24 他：长按点不了固定，长按全是改单字的候选）。
- */
-internal fun sentenceDragRange(dragged: Boolean, first: Int, last: Int): IntRange? =
-    if (dragged && last != first) minOf(first, last)..maxOf(first, last) else null
 
 /**
  * 联想位（跟在打字候选后面的联想词、打数字给的短语、邮箱后缀、英文补全、删字后放回的那一组）没有长按动作，
@@ -1877,22 +1872,28 @@ fun CandidateItem(
         val followed = fit?.hideSecondary != true && (correction.isNotEmpty() || comment.isNotEmpty())
         if (learned) {
             // 不占宽度：画在字的右上角外面、候选自己的留白里，候选之间的距离和没有角标时一样（用户 11-19：编辑按钮太宽）。
-            // 11-25 他：小铅笔缩到字高 0.3 看不出是铅笔，像一道斜线，难看；改成一个实心小圆点（同 Windows）。
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier.align(Alignment.Top)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        // 角标比右边留白宽时往左挪进字的右上角一点，不超出候选（候选外面会被裁掉）。
-                        val shift = minOf(0, with(this) { horizontalPadding.roundToPx() } - placeable.width)
-                        // 再往上抬到候选顶边（用掉上面 2dp 留白），落在字形上方的空里，不压字的右上角（用户 11-23：0.4 倍挡住了字）。
-                        val lift = with(this) { CANDIDATE_ITEM_VERTICAL_PADDING.roundToPx() }
-                        layout(0, placeable.height) { placeable.place(shift, -lift) }
-                    }
-                    .size(with(LocalDensity.current) { learnedMarkSize(fontSize).toDp() })
-                    .padding(with(LocalDensity.current) { (learnedMarkSize(fontSize) * 0.2f).toDp() })
-                    .background(accentColor, androidx.compose.foundation.shape.CircleShape)
-                    .testTag("candidate-learned:$index"),
-            )
+            // 11-25 他：小铅笔缩到字高 0.3 看不出是铅笔，像一道斜线；所以默认画实心小圆点（同 Windows），
+            // 选了「学习标记 › 小铅笔」才画铅笔（与设置页插图用的是同一个 [LocalLearnedMarkPen]）。
+            val mark = Modifier.align(Alignment.Top)
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    // 角标比右边留白宽时往左挪进字的右上角一点，不超出候选（候选外面会被裁掉）。
+                    val shift = minOf(0, with(this) { horizontalPadding.roundToPx() } - placeable.width)
+                    // 再往上抬到候选顶边（用掉上面 2dp 留白），落在字形上方的空里，不压字的右上角（用户 11-23：0.4 倍挡住了字）。
+                    val lift = with(this) { CANDIDATE_ITEM_VERTICAL_PADDING.roundToPx() }
+                    layout(0, placeable.height) { placeable.place(shift, -lift) }
+                }
+                .size(with(LocalDensity.current) { learnedMarkSize(fontSize).toDp() })
+                .testTag("candidate-learned:$index")
+            if (LocalLearnedMarkPen.current) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = accentColor, modifier = mark)
+            } else {
+                androidx.compose.foundation.layout.Box(
+                    modifier = mark
+                        .padding(with(LocalDensity.current) { (learnedMarkSize(fontSize) * 0.2f).toDp() })
+                        .background(accentColor, androidx.compose.foundation.shape.CircleShape),
+                )
+            }
         }
         if (followed) {
             // 后面跟着注释时让出角标那一点，免得压到注释。

@@ -146,10 +146,8 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                         DoublePinyinRawPreeditToggle()
                     }
                 }
-                // 辅助码（用户 11-15）：所有双拼 26 键方案共用，默认关。
-                Column(Modifier.settingsSearchAnchor("辅助码")) {
-                    SettingsSection(title = "辅助码") { DoublePinyinAuxCodeSetting(keyboardPrefs) }
-                }
+                // 辅助码 12-01 搬到「语言与方案 › 辅助码」（声调、笔画、形码一页，全拼也能用）；这里只指路。
+                SettingsNote("辅助码（形码、笔画、声调）在「语言与方案 › 辅助码」", jumps = listOf("语言与方案 › 辅助码"))
                 Button(onClick = { edit(copyOf(DoublePinyinScheme.FLYPY)) }, enabled = !busy,
                     modifier = Modifier.testTag("double-pinyin-new")) { Text("新建双拼方案") }
                 schemes.forEach { scheme ->
@@ -220,7 +218,7 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                 }
                 SettingsSection(title = "键位") {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("先点下面的声母或韵母，再点键盘上的键，把它放到那个键上。", style = MaterialTheme.typography.bodySmall)
+                        Text("选择声母或韵母，再点击要分配的按键。", style = MaterialTheme.typography.bodySmall)
                         DoublePinyinKeyMap(current, highlight = picked?.let { current.initials[it] ?: current.finals[it] }) { key ->
                             val item = picked ?: return@DoublePinyinKeyMap
                             draft = if (item in DoublePinyinScheme.SPECIAL_INITIALS) current.copy(initials = current.initials + (item to key))
@@ -281,7 +279,7 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
     if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("放弃未保存的修改？") },
         confirmButton = { TextButton(onClick = { discard = false; draft = null }) { Text("放弃") } },
         dismissButton = { TextButton(onClick = { discard = false }) { Text("继续编辑") } })
-    deleteId?.let { target -> AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("删除这个双拼方案？") },
+    deleteId?.let { target -> AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("删除此双拼方案？") },
         text = { Text("只删除键位，不删词库。正在用的话会换回小鹤双拼。") },
         confirmButton = { TextButton(onClick = {
             deleteId = null; busy = true

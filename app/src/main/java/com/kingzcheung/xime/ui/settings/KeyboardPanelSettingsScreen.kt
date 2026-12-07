@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.twotone.CallToAction
 import androidx.compose.material.icons.twotone.Edit
 import androidx.compose.material.icons.twotone.Lock
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.keyboard.KeyboardPanelLaunch
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.rememberBottomRowEnabled
 import com.kingzcheung.xime.ui.keyboard.rememberFloatingGeometryLocked
 import com.kingzcheung.xime.ui.keyboard.rememberInlineQuickActionEditing
 
@@ -36,11 +38,16 @@ internal fun KeyboardPanelSettingsContent(panel: KeyboardPanelLaunch.Panel, onBa
                 "在展开的菜单里直接调整按钮顺序和显示",
                 checked = rememberInlineQuickActionEditing(),
                 onCheckedChange = { SettingsPreferences.setInlineQuickActionEditing(context, it) })
+            // 键盘下方那排按钮（用户 12-01，默认关）：共用底部留白，放什么在「编辑排列」里拖。
+            SettingsToggleItem(Icons.TwoTone.CallToAction, "键盘底部按钮",
+                "竖屏时与底部留白共用一行",
+                checked = rememberBottomRowEnabled(),
+                onCheckedChange = { SettingsPreferences.setBottomRowEnabled(context, it) })
         }
         Text(
             when (panel) {
                 KeyboardPanelLaunch.Panel.RESIZE -> "点「调整尺寸」后拖动边框，调好点「确认」。"
-                KeyboardPanelLaunch.Panel.ARRANGE -> "点「编辑排列」后拖动按钮，点勾号保存。"
+                KeyboardPanelLaunch.Panel.ARRANGE -> "点「编辑排列」后拖动按钮，点勾号保存。按钮少又想靠边时，拖几个「空位」占住其他格。"
             },
             modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

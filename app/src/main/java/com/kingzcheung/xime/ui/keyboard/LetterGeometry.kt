@@ -18,8 +18,10 @@ class LetterGeometry(
     private val publish: (String) -> Unit,
     private val spelling: SpellingKeyGeometry? = null,
     private val spreadMergedKeys: Boolean = false,
+    private val glideSemicolon: Boolean = false,
 ) {
     private val keys = mutableMapOf<Char, LetterKeyRect>()
+    private var semicolon: LetterKeyRect? = null
     private val spellingKeys = mutableMapOf<Char, LetterKeyRect>()
     private val mergedKeys = mutableMapOf<Char, LetterKeyRect>()
 
@@ -32,6 +34,11 @@ class LetterGeometry(
             return
         }
         val measured = LetterKeyRect(rect.left, rect.top, rect.width, rect.height)
+        // 微软双拼的 ing 键可能显示为全角「；」。按原键值登记，只参与滑行，不改邻键表。
+        if (glideSemicolon && group == ";") {
+            semicolon = measured
+            return
+        }
         val key = text.lowercase().singleOrNull()?.takeIf { it in 'a'..'z' }
         if (key != null) {
             if (keys.put(key, measured) != measured) publishNeighbors()
@@ -46,7 +53,8 @@ class LetterGeometry(
     private fun publishNeighbors() = publish(encodeLetterNeighbors(if (mergedKeys.isEmpty()) keys else mergedKeys + keys))
 
     /** 当前各字母键的根坐标矩形（滑行识别用）。 */
-    fun snapshot(): Map<Char, LetterKeyRect> = keys.toMap()
+    fun snapshot(): Map<Char, LetterKeyRect> =
+        semicolon?.takeIf { keys.size == 26 }?.let { keys + (';' to it) } ?: keys.toMap()
 }
 
 val LocalLetterGeometry = staticCompositionLocalOf<LetterGeometry?> { null }

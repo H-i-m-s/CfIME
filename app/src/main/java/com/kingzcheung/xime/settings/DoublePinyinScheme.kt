@@ -173,6 +173,8 @@ data class DoublePinyinScheme(
         check(prism.containsMatchIn(text)) { "小鹤双拼方案缺少 prism" }
         text = text.replace(prism, "  prism: $id")
         text = text.replace("user_dict: en_dicts/cn_en_flypy", "user_dict: en_dicts/${cnEnName(id)}")
+        // 12-04 起混合词表是带用户词典的编译词典（选过的记住，[cnEnDict]）：词典名和依赖都指向本方案的那份。
+        text = text.replace(FLYPY_CN_EN_DICT, cnEnDictName(id))
         // 停一下后的纠错索引按本方案的键位另有一份（[pauseSchema]），依赖和 cyime_omission_schema 都指过去。
         text = text.replace(pauseId(FLYPY.id), pauseId(id))
         return "$GENERATED_MARK$id\n$text"
@@ -223,6 +225,7 @@ data class DoublePinyinScheme(
             |    CfIME 双拼方案（由键位表生成）的九键版本：每个字按它的两个双拼键所在的数字键输入。
             |  dependencies:
             |    - cyime_t9_english
+            |    - melt_eng
             |
             |switches:
             |  - name: ascii_mode
@@ -254,10 +257,12 @@ data class DoublePinyinScheme(
             |  translators:
             |    - punct_translator
             |    - script_translator
+            |    - table_translator@melt_eng
             |    - t9_english_translator@t9_english
             |  filters:
             |    - cyime_candidate_policy
             |    - t9_filter
+            |    - simplifier@cyime_symbols
             |    - uniquifier
             |
             |speller:
@@ -284,6 +289,11 @@ data class DoublePinyinScheme(
             |cyime:
             |  candidate_policy: true
             |
+            |cyime_symbols:
+            |  option_name: cyime_symbol_names
+            |  opencc_config: cyime_symbols.json
+            |  inherit_comment: false
+            |
             |punctuator:
             |  import_preset: default
             |
@@ -298,6 +308,16 @@ data class DoublePinyinScheme(
             |editor:
             |  bindings:
             |    space: confirm
+            |
+            |# 拂动直接送字母（school），点按送数字（724665）。字母只查完整单词，避免数字前缀触发英文补全。
+            |melt_eng:
+            |  dictionary: melt_eng
+            |  enable_completion: false
+            |  enable_sentence: false
+            |  enable_user_dict: false
+            |  initial_quality: 1.1
+            |  comment_format:
+            |    - xform/.*//
             |
             |t9_english:
             |  dictionary: cyime_t9_english
@@ -352,12 +372,14 @@ data class DoublePinyinScheme(
                 "  description: |\n    CfIME 双拼方案（由键位表生成）在自建布局「$layoutName」上的版本，词库与 26 键双拼相同。\n"))
         check(schemaBlock.contains("  schema_id: $layoutVariantId\n")) { "双拼方案缺少 schema_id" }
         text = text.replaceRange(header.range, schemaBlock)
-        val merged = semicolonOnL() + mergedDerives(groups)
         // 原有规则一字不动，合并键的派生接在最后（作用在已经换好的双拼编码上）。
         val speller = Regex("(?ms)^speller:\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text) ?: error("双拼方案缺少 speller 段")
+        val exact = MergedLetterSpelling(groups, MergedLetterSpelling.reservedKeys(speller.value))
+        val merged = semicolonOnL() + exact.derives(0..1) + mergedDerives(groups)
         val algebra = Regex("(?m)^  algebra:[^\\n]*\\n(?:    [^\\n]*\\n)*").find(speller.value) ?: error("双拼方案缺少 algebra")
         val appended = speller.value.replaceRange(algebra.range, algebra.value + merged.joinToString("") { "    - \"$it\"\n" })
-        text = text.replaceRange(speller.range, appended)
+        text = text.replaceRange(speller.range, appended.replaceFirst("speller:",
+            "speller:\n  cyime_exact_letters: \"${exact.aliases}\""))
         val translator = Regex("(?ms)^translator:\\n.*?(?=^[a-zA-Z_][a-zA-Z_0-9]*:|\\z)").find(text) ?: error("双拼方案缺少 translator 段")
         val prism = Regex("(?m)^  prism: \\S+.*$")
         check(prism.containsMatchIn(translator.value)) { "双拼方案缺少 prism" }
@@ -399,26 +421,59 @@ data class DoublePinyinScheme(
         if (line.startsWith("#@/db_name")) return@mapNotNull "#@/db_name\t${cnEnName(id)}.txt"
         if (line.startsWith("#") || '\t' !in line) return@mapNotNull line
         val (word, code) = line.split('\t', limit = 2)
+        convertCnEnCode(word, code)?.let { "$word\t$it" }
+    }.joinToString("\n")
+
+    /**
+     * 小鹤双拼的混合词词典（打包时生成的 cyime_cn_en_flypy.dict.yaml：词、小鹤码、权重）转成本方案的一份，
+     * 词典名 [cnEnDictName]；本方案的键位编不出的词丢掉（同 [cnEnTable]）。
+     */
+    fun cnEnDict(flypyDict: String): String {
+        var body = false
+        return flypyDict.replace("\r\n", "\n").lines().mapNotNull { line ->
+            if (!body) {
+                if (line == "...") body = true
+                return@mapNotNull if (line.startsWith("name: ")) "name: ${cnEnDictName(id)}" else line
+            }
+            val fields = line.split('\t')
+            if (fields.size < 2) return@mapNotNull line.takeIf { it.isBlank() || it.startsWith("#") }
+            val converted = convertCnEnCode(fields[0], fields[1]) ?: return@mapNotNull null
+            (listOf(fields[0], converted) + fields.drop(2)).joinToString("\t")
+        }.joinToString("\n")
+    }
+
+    /** 混合词词典的编译依赖方案（不是输入方式），同打包时的 cyime_cn_en_flypy.schema.yaml。 */
+    fun cnEnDictSchema(): String = cnEnDictName(id).let { name ->
+        "# CyIME 双拼方案生成：$name\n" +
+            "schema:\n  schema_id: $name\n  name: 双拼中英混合词依赖\n  version: \"1\"\n" +
+            "engine:\n  processors: [speller, selector, express_editor]\n  segmentors: [abc_segmentor]\n" +
+            "  translators: [table_translator]\n" +
+            "speller:\n  alphabet: \"zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA\"\n  algebra: []\n" +
+            "translator:\n  dictionary: $name\n  enable_completion: true\n  enable_sentence: false\n"
+    }
+
+    /** 一个混合词的小鹤码换成本方案的码：字母照抄，汉字的两键按小鹤解成音节再按本方案编；编不出时 null。 */
+    private fun convertCnEnCode(word: String, code: String): String? {
         val converted = StringBuilder()
         var i = 0
         for (c in word) {
             when {
                 c in 'a'..'z' || c in 'A'..'Z' -> {
-                    if (i >= code.length || !code[i].equals(c, ignoreCase = true)) return@mapNotNull null
+                    if (i >= code.length || !code[i].equals(c, ignoreCase = true)) return null
                     converted.append(code[i]); i++
                 }
                 c in "·.-" -> if (i < code.length && code[i] == c) { converted.append(c); i++ }
                 else -> {
                     val pair = code.substring(i, minOf(i + 2, code.length))
-                    val syllable = FLYPY_DECODE[pair.lowercase()] ?: return@mapNotNull null
-                    val encoded = code(syllable) ?: return@mapNotNull null
+                    val syllable = FLYPY_DECODE[pair.lowercase()] ?: return null
+                    val encoded = code(syllable) ?: return null
                     converted.append(if (pair[0].isUpperCase()) encoded.replaceFirstChar(Char::uppercaseChar) else encoded)
                     i += 2
                 }
             }
         }
-        if (i != code.length) null else "$word\t$converted"
-    }.joinToString("\n")
+        return if (i != code.length) null else converted.toString()
+    }
 
     companion object {
         const val GENERATED_MARK = "# CyIME 双拼方案生成："
@@ -448,6 +503,11 @@ data class DoublePinyinScheme(
         private fun String.upperCircled() = map { it.upperCircled() }.joinToString("")
         private fun String.lowerCircled() = map { LOWER_CIRCLED[it - 'a'] }.joinToString("")
         fun cnEnName(id: String) = "cn_en_$id"
+        /** 打包时生成的小鹤双拼混合词词典（带用户词典，选过的记住；12-04 以前是只读的 en_dicts/cn_en_flypy）。 */
+        const val FLYPY_CN_EN_DICT = "cyime_cn_en_flypy"
+        /** 各方案混合词词典名的前缀；这些是编译依赖，不是输入方式（CyimeInputDefaults.isDependency）。 */
+        const val CN_EN_DICT_PREFIX = "cyime_cn_en_"
+        fun cnEnDictName(id: String) = CN_EN_DICT_PREFIX + id
         /** 停一下后的纠错索引（[pauseSchema]）：每个 26 键双拼方案一个，名字是这个前缀加方案 id。不是输入方式。 */
         const val PAUSE_PREFIX = "cyime_pause_"
         fun pauseId(id: String) = PAUSE_PREFIX + id
@@ -459,38 +519,48 @@ data class DoublePinyinScheme(
         const val K14_SUFFIX = "_14jian"
         fun k14Id(id: String) = id + K14_SUFFIX
         /** 合并键的派生：双拼两键编码里每一位，组里后面的字母都能用组里第一个字母（点按送的那个）代替。 */
-        internal fun mergedDerives(groups: List<String>): List<String> = (0..1).flatMap { position ->
+        internal fun mergedDerives(groups: List<String>, positions: IntRange = 0..1): List<String> = positions.flatMap { position ->
             groups.filter { it.length > 1 }.map { group -> "derive/^(.{$position})[${group.drop(1)}](.*)$/\$1${group[0]}\$2/" }
         }
 
         /**
-         * 导入的双拼方案（#160，方案段写了 input_scheme: double_pinyin）在自建合并键布局上的版本。
-         * 整份引用原方案（Rime 引用时连它的 .custom.yaml 一起带上），只改方案 id、名字和 prism，
-         * 拼写规则最后接合并键派生；和内置双拼的布局版本一样不开纠错、编码显示打的键。原方案文件一字不动，它更新后这里跟着变。
+         * 引用原方案和它的 .custom.yaml，使用独立 prism；保留原词库、用户词典、辅助码及编码类型。
+         * 双拼的后两位可能是直接辅助码（dv+y）；万象等还可以在方案内部切换到最长六位的全拼。
          */
         fun importedLayoutSchema(baseId: String, baseName: String, variantId: String, layoutName: String,
-            groups: List<String>, semicolon: Boolean): String {
+            groups: List<String>, semicolon: Boolean, reservedKeys: String = "",
+            scheme: InputScheme = InputScheme.DOUBLE_PINYIN): String {
             val name = "\"" + baseName.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-            val derives = (if (semicolon) listOf("derive/;/l/") else emptyList()) + mergedDerives(groups)
+            val exact = MergedLetterSpelling(groups, reservedKeys)
+            val positions = if (scheme == InputScheme.DOUBLE_PINYIN) 0..3 else 0..5
+            val derives = (if (semicolon) listOf("derive/;/l/") else emptyList()) +
+                exact.derives(positions) + mergedDerives(groups, positions)
             return buildString {
                 append("$GENERATED_MARK$variantId\n")
-                append("schema:\n  schema_id: $variantId\n  name: $name\n  language: zh\n  input_scheme: double_pinyin\n")
+                // 上游 1.16.8 把输入方式写成 ${scheme.id}（这套函数现在也给别的方案生成），我们这边原来写死的是 double_pinyin。
+                append("schema:\n  schema_id: $variantId\n  name: $name\n  language: zh\n  input_scheme: ${scheme.id}\n")
                 append("  description: |\n    导入方案在自建布局「${layoutName.replace('\n', ' ')}」上的版本（由 CfIME 生成），词库与原方案相同。\n")
                 append("__include: $baseId.schema:/\n")
                 append("__patch:\n")
                 append("  - schema/schema_id: $variantId\n")
                 append("    schema/name: $name\n")
                 append("    translator/prism: $variantId\n")
-                append("    translator/enable_correction: false\n")
-                append("    translator/preedit_format: []\n")
+                if (scheme == InputScheme.DOUBLE_PINYIN) {
+                    append("    translator/enable_correction: false\n")
+                    append("    translator/preedit_format: []\n")
+                }
+                append("    speller/cyime_exact_letters: \"${exact.aliases}\"\n")
                 append("    speller/algebra/+:\n")
                 derives.forEach { append("      - \"$it\"\n") }
             }
         }
 
-        /** 自建合并键布局上的版本：双拼方案 id + 布局 id（custom_pinyin_…）。 */
+        /** 用户可以新建布局，也可以直接在内置字母排列上合并按键，保存后沿用它的布局 ID。 */
         fun layoutVariantId(id: String, layoutId: String) = "${id}_$layoutId"
-        private val LAYOUT_VARIANT = Regex("(.+)_(custom_pinyin_[a-f0-9]{32})")
+        private val LAYOUT_VARIANT by lazy {
+            val presets = BuiltinLetterLayouts.ids.joinToString("|") { Regex.escape(it) }
+            Regex("(.+)_(custom_pinyin_[a-f0-9]{32}|$presets)")
+        }
         /** 拆出 (双拼方案 id, 布局 id)；不是布局版本的 id 为 null。 */
         fun splitLayoutVariant(id: String): Pair<String, String>? =
             LAYOUT_VARIANT.matchEntire(id)?.let { it.groupValues[1] to it.groupValues[2] }

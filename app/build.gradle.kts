@@ -24,6 +24,8 @@ apply(from = "build-logic/tasks-word-association.gradle.kts")
 apply(from = "build-logic/tasks-base-association.gradle.kts")
 apply(from = "build-logic/tasks-stroke.gradle.kts")
 apply(from = "build-logic/tasks-cangjie.gradle.kts")
+// TODO(合并 1.16)：tasks-char-coverage 依赖构建期生成的 char_index.json 与表情数据，
+// 这次只接历史与编译，等模型数据就位后再挂上。
 apply(from = "build-logic/tasks-t9-grammar.gradle.kts")
 apply(from = "build-logic/tasks-rime-manifest.gradle.kts")
 apply(from = "build-logic/tasks-expression-labels.gradle.kts")
@@ -426,6 +428,8 @@ dependencies {
 
     // Autofill inline suggestions (API 30+)
     implementation(libs.androidx.autofill)
+    // 折叠屏：分体两半居中在折痕两边、半折时键盘铺满下半屏（KeyboardFoldWatcher）。
+    implementation(libs.androidx.window)
 
     // exp4j for calculator expression evaluation
     implementation(libs.exp4j)

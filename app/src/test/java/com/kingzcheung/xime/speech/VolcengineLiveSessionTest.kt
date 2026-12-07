@@ -103,6 +103,28 @@ class VolcengineLiveSessionTest {
         assertTrue(partials.isEmpty())
     }
 
+    @Test fun officialAsyncRequestPreservesRevisedFinalTextOnTheWire() {
+        val official = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
+        val localClient = client.newBuilder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.port}/").build())
+        }.build()
+        val partial = CountDownLatch(1)
+        server.replies = { i, last ->
+            if (last) serverFrame("周五开会了吗？", -(i + 1), last = true) else serverFrame("周五开花", i + 1)
+        }
+        val session = VolcengineSpeechApi.LiveSession(localClient, official, "", "test", "", { _, _ -> "HTTP" }) {
+            if (it == "周五开花") partial.countDown()
+        }
+        session.feed(ByteArray(api.PACKET_BYTES + 2))
+        assertTrue(partial.await(5, TimeUnit.SECONDS))
+        assertEquals("周五开会了吗？", session.finish(5000))
+        val fields = server.request!!.getJSONObject("request")
+        assertTrue(fields.getBoolean("enable_nonstream"))
+        assertTrue(fields.getBoolean("show_utterances"))
+        assertEquals(800, fields.getInt("end_window_size"))
+        assertFalse(fields.has("corpus"))
+    }
+
     @Test fun `没开口就取消不连服务器`() {
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel_async", "", "key", "x",
             { code, _ -> "HTTP $code" }, onPartial = { })
@@ -124,7 +146,7 @@ class VolcengineLiveSessionTest {
             } else serverFrame("周五开花", index + 1)
         }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "test", "x",
-            { code, _ -> "HTTP $code" }, onPartial = { partials += it; partialReceived.countDown() })
+            { code, _ -> "HTTP $code" }, onPartial = { partials += it; partialReceived.countDown() })  // 上游口径：onPartial 是末参时写成尾随 lambda
         session.feed(ByteArray(3200 * 3))
         assertTrue(partialReceived.await(5, TimeUnit.SECONDS))
         val final = java.util.concurrent.FutureTask { session.finish(5_000) }
@@ -145,7 +167,7 @@ class VolcengineLiveSessionTest {
         var fallbackCalls = 0
         server.replies = { index, _ -> serverFrame("未说完", index + 1) }
         val session = VolcengineSpeechApi.LiveSession(client, "ws://127.0.0.1:${server.port}/api/v3/sauc/bigmodel", "", "test", "x",
-            { code, _ -> "HTTP $code" }, onPartial = { seen.countDown() })
+            { code, _ -> "HTTP $code" }, onPartial = { seen.countDown() })  // 上游口径：onPartial 是末参时写成尾随 lambda
         val backend = OnlineApiAsrBackend(org.mockito.kotlin.mock<android.content.Context>(), { fallbackCalls++; null }, notices::add)
         backend.setCallbacks(finals::add, onStateChange = {}, onError = { fail(it) })
         installLoopbackSession(backend, session)
@@ -213,7 +235,7 @@ class VolcengineLiveSessionTest {
             { code, _ -> "HTTP $code" }, onPartial = {
             partials += it
             if (it == preview) previewArrived.countDown()
-        })
+        })  // 上游口径：onPartial 是末参时写成尾随 lambda
         val backend = OnlineApiAsrBackend(org.mockito.kotlin.mock<android.content.Context>(), { local }, notices::add)
         backend.setCallbacks(finals::add, onStateChange = {}, onError = errors::add)
         installLoopbackSession(backend, session)
@@ -252,6 +274,7 @@ class VolcengineLiveSessionTest {
         @Volatile var replies: (Int, Boolean) -> ByteArray? = { _, _ -> null }
         val headers: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
         @Volatile var requestType = -1
+        @Volatile var request: JSONObject? = null
         val audio = CopyOnWriteArrayList<ByteArray>()
         val lastFlags = CopyOnWriteArrayList<Boolean>()
         @Volatile var lastReceived = false
@@ -269,7 +292,11 @@ class VolcengineLiveSessionTest {
             while (true) {
                 val data = readFrame(input) ?: return
                 val type = (data[1].toInt() shr 4) and 0x0F
-                if (type == api.FULL_CLIENT_REQUEST) { requestType = type; continue }
+                if (type == api.FULL_CLIENT_REQUEST) {
+                    requestType = type
+                    request = JSONObject(String(api.gunzip(data.copyOfRange(8, data.size)), Charsets.UTF_8))
+                    continue
+                }
                 val last = data[1].toInt() and api.FLAG_LAST != 0
                 val size = ByteBuffer.wrap(data, 4, 4).int
                 audio += api.gunzip(data.copyOfRange(8, 8 + size))

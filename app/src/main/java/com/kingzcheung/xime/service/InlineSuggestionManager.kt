@@ -54,9 +54,11 @@ internal object InlineSuggestionViews {
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun inflate(suggestion: InlineSuggestion, context: Context, size: Size) {
-        if (views[suggestion] != null) return
+        if (views.containsKey(suggestion)) return
+        // null 表示已向系统请求。撤下建议时会移除此项，迟到的回调不能把它加回来。
+        views[suggestion] = null
         suggestion.inflate(context, size, inflateExecutor) { contentView ->
-            views[suggestion] = contentView
+            if (views.containsKey(suggestion)) views[suggestion] = contentView
         }
     }
 
@@ -88,6 +90,8 @@ class InlineSuggestionManager(private val context: Context) {
         private set
 
     var candidateTextColorArgb: Int = Color.BLACK
+    /** 副标题/次要文字的颜色（服务层按主题算好写进来）。 */
+    // TODO(合并 1.16)：上游改成从 [candidateTextColorArgb] 派生淡色，这个字段目前只有写入、没有读取。
     var labelTextColorArgb: Int = Color.GRAY
     var isDarkTheme: Boolean = false
 

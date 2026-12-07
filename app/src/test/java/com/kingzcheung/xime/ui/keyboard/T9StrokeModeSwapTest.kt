@@ -34,6 +34,8 @@ class T9StrokeModeSwapTest {
 
     private val controller = mock<T9InputController> {
         on { leftPanelState } doReturn T9InputController.LeftPanelState.IDLE
+        on { firstOptions } doReturn emptyList()
+        on { inputBuffer } doReturn ""
     }
 
     private fun showT9(swapped: Boolean) {

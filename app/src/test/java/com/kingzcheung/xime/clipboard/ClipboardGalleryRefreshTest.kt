@@ -24,17 +24,16 @@ import org.robolectric.shadows.ShadowContentResolver
 @Config(sdk = [29], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClipboardGalleryRefreshTest {
-    @Test fun hiddenKeyboardAndExpiredHintDoNotQueryTheGallery() = runTest {
-        val app = ApplicationProvider.getApplicationContext<Application>()
+    // 两边是同一条用例：我们内联写，上游把相册查询的桩抽成了 installScreenshot。两边的期望一致，
+    // 这里按上游的抽法只留一份，避免同名用例重复。
+    private fun installScreenshot(app: Application, start: Long, onQuery: () -> Unit = {}) {
         shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
-        var queries = 0
-        val start = 1_000_000L
         val provider = object : ContentProvider() {
             override fun onCreate() = true
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                                selectionArgs: Array<out String>?, sortOrder: String?) =
                 MatrixCursor(projection!!).apply {
-                    queries++
+                    onQuery()
                     addRow(arrayOf<Any>(1, "image/png", start / 1000, "Screenshot.png", "Screenshots", 40, "Pictures/Screenshots/"))
                 }
             override fun getType(uri: Uri) = "image/png"
@@ -44,6 +43,36 @@ class ClipboardGalleryRefreshTest {
         }
         provider.attachInfo(app, null)
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+    }
+
+    @Test fun keptScreenshotStaysOnBoardWithoutBecomingAPasteHint() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val start = 1_000_000L
+        installScreenshot(app, start)
+        val prefs = app.getSharedPreferences("clipboard_board", 0)
+        val key = "image:${MediaStore.Images.Media.EXTERNAL_CONTENT_URI}/1"
+        prefs.edit().putStringSet("group_members", setOf("g1\t$key")).apply()
+        val images = ClipboardImages(app, backgroundScope) { start }
+        images.setKeyboardVisible(true)
+        runCurrent()
+        assertEquals(1, images.images.value.size)
+        assertNull(images.preview.value)
+        prefs.edit().remove("group_members").apply()
+        images.refresh()
+        runCurrent()
+        assertNotNull(images.preview.value)
+        prefs.edit().putStringSet("pins", setOf(key)).apply()
+        images.refresh()
+        runCurrent()
+        assertNull(images.preview.value)
+        assertEquals(1, images.images.value.size)
+    }
+
+    @Test fun hiddenKeyboardAndExpiredHintDoNotQueryTheGallery() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        var queries = 0
+        val start = 1_000_000L
+        installScreenshot(app, start) { queries++ }
         val images = ClipboardImages(app, backgroundScope) { start + testScheduler.currentTime }
         runCurrent()
         assertEquals(0, queries)

@@ -22,6 +22,8 @@ internal object KeyLatencyProbe {
 
     fun touch(event: MotionEvent) = Unit
 
+    fun endTouch() = Unit
+
     fun fired(layoutId: String) = Unit
 
     fun started() = Unit
@@ -33,4 +35,12 @@ internal object KeyLatencyProbe {
     fun applied() = Unit
 
     fun composed() = Unit
+
+    class Press(val uptimeMillis: Long)
+
+    fun pressAt(uptimeMillis: Long): Press? = null
+
+    fun tap(press: Press?, onTap: () -> Unit) {
+        onTap()
+    }
 }

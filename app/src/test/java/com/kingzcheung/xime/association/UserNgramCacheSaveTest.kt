@@ -131,6 +131,35 @@ class UserNgramCacheSaveTest {
         assertEquals(PersonalLearningData(), reopened.snapshot())
     }
 
+    @Test fun failedMainFileMoveKeepsOldProfile() = runBlocking {
+        val cache = UserNgramCache(app)
+        cache.initialize()
+        val old = PersonalLearningData(continuations = listOf(PersonalContinuation("下周", "出差", 3)))
+        val next = PersonalLearningData(continuations = listOf(PersonalContinuation("明天", "开会", 2)))
+        cache.importData(old)
+        // 用非空目录挡住最后一次替换，模拟语料文件已落盘、主文件写入失败。
+        val saved = File(app.filesDir, "previous.json")
+        assertTrue(file.renameTo(saved))
+        assertTrue(file.mkdir())
+        val blocker = File(file, "block").apply { writeText("busy") }
+        try {
+            val error = runCatching { cache.importData(next) }.exceptionOrNull()
+            assertTrue(error.toString(), error is java.io.IOException)
+            assertEquals(old, cache.snapshot())
+        } finally {
+            assertTrue(blocker.delete())
+            assertTrue(file.delete())
+            assertTrue(saved.renameTo(file))
+        }
+        val reopened = UserNgramCache(app)
+        reopened.initialize()
+        assertEquals(old, reopened.snapshot())
+        cache.importData(next)
+        val retried = UserNgramCache(app)
+        retried.initialize()
+        assertEquals(next, retried.snapshot())
+    }
+
     @Test fun referenceIsWrittenInTheSameEncodeAsBefore() {
         val data = PersonalLearningData(bigrams = listOf(LearnedSequence(listOf("你", "好"), 3)), recentInputs = listOf("你"))
         val ref = "a".repeat(64)

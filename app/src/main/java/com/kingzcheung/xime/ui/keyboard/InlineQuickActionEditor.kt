@@ -91,7 +91,8 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
         original = saved
         toolbar = visibleToolbar
         menu = visibleMenu
-        unused = available.distinct().filter { it !in saved.toolbar && it !in saved.menu }
+        // 底部按钮栏里的不在这里编辑（菜单里直接编辑只管工具栏和菜单），也不列进「不使用」，保存时原样留着。
+        unused = available.distinct().filter { it !in saved.toolbar && it !in saved.menu && it !in saved.bottom }
         hidden = (saved.toolbar + saved.menu).toSet() - (toolbar + menu).toSet()
         bounds.clear()
         coordinates.clear()
@@ -117,7 +118,7 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     }
 
     fun finish(): QuickActionLayout {
-        val result = QuickActionLayout.restoreHidden(QuickActionLayout(toolbar, menu), original, hidden)
+        val result = QuickActionLayout.restoreHidden(QuickActionLayout(toolbar, menu, original.bottom), original, hidden)
         cancel()
         return result
     }
@@ -312,7 +313,8 @@ internal fun BoxScope.InlineQuickActionOverlay(
     }.size(width, height).zIndex(21f)
         .shadow(6.dp, RoundedCornerShape(12.dp))
         .clearAndSetSemantics { testTag = "quick-action-drag-preview" }, contentAlignment = Alignment.Center) {
-        if (editor.dragFromToolbar) {
+        // 空位在菜单里平时是空格子（MenuItemButton 不画），拿起来时照工具栏那样画虚线框。
+        if (editor.dragFromToolbar || action.item is ToolbarButtonItem.Blank) {
             // 和「排列」面板一样：拿起来的是按钮本身，圆角卡片加阴影，不画椭圆、圆圈描边（他 11-14 要求）。
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(keyColor),
                 contentAlignment = Alignment.Center) {

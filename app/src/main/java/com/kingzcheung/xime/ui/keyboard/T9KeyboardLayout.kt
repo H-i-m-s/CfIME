@@ -145,22 +145,7 @@ fun T9KeyboardLayout(
         if (strokeBackspace?.invoke() == true) return
         // 编辑面板开着：删除只是删面板输入框里的字，不进 rime、也不管编码（真机 11-24：面板里删不动）。
         if (LongPressBubbleEditTextHolder.dispatch("delete")) return
-        if (callbacks.onPreeditKeyInput?.invoke("delete") == true) return
-        // onDeleted 在后台队列中处理（flush 不阻塞 UI），结果通过回调返回（Main 线程）。
-        controller.onDeleted { result ->
-            when (result) {
-                T9InputController.DeleteResult.UNDO_COMMIT -> {
-                    controller.clearRimeAndResend()
-                }
-
-                T9InputController.DeleteResult.NOT_CONSUMED -> {
-                    onKeyPress("delete")
-                }
-
-                T9InputController.DeleteResult.DELETED, T9InputController.DeleteResult.UNDO_CHOICE -> {
-                }
-            }
-        }
+        t9Delete(controller, callbacks, onKeyPress)
     }
 
     T9KeyboardSwipeOverlay(
@@ -189,6 +174,30 @@ fun T9KeyboardLayout(
         keySpacingY = keySpacingY,
         onGestureAction = onGestureAction,
     )
+    }
+}
+
+/**
+ * 九键的删除：先给拼音编辑条（[KeyboardCallbacks.onPreeditKeyInput]），再交给九键控制器
+ * （删数字码、撤回刚上屏的、撤回选字），控制器不接时才当普通退格。
+ * 分体九键时旁边那半数字键盘的删除键也走这里，打着拼音时删的是拼音（[T9SplitKeyboard]）。
+ */
+internal fun t9Delete(controller: T9InputController, callbacks: KeyboardCallbacks, onKeyPress: (String) -> Unit) {
+    if (callbacks.onPreeditKeyInput?.invoke("delete") == true) return
+    // onDeleted 在后台队列中处理（flush 不阻塞 UI），结果通过回调返回（Main 线程）。
+    controller.onDeleted { result ->
+        when (result) {
+            T9InputController.DeleteResult.UNDO_COMMIT -> {
+                controller.clearRimeAndResend()
+            }
+
+            T9InputController.DeleteResult.NOT_CONSUMED -> {
+                onKeyPress("delete")
+            }
+
+            T9InputController.DeleteResult.DELETED, T9InputController.DeleteResult.UNDO_CHOICE -> {
+            }
+        }
     }
 }
 
@@ -973,6 +982,8 @@ private fun T9KeyboardContent(
 internal fun T9MergedEnterKey(
     text: String,
     onClick: () -> Unit,
+    /** 长按：笔画/九键的「长按换行」（Shift+回车）；不传就不接。 */
+    onLongClick: (() -> Unit)? = null,
     onZero: (() -> Unit)?,
     showZeroHint: Boolean,
     backgroundColor: Color,
@@ -988,6 +999,7 @@ internal fun T9MergedEnterKey(
     SwipeableIconKeyButton(
         icon = rememberVectorPainter(actionKeyIcon(text)),
         onClick = onClick,
+        onLongPressOnce = onLongClick,
         backgroundColor = enter?.background ?: backgroundColor,
         iconColor = enter?.foreground ?: textColor,
         modifier = modifier.semantics { contentDescription = text },

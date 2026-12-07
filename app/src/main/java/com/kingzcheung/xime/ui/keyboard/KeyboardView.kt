@@ -655,6 +655,8 @@ private fun KeyboardCandidateBar(
     val learnedMarkVisible = rememberLearnedMarkVisible()
     androidx.compose.runtime.CompositionLocalProvider(
         LocalLearnedCandidates provides if (learnedMarkVisible) cs.learnedCandidates else emptySet(),
+        // 「学习标记」选小铅笔就画铅笔，否则画小圆点（默认）。
+        LocalLearnedMarkPen provides (rememberLearnedMarkStyle() == com.kingzcheung.xime.settings.LearnedMarkStyle.PEN),
         LocalCorrectedCandidates provides correctionMarks,
         LocalPreeditLineCorrections provides if (lineCorrected) allCorrectionMarks else emptyMap(),
         LocalPreeditToneData provides preeditToneData,
@@ -1792,9 +1794,19 @@ fun KeyboardView(
             val item = resolveToolbarButtonItem(id, state.toolbarPluginButtons) ?: return null
             val widthSwitch = if (state.isAsciiMode) null else state.schemaSwitches.firstOrNull { it.name == "full_shape" }
             val onClick: () -> Unit = when (item) {
+                // 空位只占一格，点了没反应（[ToolbarButtonItem.Blank]）。
+                is ToolbarButtonItem.Blank -> ({})
                 is ToolbarButtonItem.Builtin -> when (item.button) {
                     ToolbarButton.EMOJI -> ({ viewModel.toggleOverlay(OverlayRoute.Emoji) })
                     ToolbarButton.CLIPBOARD -> ({ viewModel.toggleOverlay(OverlayRoute.Clipboard(0)) })
+                    // 常用语：打开时落在排在最前的分组（没有分组就是「全部」）；剪贴板开着时再点就收起。
+                    ToolbarButton.PHRASES -> ({
+                        if ((page as? KeyboardPage.Overlay)?.route !is OverlayRoute.Clipboard)
+                            com.kingzcheung.xime.clipboard.ClipboardGroupStore.getInstance(quickContext).openFirstGroup()
+                        viewModel.toggleOverlay(OverlayRoute.Clipboard(0))
+                    })
+                    ToolbarButton.TYPO_REPORT -> ({ viewModel.closeOverlay(); callbacks.onTypoReport?.invoke() })
+                    ToolbarButton.FEEDBACK_LOG -> ({ viewModel.closeOverlay(); callbacks.onFeedbackLog?.invoke() })
                     // 拆字：进入/退出 App 侧的拆字模式。编码、候选和按键分流全在服务层，
                     // 候选栏由服务层发布的状态刷新；没有这条回调时不出这个入口（点了也没处可去）。
                     ToolbarButton.RADICAL_LOOKUP -> callbacks.onRadicalLookupToggle?.let { toggle -> ({ toggle() }) } ?: return null

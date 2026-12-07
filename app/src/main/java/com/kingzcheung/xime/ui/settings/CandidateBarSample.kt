@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -137,8 +138,8 @@ internal fun CandidateBarSample(left: ImageVector?, right: ImageVector, modifier
                             Modifier.clip(RoundedCornerShape(6.dp))
                                 .background(if (selected) look.accent.copy(alpha = 0.2f) else Color.Transparent)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
-                            color = if (selected) look.selectedText else look.text, fontSize = 17.sp,
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1, softWrap = false)
+                            color = if (selected && LocalSelectedCandidateWeight.current != FontWeight.Normal) look.selectedText else look.text, fontSize = 17.sp,
+                            fontWeight = if (selected) LocalSelectedCandidateWeight.current else FontWeight.Normal, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -155,6 +156,7 @@ internal fun CandidateToolbarSample(modifier: Modifier = Modifier) {
     val items = remember {
         SettingsPreferences.getToolbarButtons(context).mapNotNull { id ->
             ToolbarButton.fromId(id)?.let { ToolbarButtonItem.Builtin(it) }
+                ?: id.takeIf(com.kingzcheung.xime.keyboard.ToolbarBlanks::isBlank)?.let { ToolbarButtonItem.Blank(it) }
         }
     }
     Box(modifier) {
@@ -165,7 +167,11 @@ internal fun CandidateToolbarSample(modifier: Modifier = Modifier) {
             }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
-                items.forEach { ToolbarButtonIcon(it, tint = look.text, modifier = Modifier.size(20.dp)) }
+                // 空位和键盘上一样占一格、不画东西。
+                items.forEach {
+                    if (it is ToolbarButtonItem.Blank) Box(Modifier.size(20.dp))
+                    else ToolbarButtonIcon(it, tint = look.text, modifier = Modifier.size(20.dp))
+                }
             }
             SampleEdge(Icons.Filled.KeyboardArrowDown, look, filled = false)
         }

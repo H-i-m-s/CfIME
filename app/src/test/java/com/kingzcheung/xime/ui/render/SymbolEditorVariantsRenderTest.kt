@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -27,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * 「按键符号」26 键页（用户 11-15）：页上三个开关切到哪种情形就编辑哪一套。设了 CYIME_RENDER_OUT 时另存截图。
+ * 「自定义按键」26 键页（用户 11-15）：「键上显示」里的三个开关切到哪种情形就编辑哪一套。设了 CYIME_RENDER_OUT 时另存截图。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h1400dp-xhdpi")
@@ -71,14 +72,15 @@ class SymbolEditorVariantsRenderTest {
         shot("symbol-editor-both")
 
         // 打开数字行：换到另一套，第一排上方不再是数字。
-        rule.onNodeWithTag("symbol-switch-number-row").performScrollTo().performClick()
+        // 页底浮着「显示键盘」按钮，刚滚进来的行在按钮底下，按坐标点会点到按钮：走语义点击。
+        rule.onNodeWithTag("symbol-switch-number-row").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForVariant(CornerVariant.NR_BOTH)
         assertTrue(SettingsPreferences.isNumberRowEnabled(app))
         assertTrue(rule.onAllNodesWithText("“", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         shot("symbol-editor-number-row-both")
 
         // 关掉下方角标：又是另一套。
-        rule.onNodeWithTag("symbol-switch-down").performScrollTo().performClick()
+        rule.onNodeWithTag("settings-search-anchor:下方角标提示").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitForVariant(CornerVariant.NR_UP)
         shot("symbol-editor-number-row-up")
 

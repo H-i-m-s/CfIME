@@ -97,6 +97,8 @@ data class KeyboardUiState(
     val isSttEnabled: Boolean = true,
     val toolbarButtons: List<String> = ToolbarButton.DEFAULT_VISIBLE.map { it.id },
     val menuButtons: List<String> = ToolbarButton.DEFAULT_MENU.map { it.id },
+    /** 键盘下方那排按钮；开关关着时为空。显示不出来（[bottomRowDp] 为 0）时这些按钮放进菜单。 */
+    val bottomButtons: List<String> = emptyList(),
     /** 已启用插件声明的工具栏按钮（候选池），渲染时与内置按钮合并。 */
     val toolbarPluginButtons: List<ToolbarButtonItem.Plugin> = emptyList(),
     val isCalculatorMode: Boolean = false,
@@ -134,6 +136,7 @@ data class KeyboardUiState(
     /**
      * 表情面板的搜索态：搜索区画在键盘主体上方（结果区 + 一级二级 + 搜索框），
      * 主键盘连同候选栏、工具栏整个留在下面。见 ExpressionSearchArea。
+     * （上游 1.16.8 这一项叫 emojiSearch，只有一个布尔值，搜索区就是上面那条搜索条。）
      */
     val emojiSearchVisible: Boolean = false,
     /** 搜索区占的高度（dp）：结果区加两级行加搜索框，也是窗口向上多长出来的那一截。 */
@@ -148,6 +151,8 @@ data class KeyboardUiState(
     val toolPanelCompact: Boolean = false,
     /** 拼音位置选「整行」时键盘在候选栏上面多出来的那一行（dp），见 preeditStripRowDp；没有时 0。 */
     val preeditStripDp: Int = 0,
+    /** 底部按钮与留白共用的整行高度（dp），不显示按钮时为 0。 */
+    val bottomRowDp: Int = 0,
     val toolPanelPluginId: String = "",
     val toolPanelTitle: String = "",
     val toolPanelPrefillText: String = "",
@@ -892,6 +897,9 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     fun addPinnedText(text: String, code: String = "", groupId: String? = null) {
         clipboardManager.addPinnedText(text, code, groupId)
     }
+
+    internal suspend fun savePinnedText(text: String, code: String, groupId: String?) =
+        clipboardManager.savePinnedText(text, code, groupId)
 
     fun updateClipboardItem(id: Long, text: String, code: String? = null): Boolean =
         clipboardManager.updateClipboardItem(id, text, code)

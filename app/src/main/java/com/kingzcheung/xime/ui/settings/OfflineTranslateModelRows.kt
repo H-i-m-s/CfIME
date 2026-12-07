@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 翻译插件设置页「下载离线模型」按钮下面：中译英、英译中各一行，下载中带进度条。
+ * 翻译插件设置页「下载离线模型」按钮下面：中英、英日的四个单向模型各一行，下载中带进度条。
  * 以前点了按钮只说「进度在『扩展 › 模型』」，要跳去别的页面看（用户 11-22）。
  * 在翻译栏里点「下载」开始的下载，打开这一页也看得到进度。
  */
@@ -68,7 +68,8 @@ internal fun translateModelLine(name: String, live: ModelDownloadState?, status:
     live is ModelDownloadState.Downloading -> "$name：下载中 ${(live.progress * 100).toInt().coerceIn(0, 100)}%"
     status == null -> null
     status.state == OfflineTranslateHostApi.STATE_READY -> "$name：已下载，可以离线翻译"
-    status.state == OfflineTranslateHostApi.STATE_UNSUPPORTED -> "$name：这台手机用不了离线翻译"
+    status.state == OfflineTranslateHostApi.STATE_UNSUPPORTED ->
+        "$name：用不了离线翻译" + if (status.reason.isNotEmpty()) "，${status.reason}" else ""
     live is ModelDownloadState.Error -> "$name：下载失败（${live.message}），再点上面的按钮重试"
     else -> "$name：没下载" + if (status.sizeMb > 0) "（约 ${status.sizeMb} MB）" else ""
 }

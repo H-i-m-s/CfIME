@@ -5,7 +5,7 @@ package com.kingzcheung.xime.plugin.core.lua
  *
  * 权限门禁：仅当插件 manifest 声明 `capabilities.offline_translate: true` 时注入，未声明 `host.translate` 不存在。
  * 宿主只提供「查状态、下载模型、翻一段字」原语；什么时候用离线、什么时候用接口由插件决定。
- * 语言用两个字母的代码（zh、en）；没有的方向 [status] 返回 [STATE_UNSUPPORTED]。
+ * 语言用两个字母的代码（zh、en、ja）；没有的方向 [status] 返回 [STATE_UNSUPPORTED]。
  */
 interface OfflineTranslateHostApi {
 
@@ -36,8 +36,9 @@ interface OfflineTranslateHostApi {
  * @param state [OfflineTranslateHostApi.STATE_READY] 等
  * @param progress 下载中 0–100，其他状态 -1
  * @param sizeMb 这个方向要下载的大小（MB，四舍五入），不支持时 0
+ * @param reason [OfflineTranslateHostApi.STATE_UNSUPPORTED] 时用不了的具体原因（设置页显示），其他状态空
  */
-data class OfflineTranslateStatus(val state: String, val progress: Int = -1, val sizeMb: Int = 0)
+data class OfflineTranslateStatus(val state: String, val progress: Int = -1, val sizeMb: Int = 0, val reason: String = "")
 
 /** 离线翻译结果回调（宿主后台线程调用）。 */
 interface OfflineTranslateListener {

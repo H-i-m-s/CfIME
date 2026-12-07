@@ -108,6 +108,9 @@ object PerformanceCosts {
         GLIDE_PREVIEW("glide_preview", "滑行时实时显示词"),
         // t9_ 开头：九键上的手势，按九键测、按九键基线算百分比。
         T9_GLIDE("t9_glide_typing", "九键滑行"),
+        // 九键打字时纠错（11-30）：每键都多查邻键、多按，句子越长越慢；按九键测（perf_cost_bench --layout t9），
+        // 测的词要用长句（--words 见 t9-correct 说明），短词测不出来。
+        T9_TYPING_CORRECTION("t9_typing_correction", "九键打字时纠错"),
         // 开着 = 玻璃和液态玻璃都开；单开它会连玻璃一起开，实测值要减去玻璃那一项再写进表。
         LIQUID_GLASS("liquid_glass", "液态玻璃"),
         // 「液态玻璃强度」的后两档（标准就是上面那一项，不另记）。开着 = 液态玻璃开着并且选的是这一档，两档只会开一档；
@@ -187,7 +190,8 @@ object PerformanceCosts {
             Item.SYMBOL_NAMES -> input.symbolNames
             Item.CHEMICAL_FORMULAS -> input.chemicalFormulas
             Item.GREEK_LETTERS -> input.greekLetters
-            Item.PREDICTION -> SettingsPreferences.isSmartPredictionEnabled(context)
+            // 省电页的「智能联想」管中文联想和英文补全两样（12-04 他：关了联想英文还出是老问题，要修）。
+            Item.PREDICTION -> SettingsPreferences.isSmartPredictionEnabled(context) || SettingsPreferences.isDirectWordCompletionEnabled(context)
             Item.GLASS -> FrostedGlassPreferences.readProfiles(context).dark.enabled
             Item.KEY_ANIMATION -> KeyEffectPreferences.animationEnabled(prefs)
             Item.KEY_GLOW -> KeyEffectPreferences.glowEnabled(prefs)
@@ -198,6 +202,7 @@ object PerformanceCosts {
             Item.GLIDE_TYPING -> input.glideTyping
             Item.GLIDE_PREVIEW -> input.glidePreview
             Item.T9_GLIDE -> input.t9GlideTyping
+            Item.T9_TYPING_CORRECTION -> input.t9TypingCorrection
             Item.LIQUID_GLASS -> FrostedGlassPreferences.readProfiles(context).dark.enabled && SettingsPreferences.glassLiquid(context)
             Item.PRESS_BUBBLE -> SettingsPreferences.shouldShowPressBubble(context)
             Item.DOUBLE_PINYIN_KEY_HINTS -> input.doublePinyinKeyHints
@@ -255,6 +260,7 @@ object PerformanceCosts {
                 SpellingPatches.setTypo(context, typo, on); SpellingPatches.apply(context)
             }
             Item.MIXED_INPUT -> input.copy(mixedInput = on).save(context)
+            // 走设置页同一组互斥函数（withChineseGlideTyping）：开中文滑行时顺带关掉键盘手写。
             Item.CHINESE_GLIDE -> input.withChineseGlideTyping(on).save(context)
             Item.TRADITIONAL -> input.copy(traditionalOutput = on).save(context)
             Item.RARE_CHARACTERS -> input.copy(rareCharacters = on).save(context)
@@ -266,7 +272,10 @@ object PerformanceCosts {
             Item.SYMBOL_NAMES -> input.copy(symbolNames = on).save(context)
             Item.CHEMICAL_FORMULAS -> input.copy(chemicalFormulas = on).save(context)
             Item.GREEK_LETTERS -> input.copy(greekLetters = on).save(context)
-            Item.PREDICTION -> SettingsPreferences.setSmartPredictionEnabled(context, on)
+            Item.PREDICTION -> {
+                SettingsPreferences.setSmartPredictionEnabled(context, on)
+                SettingsPreferences.setDirectWordCompletionEnabled(context, on)
+            }
             Item.GLASS -> FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(on))
             Item.KEY_ANIMATION -> KeyEffectPreferences.setAnimationEnabled(prefs, on)
             Item.KEY_GLOW -> KeyEffectPreferences.setGlowEnabled(prefs, on)
@@ -277,6 +286,7 @@ object PerformanceCosts {
             Item.GLIDE_TYPING -> input.withGlideTyping(on).save(context)
             Item.GLIDE_PREVIEW -> input.copy(glidePreview = on).save(context)
             Item.T9_GLIDE -> input.withT9GlideTyping(on).save(context)
+            Item.T9_TYPING_CORRECTION -> input.copy(t9TypingCorrection = on).save(context)
             // 和主题页一样：开液态玻璃时玻璃没开就一起开；关只关液态这一层，玻璃留给 GLASS 那一项管。
             Item.LIQUID_GLASS -> {
                 if (on) FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(true))
@@ -559,29 +569,51 @@ object PerformanceCosts {
     // ---- 文字 ----
 
     /**
-     * “耗电：键盘停着时 CPU 每分钟 +24 秒 · 每键 +1.2 ms(慢 4%) · 内存 +30 MB”。耗电不到 1 秒/分钟、每键低于测量误差、
-     * 内存不到 1 MB 的部分不写；都没有返回 null，开关下面就不出这一行（用户 11-03「这种东西还有必要写性能开销吗」）。
-     * 还没实测的数前面写「约」（用户 11-23：不准的写个大约是多少，并且标出来；11-03 说过不用写大约，以 11-23 为准）。
+     * 每项都是同样三段、同样顺序：「耗电每小时约 2.6% · 每键约 +0.5 ms · 内存约 +1 MB」，各项一眼能比
+     * （用户 11-29：「描述都不统一，前面写的内存，滑动里面写每 60 毫秒一次，莫名其妙」）。
+     * - 耗电：键盘开着不打字时多耗的电，按本机电池和屏幕换算成每小时几 %（用户 11-23）；换算是推算，一律写「约」。
+     *   读不到本机参数时按 5000 mAh、同样屏幕算。只在打字时才干活的东西停着不耗电，这里是「≈0」，总开销也这样算。
+     * - 每键：中位多几毫秒；最慢那些键多出不少时括号里写「慢键」（引擎类开关中位只多零点几毫秒，慢键多几毫秒）。
+     * - 内存：多占几 MB。表里没这个数写「没测」，不当成 0。
+     * 小到测不出的写「≈0」。三段都是 ≈0 或没测、又没有说明时返回 null，开关下面就不出这一行
+     * （用户 11-03「这种东西还有必要写性能开销吗」）。还没实测的数写「约」（用户 11-23）。
+     * [Cost.note] 是只在某些时候才有的开销（只在滑行时、只在按删除时），用大白话接在三段后面。
      * 表里没有这项也返回 null。
      */
     fun describe(cost: Cost?, device: Device, here: Here? = null): String? {
         cost ?: return null
-        val parts = mutableListOf<String>()
-        val about = if (cost.estimated) "约 " else ""
-        cost.idleCpuSecPerMin?.let { sec ->
-            if (sec >= 1) parts += "耗电：键盘停着时 CPU 每分钟${if (cost.idleCpuEstimated) "约" else ""} +${sec.roundToInt()} 秒" +
-                (drainPercentPerHour(sec, cost.idleRenderShare, device, here)?.let { "(本机约每小时 ${percentText(it)} 电)" } ?: "")
+        val about = if (cost.estimated) "约" else ""
+        val idle = cost.idleCpuSecPerMin?.takeIf { it >= 1 }
+        val key = cost.keyMs?.takeIf { it >= device.noiseMs }
+        val slow = cost.keyP95Ms?.takeIf { it >= device.noiseMs }
+        val memory = cost.memoryMb?.takeIf { it >= 1 }
+        val note = cost.note?.takeIf { it.isNotBlank() }
+        if (idle == null && key == null && slow == null && memory == null && note == null) return null
+        val drain = idle?.let { drainPercentPerHour(it, cost.idleRenderShare, device, here ?: Here(null, null)) }
+        val drainText = when {
+            drain == null -> "耗电 $NEGLIGIBLE"
+            drain < 0.1 -> "耗电每小时不到 0.1%"
+            else -> "耗电每小时约 ${percentText(drain)}"
         }
-        cost.keyMs?.let { ms ->
-            if (ms >= device.noiseMs) parts += "每键${about.trimEnd()} +${oneDecimal(ms)} ms(慢 ${percent(ms, cost.baselineKeyMs ?: device.baseline.keyMs)}%)"
+        val keyText = when {
+            key != null && slow != null -> "每键$about +${oneDecimal(key)} ms(慢键 +${oneDecimal(slow)} ms)"
+            key != null -> "每键$about +${oneDecimal(key)} ms"
+            slow != null -> "每键 $NEGLIGIBLE(慢键 +${oneDecimal(slow)} ms)"
+            cost.keyMs == null && cost.keyP95Ms == null -> "每键没测"
+            else -> "每键 $NEGLIGIBLE"
         }
-        cost.keyP95Ms?.let { ms -> if (ms >= device.noiseMs) parts += "慢键${about.trimEnd()} +${oneDecimal(ms)} ms" }
-        cost.memoryMb?.let { mb -> if (mb >= 1) parts += "内存${about.trimEnd()} +${mb.roundToInt()} MB" }
-        cost.note?.takeIf { it.isNotBlank() }?.let { parts += it }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        val memoryText = when {
+            memory != null -> "内存$about +${memory.roundToInt()} MB"
+            cost.memoryMb == null -> "内存没测"
+            else -> "内存 $NEGLIGIBLE"
+        }
+        return listOfNotNull(drainText, keyText, memoryText, note).joinToString(" · ")
     }
 
-    /** 开关下面那一行：“性能开销：每键 +1.2 ms（慢 4%）”，别的机器测的补上是哪台；没有值得说的开销不出这一行。 */
+    /** 小到测不出（耗电不到 1 秒 CPU/分钟、每键低于测量误差、内存不到 1 MB）。 */
+    const val NEGLIGIBLE = "≈0"
+
+    /** 开关下面那一行：“性能开销：耗电 ≈0 · 每键 +1.2 ms · 内存 +30 MB”，别的机器测的补上是哪台；没有值得说的开销不出这一行。 */
     fun note(source: Source, id: String, label: String = "性能开销"): String? {
         val cost = source.device.items[id]
         val text = describe(cost, source.device, source.here) ?: return null
@@ -599,8 +631,18 @@ object PerformanceCosts {
         val total = total(source.device, ids)
         if (total.items.isEmpty()) return null
         val estimated = total.estimated.isNotEmpty()
-        val text = describe(Cost(total.keyMs, total.memoryMb, total.baselineKeyMs, estimated = estimated), source.device, source.here) ?: return null
+        val text = describe(groupCost(source.device, ids), source.device, source.here) ?: return null
         return "$label：$text" + if (estimated) "" else reference(source)
+    }
+
+    /**
+     * 几项合起来当一项写（模糊音各组）：每键、慢键、内存按 [total] 合计；各项都没有内存数时内存写「没测」，不写 ≈0。
+     */
+    fun groupCost(device: Device, ids: Set<String>): Cost {
+        val total = total(device, ids)
+        val costs = total.items.map { it.second }
+        return Cost(total.keyMs, total.memoryMb.takeIf { costs.any { it.memoryMb != null } }, total.baselineKeyMs,
+            estimated = total.estimated.isNotEmpty(), keyP95Ms = total.keyP95Ms.takeIf { it > 0 })
     }
 
     private fun reference(source: Source) = when {
@@ -806,7 +848,7 @@ object PerformanceCosts {
     /** 九键词组模型装着且没被停用（rime/ 里有 t9_ngram.lm）。 */
     fun t9ModelActive(context: Context): Boolean = runCatching {
         java.io.File(context.filesDir, "rime/t9_ngram.lm").isFile &&
-            listOf(com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM, com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_SMALL)
+            com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_TIERS
                 .none { SettingsPreferences.getPrefsPublic(context).getBoolean("candidate_model_disabled_$it", false) }
     }.getOrDefault(false)
 

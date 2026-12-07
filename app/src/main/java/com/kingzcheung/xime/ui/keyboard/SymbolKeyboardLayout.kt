@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import com.kingzcheung.xime.ui.common.wheelPages
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,6 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.SpaceBar
+import com.kingzcheung.xime.settings.SettingsPreferences
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +53,7 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -88,8 +95,13 @@ fun SymbolKeyboardLayout(
     specialKeyTextColor: Color = textColor,
     onSelectExact: (String) -> Unit = onSelect,
     isFloatingMode: Boolean = false,
+    /** 右下角回车键上的字（回车/发送/搜索…），决定画哪个图标，同 26 键回车。 */
+    enterKeyText: String = "回车",
 ) {
     val context = LocalContext.current
+    // 锁定键（他 12-04）：锁上 = 点完符号留在符号页（默认，和以前一样）；打开 = 点一个符号就回打字键盘。
+    // 就是设置里「选完符号自动返回」那一个开关，这里只是把它放到面板上，不另存一份。
+    var returnAfterPick by remember { mutableStateOf(SettingsPreferences.isSymbolReturnAfterPickEnabled(context)) }
     // 常用在首屏；最近使用（LRU）作为紧邻分类，点击符号时置顶记录
     var recentSymbols by remember {
         mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_SYMBOLS))
@@ -147,31 +159,57 @@ fun SymbolKeyboardLayout(
     // 最先画 = 在所有键帽底下，只从键缝里露出来。
     KeyGapLightLayer(gapLight, Modifier.matchParentSize())
     Column(modifier = Modifier.fillMaxSize()) {
-        // 内容区：符号网格 + HorizontalPager
+        // 内容区：符号网格 + 右边一列功能键（他 12-04 选的三星式：从上到下 删除、锁定、空格，不随符号滚动）。
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(3f)
+                .padding(bottom = 4.dp)
         ) {
-            val grid = symbolGridGeometry(maxWidth.value, maxHeight.value)
+            val panelGrid = symbolGridGeometry(maxWidth.value, maxHeight.value)
+            // 功能列比符号格窄一点（0.85 格），符号格列数不变、每格窄一点。
+            val functionWidthDp = maxWidth.value / (panelGrid.columns + SymbolFunctionColumnWeight) * SymbolFunctionColumnWeight
+            val symbolAreaWidthDp = maxWidth.value - functionWidthDp
+            val grid = panelGrid
             val columns = grid.columns
             // 和字母键同一个字号：同一基准、同一键帽尺度，也跟「按键字号」走（用户 11-18：符号和按键字号不一样）。
-            val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, maxWidth.value / columns,
+            val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, symbolAreaWidthDp / columns,
                 grid.rowHeightDp, LocalDensity.current.fontScale,
                 LocalKeyboardInputPreferences.current.keyTextScale).sp
+            // 符号网格自成一格：按网格自身格宽算度量（不套主体键宽上限/gutter）
+            val gridMetrics = keyVisualMetrics(
+                policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE, minGutter = 0f),
+                availableWidthDp = symbolAreaWidthDp,
+                availableHeightDp = grid.rowHeightDp * 3f,
+                columns = columns.toFloat(),
+                rows = 3f, verticalInsetDp = 0f,
+            )
+          Row(Modifier.fillMaxSize()) {
+          Box(Modifier.width(symbolAreaWidthDp.dp).fillMaxHeight()) {
+            CompositionLocalProvider(LocalKeyboardKeyVisualMetrics provides gridMetrics) {
+            // 成对键有两个全宽字形。按扣掉实际键缝后的宽度限制字号，避免只显示左半个括号。
+            val padding = scaledKeyVisualPadding()
+            val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+            val labelWidth = symbolAreaWidthDp / columns - padding.calculateLeftPadding(direction).value -
+                padding.calculateRightPadding(direction).value
+            val pairSize = minOf(symbolFontSize.value,
+                (labelWidth - 2f).coerceAtLeast(2f) / (2f * LocalDensity.current.fontScale)).sp
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val category = displayCategories[page]
-                val preserveWidth = category.id == "englishSymbols" || literalPage
+                // 邮箱后缀这类一格一串字的页：少排几列、原样上屏、字小一号（用户 11-25）。
+                val wide = category.columns > 0
+                val pageColumns = if (wide) category.columns else columns
+                val preserveWidth = category.id == "englishSymbols" || wide || literalPage
 
                 if (category.symbols.isEmpty()) {
                     // 最近使用为空时的占位提示
                     PanelEmptyHint("暂无最近使用", textColor, Modifier.fillMaxSize())
                 } else {
                     // 大分类有数百个符号：只组合可见行，打开或切换分类时不一次创建全部按键。
-                    val rows = remember(category.symbols, columns) { category.symbols.chunked(columns) }
+                    val rows = remember(category.symbols, pageColumns) { category.symbols.chunked(pageColumns) }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -195,18 +233,21 @@ fun SymbolKeyboardLayout(
                                             if (!onRecentPage) recentSymbols = updated
                                             if (preserveWidth || (category.id == "common" && symbol in ownCommon)) onSelectExact(symbol)
                                             else onSelect(symbol)
-                                            // 「选完符号自动返回」（默认关）：符号已排进按键队列，回到打字键盘不影响上屏。
-                                            if (com.kingzcheung.xime.settings.SettingsPreferences
-                                                    .isSymbolReturnAfterPickEnabled(context)) onBack()
+                                            // 锁定键打开（=「选完符号自动返回」，默认关）：符号已排进按键队列，回到打字键盘不影响上屏。
+                                            if (returnAfterPick) onBack()
                                         },
                                         modifier = Modifier.weight(1f).height(grid.rowHeightDp.dp).testTag("symbol-key:$symbol"),
-                                        fontSize = symbolFontSize,
+                                        fontSize = when {
+                                            wide -> (symbolFontSize.value * 0.62f).sp
+                                            symbol.length == 2 && symbol.all { it.code >= 0x2E80 && !it.isSurrogate() } -> pairSize
+                                            else -> symbolFontSize
+                                        },
                                         textColor = textColor,
                                         backgroundColor = keyBgColor,
                                         scriptBase = category.id == "superscriptSubscript",
                                     )
                                 }
-                                repeat(columns - rowSymbols.size) {
+                                repeat(pageColumns - rowSymbols.size) {
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
@@ -214,6 +255,48 @@ fun SymbolKeyboardLayout(
                     }
                 }
             }
+        }
+          }
+            // 功能列：和符号格同一套键缝、圆角，三格对齐符号的前三排。
+            CompositionLocalProvider(LocalKeyboardKeyVisualMetrics provides gridMetrics) {
+            // 极矮窗口里符号网格可以滚动，固定功能列必须始终容纳三个键。
+            Column(Modifier.width(functionWidthDp.dp).height((grid.rowHeightDp * 3).dp)) {
+                val cell = Modifier.fillMaxWidth().weight(1f)
+                PanelDeleteKey(
+                    onSelect = onSelect, onKeyPressDown = onKeyPressDown, onKeyRelease = onKeyRelease,
+                    onHapticFeedback = onHapticFeedback,
+                    backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    modifier = cell,
+                )
+                IconKeyButton(
+                    icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(
+                        if (returnAfterPick) Icons.Filled.LockOpen else Icons.Filled.Lock),
+                    onClick = {
+                        returnAfterPick = !returnAfterPick
+                        SettingsPreferences.setSymbolReturnAfterPickEnabled(context, returnAfterPick)
+                    },
+                    onPress = { if (onKeyPressDown != null) onKeyPressDown("mode_change") else onHapticFeedback?.invoke() },
+                    backgroundColor = specialKeyBackgroundColor,
+                    // 打开（选完返回）时图标淡一点，锁着是正常颜色。
+                    iconColor = if (returnAfterPick) specialKeyTextColor.copy(alpha = 0.55f) else specialKeyTextColor,
+                    contentDescription = if (returnAfterPick) "选完符号回打字键盘" else "锁定在符号页",
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    modifier = cell.testTag("symbol-lock"),
+                )
+                IconKeyButton(
+                    icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Filled.SpaceBar),
+                    onClick = { onSelect("space") },
+                    onPress = { if (onKeyPressDown != null) onKeyPressDown("space") else onHapticFeedback?.invoke() },
+                    backgroundColor = specialKeyBackgroundColor,
+                    iconColor = specialKeyTextColor,
+                    contentDescription = "空格",
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    modifier = cell.testTag("symbol-space"),
+                )
+            }
+            }
+          }
         }
 
         // 和标准 26 键共用底栏权重；分类只占余下空间，不挤压两侧入口。
@@ -258,6 +341,7 @@ fun SymbolKeyboardLayout(
                     Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
                         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                         .background(categoryColor)
+                        .wheelPages(pagerState)
                         .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -280,23 +364,15 @@ fun SymbolKeyboardLayout(
                 }
             }
 
-            SwipeableIconKeyButton(
-                icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(
-                    androidx.compose.material.icons.Icons.AutoMirrored.Filled.Backspace),
-                onClick = { onSelect("delete") },
-                onLongClick = { onSelect("delete") }, distanceDelete = true,
-                // 按键音和振动在按下时给，长按连删每一下也给，同 26 键删除键（11-21「符号页删除键没有按键声音」）。
-                onPress = { if (onKeyPressDown != null) onKeyPressDown("delete") else onHapticFeedback?.invoke() },
-                onRelease = { onKeyRelease?.invoke("delete") },
-                // 清空、撤回同其他键盘的删除键（11-05「部分页面的删除键功能缺失」），方向跟删除键设置走。
-                followSymbolSwipeDirection = true,
-                upFeedback = KeyFlickFeedback.DELETE, swipeUpLabel = "上滑清空",
-                downFeedback = KeyFlickFeedback.UNDO, swipeDownLabel = "下滑撤回",
-                onSwipeUp = { onSelect("clear_all") }, onSwipeDown = { onSelect("undo_clear") },
+            // 回车在右下角，同 26 键（他 12-04：删除、回车位置和普通键盘不一致，反应不过来）。
+            ActionKeyButton(
+                text = enterKeyText,
+                onClick = { onSelect("enter") },
+                onPress = { if (onKeyPressDown != null) onKeyPressDown("enter") else onHapticFeedback?.invoke() },
+                onRelease = { onKeyRelease?.invoke("enter") },
                 backgroundColor = specialKeyBackgroundColor,
-                iconColor = specialKeyTextColor,
-                modifier = Modifier.weight(bottom.enter).testTag("symbol-delete")
-                    .semantics { contentDescription = "删除" },
+                textColor = specialKeyTextColor,
+                modifier = Modifier.weight(bottom.enter).testTag("symbol-enter"),
                 shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius,
@@ -307,6 +383,51 @@ fun SymbolKeyboardLayout(
     }
     }
     }
+}
+
+/** 功能列比一个符号格窄一点（按一格的 0.85 算）。 */
+private const val SymbolFunctionColumnWeight = 0.85f
+
+/** 符号和表情页的删除键：按键音、长按连删、上滑清空、下滑撤回同其他键盘的删除键。 */
+@Composable
+internal fun PanelDeleteKey(
+    onSelect: (String) -> Unit,
+    onKeyPressDown: ((String) -> Unit)?,
+    onKeyRelease: ((String) -> Unit)?,
+    onHapticFeedback: (() -> Unit)?,
+    backgroundColor: Color,
+    iconColor: Color,
+    shadowEnabled: Boolean,
+    shadowElevation: Dp,
+    shadowShapeRadius: Dp,
+    modifier: Modifier = Modifier,
+    tag: String = "symbol-delete",
+    onDeleteWhole: (() -> Unit)? = null,
+) {
+    SwipeableIconKeyButton(
+        icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(
+            androidx.compose.material.icons.Icons.AutoMirrored.Filled.Backspace),
+        onClick = { onSelect("delete") },
+        onLongClick = if (onDeleteWhole == null) ({ onSelect("delete") }) else null,
+        onLongPressOnce = onDeleteWhole, distanceDelete = true, swipeText = "清空",
+        // 按键音和振动在按下时给，长按连删每一下也给，同 26 键删除键（11-21「符号页删除键没有按键声音」）。
+        onPress = { if (onKeyPressDown != null) onKeyPressDown("delete") else onHapticFeedback?.invoke() },
+        onRelease = { onKeyRelease?.invoke("delete") },
+        // 清空、撤回同其他键盘的删除键（11-05「部分页面的删除键功能缺失」），方向跟删除键设置走。
+        followSymbolSwipeDirection = true,
+        upFeedback = KeyFlickFeedback.DELETE, swipeUpLabel = "上滑清空",
+        downFeedback = KeyFlickFeedback.UNDO, swipeDownLabel = "下滑撤回",
+        onSwipeUp = { onSelect("clear_all") }, onSwipeDown = { onSelect("undo_clear") },
+        backgroundColor = backgroundColor,
+        iconColor = iconColor,
+        modifier = modifier.testTag(tag).semantics {
+            contentDescription = "删除"
+            if (onDeleteWhole != null) onLongClick("删除整个颜文字") { onDeleteWhole(); true }
+        },
+        shadowEnabled = shadowEnabled,
+        shadowElevation = shadowElevation,
+        shadowShapeRadius = shadowShapeRadius,
+    )
 }
 
 @Composable
@@ -322,7 +443,8 @@ private fun SymbolButton(
     scriptBase: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val keyDown by interactionSource.collectIsPressedAsState()
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     Box(
         modifier = modifier
             .tolerantClick(
@@ -343,7 +465,8 @@ private fun SymbolButton(
             fontSize = fontSize,
             textAlign = TextAlign.Center,
             color = textColor,
-            fontFamily = AppFonts.keyFontFamily
+            fontFamily = AppFonts.keyFontFamily,
+            maxLines = 1,
         )
     }
 }
@@ -368,8 +491,8 @@ private fun SymbolCategoryTab(
                 role = Role.Tab
                 onClick { onClick(); true }
             }
-            .tolerantClick(interactionSource = interactionSource, onClick = onClick)
-            .background(if (pressed) lerp(fill, textColor, .15f) else fill),
+            .tolerantClick(showRipple = false, interactionSource = interactionSource, onClick = onClick)
+            .background(if (LocalKeyboardInputPreferences.current.keyHighlightEnabled && pressed) lerp(fill, textColor, .15f) else fill),
         contentAlignment = Alignment.Center,
     ) {
         Text(name, color = if (isSelected) textColor else textColor.copy(alpha = 0.65f),

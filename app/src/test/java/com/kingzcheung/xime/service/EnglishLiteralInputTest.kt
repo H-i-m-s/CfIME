@@ -1,10 +1,41 @@
 package com.kingzcheung.xime.service
 
+import android.text.InputType
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.kotlin.*
 
 class EnglishLiteralInputTest {
+    private val sentenceField = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+
+    /** 开关开着就大写，不看输入框有没有声明 CAP_SENTENCES（微信、QQ 不声明）；只有非文字框和网址、邮箱、密码框不大写。 */
+    @Test fun followsTheSettingInTextFieldsWithoutSentenceFlagButNotInUrlEmailPassword() {
+        val app = mock<android.content.Context>()
+        val editor = mock<android.view.inputmethod.InputConnection>()
+        val prefs = mock<android.content.SharedPreferences>()
+        whenever(app.getSharedPreferences("kime_settings", 0)).thenReturn(prefs)
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(true)
+        whenever(editor.getCursorCapsMode(any())).thenReturn(android.text.TextUtils.CAP_MODE_SENTENCES)
+        whenever(editor.getTextBeforeCursor(any(), any())).thenReturn("«")
+        for (type in listOf(InputType.TYPE_NULL,
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) {
+            assertFalse(englishSentenceStart(app, editor, type, wordStart = true))
+        }
+        verifyNoInteractions(editor)
+        for (type in listOf(InputType.TYPE_CLASS_TEXT,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, sentenceField)) {
+            assertTrue(englishSentenceStart(app, editor, type, wordStart = true))
+        }
+        whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(false)
+        assertFalse(englishSentenceStart(app, editor, InputType.TYPE_CLASS_TEXT, wordStart = true))
+    }
     @Test fun continuingAWordKeepsCompletionsUntilReplacementArrives() {
         val state = CandidateState(pendingEnglishText = "he", associationCandidates = listOf("hello", "help"))
         val next = requireNotNull(commitEnglishLetter(state, "l", false, { true }) { true })
@@ -23,16 +54,16 @@ class EnglishLiteralInputTest {
         val prefs = mock<android.content.SharedPreferences>()
         val editor = mock<android.view.inputmethod.InputConnection>()
         whenever(app.getSharedPreferences("kime_settings", 0)).thenReturn(prefs)
-        assertFalse(englishSentenceStart(app, editor))
+        assertFalse(englishSentenceStart(app, editor, sentenceField))
         verifyNoInteractions(editor)
         whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(true)
         val mode = android.text.TextUtils.CAP_MODE_SENTENCES
         whenever(editor.getCursorCapsMode(mode)).thenReturn(android.text.TextUtils.CAP_MODE_WORDS, mode, 0)
-        assertTrue(englishSentenceStart(app, editor))
-        assertTrue(englishSentenceStart(app, editor))
-        assertFalse(englishSentenceStart(app, editor))
+        assertTrue(englishSentenceStart(app, editor, sentenceField))
+        assertTrue(englishSentenceStart(app, editor, sentenceField))
+        assertFalse(englishSentenceStart(app, editor, sentenceField))
         whenever(editor.getCursorCapsMode(mode)).thenThrow(IllegalStateException("closed editor"))
-        assertFalse(englishSentenceStart(app, editor))
+        assertFalse(englishSentenceStart(app, editor, sentenceField))
     }
 
     @Test fun sentenceOpenersOfOtherLanguagesStillStartASentence() {
@@ -55,14 +86,14 @@ class EnglishLiteralInputTest {
         whenever(app.getSharedPreferences("kime_settings", 0)).thenReturn(prefs)
         whenever(editor.getTextBeforeCursor(any(), any())).thenReturn("Да. «")
         // 开关关着：俄语、西班牙语键盘也不自动大写，不碰输入框。
-        assertFalse(englishSentenceStart(app, editor, wordStart = true))
+        assertFalse(englishSentenceStart(app, editor, sentenceField, wordStart = true))
         verifyNoInteractions(editor)
         whenever(prefs.getBoolean(ENGLISH_SENTENCE_CAPS, false)).thenReturn(true)
         whenever(editor.getCursorCapsMode(android.text.TextUtils.CAP_MODE_SENTENCES)).thenReturn(0)
-        assertTrue(englishSentenceStart(app, editor, wordStart = true))
+        assertTrue(englishSentenceStart(app, editor, sentenceField, wordStart = true))
         // 打到词中间：只问一次系统，不多读光标前的文字。
         clearInvocations(editor)
-        assertFalse(englishSentenceStart(app, editor, wordStart = false))
+        assertFalse(englishSentenceStart(app, editor, sentenceField, wordStart = false))
         verify(editor, never()).getTextBeforeCursor(any(), any())
     }
 

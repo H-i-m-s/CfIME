@@ -99,6 +99,9 @@ internal fun withJapaneseState(results: List<SettingsSearchEntry>, japaneseOn: B
 /** 布局编辑器是独立的 Activity，不在设置的导航图里。 */
 internal const val SEARCH_TARGET_CUSTOM_LAYOUT = "activity:custom_layout"
 
+/** 按键符号编辑器也是独立的 Activity（[openKeyEditor]），不在导航图里。 */
+internal const val SEARCH_TARGET_KEY_EDITOR = "activity:key_editor"
+
 private fun layoutPage(page: String) = "${SettingsRoutes.LayoutDisplay}?page=$page"
 
 internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {

@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.service
 
 import android.content.Context
+import android.text.InputType
 import android.text.TextUtils
 import android.view.inputmethod.InputConnection
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -45,7 +46,7 @@ internal fun commitEnglishLetter(
     replaceSupported: () -> Boolean,
     /** 光标紧跟刚滑行上屏的词：这个字母开始新词，前面补空格。 */
     afterGlide: Boolean = false,
-    /** 「智能联想」开着：打的词给补全；关着时候选栏什么都不放，见 [showsTypedEnglishWord]。 */
+    /** 「英文补全建议」开着：打的词给补全；关着时候选栏什么都不放，见 [showsTypedEnglishWord]。 */
     completionOn: Boolean = true,
     commit: (String) -> Boolean,
 ): CandidateState? {
@@ -66,6 +67,7 @@ internal fun commitEnglishLetter(
             state.associationCandidates.filter { it.startsWith(pending, ignoreCase = true) } else emptyList(),
         englishReplaceSupported = supportsCompletion,
         englishCompletionOff = !completionOn,
+        englishCapitalIFirst = false,
         hasNextPage = false, hasPrevPage = false, isShowingRecentClipboard = false,
     )
 }
@@ -96,7 +98,21 @@ internal const val ENGLISH_SENTENCE_CAPS = "english_sentence_caps"
  * Ask the editor about the real insertion point, including text the user moved into or selected.
  * [wordStart]：光标前不是正在打的词，才再看一眼光标前是不是 ¿ ¡ « „ 这些句首开头符号（打到词中间不多读输入框）。
  */
-internal fun englishSentenceStart(context: Context, connection: InputConnection?, wordStart: Boolean = false): Boolean {
+/** 句首自动大写能用在这个输入框：文字框，且不是网址、邮箱、密码框。不看输入框有没有声明 CAP_SENTENCES。 */
+internal fun sentenceCapsField(inputType: Int): Boolean {
+    if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+    return when (inputType and InputType.TYPE_MASK_VARIATION) {
+        InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+        InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> false
+        else -> true
+    }
+}
+
+internal fun englishSentenceStart(context: Context, connection: InputConnection?, inputType: Int, wordStart: Boolean = false): Boolean {
+    // 只跟设置走（12-04 他）：微信、QQ 这类输入框不声明 CAP_SENTENCES，开关开着也照样大写；
+    // 只有不是文字框，或网址、邮箱、密码框才不大写。
+    if (!sentenceCapsField(inputType)) return false
     if (!SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_SENTENCE_CAPS, false)) return false
     val sentences = TextUtils.CAP_MODE_SENTENCES
     return try {

@@ -16,6 +16,7 @@ object AssociationManager {
     private var fusionEngine: NgramFusionEngine? = null
     private val mutex = Mutex()
     private val generation = java.util.concurrent.atomic.AtomicLong()
+    internal val learningGeneration: Long get() = generation.get()
     
     private var learningCache: UserNgramCache? = null
     private fun learningCache(ctx: Context): UserNgramCache = synchronized(this) {

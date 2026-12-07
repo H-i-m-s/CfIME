@@ -130,6 +130,35 @@ class PredictionManager(
      */
     fun cancelForDeletePress(): Boolean = latest.invalidateAndHold()
 
+    // 有的宿主（抖音直播间评论框等）在上屏之后马上问、随后的选区回执里也还是上屏前的旧文字。
+    // 只给紧接着的那一次回执留一个核对机会：记下上屏前的文本和这次插进去的字数，
+    // 回执来时用光标位移对一遍，才不会把同字结尾的旧快照当成新文字。
+    private data class DelayedRead(val before: String, val insertedLength: Int)
+    private var delayedRead: DelayedRead? = null
+
+    /**
+     * 上屏后把联想上下文接起来。[delivered] 是刚上屏的字，[before] 是上屏后立刻读回的光标前文字（读不到为 null）。
+     * 读回的文字不以刚上屏的字结尾，说明它是旧快照，接在已知上下文后面即可；以它结尾时还要看它和已知上下文是否相同——
+     * 本地记着“哈哈”、又打一个“哈”，旧快照也以“哈”结尾，只有和已知上下文一样才按重复字往后走。
+     */
+    internal fun committedToEditor(delivered: String, before: String?) {
+        val tail = delivered.takeLast(MAX_CONTEXT_LENGTH)
+        val known = _lastCommittedText
+        // “哈哈”后再打“哈”，旧快照也以“哈”结尾。旧快照和已知上文相同才按重复字追加。
+        if (before != null && before.endsWith(tail) && before != known) {
+            replaceCommittedText(before)
+        } else {
+            // 可能在联想消失后移动过光标：读回的是别处的草稿时，只把它当作显示用的上文。
+            if (!before.isNullOrEmpty() && before != _lastCommittedText) {
+                replaceCommittedText(before + tail)
+            } else {
+                appendCommittedText(delivered)
+            }
+            val previous = before?.takeIf { it.isNotEmpty() } ?: known
+            if (previous.isNotEmpty() && delivered.isNotEmpty()) delayedRead = DelayedRead(previous, delivered.length)
+        }
+    }
+
     /**
      * 单次联想抑制标志：联想候选上屏（点击/空格）前置位，使 commitText 触发的下一轮
      * 自动推理被跳过并清空联想候选（候选栏干净），等待用户下一次真实输入。
@@ -143,22 +172,45 @@ class PredictionManager(
     }
     
     fun appendCommittedText(text: String) {
+        delayedRead = null
         _lastCommittedText = (_lastCommittedText + text).takeLast(MAX_CONTEXT_LENGTH)
     }
     
     fun replaceCommittedText(text: String) {
+        delayedRead = null
         _lastCommittedText = text.takeLast(MAX_CONTEXT_LENGTH)
     }
 
-    fun matchesCommittedContext(textBeforeCursor: String): Boolean =
-        textBeforeCursor.takeLast(MAX_CONTEXT_LENGTH) == _lastCommittedText
+    /**
+     * 选区回执里的光标前文字和本地上下文是否一致。直接用读回的文字比对相同就算一致；
+     * 不一致时再看这次回执不是上屏前那一次留的旧快照：旧快照配的那次上屏，光标应当正好往后挪了插进去的字数，
+     * 且读回的文字就是上屏前的原文。核对机会只给一次，对不上就不再拿它当上下文。
+     */
+    internal fun matchesCommittedContext(textBeforeCursor: String, oldCaret: Int, newCaret: Int): Boolean {
+        val pending = delayedRead
+        delayedRead = null
+        val actual = textBeforeCursor.takeLast(MAX_CONTEXT_LENGTH)
+        if (actual == _lastCommittedText) return true
+        if (pending == null || oldCaret < 0 || newCaret - oldCaret != pending.insertedLength ||
+            pending.before.length != minOf(oldCaret, MAX_CONTEXT_LENGTH)) return false
+        if (actual == pending.before) return true
+        // 刚切换到已有草稿的输入框，第一次可读的完整上文可能比本地记住的更长。
+        if (_lastCommittedText.isNotEmpty() && actual.endsWith(_lastCommittedText) &&
+            actual == (pending.before + _lastCommittedText.takeLast(pending.insertedLength)).takeLast(MAX_CONTEXT_LENGTH)) {
+            _lastCommittedText = actual
+            return true
+        }
+        return false
+    }
 
     fun clearCommittedText() {
+        delayedRead = null
         _lastCommittedText = ""
         previousLearnedCommit = ""
     }
     
     fun deleteLastChar() {
+        delayedRead = null
         if (_lastCommittedText.isNotEmpty()) {
             _lastCommittedText = _lastCommittedText.dropLastCharacter()
         }

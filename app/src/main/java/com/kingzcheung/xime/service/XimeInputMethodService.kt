@@ -4883,7 +4883,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // 光标前明明有字却读回空串：宿主读不了光标前文字，不当作文字变了（否则刚出的联想马上被清掉）。
             val unreadable = before != null && before.isEmpty() && newSelStart > 0
             val contextChanged = before != null && !unreadable && if (current.pendingEnglishText.isNotEmpty())
-                !before.endsWith(current.pendingEnglishText) else !predictionManager.matchesCommittedContext(before)
+                !before.endsWith(current.pendingEnglishText)
+            else !predictionManager.matchesCommittedContext(
+                before, if (oldSelStart == oldSelEnd && !current.isDeletionRecovery) oldSelStart else -1, newSelStart)
             // 打数字给的短语（isDigitPhraseList）：这一组的上下文由 offerDigitPhrases / showDigitPhrases 专门维护，
             // 算出新结果前会先把联想上下文对齐到光标前的新文字，不缺这一处理代劳。而数字上屏后光标前多了一位，
             // 在这里会被当成「文字变了」，把刚写上去的这一组清掉，候选栏空一帧。光标真移走、改用别的键自有别的出口收掉它。
@@ -6922,9 +6924,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             }
             val before = runCatching { connection.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
             // 有的宿主（抖音直播间评论框等）上屏后马上问，回的是空串或上屏前的旧文字：拿它当联想上下文就没有联想。
-            // 读到的末尾不是刚上屏的字时不信它，接着记住的上下文往后接。
-            if (before != null && before.endsWith(delivered)) predictionManager.replaceCommittedText(before)
-            else predictionManager.appendCommittedText(delivered)
+            // 但旧文字也可能以刚上屏的字结尾（记着“哈哈”又打一个“哈”），只看结尾分不出新旧；
+            // 所以这里先记下上屏前的文本和这次插进去的字数，等随后的选区回执用光标位移核对过再认。
+            predictionManager.committedToEditor(delivered, before)
             if (!isPaste) predictionManager.recordInput(delivered)
         }
         return TextCommitResult.ACCEPTED_HOST

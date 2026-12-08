@@ -824,14 +824,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /**
      * #101 英文下一词（默认关）：英文打完 [word] 后光标前是「词 + 空格」时，候选栏给出常跟在后面的词。
-     * 只管英文（直接上屏的英文、中文键盘切的英文），别的拉丁语言没有双词表；密码、网址邮箱框、面板里的输入框不出。
+     * 只管英文（中文键盘切的英文，以及英文的两套方案：直接输入、单词），别的拉丁语言没有双词表；
+     * 密码、网址邮箱框、面板里的输入框不出。
      * 查表在后台；查完光标前已不是「词 + 空格」、已经在打别的或候选栏有别的东西时不出。
      */
     private fun requestEnglishNextWords(word: String) {
         if (!EnglishNextWords.isEnabled(service) || service.isSecretEditor()) return
         val ui = service.uiState.value
-        val english = ui.isAsciiMode || ui.inputProfile.typesLettersDirectly &&
-            ui.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH
+        val profile = ui.inputProfile
+        val english = ui.isAsciiMode || profile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH &&
+            (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DIRECT ||
+                profile.scheme == com.kingzcheung.xime.settings.InputScheme.WORDS)
         if (!english || ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return
         if (EnglishNextWords.key(word) == null) return
         val session = ui.inputSessionId
@@ -850,6 +853,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 englishNextWordList = words
                 service.candidateState.value = current.copy(associationCandidates = words)
             }
+        }
+    }
+
+    /**
+     * 英文单词方案选词上屏后的「英文下一词」：自动加了空格的（光标前已是「词 + 空格」）当场出；
+     * 没加的把这个词记成 [CandidateState.pendingEnglishText]（它就算刚打完的词），下次按空格时由空格那条路出。
+     */
+    private fun requestEnglishNextWordsAfterWordsCommit(word: String, autoSpaced: Boolean) {
+        val ui = service.uiState.value
+        if (!typesEnglishWords(ui.inputProfile, ui.isAsciiMode) || service.isSecretEditor() ||
+            ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return
+        if (!EnglishNextWords.isEnabled(service) || EnglishNextWords.key(word) == null) return
+        if (autoSpaced) {
+            requestEnglishNextWords(word)
+        } else {
+            service.candidateState.value = service.candidateState.value.copy(
+                pendingEnglishText = word, associationCandidates = emptyList())
         }
     }
 
@@ -2502,11 +2522,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         }
                     }
 
+                    // 英文单词方案记下的「刚上屏的词，等下一次空格」（见 requestEnglishNextWordsAfterWordsCommit）
+                    // 不是逐字落盘的编码：只是这一下打了别的键，它就作废。留着的话空格会把组字区里的新编码
+                    // 当成直接上屏的编码吞掉。
+                    val wordsNextWordPending = pendingEnglish.isNotEmpty() &&
+                        typesEnglishWords(state.inputProfile, state.isAsciiMode)
+                    if (wordsNextWordPending) {
+                        service.candidateState.value = service.candidateState.value.copy(pendingEnglishText = "")
+                    }
                     // 所有按键统一经过 Rime 引擎
                     // 字母键不进入此分支（即使 pendingEnglish 非空），需要继续积累编码
                     // 英文模式（isAsciiMode）下非字母键（QWERTY 上滑的数字/符号、数字/符号面板）
                     // 直接上屏，不进入 Rime 引擎与 pendingEnglish 累积（上滑字符即输即上）。
-                    if ((state.isAsciiMode || pendingEnglish.isNotEmpty()) && !key.matches(Regex("[a-zA-Z]"))) {
+                    if ((state.isAsciiMode || pendingEnglish.isNotEmpty() && !wordsNextWordPending) &&
+                        !key.matches(Regex("[a-zA-Z]"))) {
                         val finalKey = key
                         withEditor {
                             // 直接上屏模式：pendingEnglish 对应字符已逐字落盘，只提交增量键值。
@@ -3622,6 +3651,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
             ))
             if (autoSpace && delivered.accepted) englishAutoSpace.arm(fullCommitText)
+            if (delivered.accepted) requestEnglishNextWordsAfterWordsCommit(fullCommitText, autoSpace)
         } else {
             withEditor {
                 if (isT9) {
@@ -4237,6 +4267,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     InputCommandOwner.requireOwner(), if (autoSpace) "$committedText " else committedText, false
                 ))
                 if (autoSpace && delivered.accepted) englishAutoSpace.arm(committedText)
+                if (delivered.accepted) requestEnglishNextWordsAfterWordsCommit(committedText, autoSpace)
             } else {
                 // 引擎未产生 commit（选中后继续组句的多段场景）：刷新组合态
                 withEditor {

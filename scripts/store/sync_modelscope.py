@@ -29,18 +29,21 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+# 两个仓库各管一摊：商店和模型仍传原作者的 Cyletix/cyime-model；安装包传维护者自己的 TensorFlow/cfime-app。
 REPO_ID = "Cyletix/cyime-model"
 RESOLVE = f"https://www.modelscope.cn/models/{REPO_ID}/resolve/master/"
+APP_REPO_ID = "TensorFlow/cfime-app"
+APP_RESOLVE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/resolve/master/"
 ROOT = Path(__file__).resolve().parents[2]
 STORE = ROOT / "store"
 CURATED = ROOT / "app/src/main/java/com/kingzcheung/xime/settings/CuratedRimeSchemes.kt"
 CATALOG = ROOT / "app/src/main/java/com/kingzcheung/xime/model/BuiltinModelCatalog.kt"
 MIRROR_HOSTS = {"raw.githubusercontent.com", "github.com"}
-GITHUB_REPO = "Cyletix/CyIME"
+GITHUB_REPO = "H-i-m-s/CfIME"
 # 与 AppUpdateCatalog.MODELSCOPE_PAGE / apkName 相同。
-MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{REPO_ID}/files"
+MODELSCOPE_PAGE = f"https://www.modelscope.cn/models/{APP_REPO_ID}/files"
 APP_MANIFEST = "app/releases.json"
-APK_NAME = re.compile(r"^CyIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$")
+APK_NAME = re.compile(r"^CfIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$")
 ANDROID_TAG = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 SHA = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -105,6 +108,10 @@ def download(url: str, target: Path) -> None:
 
 
 def fetch_json(url: str, headers: dict | None = None):
+    # GitHub 接口匿名请求会限流（发布后刚传完就查很容易撞上），有令牌就带上。
+    auth = os.environ.get("GITHUB_TOKEN", "").strip()
+    if auth and url.startswith("https://api.github.com/"):
+        headers = {"Authorization": f"Bearer {auth}", **(headers or {})}
     req = urllib.request.Request(url, headers={"User-Agent": "cyime-store-sync", **(headers or {})})
     with urllib.request.urlopen(req, timeout=60) as src:
         return json.load(src)
@@ -189,7 +196,7 @@ def place(src: Path, target: Path) -> None:
         shutil.copy2(src, target)
 
 
-def upload(staging: Path, message: str, dry_run: bool) -> None:
+def upload(staging: Path, message: str, dry_run: bool, repo_id: str = REPO_ID) -> None:
     files = [p for p in staging.rglob("*") if p.is_file()]
     for p in files:
         print("  ", p.relative_to(staging).as_posix(), f"{p.stat().st_size:,} B")
@@ -202,9 +209,9 @@ def upload(staging: Path, message: str, dry_run: bool) -> None:
     from modelscope.hub.api import HubApi
     api = HubApi()
     api.login(token)
-    api.upload_folder(repo_id=REPO_ID, folder_path=str(staging), path_in_repo="",
+    api.upload_folder(repo_id=repo_id, folder_path=str(staging), path_in_repo="",
                       commit_message=message, repo_type="model")
-    print(f"已上传 {len(files)} 个文件到 {REPO_ID}")
+    print(f"已上传 {len(files)} 个文件到 {repo_id}")
 
 
 def cmd_store(args) -> None:
@@ -256,7 +263,7 @@ def cmd_app(args) -> None:
     if not apks:
         sys.exit(f"GitHub Release {tag} 里没有安装包")
     try:
-        current = fetch_json(RESOLVE + APP_MANIFEST)
+        current = fetch_json(APP_RESOLVE + APP_MANIFEST)
         newest = max((r.get("tag_name", "") for r in current if isinstance(r, dict)), key=version_key, default="")
     except Exception:  # noqa: BLE001  还没有清单或暂时下不了：照常上传
         newest = ""
@@ -280,13 +287,13 @@ def cmd_app(args) -> None:
                 print("GitHub", apk["github"])
             if not args.dry_run and (target.stat().st_size != apk["size"] or sha256(target) != apk["sha256"]):
                 sys.exit(f"{apk['name']} 和 GitHub Release 不一致，停止")
-        upload(staging, f"CyIME {tag} 安装包", args.dry_run)
+        upload(staging, f"CfIME {tag} 安装包", args.dry_run, APP_REPO_ID)
         # 安装包传完再写清单，App 不会先看到新版本却下不到文件。
         meta = Path(tmp) / "manifest"
         (meta / "app").mkdir(parents=True)
         (meta / APP_MANIFEST).write_text(json.dumps(app_manifest(release, apks, earlier_notes(tag)), ensure_ascii=False, indent=1) + "\n",
                                          encoding="utf-8")
-        upload(meta, f"CyIME {tag} 版本清单", args.dry_run)
+        upload(meta, f"CfIME {tag} 版本清单", args.dry_run, APP_REPO_ID)
     if not args.dry_run:
         print(f"国内下载页：{MODELSCOPE_PAGE}（app/{tag}/）")
 

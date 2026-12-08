@@ -823,6 +823,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private var englishNextWordList: List<String>? = null
 
     /**
+     * 英文单词方案下刚上屏、等下一次空格的词，连同记下它的输入会话（换输入框就作废，见 [requestEnglishNextWordsAfterWordsCommit]）。
+     * 只用于「英文下一词」：不借用 [CandidateState.pendingEnglishText]，那个字段同时决定候选栏显不显示正在打的词。
+     * 只在主线程读写。
+     */
+    private var wordsNextWordPending: Pair<Long, String>? = null
+
+    /**
      * #101 英文下一词（默认关）：英文打完 [word] 后光标前是「词 + 空格」时，候选栏给出常跟在后面的词。
      * 只管英文（中文键盘切的英文，以及英文的两套方案：直接输入、单词），别的拉丁语言没有双词表；
      * 密码、网址邮箱框、面板里的输入框不出。
@@ -868,8 +875,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (autoSpaced) {
             requestEnglishNextWords(word)
         } else {
-            service.candidateState.value = service.candidateState.value.copy(
-                pendingEnglishText = word, associationCandidates = emptyList())
+            wordsNextWordPending = ui.inputSessionId to word
         }
     }
 
@@ -2325,7 +2331,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         return@command
                     }
                     val pendingEnglish = candState.pendingEnglishText
+                    // 英文单词方案选词上屏后记下的词：这一下空格补在它后面，接着出下一词。
+                    val wordsNextWord = wordsNextWordPending?.takeIf { it.first == state.inputSessionId }?.second
 
+                    if (wordsNextWord != null) {
+                        wordsNextWordPending = null
+                        withEditor {
+                            service.commitText(" ")
+                            service.candidateState.value = service.candidateState.value.copy(associationCandidates = emptyList())
+                        }
+                        if (hardwareEvent == null) requestEnglishNextWords(wordsNextWord)
+                        return@command
+                    }
                     if (pendingEnglish.isNotEmpty()) {
                         // 直接上屏模式：词已逐字落盘，此处只提交空格并结束本轮英文输入。
                         withEditor {
@@ -2525,16 +2542,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     // 英文单词方案记下的「刚上屏的词，等下一次空格」（见 requestEnglishNextWordsAfterWordsCommit）
                     // 不是逐字落盘的编码：只是这一下打了别的键，它就作废。留着的话空格会把组字区里的新编码
                     // 当成直接上屏的编码吞掉。
-                    val wordsNextWordPending = pendingEnglish.isNotEmpty() &&
-                        typesEnglishWords(state.inputProfile, state.isAsciiMode)
-                    if (wordsNextWordPending) {
-                        service.candidateState.value = service.candidateState.value.copy(pendingEnglishText = "")
-                    }
+                    val wordsNextWord = wordsNextWordPending?.takeIf { it.first == state.inputSessionId }?.second
+                    wordsNextWordPending = null
                     // 所有按键统一经过 Rime 引擎
                     // 字母键不进入此分支（即使 pendingEnglish 非空），需要继续积累编码
                     // 英文模式（isAsciiMode）下非字母键（QWERTY 上滑的数字/符号、数字/符号面板）
                     // 直接上屏，不进入 Rime 引擎与 pendingEnglish 累积（上滑字符即输即上）。
-                    if ((state.isAsciiMode || pendingEnglish.isNotEmpty() && !wordsNextWordPending) &&
+                    if ((state.isAsciiMode || pendingEnglish.isNotEmpty() && wordsNextWord == null) &&
                         !key.matches(Regex("[a-zA-Z]"))) {
                         val finalKey = key
                         withEditor {
@@ -3110,7 +3124,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         val picked = associationWordAt(state, index)
         // 英文下一词没自动加空格：选的词当作刚打的词，接着打字母是在改它，按空格再出下一批。
-        val pending = if (nextWordPick && !autoSpace && picked != null && EnglishNextWords.key(picked) != null) picked else ""
+        // 单词方案的词已经上屏、没有「正在打的词」：记号记到 wordsNextWordPending（见其注释），不借 pendingEnglishText。
+        val pickedAsTypedWord = picked?.takeIf { nextWordPick && !autoSpace && EnglishNextWords.key(it) != null }
+        val wordsScheme = service.uiState.value.let { typesEnglishWords(it.inputProfile, it.isAsciiMode) }
+        if (pickedAsTypedWord != null && wordsScheme) {
+            wordsNextWordPending = service.uiState.value.inputSessionId to pickedAsTypedWord
+        }
+        val pending = if (wordsScheme) "" else pickedAsTypedWord.orEmpty()
         service.candidateState.value = service.candidateState.value.copy(
             pendingEnglishText = pending, associationCandidates = emptyList())
         hardwareNavigation.clear()

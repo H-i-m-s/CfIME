@@ -5228,9 +5228,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * 给输入法窗口投「同分辨率最高刷新率」的票，off 时撤票（见 [com.kingzcheung.xime.ui.keyboard.ImeHighRefresh]）。
      * 原来输入法窗口不投票，有的系统就按 60 帧甚至更低给（用户 11-19 拖动一顿一顿，11-30 键盘本身也掉到 60）。
      *
-     * 三种说法一起给：窗口的 preferredRefreshRate、preferredDisplayModeId，加上直接给画面报帧率。
-     * 前两个是早先的表达方式，官方从 Android 11 起不推荐；第三个是 Android 12 起的正路。
-     * HyperOS 实测只收下前两个字段却不采纳（窗口已经指向 120 的模式，屏幕仍按 60 合成），所以第三种少不了。
+     * 只投窗口属性：preferredRefreshRate 和 preferredDisplayModeId。
+     *
+     * 不直接给画面报帧率。HyperOS 见应用自己报帧率，就会把系统「高刷新率应用」里的开关收走，
+     * 换成「跟随应用内设置」，用户没法再从系统侧强制开关（用户 12-08）。要留在系统里能开关，
+     * 就不能自己开口要帧率，两者只能选一个。
      */
     @Suppress("DEPRECATION")
     private fun setHighRefresh(on: Boolean) {
@@ -5253,8 +5255,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 lp.preferredDisplayModeId = modeId
                 win.attributes = lp
             }
-            com.kingzcheung.xime.platform.WindowFrameRate.vote(win, best?.refreshRate)
-            // 换机、升级系统之后要能一眼看出到底生效没有：记的是投票之后系统当前的真实刷新率。
+            // 换机、升级系统之后要能一眼看出到底生效没有：记的是设完窗口属性之后系统当前的真实刷新率。
             FileLogger.w(TAG, "high refresh on=$on vote=${rate}Hz changed=$changed actual=${display.refreshRate}Hz")
         }.onFailure { FileLogger.w(TAG, "high refresh vote failed: ${it.message}") }
     }

@@ -10,8 +10,8 @@ import androidx.compose.runtime.DisposableEffect
  * 理由是平时打字不该多耗电。11-30 用户提出键盘本身和设置页在 HyperOS 上滑动只有 60 帧，要求打字全程
  * 高刷：现在键盘一弹出就持有、收起才放，打字期间整块屏按最高档走。
  *
- * 投票不只有窗口属性一种说法，见 [com.kingzcheung.xime.platform.WindowFrameRate]：
- * 有的系统收下 preferredDisplayModeId 却不采纳，要多报一条画面帧率才算数。
+ * 只投窗口属性，不给画面直接报帧率：HyperOS 见应用自己报帧率，就会收走系统「高刷新率应用」里的开关
+ * （用户 12-08），那条路和「让用户在系统里自己选」不能共存。
  *
  * 多处可以同时要（键盘显示时拖着悬浮条、调节界面也开着），按次数记，最后一个撤了才撤票。只在主线程用。
  */

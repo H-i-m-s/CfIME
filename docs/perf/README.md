@@ -24,6 +24,8 @@
 | `make_taps.ps1` | 按 `taps.json` 生成连打的注入脚本，可指定按住时长与按键间隔 |
 | `key_latency.py` | 读探针日志，按分段出中位、P90、最大，并按总时长分快慢两档 |
 | `faults.py` | 读缺页与按住时长，用来判断是否卡在内存换页上 |
+| `engine_by_length.py` | 按输入串长分组看引擎耗时，用来分辨「固定开销」与「整串重算」 |
+| `hold_sweep.py` | 几档按住时长的日志并排比，看预输入在不同节奏下的收益 |
 
 最短的一次测量，从零开始共用六步：
 
@@ -45,6 +47,8 @@ adb logcat -c; adb shell sh /sdcard/taps.sh; adb logcat -d -s CyIMELatency:D > r
 # 5 读结果
 python tools/perf/key_latency.py run.log
 python tools/perf/faults.py run.log
+python tools/perf/engine_by_length.py run.log      # 串长与引擎耗时的关系
+python tools/perf/hold_sweep.py run10.log run60.log # 几档按住并排比
 
 # 6 收工（设回 INFO 等于关掉，重启也能清）
 adb shell setprop log.tag.CyIMELatency INFO

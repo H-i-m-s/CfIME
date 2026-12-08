@@ -19,11 +19,13 @@ param(
   [int]    $Repeat = 3,
   [string] $Sentence = 'wo men jin tian zai ce shi shu ru fa de xing neng kan kan you mei you jin bu',
   [string] $Map = (Join-Path $PSScriptRoot 'taps.json'),
-  [string] $Out = (Join-Path $env:TEMP 'taps.sh')
+  [string] $Out = (Join-Path $env:TEMP 'taps.sh'),
+  # 默认把空格当分隔符拿掉；打开后空格按一次空格键（上屏第一个候选，串长不积累）
+  [switch] $CommitWithSpace
 )
 
 $keys = Get-Content $Map -Raw | ConvertFrom-Json -AsHashtable
-$letters = ($Sentence -replace ' ', '') + ' '
+$letters = if ($CommitWithSpace) { "$Sentence " } else { ($Sentence -replace ' ', '') + ' ' }
 
 $lines = [System.Collections.Generic.List[string]]::new()
 $lines.Add('#!/system/bin/sh')

@@ -13,6 +13,7 @@
 #include <rime/context.h>
 #include <rime/candidate.h>
 #include <rime/menu.h>
+#include <rime/language.h>
 #include <rime/gear/translator_commons.h>
 #include <opencc/Config.hpp>
 #include <opencc/Converter.hpp>
@@ -466,6 +467,27 @@ public:
             result.push_back(std::to_string(next));
             offset = next;
         }
+        return result;
+    }
+
+    // Called only for a confirmed local edit, before the menu is consumed.
+    std::vector<std::string> editedReadings() {
+        if (!rime || !session_id_) return {};
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->schema() || !session->context()) return {};
+        auto* ctx = session->context();
+        if (ctx->get_option("_cyime_incognito") || ctx->composition().size() != 1) return {};
+        const auto& segment = ctx->composition().back();
+        if (!segment.menu || segment.start != 0 || segment.end != ctx->input().size()) return {};
+        auto candidate = segment.menu->GetCandidateAt(0);
+        if (!candidate || candidate->type() != "cyime_sentence_edit") return {};
+        auto phrase = rime::As<rime::Phrase>(candidate);
+        auto* component = rime::Dictionary::Require("dictionary");
+        if (!phrase || !phrase->language() || !component) return {};
+        rime::the<rime::Dictionary> dict(component->Create(rime::Ticket(session->schema(), "translator")));
+        if (!dict || !dict->Load() || !dict->primary_table() || dict->name() != phrase->language()->name()) return {};
+        std::vector<std::string> result{phrase->text()};
+        for (const auto id : phrase->code()) result.push_back(dict->primary_table()->GetSyllableById(id));
         return result;
     }
 
@@ -2148,6 +2170,17 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeReleaseT9ModelPages(
     T9NgramModel::ReleaseResidentPages();
 }
 
+// 设置里装上、换档或删掉词组模型以后：忘掉已打开的模型和解析过的路径，重开会话时按现在的文件加载（2026-11-27）。
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeForgetT9Models(
+    JNIEnv* env,
+    jobject thiz
+) {
+    (void)env;
+    (void)thiz;
+    T9NgramModel::ForgetOpened();
+}
+
 // 抽查文件有多少页在内存里：每 stride 页查一页，返回 0~1，打不开返回 -1。
 JNIEXPORT jfloat JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeResidentFraction(
@@ -2388,6 +2421,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeHighlightCandidate(JNIEnv*, jobj
     return Rime::Instance().highlightCandidate(index) ? JNI_TRUE : JNI_FALSE;
 }
 
+static jobjectArray EditStrings(JNIEnv* env, const std::vector<std::string>& values) {
+    jclass stringClass = env->FindClass("java/lang/String");
+    auto result = env->NewObjectArray(values.size(), stringClass, nullptr);
+    for (size_t i = 0; i < values.size(); ++i) {
+        auto value = CandidateString(env, values[i]);
+        env->SetObjectArrayElement(result, i, value);
+        env->DeleteLocalRef(value);
+    }
+    env->DeleteLocalRef(stringClass);
+    return result;
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSentenceEditSnapshot(JNIEnv* env, jobject) {
     const auto values = Rime::Instance().sentenceEditSnapshot();
@@ -2400,6 +2445,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSentenceEditSnapshot(JNIEnv* env
     }
     env->DeleteLocalRef(stringClass);
     return result;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeEditedReadings(JNIEnv* env, jobject) {
+    return EditStrings(env, Rime::Instance().editedReadings());
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -3930,6 +3980,20 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9GetRemainingDigits(
     if (!proc) return env->NewStringUTF("");
     std::string digits = proc->GetRemainingDigits();
     return env->NewStringUTF(digits.c_str());
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9ManualSeparators(JNIEnv* env, jobject) {
+    const auto* proc = rime::T9ProcessorRequire();
+    if (!proc) return nullptr;
+    const auto positions = proc->ManualSeparatorPositions();
+    if (positions.empty()) return nullptr;
+    const auto size = static_cast<jsize>(positions.size());
+    auto result = env->NewIntArray(size);
+    if (!result) return nullptr;
+    const std::vector<jint> values(positions.begin(), positions.end());
+    env->SetIntArrayRegion(result, 0, size, values.data());
+    return result;
 }
 
 // 获取左侧面板状态（格式：STATE;PINYIN;DIGIT_LEN;SEL_DIGITS;PANEL_DIGITS;LEFT_LOCKED）

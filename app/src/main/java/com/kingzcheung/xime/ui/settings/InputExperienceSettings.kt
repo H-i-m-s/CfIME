@@ -31,6 +31,7 @@ import com.kingzcheung.xime.ui.keyboard.InputGestureLock
 import com.kingzcheung.xime.ui.keyboard.InputGestureLocks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
+import androidx.compose.ui.text.font.FontWeight
 
 // Groups of [InputExperienceSettings]; the 布局与显示 sub-pages each show some of them.
 /**
@@ -84,9 +85,9 @@ internal fun InputExperienceSettings(
             Row(Modifier.settingsSearchAnchor("预输入", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("预输入", style = MaterialTheme.typography.titleSmall)
+                    Text("预输入", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     Text("按下时开始计算，抬起后直接取用结果。出字延迟异常时可关闭。",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = speculationEnabled, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("key-speculation-enabled"), onCheckedChange = {

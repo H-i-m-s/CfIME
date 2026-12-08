@@ -1266,6 +1266,7 @@ object PersonalGlideCalibration {
             PARAMS_PINYIN_FILE,
             "personal_assoc_boosts.tsv",
             "personal_assoc_penalties.tsv",
+            "personal_assoc_blocks.tsv",
         )
         outputFile.parentFile?.mkdirs()
         val tmp = File(outputFile.parentFile, "${outputFile.name}.tmp")

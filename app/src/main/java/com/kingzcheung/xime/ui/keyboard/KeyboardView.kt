@@ -276,7 +276,7 @@ private fun CandidateBarSources.addCandidateStroke(code: Char) {
  * 每个入口都转发到最近一次重组构造出来的那一份，走的是 [rememberUpdatedState]，不是构造时的值快照——
  * 按下的那一刻读到的仍是最新状态与最新逻辑，不会点到旧候选、长按到旧内容。
  *
- * 为什么只有「有无」进 key：候选栏拿回调做的分支判断只有 `!= null`（▾ 展开、剪贴板图片展开、长按选段、工具栏排序、快捷动作编辑）。
+ * 为什么只有「有无」进 key：候选栏拿回调做的分支判断只有 `!= null`（▾ 展开、剪贴板图片展开、长按选段、长按联想、工具栏排序、快捷动作编辑）。
  * 那几个回调在别处已经随状态变成 null（句内编辑里不给排序、滑行预览里不给选段），把 null 冻住会多出无作用的入口。
  *
  * 注意：传给这里的 [fresh] 必须每帧重新构造。不要把构造搬进 remember 块——那样每个回调里捕获的都是构造那一刻的值，
@@ -291,6 +291,7 @@ private fun rememberCandidateBarCallbacks(fresh: CandidateBarCallbacks): Candida
         fresh.onReorderToolbar != null,
         fresh.onSentenceSelection != null,
         fresh.onEditQuickActions != null,
+        fresh.onAssociationLongPress != null,
     ) {
         CandidateBarCallbacks(
             onCandidateSelect = { index -> latest.value.onCandidateSelect(index) },
@@ -319,6 +320,9 @@ private fun rememberCandidateBarCallbacks(fresh: CandidateBarCallbacks): Candida
                 latest.value.onReorderToolbar?.invoke(ids)
             } else null,
             onCandidateLongPress = { index -> latest.value.onCandidateLongPress?.invoke(index) },
+            onAssociationLongPress = if (fresh.onAssociationLongPress != null) { index ->
+                latest.value.onAssociationLongPress?.invoke(index)
+            } else null,
             onSentenceSelection = if (fresh.onSentenceSelection != null) { start, end ->
                 latest.value.onSentenceSelection?.invoke(start, end)
             } else null,
@@ -853,6 +857,37 @@ private fun KeyboardCandidateBar(
                             callbacks.onGlobalCandidateDelete?.invoke(railEntry.first)
                         } else {
                             callbacks.onCandidateDelete?.invoke(barIndex)
+                        }
+                    }
+                }
+            },
+            // 长按联想词「不再推荐」：两个回调都到位才有这个入口，缺一个就退回栏里的「只吸收长按」。
+            // 不是联想那一排的时候（句内编辑拆出来的词、手写候选、滑行预览）不给：那些词不属于这个上文的联想。
+            onAssociationLongPress = callbacks.associationBlockContext?.let { blockContext ->
+                callbacks.onAssociationBlock?.let { onBlock ->
+                    { index: Int ->
+                        val barWord = when {
+                            sentenceEdit != null || showHandwritingCandidates ||
+                                liveGlide != null || englishGlide != null -> null
+                            // 笔画筛过之后栏里的位置不是引擎那份的序号：和上面选联想同一道换算。
+                            strokeAssociationFilter != null ->
+                                strokeAssociationFilter.getOrNull(index)?.let { cs.associationCandidates.getOrNull(it) }
+                            // 打英文时栏里第一个是已打的原词，后面的才是联想。
+                            cs.showsTypedEnglishWord ->
+                                if (index == 0) cs.pendingEnglishText else cs.associationCandidates.getOrNull(index - 1)
+                            else -> cs.associationCandidates.getOrNull(index)
+                        }
+                        val word = barWord?.takeIf { it.isNotEmpty() }
+                        val context = word?.let(blockContext)
+                        if (word != null && context != null) {
+                            // 复用长按候选那套确认覆盖层与状态机：同一个 deletePending，同一个卡片，只是文案不同。
+                            deletePending = DeletePendingWord(
+                                word = word,
+                                message = "以后说完「$context」，不再推荐「$word」？",
+                                title = "不再推荐",
+                                confirmLabel = "不再推荐",
+                                onConfirm = { onBlock(word) },
+                            )
                         }
                     }
                 }
@@ -3297,6 +3332,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         ForgetLearningConfirm(pending.word, pending.message, Modifier.matchParentSize(),
             onCancel = { onHapticFeedback?.invoke(); deletePending = null },
             onConfirm = { onHapticFeedback?.invoke(); deletePending = null; pending.onConfirm() },
+            // 联想词「不再推荐」复用这一张卡：标题与按钮换成屏蔽的说法，其余一字不改。
+            title = pending.title,
+            confirmLabel = pending.confirmLabel,
             pinned = pending.pin?.pinned,
             onPin = { onHapticFeedback?.invoke(); deletePending = null; pending.pin?.apply?.invoke() },
             pinnedPlace = pending.pin?.pinnedPlace ?: 0,
@@ -3646,17 +3684,19 @@ private fun KeyboardResizeControlsHost(
  * 长按候选的卡片：忘掉学习记录；引擎候选还能固定（[pinned] 非空：false 显示「固定」，true 显示「取消固定」）。
  * 没固定、现在排第 2 位以后（[placeHere] ≥ 2）时多一个「固定在第 N 位」：锁在现在的位置，别的词照常学习；
  * 这时原来的「固定」写成「固定第一」。已固定时 [pinnedPlace] 说明固定在哪（0 排第一）。
+ * 联想词的「不再推荐」也走这一张（[title]／[confirmLabel] 换字），不另起一套弹窗。
  */
 @Composable
 internal fun ForgetLearningConfirm(word: String, message: String?, modifier: Modifier,
     onCancel: () -> Unit, onConfirm: () -> Unit, pinned: Boolean? = null, onPin: () -> Unit = {},
     parts: List<String>? = null, onPart: (Int) -> Unit = {},
-    pinnedPlace: Int = 0, placeHere: Int = 0, onPinHere: () -> Unit = {}) {
+    pinnedPlace: Int = 0, placeHere: Int = 0, onPinHere: () -> Unit = {},
+    title: String? = null, confirmLabel: String? = null) {
     if (pinned == null) {
         KeyboardConfirmCard(
-            title = "忘掉学习",
+            title = title ?: "忘掉学习",
             message = message ?: "忘掉「$word」的学习记录？词库里本来有的词会回到原来的位置，自己打出来的新词会消失。",
-            confirmLabel = "忘掉",
+            confirmLabel = confirmLabel ?: "忘掉",
             destructive = true,
             tag = "forget-learning-confirm",
             modifier = modifier, onCancel = onCancel, onConfirm = onConfirm,
@@ -3866,6 +3906,9 @@ private data class DeletePendingWord(
     val pin: PinChoice? = null,
     /** 长按首选整句时拆出的词；null＝不是整句（不显示）。 */
     val parts: SentenceParts? = null,
+    /** 卡片标题与确认按钮上的字；null＝沿用「忘掉学习／忘掉」（长按候选、忘词那条）。 */
+    val title: String? = null,
+    val confirmLabel: String? = null,
     val onConfirm: () -> Unit,
 )
 

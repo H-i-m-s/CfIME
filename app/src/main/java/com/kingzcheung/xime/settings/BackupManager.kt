@@ -79,9 +79,9 @@ object BackupManager {
      */
     private val REBUILDABLE_FILES = setOf(com.kingzcheung.xime.association.UserNgramCache.SNAPSHOT_FILE_NAME)
 
-    /** filesDir 根下的本机学习数据：滑行校准（落点偏移、词组、混淆对、样本、调优参数）与联想加降权表，只在勾选个人数据时备份。 */
+    /** filesDir 根下的本机学习数据：滑行校准（落点偏移、词组、混淆对、样本、调优参数）与联想加成、降权、屏蔽三张表，只在勾选个人数据时备份。 */
     private val PERSONAL_LEARNING_FILES = setOf(
-        "personal_assoc_boosts.tsv", "personal_assoc_penalties.tsv",
+        "personal_assoc_boosts.tsv", "personal_assoc_penalties.tsv", "personal_assoc_blocks.tsv",
         "personal_glide_offsets.tsv", "personal_glide_phrases.tsv", "personal_glide_confusions.tsv",
         "personal_glide_samples.tsv", "personal_glide_params.properties",
         "personal_glide_params_dp.properties", "personal_glide_params_pinyin.properties")

@@ -69,6 +69,12 @@ class PredictionManager(
     @Volatile
     private var lastShownChineseContext: String = ""
 
+    /**
+     * 候选栏当前这一批联想对应的上文（还没展示联想时是空串）。
+     * 长按联想词「不再推荐」要按它写屏蔽，和上面记「展示了却没选」用的是同一份上文。
+     */
+    val shownAssociationContext: String get() = lastShownChineseContext
+
     /** 候选栏这一批展示了哪些联想词，只取前 4 个。 */
     @Volatile
     private var lastShownChineseWords: List<String> = emptyList()

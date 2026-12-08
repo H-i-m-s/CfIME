@@ -341,7 +341,7 @@ private fun rememberT9Callbacks(
     }
 }
 
-/** 候选栏，25 个。 */
+/** 候选栏，27 个。 */
 @Composable
 private fun rememberCandidateCallbacks(
     service: XimeInputMethodService,
@@ -407,6 +407,9 @@ private fun rememberCandidateCallbacks(
                     pendingEnglishText = ""
                 )
             },
+            // 长按联想词「不再推荐」：能屏蔽时才返回弹窗要写的上文（判断与弹窗文案取同一处）。
+            associationBlockContext = { word -> service.keyRouter.blockableAssociationContext(word) },
+            onAssociationBlock = { word -> service.keyRouter.blockAssociation(word) },
         )
     }
 }

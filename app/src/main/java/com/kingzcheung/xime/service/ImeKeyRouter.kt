@@ -4450,6 +4450,47 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
+    /**
+     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗要写的上文（末尾 4 个汉字以内），不能时返回 null。
+     * 无痕与关了智能联想时不写个人数据（与加成表、惩罚表同一道门），弹窗也不出；
+     * 取法与纯汉字判断都在 [PersonalAssociationBooster.blockableContext] 里，与真正写入用同一套。
+     */
+    internal fun blockableAssociationContext(word: String): String? {
+        if (com.kingzcheung.xime.settings.IncognitoState.active) return null
+        if (!SettingsPreferences.isSmartPredictionEnabled(service)) return null
+        return com.kingzcheung.xime.association.PersonalAssociationBooster
+            .blockableContext(service.predictionManager.shownAssociationContext, word)
+    }
+
+    /**
+     * 长按联想词「不再推荐」的第二步：把「上文 → 词」这个搭配写进个人联想的屏蔽表，并立刻从候选栏拿掉。
+     * 用户否掉的是搭配而不是词：写完「明天」不再出「开会」，写完「今天」照旧出。
+     * 拿掉的做法和排序时一样是扣分：内置语料表的词删不掉，扣到接近零它就排在列表末尾，
+     * 所以当前这一批里也用过滤把它拿开，不等下一次联想请求。
+     */
+    internal fun blockAssociation(word: String) {
+        val context = blockableAssociationContext(word) ?: return
+        val written = runCatching {
+            com.kingzcheung.xime.association.PersonalAssociationBooster.blockPair(service.filesDir, context, word)
+        }.getOrDefault(false)
+        if (!written) return
+        // 屏蔽表的索引在 blockPair 里跟着一起写，下一条同上文的联想立刻看不到它；
+        // 在途的那一条是写屏蔽之前算出来的，作废掉，免得它把刚屏蔽的词又回填一次。
+        val current = service.candidateState.value
+        service.candidateState.value = current.copy(
+            associationCandidates = current.associationCandidates.filter { it != word })
+        service.predictionManager.invalidatePendingPredictions()
+        showAssociationBlockedResult(context, word)
+    }
+
+    /** 屏蔽完成的短提示：与 [showForgetResult] 同一个做法，一句话说明以后不会推荐这个搭配。 */
+    private fun showAssociationBlockedResult(contextText: String, word: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(service, "以后说完「$contextText」，不再推荐「$word」",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
 }
 
 /** 物理键盘 Shift 加数字（1…9、0）或空格对应的候选位置，相对工具栏当前窗口；空格取高亮项，其它键为 null。 */

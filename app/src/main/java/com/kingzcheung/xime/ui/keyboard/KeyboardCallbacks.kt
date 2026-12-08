@@ -8,7 +8,7 @@ import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
 /**
  * 键盘的全部回调。
  *
- * 156 个回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
+ * 158 个回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
  * 调用方照旧写 `callbacks.onXxx`，不必知道分组怎么分。
  *
  * 不可变的回调在构造时从分组里取过来存成字段（分组里的都是 val，取值一次与每次转发等价），
@@ -17,7 +17,7 @@ import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
  *
  * 为什么分组：dex 单个方法的寄存器号只有 8 位（见 AGENTS.md「寄存器上限」）。
  * 156 个参数一次构造，加上 data class 自动生成的 copy 与 156 个 componentN，
- * 正式包里构造方法用到 260 个寄存器，越界后运行时字节码校验失败。
+ * 正式包里构造方法用到 260 个寄存器，越界后运行时字节码校验失败（因此继续加回调只能加在分组里）。
  * 各分组的构造点也彼此独立（见 [com.kingzcheung.xime.service.rememberImeKeyboardCallbacks]），
  * R8 内联不会把它们再并回一个方法。
  */
@@ -106,6 +106,10 @@ class KeyboardCallbacks(
     val onUndoPinyinSyllable: ((com.kingzcheung.xime.rime.PinyinSyllableChoices, () -> Unit, (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit) -> Unit)? = candidate.onUndoPinyinSyllable
     val onAssociationSelect: ((Int) -> Unit)? = candidate.onAssociationSelect
     val onClearAssociation: (() -> Unit)? = candidate.onClearAssociation
+    /** 长按联想词「不再推荐」：能屏蔽时返回弹窗要写的上文（末尾 4 个汉字以内），null＝不能屏蔽。 */
+    val associationBlockContext: ((String) -> String?)? = candidate.associationBlockContext
+    /** 长按联想词「不再推荐」的确认：把这个「上文 → 词」的搭配记进屏蔽表。 */
+    val onAssociationBlock: ((String) -> Unit)? = candidate.onAssociationBlock
     val onToggleDarkMode: (() -> Unit)? = system.onToggleDarkMode
     val onClipboard: (() -> Unit)? = clipboard.onClipboard
     val onDismissInlineSuggestions: (() -> Unit)? = system.onDismissInlineSuggestions
@@ -409,6 +413,14 @@ data class CandidateCallbacks(
         (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit) -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
     val onClearAssociation: (() -> Unit)? = null,
+    /**
+     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗里要写的上文（末尾 4 个汉字以内），不能屏蔽返回 null。
+     * null 的来源：没有可用的联想上文、词里不全是汉字、无痕、智能联想关着。
+     * 判断和弹窗文案取同一处，不在视图里另算一遍。
+     */
+    val associationBlockContext: ((String) -> String?)? = null,
+    /** 长按联想词「不再推荐」的第二步：确认后把这个「上文 → 词」的搭配记进屏蔽表。 */
+    val onAssociationBlock: ((String) -> Unit)? = null,
     /** Revalidate only a short tap when the rendered list has since been replaced. */
     val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = { _, _, _ -> null }
 )

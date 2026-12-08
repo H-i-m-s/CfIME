@@ -58,7 +58,9 @@ class UserNgramCache(context: Context) {
                             root.put("profile", org.json.JSONObject(profileFile(reference).readText()))
                         }
                         // 本机文件按存储上限读入：长期使用超过条目或次数上限时裁剪后继续学习，不再读取失败而冻结。
-                        val data = PersonalLearningData.decode(root.toString(), storedLocally = true)
+                        // 单条不合规（例如旧版本把空字写进了文件）只丢这一条，整份学习数据不再跟着作废。
+                        val (data, skipped) = PersonalLearningData.decodeStored(root.toString())
+                        if (skipped > 0) Log.w("UserNgramCache", "学习文件有 $skipped 条不合规的条目已丢弃，下次保存写回干净的文件")
                         replaceInMemory(data)
                         // 个人语料已在不可变文件里：记下它，之后的保存只写小的观察文件，
                         // 不再把几万条语料整份重新编码、算哈希（旧版内嵌格式仍在首次保存时迁移）。
@@ -101,10 +103,10 @@ class UserNgramCache(context: Context) {
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
             // 逐位置看，不整体滑窗：未收录字符是边界，「智能@联想」里 @ 那一段是空的，
             // 符号前后的「能」「联」不能被拼成二元组、再被拼进「能@联」三元组推出整词。
+            // 落在空段上的组合由 [insertSequence] 丢掉，这里只管把所有位置都过一遍。
             for (i in maxOf(lead.size, 1) until all.size) {
-                if (all[i].isEmpty() || all[i - 1].isEmpty()) continue
-                bigramTrie.insert(listOf(all[i - 1], all[i]))
-                if (i >= 2 && all[i - 2].isNotEmpty()) trigramTrie.insert(listOf(all[i - 2], all[i - 1], all[i]))
+                insertSequence(bigramTrie, listOf(all[i - 1], all[i]))
+                if (i >= 2) insertSequence(trigramTrie, listOf(all[i - 2], all[i - 1], all[i]))
             }
             if (TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
             // 词组上文与这次上屏都成词才记：接续表里不会混进「明天开」这种半截词组。
@@ -119,18 +121,20 @@ class UserNgramCache(context: Context) {
 
     /** 仅记录前文与本次上屏之间的跨边界 2/3-gram，避免对本次词内部字对重复计数。 */
     fun recordBoundary(prefix: String, committed: String) {
-        // 和上屏学习同一条规则：边界字符两侧的字不算紧挨着。前文以 @ 或表情结尾时不记这条跨界字对。
+        // 和上屏学习同一条规则：边界字符两侧的字不算紧挨着。上下文以 @ 或表情开头、结尾、中间带符号时，
+        // 落在符号那一格上的组合由 [insertSequence] 丢掉，剩下够干净的照记。
         val left = segments(prefix).takeLast(2)
         val right = segments(committed).take(2)
-        if (left.isEmpty() || right.isEmpty() || left.last().isEmpty() || right.first().isEmpty()) return
+        if (left.isEmpty() || right.isEmpty()) return
         synchronized(stateLock) {
-            bigramTrie.insert(listOf(left.last(), right.first()))
+            var learned = insertSequence(bigramTrie, listOf(left.last(), right.first()))
             if (left.size >= 2) {
-                trigramTrie.insert(listOf(left[left.size - 2], left.last(), right.first()))
+                learned = insertSequence(trigramTrie, listOf(left[left.size - 2], left.last(), right.first())) || learned
             }
             if (right.size >= 2) {
-                trigramTrie.insert(listOf(left.last(), right[0], right[1]))
+                learned = insertSequence(trigramTrie, listOf(left.last(), right[0], right[1])) || learned
             }
+            if (!learned) return@synchronized
             dirty = true
             if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
         }
@@ -160,6 +164,31 @@ class UserNgramCache(context: Context) {
 
     /** 逐字切分并保留边界：边界字符占一个空串位置，学习时据此跳过跨符号的组合。 */
     private fun segments(text: String): List<String> = text.map { if (isTokenChar(it)) it.toString() else "" }
+
+    /**
+     * 一条学习组合能不能收：每段都得是词，一个字到两个字（与读取端 [PersonalLearningData.decode] 的词长要求同一条线）。
+     * 空串是切分留下的边界记号，不是词；写进 trie 会让保存出来的文件被读取端整份拒收，联想从此再也读不出来。
+     */
+    private fun isLearnedSequence(tokens: List<String>): Boolean = tokens.isNotEmpty() && tokens.all { it.length in 1..2 }
+
+    /**
+     * 组合进入内存索引的唯一入口：二元组、三元组、从文件读回建索引、导入，全部走这里。
+     * 不合格的组合整条丢掉，内存里也不留，所以保存时写出去的文件天然干净。返回是否真的记下了。
+     * [NgramTrie] 只管结构，不懂词是什么，校验放在这一层。
+     */
+    private fun insertSequence(trie: NgramTrie, tokens: List<String>, count: Int = 1): Boolean {
+        if (!isLearnedSequence(tokens)) return false
+        trie.insert(tokens, count)
+        return true
+    }
+
+    /** 读进来的数据同样只留合格组合：索引里没有的条目也不写回文件，内存与落盘保持一致。 */
+    private fun PersonalLearningData.withoutInvalidSequences(): PersonalLearningData {
+        val cleanBigrams = bigrams.filter { isLearnedSequence(it.tokens) }
+        val cleanTrigrams = trigrams.filter { isLearnedSequence(it.tokens) }
+        return if (cleanBigrams.size == bigrams.size && cleanTrigrams.size == trigrams.size) this
+        else copy(bigrams = cleanBigrams, trigrams = cleanTrigrams)
+    }
 
     /** 取词：边界字符直接丢掉，空串不参与查表。 */
     private fun tokenize(text: String): List<String> = segments(text).filter(String::isNotEmpty)
@@ -192,8 +221,8 @@ class UserNgramCache(context: Context) {
     private fun replaceInMemory(data: PersonalLearningData) = synchronized(stateLock) {
         val startAt = android.os.SystemClock.elapsedRealtime()
         bigramTrie.clear(); trigramTrie.clear()
-        data.bigrams.forEach { bigramTrie.insert(it.tokens, it.count) }
-        data.trigrams.forEach { trigramTrie.insert(it.tokens, it.count) }
+        data.bigrams.forEach { insertSequence(bigramTrie, it.tokens, it.count) }
+        data.trigrams.forEach { insertSequence(trigramTrie, it.tokens, it.count) }
         recentInputs.clear(); recentInputs.addAll(data.recentInputs)
         profileName = data.profileName
         continuations = data.continuations
@@ -274,7 +303,8 @@ class UserNgramCache(context: Context) {
      * 版本 2 起带上整词接续表（「明天」→「开会」）；版本 1 的快照没有这一段，读到版本不符就改读 JSON。
      *
      * 读时逐项核对：标识、版本、JSON 的修改时间与长度、各段条数、词长、次数，以及文件是否正好读完。
-     * 任何一处不对都当没有快照，改读 JSON。
+     * 任何一处不对都当没有快照，改读 JSON。快照是缓存、JSON 才是真相源，单条坏了就丢掉整份缓存重建，
+     * 逐条挑着用反而会把一份不完整的索引当成真的。
      */
 
     private class Snapshot(val data: PersonalLearningData, val profileReference: String?)
@@ -392,7 +422,7 @@ class UserNgramCache(context: Context) {
             // Keep an exact recoverable pre-import snapshot. Validation happens before this method.
             val before = snapshot()
             File(cacheFile.parentFile, "user_learning_before_import.json").writeText(before.encode())
-            val result = if (merge) before.mergedWith(data) else data
+            val result = (if (merge) before.mergedWith(data) else data).withoutInvalidSequences()
             write(result)
             replaceInMemory(result)
         }

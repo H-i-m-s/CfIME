@@ -106,7 +106,7 @@ class KeyboardCallbacks(
     val onUndoPinyinSyllable: ((com.kingzcheung.xime.rime.PinyinSyllableChoices, () -> Unit, (com.kingzcheung.xime.rime.PinyinSyllableChoices?) -> Unit) -> Unit)? = candidate.onUndoPinyinSyllable
     val onAssociationSelect: ((Int) -> Unit)? = candidate.onAssociationSelect
     val onClearAssociation: (() -> Unit)? = candidate.onClearAssociation
-    /** 长按联想词「不再推荐」：能屏蔽时返回弹窗要写的上文（末尾 4 个汉字以内），null＝不能屏蔽。 */
+    /** 长按联想词「不再推荐」：能屏蔽时返回弹窗要写的上文（最长的那条词级上文），null＝不能屏蔽。 */
     val associationBlockContext: ((String) -> String?)? = candidate.associationBlockContext
     /** 长按联想词「不再推荐」的确认：把这个「上文 → 词」的搭配记进屏蔽表。 */
     val onAssociationBlock: ((String) -> Unit)? = candidate.onAssociationBlock
@@ -414,7 +414,7 @@ data class CandidateCallbacks(
     val onAssociationSelect: ((Int) -> Unit)? = null,
     val onClearAssociation: (() -> Unit)? = null,
     /**
-     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗里要写的上文（末尾 4 个汉字以内），不能屏蔽返回 null。
+     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗里要写的上文（最长的那条词级上文），不能屏蔽返回 null。
      * null 的来源：没有可用的联想上文、词里不全是汉字、无痕、智能联想关着。
      * 判断和弹窗文案取同一处，不在视图里另算一遍。
      */

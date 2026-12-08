@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.association
 
+import com.kingzcheung.xime.glide.ChineseGlideContext
+import com.kingzcheung.xime.glide.ChineseSentenceGlideScorer
 import java.io.File
 import kotlin.math.ln
 import kotlin.math.max
@@ -7,7 +9,7 @@ import kotlin.math.min
 
 /**
  * 全输入模式通用的本机联想自递进重排器（严格保存在 [filesDir]，不上传网络）：
- * 1. 按整词/词尾（1～4 字）上下文记录正反馈，包括点选联想、整句连续提交与「局部改错」改对的新词；
+ * 1. 按词级上文（末尾 1～3 个词，取法见 [wordContexts]）记录正反馈，包括点选联想、整句连续提交与「局部改错」改对的新词；
  * 2. 对明确负反馈施压降权：忽略首选直接重打、选了联想又立即退格删除、「局部改错」被替换掉的原错词；
  * 3. 在 [NgramFusionEngine.fuseCandidates] 出口联合重排，并可直接把高置信个人接续顶入候选。
  * 4. 长按联想词选「不再推荐」时另记一张屏蔽表：用户否掉的是「上文 → 词」这个搭配而不是词本身，
@@ -21,6 +23,12 @@ object PersonalAssociationBooster {
     private const val MAX_PENALTIES = 1500
     private const val MAX_BLOCKS = 1500
     private const val UNDO_WINDOW_MS = 10_000L
+    /** 按词取上文时先截取的汉字数：够切出三个词，又不至于把整句都送进切词。 */
+    private const val WORD_CONTEXT_CHARS = 12
+    /** 按词取上文时最多回看的词数，对应写入与查询的那三条上文。 */
+    private const val CONTEXT_WORDS = 3
+    /** 没有模型时降级到按字取法，回看的汉字数。 */
+    private const val CHAR_CONTEXT_CHARS = 4
 
     /** 单个词从个人联想得到的加权上限，压住个人词对公共语料的挤压。 */
     private const val MAX_PERSONAL_BOOST = 0.52f
@@ -149,7 +157,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val cleanWord = cleanChineseWord(nextWord)
         if (cleanWord.isEmpty() || weight <= 0f) return
-        val contexts = trailingContexts(contextText)
+        val contexts = wordContexts(contextText, dir)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         var boostChanged = false
@@ -173,7 +181,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val cleanWord = cleanChineseWord(pickedWord)
         if (cleanWord.isEmpty()) return
-        val contexts = trailingContexts(contextText)
+        val contexts = wordContexts(contextText, dir)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         val pickedRank = shownWords.indexOf(pickedWord)
@@ -205,7 +213,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val actual = cleanChineseWord(committedWord)
         if (actual.isEmpty()) return
-        val contexts = trailingContexts(shownContext)
+        val contexts = wordContexts(shownContext, dir)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         val topShown = shownWords.asSequence()
@@ -243,7 +251,7 @@ object PersonalAssociationBooster {
             return
         }
         recentPick = null
-        val contexts = trailingContexts(pick.context)
+        val contexts = wordContexts(pick.context, dir)
         if (contexts.isEmpty()) return
         var penaltyChanged = false
         for (ctx in contexts) {
@@ -276,7 +284,7 @@ object PersonalAssociationBooster {
         val now = System.currentTimeMillis()
         var boostChanged = false
         var penaltyChanged = false
-        val editContexts = trailingContexts(prefix)
+        val editContexts = wordContexts(prefix, dir)
         for (ctx in editContexts) {
             if (cleanBad.isNotEmpty() && cleanBad != cleanGood) {
                 penaltyChanged = addPenaltyLocked(ctx, cleanBad, 2.0f, now) || penaltyChanged
@@ -335,23 +343,23 @@ object PersonalAssociationBooster {
 
     /**
      * 用户长按联想词选了「不再推荐」：把「完整上文 → 词」这个搭配写进屏蔽表，一次写多条。
-     * 上文从末尾往前分别取最后 2、3、4 个字各一条（完整上文不足 4 字时有几位取几位，不重复写）；
-     * 完整上文只有一个字时只写这一条单字记录——那是唯一能写的，不写就完全屏蔽不了。
-     * 每条记录的权重用文件里同一套上下文阶梯；排序时还会再乘一次同一个阶梯，长短上文的压强差得开。
+     * 上文按词取（见 [wordContexts]）：末尾 1、2、3 个词各一条，词不够时有几个词写几条；
+     * 唯一一条上文只有一个字时只写这一条记录——那是唯一能写的，不写就完全屏蔽不了。
+     * 每条记录的权重用文件里同一套上下文阶梯（按拼接后的字数算）；排序时还会再乘一次同一个阶梯，长短上文的压强差得开。
      * 写入时同步建索引（见 [addBlockLocked]），同一个上文的下一次联想立刻就能查到这条屏蔽。
      * 返回是否真的写了记录：上文没有汉字尾、或词里不全是汉字时一条都不写。
      */
     @Synchronized
     fun blockPair(dir: File, contextText: String, word: String): Boolean {
         if (!isPureChineseWord(word)) return false
-        val contexts = trailingContexts(contextText)
+        val contexts = wordContexts(contextText, dir)
         if (contexts.isEmpty()) return false
         ensureLoaded(dir)
         val now = System.currentTimeMillis()
         var changed = false
         for (ctx in contexts) {
-            // 单字上文太通用：用户否掉的是「明天 → 开会」，「天 → 开会」会连带把「今天 / 昨天 / 聊天」都压下去，
-            // 与这个功能的语义不符，所以完整上文有两个字以上时不写这一条；只有一个字时才只能靠它。
+            // 单字上文最通用：哪怕按词取，切不成词的单字（如「天」）仍会自成一条，而用户否掉的是「明天 → 开会」，
+            // 不该连带压掉句尾同字的别处说法，所以完整上文多于一个词时不写这一条；只有一个词时才只能靠它。
             if (ctx.length == 1 && contexts.size > 1) continue
             // 单字记录也只压短词，与加成表同一道门槛：免得它把长短语到处压死。
             if (!allowsAssociationWord(ctx.length, word.length)) continue
@@ -411,12 +419,16 @@ object PersonalAssociationBooster {
     }
 
     /**
-     * 这条搭配能不能「不再推荐」：能时返回弹窗要写的上文（末尾 4 个汉字以内，与写入时取的是同一段），
-     * 不能时返回 null。纯判断不读盘：弹窗不给写不进去的搭配。
+     * 这条搭配能不能「不再推荐」：能时返回弹窗要写的上文，不能时返回 null。
+     * 取的是 [wordContexts] 里最长的那条——写进屏蔽表的键就是它，弹窗上写的必须与实际生效的对得上，
+     * 否则用户看到的和真正压下去的是两回事；没有模型时它就是按字取法里四字那条，与降级路径的写入一致。
+     * 不读联想表，只为切词取一次模型（模型缺失时按字取法不需要它）。
+     * [allowsAssociationWord] 挡掉的搭配在 [blockPair] 里一条都写不进去，这里同样返回 null：弹窗不给写不进去的搭配。
      */
-    fun blockableContext(contextText: String, word: String): String? {
+    fun blockableContext(dir: File, contextText: String, word: String): String? {
         if (!isPureChineseWord(word)) return null
-        return contextText.takeLastWhile { isCjk(it) }.takeLast(4).takeIf { it.isNotEmpty() }
+        val longest = wordContexts(contextText, dir).firstOrNull() ?: return null
+        return longest.takeIf { allowsAssociationWord(it.length, word.length) }
     }
 
     /**
@@ -435,7 +447,7 @@ object PersonalAssociationBooster {
     ) {
         ensureLoaded(dir)
         if (boosts.isEmpty() && penalties.isEmpty() && blocks.isEmpty()) return
-        val contexts = trailingContexts(contextText)
+        val contexts = wordContexts(contextText, dir)
         if (contexts.isEmpty()) return
         val hasMultiCharTail = contexts.first().length >= 2
         val now = System.currentTimeMillis()
@@ -528,8 +540,45 @@ object PersonalAssociationBooster {
         else -> 0.35f
     }
 
-    private fun trailingContexts(contextText: String): List<String> {
-        val tail = contextText.takeLastWhile { isCjk(it) }.takeLast(4)
+    /**
+     * 按词取上文：把光标前末尾 [WORD_CONTEXT_CHARS] 个汉字交给本机已装好的整句模型切词
+     * （滑行、九键整句共用同一份 rime/t9_ngram.lm），再从尾部往前取 1、2、3 个词拼成三条上文，
+     * 顺序与按字取法一致：长 → 短，[applyToCandidates] 与 [blockableContext] 都依赖首条最长。
+     *
+     * 为什么换成按词：「天」这种单字上文会同时命中「今天」「明天」「昨天」「聊天」，否掉一处会牵连别处；
+     * 按词之后「明天」自成一条、「今天」是另一条，牵连范围正好就是这个词。而四字以上要求逐字相同的旧取法
+     * 又让「明天开会」与「明儿开会」对不上，按词取能把后者归到同一档前文。
+     * 词长就是拼接后的字数，权重仍走 [contextWeight] 那套阶梯，所以「明天」这条两字上文的压强与从前一样，
+     * 变的只是它不再额外产生「天」那条单字记录。
+     *
+     * 没有模型（设置里没下载整句模型、或文件读不出来）时退回 [charContexts] 的按字取法：
+     * 返回空等于把整个个人反馈层关掉，那比粒度粗是严重得多的退化。
+     *
+     * 表里已有的记录是按字写的上文，切到按词之后查询键换了一套，旧记录不再匹配。这里不做迁移、不做格式转换：
+     * 它们会随半衰期淡掉、再被装载与容量清理规则丢掉，失效是预期行为，不要再为「救回」旧键另写一套兼容取法。
+     */
+    private fun wordContexts(contextText: String, dir: File): List<String> {
+        val tail = contextText.takeLastWhile(::isCjk).takeLast(WORD_CONTEXT_CHARS)
+        if (tail.isEmpty()) return emptyList()
+        val words = segmentTail(tail, dir)
+        if (words.isEmpty()) return charContexts(contextText)
+        return (min(CONTEXT_WORDS, words.size) downTo 1).map { n ->
+            words.subList(words.size - n, words.size).joinToString("")
+        }
+    }
+
+    /**
+     * 借本机整句模型切词。模型没装或打不开时 [ChineseGlideContext.model] 给空；映射文件读坏时切词也可能抛，
+     * 两种情况都当「没有模型」处理，让 [wordContexts] 退回按字取法——一次切词失败不该把整层个人反馈带掉。
+     */
+    private fun segmentTail(text: String, dir: File): List<String> {
+        val lm = ChineseGlideContext.model(dir) ?: return emptyList()
+        return runCatching { ChineseSentenceGlideScorer.segmentWords(text, lm) }.getOrDefault(emptyList())
+    }
+
+    /** 降级用的按字取法，也是这条路径上唯一的按字实现：末尾最多 [CHAR_CONTEXT_CHARS] 个汉字，从长到短各取一条后缀。 */
+    private fun charContexts(contextText: String): List<String> {
+        val tail = contextText.takeLastWhile { isCjk(it) }.takeLast(CHAR_CONTEXT_CHARS)
         if (tail.isEmpty()) return emptyList()
         return (tail.length downTo 1).map { len -> tail.substring(tail.length - len) }
     }

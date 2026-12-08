@@ -4451,7 +4451,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗要写的上文（末尾 4 个汉字以内），不能时返回 null。
+     * 长按联想词「不再推荐」的第一步：能屏蔽时给出弹窗要写的上文（最长的那条词级上文），不能时返回 null。
      * 无痕与关了智能联想时不写个人数据（与加成表、惩罚表同一道门），弹窗也不出；
      * 取法与纯汉字判断都在 [PersonalAssociationBooster.blockableContext] 里，与真正写入用同一套。
      */
@@ -4459,7 +4459,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return null
         if (!SettingsPreferences.isSmartPredictionEnabled(service)) return null
         return com.kingzcheung.xime.association.PersonalAssociationBooster
-            .blockableContext(service.predictionManager.shownAssociationContext, word)
+            .blockableContext(service.filesDir, service.predictionManager.shownAssociationContext, word)
     }
 
     /**

@@ -133,6 +133,8 @@ private fun rememberCoreCallbacks(
                     key, view,
                     deleteTargetEmpty = { service.hostNothingToDelete() },
                 )
+                // 按下就开始算、抬手才显示：反馈先给，再把字母排进引擎先算（只排队，不在主线程算）。
+                service.keyRouter.speculateKeyDown(key)
             },
             onKeyRelease = { key ->
                 service.feedbackManager.hapticFeedback(view, keyUp = true, type = KeyFeedbackType.fromKey(key))

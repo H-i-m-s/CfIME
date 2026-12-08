@@ -20,7 +20,7 @@
 
 | 脚本 | 干什么 |
 | --- | --- |
-| `key_map.py` | 从一张键盘截图里量出每个键的中心坐标，写出 `taps.json` |
+| `key_map.py` | 从一张键盘截图里量出每个键的中心坐标，写出 `taps.json`；`--layout 26\|14` 切布局 |
 | `make_taps.ps1` | 按 `taps.json` 生成连打的注入脚本，可指定按住时长与按键间隔 |
 | `key_latency.py` | 读探针日志，按分段出中位、P90、最大，并按总时长分快慢两档 |
 | `faults.py` | 读缺页与按住时长，用来判断是否卡在内存换页上 |
@@ -30,9 +30,9 @@
 最短的一次测量，从零开始共用六步：
 
 ```
-# 1 键位（换布局或换机型才需要重来）
+# 1 键位（换布局或换机型才需要重来；14 键用 --layout 14）
 adb exec-out screencap -p > shot.png
-python tools/perf/key_map.py shot.png --json tools/perf/taps.json
+python tools/perf/key_map.py shot.png --layout 26 --json tools/perf/taps.json
 
 # 2 注入脚本
 pwsh -File tools/perf/make_taps.ps1 -Hold 60 -Gap 0.1 -Out "$env:TEMP\taps.sh"
@@ -59,8 +59,8 @@ adb shell setprop log.tag.CyIMELatency INFO
 原始日志不进版本库，留在本地 `.hana/perf/` 里，量级几十到几百 KB 一份，滚动积累没有意义。
 仓库里只留结论：表格、口径、结论成立的条件。要复现就按上表重跑，坐标由截图现量。
 
-`tools/perf/taps.json` 是例外，它是 1440×3200、600dpi 那台机器上 26 键中文布局的坐标，
-留着让脚本开箱能跑。换机型或换布局要重量，量完覆盖它。
+`tools/perf/taps.json` 是 1440×3200、600dpi 那台机器上 26 键中文布局的坐标，`taps14.json` 是同机 14 键的，
+留着让脚本开箱能跑。换机型或换布局要重量，量完覆盖对应的那份。
 
 ## 相关但不在这
 

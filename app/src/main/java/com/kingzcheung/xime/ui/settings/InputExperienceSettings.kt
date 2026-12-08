@@ -79,7 +79,8 @@ internal fun InputExperienceSettings(
             if (InputExperiencePart.SPECULATION in parts) {
             divider()
             // 预输入（按下先算、抬手取用）改的是每一个字母键的行为，不归哪一组手势，在「按键与手势」里单成
-            // 「共通输入」一节、默认展开：出字慢了用户要能直接找到它。关着时按下不算，抬手照旧算一遍。
+            // 「共通输入」一节、默认展开：出字慢了用户要能直接找到它。不参与键盘重绘，所以不进 keyboard 偏好数据类。
+            var speculationEnabled by remember { mutableStateOf(KeyboardInputPreferences.isSpeculationEnabled(context)) }
             Row(Modifier.settingsSearchAnchor("预输入", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -87,9 +88,10 @@ internal fun InputExperienceSettings(
                     Text("按下时开始计算，抬起后直接取用结果。出字延迟异常时可关闭。",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                Switch(checked = settings.speculationEnabled, colors = settingsSwitchColors(),
+                Switch(checked = speculationEnabled, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("key-speculation-enabled"), onCheckedChange = {
-                        settings = settings.copy(speculationEnabled = it); settings.save(context)
+                        speculationEnabled = it
+                        KeyboardInputPreferences.setSpeculationEnabled(context, it)
                     })
             }
             }

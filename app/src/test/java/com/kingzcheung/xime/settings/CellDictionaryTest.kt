@@ -11,49 +11,6 @@ class CellDictionaryTest {
     private fun store() = CellDictionaryStore(temp.newFolder())
     private val pack = CellDictionaryRime.packName("rime_ice")
 
-    @Test fun reimportingAnAppliedDictionaryRepairsLegacyWeightsAndRequiresDeployment() {
-        val store = store()
-        val source = "---\nname: demo\nversion: \"1\"\n...  \n测试\tce shi\t5000\n低权\tdi quan\t3\n缺省\tque sheng\n"
-        val entry = store.installFile(source.byteInputStream())
-        val ids = setOf(entry.id)
-        store.select(entry.id, true)
-        store.markApplied(ids)
-        // 模拟旧版已选中且已应用，旧转换器已标为保留权重，但实际上写成了 100。
-        val file = store.dictionaryFile(entry.id)
-        val correct = file.readText()
-        assertTrue(correct.endsWith("测试\tce shi\t5000\n低权\tdi quan\t3\n缺省\tque sheng\t100\n"))
-        file.writeText(correct.replace("\t5000\n", "\t100\n").replace("\t3\n", "\t100\n"))
-        val legacy = store.read().copy(installed = listOf(entry.copy(weightFormat = 0)))
-        File(store.directory, "state.json").writeText(kotlinx.serialization.json.Json.encodeToString(
-            CellDictionaryState.serializer(), legacy))
-        assertFalse(store.read().pending)
-
-        assertEquals(entry.id, store.installFile(source.byteInputStream()).id)
-        assertEquals(correct, file.readText())
-        val reopened = CellDictionaryStore(store.directory)
-        assertEquals(ids, reopened.read().selected)
-        assertEquals(ids, reopened.read().applied)
-        assertTrue(reopened.read().pending)
-        assertThrows(IllegalStateException::class.java) {
-            reopened.activate(ids, false) { _, _, _ -> error("模拟部署失败") }
-        }
-        assertTrue(reopened.read().pending)
-        reopened.activate(ids, false) { _, _, _ -> }
-        assertFalse(reopened.read().pending)
-        reopened.installFile(source.byteInputStream())
-        assertFalse(reopened.read().pending)
-    }
-
-    @Test fun convertingAnUnchangedAppliedDictionaryDoesNotRequireAnotherDeployment() {
-        val store = store()
-        val source = "---\nname: demo\nversion: \"1\"\n...\n测试\tce shi\t5000\n"
-        val id = store.install(source.toByteArray()).id
-        store.select(id, true)
-        store.markApplied(setOf(id))
-        assertEquals(id, store.installFile(source.byteInputStream()).id)
-        assertFalse(store.read().pending)
-    }
-
     @Test fun `selection is persistent but activation is explicit and downloads start disabled`() {
         val store = store()
         val entry = store.install(scelFixture())

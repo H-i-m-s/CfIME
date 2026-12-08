@@ -285,6 +285,7 @@ public:
         if ((rime->get_option(session_id_, "_cyime_incognito") != 0) != incognito_) {
             rime->set_option(session_id_, "_cyime_incognito", incognito_ ? True : False);
         }
+        syncAuxAuto();  // 双拼辅助码自动识别的形码表：会话重建后补上（关着时只看一个空串）
     }
 
     void setIncognito(bool on) {
@@ -394,6 +395,96 @@ public:
 
     bool highlightCandidate(int index) {
         return rime && session_id_ && index >= 0 && rime->highlight_candidate(session_id_, index);
+    }
+
+    // 辅助码条件（每行“输入位置\t允许的字”，或“^\t允许的字”= 候选首字）。由各端按自己的字表算好允许的字，
+    // 引擎只在造句、词、单字里查是否在集合中。空串 = 没有辅助码，引擎不做任何额外工作。
+    // 第一行“=\t当时的输入”：退格删过了条件所在的位置、或换了一段新的输入，引擎就不再用那条条件。
+    // 输入清空（上屏、清除）时这里把条件一起清掉。
+    // 去掉已经不成立的条件：输入短到够不着它的位置、或它前面的输入改了；“^”只在输入原样不变时成立。
+    // 输入空了或一条都不剩时返回空串。
+    static std::string PruneAuxSpec(const std::string& spec, const std::string& input) {
+        if (input.empty() || spec.compare(0, 2, "=\t") != 0) return {};
+        const size_t first_end = spec.find('\n');
+        if (first_end == std::string::npos) return {};
+        const std::string snapshot = spec.substr(2, first_end - 2);
+        std::string kept;
+        size_t at = first_end + 1;
+        while (at < spec.size()) {
+            size_t end = spec.find('\n', at);
+            if (end == std::string::npos) end = spec.size();
+            const std::string line = spec.substr(at, end - at);
+            at = end + 1;
+            const size_t tab = line.find('\t');
+            if (tab == std::string::npos || tab == 0) continue;
+            const std::string key = line.substr(0, tab);
+            bool holds;
+            if (key == "^") {
+                holds = input == snapshot;
+            } else {
+                if (key.size() > 6 || key.find_first_not_of("0123456789") != std::string::npos) continue;
+                const size_t offset = static_cast<size_t>(std::stoul(key));
+                holds = offset <= input.size() && offset <= snapshot.size() &&
+                        input.compare(0, offset, snapshot, 0, offset) == 0;
+            }
+            if (holds) kept += (kept.empty() ? "" : "\n") + line;
+        }
+        return kept.empty() ? std::string() : spec.substr(0, first_end + 1) + kept;
+    }
+
+    // 当前还成立的条件（不带“=”那行），键盘据此同步自己记的辅助码；没有时为空串。
+    std::string getAuxCode() {
+        if (!rime || !session_id_) return {};
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return {};
+        const std::string& spec = session->context()->get_property("cyime_aux");
+        const size_t first_end = spec.find('\n');
+        return first_end == std::string::npos ? std::string() : spec.substr(first_end + 1);
+    }
+
+    bool setAuxCode(const std::string& conditions) {
+        if (!rime || !session_id_) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return false;
+        auto ctx = session->context();
+        const std::string spec = conditions.empty() || ctx->input().empty() ? std::string()
+            : "=\t" + ctx->input() + "\n" + conditions;
+        if (aux_session_ != session_id_ || !aux_connection_.connected()) {
+            aux_connection_.disconnect();
+            aux_connection_ = ctx->update_notifier().connect([](rime::Context* c) {
+                const std::string& current = c->get_property("cyime_aux");
+                if (current.empty()) return;
+                const std::string pruned = PruneAuxSpec(current, c->input());
+                if (pruned != current) c->set_property("cyime_aux", pruned);
+            });
+            aux_session_ = session_id_;
+        }
+        if (ctx->get_property("cyime_aux") == spec) return false;
+        ctx->set_property("cyime_aux", spec);
+        if (ctx->input().empty()) return false;
+        ctx->RefreshNonConfirmedComposition();
+        return true;
+    }
+
+    // 双拼辅助码自动识别（开关默认关）：形码表（“码\t字”每行）放进上下文属性 cyime_aux_auto，引擎把最后一两个字母
+    // 也当成前一个字的形码再出一组候选。表只传一次，会话重建后按键时自动补上；关掉传空串。
+    void syncAuxAuto() {
+        if (aux_auto_table_.empty() && !aux_auto_dirty_) return;
+        if (!rime || !session_id_) return;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return;
+        auto ctx = session->context();
+        const std::string& current = ctx->get_property("cyime_aux_auto");
+        if (current.size() != aux_auto_table_.size() || (aux_auto_dirty_ && current != aux_auto_table_))
+            ctx->set_property("cyime_aux_auto", aux_auto_table_);
+        aux_auto_dirty_ = false;
+    }
+
+    void setAuxAuto(std::string table) {
+        if (table == aux_auto_table_) return;
+        aux_auto_table_ = std::move(table);
+        aux_auto_dirty_ = true;
+        syncAuxAuto();
     }
 
     bool saveClearUndo() {
@@ -2073,6 +2164,10 @@ private:
     RimeApi* rime;
     RimeSessionId session_id_ = 0;
     std::string schema_before_maintenance_;
+    RimeSessionId aux_session_ = 0;          // 辅助码：清空输入时清条件的回调接在哪个会话上
+    rime::connection aux_connection_;
+    std::string aux_auto_table_;             // 双拼辅助码自动识别的形码表（开关关着时为空）
+    bool aux_auto_dirty_ = false;
     rime::an<rime::ConfigList> speculation_bindings_;
     std::set<int> speculation_bound_keys_;
     bool incognito_ = false;
@@ -4032,6 +4127,38 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9ManualSeparators(JNIEnv* env, 
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeCanSpeculatePinyinKey(JNIEnv*, jobject, jint keycode) {
     return Rime::Instance().canSpeculatePinyinKey(keycode) ? JNI_TRUE : JNI_FALSE;
+}
+
+// 用字节数组传 UTF-8，避免 GetStringUTFChars 的“改良 UTF-8”把扩展区汉字拆成代理对。
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetAuxCode(JNIEnv* env, jobject, jbyteArray spec) {
+    std::string value;
+    if (spec) {
+        const jsize length = env->GetArrayLength(spec);
+        value.resize(static_cast<size_t>(length));
+        if (length > 0) env->GetByteArrayRegion(spec, 0, length, reinterpret_cast<jbyte*>(&value[0]));
+    }
+    return Rime::Instance().setAuxCode(value) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetAuxAuto(JNIEnv* env, jobject, jbyteArray table) {
+    std::string value;
+    if (table) {
+        const jsize length = env->GetArrayLength(table);
+        value.resize(static_cast<size_t>(length));
+        if (length > 0) env->GetByteArrayRegion(table, 0, length, reinterpret_cast<jbyte*>(&value[0]));
+    }
+    Rime::Instance().setAuxAuto(std::move(value));
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAuxCode(JNIEnv* env, jobject) {
+    const std::string value = Rime::Instance().getAuxCode();
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(value.size()));
+    if (out && !value.empty())
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(value.size()), reinterpret_cast<const jbyte*>(value.data()));
+    return out;
 }
 
 // 获取左侧面板状态（格式：STATE;PINYIN;DIGIT_LEN;SEL_DIGITS;PANEL_DIGITS;LEFT_LOCKED）

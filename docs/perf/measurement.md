@@ -20,10 +20,13 @@
 | --- | --- | --- |
 | `KeyLatencyProbe` | 每次按键一行，分段耗时 | `setprop log.tag.CyIMELatency DEBUG` |
 | `PerfProbe` | 预热分段、组件重组计数（含按键名）、绘制与图层帧数、缺页、主线程卡顿抓栈、帧间隔 | 编译期，见 `PerfProbe.ENABLED` |
-| 预输入对照 | 关掉「按下先算」，用同一份输入对比 | `setprop log.tag.CyIMENoSpec DEBUG` |
+| 预输入对照 | 关掉「按下先算」，用同一份输入对比 | `setprop log.tag.CyIMENoSpec DEBUG`，仅带探针的包有这条通路 |
 
 **开关的生效时机是个坑**：按键延迟探针在进入输入框时才读属性，设完必须重新点一次输入框。
 设成 `INFO` 等于关掉，比设成空字符串稳（`setprop 名字 ""` 在部分机型上直接报用法错误）。
+
+**反向开关只活在测试包。** 预输入那个 `CyIMENoSpec` 读取编在探针源码集里，正式包（`-Pcyime.perfProbe=false`）
+编的是恒返回 `false` 的同名对象，R8 会把那段判断去掉。想在用户包里切预输入，只有设置里那个开关。
 
 分段标签的起止点：
 

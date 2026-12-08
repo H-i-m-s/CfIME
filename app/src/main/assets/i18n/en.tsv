@@ -11,6 +11,7 @@
 # 整句模型改名（11-27）
 # 整句模型小档和首次提示（12-02）
 # 跨端备份
+# 预输入开关（12-08）
 
 无法读取布局：{0}	Can't read layout: {0}
 布局管理	Layouts
@@ -5071,3 +5072,5 @@ CfIME词库-{0}-{1}.{2}	=
 打满 6 位	From 6 characters
 打全	Whole code
 全	All
+预输入	Precompute on press
+按下时开始计算，抬起后直接取用结果。出字延迟异常时可关闭。	Computes while the key is held down and reuses the result on release. Turn off if characters appear late.

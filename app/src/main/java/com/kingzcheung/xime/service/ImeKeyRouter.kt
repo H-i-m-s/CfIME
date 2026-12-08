@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.KeyEvent
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.keyboard.OverlayRoute
+import com.kingzcheung.xime.perf.SpeculationTestSwitch
 import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
@@ -13,6 +14,7 @@ import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.PhraseKind
 import com.kingzcheung.xime.settings.PhraseMatchPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
 import com.kingzcheung.xime.util.FileLogger
@@ -1581,10 +1583,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 正常打拼音、双拼、14 键时把这个字母先排进按键队列送进引擎（[com.kingzcheung.xime.rime.RimeEngine.speculateKey]），
      * 抬手确认是点按后 [routeKeyPress] 照常走完，到送引擎那一步直接取先算好的结果。显示时机不变（还是抬手）。
      * 这里只挑「多半会成点按、撤得干净」的情况；挑错了只是白算一次：抬手不是这个键、中间有人碰了引擎，都会先撤掉再照常算。
-     * 关掉（量延迟对比用）：adb shell setprop log.tag.CyIMENoSpec DEBUG。
+     * 用户可以在设置里关掉（按键与手势 › 共通输入 › 预输入）：关着时按下不算，抬手照常算一遍。
+     * 另有量延迟对比用的反向开关（`adb shell setprop log.tag.CyIMENoSpec DEBUG`），只在带探针的包里存在，见 [SpeculationTestSwitch]。
      */
     internal fun speculateKeyDown(key: String) {
-        if (android.util.Log.isLoggable("CyIMENoSpec", android.util.Log.DEBUG)) return
+        // 正式包里这个开关是编译期常量假，这一行连同分支会被 R8 去掉。
+        if (SpeculationTestSwitch.speculationDisabled()) return
+        if (!KeyboardInputPreferences.isSpeculationEnabled(service)) return
         // 别的手指还按着没抬（交叠连打）：抬手先后按按下顺序结算，先算的那一键多半被前一键冲掉，不算。
         if (!com.kingzcheung.xime.ui.keyboard.KeyPressOrder.idle) return
         val state = service.uiState.value

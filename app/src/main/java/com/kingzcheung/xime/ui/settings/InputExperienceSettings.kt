@@ -36,8 +36,9 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 /**
  * [SYMBOLS]：角标怎么输入（上下滑输入符号、三选一、长按时长、反转方向）；[CORNER_HINTS]：键上画不画上下角标。
  * 12-04 两样都搬进「自定义按键」页（用户：自定义按键相关的设置都放到一起），分成「怎么输入」「键上显示」两组。
+ * [SPECULATION]：预输入（按下先算、抬手取用），不属于哪一组手势，在「按键与手势」里单成「共通输入」一节。
  */
-internal enum class InputExperiencePart { SYMBOLS, CORNER_HINTS, DELETE, FLICK_DISC, KANA, CURSOR, EDGE, TIMING, HANDWRITING, KEY_TEXT }
+internal enum class InputExperiencePart { SYMBOLS, CORNER_HINTS, DELETE, FLICK_DISC, KANA, CURSOR, EDGE, TIMING, HANDWRITING, KEY_TEXT, SPECULATION }
 
 /** 「时长与距离」里的几项（设置搜索点中其中一项时自动展开，见 [InputExperienceSettings] 的 collapsedSummary）。 */
 internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离", "上下滑输入符号的距离",
@@ -75,6 +76,23 @@ internal fun InputExperienceSettings(
         if (expanded) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             var first = true
             @Composable fun divider() { if (!first) HorizontalDivider(); first = false }
+            if (InputExperiencePart.SPECULATION in parts) {
+            divider()
+            // 预输入（按下先算、抬手取用）改的是每一个字母键的行为，不归哪一组手势，在「按键与手势」里单成
+            // 「共通输入」一节、默认展开：出字慢了用户要能直接找到它。关着时按下不算，抬手照旧算一遍。
+            Row(Modifier.settingsSearchAnchor("预输入", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("预输入", style = MaterialTheme.typography.titleSmall)
+                    Text("按下时开始计算，抬起后直接取用结果。出字延迟异常时可关闭。",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = settings.speculationEnabled, colors = settingsSwitchColors(),
+                    modifier = Modifier.testTag("key-speculation-enabled"), onCheckedChange = {
+                        settings = settings.copy(speculationEnabled = it); settings.save(context)
+                    })
+            }
+            }
             if (InputExperiencePart.SYMBOLS in parts) {
             divider()
             // 字母键上滑动做什么，三选一（用户 12-04「不能什么都加，加了就相互干涉」）：角标上下滑、滑行、键盘上手写

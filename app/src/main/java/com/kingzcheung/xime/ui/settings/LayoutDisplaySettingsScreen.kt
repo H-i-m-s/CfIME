@@ -969,6 +969,8 @@ private fun LayoutDisplayPage(
                         "gestures-key-editor-jump")
                 })
             }
+            // 预输入这一行不属于哪一组手势，单开一节「共通输入」。
+            if (page == "gestures") item { InputExperienceSettings(setOf(InputExperiencePart.SPECULATION), "共通输入") }
             if (page == "gestures") item { InputExperienceSettings(setOf(InputExperiencePart.DELETE), "删除键") }
             if (page == "gestures") item { InputExperienceSettings(setOf(InputExperiencePart.CURSOR), "光标与空格") }
             if (page == "gestures") item { InputExperienceSettings(setOf(InputExperiencePart.EDGE), "屏幕边缘") }

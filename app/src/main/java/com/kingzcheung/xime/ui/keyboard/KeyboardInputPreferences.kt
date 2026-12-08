@@ -277,6 +277,12 @@ data class KeyboardInputPreferences(
     /** 「长按输入」角标的触发时长，见 [normalizeSymbolLongPressSeconds]；只在角标为长按输入（含被 26 键滑行锁成长按）时起作用。 */
     val symbolLongPressSeconds: Float = 0.5f,
     val reverseSymbolSwipe: Boolean = false,
+    /**
+     * 预输入：按下键时先把这一键排进引擎算好，抬手确认是点按后直接取用算好的结果（默认开，见
+     * [com.kingzcheung.xime.service.ImeKeyRouter.speculateKeyDown]）。关着时按下不算，抬手照常走完整流程。
+     * 只影响「算不算」：候选显示时机、挑错时的撤销都和开着一样。出字延迟异常时可以关掉。
+     */
+    val speculationEnabled: Boolean = true,
     /** 打字中（有拼音、候选或联想）清空时连同整个输入框一起清，默认关只清拼音（10-31 别人提的需求）。 */
     val clearAllWhileComposing: Boolean = false,
     /** 删除键清空只清光标前（和选中）的字，光标后的留着，默认关（10-31 用户要求）。 */
@@ -540,6 +546,11 @@ data class KeyboardInputPreferences(
         const val ADDRESS_FIELDS_ENGLISH_KEY = "address_fields_english"
         /** 上下滑输入符号的触发距离（#426）。 */
         const val SYMBOL_SWIPE_DP_KEY = "symbol_swipe_dp"
+        /** 预输入开关（[speculationEnabled]）；输入法按下键前读它（ImeKeyRouter），改了下一键就生效。新键，读不到就是开。 */
+        const val SPECULATION_ENABLED_KEY = "key_speculation_enabled"
+        /** 预输入是否启用：设置页与输入法共用这一个取值，默认值只写在这里。 */
+        fun isSpeculationEnabled(context: Context): Boolean =
+            SettingsPreferences.getPrefsPublic(context).getBoolean(SPECULATION_ENABLED_KEY, true)
         /** 候选里显示表情开关；同繁体输出，输入法按键前读它（ImeKeyRouter）。 */
         const val CANDIDATE_EMOJI_KEY = "candidate_emoji"
         const val SWAP_MODE_KEYS_KEY = "swap_mode_keys"
@@ -750,6 +761,7 @@ data class KeyboardInputPreferences(
                     normalizeSymbolLongPressSeconds(prefs.getFloat("symbol_long_press_seconds_v2",
                         prefs.getFloat("symbol_long_press_seconds", 0.3f).let { if (it == 0.3f) 0.5f else it })),
                 reverseSymbolSwipe = prefs.getBoolean("reverse_symbol_swipe", false),
+                speculationEnabled = isSpeculationEnabled(context),
                 clearAllWhileComposing = prefs.getBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, false),
                 clearBeforeCursorOnly = prefs.getBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, false),
                 swipeDistanceDelete = prefs.getBoolean(SWIPE_DISTANCE_DELETE_KEY, true),
@@ -866,6 +878,7 @@ data class KeyboardInputPreferences(
             .putString("symbol_input_mode", symbolInputMode.name)
             .putFloat("symbol_long_press_seconds_v2", normalizeSymbolLongPressSeconds(symbolLongPressSeconds))
             .putBoolean("reverse_symbol_swipe", reverseSymbolSwipe)
+            .putBoolean(SPECULATION_ENABLED_KEY, speculationEnabled)
             .putBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, clearAllWhileComposing)
             .putBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, clearBeforeCursorOnly)
             .putBoolean(SWIPE_DISTANCE_DELETE_KEY, swipeDistanceDelete)

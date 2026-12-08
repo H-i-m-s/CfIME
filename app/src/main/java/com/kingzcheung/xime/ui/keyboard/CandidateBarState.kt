@@ -17,6 +17,11 @@ sealed interface CandidateBarState {
          * 读音显示的几个判断靠它把「拆字输入」认出来，默认 false 让其它构造点不受影响。
          */
         val radicalLookup: Boolean = false,
+        /**
+         * 这些候选来自手写队列（键盘手写、整块手写页），不是引擎候选：渲染、点选、长按、那格键
+         * 都和拼音候选走同一条路，只有引擎那边的东西（展开页、释义注释、学习标记）不接。
+         */
+        val handwriting: Boolean = false,
     ) : CandidateBarState
 
     data class AssociationOnly(
@@ -49,6 +54,24 @@ sealed interface CandidateBarState {
     ) : CandidateBarState
 
     companion object {
+        /**
+         * 手写攒着没确认的候选时那一栏：和拼音候选同一个 [ChineseCandidates]，不再另立纯联想态。
+         *
+         * [writtenText] 只给编码区显示「已经写出的字」，绝不进任何引擎判断；不要写进别处。
+         */
+        fun fromHandwriting(
+            candidates: List<String>,
+            comments: List<String>,
+            writtenText: String = "",
+        ): ChineseCandidates = ChineseCandidates(
+            candidates = candidates,
+            comments = comments,
+            inputText = writtenText,
+            preeditText = writtenText,
+            highlightIndex = 0,
+            handwriting = true,
+        )
+
         fun from(
             candidates: List<String>,
             candidateComments: List<String>,
@@ -112,4 +135,32 @@ sealed interface CandidateBarState {
             }
         }
     }
+}
+
+/** 候选栏最左（或「经典」最右）那格取消键按下去到底做什么。 */
+internal enum class CandidateCancelAction {
+    /** 清掉还没确认的手写候选，输入框正文不动。 */
+    CLEAR_HANDWRITING,
+    /** 纯联想：只关掉联想词，键盘留着。 */
+    CLEAR_ASSOCIATION,
+    /** 清编码、清候选。 */
+    CLEAR_COMPOSITION,
+}
+
+/**
+ * 那格键归谁：有手写候选时它清手写（不管设置里「关联想用 ⊗」开没开），
+ * 纯联想时它关联想，其余情况清编码。判断只写在这里一处，调用点照它分派。
+ * 手写页与键盘手写在这一层是同一件事：手上有没确认的手写就清掉，手写页不在这里退出
+ * （退出在相邻的 onBack）。
+ */
+internal fun candidateCancelAction(
+    handwritingShown: Boolean,
+    bar: CandidateBarState,
+    pendingEnglish: Boolean,
+    canClearAssociation: Boolean,
+): CandidateCancelAction = when {
+    handwritingShown -> CandidateCancelAction.CLEAR_HANDWRITING
+    bar is CandidateBarState.AssociationOnly && !pendingEnglish && canClearAssociation ->
+        CandidateCancelAction.CLEAR_ASSOCIATION
+    else -> CandidateCancelAction.CLEAR_COMPOSITION
 }

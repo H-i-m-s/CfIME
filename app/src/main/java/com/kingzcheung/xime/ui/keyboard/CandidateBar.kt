@@ -439,18 +439,22 @@ fun CandidateBar(
     // 「经典」（11-24 他定：把我 11-23 那套挪到这里）：左边不放「‹」，设置里也不给这个开关；
     // 打字时候选词右边依旧是 ▾/▴ 下拉展开，上屏完的联想词换成关闭键——点一下只关掉联想，键盘留着，
     // 同一格接着是收起键盘。12-06 起这一格归「经典」卡里的新开关管，不再看「联想关闭键用叉号」。
-    // 手写候选、英文联想在界面上同样是纯联想态，一起换；滑行预览和展开页不动（展开页仍是 ▴ 返回）。
+    // 手写候选已经改成候选态（见下面 handwritingCandidatesShown 那条）；英文联想在界面上仍是纯联想态，
+    // 跟着换；滑行预览和展开页不动（展开页仍是 ▴ 返回）。
     val cancelAtLeft = showCompositionCancel && !classic
+    // 手写候选（键盘手写、整块手写页）已经是候选态，不再是纯联想：它的注释是读音、展开页是引擎候选，
+    // 所以候选行不接 ▾ 也不写释义；「经典」那一格同样是取消键，不受「关闭键连候选一起关」管。
+    val handwritingCandidatesShown = state is CandidateBarState.ChineseCandidates && state.handwriting
     // 「经典」右端那一格（12-06 他加了开关，默认关）：
     // 关着：只在出联想时换成关闭键，点了只关掉联想、键盘留着；打字时那格仍是 ▾，候选靠下拉展开。
     // 打开：打字、联想那格都是「×」，有编码就清编码和候选、只剩联想就只关联想，同上游「关闭键放右边」，
     // 这时没有 ▾，展开只靠左右滑。
     // 两种状态都不看「关联想用 ⊗」：那个只管左边，「经典」左边本来就没键（11-23 设置改版时把它藏了）。
     val classicCloseAtRight = classic && !candidatePageExpanded && !isGlidePreview &&
-        if (closeClearsCandidates) {
-            state !is CandidateBarState.Idle && callbacks.onCancelInput != null
-        } else {
-            state is CandidateBarState.AssociationOnly && callbacks.onClearAssociation != null
+        when {
+            handwritingCandidatesShown -> callbacks.onCancelInput != null
+            closeClearsCandidates -> state !is CandidateBarState.Idle && callbacks.onCancelInput != null
+            else -> state is CandidateBarState.AssociationOnly && callbacks.onClearAssociation != null
         }
     // 「右侧收起」（上游 1.15.108 的「收键盘」）：右边打字、联想、展开着都是收起键，展开只靠左右滑。
     // 只在左右滑开着时成立（上游同样要求），和有候选时左边「‹」并存；和「经典」互斥。
@@ -459,7 +463,7 @@ fun CandidateBar(
     // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
     val associationCloseLabel =
         if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
-    // 纯联想态（手写候选不算：那里关掉的是手写候选，不是联想）。
+    // 纯联想态（手写候选已经改成候选态，不再是联想；手写页那格要掉的也是手写候选，不是联想）。
     val closesAssociation = state is CandidateBarState.AssociationOnly &&
         !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
     // 「<」右边那 4dp：开了「候选滑到头回弹展开」、后面是候选行时算拉动区的一部分（11-21 平板上按在空白处拉不动）；
@@ -538,7 +542,8 @@ fun CandidateBar(
             displayCandidates = s.candidates
             displayComments = s.comments
 
-            hasAnyMore = s.hasMore || s.candidates.size > 1
+            // 手写候选没有「展开页」：那边读的是引擎候选，混进来就是两套候选并列，所以不给 ▾。
+            hasAnyMore = !s.handwriting && (s.hasMore || s.candidates.size > 1)
             showLeftIcon = false
             displayAssociation = s.associationCandidates.take(PredictionManager.MAX_ASSOCIATION_COUNT)
         }
@@ -910,7 +915,9 @@ fun CandidateBar(
                     commentMode = commentsAllowed,
                     inputText = radicalInputText,
                     radicalLookup = radicalState?.radicalLookup == true,
-                    commentsAreGlosses = commentsAreGlosses && state is CandidateBarState.ChineseCandidates,
+                    commentsAreGlosses = commentsAreGlosses && state is CandidateBarState.ChineseCandidates &&
+                        // 手写候选旁边的注释是读音（或五笔编码），不是释义。
+                        !state.handwriting,
                     highlightIndex = (state as? CandidateBarState.ChineseCandidates)?.highlightIndex ?: 0,
                     // 纯联想：高亮跟着「下一项」走，没有高亮时一个都不标（和原来的联想行一样）。
                     associationHighlight = (state as? CandidateBarState.AssociationOnly)?.highlightIndex
@@ -1124,7 +1131,13 @@ fun CandidateBar(
             // 右边 ▾ 展开、▴ 收回，同 1.15.101（11-21 恢复）；「经典」按那个开关分两档，见 classicCloseAtRight。
             // 别的宿主（没有「‹」时）右边放「清空」，这时不再放收起。
             if (classicCloseAtRight) {
-                if (closeClearsCandidates) {
+                if (handwritingCandidatesShown) {
+                    // 和左边那格同一个动作、同一个说法：清掉没确认的手写，输入框正文不动。
+                    callbacks.onCancelInput?.let {
+                        ClassicCancelButton(it, "取消输入", edgePressedFill, protectedVisuals.textColor,
+                            edgeButtonFill, edgeSlot, edgeCorner)
+                    }
+                } else if (closeClearsCandidates) {
                     callbacks.onCancelInput?.let {
                         ClassicCancelButton(it,
                             if (closesAssociation) "关闭联想" else "取消输入",

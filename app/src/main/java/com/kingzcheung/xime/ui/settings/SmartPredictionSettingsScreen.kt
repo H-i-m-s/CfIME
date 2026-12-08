@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.twotone.FiberManualRecord
 import androidx.compose.material.icons.twotone.History
 import androidx.compose.material.icons.twotone.Lock
+import androidx.compose.material.icons.twotone.NotInterested
 import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material.icons.twotone.VisibilityOff
 import androidx.compose.material3.Button
@@ -85,6 +86,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SmartPredictionSettingsContent(
     onBack: () -> Unit,
+    /** 进「不再推荐的搭配」页；渲染与预览里不给，这一行就点不动。 */
+    onOpenBlockedAssociations: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val viewModel: SmartPredictionSettingsViewModel = viewModel()
@@ -504,7 +507,8 @@ fun SmartPredictionSettingsContent(
                     onSave = viewModel::saveUserData, onRefresh = viewModel::refreshCacheSize,
                     onExport = { exportFile.launch("CfIME-personal-learning.json") },
                     // 不按类型筛：md、srt 等在很多手机上没有 text/plain 类型，选了再看内容是不是文字（用户 11-15：md 都选不了）
-                    onImport = { importFile.launch(arrayOf("*/*")) }
+                    onImport = { importFile.launch(arrayOf("*/*")) },
+                    onOpenBlocked = onOpenBlockedAssociations,
                 )
             }
         }
@@ -629,6 +633,8 @@ internal fun LearningDataControls(
     /** 已学搭配条数，读不到时是「—」：异步读，不堵设置页。 */
     selectionPairs: String = "—",
     onSave: () -> Unit, onRefresh: () -> Unit, onExport: () -> Unit, onImport: () -> Unit,
+    /** 进「不再推荐的搭配」：这些搭配写在与学习数据同一个目录里，所以入口放在这一节。 */
+    onOpenBlocked: () -> Unit,
 ) {
     SettingsSection(title = "用户学习数据") {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -642,5 +648,13 @@ internal fun LearningDataControls(
             OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("导入学习文件") }
             if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
         }
+        SettingsRowDivider()
+        SettingsItem(
+            icon = Icons.TwoTone.NotInterested,
+            title = "不再推荐的搭配",
+            subtitle = "查看并撤销长按联想词时选过「不再推荐」的搭配",
+            onClick = onOpenBlocked,
+            showArrow = true,
+        )
     }
 }

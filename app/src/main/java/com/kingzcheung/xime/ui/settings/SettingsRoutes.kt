@@ -29,6 +29,8 @@ object SettingsRoutes {
     const val Plugins = "plugins"
     const val PluginSettings = "plugin_settings"
     const val SmartPrediction = "smart_prediction"
+    /** 「不再推荐的搭配」：长按联想词选过「不再推荐」的搭配，可以查看和撤销。 */
+    const val BlockedAssociations = "blocked_associations"
     const val SpeechToText = "speech_to_text"
     const val About = "about"
     const val StorageSpace = "storage_space"

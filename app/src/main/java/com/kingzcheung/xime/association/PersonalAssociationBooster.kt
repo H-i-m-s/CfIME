@@ -60,6 +60,18 @@ object PersonalAssociationBooster {
         val totalEvents: Int,
     )
 
+    /**
+     * 设置页「不再推荐的搭配」用的一条记录。
+     * [strength] 是落盘分数按 [writeHalfLifeDecay] 折算到当前时刻的残余强度，不是原始分数：
+     * 排序扣分时乘的也是同一个系数，所以数字变小就等于这条越来越不管用。
+     */
+    data class BlockedPair(
+        val ctx: String,
+        val word: String,
+        val strength: Float,
+        val lastUsedMs: Long,
+    )
+
     private data class RecentPick(
         val sessionId: Long,
         val context: String,
@@ -366,6 +378,36 @@ object PersonalAssociationBooster {
         }
         if (removed) saveEntries(File(dir, BLOCKS_FILE), blocks)
         return removed
+    }
+
+    /**
+     * 设置页用：列出当前所有屏蔽记录，按残余强度从高到低排。
+     * 读盘走 [ensureLoaded]，和打字路径共用同一份内存、同一份文件：这里不重新解析 TSV，
+     * 装载时该丢的（低于 [MIN_BLOCK_STRENGTH] 的、单字上文配长词的）已经丢过了，列出来的就是还在生效的。
+     * 强度按 [writeHalfLifeDecay] 换算到当前时刻，和排序扣分用的是同一个衰减——界面上的数字与实际的压迫程度一致。
+     */
+    @Synchronized
+    fun blockedPairs(dir: File): List<BlockedPair> {
+        ensureLoaded(dir)
+        val now = System.currentTimeMillis()
+        return blocks.values
+            .map { BlockedPair(it.ctx, it.word, it.score * writeHalfLifeDecay(it.lastUsedMs, now), it.lastUsedMs) }
+            .sortedWith(compareByDescending<BlockedPair> { it.strength }.thenByDescending { it.lastUsedMs })
+    }
+
+    /**
+     * 设置页撤销一条屏蔽：只删「这个上文 → 这个词」这一条，同一个词在别的上文下的记录留着——
+     * 用户否掉的本来就是具体搭配，撤销也得按同一种粒度。
+     * 和 [clearBlockedWord] 不是一回事（那个按词删、不管上文），所以不复用，另写一条。
+     * 返回是否真的删到了东西：界面上要据此判断删的是不是一条已经淡掉、别处先删掉的记录。
+     */
+    @Synchronized
+    fun removeBlockedPair(dir: File, ctx: String, word: String): Boolean {
+        ensureLoaded(dir)
+        val entry = blocks.remove("$ctx\t$word") ?: return false
+        removeFromIndexLocked(blocksByCtx, entry)
+        saveEntries(File(dir, BLOCKS_FILE), blocks)
+        return true
     }
 
     /**

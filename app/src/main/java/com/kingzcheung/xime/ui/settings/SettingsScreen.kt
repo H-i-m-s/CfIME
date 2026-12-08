@@ -293,7 +293,13 @@ fun SettingsScreen(
             GlideContributeScreen(onBack = { navController.popBackStack() })
         }
         composable(SettingsRoutes.SmartPrediction) {
-            SmartPredictionSettingsContent(onBack = { navController.popBackStack() })
+            SmartPredictionSettingsContent(
+                onBack = { navController.popBackStack() },
+                onOpenBlockedAssociations = { navController.navigate(SettingsRoutes.BlockedAssociations) },
+            )
+        }
+        composable(SettingsRoutes.BlockedAssociations) {
+            BlockedAssociationsScreen(onBack = { navController.popBackStack() })
         }
         composable(SettingsRoutes.SpeechToText) {
             SpeechToTextSettingsContent(

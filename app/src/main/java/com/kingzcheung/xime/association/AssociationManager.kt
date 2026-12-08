@@ -195,6 +195,23 @@ object AssociationManager {
         )
     }
     
+    /**
+     * 设置页「不再推荐的搭配」：列出当前所有屏蔽记录，强度已按时间衰减折算，按强度从高到低。
+     * 读盘要一千多条的量级，调用方放到后台线程里（见智能联想设置页的异步读取写法）。
+     */
+    fun blockedAssociations(ctx: Context): List<PersonalAssociationBooster.BlockedPair> =
+        PersonalAssociationBooster.blockedPairs(appFilesDir(ctx))
+
+    /** 设置页撤销一条屏蔽：粒度是「上文 + 词」这一条，不是把这个词在所有上文下的记录一起删。返回是否删到了。 */
+    fun removeBlockedAssociation(ctx: Context, contextText: String, word: String): Boolean =
+        PersonalAssociationBooster.removeBlockedPair(appFilesDir(ctx), contextText, word)
+
+    /**
+     * 学习数据落盘的目录。和 [personalAssociationDir] 有意不同：那个还带着「无痕、联想关闭时不要记新的」两道闸，
+     * 而已经写下的屏蔽记录照样要能看见、能撤掉——否则关一次联想，这些搭配就再也清不掉了。
+     */
+    private fun appFilesDir(ctx: Context): java.io.File = (ctx.applicationContext ?: ctx).filesDir
+
     @Synchronized fun release() {
         generation.incrementAndGet()
         fusionEngine = null

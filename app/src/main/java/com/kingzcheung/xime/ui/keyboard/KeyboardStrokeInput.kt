@@ -180,12 +180,13 @@ internal fun nineKeyStrokeRegionAt(width: Float, height: Float, x: Float, y: Flo
 }
 
 /**
- * 有笔画时删除键横滑的那一段：按拖动量一次删几笔，删的是笔画而不是字。
+ * 删除键按住后横滑的那一段：按拖动量一次退几步，每步问一次 [backspace]，它说「不归我」就停。
+ * 笔画那一层删的是笔画，手写那一层删的是没确认的字。
  *
- * 只认往回删（正数那一侧）：笔画删掉就要不回来，往右拖不能反过来补一笔。拖动量往回缩时
- * 已经删掉的笔画数不回退，和「删除拖拽会话」本来是绝对距离这一套不同——那边删的是字，能放回去。
+ * 两边都是「删掉就要不回来」，所以只认往回删（正数那一侧），往右拖不能反过来补回去。拖动量往回缩时
+ * 已经删掉的个数不回退，和「删除拖拽会话」本来是绝对距离这一套不同——那边删的是字，能放回去。
  */
-internal fun strokeBackspaceDeleteDrag(backspace: () -> Boolean): DeleteDragSession {
+internal fun steppedDeleteDrag(backspace: () -> Boolean): DeleteDragSession {
     var deleted = 0
     return DeleteDragSession(move = { signed ->
         while (signed > deleted && backspace()) deleted++

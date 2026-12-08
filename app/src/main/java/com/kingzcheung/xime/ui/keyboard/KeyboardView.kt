@@ -153,6 +153,12 @@ val LocalStretchFactor = compositionLocalOf { 1f }
 val LocalSuppressCursorMove = compositionLocalOf { mutableStateOf(false) }
 internal val LocalDeleteDrag = staticCompositionLocalOf<(() -> DeleteDragSession)?> { null }
 
+/**
+ * 删除键这一下结束（抬手）：手写那一层用它解锁「摘空以后不再碰正文」，下一次按下才恢复。
+ * 提供方在键盘层，和 [LocalDeleteDrag] 同处于字母键盘那一支；取到 null（其他布局）就不做。
+ */
+internal val LocalHandwritingDeleteRelease = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** How long startup may take before the loading panel shows "正在加载词库" and its progress bar. */
 internal const val DEPLOY_NOTICE_DELAY_MS = 600L
 
@@ -566,10 +572,14 @@ private fun KeyboardCandidateBar(
                 hasMore = sentenceWords.isNotEmpty(),
             )
         } else if (showHandwritingCandidates) {
-            CandidateBarState.AssociationOnly(
+            // 键盘手写与拼音共用同一个候选框（用户 12-08）：候选用手写队列那一份，渲染、点选、长按、
+            // 那格键全走拼音候选同一条路，不再另立一套纯联想态的规矩。
+            // 「已经写出的字」只放在编码区显示，不进任何引擎判断；写字板（手写页）那边不写，
+            // 那里本来就没有编码，多一行只会把板子挤歪。
+            CandidateBarState.fromHandwriting(
                 candidates = handwritingCandidates,
                 comments = handwritingComments,
-                highlightIndex = 0,
+                writtenText = if (isHandwritingPage) "" else handwritingCandidates.firstOrNull().orEmpty(),
             )
         } else if (isHandwritingPage) {
             CandidateBarState.Idle
@@ -688,7 +698,9 @@ private fun KeyboardCandidateBar(
         onInk = onStrokeInk,
     )
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalLearnedCandidates provides if (learnedMarkVisible) cs.learnedCandidates else emptySet(),
+        // 手写候选不是引擎候选：「学过」标记、纠错读音这些属于引擎那边的装饰不往它们身上套。
+        LocalLearnedCandidates provides
+            if (learnedMarkVisible && !showHandwritingCandidates) cs.learnedCandidates else emptySet(),
         // 「学习标记」选小铅笔就画铅笔，否则画小圆点（默认）。
         LocalLearnedMarkPen provides (rememberLearnedMarkStyle() == com.kingzcheung.xime.settings.LearnedMarkStyle.PEN),
         LocalCorrectedCandidates provides correctionMarks,
@@ -731,7 +743,9 @@ private fun KeyboardCandidateBar(
         strokeLabel = strokeBarLabel,
         page = barPage,
         candidatePageExpanded = candidatePageExpanded,
-        commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded && !radicalReadingStrip,
+        commentsAreGlosses = glossChinese && CandidateGlossary.isLoaded && !radicalReadingStrip &&
+            // 手写候选旁边的注释是读音（或五笔编码），不是释义。
+            !showHandwritingCandidates,
         // 数字键在服务层按引擎索引取候选，筛过之后栏里的序号与它对不上，标出来只会点错字。
         showNumberLabels = hardwareKeyboardConnected && !state.isAsciiMode && cs.pendingEnglishText.isEmpty() &&
             !showHandwritingCandidates && !expandedDataMode && strokeBarFilter == null,
@@ -755,9 +769,12 @@ private fun KeyboardCandidateBar(
         // 数据没变时实例不变，候选行的子组合不会被拆掉重建。
         callbacks = rememberCandidateBarCallbacks(CandidateBarCallbacks(
             onVisibleCandidatesChanged = {
-                visibleBarCandidates = it
-                visibleBarCandidateRevision = cs.engineRevision
-                visibleBarUsesExpanded = expandedDataMode
+                // 手写候选不是引擎候选：报上去会让展开页把同名的引擎候选当成「栏里已经显示的」跳过去。
+                if (!showHandwritingCandidates) {
+                    visibleBarCandidates = it
+                    visibleBarCandidateRevision = cs.engineRevision
+                    visibleBarUsesExpanded = expandedDataMode
+                }
             },
             onVisibleAssociationsChanged = { visibleBarAssociations = it },
             onReorderToolbar = if (inlineEditor.active) null else callbacks.onUpdateToolbarButtons,
@@ -777,13 +794,13 @@ private fun KeyboardCandidateBar(
                 closePreeditEditor()
                 toolbarFeedback()
                 viewModel.setCandidatePageExpanded(false)
-                if (showHandwritingCandidates) {
-                    clearHandwriting()
-                } else if (candidateBarState is CandidateBarState.AssociationOnly &&
-                    cs.pendingEnglishText.isEmpty() && callbacks.onClearAssociation != null) {
-                    callbacks.onClearAssociation.invoke()
-                } else {
-                    callbacks.onKeyPress("clear_composition", false)
+                // 有手写候选时这格清手写、纯联想时只关联想、其余清编码，归谁只看 [candidateCancelAction]。
+                // 手写页与键盘手写在这里都一样：清掉没确认的手写，留在原页（退出在 onBack）。
+                when (candidateCancelAction(showHandwritingCandidates, candidateBarState,
+                    cs.pendingEnglishText.isNotEmpty(), callbacks.onClearAssociation != null)) {
+                    CandidateCancelAction.CLEAR_HANDWRITING -> clearHandwriting()
+                    CandidateCancelAction.CLEAR_ASSOCIATION -> callbacks.onClearAssociation?.invoke()
+                    CandidateCancelAction.CLEAR_COMPOSITION -> callbacks.onKeyPress("clear_composition", false)
                 }
             },
             onDismissClipboardPreview = {
@@ -922,11 +939,8 @@ private fun KeyboardCandidateBar(
             } else null,
             onClearAssociation = {
                 toolbarFeedback()
-                if (showHandwritingCandidates) {
-                    clearHandwriting()
-                } else {
-                    callbacks.onClearAssociation?.invoke()
-                }
+                // 手写候选走候选态，那格键归取消键（见 onCancelInput），走不到这里。
+                callbacks.onClearAssociation?.invoke()
             },
             onLogoClick = {
                 toolbarFeedback()
@@ -975,14 +989,10 @@ private fun KeyboardCandidateBar(
             },
             onAssociationSelect = select@{ index ->
                 if (englishGlide != null || liveGlide != null) return@select
-                if (showHandwritingCandidates && index in handwritingCandidates.indices) {
-                    selectHandwriting(index)
-                } else {
-                    // 栏里的位置要换算回引擎序号：筛过之后两者不再一一对应，找不到就按原序号走。
-                    callbacks.onAssociationSelect?.invoke(strokeAssociationFilter?.getOrNull(index) ?: index)
-                    // 展开着点栏里的联想和点展开页里的一样：上屏后收起。
-                    if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
-                }
+                // 栏里的位置要换算回引擎序号：筛过之后两者不再一一对应，找不到就按原序号走。
+                callbacks.onAssociationSelect?.invoke(strokeAssociationFilter?.getOrNull(index) ?: index)
+                // 展开着点栏里的联想和点展开页里的一样：上屏后收起。
+                if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
             },
         )),
         inlineSuggestions = if (barPage is KeyboardPage.Overlay) emptyList<Any>() else inlineSuggestions,
@@ -990,6 +1000,8 @@ private fun KeyboardCandidateBar(
         inlinePreeditEditor = drawPreeditEditor,
         floatingPreeditEditor = drawFloatingPreeditEditor,
         onEditPreedit = if (liveGlide == null && englishGlide == null && glideCandidatePreview.value.isEmpty() && !state.isAsciiMode && !isHandwritingPage &&
+            // 手写时候选栏里那串是「已经写出的字」，不是编码，点开拼音编辑条改它没有意义。
+            !showHandwritingCandidates &&
             com.kingzcheung.xime.rime.PinyinEditBuffer.supports(state.currentSchemaId) &&
             callbacks.onOpenPreeditEditor != null) ({ letters: Int? ->
             // 点在拼音哪里，打开会话时就在同一条队列任务里直接定位到该光标，不先画旧光标。
@@ -2290,6 +2302,13 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             viewModel.confirmPendingHandwriting = { if (handwritingPending.size > 0) confirmHandwriting() }
             onDispose { viewModel.confirmPendingHandwriting = null }
         }
+        // 删除键的手写那一层：有没确认的字就一次摘一个，摘空以后同一次按下不再删正文（见 HandwritingDelete）。
+        val handwritingDelete = remember(handwritingPending) {
+            HandwritingDelete(
+                remaining = { handwritingPending.size },
+                deleteOne = { handwritingPending.deleteLast(); refreshHandwritingCandidates() },
+            )
+        }
 
         // 数据源（展开与否即切换点）：展开态下候选栏与展开页同吃全量列表
         // （expandedCandidates，展开时服务层重新拉取）；非展开态候选栏保持
@@ -2310,11 +2329,12 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         val handwritingBlocked = remember { derivedStateOf { candidateState.value.isComposing } }
         val keyboardHandwritingActive = remember(inputPreferences.keyboardHandwriting, state.inputProfile) {
             derivedStateOf {
-                inputPreferences.keyboardHandwriting &&
-                    !handwritingBlocked.value &&
-                    state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
-                    (state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
-                        state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
+                keyboardHandwritingAllowed(
+                    enabled = inputPreferences.keyboardHandwriting,
+                    composing = handwritingBlocked.value,
+                    layout = state.inputProfile.layout.kind,
+                    language = state.inputProfile.language,
+                )
             }
         }
         // 一开始拼音就把还没确认的手写候选丢掉：否则拼音上屏后它们会再冒出来。
@@ -2741,10 +2761,17 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     }
                     // 「解锁」放在下一次按下开始时（删除键的 onPress）：这一次按下之后又能删字了。
                     val strokeRelease: () -> Unit = remember { { strokeDeletePress.spent = false } }
-                    // 有笔画时横滑删除删的是笔画：按拖动量一次退几笔；没有笔画照旧交给服务层删字。
-                    val strokeDeleteDrag: (() -> DeleteDragSession)? = remember(callbacks.startDeleteDrag, inputPreferences.swipeDistanceDelete) {
+                    // 横滑删除：有笔画删笔画、有没确认的手写删手写，都没有照旧交给服务层删字。
+                    // 三条并列的判断收在 [deleteKeyTarget] 一处（点按、按住连删问的是同一个结论）。
+                    val letterDeleteDrag: (() -> DeleteDragSession)? = remember(callbacks.startDeleteDrag, inputPreferences.swipeDistanceDelete) {
                         callbacks.startDeleteDrag?.takeIf { inputPreferences.swipeDistanceDelete }?.let { base ->
-                            { if (candidateStrokeChars.value.isEmpty()) base() else strokeBackspaceDeleteDrag(strokeBackspace) }
+                            {
+                                when (deleteKeyTarget(candidateStrokeChars.value, handwritingPending.size)) {
+                                    DeleteKeyTarget.STROKE -> steppedDeleteDrag(strokeBackspace)
+                                    DeleteKeyTarget.HANDWRITING -> steppedDeleteDrag { handwritingDelete.backspace() }
+                                    DeleteKeyTarget.TEXT -> base()
+                                }
+                            }
                         }
                     }
 
@@ -2863,14 +2890,16 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     // 外这层包装也固定身份：它一旦每次新建，下游按键回调的缓存跟着全部失效。
                     val latestKeyboardState = rememberUpdatedState(keyboardState)
                     val latestCallbacksForPress = rememberUpdatedState(callbacks)
-                    val stableKeyboardPress: (String) -> Unit = remember(currentOnKeyPress) {
-                        { key ->
-                            // 键盘手写攒着候选时，按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
-                            // 或者空格、回车、删除对候选无效。
-                            if (keyboardHandwritingActive.value && handwritingPending.size > 0 &&
-                                (latestKeyboardState.value is KeyboardLayoutState.Chinese || latestKeyboardState.value is KeyboardLayoutState.English)) {
+                    val stableKeyboardPress: (String) -> Unit = remember(currentOnKeyPress, handwritingDelete) {
+                        press@{ key ->
+                            val letterHandwriting = keyboardHandwritingActive.value &&
+                                (latestKeyboardState.value is KeyboardLayoutState.Chinese || latestKeyboardState.value is KeyboardLayoutState.English)
+                            // 有没确认的手写时删除键归手写：一次摘掉一个已认出的字，摘空以后同一次按下不再删正文。
+                            if (letterHandwriting && key == "delete" && handwritingDelete.backspace()) return@press
+                            // 键盘手写攒着候选时，其余按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
+                            // 或者空格、回车对候选无效。
+                            if (letterHandwriting && handwritingPending.size > 0) {
                                 when (key) {
-                                    "delete" -> { handwritingPending.deleteLast(); refreshHandwritingCandidates() }
                                     "clear_all", "clear_composition" -> clearHandwriting()
                                     // 有候选时空格只确认，不再多打一个空格；英文照手写页补一个词间空格
                                     "space" -> {
@@ -2894,8 +2923,10 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         // 有笔画时删除键先删笔画（见 SpaceStroke 里的两个钩子）：26 键、九键的删除键路径都先问它们。
                         LocalStrokeFilterBackspace provides strokeBackspace,
                         LocalStrokeDeleteRelease provides strokeRelease,
-                        // 有笔画时横滑删除也删笔画（一次可退几笔）；没有笔画照旧交给服务层。
-                        LocalDeleteDrag provides strokeDeleteDrag,
+                        // 抬手解锁手写那一层「摘空后不再碰正文」（见 HandwritingDelete）。
+                        LocalHandwritingDeleteRelease provides handwritingDelete::release,
+                        // 横滑删除：有笔画删笔画、有没确认的手写删手写，都没有照旧交给服务层。
+                        LocalDeleteDrag provides letterDeleteDrag,
                     ) {
                         KeyboardLayoutScreen(
                             keyboardState = keyboardState,

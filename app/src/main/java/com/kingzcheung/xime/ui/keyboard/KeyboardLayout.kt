@@ -1127,8 +1127,10 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
             // 删除键：26 键在第三行末尾，注音在第四行末尾。
             // 有笔画时（钩子由键盘层提供，见 SpaceStroke）：点、长按都先把最后一笔删掉，删到一笔不剩以后
             // 这一次按下就不再碰编码；按住才开始新的一下时先解锁上一次的「笔画删完」状态。
+            // 键盘手写攒着没确认的候选时同一格先摘手写（钩子在键盘层的按键分发外层），摘空以后靠抬手解锁。
             val strokeBackspace = LocalStrokeFilterBackspace.current
             val strokeRelease = LocalStrokeDeleteRelease.current
+            val handwritingRelease = LocalHandwritingDeleteRelease.current
             val deleteKey: @Composable (Modifier) -> Unit = { keyModifier ->
                 SwipeableIconKeyButton(
                     icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
@@ -1143,7 +1145,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     onSwipe = { onKeyPress("clear_composition") },
                     onLongClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
                     onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
-                    onRelease = { onKeyRelease?.invoke("delete") },
+                    // 抬手：手写那一层「摘空后不再碰正文」到此结束，下一次按下才恢复。
+                    onRelease = { handwritingRelease?.invoke(); onKeyRelease?.invoke("delete") },
                     followSymbolSwipeDirection = true,
                     upFeedback = KeyFlickFeedback.DELETE,
                     swipeUpLabel = "上滑清空",

@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.association.AssociationService
+import com.kingzcheung.xime.association.LearningCall
+import com.kingzcheung.xime.association.PendingLearning
 import com.kingzcheung.xime.association.TypedPhraseTable
 import com.kingzcheung.xime.BuildConfig
 import com.kingzcheung.xime.plugin.ExtensionManager
@@ -303,18 +305,81 @@ class PredictionManager(
     private val learningHistory = LearningHistory()
 
     /**
-     * 学这次上屏的 [text]。调用方先把它接进联想上下文（[appendCommittedText]/[replaceCommittedText]）再调这里，
-     * 宿主原文只用来验证位置，接续只学本输入法在当前输入框连续、获准学习的上屏。
+     * 上屏的学习先挂在这里，等文字确认留下才落进学习表（见 [PendingLearning]）：用户紧接着把刚上屏的字
+     * 删掉或改掉时，这次学到的搭配就不该留下。排队、核对、落地都在键盘主线程上，不另开线程也不加锁。
+     * 「删掉刚打的词不学习」关着时不经过这里，学到的当场落地（见 [holdsUntilVerified]）。
+     */
+    private val pendingLearning = PendingLearning()
+
+    /**
+     * 还有没有等着落地的学习：删除之后核对之前先问它，队列空着就不去读输入框。
+     * 开关关着时问这一下会把攒下的那批落地（见 [holdsUntilVerified]），于是删除路径不光不读输入框，
+     * 也不会有一条挂起留在一个不再到来的核对里。
+     */
+    val hasPendingLearning: Boolean get() = holdsUntilVerified() && pendingLearning.size > 0
+
+    /**
+     * 学这次上屏的 [text]，先挂起（见 [pendingLearning]）。调用方先把它接进联想上下文
+     * （[appendCommittedText]/[replaceCommittedText]）再调这里，宿主原文只用来验证位置，
+     * 接续只学本输入法在当前输入框连续、获准学习的上屏。
      * 上一次上屏的词正好就在它前面（中间没挪光标、没删、没换输入框，[clearCommittedText] 后也接不上）时，
      * 两个词再记成一组词组接续，联想时整词给出。选联想词上屏也走这里，不再另记一遍。
+     *
+     * 「删掉刚打的词不学习」开着时，上屏这一刻还不知道这段文字会不会被删掉（打完又退回去改是常事），
+     * 所以只入队：文字在输入框里确认留下（[confirmPendingLearning]）才由 [land] 落进学习表。
+     * 开关关着时不等核对，当场落地，回到两段式之前的样子（见 [holdsUntilVerified]）。
      */
-    fun recordInput(text: String) {
+    fun noteCommitted(text: String) {
         // 无痕只停止学习，联想仍按已有数据给出；也不拿无痕时打的字去接下一次上屏。
         if (com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)) {
             learningHistory.clear()
             return
         }
-        learn(text, learningHistory.accept(_lastCommittedText, text))
+        val (preceding, previous, wordContext) = learningHistory.accept(_lastCommittedText, text)
+        enqueue(text, LearningCall.Input(text = text, preceding = preceding, previousCommit = previous,
+            wordContext = wordContext))
+    }
+
+    /**
+     * 拿光标前现在的文字核对挂起的学习：被删掉或被改掉的整条丢弃，不落地。
+     * [before] 由调用方在删字、清空、粘贴之后读一次给出（删字只看光标前这么长，见调用处），读不到时传 null，
+     * 这一次不做判定。
+     *
+     * [cleared] 由调用方声明光标前的文字确实已经全没了（整框清空、滑删到底，见调用处）：这些动作是唯一能
+     * 确定文字没了的场景，读回空串在它们之后是证据而不是读不到，此时整批丢弃，不必等下一次核对
+     * （换框、收起键盘）才按整段判掉。
+     */
+    fun verifyPendingLearning(before: CharSequence?, cleared: Boolean = false) {
+        if (!hasPendingLearning) return
+        if (cleared) {
+            pendingLearning.discardAll()
+            return
+        }
+        pendingLearning.discardMissing(before)
+    }
+
+    /**
+     * 离开这个输入框（换框、收起键盘、光标被动过）：挂起的当作已经留下，全部落地。
+     * [flushAfter] 为真时落地之后随即存盘（收起键盘用）：见 [land]。
+     */
+    fun confirmPendingLearning(flushAfter: Boolean = false) {
+        land(pendingLearning.drain(), flushAfter)
+    }
+
+    /** 关掉智能联想、切进无痕：挂起的一条都不该再落进学习表。 */
+    fun clearPendingLearning() {
+        pendingLearning.clear()
+    }
+
+    /**
+     * 把一条学习动作挂到 [text] 这次上屏上；队列挤出旧条目时先让它们落地（待得够久，没位置可核对了）。
+     * 现在就不许学的不入队：无痕、联想关着时攒队列没有意义，只会让删字之后的核对白去读输入框。
+     * 开关关着时也不入队，直接落地（见 [holdsUntilVerified]）。
+     */
+    private fun enqueue(text: String, call: LearningCall) {
+        if (!learningAllowed()) return
+        val entry = PendingLearning.Entry(text, listOf(call))
+        if (holdsUntilVerified()) land(pendingLearning.enqueue(entry, null)) else land(listOf(entry))
     }
     
     /**
@@ -367,6 +432,9 @@ class PredictionManager(
     /**
      * 记录一次上屏（[lastChar] 末字、[candidate] 上屏的词，[previousContext] 本次上屏前的上文，可不传）。
      * 先记跨边界字对，再按刚才候选栏展示过没有判断这次是「展示了却没选」还是「自己接着打出」。
+     *
+     * 展示状态是这一次上屏的瞬时状态：入队当时就得结算成「忽略了」还是「自己打出」并清空，
+     * 跟着队列延后会被下一次上屏的展示覆盖。
      */
     fun recordInputPair(lastChar: String, candidate: String, previousContext: String = "") {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return
@@ -377,62 +445,105 @@ class PredictionManager(
                 _lastCommittedText.dropLast(candidate.length)
             else -> _lastCommittedText
         }
-        val boundaryPrefix = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
-        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized() &&
-            boundaryPrefix.isNotEmpty() && candidate.isNotEmpty()
-        ) {
-            val bridge = traditionalBridge()
-            if (bridge == null) {
-                AssociationManager.recordBoundary(boundaryPrefix, candidate)
-            } else {
-                serviceScope.launch(learningLane) {
-                    AssociationManager.recordBoundary(bridge.toSimplified(boundaryPrefix), bridge.toSimplified(candidate))
-                }
-            }
-        }
         val shownCtx = lastShownChineseContext
         val shownWords = lastShownChineseWords
         val skippedCheck = !suppressIgnoreOnce && shownWords.isNotEmpty() && shownCtx.isNotEmpty()
         suppressIgnoreOnce = false
         lastShownChineseContext = ""
         lastShownChineseWords = emptyList()
+        val boundaryPrefix = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
+        if (SettingsPreferences.isSmartPredictionEnabled(context) && AssociationManager.isInitialized() &&
+            boundaryPrefix.isNotEmpty() && candidate.isNotEmpty()
+        ) {
+            enqueue(candidate, LearningCall.Boundary(boundaryPrefix, candidate))
+        }
         val ctxForLearn = if (prevFullCtx.isNotEmpty()) prevFullCtx else lastChar
         if (ctxForLearn.isNotEmpty() && candidate.isNotEmpty()) {
-            val bridge = traditionalBridge()
-            serviceScope.launch(learningLane) {
-                val sCtx = bridge?.toSimplified(ctxForLearn) ?: ctxForLearn
-                val sCand = bridge?.toSimplified(candidate) ?: candidate
-                if (skippedCheck && shownCtx == prevFullCtx) {
-                    val sShownCtx = bridge?.toSimplified(shownCtx) ?: shownCtx
-                    val sShown = if (bridge != null) shownWords.map(bridge.toSimplified) else shownWords
-                    AssociationManager.recordIgnoredAssociation(context, sShownCtx, sShown, sCand)
-                } else {
-                    AssociationManager.recordPersonalContinuation(context, sCtx, sCand)
-                }
+            if (skippedCheck && shownCtx == prevFullCtx) {
+                enqueue(candidate, LearningCall.Ignored(shownCtx, shownWords, candidate))
+            } else {
+                enqueue(candidate, LearningCall.Continuation(ctxForLearn, candidate))
             }
         }
     }
 
-    /** 学习记录一律存简体，切回简体后繁体时打的也能联想出来。 */
-    private fun learn(text: String, neighbours: LearningNeighbours) {
-        val (preceding, previous, wordContext) = neighbours
-        val bridge = traditionalBridge()
-        if (bridge == null && AssociationManager.isInitialized()) {
-            AssociationManager.recordInput(text, preceding, previous, wordContext)
-            return
-        }
-        // 首次弹出时联想表可能还在加载。先在主线程固定这次上屏的边界，再等共用初始化，
-        // 不因启动慢漏学开头几个词。关过联想或切换到无痕后不补写。
+    /**
+     * 落地：把挂起的条目按入队顺序翻译回 [AssociationManager] 的调用。
+     *
+     * 入队到落地之间可能已经过了一段时间（换输入框、收起键盘时才落地）：这期间关掉了联想、切进了无痕，
+     * 或者键盘收起把学习表放掉了（[AssociationManager.learningGeneration] 变了），这些学习都不该再写进表里，
+     * 任一条不满足就整批丢掉，不落地一半。
+     *
+     * 繁体输出时要先转简体，转换与落盘都在 [learningLane] 上做，不在主线程等转换表加载。
+     *
+     * [flushAfter] 为真时落地之后随即存盘，给收起键盘那条路用：以前调用方在落地投出去之后紧接着存盘，
+     * 存盘先跑完时这批刚确认的学习还在缓存里没写盘，要等下一次定时写盘（30 秒），期间进程被杀就丢了。
+     * 现在两者在同一条后台线上顺序做，主线程不等。
+     */
+    private fun land(entries: List<PendingLearning.Entry>, flushAfter: Boolean = false) {
+        val learn = entries.isNotEmpty() && learningAllowed()
+        if (!learn && !flushAfter) return
         val generation = AssociationManager.learningGeneration
+        val bridge = traditionalBridge()
         serviceScope.launch(learningLane) {
-            if (!AssociationManager.isInitialized() && !AssociationManager.initialize(context)) return@launch
-            if (generation != AssociationManager.learningGeneration ||
-                com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)) return@launch
-            if (bridge == null) AssociationManager.recordInput(text, preceding, previous, wordContext)
-            else AssociationManager.recordInput(bridge.toSimplified(text), bridge.toSimplified(preceding),
-                bridge.toSimplified(previous), bridge.toSimplified(wordContext))
+            if (learn) {
+                // 首次弹出时联想表可能还在加载：等它读完再落，不因启动慢丢掉刚开始打的几个词。
+                val ready = AssociationManager.isInitialized() || AssociationManager.initialize(context)
+                if (ready && generation == AssociationManager.learningGeneration && learningAllowed()) {
+                    entries.forEach { entry -> entry.calls.forEach { call -> replay(call, bridge) } }
+                }
+            }
+            if (flushAfter) AssociationManager.flushLearning()
         }
     }
+
+    /** 学习要不要记：无痕（含密码框、不学习标记的输入框）与关掉智能联想时一律不记。 */
+    private fun learningAllowed(): Boolean =
+        !com.kingzcheung.xime.settings.IncognitoState.active && SettingsPreferences.isSmartPredictionEnabled(context)
+
+    /**
+     * 上屏学习要不要先挂起等核对：「删掉刚打的词不学习」是这一层的总开关，开着才挂；关着时删掉的词照原样算学过，
+     * 核对没有意义，学到的当场落地，回到两段式之前的样子。
+     *
+     * 开关在运行中就能改。关掉的那一刻队列里还攒着的那批不再等核对，在这一次问起时整批落地、当作确认留下：
+     * 问它的地方正是上屏、删除、换框、收起键盘，都是该落地的时候；队列只在本机内存里，进程没了也不会把半批
+     * 写进学习表。
+     */
+    private fun holdsUntilVerified(): Boolean {
+        if (SettingsPreferences.isUnlearnRejectedCommit(context)) return true
+        land(pendingLearning.drain())
+        return false
+    }
+
+    /** 一条学习动作落进学习表，与以前上屏时直接调的那几个方法一一对应。 */
+    private fun replay(call: LearningCall, bridge: ScriptBridge?) {
+        when (call) {
+            is LearningCall.Input -> AssociationManager.recordInput(
+                bridge.simplified(call.text),
+                bridge.simplified(call.preceding),
+                bridge.simplified(call.previousCommit),
+                bridge.simplified(call.wordContext),
+            )
+            is LearningCall.Boundary -> AssociationManager.recordBoundary(
+                bridge.simplified(call.prefix), bridge.simplified(call.committed),
+            )
+            is LearningCall.Continuation -> AssociationManager.recordPersonalContinuation(
+                context, bridge.simplified(call.contextText), bridge.simplified(call.committedWord), call.weight,
+            )
+            is LearningCall.Ignored -> AssociationManager.recordIgnoredAssociation(
+                context, bridge.simplified(call.shownContext), call.shownWords.map { bridge.simplified(it) },
+                bridge.simplified(call.actualCommittedWord),
+            )
+            is LearningCall.Picked -> AssociationManager.recordPickedAssociation(
+                context, call.sessionId, bridge.simplified(call.contextText), bridge.simplified(call.pickedWord),
+                call.shownWords.map { bridge.simplified(it) },
+            )
+        }
+    }
+
+    /** 学习记录一律存简体，切回简体后繁体时打的也能联想出来。 */
+    private fun ScriptBridge?.simplified(text: String): String =
+        if (this == null) text else toSimplified(text)
     
     suspend fun getEnglishAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> {
         return try {

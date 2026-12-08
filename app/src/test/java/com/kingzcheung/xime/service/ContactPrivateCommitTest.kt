@@ -44,7 +44,7 @@ class ContactPrivateCommitTest {
         // isSensitive = true：不发 text_committed、不进打字统计、不记联想（commitTextSilently 的密码框分支）。
         verify(service).commitTextSilently("张三", false, true, CommitCaret.NONE)
         verify(service, never()).commitTextAndPredict(any(), any(), any(), any(), any())
-        verify(prediction, never()).recordInput(any())
+        verify(prediction, never()).noteCommitted(any())
         // 联想上下文清空：下一次上屏不会和名字配成一对去学。
         verify(prediction).clearCommittedText()
         verify(prediction).invalidatePendingPredictions()

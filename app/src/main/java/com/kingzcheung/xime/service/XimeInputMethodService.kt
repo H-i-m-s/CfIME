@@ -261,6 +261,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         private const val DARK_MODE_SYSTEM = 2
         private const val HARDWARE_CANDIDATE_BAR_HEIGHT = 72
         internal const val SAFE_TEXT_LIMIT = 262144
+        /**
+         * 核对挂起的学习时读光标前多少个字：和挂起队列只留末尾 512 字对齐，读更长也用不上。
+         */
+        private const val PENDING_LEARNING_READ = 512
+        /**
+         * 连着删字时把核对合并成一次：这么久之内的后续删除只复用同一次核对，不再逐次读输入框。
+         */
+        private const val PENDING_LEARNING_VERIFY_DELAY_MS = 50L
         /** 剪贴板长按「翻译」交给的插件（AI 改写，它有「翻译」动作 `mode:translate`）。 */
         internal const val CLIPBOARD_TRANSLATE_PLUGIN_ID = "com.kingzcheung.xime.plugin.ai_rewrite"
 
@@ -1337,6 +1345,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 com.kingzcheung.xime.association.AssociationManager.initialize(this@XimeInputMethodService)
             }
         } else {
+            // 关掉联想：挂起的那些不再往学习表里写。
+            predictionManager.clearPendingLearning()
             com.kingzcheung.xime.association.AssociationManager.release()
         }
     }
@@ -2220,7 +2230,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         ic.commitText(text, 1)
         if (isChineseMode) {
             predictionManager.appendCommittedText(text)
-            predictionManager.recordInput(text)
+            predictionManager.noteCommitted(text)
         }
     }
 
@@ -2353,7 +2363,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         ic.commitText(text, 1)
         if (isChineseMode) {
             predictionManager.appendCommittedText(text)
-            predictionManager.recordInput(text)
+            predictionManager.noteCommitted(text)
         }
         closeToolPanel()
     }
@@ -4533,7 +4543,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         predictionManager.clearCommittedText()
         // 换了输入框（QQ 收起键盘后再点回草稿）：上一个输入框里还没回来的联想、按下退格时留的「在等联想」一并作废。
         // 不作废的话，回来后的第一下退格会被当成「取消联想」吞掉，看起来就是要按两下（用户 11-02）。同一输入框重启不动。
-        if (!sameField) predictionManager.invalidatePendingPredictions()
+        if (!sameField) {
+            // 上一个输入框里上屏的文字，位置没法再核对了：挂起的学习当作已经留下先落地（不可信时宁可落地）。
+            predictionManager.confirmPendingLearning()
+            predictionManager.invalidatePendingPredictions()
+        }
         // 新输入会话清空 partial commit 累积：外部 UI（如设置页输入框"清除"按钮仅清 Compose
         // state）会触发 restartInput → 此处重建 T9，若残留累积会被 buildT9DisplayState 拼进
         // preedit 回灌输入框（2026-08-07 日志实证：清除后 testText 从 '' 回灌为 '几乎'）。
@@ -4890,6 +4904,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // 算出新结果前会先把联想上下文对齐到光标前的新文字，不缺这一处理代劳。而数字上屏后光标前多了一位，
             // 在这里会被当成「文字变了」，把刚写上去的这一组清掉，候选栏空一帧。光标真移走、改用别的键自有别的出口收掉它。
             if ((newSelStart != newSelEnd || contextChanged) && !current.isDigitPhraseList) {
+                // 光标被动过（或被选中了一段）：挂起的学习没法再按位置核对（读回来的文字可能不在原处），
+                // 当作已经留下先落地。
+                predictionManager.confirmPendingLearning()
                 predictionManager.invalidatePendingPredictions()
                 before?.let(predictionManager::replaceCommittedText)
                 candidateState.value = current.copy(associationCandidates = emptyList(), pendingEnglishText = "")
@@ -4999,7 +5016,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
 
     /** 引擎学习开关跟随生效中的无痕；在输入队列中执行，与按键保持先后顺序。 */
-    internal val privacy = InputPrivacy { active -> inputCommands.submit { rimeEngine.setIncognito(active) } }
+    internal val privacy = InputPrivacy { active ->
+        // 无痕刚生效：已经挂起的学习一条都不该再落进学习表（这时的文字是跟着无痕一起进来的）。
+        if (active) predictionManager.clearPendingLearning()
+        inputCommands.submit { rimeEngine.setIncognito(active) }
+    }
 
     internal fun applyWindowBackground() {
         val state = uiState.value
@@ -5341,7 +5362,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         softEditorBoundsOnScreen = null
         runtimeObserver?.stop()
         com.kingzcheung.xime.stats.TypingStats.flush()
-        com.kingzcheung.xime.association.AssociationManager.flushLearning()
+        // 键盘收起：这一刻没被删掉的挂起学习都当作已经留下，落地之后由确认自己接着存盘
+        // （两个动作在同一条后台线上串着做；分开发的话存盘可能赶在落地前面写完，这批学习就丢了）。
+        predictionManager.confirmPendingLearning(flushAfter = true)
         // 学习数据、释义词典、通讯录索引都是「用键盘时载入」：收起后没再弹出就一起放掉，下次弹出重新预热。
         mainHandler.removeCallbacks(releaseLearningWhileHidden)
         mainHandler.postDelayed(releaseLearningWhileHidden, LEARNING_RELEASE_DELAY_MS)
@@ -6149,6 +6172,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         mainHandler.removeCallbacks(hideGlassBlurWindows)
         mainHandler.removeCallbacks(releaseHandwritingWhileHidden)
         mainHandler.removeCallbacks(releaseLearningWhileHidden)
+        mainHandler.removeCallbacks(verifyPendingLearningAfterEdit)
         glassBlurWindows.values.forEach { it.dispose() }
         glassBlurWindows.clear()
         glassSurfaceBounds.clear()
@@ -6698,7 +6722,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * （typing-stats 过滤，用户反馈"一天一万多字"的主要来源即长文本粘贴）。
      */
     internal fun commitPastedText(text: String) {
-        commitTextAndPredict(text, isPaste = true)
+        val result = commitTextAndPredict(text, isPaste = true)
+        // 粘贴可能把挂起的学习所在的文字盖掉（粘贴在光标前那段文字中间、或先选了再粘）：排队核对一次。
+        if (result.accepted) noteLearningTextChanged()
     }
 
     internal fun dismissPredictionsForPaste() {
@@ -6706,6 +6732,44 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         candidateState.value = candidateState.value.copy(
             associationCandidates = emptyList(), pendingEnglishText = "",
         )
+    }
+
+    /**
+     * 输入框里的字被删掉、被粘贴盖过之后核对挂起的学习：被删掉的那次上屏不该留下。
+     * 确认清空（整框清空、滑删到底）走 [discardPendingLearningAfterClear]：那一路不必等这次读回。
+     *
+     * 连着删不能一下一下去读输入框（读一段字要过宿主进程，长按连发退格时逐次读会拖住按键）：
+     * 这里只投递一个待核对标记，[PENDING_LEARNING_VERIFY_DELAY_MS] 内再来的删除复用同一个标记，
+     * 由它一次性读回光标前的 [PENDING_LEARNING_READ] 个字交给 [PredictionManager.verifyPendingLearning]。
+     * 没挂起的就不读。主线程调用。
+     */
+    internal fun noteLearningTextChanged() {
+        if (learningVerifyPosted || !predictionManager.hasPendingLearning) return
+        learningVerifyPosted = true
+        mainHandler.postDelayed(verifyPendingLearningAfterEdit, PENDING_LEARNING_VERIFY_DELAY_MS)
+    }
+
+    /**
+     * 光标前的文字已确认全没了（整框清空成功、滑删写到光标前不剩字）：挂起的整批当场丢弃。
+     *
+     * 清空是这类动作里唯一能确定“文字全没了”的，读回空串在它后面是证据而不是读不到；
+     * 不在这里当场处理，那批学习要等到换框或收起键盘才按整段判掉。
+     */
+    internal fun discardPendingLearningAfterClear() {
+        predictionManager.verifyPendingLearning(null, cleared = true)
+    }
+
+    private var learningVerifyPosted = false
+
+    /** [noteLearningTextChanged] 投递的那一次核对：删了字之后读一次光标前的文字。 */
+    private val verifyPendingLearningAfterEdit = Runnable {
+        learningVerifyPosted = false
+        if (predictionManager.hasPendingLearning) {
+            val before = runCatching {
+                editorConnection()?.getTextBeforeCursor(PENDING_LEARNING_READ, 0)?.toString()
+            }.getOrNull()
+            predictionManager.verifyPendingLearning(before)
+        }
     }
 
     /**
@@ -6927,7 +6991,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // 但旧文字也可能以刚上屏的字结尾（记着“哈哈”又打一个“哈”），只看结尾分不出新旧；
             // 所以这里先记下上屏前的文本和这次插进去的字数，等随后的选区回执用光标位移核对过再认。
             predictionManager.committedToEditor(delivered, before)
-            if (!isPaste) predictionManager.recordInput(delivered)
+            if (!isPaste) predictionManager.noteCommitted(delivered)
         }
         return TextCommitResult.ACCEPTED_HOST
     }

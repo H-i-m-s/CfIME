@@ -2224,6 +2224,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                     stillCurrent = { service.editorConnection() === ic }, beforeOnly = beforeOnly)
                             }
                             if (service.lastClearedDocument == null) service.lastClearedText = composedText
+                            // 整框清空了：清完光标前一个字不剩（或整段文档都清掉）就是确认文字全没了，
+                            // 挂起的学习当场丢弃；没清成时退回排队核对。
+                            if (service.lastClearedDocument?.remainingBefore?.isEmpty() == true) {
+                                service.discardPendingLearningAfterClear()
+                            } else {
+                                service.noteLearningTextChanged()
+                            }
                         }
                         rejected?.let(::unlearnRejectedCommit)
                     }
@@ -3510,6 +3517,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     if (candState.isDigitPhraseList) digitsBefore = digitPhraseContext()
                     numberRun.reset()
                     service.sendDeleteKey()
+                    // 删掉字之后要核对挂起的学习：这一次上屏的文字被删了就不该留下（连着删合并成一次读）。
+                    service.noteLearningTextChanged()
                     word
                 }
                 if (deletedBefore != null) {

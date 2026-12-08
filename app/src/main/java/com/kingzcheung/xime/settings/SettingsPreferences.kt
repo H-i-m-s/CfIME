@@ -1393,11 +1393,12 @@ object SettingsPreferences {
     }
 
     /**
-     * 删掉刚上屏的词不学习（B站反馈 10-31，别人的需求，默认关）：刚上屏的词紧接着被整个删掉（退格或上滑清空），
-     * 用户词库减去这一次学习，误触打出的怪词不会因此排到前面。见 RejectedCommit。
+     * 删掉刚上屏的词不学习（B站反馈 10-31，别人的需求，默认开）：刚上屏的词紧接着被整个删掉（退格或上滑清空），
+     * 这一次学习不算进引擎词库（见 RejectedCommit），也不会留着串到以后的联想里（见 PendingLearning）。
+     * 手动设过这一项的留着自己选的值，没动过的人升级后是开的。
      */
     fun isUnlearnRejectedCommit(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_UNLEARN_REJECTED_COMMIT, false)
+        getPrefs(context).getBoolean(KEY_UNLEARN_REJECTED_COMMIT, true)
 
     fun setUnlearnRejectedCommit(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_UNLEARN_REJECTED_COMMIT, enabled).apply()

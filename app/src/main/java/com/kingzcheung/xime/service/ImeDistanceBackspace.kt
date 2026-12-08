@@ -103,6 +103,11 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
                     if (text.forward || internal) return@withContext
                     service.predictionManager.invalidatePendingPredictions()
                     service.predictionManager.replaceCommittedText(text.remainingContext)
+                    // 滑掉的字可能包括刚上屏的那段：左滑才有可核对的内容。滑到光标前一个字不剩时等同于清空，
+                    // 读回空串在这里是证据而不是读不到，当场丢弃（读框窗口 512 字，挂起的条目都在这一段里）；
+                    // 还有字就照常排队核对。
+                    if (text.remainingContext.isEmpty()) service.discardPendingLearningAfterClear()
+                    else service.noteLearningTextChanged()
                     val pending = english.dropLast(text.removedUnits.coerceAtMost(english.length))
                     service.candidateState.value = cs.copy(pendingEnglishText = pending.takeIf {
                         text.remainingContext.endsWith(it) }.orEmpty(), associationCandidates = emptyList(),
@@ -124,6 +129,8 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
         if (!text.forward && !internal) {
             service.predictionManager.invalidatePendingPredictions()
             service.predictionManager.replaceCommittedText(text.remainingContext)
+            // 字放回过来了：按现在的文字重新核对（刚好把删掉的字放回原处时，那条学习也算留下）。
+            service.noteLearningTextChanged()
         }
         return true
     }

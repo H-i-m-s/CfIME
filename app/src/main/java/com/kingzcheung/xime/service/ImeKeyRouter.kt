@@ -836,14 +836,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 查表在后台；查完光标前已不是「词 + 空格」、已经在打别的或候选栏有别的东西时不出。
      */
     private fun requestEnglishNextWords(word: String) {
-        if (!EnglishNextWords.isEnabled(service) || service.isSecretEditor()) return
         val ui = service.uiState.value
         val profile = ui.inputProfile
         val english = ui.isAsciiMode || profile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH &&
             (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DIRECT ||
                 profile.scheme == com.kingzcheung.xime.settings.InputScheme.WORDS)
-        if (!english || ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return
-        if (EnglishNextWords.key(word) == null) return
+        if (!english || !offersEnglishNextWords(word)) return
         val session = ui.inputSessionId
         val context = runCatching { captureInputContext() }.getOrNull() ?: return
         service.serviceScope.launch(context) {
@@ -865,18 +863,40 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /**
      * 英文单词方案选词上屏后的「英文下一词」：自动加了空格的（光标前已是「词 + 空格」）当场出；
-     * 没加的把这个词记成 [CandidateState.pendingEnglishText]（它就算刚打完的词），下次按空格时由空格那条路出。
+     * 没加的把这个词记进 [wordsNextWordPending]，下次按空格时由 [takeWordsNextWordForSpace] 取走。
      */
     private fun requestEnglishNextWordsAfterWordsCommit(word: String, autoSpaced: Boolean) {
         val ui = service.uiState.value
-        if (!typesEnglishWords(ui.inputProfile, ui.isAsciiMode) || service.isSecretEditor() ||
-            ui.inputTarget.isInternal || service.editorInputPolicy.field.scoped) return
-        if (!EnglishNextWords.isEnabled(service) || EnglishNextWords.key(word) == null) return
+        if (!typesEnglishWords(ui.inputProfile, ui.isAsciiMode) || !offersEnglishNextWords(word)) return
         if (autoSpaced) {
             requestEnglishNextWords(word)
         } else {
             wordsNextWordPending = ui.inputSessionId to word
         }
+    }
+
+    /** 这次上屏后能不能查英文下一词：开关开着、是纯字母词、不在密码框 / 内部输入框 / scoped 字段里。 */
+    private fun offersEnglishNextWords(word: String): Boolean {
+        val ui = service.uiState.value
+        return EnglishNextWords.isEnabled(service) && EnglishNextWords.key(word) != null &&
+            !service.isSecretEditor() && !ui.inputTarget.isInternal && !service.editorInputPolicy.field.scoped
+    }
+
+    /**
+     * 实体键盘按空格（[HardwareCandidateDecision.LiteralSpace]）这一次要查下一词的那个词，取不到返回 null：
+     * 单词方案刚上屏、等这一次空格的词（取走即清），或直接输入方案还没收尾的待定词。
+     * 词要在提交空格之前取：提交会把 [CandidateState.pendingEnglishText] 清掉。
+     */
+    private fun takeWordsNextWordForSpace(): String? {
+        val ui = service.uiState.value
+        val wordsPending = wordsNextWordPending
+        if (wordsPending != null) {
+            wordsNextWordPending = null
+            return wordsPending.takeIf { it.first == ui.inputSessionId && offersEnglishNextWords(it.second) }?.second
+        }
+        val typed = service.candidateState.value.pendingEnglishText
+        if (typed.isEmpty() || !(ui.isAsciiMode || ui.inputProfile.typesLettersDirectly)) return null
+        return typed.takeIf(::offersEnglishNextWords)
     }
 
     /**
@@ -2870,7 +2890,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     withEditor { service.schemaController.moveHardwareCursor(event) }
                 }
             }
-            HardwareCandidateDecision.LiteralSpace -> commitHardwareLiteral(" ")
+            HardwareCandidateDecision.LiteralSpace -> {
+                // 先取词再提交：提交会把直接输入方案那个待定词清掉。
+                val nextWord = takeWordsNextWordForSpace()
+                if (commitHardwareLiteral(" ") && nextWord != null) requestEnglishNextWords(nextWord)
+            }
             HardwareCandidateDecision.CommitTyped -> commitHardwareLiteral("")
             is HardwareCandidateDecision.Highlight -> withEditor { publishHardwareCandidateSelection() }
             is HardwareCandidateDecision.Page -> {

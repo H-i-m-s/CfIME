@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.association
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 data class LearnedSequence(val tokens: List<String>, val count: Int)
@@ -245,14 +246,24 @@ data class PersonalLearningData(
 
         /**
          * [storedLocally] 读本机自己的学习文件：条目数、次数和最近输入超限时先读入、再由
-         * [boundedForStorage] 裁剪；格式错误仍然拒绝，避免覆盖损坏前的数据。导入外部文件保持严格。
+         * [boundedForStorage] 裁剪；单条不合规（词长越界、单条重复、次数不对）只丢这一条，整份仍能用，
+         * 否则一条空字就能让整份学习数据永远读不出来。结构上的错（格式标识、版本、缺段、条数上限）仍然整份拒绝。
+         * 导入外部文件保持严格：格式错误整份拒绝，避免覆盖损坏前的数据。
          */
-        fun decode(text: String, storedLocally: Boolean = false): PersonalLearningData {
-            if (storedLocally) return decodeChecked(text, lenient = true).boundedForStorage()
-            return decodeChecked(text, lenient = false)
+        fun decode(text: String, storedLocally: Boolean = false): PersonalLearningData =
+            if (storedLocally) decodeStored(text).first
+            else decodeChecked(text, lenient = false, skipped = null)
+
+        /**
+         * 读本机学习文件，并把为此丢掉的坏条目条数（[Pair.second]，0 表示全都读进来了）一并交出来，
+         * 由调用方汇总记一次日志，而不是逐条打。
+         */
+        internal fun decodeStored(text: String): Pair<PersonalLearningData, Int> {
+            val skipped = intArrayOf(0)
+            return decodeChecked(text, lenient = true, skipped = skipped).boundedForStorage() to skipped[0]
         }
 
-        private fun decodeChecked(text: String, lenient: Boolean): PersonalLearningData {
+        private fun decodeChecked(text: String, lenient: Boolean, skipped: IntArray?): PersonalLearningData {
             require(lenient || text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "学习文件超过 32 MB" }
             val root = JSONObject(text)
             if (root.has("format")) {
@@ -260,6 +271,21 @@ data class PersonalLearningData(
                 require(root.getInt("version") == 1) { "不支持的学习文件格式" }
             }
             if (!root.has("bigrams") || !root.has("trigrams")) throw NotLearningFileException()
+            // 逐条读：[skipped] 不为空（读本机文件）时单条内容不合规只丢这一条并计数，结构上的错照样整份抛出。
+            fun <T> rows(count: Int, read: (Int) -> T): List<T> {
+                if (skipped == null) return List(count, read)
+                val kept = ArrayList<T>(count)
+                for (index in 0 until count) {
+                    try {
+                        kept += read(index)
+                    } catch (_: JSONException) {
+                        skipped[0]++
+                    } catch (_: IllegalArgumentException) {
+                        skipped[0]++
+                    }
+                }
+                return kept
+            }
             fun count(row: JSONObject): Int {
                 val value = row.getLong("count")
                 require(value >= 1 && (lenient || value <= MAX_COUNT)) { "次数必须在 1～1000000 之间" }
@@ -270,7 +296,7 @@ data class PersonalLearningData(
                 val array = root.getJSONArray(key)
                 require(lenient || array.length() <= MAX_SEQUENCES) { "学习条目过多" }
                 val seen = hashSetOf<List<String>>()
-                return List(array.length()) { index ->
+                return rows(array.length()) { index ->
                     val row = array.getJSONObject(index)
                     val tokens = row.getJSONArray("tokens")
                     require(tokens.length() == size) { "无效的 $key 长度" }
@@ -283,7 +309,7 @@ data class PersonalLearningData(
             val entries = profile?.getJSONArray("entries") ?: JSONArray()
             require(entries.length() <= MAX_PROFILE_ENTRIES) { "个人方案超过 100000 条" }
             val seen = hashSetOf<Pair<String, String>>()
-            val continuations = List(entries.length()) { index ->
+            val continuations = rows(entries.length()) { index ->
                 val row = entries.getJSONObject(index)
                 val prefix = row.getString("context")
                 val next = row.getString("text")
@@ -295,7 +321,7 @@ data class PersonalLearningData(
             val phraseArray = root.optJSONArray("phrases") ?: JSONArray()
             require(lenient || phraseArray.length() <= PHRASES_HIGH_WATER) { "词组接续超过 $PHRASES_HIGH_WATER 条" }
             val seenPhrases = hashSetOf<Pair<String, String>>()
-            val phrases = List(phraseArray.length()) { index ->
+            val phrases = rows(phraseArray.length()) { index ->
                 val row = phraseArray.getJSONObject(index)
                 val previous = row.getString("context")
                 val next = row.getString("text")
@@ -305,8 +331,10 @@ data class PersonalLearningData(
             }
             val recent = root.optJSONArray("recentInputs") ?: JSONArray()
             require(lenient || recent.length() <= MAX_RECENT)
-            return PersonalLearningData(sequences("bigrams", 2), sequences("trigrams", 3),
-                List(recent.length()) { recent.getString(it).also { value -> require(value.length in 1..2) } },
+            val recentInputs = rows(recent.length()) { index ->
+                recent.getString(index).also { value -> require(value.length in 1..2) }
+            }
+            return PersonalLearningData(sequences("bigrams", 2), sequences("trigrams", 3), recentInputs,
                 profile?.optString("name").orEmpty().also { require(it.length <= 100) }, continuations, phrases)
         }
     }

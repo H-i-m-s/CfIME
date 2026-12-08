@@ -107,5 +107,6 @@ Cj 与 Cf 是兄弟，都从 Cy 分出。提「上游」只指 Cy。
 
 - [CONTRIBUTING.md](CONTRIBUTING.md)：贡献流程
 - [docs/packaging.md](docs/packaging.md)：当前发布状态
+- [docs/perf/README.md](docs/perf/README.md)：打字性能的测量方法、经验与历史记录，脚本在 `tools/perf/`
 - `_refs/`：参考项目副本，不纳入版本控制
 - 插件开发文档：https://ime.ximei.me/plugins/PLUGIN_DEVELOPMENT_GUIDE

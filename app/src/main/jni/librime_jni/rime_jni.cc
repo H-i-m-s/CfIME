@@ -12,6 +12,7 @@
 #include <rime/config/config_data.h>
 #include <rime/context.h>
 #include <rime/candidate.h>
+#include <rime/key_event.h>
 #include <rime/menu.h>
 #include <rime/language.h>
 #include <rime/gear/translator_commons.h>
@@ -770,6 +771,36 @@ public:
 
     // A transient session keeps preview edits and candidate generation out of the live session.
     // T9 uses a process-global active processor; do not create another session while it is active.
+    // A cancelled press can restore raw input only from an unselected, unpaged spelling.
+    bool canSpeculatePinyinKey(int keycode) {
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context() || !session->schema()) return false;
+        auto ctx = session->context();
+        const auto& composition = ctx->composition();
+        if (ctx->caret_pos() != ctx->input().size() || composition.GetConfirmedPosition() != 0) return false;
+        for (const auto& segment : composition) {
+            if (segment.selected_index != 0 || segment.HasTag("paging")) return false;
+        }
+        // A Rime binding can move the highlight or submit text without appending to input.
+        // Retain the list identity so that switching schemas or replacing the config refreshes this cache.
+        const auto bindings = session->schema()->config()->GetList("key_binder/bindings");
+        if (bindings != speculation_bindings_) {
+            speculation_bindings_ = bindings;
+            speculation_bound_keys_.clear();
+            if (bindings) {
+                for (const auto& entry : *bindings) {
+                    const auto map = rime::As<rime::ConfigMap>(entry);
+                    const auto accept = map ? map->GetValue("accept") : nullptr;
+                    rime::KeyEvent key;
+                    if (accept && key.Parse(accept->str()) && key.modifier() == 0) {
+                        speculation_bound_keys_.insert(key.keycode());
+                    }
+                }
+            }
+        }
+        return speculation_bound_keys_.count(keycode) == 0;
+    }
+
     std::vector<std::string> pinyinEditSnapshot() {
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->context()) return {};
@@ -2042,6 +2073,8 @@ private:
     RimeApi* rime;
     RimeSessionId session_id_ = 0;
     std::string schema_before_maintenance_;
+    rime::an<rime::ConfigList> speculation_bindings_;
+    std::set<int> speculation_bound_keys_;
     bool incognito_ = false;
     std::string user_data_dir_;
     std::string shared_data_dir_;
@@ -3994,6 +4027,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9ManualSeparators(JNIEnv* env, 
     const std::vector<jint> values(positions.begin(), positions.end());
     env->SetIntArrayRegion(result, 0, size, values.data());
     return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeCanSpeculatePinyinKey(JNIEnv*, jobject, jint keycode) {
+    return Rime::Instance().canSpeculatePinyinKey(keycode) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 获取左侧面板状态（格式：STATE;PINYIN;DIGIT_LEN;SEL_DIGITS;PANEL_DIGITS;LEFT_LOCKED）

@@ -110,10 +110,16 @@ object PluginManager {
         context: Application,
         onSetup: (suspend () -> Unit)? = null
     ) {
-        if (frameworkContext != null && frameworkContext?.initState?.value != InitState.NOT_INITIALIZED) {
+        val bound = frameworkContext
+        // 同一个 Application 上重复初始化是幂等的：应用启动、服务、界面都会叫一次。换了一个 Application
+        // 必须重绑：插件目录和注册表都挂在那个 Application 的数据目录下（XmlManager / InstallerManager
+        // 构造时就定了），留在旧的上就是往别人的目录里写。单测每个用例一个新 Application，上一个的
+        // 数据目录在用例之间已经被清掉，继续用旧的就装不进去。
+        if (bound != null && bound.application === context && bound.initState.value != InitState.NOT_INITIALIZED) {
             Log.d(TAG, "Already initialized, skipping")
             return
         }
+        if (bound != null) Log.i(TAG, "Rebinding framework to a different Application")
 
         Log.d(TAG, "Starting initialization...")
         PluginCrashHandler.initialize(context)

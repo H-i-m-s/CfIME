@@ -73,6 +73,7 @@ private fun rememberCoreCallbacks(
     return remember(rebuildKey) {
         CoreCallbacks(
             onKeyPress = keyPress@{ key, isShifted ->
+                val swipe = CustomMergedSwipe.take()
                 com.kingzcheung.xime.perf.LearningWarmUp.hurryUp()
                 com.kingzcheung.xime.perf.PerfProbe.beginKeyIfIdle()
                 com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION)
@@ -113,7 +114,8 @@ private fun rememberCoreCallbacks(
                             !service.uiState.value.isAsciiMode &&
                             service.uiState.value.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14)
                         service.keyRouter.handleKeyPress(if (mergedKey) key.take(1) else key, isShifted,
-                            mergedKey = mergedKey)
+                            mergedKey = mergedKey,
+                            customSwipe = swipe?.takeIf { it.matches(key, isShifted, service.uiState.value) })
                         com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
                     }
                 }

@@ -1632,7 +1632,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     internal fun handleKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int = 0,
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode? = null,
-        hardwareEvent: KeyEvent? = null, mergedKey: Boolean = false) {
+        hardwareEvent: KeyEvent? = null, mergedKey: Boolean = false, customSwipe: CustomMergedSwipe? = null) {
         if (hasPendingCandidateCommit) {
             service.noteInputDropped("key_pending_commit")
             return
@@ -1640,7 +1640,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val inherited = InputCommandOwner.current.get()
         if (inherited != null) {
             inherited.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
-            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey)
+            routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, customSwipe)
             return
         }
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1649,11 +1649,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val admission = service.inputReadiness.ticket() ?: return service.noteInputDropped("key_not_ready")
         // 实体键盘 Tab：手写板上还没确认的字先排队上屏，再处理 Tab（否则 Tab 换了输入框，这些字就丢了）
         if (hardwareEvent?.keyCode == KeyEvent.KEYCODE_TAB) service.keyboardViewModel.confirmPendingHandwriting?.invoke()
-        commandOwner(admission).runInline { routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey) }
+        commandOwner(admission).runInline { routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, customSwipe) }
     }
 
     private fun routeKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int,
-        languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean) {
+        languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean,
+        customSwipe: CustomMergedSwipe?) {
         // 空键无任何按键语义，且下游 Rime 路由按 key[0] 取码（key.lowercase()[0]），
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
@@ -1834,8 +1835,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             if (usesDirectFieldInput && routeDirectFieldKey(key, isShifted, hardwareEvent)) return@command
             // 统一辅助码（声调 / 笔画 / 形码）：「辅」、补码时的键先给它；没开辅助码时只比几个字符串。
-            // exactSwipe 走默认假：本仓库按键链没有滑行精确抬手这一路（上游由 CustomMergedSwipe 经 handleKeyPress 传进来）。
-            if (auxCode.handle(key, hardwareEvent) { result -> if (result != null) sendTransformedResult(result) }) return@command
+            if (auxCode.handle(key, hardwareEvent, exactSwipe = customSwipe != null) { result -> if (result != null) sendTransformedResult(result) }) return@command
             // 拆字模式（工具栏「拆字」进入）：字母累积成部件码，候选由 App 侧的拆字索引给，按键一个都不进 Rime。
             // 位置紧接直连输入之后、所有按方案和键盘状态的判断之前：必须抢在字母被当成拼音送进引擎之前接住；
             // 退格走不到这里（已在上面 "delete" 那处接走），其余键都在这一段分流。
@@ -2651,7 +2651,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         val isChinese = !state.isAsciiMode
                         val char = key
                         val japaneseCase = JapaneseTyping.usesKanaCase(state.currentSchemaId, state.isAsciiMode)
-                        val keyCode = if (japaneseCase) JapaneseTyping.keyCode(key, isShifted) else if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0]) else key.lowercase()[0].code
+                        val keyCode = if (japaneseCase) JapaneseTyping.keyCode(key, isShifted)
+                            else if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0])
+                            else customSwipe?.takeIf { hardwareEvent == null }?.exactKeyCode(key, isShifted, state)
+                                ?: key.lowercase()[0].code
                         val mask = if (isShifted && !japaneseCase) KeyEvent.META_SHIFT_ON else 0
                         val isLetter = key.matches(Regex("[a-zA-Z]"))
                         val isShiftedChinese = isShifted && isChinese && isLetter && !japaneseCase

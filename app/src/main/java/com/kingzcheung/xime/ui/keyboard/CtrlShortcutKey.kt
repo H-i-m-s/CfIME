@@ -38,7 +38,8 @@ import kotlinx.coroutines.launch
  * 也可以另一根手指直接点字母（见 [ShiftSlideTargets.ctrlTap]），都是按下就生效。
  * 字母键的快捷键键面要按满 [holdMillis]（同长按）或拖出符号键才渐变出来，点一下开符号不闪（用户 10-31）。
  * 没拖动、没点过字母、在 [holdMillis] 内松手才是点按，打开符号面板；
- * 超过时限或拖出去以后松手都不打开，没落在字母上就什么都不做。
+ * 传了 [onLongPress] 的键（合并数字与符号键）按住超过 [holdMillis]、没拖动也没用上 Ctrl 时，松手进符号键盘；
+ * 其余情况松手都不打开：拖出去、用过 Ctrl、没传 [onLongPress] 而超过时限；没落在字母上就什么都不做。
  */
 internal fun Modifier.ctrlSymbolKeyGesture(
     targets: ShiftSlideTargets,
@@ -47,12 +48,15 @@ internal fun Modifier.ctrlSymbolKeyGesture(
     onOpenSymbols: () -> Unit,
     onShortcut: (Char) -> Unit,
     onPressedChange: (Boolean) -> Unit,
+    /** 合并数字与符号键时：按住超过 [holdMillis]、没拖动、没用过 Ctrl，松手打开符号键盘。 */
+    onLongPress: (() -> Unit)? = null,
 ): Modifier = composed {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val dragSpace = LocalKeyDragSpace.current
     val hold by rememberUpdatedState(holdMillis)
     val down by rememberUpdatedState(onPressDown)
     val open by rememberUpdatedState(onOpenSymbols)
+    val longPress by rememberUpdatedState(onLongPress)
     val shortcut by rememberUpdatedState(onShortcut)
     val pressed by rememberUpdatedState(onPressedChange)
     val scope = rememberCoroutineScope()
@@ -70,6 +74,7 @@ internal fun Modifier.ctrlSymbolKeyGesture(
             }
             var dragged = false
             var tap = false
+            var longPressed = false
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -81,7 +86,10 @@ internal fun Modifier.ctrlSymbolKeyGesture(
                     val target = if (dragged) targets.move(bounds, pointer) else null
                     if (!change.pressed) {
                         if (dragged) target?.ctrl?.let(shortcut)
-                        else tap = !targets.ctrlUsed && change.uptimeMillis - first.uptimeMillis < hold
+                        else if (!targets.ctrlUsed) {
+                            // 按住超过当 Ctrl 的时限、又没用上 Ctrl：算长按，留给松手后开符号键盘（没传回调时什么都不做）。
+                            if (change.uptimeMillis - first.uptimeMillis < hold) tap = true else longPressed = true
+                        }
                         break
                     }
                 }
@@ -90,7 +98,7 @@ internal fun Modifier.ctrlSymbolKeyGesture(
                 targets.finish()
                 pressed(false)
             }
-            if (tap) open()
+            if (longPressed) longPress?.invoke() else if (tap) open()
         }
     }
 }
@@ -145,6 +153,8 @@ internal fun CtrlSymbolKeyButton(
     shadowEnabled: Boolean,
     shadowElevation: androidx.compose.ui.unit.Dp,
     shadowShapeRadius: androidx.compose.ui.unit.Dp,
+    /** 合并数字与符号键时：按住超过当 Ctrl 的时限、没拖动、没用过 Ctrl，松手打开符号键盘。 */
+    onLongPress: (() -> Unit)? = null,
 ) {
     var pressed by remember { mutableStateOf(false) }
     // 键帽的 KeyButton 不接手势（由 ctrlSymbolKeyGesture 接），松手的「按键抬起震动」在这里给（用户 11-23）。
@@ -157,7 +167,8 @@ internal fun CtrlSymbolKeyButton(
         backgroundColor = backgroundColor,
         textColor = textColor,
         modifier = modifier.ctrlSymbolKeyGesture(targets, holdMillis, onPressDown, onOpenSymbols, onShortcut,
-            onPressedChange = { pressed = it; if (!it) release?.invoke() }),
+            onPressedChange = { pressed = it; if (!it) release?.invoke() },
+            onLongPress = onLongPress),
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,

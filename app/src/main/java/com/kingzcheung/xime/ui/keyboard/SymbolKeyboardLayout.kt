@@ -78,6 +78,9 @@ import kotlinx.coroutines.launch
 private const val KEY_SYMBOL_TAB_ORDER = "symbol_category_tab_order"
 private const val KEY_SYMBOL_TAB_HIDDEN = "symbol_category_tab_hidden"
 
+/** 长按分类标签弹出编辑卡的时限：比按键长，一秒钟，免得只是按住看一眼就弹卡。 */
+private const val SYMBOL_TAB_LONG_PRESS_MS = 1_000L
+
 /**
  * 渲染用的分类列表：存下的顺序优先，没排到的按原顺序补在后面，再扣掉被隐藏的。
  * 全都被藏起来时回到完整的基础列表：宁可多显示几页，也不要一页都没有。
@@ -693,6 +696,8 @@ private fun SymbolCategoryTab(
                 onClick { onClick(); true }
             }
             .tolerantClick(showRipple = false, interactionSource = interactionSource,
+                // 分类标签不是按键：按得久一点才弹编辑卡，免得只是按住看符号就弹出来。
+                longPressTimeoutMillis = SYMBOL_TAB_LONG_PRESS_MS,
                 onLongClick = onLongClick, onClick = onClick)
             .background(if (LocalKeyboardInputPreferences.current.keyHighlightEnabled && pressed) lerp(fill, textColor, .15f) else fill),
         contentAlignment = Alignment.Center,

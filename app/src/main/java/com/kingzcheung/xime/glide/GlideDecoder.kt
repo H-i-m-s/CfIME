@@ -28,8 +28,16 @@ class GlideKeyboard(val keyUnit: Float, val centers: Map<Char, Pair<Float, Float
 /**
  * [cost] 含词频先验，用来排序；[shape] 只算轨迹（形状与起止点），按上下文重排时与双词表相加。
  * [listed]：编码在滑行词表里（雾凇常用词）；按音节拼出来的词表外编码为假。
+ * [longReserved]：双拼长句在末尾预留到的名额；只影响后级整句重排送不送进预演池、排第几位，
+ * 不参与排序，也不改变最终上屏选择。
  */
-data class GlideCandidate(val word: String, val cost: Float, val shape: Float = cost, val listed: Boolean = true)
+data class GlideCandidate(
+    val word: String,
+    val cost: Float,
+    val shape: Float = cost,
+    val listed: Boolean = true,
+    val longReserved: Boolean = false,
+)
 
 /**
  * 中文滑行首选之后给的备选编码：只要词表里的（11-16：「你吗斯里克」「你吗思路个」这种按音节拼出来、
@@ -292,7 +300,7 @@ class GlideDecoder(
         }
         val sorted = results.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
         // 两条收尾（普通截断、双拼长码预留）都只算出候选，统一在最后过一遍短语复核：整笔只有一个出口。
-        val ordered = if (!isFixedTwoKey || limit < 6 || longTwoKeyCodes.isEmpty() || sorted.size <= limit) {
+        val ordered = if (!isFixedTwoKey || limit < 6 || longTwoKeyCodes.isEmpty()) {
             sorted.take(limit)
         } else {
             reserveLongTwoKeys(sorted, limit, longTwoKeyCodes)
@@ -303,14 +311,29 @@ class GlideDecoder(
     /** 双拼长句（≥6 音节）在完整帧覆盖并过 DTW 门槛的前提下，于末尾最多预留 2 个竞争名额送入后级 Rime 重排，不抢占前 3 名。 */
     private fun reserveLongTwoKeys(sorted: List<GlideCandidate>, limit: Int, longTwoKeyCodes: Set<String>): List<GlideCandidate> {
         val top = sorted.take(limit).toMutableList()
-        val missingLongs = sorted.drop(limit).filter { it.word in longTwoKeyCodes }.take(LONG_RESERVE_SLOTS)
-        if (missingLongs.isEmpty()) return top
-        var replaceAt = top.lastIndex
-        for (longCand in missingLongs) {
-            while (replaceAt >= 3 && top[replaceAt].word in longTwoKeyCodes) replaceAt--
-            if (replaceAt < 3) break
-            top[replaceAt] = longCand
-            replaceAt--
+        var reservedCount = 0
+        if (sorted.size > limit) {
+            val missingLongs = sorted.drop(limit).filter { it.word in longTwoKeyCodes }.take(LONG_RESERVE_SLOTS)
+            var replaceAt = top.lastIndex
+            for (longCand in missingLongs) {
+                while (replaceAt >= 3 && top[replaceAt].word in longTwoKeyCodes) replaceAt--
+                if (replaceAt < 3) break
+                top[replaceAt] = longCand.copy(longReserved = true)
+                reservedCount++
+                replaceAt--
+            }
+        }
+        // 本来就落在末尾区（第 6 位往后）的双拼长句也打上标记：后级 Rime 只预演 8 条、还会提前退出，不标记就会被整段跳过。
+        if (reservedCount < LONG_RESERVE_SLOTS) {
+            val reserveFloor = (ChineseSentenceGlideScorer.MAX_PREVIEW_CANDIDATES - LONG_RESERVE_SLOTS).coerceAtLeast(3)
+            for (i in reserveFloor until top.size) {
+                if (reservedCount >= LONG_RESERVE_SLOTS) break
+                val c = top[i]
+                if (!c.longReserved && c.word in longTwoKeyCodes) {
+                    top[i] = c.copy(longReserved = true)
+                    reservedCount++
+                }
+            }
         }
         return top
     }

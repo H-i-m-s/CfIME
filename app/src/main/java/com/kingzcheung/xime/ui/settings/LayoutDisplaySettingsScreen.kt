@@ -997,6 +997,13 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     val context = LocalContext.current
     var bottomPosition by remember(context) { mutableStateOf(SettingsPreferences.keyboardBottomPosition(context)) }
     var adjustment by remember(context) { mutableIntStateOf(SettingsPreferences.getKeyboardBottomAdjustmentDp(context)) }
+    // 手填的系统手势条高度（0 = 没填）与键盘量到的值分开记，量到的值只用来显示和当滑条的起点。
+    var systemHeight by remember(context) {
+        mutableIntStateOf(SettingsPreferences.getKeyboardBottomSystemHeightDp(context) ?: 0)
+    }
+    var measuredSystemHeight by remember(context) {
+        mutableIntStateOf(SettingsPreferences.getKeyboardBottomMeasuredSystemHeightDp(context) ?: 0)
+    }
     var diagnostic by remember(context) { mutableStateOf(SettingsPreferences.getKeyboardBottomDiagnostic(context)) }
     var bottomLiftActions by remember(context) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
@@ -1027,6 +1034,11 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
                 bottomPosition = SettingsPreferences.keyboardBottomPosition(context)
                 adjustment = SettingsPreferences.getKeyboardBottomAdjustmentDp(context)
                 diagnostic = SettingsPreferences.getKeyboardBottomDiagnostic(context)
+                systemHeight = SettingsPreferences.getKeyboardBottomSystemHeightDp(context) ?: 0
+            }
+            // 键盘量到新的系统手势条高度会写一次，这一页跟着换当前值。
+            if (key?.startsWith(SettingsPreferences.KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP) == true) {
+                measuredSystemHeight = SettingsPreferences.getKeyboardBottomMeasuredSystemHeightDp(context) ?: 0
             }
             // 留白按钮的开关与左右功能可能在别处改（恢复备份、性能项），这一页跟着刷新。
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
@@ -1089,8 +1101,19 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             }
             TextButton(onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
                 modifier = Modifier.testTag("bottom-calibration-reset"),
-                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0) { Text("恢复默认") }
+                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0 || systemHeight > 0) { Text("恢复默认") }
         }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        BottomSystemHeightSettings(
+            value = systemHeight,
+            measured = measuredSystemHeight,
+            onChange = { systemHeight = it },
+            onCommit = { SettingsPreferences.setKeyboardBottomSystemHeightDp(context, systemHeight) },
+            onReset = {
+                SettingsPreferences.clearKeyboardBottomSystemHeightDp(context)
+                systemHeight = 0
+            },
+        )
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         Row(Modifier.fillMaxWidth()
             .settingsSearchAnchor("底部留白快捷按钮", bleed = 16.dp, bleedVertical = 6.dp)
@@ -1558,6 +1581,52 @@ private fun BottomLiftSidePaddingSlider(
             Text("靠中间 96", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * 系统手势条高度：手机在键盘底下留的那条（手势条，或系统画的切换输入法 / 收起键盘按钮）有多高。
+ * 量得不准的机型在这里手填一个值，键盘按它兜底；不填时用键盘量到的值（[measured]）。
+ */
+@Composable
+private fun BottomSystemHeightSettings(
+    value: Int,
+    measured: Int,
+    onChange: (Int) -> Unit,
+    onCommit: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val min = SettingsPreferences.KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP
+    val max = SettingsPreferences.KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP
+    Column(Modifier.fillMaxWidth().settingsSearchAnchor("系统手势条高度", bleed = 16.dp, bleedVertical = 6.dp)
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("系统手势条高度", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        value > 0 -> "$value dp"
+                        measured > 0 -> "跟随系统（量到 $measured dp）"
+                        else -> "跟随系统"
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("bottom-system-height-value"),
+                )
+            }
+            TextButton(onClick = onReset, enabled = value > 0,
+                modifier = Modifier.testTag("bottom-system-height-reset")) { Text("恢复默认") }
+        }
+        Text("键盘底下留给系统手势条的高度，量得不准时改这里；不填按量到的值",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            value = (if (value > 0) value else measured).coerceIn(min, max).toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(min, max)) },
+            onValueChangeFinished = onCommit,
+            valueRange = min.toFloat()..max.toFloat(),
+            // 1–80 逐 1dp：中间的档数是「跨度 − 1」。
+            steps = max - min - 1,
+            modifier = Modifier.testTag("bottom-system-height-slider"),
+        )
     }
 }
 

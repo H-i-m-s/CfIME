@@ -463,8 +463,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (reading != null) SettingsPreferences.setKeyboardBottomDiagnostic(this, bottomNavDiagnostic(this, reading, position,
             SettingsPreferences.getKeyboardBottomAdjustmentDp(this), fixedBottomInsetPxState.value))
         // 设置页的「底部留白校准」看不到输入法窗口，记下这次量到的可调低范围，调低按到下限就停。
-        if (insets != null) SettingsPreferences.setKeyboardBottomLoweringLimitDp(this,
-            suggestedBottomDp() - imeBottomSpaceDp(minimum, resources.displayMetrics.density))
+        if (insets != null) {
+            SettingsPreferences.setKeyboardBottomLoweringLimitDp(this,
+                suggestedBottomDp() - imeBottomSpaceDp(minimum, resources.displayMetrics.density))
+            // 系统在键盘底下占多高（系统建议值与键盘里那条系统按钮条取大），存给设置页当手填的起点。
+            // 只写量到的值；用户手填的值另存一个键，这里盖不到它。
+            val measuredSystemHeightDp = maxOf(suggestedBottomDp(),
+                imeBottomSpaceDp(reading?.imeButtonsPx ?: 0, resources.displayMetrics.density))
+            if (measuredSystemHeightDp > 0)
+                SettingsPreferences.setKeyboardBottomMeasuredSystemHeightDp(this, measuredSystemHeightDp)
+        }
         val state = uiState.value
         if (state.isFloatingMode && !state.showKeyboardResize && previousSuggestion != suggestedBottomDp() &&
             SettingsPreferences.getFloatingOffsetY(this, resources.configuration.screenWidthDp > resources.configuration.screenHeightDp, -1) < 0) {

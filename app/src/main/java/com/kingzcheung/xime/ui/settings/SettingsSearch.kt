@@ -238,6 +238,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
             "边距 间距 左右 位置 按钮间距 底部留白 留白条 圆按钮 左右边距 两边 靠边 靠中间"),
         SettingsSearchEntry("底部位置", layouts, layoutPage("bottom_gap"), "手势导航时键盘贴底 贴到最底 留出导航按钮 切换输入法按钮 收起键盘按钮 键盘底部留白 下边距 底部空白 贴到底 手势导航栏 忽略窗口边衬区 忽略系统窗口边衬区 边衬区 insets 全面屏手势 底部高度"),
         page("底部留白校准", layouts, layoutPage("bottom_gap"), "底部空白 多一行 全面屏手势 导航栏 挡住 按键重叠 底边拖不动 调低 抬高 恢复系统建议"),
+        SettingsSearchEntry("系统手势条高度", layouts, layoutPage("bottom_gap"),
+            "系统手势条 手势条 手势条高度 系统导航 导航条 底部 留白 不够 挡住 被挡 手动 校准 高度 切换输入法 收起键盘"),
         page("工具栏与菜单排列", layouts, SettingsRoutes.ToolbarArrange, "工具栏 菜单 排列 顺序 入口 图标 按钮 自定义工具栏"),
         SettingsSearchEntry("在菜单里直接编辑", layouts, SettingsRoutes.ToolbarArrange, "菜单 工具栏 编辑 直接编辑 排列 入口 就地编辑", anchor = null),
         SettingsSearchEntry("邻键纠错", chinesePath, chinese, "纠错 打错 误触 全拼 双拼 按错 相邻 26键", section = "拼音纠错"),

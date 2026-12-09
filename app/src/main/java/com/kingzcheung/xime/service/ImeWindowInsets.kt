@@ -404,17 +404,25 @@ internal fun fixedKeyboardTopPx(hostTop: Int, hostHeight: Int, targetHeight: Int
     return card.top
 }
 
+/** 用户在设置里手填的系统手势条高度（px）；没填为 0，键盘照旧用自己量到的值。 */
+private fun userSystemStripPx(context: Context): Int =
+    SettingsPreferences.getKeyboardBottomSystemHeightDp(context)
+        ?.let { (it * context.resources.displayMetrics.density).roundToInt() } ?: 0
+
 /**
  * 固定键盘底部下限（px）。「底部位置」三档：贴到最底 = 只躲屏幕底部缺口（系统画的按钮条也盖住，说明里写了）；
  * 留出导航按钮 = 整条导航栏；自动 = 决策表 [classifyBottomNav] 的结论，不再用几条线索「或」起来猜。
  * 系统盖在键盘上的按钮（第 4 步，如三星「隐藏键盘」按钮）留出它的高度：那层在键盘窗口外面，键盘盖不住它，只会被它挡住（11-21）。
+ * 用户在设置里手填的系统手势条高度只给本来就要给系统底部留位的那几步兜底（[userSystemStripPx]）：「贴到最底」和
+ * 自动档里判定为手势的那一步本来就不留位，也不看它。没填时手填值为 0，下面每个分支与原来逐值相同。
  */
 internal fun fixedKeyboardMinimumInsetPx(insets: WindowInsets, window: Window, normalPx: Int,
     position: SettingsPreferences.KeyboardBottomPosition = SettingsPreferences.keyboardBottomPosition(window.context),
     reading: BottomNavReading = readBottomNav(insets, window.context, window)): Int {
     if (!AndroidPlatform.gestureInsets) return maxOf(normalPx, insets.displayCutout?.safeInsetBottom ?: 0)
     val r = reading
-    val controls = maxOf(r.cutoutPx, r.tappablePx, r.imeButtonsPx)
+    val userStripPx = userSystemStripPx(window.context)
+    val controls = maxOf(r.cutoutPx, r.tappablePx, r.imeButtonsPx, userStripPx)
     return when (position) {
         SettingsPreferences.KeyboardBottomPosition.FLUSH -> r.cutoutPx
         SettingsPreferences.KeyboardBottomPosition.KEEP_BUTTONS -> maxOf(normalPx, controls, r.navPx)
@@ -424,7 +432,7 @@ internal fun fixedKeyboardMinimumInsetPx(insets: WindowInsets, window: Window, n
                 "mandatory=${r.mandatoryPx} ime=${r.imeButtonsPx} mode=${r.navigationMode} vendor=${r.vendorGesture} hide=${r.samsungHideButton}")
         }.kind) {
             BottomNavKind.TASKBAR -> maxOf(r.navPx, controls)
-            BottomNavKind.IME_BUTTONS -> maxOf(r.cutoutPx, r.imeButtonsPx)
+            BottomNavKind.IME_BUTTONS -> maxOf(r.cutoutPx, r.imeButtonsPx, userStripPx)
             BottomNavKind.SYSTEM_BUTTONS -> maxOf(controls, if (r.samsungHideButton) normalPx else 0)
             BottomNavKind.GESTURE -> r.cutoutPx
             BottomNavKind.BUTTONS, BottomNavKind.UNKNOWN -> maxOf(normalPx, controls, r.navPx)

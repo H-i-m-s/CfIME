@@ -123,7 +123,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("chemicalFormulas", 1)
     inputs.property("greekLetters", 1)
     inputs.property("unicodeCodes", 2)
-    inputs.property("doublePinyinSentences", 1)
+    inputs.property("doublePinyinSentences", 3)
     inputs.property("shortcutOrder", 1)
     inputs.property("englishWordsDictionary", 2)
     inputs.file(file("src/main/assets/english_contractions.txt"))
@@ -885,7 +885,11 @@ val prepareChineseDictionaries by tasks.registering {
             // Sixteen cost 14.5% of a key (exact instruction counts; 21.8% before Poet::MakeSentences stopped
             // rebuilding each line's context for every word), and the whole 2026-11-17 batch together is still 5.8%
             // under the engine it replaces.
-            "  max_sentences: 16\n  sentence_cutoff_threshold: 100\n" +
+            // 32 since 2026-11-28 (16 before): the word model only sees the sentences Rime makes by dictionary weight,
+            // and the right one was often ranked 17th or lower. tune-1127 (6457 SMS clauses, v10c, PC engine): first
+            // choice 4963 -> 4990 on full pinyin, 4973 -> 4999 on double pinyin (30 gained, 3 lost); per key +8% (64: +42
+            // sentences for +39% a key, 128: +45 for +92%).
+            "  max_sentences: 32\n  sentence_cutoff_threshold: 100\n" +
             // Sentences of short input (four syllables at most) choose from two words per span, not one: liangkuaile
             // could only be 两块 + 了, 凉快 never reached a sentence. And after the four n-best, four more whose words
             // before the last differ (the n-best is often one word with four last characters: 语言过 语言国 语言果
@@ -1195,7 +1199,9 @@ val prepareChineseDictionaries by tasks.registering {
             "  sentence_char_homophones: 4\n  sentence_position_penalty: -2.0\n" +
             "  sentence_position_final_only: [${particles.joinToString(", ")}]\n" +
             "  sentence_position_initial_only: [把, 被]\n" +
-            "  max_sentences: 16\n  sentence_cutoff_threshold: 100\n" +
+            // 32 since 2026-11-28, as in full pinyin above: the word model only sees the sentences Rime makes by
+            // dictionary weight, and the right one was often ranked 17th or lower.
+            "  max_sentences: 32\n  sentence_cutoff_threshold: 100\n" +
             "  sentence_word_homophones: 2\n  sentence_word_max_syllables: 4\n  sentence_other_prefixes: 4\n" +
             "  sentence_near_homophone_margin: 3.5\n  sentence_short_max_sentences: 32\n")
             .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n")
@@ -1209,12 +1215,18 @@ val prepareChineseDictionaries by tasks.registering {
             .let { withUserPhraseForms(withGreekLetters(withChemicalFormulas(withSymbolNames(withDatetimeHints(it))))) }
             // 生僻字 also for double pinyin (GitHub #72, same default-off switch): the Lua translator maps the two keys
             // through this scheme's preedit_format; DoublePinyinScheme copies both lines into every generated scheme.
+            // menu_prefixes (2026-11-27): the first sentence cut at its word boundaries, as full pinyin since 11-23.
+            // Cloud host engine, 108 lexicon, public small model, 924 sentences typed clean (hot set both halves,
+            // everyday clauses, daily chat): first choice 0 changes; fewest picks to finish a sentence with the first
+            // 8 candidates shown 1393 -> 1258, four or more picks 88 -> 40 sentences, not finished within those 8
+            // 34 -> 38 (the dictionary words of the first letters move back three places; first 5 shown: 71 -> 104).
             .let { schema ->
                 check(schema.split("    - script_translator\n").size == 2) { "Upstream double_pinyin_flypy translator list changed" }
                 schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_rare_chars\n") +
                     "\ncyime_rare_double_pinyin: true\n" +
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
-                    "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n"
+                    "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
+                    "  menu_prefixes: 3\n"
             })
         // Double pinyin after a pause (2026-11-16): one key left out, a key pressed twice, two keys swapped. A helper
         // prism spells every two-key code those ways as well; it is read only after a pause, and candidate_policy.cc

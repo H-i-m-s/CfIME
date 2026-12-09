@@ -33,7 +33,10 @@ data class ScoredCode(
 /**
  * 中文滑行按音节逐键识别：
  * 在音节前缀树 × 轨迹位置 DAG 上先做反向最短剩余代价表 [rem]，再做前向精确 K-Best A* 搜索，
- * 保留中间分叉路径，避免长句（5～12 字）在单一维特比槽位被截断；同时利用速度停顿微特征辅助音节边界。
+ * 保留中间分叉路径，避免长句（5～12 字）在单一维特比槽位被截断。
+ *
+ * 速度停顿微特征用在两处：音节边界这一侧给整音节加分（[SyllableGlideParams.pauseBonus]），
+ * 键这一侧对「明显停留过却被一条边跨过去」的键加漏认罚（[LatticeContext.dwellSkipPenalty]）。
  */
 class SyllableGlide(
     private val keyboard: GlideKeyboard,
@@ -228,7 +231,8 @@ class SyllableGlide(
                         val h0 = if (target0 >= 0) remJ[target0] else Float.POSITIVE_INFINITY
                         if (!h1.isFinite() && !h0.isFinite()) continue
                         val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty + transitPen
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty + transitPen +
+                            ctx.dwellSkipPenalty(i, j, k, next)
                         val c = keys[next]
                         if (h1.isFinite()) {
                             val g = cur.g + stepEdge
@@ -284,11 +288,56 @@ class SyllableGlide(
         private val spanCache = arrayOfNulls<List<SyllableSpan>>(px.size * keys.size)
         private val minRemBoundaryCache = FloatArray(px.size * keys.size) { Float.NaN }
 
+        /** 明显停留的帧：停顿强度（pause 低于 [DWELL_PAUSE_THRESHOLD] 记 0）与该帧最近的键，供漏认罚取用。 */
+        private val dwellStrength = FloatArray(px.size) {
+            if (hasTrustedTs && pause[it] >= DWELL_PAUSE_THRESHOLD) pause[it] else 0f
+        }
+        /** 近键集里离帧位最近的那一个；同距取键序靠前者，帧上没有近键时记 -1。 */
+        private val dwellNearestKey = IntArray(px.size) { frame ->
+            var nearest = -1
+            var nearestDist = Float.POSITIVE_INFINITY
+            for (k in nearKeys[frame]) {
+                val d = dist(px[frame], py[frame], keyX[k], keyY[k])
+                if (d < nearestDist) {
+                    nearestDist = d
+                    nearest = k
+                }
+            }
+            nearest
+        }
+        /** 停留帧计数前缀：区间里没有停留帧时两次读表就免掉逐帧扫，匀速与无时间戳的整笔走这条路。 */
+        private val dwellPrefix = IntArray(px.size + 1).also { prefix ->
+            for (frame in 0 until px.size) {
+                prefix[frame + 1] = prefix[frame] + if (dwellStrength[frame] > 0f) 1 else 0
+            }
+        }
+
         fun edgeArcSmoothness(fromFrame: Int, toFrame: Int): Float =
             computeEdgeArcSmoothness(fromFrame, toFrame, transitPrefix, arcBreakPrefix, hasTrustedTs)
 
         fun transitKeyPenalty(frame: Int): Float =
             if (hasTrustedTs && frame in 1 until last) TRANSIT_KEY_PENALTY * transitStrength[frame] else 0f
+
+        /**
+         * 漏认停顿键罚：边 [fromFrame]→[toFrame] 的区间里若有明显停留、且该帧最近的键既不是起点键 [fromKey]
+         * 也不是终点键 [toKey]，说明这条边把一个手指停过的键当成路过丢掉了，按区间内最强的停顿证据计一份罚。
+         *
+         * 依据：少认一个键省下的是那条边的键费 0.45 加落点距离项，直线划过七键的用例里合计约 0.67；
+         * 罚在满停顿处取 [DWELL_SKIP_PENALTY] 0.9，扣掉 0.67 后仍留余量，pause 高于 0.75 的停留都翻不过来。
+         * 匀速滑行与时间戳不可信时 pause 恒为 0，罚恒为 0。
+         */
+        fun dwellSkipPenalty(fromFrame: Int, toFrame: Int, fromKey: Int, toKey: Int): Float {
+            if (dwellPrefix[toFrame] == dwellPrefix[fromFrame + 1]) return 0f
+            var strongest = 0f
+            for (m in fromFrame + 1 until toFrame) {
+                val strength = dwellStrength[m]
+                if (strength <= strongest) continue
+                val nearest = dwellNearestKey[m]
+                if (nearest == fromKey || nearest == toKey) continue
+                strongest = strength
+            }
+            return DWELL_SKIP_PENALTY * strongest
+        }
 
         fun startHitCost(frame: Int, keyIdx: Int): Float =
             params.hitWeight * dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx])
@@ -298,7 +347,7 @@ class SyllableGlide(
             val arcSmooth = edgeArcSmoothness(fromFrame, toFrame)
             return segmentCostWithArc(px, py, fromFrame, toFrame, fromKey, toKey, step, arcSmooth) + params.keyCost +
                 params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) +
-                secondaryPenalty + transitKeyPenalty(toFrame)
+                secondaryPenalty + transitKeyPenalty(toFrame) + dwellSkipPenalty(fromFrame, toFrame, fromKey, toKey)
         }
 
         fun minRemainingAfterBoundary(frame: Int, prevKey: Int): Float {
@@ -402,7 +451,8 @@ class SyllableGlide(
                         val r = remJ[target]
                         if (!r.isFinite()) continue
                         val nextCost = accCost + segmentCostWithArc(px, py, frame, j, k, next, step, arcSmooth) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen +
+                            dwellSkipPenalty(frame, j, k, next)
                         if (nextCost + r <= cutoff) {
                             dfs(j, target, nextCost, false)
                         }
@@ -684,6 +734,13 @@ class SyllableGlide(
         const val SYLLABLE_COST = 0.2f
         const val SYLLABLE_PRIOR = 0.6f
         const val PAUSE_BONUS = 0.22f
+        /**
+         * 边跨过一个明显停留键的漏认罚，满停顿处取 [DWELL_SKIP_PENALTY]：少认一键省下约 0.67
+         * （键费 0.45 加落点距离项），罚 0.9 使 pause 高于 0.75 的停留都翻不过来。
+         * [DWELL_PAUSE_THRESHOLD] 0.45 高于快滑过境的 0.32 与弯段转折的 0.40，普通减速不算停留。
+         */
+        const val DWELL_SKIP_PENALTY = 0.9f
+        const val DWELL_PAUSE_THRESHOLD = 0.45f
         const val STRAIGHT_TOLERANCE = 0.5f
         /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
         const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f

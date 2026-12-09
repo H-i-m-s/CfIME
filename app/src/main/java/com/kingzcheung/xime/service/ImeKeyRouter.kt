@@ -58,6 +58,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private var submittingGlide = false
     private val glideBatch = ThreadLocal<Boolean>()
     private val chineseGlideDeletes = ChineseGlideDeleteHistory()
+    /** 统一辅助码的按键和状态（AuxCodeController）。 */
+    internal val auxCode = AuxCodeController(service)
 
     private fun chineseGlideDeleteEnabled(): Boolean = SettingsPreferences.getPrefsPublic(service).getBoolean(
         com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DELETE_CHINESE_GLIDE_CHARACTER_KEY, false)
@@ -998,6 +1000,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         clearPreviousAssociation: Boolean = false,
         afterUpdate: (suspend () -> Unit)? = null,
     ) {
+        auxCode.onResult(result)
         if (glideBatch.get() == true) return
         // 日语罗马音的显示归一化收口在 updateUIWithResult（刷新路径同样生效），此处不再单独加工
         val transformed = service.candidateTransform.transformFor(result)
@@ -1830,6 +1833,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.rimeEngine.discardClearUndo()
             }
             if (usesDirectFieldInput && routeDirectFieldKey(key, isShifted, hardwareEvent)) return@command
+            // 统一辅助码（声调 / 笔画 / 形码）：「辅」、补码时的键先给它；没开辅助码时只比几个字符串。
+            // exactSwipe 走默认假：本仓库按键链没有滑行精确抬手这一路（上游由 CustomMergedSwipe 经 handleKeyPress 传进来）。
+            if (auxCode.handle(key, hardwareEvent) { result -> if (result != null) sendTransformedResult(result) }) return@command
             // 拆字模式（工具栏「拆字」进入）：字母累积成部件码，候选由 App 侧的拆字索引给，按键一个都不进 Rime。
             // 位置紧接直连输入之后、所有按方案和键盘状态的判断之前：必须抢在字母被当成拼音送进引擎之前接住；
             // 退格走不到这里（已在上面 "delete" 那处接走），其余键都在这一段分流。

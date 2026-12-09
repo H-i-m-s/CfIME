@@ -296,7 +296,14 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             val directCaret = if (digitEditor != null && smartHalf == null) withContext(Dispatchers.Main) {
                 DigitSeparatorGuess.collapsedCaret(digitEditor)
             } else null
-            val committed = commitCompositionAndLiteral(smartHalf?.half?.toString() ?: output, asTyped = true, caret = caret)
+            // 智能标点（[SmartPunctuation]，默认关）：光标前一个字是数字或英文字母时这个标点转半角，接着打汉字再改回全角。
+            // 光标前是数字、键又是「。」「，」「、」时上面那条先认得它，这里让位，同一个标点因此只过一道手。
+            val smartPunctuation = digitEditor == null && !hardware && !emailDomain && smartPunctuationApplies(literal)
+            val committed = commitCompositionAndLiteral(
+                if (smartPunctuation) literal else smartHalf?.half?.toString() ?: output,
+                asTyped = true,
+                caret = if (smartPunctuation) CommitCaret.NONE else caret,
+                smartPunctuation = smartPunctuation)
             if (committed && digitEditor != null && digitSpec != null) withContext(Dispatchers.Main) {
                 if (service.currentInputConnection !== digitEditor || service.uiState.value.inputSessionId != owner) return@withContext
                 if (smartHalf != null) service.digitSeparatorGuess.arm(digitSpec.half, digitSpec.full)
@@ -328,14 +335,24 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
         digitSeparatorContextAllowed() &&
             com.kingzcheung.xime.settings.SettingsPreferences.isDigitSmartPunctuationEnabled(service)
 
+    /**
+     * 这个刚点的标点要不要按智能标点定宽（[SmartPunctuation]，默认关）：开关开着、在中文键盘和普通应用的输入框里
+     * （英文态、日语、终端、数字/邮箱这类直接上屏的框不算，同数字后标点那套），且这个字确实是标点。
+     */
+    private fun smartPunctuationApplies(literal: String): Boolean =
+        SmartPunctuation.isEnabled(service) &&
+            service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            digitSeparatorContextAllowed() && SmartPunctuation.toHalfWidth(literal) != literal
+
     /** 屏幕键盘打出的一个数字（半角或全角），见 [literalSubmission] 里的 candidateFirst。 */
     private fun isComposingDigit(literal: String): Boolean =
         literal.length == 1 && (literal[0] in '0'..'9' || literal[0] in '０'..'９')
 
     /** One editor transaction for prefix + literal, reused when leaving a typing panel.
-     * [asTyped]: symbols, panels and the language key keep the letters, not the first candidate. */
+     * [asTyped]: symbols, panels and the language key keep the letters, not the first candidate.
+     * [smartPunctuation]: [literal] 是中文键盘上刚点的标点，按光标前一个字定宽（见 [SmartPunctuation]）。 */
     internal suspend fun commitCompositionAndLiteral(literal: String = "", asTyped: Boolean = false,
-        caret: CommitCaret = CommitCaret.NONE): Boolean {
+        caret: CommitCaret = CommitCaret.NONE, smartPunctuation: Boolean = false): Boolean {
         InputCommandOwner.requireOwner().validate()
         if (service.keyRouter.usesDirectFieldInput) return service.keyRouter.commitDirectFieldLiteral(literal)
         if (service.keyRouter.hasPendingCandidateCommit) return false
@@ -353,12 +370,34 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             if (action?.isPluginCandidate == true && !t9) action.commitText
             else engine.conversionPreview().ifEmpty { input }
         }
-        val text = prefix + literal
+        // 智能标点：光标前一个字是数字或英文字母时，这个标点按半角写、并按半角重新配对成对符号，同时记下待回改——
+        // 下一个上屏的内容以汉字开头时改回全角。前一个字这一笔自己写着（打着的拼音、九键部分上屏的字）就看它的末字，
+        // 否则看输入框光标前那一个字。
+        var outputLiteral = literal
+        var outputCaret = caret
+        var revertPunctuation: SmartPunctuation.PendingRevert? = null
+        if (smartPunctuation) {
+            val half = SmartPunctuation.toHalfWidth(literal)
+            val preceding = prefix.lastOrNull() ?: withContext(Dispatchers.Main) {
+                runCatching { service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull() }.getOrNull()
+            }
+            if (half != literal && SmartPunctuation.isDigitOrEnglish(preceding)) {
+                val (halfOutput, halfCaret) = if (!service.isTerminalEditor() &&
+                    com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
+                    PairedSymbols.commitFor(half) else half to CommitCaret.NONE
+                outputLiteral = halfOutput
+                outputCaret = halfCaret
+                // 补了结尾、光标要退回中间的成对符号不记待回改：下一个字落在光标之外，改不回来。
+                if (halfOutput == half && halfCaret == CommitCaret.NONE)
+                    revertPunctuation = SmartPunctuation.PendingRevert(half, literal)
+            }
+        }
+        val text = prefix + outputLiteral
         if (text.isEmpty()) return true
         // 首选是通讯录的人名/号码（不学习）：带着它上屏的这一段同样不学习。
         val private = !asTyped && input.isNotEmpty() && action?.isPrivate == true
         // Rejection retains the complete text and the original command owner for retry/cancel.
-        val result = service.keyRouter.commitPreparedText(text, t9, caret, isPrivate = private)
+        val result = service.keyRouter.commitPreparedText(text, t9, outputCaret, isPrivate = private)
         withContext(Dispatchers.Main) {
             InputCommandOwner.requireOwner().validate()
             if (result.accepted) {
@@ -366,6 +405,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 service.maybeCollapseCandidatePage()
             }
         }
+        // 这个标点真的上屏了才记：被拒的那次不能留个改不回来的半角符号等着。
+        if (result.accepted && revertPunctuation != null) service.pendingSmartPunctuation = revertPunctuation
         return result.accepted
     }
 
@@ -391,7 +432,9 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 if (index in snapshot.candidates.indices) {
                     service.keyRouter.selectCandidateAsync(index, snapshot = snapshot)
                 }
-                commitCompositionAndLiteral(literal, asTyped = false, caret = caret)
+                // 首选先上了屏，光标前就是刚上屏的那个字：智能标点在这里同样按它定宽（英文词后面点标点也转半角）。
+                commitCompositionAndLiteral(literal, asTyped = false, caret = caret,
+                    smartPunctuation = smartPunctuationApplies(literal))
             } finally {
                 connection?.endBatchEdit()
             }

@@ -519,13 +519,13 @@ class PredictionManager(
     private fun replay(call: LearningCall, bridge: ScriptBridge?) {
         when (call) {
             is LearningCall.Input -> AssociationManager.recordInput(
-                bridge.simplified(call.text),
+                context, bridge.simplified(call.text),
                 bridge.simplified(call.preceding),
                 bridge.simplified(call.previousCommit),
                 bridge.simplified(call.wordContext),
             )
             is LearningCall.Boundary -> AssociationManager.recordBoundary(
-                bridge.simplified(call.prefix), bridge.simplified(call.committed),
+                context, bridge.simplified(call.prefix), bridge.simplified(call.committed),
             )
             is LearningCall.Continuation -> AssociationManager.recordPersonalContinuation(
                 context, bridge.simplified(call.contextText), bridge.simplified(call.committedWord), call.weight,

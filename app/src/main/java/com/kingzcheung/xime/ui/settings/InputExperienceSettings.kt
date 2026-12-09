@@ -466,6 +466,22 @@ internal fun InputExperienceSettings(
                 Switch(checked = settings.bottomLiftCursor, modifier = Modifier.testTag("bottom-lift-cursor-switch"),
                     onCheckedChange = { settings = settings.copy(bottomLiftCursor = it); settings.save(context) })
             }
+            // 它是上面那个开关的子项：光标开关关着时留白上根本不能滑，这一项也就没意义，
+            // 照同类项的做法写明原因并置灰（关掉的值不动，光标开关打开后照旧生效）。
+            Row(Modifier.settingsSearchAnchor("底部留白长按进入选字", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("底部留白长按进入选字", style = MaterialTheme.typography.titleSmall)
+                    Text("在留白空白区按住 1 秒，之后左右拖动是选中文字；关掉后按住不动不再进选字，横滑照旧移光标。",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!settings.bottomLiftCursor) SettingsLockNote("打开「底部留白滑动移动光标」后可用")
+                }
+                Switch(checked = settings.bottomLiftCursorLongPressSelect, enabled = settings.bottomLiftCursor,
+                    modifier = Modifier.testTag("bottom-lift-cursor-long-press-select-switch"),
+                    onCheckedChange = {
+                        settings = settings.copy(bottomLiftCursorLongPressSelect = it); settings.save(context)
+                    })
+            }
             if (settings.cursorGesture != CursorGestureMode.NONE || settings.bottomLiftCursor) {
                 // 只在总开关打开时显示：「按键效果」里关了振动或按键音，这里的开关不起作用。
                 @Composable fun cursorStepSwitch(title: String, description: String, checked: Boolean, tag: String,

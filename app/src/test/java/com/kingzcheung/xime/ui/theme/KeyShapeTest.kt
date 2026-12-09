@@ -33,10 +33,35 @@ class KeyShapeTest {
         assertEquals(14.dp, KeyShape.ROUNDER.radius(14.dp))
     }
 
-    /** 默认仍是圆角：没存过或存了未知值都读成 ROUNDED，旧的三种 id 不变。 */
+    /** 默认仍是圆角：没存过或存了未知值都读成 ROUNDED，旧的四种 id 不变，新两种追加在后面。 */
     @Test fun defaultStaysRounded() {
         assertEquals(KeyShape.ROUNDED, KeyShape.entries.first())
-        assertEquals(listOf("rounded", "rounder", "square", "sharp"), KeyShape.entries.map { it.id })
+        assertEquals(listOf("rounded", "rounder", "square", "sharp", "borderless", "divider_grid"),
+            KeyShape.entries.map { it.id })
+    }
+
+    /** 无框与分割框都是无间距拼接；只有无框去掉轮廓，只有分割框画细线。 */
+    @Test fun seamlessShapesAreDerivedFromTheEnum() {
+        assertEquals(true, KeyShape.BORDERLESS.isSeamless)
+        assertEquals(true, KeyShape.BORDERLESS.isBorderless)
+        assertEquals(false, KeyShape.BORDERLESS.hasDividerFrame)
+        assertEquals(true, KeyShape.DIVIDER_GRID.isSeamless)
+        assertEquals(false, KeyShape.DIVIDER_GRID.isBorderless)
+        assertEquals(true, KeyShape.DIVIDER_GRID.hasDividerFrame)
+        listOf(KeyShape.ROUNDED, KeyShape.ROUNDER, KeyShape.SQUARE, KeyShape.SHARP).forEach {
+            assertEquals(false, it.isSeamless)
+            assertEquals(false, it.isBorderless)
+            assertEquals(false, it.hasDividerFrame)
+        }
+    }
+
+    /** 无间距两档的圆角恒为 0：主题配的圆角多大都直拼。 */
+    @Test fun seamlessShapesAreSquare() {
+        assertEquals(0, KeyShape.BORDERLESS.radius(8))
+        assertEquals(0, KeyShape.BORDERLESS.radius(14))
+        assertEquals(0.dp, KeyShape.BORDERLESS.radius(14.dp))
+        assertEquals(0, KeyShape.DIVIDER_GRID.radius(8))
+        assertEquals(0.dp, KeyShape.DIVIDER_GRID.radius(14.dp))
     }
 
     @Test fun storedIdsStayReadable() {

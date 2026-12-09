@@ -32,10 +32,17 @@ internal fun KeyboardModeKey(
     /** 26 键传入：符号键按住当 Ctrl，拖到字母上发 Ctrl+字母（用户 10-24）。 */
     ctrlTargets: ShiftSlideTargets? = null,
     onCtrlShortcut: ((Char) -> Unit)? = null,
+    /** 底排紧凑一行时 !@# 并入 123：合并后的 123 键照样按住当 Ctrl、拖到字母上发 Ctrl+字母。 */
+    allowMergedCtrlDrag: Boolean = false,
 ) {
     val target = modeSlotTarget(page, slot, LocalTextModeLabel.current)
+    // 紧凑一行把 !@# 与 123 并成一个键：点一下仍先进数字页（onOpenSymbols），
+    // 按住超过当 Ctrl 的时限又没用上 Ctrl 时松手直接开符号页，省掉「进数字页再点 !@#」两步。
+    val mergedLongPressSymbols: (() -> Unit)? =
+        if (allowMergedCtrlDrag && target.action == "number") ({ onKeyPress("symbol") }) else null
     androidx.compose.runtime.CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-    if (ctrlTargets != null && onCtrlShortcut != null && target.action == "symbol") CtrlSymbolKeyButton(
+    if (ctrlTargets != null && onCtrlShortcut != null &&
+        (target.action == "symbol" || (allowMergedCtrlDrag && target.action == "number"))) CtrlSymbolKeyButton(
         text = target.label,
         targets = ctrlTargets,
         holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,
@@ -48,6 +55,7 @@ internal fun KeyboardModeKey(
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
+        onLongPress = mergedLongPressSymbols,
     ) else KeyButton(
         text = target.label,
         fontSize = 16.sp,

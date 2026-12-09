@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -45,6 +46,8 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -2061,6 +2064,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val quickToggles = rememberQuickToggleStates()
     // 开无痕前先确认：菜单里一碰就开，之后复制的内容不再进剪贴板，用户不知道为什么。关掉不用确认。
     var incognitoConfirm by remember(state.inputSessionId) { mutableStateOf(false) }
+    // 卡上的「下次不再提示」：跟弹卡同一个作用域，换输入会话（关掉键盘、换输入框）回到不勾。
+    var incognitoDontAskAgain by remember(state.inputSessionId) { mutableStateOf(false) }
     // 中文全拼、双拼 26 键：菜单里的「滑行输入」开关的是「中文滑行输入」（其他中文键盘不滑行，不出现）。
     val chineseGlideMenu = !state.isAsciiMode &&
         com.kingzcheung.xime.glide.chineseGlideSupported(state.inputProfile, state.currentSchemaId,
@@ -2144,6 +2149,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 })
                 ToolbarButton.INCOGNITO -> ({
                     if (quickToggles.incognito) SettingsPreferences.setIncognito(quickContext, false)
+                    else if (SettingsPreferences.shouldSkipIncognitoConfirm(quickContext)) SettingsPreferences.setIncognito(quickContext, true)
                     else incognitoConfirm = true
                 })
                 // 英文状态标点固定半角，入口不出现，避免“点了看不到变化，实际却改了状态”。
@@ -3672,10 +3678,15 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             destructive = false,
             tag = "incognito-confirm",
             modifier = Modifier.matchParentSize(),
-            onCancel = { onHapticFeedback?.invoke(); incognitoConfirm = false },
+            checkboxLabel = "下次不再提示",
+            checked = incognitoDontAskAgain,
+            onCheckedChange = { incognitoDontAskAgain = it },
+            onCancel = { onHapticFeedback?.invoke(); incognitoConfirm = false; incognitoDontAskAgain = false },
             onConfirm = {
                 onHapticFeedback?.invoke()
+                if (incognitoDontAskAgain) SettingsPreferences.setSkipIncognitoConfirm(quickContext, true)
                 incognitoConfirm = false
+                incognitoDontAskAgain = false
                 SettingsPreferences.setIncognito(quickContext, true)
             })
     }
@@ -3878,7 +3889,9 @@ internal fun KeyboardConfirmCard(title: String, message: String, confirmLabel: S
     /** 第二个附加按钮（长按候选的「固定在第 N 位」）；按钮多了一行放不下就换行。 */
     extra2Label: String? = null, onExtra2: () -> Unit = {},
     /** 长按首选整句时拆出的词；点一个只重选它。 */
-    parts: List<String>? = null, onPart: (Int) -> Unit = {}) {
+    parts: List<String>? = null, onPart: (Int) -> Unit = {},
+    /** 复选框（无痕的「下次不再提示」）：和取消、确认排成一行；要显示时两个按钮之外不能再有附加按钮。 */
+    checkboxLabel: String? = null, checked: Boolean = false, onCheckedChange: ((Boolean) -> Unit)? = null) {
     val cardColors = keyboardCardColors()
     Box(
         modifier = modifier
@@ -3923,25 +3936,68 @@ internal fun KeyboardConfirmCard(title: String, message: String, confirmLabel: S
                 )
                 }
                 Spacer(Modifier.height(12.dp))
-                ConfirmCardButtons {
-                    TextButton(onClick = onCancel) {
-                        Text("取消", color = cardColors.text.copy(alpha = .7f))
-                    }
-                    if (extraLabel != null) {
-                        Spacer(Modifier.width(4.dp))
-                        TextButton(onClick = onExtra, modifier = Modifier.testTag("$tag-extra")) {
-                            Text(extraLabel, color = cardColors.text)
+                if (checkboxLabel != null && onCheckedChange != null && extraLabel == null && extra2Label == null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onCheckedChange(!checked) }
+                                )
+                                .testTag("$tag-checkbox"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = null,
+                                modifier = Modifier.size(18.dp),
+                                colors = CheckboxDefaults.colors(
+                                    uncheckedColor = cardColors.text.copy(alpha = 0.6f),
+                                ),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = checkboxLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cardColors.text.copy(alpha = 0.85f),
+                                maxLines = 1,
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                Text("取消", color = cardColors.text.copy(alpha = .7f))
+                            }
+                            TextButton(onClick = onConfirm, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                                Text(confirmLabel, color = if (destructive) MaterialTheme.colorScheme.error else cardColors.text)
+                            }
                         }
                     }
-                    if (extra2Label != null) {
-                        Spacer(Modifier.width(4.dp))
-                        TextButton(onClick = onExtra2, modifier = Modifier.testTag("$tag-extra2")) {
-                            Text(extra2Label, color = cardColors.text)
+                } else {
+                    ConfirmCardButtons {
+                        TextButton(onClick = onCancel) {
+                            Text("取消", color = cardColors.text.copy(alpha = .7f))
                         }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(onClick = onConfirm) {
-                        Text(confirmLabel, color = if (destructive) MaterialTheme.colorScheme.error else cardColors.text)
+                        if (extraLabel != null) {
+                            Spacer(Modifier.width(4.dp))
+                            TextButton(onClick = onExtra, modifier = Modifier.testTag("$tag-extra")) {
+                                Text(extraLabel, color = cardColors.text)
+                            }
+                        }
+                        if (extra2Label != null) {
+                            Spacer(Modifier.width(4.dp))
+                            TextButton(onClick = onExtra2, modifier = Modifier.testTag("$tag-extra2")) {
+                                Text(extra2Label, color = cardColors.text)
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        TextButton(onClick = onConfirm) {
+                            Text(confirmLabel, color = if (destructive) MaterialTheme.colorScheme.error else cardColors.text)
+                        }
                     }
                 }
             }
@@ -4817,7 +4873,9 @@ private fun ExpandedCandidatePage(
             candidateQwertyGeometry(custom?.typingRows() ?: KeysConfigHelper.getKeyRows(state.currentSchemaId, ascii),
                 fourteenKey = !ascii && state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14,
                 custom = custom != null,
-                split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii))
+                split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii),
+                // 底排「紧凑一行」时模式键更宽：展开候选页的左右栏要跟着对齐。
+                compact = inputPreferences.compactBottomRow)
         }
     }
     val barAssociationCount = visibleBarAssociations.size

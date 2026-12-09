@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.common.wheelPages
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -9,14 +10,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -28,6 +32,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
@@ -71,6 +77,70 @@ import com.kingzcheung.xime.data.SymbolCategory
 import com.kingzcheung.xime.data.SymbolData
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import kotlinx.coroutines.launch
+
+private const val KEY_SYMBOL_TAB_ORDER = "symbol_category_tab_order"
+private const val KEY_SYMBOL_TAB_HIDDEN = "symbol_category_tab_hidden"
+
+/** 长按分类标签弹出编辑卡的时限：比按键长，一秒钟，免得只是按住看一眼就弹卡。 */
+private const val SYMBOL_TAB_LONG_PRESS_MS = 1_000L
+
+/**
+ * 完整的标签顺序（含被隐藏的）：存下的顺序优先，没排到的按原顺序补在后面。
+ * 隐藏不从这份清单里剔除：顺序清单是隐藏项的占位凭据，恢复时靠它回到原位。
+ */
+internal fun resolveSymbolOrder(base: List<SymbolCategory>, order: List<String>): List<String> {
+    val byId = base.associateBy { it.id }
+    val placed = order.mapNotNull(byId::get).distinctBy { it.id }.map { it.id }
+    val placedIds = placed.toSet()
+    return placed + base.map { it.id }.filterNot { it in placedIds }
+}
+
+/**
+ * 渲染用的分类列表：完整顺序扣掉被隐藏的。
+ * 全都被藏起来时回到完整的基础列表：宁可多显示几页，也不要一页都没有。
+ */
+internal fun resolveSymbolCategories(
+    base: List<SymbolCategory>,
+    order: List<String>,
+    hidden: Set<String>,
+): List<SymbolCategory> {
+    val byId = base.associateBy { it.id }
+    return resolveSymbolOrder(base, order).mapNotNull(byId::get)
+        .filterNot { it.id in hidden }.ifEmpty { base }
+}
+
+/**
+ * 在完整顺序里把 [targetId] 往 [delta] 的方向挪一格：找那个方向上最近的一个仍可见的标签，
+ * 与它交换位置；跨过的隐藏项原地占位、不动。
+ * 那个方向上已经没有可见标签时（它已经是第一个 / 最后一个可见标签）原样返回，按钮也跟着变灰。
+ */
+internal fun moveSymbolTab(order: List<String>, hidden: Set<String>, targetId: String, delta: Int): List<String> {
+    if (delta == 0) return order
+    val from = order.indexOf(targetId)
+    if (from < 0) return order
+    val step = if (delta < 0) -1 else 1
+    var to = from + step
+    while (to in order.indices && order[to] in hidden) to += step
+    if (to !in order.indices) return order
+    return order.toMutableList().apply {
+        val moved = this[from]
+        this[from] = this[to]
+        this[to] = moved
+    }
+}
+
+/**
+ * 隐藏一个标签：只把它记进隐藏集合，顺序清单原样留着，恢复时回到原来的位置。
+ * 只剩一个可见标签时不动，免得出空白页。
+ */
+internal fun hideSymbolTab(
+    visibleIds: List<String>,
+    hidden: Set<String>,
+    targetId: String,
+): Set<String> {
+    if (visibleIds.size <= 1 || targetId !in visibleIds) return hidden
+    return hidden + targetId
+}
 
 @Composable
 fun SymbolKeyboardLayout(
@@ -113,7 +183,18 @@ fun SymbolKeyboardLayout(
     val literalPage = LocalKeyboardPunctuation.current.let { it != null && !it.japanese && !it.chinese && !it.numberPanel }
     // 「按键符号 › 常用符号栏」里自己填的符号、短语排在「常用」页最前面，按原样上屏（默认的「符号」键进的就是这个面板）。
     val ownCommon = LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.COMMON).orEmpty()
-    val displayCategories = remember(recentSymbols, textLabel, japanese, ownCommon) {
+    // 分类标签自己排的顺序、藏起来的那些：两个偏好键，没存过就是默认顺序、什么都不藏（长按标签进编辑卡改）。
+    val tabPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+    var tabOrder by remember(tabPrefs) {
+        mutableStateOf(tabPrefs.getString(KEY_SYMBOL_TAB_ORDER, "").orEmpty().split(',').filter { it.isNotBlank() })
+    }
+    var hiddenTabs by remember(tabPrefs) {
+        mutableStateOf(tabPrefs.getStringSet(KEY_SYMBOL_TAB_HIDDEN, emptySet()).orEmpty().toSet())
+    }
+    var editingTabId by remember { mutableStateOf<String?>(null) }
+    // 「已隐藏的标签」清单卡：从编辑卡里点开，和编辑卡同一层、同一套样式，一次恢复一条。
+    var showingHiddenTabs by remember { mutableStateOf(false) }
+    val baseCategories = remember(recentSymbols, textLabel, japanese, ownCommon) {
         listOf(SymbolCategory(name = "常用", id = "common",
                 symbols = ownCommon + commonSymbolsFor(textLabel).filterNot { it in ownCommon }),
             SymbolCategory(name = "最近", id = "recentSymbols", symbols = recentSymbols)) +
@@ -122,12 +203,41 @@ fun SymbolKeyboardLayout(
                 else category
             }
     }
+    val defaultCategoryIds = remember(baseCategories) { baseCategories.map { it.id } }
+    // 完整顺序：移动在它上面做，隐藏项也占着一格。
+    val fullTabOrder = remember(baseCategories, tabOrder) { resolveSymbolOrder(baseCategories, tabOrder) }
+    val displayCategories = remember(baseCategories, tabOrder, hiddenTabs) {
+        resolveSymbolCategories(baseCategories, tabOrder, hiddenTabs)
+    }
+    // 已隐藏、且分类仍然存在的标签，按原顺序排。恢复清单和按钮上的数量都从这里取：
+    // 升级后删掉的分类 id 还留在隐藏集合里，但无标签可恢复，不算进来。
+    val hiddenCategories = remember(baseCategories, fullTabOrder, hiddenTabs) {
+        val byId = baseCategories.associateBy { it.id }
+        fullTabOrder.filter { it in hiddenTabs }.mapNotNull(byId::get)
+    }
+
+    // 没改过时存空顺序：以后加了新分类，它自己排在后面，不用先迁移一份旧清单。
+    fun saveTabPrefs(order: List<String>, hidden: Set<String>) {
+        val normalizedOrder = if (hidden.isEmpty() && order == defaultCategoryIds) emptyList() else order
+        tabOrder = normalizedOrder
+        hiddenTabs = hidden
+        tabPrefs.edit()
+            .putString(KEY_SYMBOL_TAB_ORDER, normalizedOrder.joinToString(","))
+            .putStringSet(KEY_SYMBOL_TAB_HIDDEN, hidden)
+            .apply()
+    }
+
     val scope = rememberCoroutineScope()
 
     val pagerState = rememberPagerState(
         initialPage = 0, // Common symbols are always the first page, including on a fresh install.
         pageCount = { displayCategories.size }
     )
+    // 分类少了（藏掉标签、恢复默认）页数跟着少：原先停的页可能已经不存在，收回到最后一页。
+    LaunchedEffect(displayCategories.size) {
+        val lastIndex = displayCategories.lastIndex
+        if (lastIndex >= 0 && pagerState.currentPage > lastIndex) pagerState.scrollToPage(lastIndex)
+    }
 
     // 在「最近」页上点时不立刻重排，离开这一页再刷新，免得符号在手指下面换位置。
     val onRecentPage = displayCategories.getOrNull(pagerState.settledPage)?.id == "recentSymbols"
@@ -353,6 +463,11 @@ fun SymbolKeyboardLayout(
                                 onHapticFeedback?.invoke()
                                 scope.launch { pagerState.animateScrollToPage(index) }
                             },
+                            // 长按进编辑卡（前移、后移、隐藏、恢复默认）。横向滚动时用宽容点击的位移容差跳过长按，与候选栏同一套判定。
+                            onLongClick = {
+                                onHapticFeedback?.invoke()
+                                editingTabId = category.id
+                            },
                             // The rail already paints the fill; tabs only add the selection tint.
                             backgroundColor = Color.Transparent,
                             textColor = textColor,
@@ -379,6 +494,122 @@ fun SymbolKeyboardLayout(
             )
         }
 
+    }
+    // 前移、后移是同一个动作，只是方向不同：在完整顺序里换位，页跟着落到这个标签新的显示位置。
+    fun moveEditingTab(categoryId: String, delta: Int) {
+        val nextOrder = moveSymbolTab(fullTabOrder, hiddenTabs, categoryId, delta)
+        saveTabPrefs(nextOrder, hiddenTabs)
+        editingTabId = null
+        val page = resolveSymbolCategories(baseCategories, nextOrder, hiddenTabs).indexOfFirst { it.id == categoryId }
+        scope.launch { pagerState.scrollToPage(page.coerceAtLeast(0)) }
+    }
+
+    // 单条恢复：只从隐藏集合里去掉它，顺序清单没动过，所以它回到原来的位置；
+    // 当初就不在顺序清单里的 id（旧版本留下的）由合并函数按原序补在后面。
+    fun restoreHiddenTab(categoryId: String) {
+        val nextHidden = hiddenTabs - categoryId
+        saveTabPrefs(tabOrder, nextHidden)
+        showingHiddenTabs = false
+        val page = resolveSymbolCategories(baseCategories, tabOrder, nextHidden).indexOfFirst { it.id == categoryId }
+        scope.launch { pagerState.scrollToPage(page.coerceAtLeast(0)) }
+    }
+
+    // 长按分类标签弹的编辑卡：画在和符号格、底排同一层的后面，遮住整块面板，
+    // 底下的格子与模式键这一层不再接到手势（和键盘里的确认卡一样靠遮罩层挡住）。
+    val editingCategory = editingTabId?.let { id -> displayCategories.firstOrNull { it.id == id } }
+    if (showingHiddenTabs && hiddenCategories.isNotEmpty()) {
+        SymbolTabCard(tag = "symbol-tab-hidden-list", onDismiss = { showingHiddenTabs = false }) { cardColors, availableHeight ->
+            Text("已隐藏的标签（${hiddenCategories.size}）", color = cardColors.text, fontSize = 14.sp, maxLines = 1)
+            // 藏得多了也不撑出键盘：清单自己限高滚动，标题和卡片边框始终在。
+            Column(
+                modifier = Modifier
+                    .heightIn(max = (availableHeight - 96.dp).coerceAtLeast(72.dp))
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                hiddenCategories.forEach { category ->
+                    SymbolTabActionPill(
+                        label = category.name,
+                        enabled = true,
+                        textColor = cardColors.text,
+                        modifier = Modifier.fillMaxWidth().testTag("symbol-tab-restore:${category.id}"),
+                    ) {
+                        onHapticFeedback?.invoke()
+                        restoreHiddenTab(category.id)
+                    }
+                }
+            }
+        }
+    } else if (editingCategory != null) {
+        // 到头判定按可见顺序算：隐藏项不占可见位，已经是第一个（最后一个）可见标签时按钮就是灰的。
+        val visibleIds = displayCategories.map { it.id }
+        val indexInTabs = visibleIds.indexOf(editingCategory.id)
+        val modified = hiddenTabs.isNotEmpty() || visibleIds != defaultCategoryIds
+        SymbolTabCard(tag = "symbol-tab-editor", onDismiss = { editingTabId = null }) { cardColors, _ ->
+            Text("编辑「${editingCategory.name}」标签", color = cardColors.text, fontSize = 14.sp, maxLines = 1)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SymbolTabActionPill(
+                    label = "前移一位",
+                    enabled = indexInTabs > 0,
+                    textColor = cardColors.text,
+                    modifier = Modifier.weight(1f).testTag("symbol-tab-move-prev"),
+                ) {
+                    onHapticFeedback?.invoke()
+                    moveEditingTab(editingCategory.id, -1)
+                }
+                SymbolTabActionPill(
+                    label = "后移一位",
+                    enabled = indexInTabs in 0 until visibleIds.lastIndex,
+                    textColor = cardColors.text,
+                    modifier = Modifier.weight(1f).testTag("symbol-tab-move-next"),
+                ) {
+                    onHapticFeedback?.invoke()
+                    moveEditingTab(editingCategory.id, 1)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SymbolTabActionPill(
+                    label = "隐藏标签",
+                    enabled = visibleIds.size > 1,
+                    textColor = cardColors.text,
+                    modifier = Modifier.weight(1f).testTag("symbol-tab-hide"),
+                ) {
+                    onHapticFeedback?.invoke()
+                    val nextHidden = hideSymbolTab(visibleIds, hiddenTabs, editingCategory.id)
+                    saveTabPrefs(tabOrder, nextHidden)
+                    editingTabId = null
+                    // 藏掉的那个不一定是当前页：停在哪页就还在那页上，页数变少了收回到最后一页。
+                    val pages = resolveSymbolCategories(baseCategories, tabOrder, nextHidden).size
+                    val target = pagerState.currentPage.coerceIn(0, (pages - 1).coerceAtLeast(0))
+                    scope.launch { pagerState.scrollToPage(target) }
+                }
+                SymbolTabActionPill(
+                    label = "恢复默认",
+                    enabled = modified,
+                    textColor = cardColors.text,
+                    modifier = Modifier.weight(1f).testTag("symbol-tab-reset"),
+                ) {
+                    onHapticFeedback?.invoke()
+                    saveTabPrefs(emptyList(), emptySet())
+                    editingTabId = null
+                    scope.launch { pagerState.scrollToPage(0) }
+                }
+            }
+            // 标签栏是一行可横滑的容器，标签几乎总是排满整行（默认 20 个、每个 48dp 起），
+            // 没有可靠的空白可长按：恢复入口就放在这张卡里，只在真有隐藏项时出现。
+            if (hiddenCategories.isNotEmpty()) {
+                SymbolTabActionPill(
+                    label = "恢复隐藏的标签（${hiddenCategories.size}）",
+                    enabled = true,
+                    textColor = cardColors.text,
+                    modifier = Modifier.fillMaxWidth().testTag("symbol-tab-restore-list"),
+                ) {
+                    onHapticFeedback?.invoke()
+                    editingTabId = null
+                    showingHiddenTabs = true
+                }
+            }
+        }
     }
     }
     }
@@ -471,11 +702,87 @@ private fun SymbolButton(
     }
 }
 
+/**
+ * 分类标签弹卡的外框：遮罩、圆角、阴影、取色、点外关闭，编辑卡和「已隐藏的标签」清单共用这一套。
+ * 内容拿到的取色与遮罩层高度也是同一份：清单据此限高，不会把卡片顶出键盘。
+ */
+@Composable
+private fun SymbolTabCard(
+    tag: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.(cardColors: KeyboardCardColors, availableHeight: Dp) -> Unit,
+) {
+    val cardColors = keyboardCardColors()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(cardColors.scrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        val availableHeight = maxHeight
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(.86f)
+                .widthIn(max = 300.dp)
+                .shadow(8.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardColors.card)
+                // 点卡片本身不算点外面。
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            content(cardColors, availableHeight)
+        }
+    }
+}
+
+@Composable
+private fun SymbolTabActionPill(
+    label: String,
+    enabled: Boolean,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(textColor.copy(alpha = if (enabled) 0.08f else 0.04f))
+            // 不可用时也吃掉点按：漏给底下的遮罩会把卡片关掉。
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { if (enabled) onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = textColor.copy(alpha = if (enabled) 1f else 0.35f),
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 private fun SymbolCategoryTab(
     name: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     backgroundColor: Color,
     textColor: Color,
     selectedBackgroundColor: Color,
@@ -491,7 +798,10 @@ private fun SymbolCategoryTab(
                 role = Role.Tab
                 onClick { onClick(); true }
             }
-            .tolerantClick(showRipple = false, interactionSource = interactionSource, onClick = onClick)
+            .tolerantClick(showRipple = false, interactionSource = interactionSource,
+                // 分类标签不是按键：按得久一点才弹编辑卡，免得只是按住看符号就弹出来。
+                longPressTimeoutMillis = SYMBOL_TAB_LONG_PRESS_MS,
+                onLongClick = onLongClick, onClick = onClick)
             .background(if (LocalKeyboardInputPreferences.current.keyHighlightEnabled && pressed) lerp(fill, textColor, .15f) else fill),
         contentAlignment = Alignment.Center,
     ) {

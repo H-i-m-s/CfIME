@@ -34,6 +34,7 @@ import androidx.compose.material.icons.twotone.FiberManualRecord
 import androidx.compose.material.icons.twotone.History
 import androidx.compose.material.icons.twotone.Lock
 import androidx.compose.material.icons.twotone.NotInterested
+import androidx.compose.material.icons.twotone.School
 import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material.icons.twotone.VisibilityOff
 import androidx.compose.material3.Button
@@ -169,6 +170,27 @@ fun SmartPredictionSettingsContent(
                             )
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    // 「个人联想学习」（默认开）：和上面那个总开关是两个层次——总开关关掉整块联想都不出；
+                    // 这个关掉联想照出，只是不再把新打的词学进个人联想与个人词频，已学到的照常出、照常参与排序。
+                    var associationLearning by remember {
+                        mutableStateOf(SettingsPreferences.isPersonalAssociationLearningEnabled(context))
+                    }
+                    SettingsToggleItem(
+                        icon = Icons.TwoTone.School,
+                        title = "个人联想学习",
+                        subtitle = "把新打的词学进个人联想与个人词频；关掉只是不再学新的，已学到的照常出",
+                        checked = associationLearning,
+                        onCheckedChange = {
+                            associationLearning = it
+                            SettingsPreferences.setPersonalAssociationLearningEnabled(context, it)
+                        },
+                        lockMessage = if (uiState.isEnabled) null else "智能联想关着时不需要",
+                    )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 16.dp),
                         thickness = 0.5.dp,

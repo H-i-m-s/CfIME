@@ -86,7 +86,8 @@ object SpellingPatches {
         EN("en_eng", "en 和 eng", "chen 也出“成”，cheng 也出“陈”", listOf("derive/eng$/en/", "derive/en$/eng/")),
         IN("in_ing", "in 和 ing", "xin 也出“星”，xing 也出“新”", listOf("derive/ing$/in/", "derive/in$/ing/")),
         IAN("ian_iang", "ian 和 iang", "xian 也出“想”，xiang 也出“先”", listOf("derive/iang$/ian/", "derive/ian$/iang/")),
-        UAN("uan_uang", "uan 和 uang", "zhuan 也出“装”，zhuang 也出“专”", listOf("derive/uang$/uan/", "derive/uan$/uang/"));
+        UAN("uan_uang", "uan 和 uang", "zhuan 也出“装”，zhuang 也出“专”", listOf("derive/uang$/uan/", "derive/uan$/uang/")),
+        UV("u_v", "u 和 ü", "lu 也出“绿”，lv 也出“路”（含 nu / nv）", listOf("derive/^([nl])v$/\$1u/", "derive/^([nl])u$/\$1v/"));
 
         private val replacements = rules.map { rule ->
             val (_, pattern, replacement) = rule.split('/')

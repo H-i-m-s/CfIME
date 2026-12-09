@@ -19,9 +19,10 @@ internal fun candidateQwertyGeometry(
     fourteenKey: Boolean,
     custom: Boolean,
     split: Boolean,
+    compact: Boolean = false,
 ): CandidateQwertyGeometry {
     val columns = letterKeyboardColumns(rows, fourteenKey)
-    val bottom = letterKeyboardBottomRow(rows, fourteenKey)
+    val bottom = letterKeyboardBottomRow(rows, fourteenKey, compact)
     val right = if (split) .45f * 1.2f / 5.2f else bottom.enter / bottom.total
     return CandidateQwertyGeometry(columns, split,
         modeFraction = if (split) .16f else bottom.mode / bottom.total,

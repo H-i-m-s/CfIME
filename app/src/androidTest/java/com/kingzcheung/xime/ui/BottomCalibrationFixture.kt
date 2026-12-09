@@ -7,6 +7,7 @@ package com.kingzcheung.xime.ui
  */
 internal val bottomCalibrationFixtureKeys = listOf(
     "keyboard_bottom_padding_dp", "keyboard_bottom_lowering_dp", "keyboard_bottom_edge_lowering_dp",
+    "keyboard_bottom_system_height_dp", "keyboard_bottom_system_height_measured_dp",
 ).flatMap { listOf(it, "$it@portrait", "$it@landscape") } + listOf(
     "keyboard_bottom_lowering_limit_dp", "keyboard_bottom_position", "edge_to_edge_keyboard",
 )

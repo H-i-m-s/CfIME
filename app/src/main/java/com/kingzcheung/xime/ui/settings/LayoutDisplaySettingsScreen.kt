@@ -28,6 +28,7 @@ import androidx.compose.material.icons.twotone.FormatBold
 import androidx.compose.material.icons.twotone.FormatColorFill
 import androidx.compose.material.icons.twotone.AspectRatio
 import androidx.compose.material.icons.twotone.DataObject
+import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material.icons.twotone.RecordVoiceOver
 import androidx.compose.material.icons.twotone.Spellcheck
 import androidx.compose.material.icons.twotone.EmojiSymbols
@@ -220,6 +221,14 @@ private fun LayoutDisplayPage(
                         "数字后输入「。」「，」「、」先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角",
                         checked = digitSmartPunctuation, onCheckedChange = {
                             digitSmartPunctuation = it; SettingsPreferences.setDigitSmartPunctuationEnabled(context, it)
+                        })
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    var smartPunctuation by remember { mutableStateOf(com.kingzcheung.xime.service.SmartPunctuation.isEnabled(context)) }
+                    SettingsToggleItem(Icons.TwoTone.Translate, "智能标点",
+                        "数字或英文字母后的标点按半角上屏，接着打汉字再改回全角",
+                        checked = smartPunctuation, onCheckedChange = {
+                            smartPunctuation = it
+                            com.kingzcheung.xime.service.SmartPunctuation.setEnabled(context, it)
                         })
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     var symbolReturn by remember { mutableStateOf(SettingsPreferences.isSymbolReturnAfterPickEnabled(context)) }
@@ -997,10 +1006,21 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     val context = LocalContext.current
     var bottomPosition by remember(context) { mutableStateOf(SettingsPreferences.keyboardBottomPosition(context)) }
     var adjustment by remember(context) { mutableIntStateOf(SettingsPreferences.getKeyboardBottomAdjustmentDp(context)) }
+    // 手填的系统手势条高度（0 = 没填）与键盘量到的值分开记，量到的值只用来显示和当滑条的起点。
+    var systemHeight by remember(context) {
+        mutableIntStateOf(SettingsPreferences.getKeyboardBottomSystemHeightDp(context) ?: 0)
+    }
+    var measuredSystemHeight by remember(context) {
+        mutableIntStateOf(SettingsPreferences.getKeyboardBottomMeasuredSystemHeightDp(context) ?: 0)
+    }
     var diagnostic by remember(context) { mutableStateOf(SettingsPreferences.getKeyboardBottomDiagnostic(context)) }
     var bottomLiftActions by remember(context) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
             .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true))
+    }
+    var bottomLiftCompactBottomRow by remember(context) {
+        mutableStateOf(SettingsPreferences.getPrefsPublic(context)
+            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false))
     }
     var bottomLiftLeftAction by remember(context) {
         mutableStateOf(BottomLiftAction.fromId(
@@ -1027,10 +1047,18 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
                 bottomPosition = SettingsPreferences.keyboardBottomPosition(context)
                 adjustment = SettingsPreferences.getKeyboardBottomAdjustmentDp(context)
                 diagnostic = SettingsPreferences.getKeyboardBottomDiagnostic(context)
+                systemHeight = SettingsPreferences.getKeyboardBottomSystemHeightDp(context) ?: 0
+            }
+            // 键盘量到新的系统手势条高度会写一次，这一页跟着换当前值。
+            if (key?.startsWith(SettingsPreferences.KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP) == true) {
+                measuredSystemHeight = SettingsPreferences.getKeyboardBottomMeasuredSystemHeightDp(context) ?: 0
             }
             // 留白按钮的开关与左右功能可能在别处改（恢复备份、性能项），这一页跟着刷新。
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
                 bottomLiftActions = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true)
+            }
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY) {
+                bottomLiftCompactBottomRow = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false)
             }
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY) {
                 bottomLiftLeftAction = BottomLiftAction.fromId(
@@ -1089,8 +1117,19 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             }
             TextButton(onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
                 modifier = Modifier.testTag("bottom-calibration-reset"),
-                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0) { Text("恢复默认") }
+                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0 || systemHeight > 0) { Text("恢复默认") }
         }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        BottomSystemHeightSettings(
+            value = systemHeight,
+            measured = measuredSystemHeight,
+            onChange = { systemHeight = it },
+            onCommit = { SettingsPreferences.setKeyboardBottomSystemHeightDp(context, systemHeight) },
+            onReset = {
+                SettingsPreferences.clearKeyboardBottomSystemHeightDp(context)
+                systemHeight = 0
+            },
+        )
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         Row(Modifier.fillMaxWidth()
             .settingsSearchAnchor("底部留白快捷按钮", bleed = 16.dp, bleedVertical = 6.dp)
@@ -1151,6 +1190,40 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
                         }
                     }
                     editor.apply()
+                },
+            )
+        }
+        HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+        Row(Modifier.fillMaxWidth()
+            .settingsSearchAnchor("紧凑一行", bleed = 16.dp, bleedVertical = 6.dp)
+            .padding(start = 32.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("紧凑一行", style = MaterialTheme.typography.titleSmall)
+                // 紧凑一行会隐掉主键盘底排的切换中英文键：留白左右都没设「语言切换」时把这句话写成警告色。
+                val hasBottomLiftLanguage = bottomLiftLeftAction == BottomLiftAction.LANGUAGE ||
+                    bottomLiftRightAction == BottomLiftAction.LANGUAGE
+                Text(
+                    if (hasBottomLiftLanguage)
+                        "底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长"
+                    else
+                        "注意：当前留白左右按钮均未设为「语言切换」，开启此项后会隐去主键盘底排的切换中英文键，请确认已保留其他切换入口",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasBottomLiftLanguage) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                )
+                // 它是上面那个开关的子项：母开关关着时不生效，写明原因（同其他被锁住的项）。
+                if (!bottomLiftActions) SettingsLockNote("打开「底部留白快捷按钮」后可用")
+            }
+            Switch(
+                checked = bottomLiftCompactBottomRow && bottomLiftActions,
+                enabled = bottomLiftActions,
+                colors = settingsSwitchColors(),
+                modifier = Modifier.testTag("bottom-lift-compact-bottom-row-switch"),
+                onCheckedChange = { enabled ->
+                    SettingsPreferences.getPrefsPublic(context).edit()
+                        .putBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, enabled)
+                        .apply()
+                    bottomLiftCompactBottomRow = enabled
                 },
             )
         }
@@ -1558,6 +1631,52 @@ private fun BottomLiftSidePaddingSlider(
             Text("靠中间 96", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * 系统手势条高度：手机在键盘底下留的那条（手势条，或系统画的切换输入法 / 收起键盘按钮）有多高。
+ * 量得不准的机型在这里手填一个值，键盘按它兜底；不填时用键盘量到的值（[measured]）。
+ */
+@Composable
+private fun BottomSystemHeightSettings(
+    value: Int,
+    measured: Int,
+    onChange: (Int) -> Unit,
+    onCommit: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val min = SettingsPreferences.KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP
+    val max = SettingsPreferences.KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP
+    Column(Modifier.fillMaxWidth().settingsSearchAnchor("系统手势条高度", bleed = 16.dp, bleedVertical = 6.dp)
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("系统手势条高度", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        value > 0 -> "$value dp"
+                        measured > 0 -> "跟随系统（量到 $measured dp）"
+                        else -> "跟随系统"
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("bottom-system-height-value"),
+                )
+            }
+            TextButton(onClick = onReset, enabled = value > 0,
+                modifier = Modifier.testTag("bottom-system-height-reset")) { Text("恢复默认") }
+        }
+        Text("键盘底下留给系统手势条的高度，量得不准时改这里；不填按量到的值",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            value = (if (value > 0) value else measured).coerceIn(min, max).toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(min, max)) },
+            onValueChangeFinished = onCommit,
+            valueRange = min.toFloat()..max.toFloat(),
+            // 1–80 逐 1dp：中间的档数是「跨度 − 1」。
+            steps = max - min - 1,
+            modifier = Modifier.testTag("bottom-system-height-slider"),
+        )
     }
 }
 

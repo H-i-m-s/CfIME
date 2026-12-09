@@ -56,6 +56,7 @@ class SettingsRoundTripTest {
         Case("按下振动强度", 200, 80, S::setVibrationPressAmplitude, S::getVibrationPressAmplitude),
         Case("长按振动强度", 180, 90, S::setVibrationLongPressAmplitude, S::getVibrationLongPressAmplitude),
         Case("智能联想", false, true, S::setSmartPredictionEnabled, S::isSmartPredictionEnabled),
+        Case("个人联想学习", true, false, S::setPersonalAssociationLearningEnabled, S::isPersonalAssociationLearningEnabled),
         Case("空格上屏后联想", false, true, S::setSpaceCommitAssociationEnabled, S::isSpaceCommitAssociationEnabled),
         Case("单字联想", true, false, S::setAssociationSingleMode, S::isSingleAssociationMode),
         Case("退格直接删字", true, false, S::setDeleteSkipsAssociation, S::isDeleteSkipsAssociation),

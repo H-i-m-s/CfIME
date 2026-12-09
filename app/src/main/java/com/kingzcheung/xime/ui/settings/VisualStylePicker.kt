@@ -27,6 +27,8 @@ import com.kingzcheung.xime.ui.theme.MaterialLevel
 import com.kingzcheung.xime.ui.theme.VisualStyle
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.KeyShape
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
+import com.kingzcheung.xime.ui.keyboard.candidateDividerColor
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.visualEnvironment
@@ -87,9 +89,10 @@ internal fun VisualStylePicker(selected: VisualStyle, onSelect: (VisualStyle) ->
 
 /**
  * Key corners: one preview of real-size keys in the current material and colours, and a slider under it (11-11: four
- * cards with the same two keys were redundant). The slider has exactly the four stored shapes as stops, ordered by
- * radius, so nothing is stored differently and an upgraded keyboard keeps its look. Dragging only moves the preview;
- * the choice is saved on release, so the keyboard theme is not reloaded on every step.
+ * cards with the same two keys were redundant). The slider has one stop per stored shape, the four corner shapes in
+ * radius order plus the two seamless ones appended, so nothing is stored differently and an upgraded keyboard keeps its
+ * look. Dragging only moves the preview; the choice is saved on release, so the keyboard theme is not reloaded on every
+ * step.
  */
 @Composable
 internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
@@ -103,7 +106,12 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
     Column(Modifier.settingsSearchAnchor("按键形状", bleed = 6.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("按键形状：${shown.title}", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary)
-        Text("所有布局的按键一起改。",
+        Text(
+            when (shown) {
+                KeyShape.BORDERLESS -> "所有按键无间距、无边框，连成一片。"
+                KeyShape.DIVIDER_GRID -> "所有按键无间距拼接，仅保留细分割框。"
+                else -> "所有布局的按键一起改。"
+            },
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val palette = MaterialTheme.colorScheme
         val surface = keyboard?.background ?: palette.surface
@@ -111,15 +119,22 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
         val key = keyboard?.key ?: palette.surfaceContainerHigh
         val ink = keyboard?.text ?: palette.onSurface
         val radius = shown.radius(configured).dp
+        // 无间距键帽：预览里的键间留白去掉，键块贴合，和键盘上一致。
+        val keyGap = if (shown.isSeamless) 0.dp else 5.dp
         val cardShape = RoundedCornerShape(16.dp)
         CompositionLocalProvider(LocalMaterialPalette provides MaterialPalette(surface, accent)) {
             Row(Modifier.fillMaxWidth().testTag("key-shape-preview").clip(cardShape).background(surface)
                 .visualEnvironment(style).border(1.dp, accent.copy(alpha = .24f), cardShape).padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(keyGap)) {
                 listOf("A", "S", "D", "F").forEach { label ->
+                    val keySurface = when {
+                        shown.isBorderless -> Modifier
+                        shown.hasDividerFrame -> Modifier.keyDividerFrame(candidateDividerColor(ink))
+                        else -> Modifier.visualMaterial(style, radius)
+                    }
                     Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(radius))
                         .background(key)
-                        .visualMaterial(style, radius), contentAlignment = Alignment.Center) {
+                        .then(keySurface), contentAlignment = Alignment.Center) {
                         Text(label, color = ink, fontSize = 16.sp)
                     }
                 }
@@ -143,5 +158,6 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
     }
 }
 
-/** Slider stops from square to round. Same four stored shapes as before; only the order on screen is by radius. */
-internal val KEY_SHAPE_SLIDER_STOPS = listOf(KeyShape.SHARP, KeyShape.SQUARE, KeyShape.ROUNDED, KeyShape.ROUNDER)
+/** Slider stops: the four corner shapes ordered by radius, then the two seamless shapes. Existing stops keep their position. */
+internal val KEY_SHAPE_SLIDER_STOPS = listOf(KeyShape.SHARP, KeyShape.SQUARE, KeyShape.ROUNDED, KeyShape.ROUNDER,
+    KeyShape.BORDERLESS, KeyShape.DIVIDER_GRID)

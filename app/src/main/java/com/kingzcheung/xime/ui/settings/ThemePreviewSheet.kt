@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.settings
 
 import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
@@ -72,6 +73,7 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyCornerRadius
 import com.kingzcheung.xime.ui.keyboard.crispShadowColor
+import com.kingzcheung.xime.ui.keyboard.candidateDividerColor
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.keyboardBackground
@@ -311,6 +313,11 @@ internal fun ThemeKeyboardPreview(
     val context = LocalContext.current
     val candidateTextSize = SettingsPreferences.getCandidateTextSize(context)
 
+    // 无间距键帽（无框、分割框）：预览里的键缝与键帽内缩一并去掉，键块贴合。
+    val seamless = KeyShapes.current.isSeamless
+    val keyGap = if (seamless) 0.dp else 4.dp
+    val keyPad = if (seamless) Modifier else Modifier.padding(0.5.dp, 2.dp)
+
     val cornerRadius = KeysConfigHelper.getKeyboardKeyConfig().cornerRadius.dp
 
     CompositionLocalProvider(
@@ -324,7 +331,8 @@ internal fun ThemeKeyboardPreview(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                    .padding(start = if (seamless) 0.dp else 4.dp, end = if (seamless) 0.dp else 4.dp,
+                        bottom = if (seamless) 0.dp else 8.dp),
             ) {
                 // 主题预览只有 50dp 高，字号最多按 22sp 画（候选栏放大见 candidateBarTextSp）。
                 CandidateBarPreview(accent, candidateTextColor, selectedTextColor,
@@ -337,7 +345,7 @@ internal fun ThemeKeyboardPreview(
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(keyGap),
                         ) {
                             QWERTY_ROW0.forEach { key ->
                                 PreviewKey(
@@ -345,7 +353,7 @@ internal fun ThemeKeyboardPreview(
                                     keyColor,
                                     textColor,
                                     1f,
-                                    extraModifier = Modifier.padding(0.5.dp, 2.dp)
+                                    extraModifier = keyPad
                                 )
                             }
                         }
@@ -354,8 +362,8 @@ internal fun ThemeKeyboardPreview(
                     // Row 2: ASDFGHJKL
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = if (seamless) 0.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(keyGap),
                         ) {
                             QWERTY_ROW1.forEach { key ->
                                 PreviewKey(
@@ -363,7 +371,7 @@ internal fun ThemeKeyboardPreview(
                                     keyColor,
                                     textColor,
                                     1f,
-                                    extraModifier = Modifier.padding(0.5.dp, 2.dp)
+                                    extraModifier = keyPad
                                 )
                             }
                         }
@@ -375,20 +383,20 @@ internal fun ThemeKeyboardPreview(
                             .weight(1f)
                             .fillMaxWidth()
                             .fillMaxHeight(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(keyGap),
                     ) {
                         PreviewKey(
                             label = "",
                             icon = rememberVectorPainter(com.kingzcheung.xime.ui.keyboard.ShiftKeyIcons.Off),
                             color = specialKeyColor, textColor = specialTextColor, weight = 1.4f,
-                            extraModifier = Modifier.padding(0.5.dp, 2.dp)
+                            extraModifier = keyPad
                         )
 
                         Row(
                             modifier = Modifier
                                 .weight(7f)
                                 .fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(keyGap),
                         ) {
                             QWERTY_ROW2.forEach { key ->
                                 PreviewKey(
@@ -396,7 +404,7 @@ internal fun ThemeKeyboardPreview(
                                     keyColor,
                                     textColor,
                                     1f,
-                                    extraModifier = Modifier.padding(0.5.dp, 2.dp)
+                                    extraModifier = keyPad
                                 )
                             }
                         }
@@ -405,7 +413,7 @@ internal fun ThemeKeyboardPreview(
                             label = "",
                             icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
                             color = specialKeyColor, textColor = specialTextColor, weight = 1.4f,
-                            extraModifier = Modifier.padding(0.5.dp, 2.dp)
+                            extraModifier = keyPad
                         )
                     }
 
@@ -415,9 +423,8 @@ internal fun ThemeKeyboardPreview(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(keyGap),
                     ) {
-                        val keyPad = Modifier.padding(0.5.dp, 2.dp)
                         PreviewKey("!@#", specialKeyColor, specialTextColor, bottom.mode, extraModifier = keyPad)
                         PreviewKey("123", specialKeyColor, specialTextColor, bottom.mode, extraModifier = keyPad)
                         PreviewKey("，", keyColor, textColor, bottom.punctuation, extraModifier = keyPad)
@@ -511,7 +518,7 @@ private fun RowScope.PreviewKey(
     val shadow = KeysConfigHelper.getKeyboardShadow()
     val density = LocalDensity.current
     val shadowModifier = remember(shadow, KeyShapes.current, density, color, glass.enabled) {
-        if (shadow.enabled && !glass.enabled) {
+        if (shadow.enabled && !glass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadow.elevation.dp.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadow.shapeRadius).dp.toPx() }
             Modifier.drawBehind {
@@ -532,7 +539,9 @@ private fun RowScope.PreviewKey(
             .fillMaxWidth()
             .then(shadowModifier)
             .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-            .background(frostedKeyColor(color, textColor, glass)),
+            .background(frostedKeyColor(color, textColor, glass))
+            .then(if (KeyShapes.current.hasDividerFrame)
+                Modifier.keyDividerFrame(candidateDividerColor(textColor)) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {

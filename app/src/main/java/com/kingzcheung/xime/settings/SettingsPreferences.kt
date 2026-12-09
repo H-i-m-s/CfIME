@@ -142,6 +142,8 @@ object SettingsPreferences {
     private const val KEY_KEYBOARD_THEME = "keyboard_theme"
     
     const val KEY_SMART_PREDICTION_ENABLED = "smart_prediction_enabled"
+    /** 个人联想学习（默认开）：关掉只停止学新词，已学到的照常出，见 isPersonalAssociationLearningEnabled。 */
+    const val KEY_PERSONAL_ASSOCIATION_LEARNING = "personal_association_learning"
     /** 候选按前文排序（默认开）：26 键、双拼、14 键用光标前的文字排序，见 isCandidateLeftContextEnabled。 */
     const val KEY_CANDIDATE_LEFT_CONTEXT = "cyime_candidate_left_context"
     /** 候选随选择调整（默认开）：同上文下常选的词提前，见 isCandidateSelectionBiasEnabled。 */
@@ -536,6 +538,15 @@ object SettingsPreferences {
 
     const val KEY_INCOGNITO = "incognito_mode"
     private const val KEY_INCOGNITO_INSTALL = "incognito_initialized_install"
+    const val KEY_INCOGNITO_SKIP_CONFIRM = "incognito_skip_confirm"
+
+    /** 开无痕的确认卡上勾过「下次不再提示」：点无痕直接开，不再弹卡。 */
+    fun shouldSkipIncognitoConfirm(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_INCOGNITO_SKIP_CONFIRM, false)
+
+    fun setSkipIncognitoConfirm(context: Context, skip: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_INCOGNITO_SKIP_CONFIRM, skip).apply()
+    }
 
     /** 每次换版本都从关闭开始；同版本重启保留手动选择。 */
     internal fun initializeIncognitoForVersion(context: Context, versionCode: Int) {
@@ -1301,6 +1312,19 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_CHINESE_PREDICTION, enabled).apply()
     }
 
+    /**
+     * 个人联想学习（默认开）：打字时把新打的词学进个人联想与个人词频。关掉只停止学习新的，已经学到的
+     * 照常读、照常参与排序。与 [isSmartPredictionEnabled] 不是一个层次：那个关掉整块联想都不出，这个关掉
+     * 联想照出，只是不再学。
+     */
+    fun isPersonalAssociationLearningEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, true)
+    }
+
+    fun setPersonalAssociationLearningEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, enabled).apply()
+    }
+
     fun isDirectWordCompletionEnabled(context: Context): Boolean {
         val prefs = getPrefs(context)
         if (prefs.contains(KEY_DIRECT_COMPLETION)) return prefs.getBoolean(KEY_DIRECT_COMPLETION, true)
@@ -1813,10 +1837,11 @@ object SettingsPreferences {
     private const val BOTTOM_PORTRAIT_SUFFIX = "@portrait"
     private const val BOTTOM_LANDSCAPE_SUFFIX = "@landscape"
 
-    /** 改的是底部留白或调低（哪个方向都算）：键盘和设置页要重新量。 */
+    /** 改的是底部留白、调低或手填的系统手势条高度（哪个方向都算）：键盘和设置页要重新量。 */
     internal fun isBottomCalibrationKey(key: String?): Boolean =
         when (key?.removeSuffix(BOTTOM_PORTRAIT_SUFFIX)?.removeSuffix(BOTTOM_LANDSCAPE_SUFFIX)) {
-            KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP, KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP -> true
+            KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP, KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP,
+            KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP -> true
             else -> false
         }
 
@@ -1876,6 +1901,48 @@ object SettingsPreferences {
             getPrefs(context).edit().putInt(KEY_KEYBOARD_BOTTOM_LOWERING_LIMIT_DP, value).apply()
     }
 
+    /**
+     * 系统手势条高度（1–80 dp，横竖屏分开）：键盘底下给系统的手势条、切换输入法按钮留多高。
+     * 用户在「底部留白校准」里填过就以填的为准；没填为 null，键盘照旧用自己量到的值（
+     * [KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP]）。两个值分开存，键盘每次量到新值也不会盖掉用户填的。
+     */
+    internal const val KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP = "keyboard_bottom_system_height_dp"
+    internal const val KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP = 1
+    internal const val KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP = 80
+
+    internal fun getKeyboardBottomSystemHeightDp(context: Context): Int? =
+        getPrefs(context).getInt(KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP + bottomOrientationSuffix(context), -1)
+            .takeIf { it in KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP..KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP }
+
+    /** 只写当前方向；值没变不写。 */
+    internal fun setKeyboardBottomSystemHeightDp(context: Context, heightDp: Int) {
+        val value = heightDp.coerceIn(KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP, KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP)
+        if (getKeyboardBottomSystemHeightDp(context) != value)
+            getPrefs(context).edit()
+                .putInt(KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP + bottomOrientationSuffix(context), value).apply()
+    }
+
+    /** 清掉当前方向填的系统手势条高度，键盘回到量到的值。 */
+    internal fun clearKeyboardBottomSystemHeightDp(context: Context) {
+        val key = KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP + bottomOrientationSuffix(context)
+        if (getPrefs(context).contains(key)) getPrefs(context).edit().remove(key).apply()
+    }
+
+    /** 键盘上次量到的系统手势条高度（系统建议值与系统里那条按钮条取大，按当前方向）；没量过为 null。 */
+    internal const val KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP = "keyboard_bottom_system_height_measured_dp"
+
+    internal fun getKeyboardBottomMeasuredSystemHeightDp(context: Context): Int? =
+        getPrefs(context).getInt(KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP + bottomOrientationSuffix(context), -1)
+            .takeIf { it >= KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP }
+
+    /** 键盘量到新的高度才写一次；值没变不写，免得每次 insets 回调都触发设置页刷新。 */
+    internal fun setKeyboardBottomMeasuredSystemHeightDp(context: Context, heightDp: Int) {
+        val value = heightDp.coerceIn(KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MIN_DP, KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MAX_DP)
+        if (getKeyboardBottomMeasuredSystemHeightDp(context) != value)
+            getPrefs(context).edit()
+                .putInt(KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_MEASURED_DP + bottomOrientationSuffix(context), value).apply()
+    }
+
     /** 键盘上次量到的底部诊断行（[com.kingzcheung.xime.service.bottomNavDiagnostic]），设置页显示；没量过为 null。 */
     internal const val KEY_KEYBOARD_BOTTOM_DIAGNOSTIC = "keyboard_bottom_diagnostic"
 
@@ -1889,10 +1956,12 @@ object SettingsPreferences {
     }
 
     internal fun resetKeyboardBottomCalibration(context: Context) {
-        // 恢复默认：「底部位置」回到自动，留白和调低清零（贴底开关只为旧版本兼容一起写成开）。
+        // 恢复默认：「底部位置」回到自动，留白、调低、手填的系统手势条高度清零（贴底开关只为旧版本兼容一起写成开）。
+        // 量到的系统手势条高度留着，它不是用户的选择。
         getPrefs(context).edit().putBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, true)
             .putString(KEY_KEYBOARD_BOTTOM_POSITION, KeyboardBottomPosition.AUTO.name).apply {
-                for (key in listOf(KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP, KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP))
+                for (key in listOf(KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP,
+                    KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP, KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP))
                     for (suffix in listOf("", BOTTOM_PORTRAIT_SUFFIX, BOTTOM_LANDSCAPE_SUFFIX)) remove(key + suffix)
             }.apply()
     }

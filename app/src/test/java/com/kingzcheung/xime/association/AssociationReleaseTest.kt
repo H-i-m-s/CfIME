@@ -30,6 +30,7 @@ class AssociationReleaseTest {
         val prefs = mock<SharedPreferences>()
         whenever(ctx.getSharedPreferences("kime_settings", Context.MODE_PRIVATE)).thenReturn(prefs)
         whenever(prefs.getBoolean(SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, true)).thenReturn(true)
+        whenever(prefs.getBoolean(SettingsPreferences.KEY_PERSONAL_ASSOCIATION_LEARNING, true)).thenReturn(true)
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
         val bytes = ByteArrayOutputStream().apply {
@@ -58,7 +59,7 @@ class AssociationReleaseTest {
             whenever(prefs.getBoolean(SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, true)).thenReturn(true)
             assertTrue(AssociationManager.initialize(ctx))
             assertEquals("天", AssociationManager.predict("今").first().text)
-            AssociationManager.recordInput("银河")
+            AssociationManager.recordInput(ctx, "银河")
             val personal = AssociationManager.learningData(ctx)
             assertTrue(personal.bigrams.any { it.tokens == listOf("银", "河") })
             AssociationManager.release()

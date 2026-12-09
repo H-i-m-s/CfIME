@@ -18,7 +18,9 @@ class VolcengineSpeechApiTest {
     @Test fun twoPassIsLimitedToTheOfficialAsyncRoute() {
         val official = "openspeech.bytedance.com"
         val path = "/api/v3/sauc/bigmodel_async"
-        val request = api.requestJson(api.optionsForEndpoint(api.endpoint("https://$official:443$path/?test=1"))).getJSONObject("request")
+        // 口语顺滑（enable_ddc）是本地的独立开关，除极速版外都发；这一条只看二遍参数，先把它关掉。
+        val request = api.requestJson(api.optionsForEndpoint(api.endpoint("https://$official:443$path/?test=1"), enableDdc = false))
+            .getJSONObject("request")
         assertTrue(request.getBoolean("enable_nonstream"))
         assertEquals(800, request.getInt("end_window_size"))
         assertTrue(request.getBoolean("show_utterances"))

@@ -39,6 +39,9 @@ class NumberRowLongPressTest {
 
     private fun show() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        // 同目录其他渲染测试都先初始化字体：AppFonts 是进程内单例，前面没有别的测试碰过它时
+        // assetManager 还是空的，键帽取字体会直接报未初始化。
+        AppFonts.initialize(app)
         KeysConfigHelper.loadConfig(app)
         com.kingzcheung.xime.ui.theme.KeyboardThemes.initFromConfig(app)
         rule.setContent {

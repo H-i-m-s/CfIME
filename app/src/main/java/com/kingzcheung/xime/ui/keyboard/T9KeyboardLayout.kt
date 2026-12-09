@@ -107,6 +107,7 @@ import kotlinx.coroutines.launch
  *   第2行：GHI(4) | JKL(5) | MNO(6) | 重输
  *   第3行：PQRS(7) | TUV(8) | WXYZ(9) | 0
  *   第4行：符 | 123 | 空格(显示方案名) | 中/En(地球图标) | 发送
+ *   辅助码开着、正在打拼音时最后一行的「符」换成「辅」（补码时「辅✓」并高亮，再点收起，见 [T9ModeOrAuxKey]）。
  * - 按住左下角 !@# 当 Ctrl（同 26 键，用户 11-03）：1 关闭 2 刷新 3 重做 4 全选 5 剪切 6 查找 7 撤销 8 复制 9 粘贴，
  *   回车 = Ctrl+回车（发送）。数字键对应的字母见 [com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter]。
  */
@@ -544,6 +545,7 @@ private fun T9KeyboardContent(
     ) {
         T9LeftColumn(
             inputProfile = uiState.inputProfile,
+            isAsciiMode = uiState.isAsciiMode,
             controller = controller,
             callbacks = callbacks,
             candidateState = candidateState,
@@ -619,6 +621,7 @@ private fun T9KeyboardContent(
 @Composable
 private fun RowScope.T9LeftColumn(
     inputProfile: InputProfile,
+    isAsciiMode: Boolean,
     controller: T9InputController,
     callbacks: KeyboardCallbacks,
     candidateState: State<CandidateState>,
@@ -736,9 +739,12 @@ private fun RowScope.T9LeftColumn(
             }
         }
 
-        KeyboardModeKey(
+        T9ModeOrAuxKey(
             // 「123 和 !@# 对调」：左列和底排两个模式键跟主键盘一样按 modeSlotOrder 排。
             slot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[0],
+            candidateState = candidateState,
+            inputProfile = inputProfile,
+            isAsciiMode = isAsciiMode,
             onKeyPress = onKeyPress,
             backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
             modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
@@ -746,6 +752,60 @@ private fun RowScope.T9LeftColumn(
             ctrlTargets = ctrlTargets, onCtrlShortcut = onCtrlShortcut,
         )
     }
+}
+
+/**
+ * 九键左栏最下一格（左下角）：平常是模式键（「符」或「123」，跟主键盘一样按 modeSlotOrder 排）；
+ * 统一辅助码（语言与方案 › 辅助码，默认关）开着、正在打拼音时换成「辅」，点它给刚打完的字补笔画或声调
+ * （[com.kingzcheung.xime.service.AuxCodeController]，九键进的是笔画 + 声调小键盘），补码时显示「辅✓」并高亮，再点收起。
+ * 辅助码关着、英文模式、这个方案和布局不支持时，这一格就是原来的模式键，一个像素都不变。
+ */
+@Composable
+private fun T9ModeOrAuxKey(
+    slot: Int,
+    candidateState: State<CandidateState>,
+    inputProfile: InputProfile,
+    isAsciiMode: Boolean,
+    onKeyPress: (String) -> Unit,
+    onKeyPressDown: ((String) -> Unit)?,
+    backgroundColor: Color,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    shadowEnabled: Boolean = true,
+    shadowElevation: Dp = 1.dp,
+    shadowShapeRadius: Dp = 8.dp,
+    ctrlTargets: ShiftSlideTargets,
+    onCtrlShortcut: ((Char) -> Unit)?,
+) {
+    val auxT9 = LocalKeyboardInputPreferences.current.auxCodeEnabled && !isAsciiMode &&
+        com.kingzcheung.xime.service.AuxCodeController.layoutSupports(inputProfile.scheme, inputProfile.layout.kind)
+    // 只留一个布尔：候选每变一次不重组整块键盘。
+    val auxShown by remember(candidateState) {
+        androidx.compose.runtime.derivedStateOf {
+            candidateState.value.let { it.auxCodeOpen || it.isComposing && it.inputText.isNotEmpty() }
+        }
+    }
+    if (auxT9 && auxShown) {
+        val trigger = com.kingzcheung.xime.service.AuxCodeController.KEY
+        val opened = candidateState.value.auxCodeOpen
+        KeyButton(
+            text = if (opened) "辅✓" else "辅",
+            fontSize = 16.sp,
+            onClick = { onKeyPress(trigger) },
+            onPress = { onKeyPressDown?.invoke(trigger) },
+            backgroundColor = backgroundColor, textColor = textColor,
+            isHighlighted = opened,
+            modifier = modifier.testTag("t9-aux-key"),
+            shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+        )
+    } else KeyboardModeKey(
+        slot = slot,
+        onKeyPress = onKeyPress,
+        backgroundColor = backgroundColor, textColor = textColor,
+        modifier = modifier, onKeyPressDown = onKeyPressDown,
+        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+        ctrlTargets = ctrlTargets, onCtrlShortcut = onCtrlShortcut,
+    )
 }
 
 @Composable

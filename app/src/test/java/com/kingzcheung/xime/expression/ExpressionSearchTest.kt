@@ -93,8 +93,8 @@ class ExpressionSearchTest {
             hits.map { it.tier },
         )
 
-        // 第四档只在输入全是字母数字时启用：用标签的首字母串找
-        val byInitials = ExpressionIndex.search(table, "kbd")
+        // 第四档只在输入全是字母数字时启用：用标签的首字母串找。「哭笑不得」是四个字（哭/笑/不/得），首字母串是 kxbd。
+        val byInitials = ExpressionIndex.search(table, "kxbd")
         assertEquals(listOf("😁"), byInitials.map { it.text })
         assertEquals(ExpressionTier.Initials, byInitials[0].tier)
     }

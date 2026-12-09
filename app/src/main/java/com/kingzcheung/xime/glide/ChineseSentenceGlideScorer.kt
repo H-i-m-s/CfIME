@@ -25,8 +25,12 @@ data class ChineseGlideDispatch(
 internal object ChineseSentenceGlideScorer {
     const val MAX_PREVIEW_CANDIDATES = 8
     const val MIN_PREVIEW_CANDIDATES = 3
+    /** 预演池里最多放几个双拼长句预留项。 */
+    const val MAX_LONG_RESERVED_IN_POOL = 2
     const val MAX_RIME_CANDIDATES_PER_CODE = 3
     const val MAX_GEOMETRY_SPREAD = 2.8f
+    /** 长句预留项的几何扩散门槛，比普通项宽：长句多一个字就差得多，按普通项算就根本进不来。 */
+    const val MAX_LONG_RESERVED_SPREAD = 3.6f
     const val LM_WEIGHT = 0.045f
     const val COHESION_BONUS = 0.42f
     const val INCOMPLETE_PENALTY = 3.0f
@@ -48,6 +52,47 @@ internal object ChineseSentenceGlideScorer {
         val alternativePreviews: Map<String, SentencePreview> = emptyMap(),
     )
 
+    /**
+     * 预演池：只把离最优最近的那几条编码送去 Rime 预演，总数上限 [MAX_PREVIEW_CANDIDATES]，不增加引擎调用次数。
+     * 普通项按 [MAX_GEOMETRY_SPREAD] 筛；双拼长句预留项另按更宽的 [MAX_LONG_RESERVED_SPREAD] 筛，最多取
+     * [MAX_LONG_RESERVED_IN_POOL] 个。排布顺序是普通前两项、第一个预留项、其余普通项、第二个预留项：
+     * 第一个预留项排在第 3 位，即首次提前退出检查（第 [MIN_PREVIEW_CANDIDATES] 位起）之前，否则一定被跳过。
+     */
+    internal fun buildPreviewPool(candidates: List<GlideCandidate>): List<GlideCandidate> {
+        if (candidates.size <= 1) return candidates
+        val bestRawCost = candidates.minOf { it.cost }
+        val withinSpread = candidates.filter { it.cost <= bestRawCost + MAX_GEOMETRY_SPREAD }
+            .ifEmpty { candidates.take(1) }
+        val reserved = candidates
+            .filter { it.longReserved && it.cost <= bestRawCost + MAX_LONG_RESERVED_SPREAD }
+            .sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
+            .distinctBy { it.word }
+            .take(MAX_LONG_RESERVED_IN_POOL)
+        if (reserved.isEmpty()) return withinSpread.take(MAX_PREVIEW_CANDIDATES)
+
+        val reservedWords = reserved.mapTo(HashSet(reserved.size * 2)) { it.word }
+        val normals = withinSpread.filter { it.word !in reservedWords }
+        val normalCap = (MAX_PREVIEW_CANDIDATES - reserved.size).coerceAtLeast(1)
+        val selectedNormals = normals.take(normalCap)
+
+        val pool = ArrayList<GlideCandidate>(MAX_PREVIEW_CANDIDATES)
+        val seen = HashSet<String>(MAX_PREVIEW_CANDIDATES * 2)
+        fun addUnique(c: GlideCandidate) {
+            if (pool.size < MAX_PREVIEW_CANDIDATES && seen.add(c.word)) pool += c
+        }
+        selectedNormals.take(2).forEach(::addUnique)
+        addUnique(reserved.first())
+        selectedNormals.drop(2).forEach(::addUnique)
+        reserved.drop(1).forEach(::addUnique)
+        if (pool.size < MAX_PREVIEW_CANDIDATES) {
+            for (c in withinSpread) {
+                if (pool.size >= MAX_PREVIEW_CANDIDATES) break
+                addUnique(c)
+            }
+        }
+        return pool
+    }
+
     fun rerank(
         candidates: List<GlideCandidate>,
         leftContext: String?,
@@ -63,10 +108,7 @@ internal object ChineseSentenceGlideScorer {
         }
 
         val allCodes = candidates.map { it.word }
-        val bestRawCost = candidates.minOf { it.cost }
-        val pool = candidates.filter { it.cost <= bestRawCost + MAX_GEOMETRY_SPREAD }
-            .ifEmpty { candidates.take(1) }
-            .take(MAX_PREVIEW_CANDIDATES)
+        val pool = buildPreviewPool(candidates)
 
         val leftWords = if (lm != null && !leftContext.isNullOrEmpty()) segmentWords(leftContext.trimEnd(), lm).takeLast(2) else emptyList()
         val h2Init = leftWords.getOrNull(leftWords.size - 2)?.let(lm!!::id) ?: -1

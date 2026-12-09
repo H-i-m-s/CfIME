@@ -1155,6 +1155,10 @@ private fun RowScope.T9RightColumn(
         }
         val enterText = heldEnterText(uiState.enterKeyText, ctrlTargets.ctrlFaces)
         val onEnter = { if (!ctrlTargets.ctrlEnter()) onKeyPress("enter") }
+        // 「回车发送」时长按换行（#169），和 26 键同一条 Shift+回车；合并掉 0 键的大回车也走这一条。
+        val enterNewlineOnHold = enterLongPressNewline(uiState.enterKeyText, onGestureAction?.let { action ->
+            { if (!ctrlTargets.ctrlEnter()) action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND) }
+        })
         val enterModifier = Modifier.weight(if (mergeZero) 2f else 1f).testTag("t9-enter-key")
             .onGloballyPositioned {
                 enterBounds = dragSpace.bounds(it)
@@ -1162,6 +1166,7 @@ private fun RowScope.T9RightColumn(
             }
         if (mergeZero) T9MergedEnterKey(
             text = enterText, onClick = onEnter,
+            onLongClick = enterNewlineOnHold,
             // 没在选候选时（原来 0 键点一下打 0 的时候）往角标方向滑打 0，方向和 1~9 的数字一样；
             // 关了「上下滑输入符号」就不接（同其他数字角标），0 只在数字键盘里有。
             onZero = if (!nextCandidate && LocalKeyboardInputPreferences.current.cornerSymbolInput) ({ commitDirect("0") }) else null,
@@ -1182,10 +1187,7 @@ private fun RowScope.T9RightColumn(
             shadowEnabled = shadowEnabled,
             shadowElevation = shadowElevation,
             shadowShapeRadius = shadowShapeRadius,
-            // 「回车发送」时长按换行（#169），和 26 键同一条 Shift+回车。
-            onLongClick = enterLongPressNewline(uiState.enterKeyText, onGestureAction?.let { action ->
-                { if (!ctrlTargets.ctrlEnter()) action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND) }
-            }),
+            onLongClick = enterNewlineOnHold,
         )
     }
 }

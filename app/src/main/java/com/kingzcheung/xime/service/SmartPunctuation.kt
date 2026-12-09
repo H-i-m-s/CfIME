@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.service
 
 import android.content.Context
+import android.text.SpannableStringBuilder
 import android.view.inputmethod.InputConnection
 import com.kingzcheung.xime.settings.SettingsPreferences
 
@@ -82,14 +83,16 @@ internal object SmartPunctuation {
  */
 internal fun InputConnection.commitRevertingSmartPunctuation(
     pending: SmartPunctuation.PendingRevert,
-    delivered: String,
+    delivered: CharSequence,
 ): Boolean {
     val before = runCatching { getTextBeforeCursor(pending.half.length, 0)?.toString() }.getOrNull()
     if (before != pending.half) return false
     beginBatchEdit()
     try {
         if (!deleteSurroundingText(pending.half.length, 0)) return false
-        return commitText(pending.full + delivered, 1)
+        // 拼接而不是相加：这段文本带着语言标记，用字符串相加会把标记丢掉。
+        val text = SpannableStringBuilder().append(pending.full).append(delivered)
+        return commitText(text, 1)
     } finally {
         endBatchEdit()
     }

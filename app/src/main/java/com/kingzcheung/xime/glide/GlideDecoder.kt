@@ -128,6 +128,8 @@ class GlideDecoder(
         leftContext: String? = null,
         isPreview: Boolean = false,
     ): List<GlideCandidate> {
+        // 不要候选时直接空手回去：后面的堆按「已凑够 limit 个」判提前退出，零或负数会让它去读一个空堆。
+        if (limit <= 0) return emptyList()
         if (xs.size < 2 || xs.size != ys.size) return emptyList()
         val unit = keyboard.keyUnit
         val qx = FloatArray(xs.size) { xs[it] / unit }
@@ -351,7 +353,8 @@ class GlideDecoder(
         val best = matchPhrase(qx, qy, first.word, nearby) ?: return ordered
         // 短语只有拼音，汉字仍交给 Rime；代价沿用原首选（只减一个音节顺位），最终名次由后级整句重排与语言模型决定。
         val promoted = first.copy(word = best, cost = first.cost - SYLLABLE_RANK_COST)
-        return listOf(promoted) + ordered.filterNot { it.word == best }
+        // 顶上首位，总条数不变：调用方按 limit 要几条就给几条（预览只取一条时不能变成两条）。
+        return (listOf(promoted) + ordered.filterNot { it.word == best }).take(ordered.size)
     }
 
     /** 短语复核用的整笔代价：整笔与候选都按 [PHRASE_SAMPLES] 点等距采样，词表内外各自的 32 点代价分不出一字之差。 */

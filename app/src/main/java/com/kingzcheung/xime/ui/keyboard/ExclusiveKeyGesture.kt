@@ -431,8 +431,9 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                             longPressGridShape = actions.longPressGridShape,
                             longPressCellWidth = actions.longPressCellWidth))
                     }
-                } else if (!longPressed) {
-                    // 上游 1.16.8 这里多一个 moved 条件（未过触摸阈值时不重发预览）；我们这边保持原样。
+                } else if (!longPressed && moved) {
+                    // 未越过触摸阈值时仍是 DOWN 发过的普通预览。旧指的 MOVE / UP
+                    // 再发一次会抢回新指的气泡（11-27 测试：旧指轻微一动，气泡就从句号后面那个键跳回来）。松手清理仍在 finally。
                     val hint = if (up) actions.upText else if (downSwipe) actions.downText else if (left) actions.leftText else if (right) actions.rightText else null
                     actions.onPreview(SwipeState(isSwiping = hint != null, swipeText = hint,
                         isSwipeDown = downSwipe, isPressed = !moved, pressedText = actions.text,

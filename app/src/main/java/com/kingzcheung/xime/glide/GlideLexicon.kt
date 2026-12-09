@@ -48,6 +48,8 @@ object GlideLexicon {
     @Volatile private var bigrams: EnglishBigrams? = null
     /** 英文、全拼、双拼各留一份；双拼换方案（或改了键位）时按方案内容重建。 */
     private val cached = HashMap<String, Pair<Any?, GlideDecoder>>()
+    /** 整句联合束的音节词组前缀树：按 (方案, 语言模型实例) 复用，命中另看音节表规模。 */
+    private val wordTries = HashMap<Any, Pair<Int, ChineseWordTrie>>()
 
     fun words(context: Context): List<String> = words ?: synchronized(this) {
         words ?: vocabulary(context).filter { it.length >= 2 && it.all { char -> char in 'a'..'z' } }.also { words = it }
@@ -114,6 +116,39 @@ object GlideLexicon {
     }
 
     /**
+     * 整句联合束用的音节词组前缀树：音节表与音节编号取自 [decoder]（全拼、各双拼方案各建一套，与 [chineseDecoder] 同源），
+     * 词取 glide_pinyin.txt 的编码与同一脚本生成的每编码最常用词，与词表解码同一份。
+     * 缓存按「方案 + 语言模型实例 + 音节表规模」判命中：这三样都对上时，树里预查的模型词编号才还用得着。
+     * 音节表还不存在（没传给解码器）时为空，联合束退回经典解码。须在后台线程调用。
+     */
+    private fun chineseWordTrie(
+        context: Context,
+        doublePinyin: DoublePinyinScheme?,
+        decoder: GlideDecoder,
+        lm: com.kingzcheung.xime.speech.WordLanguageModel?,
+    ): ChineseWordTrie? {
+        val syllableList = decoder.syllableList() ?: return null
+        val syllableToId = decoder.syllableToId() ?: return null
+        val key: Any = doublePinyin ?: "py"
+        val lmIdentity = System.identityHashCode(lm)
+        return synchronized(this) {
+            val hit = wordTries[key]
+            if (hit != null && hit.first == lmIdentity && hit.second.syllableStrings.size == syllableList.size) {
+                hit.second
+            } else {
+                ChineseWordTrie.build(
+                    entries = pinyin(context),
+                    words = pinyinWords(context),
+                    doublePinyin = doublePinyin,
+                    syllableList = syllableList,
+                    syllableToId = syllableToId,
+                    lm = lm,
+                ).also { wordTries[key] = lmIdentity to it }
+            }
+        }
+    }
+
+    /**
      * 抬手后的整笔识别。随包词表读不出来时（1.15.82 有人遇到 glide_pinyin.txt 找不到，一滑整个输入法闪退）
      * 不闪退：这一笔当没认出，日志只记第一次（用户 11-12）。须在后台线程调用。
      */
@@ -129,16 +164,19 @@ object GlideLexicon {
                 context.applicationContext.filesDir, bucket, keyboard) else keyboard
         if (!chinese) return@decodeOrEmpty decodeTrimmingTail(xs, ys, calibrated.keyUnit, decoder(context, calibrated)::decode)
         val decoder = chineseDecoder(context, calibrated, doublePinyin, schemaKey)
-        val times = ts?.takeIf { doublePinyin == null && it.size == xs.size }
-        val candidates = decodeTrimmingTail(xs, ys, calibrated.keyUnit) { x, y ->
-            // 兜底裁掉抬手的尾巴时，时间也只保留同一段。
-            decoder.decode(x, y, ts = if (x.size == xs.size) times else times?.copyOf(x.size))
+        val filesDir = context.applicationContext.filesDir
+        val lm = ChineseGlideContext.model(filesDir)
+        val wordTrie = chineseWordTrie(context, doublePinyin, decoder, lm)
+        val candidates = decodeTrimmingTail(xs, ys, calibrated.keyUnit, ts = ts) { x, y, times ->
+            // 联合束按时间戳算停顿与轨迹动力学：裁掉尾巴时时间按同一段一起裁。
+            decoder.decodeWithJointLm(x, y, limit = 10, ts = times,
+                wordTrie = wordTrie, lm = lm, leftContext = left)
         }
-        // 中文按前文重排（[GlideRanking]）；没有前文就不碰词组模型。
-        if (left.isNullOrEmpty() || candidates.size < 2) candidates
-        else ChineseGlideContext.model(context.applicationContext.filesDir)?.let { lm ->
+        // 联合束已经带过左文 Trigram 打分时不再叠加一次左文重排；拿不到词树或模型时照旧（[GlideRanking]）。
+        if (left.isNullOrEmpty() || candidates.size < 2 || (wordTrie != null && lm != null)) candidates
+        else lm?.let { model ->
             val wordOf = chineseWordOf(context, doublePinyin)
-            GlideRanking.rerank(candidates, { code -> listOfNotNull(wordOf(code)) }, GlideContextScorer(lm, left))
+            GlideRanking.rerank(candidates, { code -> listOfNotNull(wordOf(code)) }, GlideContextScorer(model, left))
         } ?: candidates
     }
 
@@ -169,8 +207,15 @@ object GlideLexicon {
      * 整笔本来认得出时不走这里，结果不变。
      */
     internal fun decodeTrimmingTail(xs: FloatArray, ys: FloatArray, keyUnit: Float,
-        decode: (FloatArray, FloatArray) -> List<GlideCandidate>): List<GlideCandidate> {
-        val whole = decode(xs, ys)
+        decode: (FloatArray, FloatArray) -> List<GlideCandidate>): List<GlideCandidate> =
+        decodeTrimmingTail(xs, ys, keyUnit, ts = null) { x, y, _ -> decode(x, y) }
+
+    /** [ts] 与 [xs]/[ys] 同一批采样点：切短轨迹时时间只保留同一段，联合束的停顿与速度按它算。 */
+    internal fun decodeTrimmingTail(xs: FloatArray, ys: FloatArray, keyUnit: Float,
+        ts: LongArray?,
+        decode: (FloatArray, FloatArray, LongArray?) -> List<GlideCandidate>): List<GlideCandidate> {
+        val validTs = ts?.takeIf { it.size == xs.size }
+        val whole = decode(xs, ys, validTs)
         if (whole.isNotEmpty() || xs.size < 3 || xs.size != ys.size || keyUnit <= 0f) return whole
         var length = 0f
         for (i in 1 until xs.size) length += kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
@@ -181,7 +226,7 @@ object GlideLexicon {
             val count = keptAfterCut(xs, ys, cut * keyUnit)
             if (count == kept || count < 2) continue
             kept = count
-            val trimmed = decode(xs.copyOf(count), ys.copyOf(count))
+            val trimmed = decode(xs.copyOf(count), ys.copyOf(count), validTs?.copyOf(count))
             if (trimmed.isNotEmpty() && (best.isEmpty() || trimmed.first().cost < best.first().cost)) best = trimmed
         }
         return best

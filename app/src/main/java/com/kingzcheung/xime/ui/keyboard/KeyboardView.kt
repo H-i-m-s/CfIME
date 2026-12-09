@@ -4852,7 +4852,9 @@ private fun ExpandedCandidatePage(
             candidateQwertyGeometry(custom?.typingRows() ?: KeysConfigHelper.getKeyRows(state.currentSchemaId, ascii),
                 fourteenKey = !ascii && state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14,
                 custom = custom != null,
-                split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii))
+                split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii),
+                // 底排「紧凑一行」时模式键更宽：展开候选页的左右栏要跟着对齐。
+                compact = inputPreferences.compactBottomRow)
         }
     }
     val barAssociationCount = visibleBarAssociations.size

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import com.kingzcheung.xime.clipboard.ClipboardManager
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.menubar.ConnectedClipboardBoard
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -339,7 +340,7 @@ class ClipboardGroupRenderTest {
     @androidx.compose.runtime.Composable
     private fun Board(width: Int, dark: Boolean, glass: Boolean, tab: String) {
         CompositionLocalProvider(LocalKeyboardInputPreferences provides
-            KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass))) {
+            KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass)))) {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 ClipboardGroupTestBoard(width, text, pins, groups, tab)
             }

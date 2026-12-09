@@ -45,7 +45,7 @@ class WideQwertyRenderingTest {
             val ascii = mutableStateOf(false)
             rule.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f), LocalKeyboardExplicitWidth provides true,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(splitKeyboardEnabled = false)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(splitKeyboardEnabled = false))) {
                     MaterialTheme {
                         val vm = remember { KeyboardViewModel(app) }
                         KeyboardLayout({}, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}),

@@ -163,7 +163,7 @@ class BubbleMotionTest {
         KeysConfigHelper.loadConfig(rule.activity)
         AppFonts.initialize(rule.activity)
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(showPressBubble = false)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(showPressBubble = false))) {
                 Box(Modifier.requiredSize(400.dp, 200.dp)) {
                     controller = rememberSwipeBubbleController()
                     KeyboardSwipeBubbleOverlay(controller, bubbleBg, Color.White, Color.White, 400f)

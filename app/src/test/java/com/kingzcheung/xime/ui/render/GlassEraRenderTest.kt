@@ -31,6 +31,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -97,7 +98,7 @@ class GlassEraRenderTest {
             // 与真机相同：过透时按主题自动加深（KeyboardInputPreferences 里的 legibleForTheme）。
             val config = FrostedGlassConfig.defaults(dark, enabled = glass).legibleForTheme(theme, dark)
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Column(Modifier.requiredSize(400.dp, 400.dp).testTag("era-body")) {
                         // 键盘上方一条不模糊的宿主，看清键盘后面是什么页面。

@@ -1711,7 +1711,7 @@ internal fun KeyboardAppearanceSettings() {
                             .fillMaxWidth()
                             .testTag("double-pinyin-key-hints")
                             .toggleable(value = keyPrefs.doublePinyinKeyHints, role = Role.Switch) {
-                                keyPrefs.copy(doublePinyinKeyHints = it).save(context)
+                                keyPrefs.copy(language = keyPrefs.language.copy(doublePinyinKeyHints = it)).save(context)
                             }
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1747,7 +1747,7 @@ internal fun KeyboardAppearanceSettings() {
                             .fillMaxWidth()
                             .testTag("hide-function-key-hints")
                             .toggleable(value = keyPrefs.hideFunctionKeyHints, role = Role.Switch) {
-                                keyPrefs.copy(hideFunctionKeyHints = it).save(context)
+                                keyPrefs.copy(appearance = keyPrefs.appearance.copy(hideFunctionKeyHints = it)).save(context)
                             }
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -30,6 +30,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
@@ -116,7 +117,7 @@ class UppercaseKeyLabelsRenderTest {
                                 Text(variant.label, Modifier.width(72.dp), fontSize = 13.sp, color = Color.White)
                                 columns.forEachIndexed { column, (_, upper) ->
                                     CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                                        KeyboardInputPreferences(frostedGlass = config, uppercaseKeyLabels = upper)) {
+                                        KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config, uppercaseKeyLabels = upper))) {
                                         // 玻璃下垫一块彩色底，透出来的字是否看得清一眼可见。
                                         Box(Modifier.padding(horizontal = 8.dp)
                                             .then(if (glass) Modifier.background(Brush.linearGradient(listOf(Color(0xFF2E7D32),

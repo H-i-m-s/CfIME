@@ -43,8 +43,7 @@ class CustomMergedSwipeTest {
         rule.setContent {
             CompositionLocalProvider(
                 LocalCustomLayout provides layout,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    fourteenLetterSwipe = true, fourteenLetterSwipeDp = 24f, uppercaseKeyLabels = true),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(fourteenLetterSwipe = true, fourteenLetterSwipeDp = 24f), appearance = AppearancePrefs(uppercaseKeyLabels = true)),
             ) {
                 SwipeableKeyButton(
                     text = pair.uppercase(), letterGroup = pair,

@@ -9,8 +9,7 @@ import org.junit.Test
 
 /** 布局手势开关是普通入口：可排列；只在适用的布局出现，状态取自当前设置。 */
 class LayoutGestureMenuItemsTest {
-    private val prefs = KeyboardInputPreferences(t9FlickLetters = true, fourteenLetterSwipe = false,
-        kanaDirectionHints = true, flickDirectionDisc = false, glideTyping = true)
+    private val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(t9FlickLetters = true, fourteenLetterSwipe = false, kanaDirectionHints = true, flickDirectionDisc = false), glide = GlidePrefs(glideTyping = true))
 
     private fun shown(kind: LayoutKind) = ToolbarButton.LAYOUT_GESTURES.filter { it.appliesTo(kind) }
 
@@ -30,28 +29,28 @@ class LayoutGestureMenuItemsTest {
 
     /** 用户 11-08：中文 26 键菜单里也要有滑行开关。中文键盘上它开关「中文滑行输入」，与英文滑行各管各的。 */
     @Test fun glideToggleOnChineseKeyboardsFollowsChineseGlide() {
-        val english = prefs.copy(glideTyping = true, chineseGlideTyping = false)
+        val english = prefs.copy(glide = prefs.glide.copy(glideTyping = true, chineseGlideTyping = false))
         assertTrue(ToolbarButton.GLIDE.gestureOn(english))
         assertEquals(false, ToolbarButton.GLIDE.gestureOn(english, chinese = true))
-        assertTrue(ToolbarButton.GLIDE.gestureOn(english.copy(glideTyping = false, chineseGlideTyping = true), chinese = true))
+        assertTrue(ToolbarButton.GLIDE.gestureOn(english.copy(glide = english.glide.copy(glideTyping = false, chineseGlideTyping = true)), chinese = true))
         assertEquals(listOf(KeyboardInputPreferences.CHINESE_GLIDE_KEY), ToolbarButton.GLIDE.gestureKeys(chinese = true))
         assertEquals(listOf("glide_typing_v2", "glide_typing"), ToolbarButton.GLIDE.gestureKeys())
     }
 
     /** 用户 11-09：开了九键滑行，九键菜单里找不到地方关。九键上「滑行输入」开关的是「九键滑行」，不碰 26 键的两个。 */
     @Test fun glideToggleOnNineKeyFollowsNineKeyGlide() {
-        val nine = prefs.copy(glideTyping = false, chineseGlideTyping = false, t9GlideTyping = true)
+        val nine = prefs.copy(glide = prefs.glide.copy(glideTyping = false, chineseGlideTyping = false, t9GlideTyping = true))
         assertTrue(ToolbarButton.GLIDE.gestureOn(nine, nine = true))
-        assertEquals(false, ToolbarButton.GLIDE.gestureOn(nine.copy(t9GlideTyping = false, glideTyping = true), nine = true))
+        assertEquals(false, ToolbarButton.GLIDE.gestureOn(nine.copy(glide = nine.glide.copy(t9GlideTyping = false, glideTyping = true)), nine = true))
         assertEquals(listOf("t9_glide_typing"), ToolbarButton.GLIDE.gestureKeys(nine = true))
         assertEquals(listOf("t9_glide_typing"), ToolbarButton.GLIDE.gestureKeys(chinese = true, nine = true))
     }
 
     @Test fun nineKeyGlideOwnsDirectionalDragsAndRestoresPreviousFlickSetting() {
-        val glide = prefs.copy(t9GlideTyping = true, cursorGesture = CursorGestureMode.NONE)
+        val glide = prefs.copy(gesture = prefs.gesture.copy(cursorGesture = CursorGestureMode.NONE), glide = prefs.glide.copy(t9GlideTyping = true))
         assertEquals(false, ToolbarButton.T9_FLICK.gestureOn(glide))
         assertEquals("九键滑行", InputGestureLocks.lockFor(glide, InputGestureLock.Option.T9_FLICK_LETTERS, true)?.by)
-        assertTrue(ToolbarButton.T9_FLICK.gestureOn(glide.copy(t9GlideTyping = false)))
+        assertTrue(ToolbarButton.T9_FLICK.gestureOn(glide.copy(glide = glide.glide.copy(t9GlideTyping = false))))
     }
 
     @Test fun arrangeableTogglesInDefaultMenuBeforeArrange() {
@@ -76,7 +75,7 @@ class LayoutGestureMenuItemsTest {
         // 存储键就是它自己的偏好键；状态取自偏好里的键盘手写开关。
         assertEquals(listOf(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY), ToolbarButton.KEYBOARD_HANDWRITING.gestureKeys())
         assertEquals(false, ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs))
-        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs.copy(glideTyping = false, keyboardHandwriting = true)))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs.copy(handwriting = prefs.handwriting.copy(keyboardHandwriting = true), glide = prefs.glide.copy(glideTyping = false))))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in QuickActionLayout.defaultMenu(emptyList()))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in ToolbarButton.DEFAULT_VISIBLE.map { it.id })
     }

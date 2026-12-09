@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.GlidePrefs
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import androidx.compose.foundation.layout.Column
 import com.kingzcheung.xime.ui.settings.CornerHintVisibilitySettings
@@ -50,7 +52,7 @@ class GlideLowerCornerSettingsTest {
         SettingsPreferences.setSwipeUpHintsEnabled(rule.activity, true)
         SettingsPreferences.setSwipeDownHintsEnabled(rule.activity, true)
         // 开启滑行时，默认滑动输入角标可用且不被锁定
-        KeyboardInputPreferences(glideTyping = true, reverseSymbolSwipe = true).save(rule.activity)
+        KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), glide = GlidePrefs(glideTyping = true)).save(rule.activity)
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.requiredSize(400.dp, 1600.dp)) {
@@ -66,8 +68,7 @@ class GlideLowerCornerSettingsTest {
 
         // 选长按输入时，说明两格长按选择
         rule.runOnIdle {
-            KeyboardInputPreferences.read(rule.activity)
-                .copy(symbolInputMode = com.kingzcheung.xime.ui.keyboard.SymbolInputMode.LONG_PRESS)
+            KeyboardInputPreferences.read(rule.activity).let { next -> next.copy(gesture = next.gesture.copy(symbolInputMode = com.kingzcheung.xime.ui.keyboard.SymbolInputMode.LONG_PRESS)) }
                 .save(rule.activity)
         }
         rule.waitForIdle()
@@ -83,7 +84,7 @@ class GlideLowerCornerSettingsTest {
         count("下角标不再显示", substring = true).assertCountEquals(0)
 
         // 关掉滑行
-        rule.runOnIdle { KeyboardInputPreferences.read(rule.activity).copy(glideTyping = false).save(rule.activity) }
+        rule.runOnIdle { KeyboardInputPreferences.read(rule.activity).let { next -> next.copy(glide = next.glide.copy(glideTyping = false)) }.save(rule.activity) }
         rule.waitForIdle()
         count("右移一格", substring = true).assertCountEquals(0)
         count("锁定：角标改为长按输入", substring = true).assertCountEquals(0)

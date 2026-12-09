@@ -23,6 +23,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.JapaneseLongVowelKey
@@ -70,7 +72,7 @@ class JapaneseChoonpuKeyRenderTest {
             val config = FrostedGlassConfig.defaults(false, enabled = false)
             val width = if (settingsPage) 360.dp else if (tablet) 900.dp else 400.dp
             val height = if (settingsPage) 230.dp else if (tablet) 340.dp else 280.dp
-            val prefs = KeyboardInputPreferences(frostedGlass = config, japaneseLongVowelKey = mode)
+            val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(japaneseLongVowelKey = mode), appearance = AppearancePrefs(frostedGlass = config))
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardInputPreferences provides prefs) {
                 MaterialTheme {
                     if (settingsPage) Box(Modifier.requiredSize(width, height).testTag("layout-body")

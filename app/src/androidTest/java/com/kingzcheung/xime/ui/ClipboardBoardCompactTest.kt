@@ -27,6 +27,7 @@ import com.kingzcheung.xime.clipboard.ClipboardKeyboardNavigation
 import com.kingzcheung.xime.clipboard.ClipboardNavigation
 import com.kingzcheung.xime.clipboard.LocalClipboardKeyboardNavigation
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.menubar.ClipboardBoardView
@@ -272,8 +273,7 @@ class ClipboardBoardCompactTest {
             CompositionLocalProvider(
                 LocalDensity provides Density(1f, fontScale.value),
                 LocalClipboardKeyboardNavigation provides keyboard,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    frostedGlass = FrostedGlassConfig.defaults(dark.value, enabled = true)),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(dark.value, enabled = true))),
             ) {
                 MaterialTheme(colorScheme = if (dark.value) darkColorScheme() else lightColorScheme()) {
                     Box(Modifier.requiredSize(360.dp, height.value.dp)) {

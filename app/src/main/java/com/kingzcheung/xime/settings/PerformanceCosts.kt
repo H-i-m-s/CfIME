@@ -247,9 +247,9 @@ object PerformanceCosts {
         }
         val input = KeyboardInputPreferences.read(context)
         when (item) {
-            Item.NEIGHBOR_CORRECTION -> input.copy(neighborCorrection = on).save(context)
+            Item.NEIGHBOR_CORRECTION -> input.copy(language = input.language.copy(neighborCorrection = on)).save(context)
             Item.DOUBLE_PINYIN_CORRECTION -> {
-                input.copy(doublePinyinCorrection = on, neighborCorrection = on || input.neighborCorrection).save(context)
+                input.copy(language = input.language.copy(doublePinyinCorrection = on, neighborCorrection = on || input.neighborCorrection)).save(context)
                 SpellingPatches.apply(context)
             }
             Item.DOUBLE_PINYIN_ABBREVIATION -> {
@@ -258,22 +258,22 @@ object PerformanceCosts {
             // 同液态玻璃：开顺序、多键时邻键纠错没开就一起开；关只关这一项，邻键纠错留给 NEIGHBOR_CORRECTION 那一项管。
             Item.TRANSPOSITION_CORRECTION, Item.EXTRA_LETTER_CORRECTION, Item.OMISSION_CORRECTION -> {
                 val typo = SpellingPatches.Typo.entries.first { Item.typo(it) == item }
-                if (on && typo != SpellingPatches.Typo.OMISSION) input.copy(neighborCorrection = true).save(context)
+                if (on && typo != SpellingPatches.Typo.OMISSION) input.copy(language = input.language.copy(neighborCorrection = true)).save(context)
                 SpellingPatches.setTypo(context, typo, on); SpellingPatches.apply(context)
             }
-            Item.MIXED_INPUT -> input.copy(mixedInput = on).save(context)
+            Item.MIXED_INPUT -> input.copy(language = input.language.copy(mixedInput = on)).save(context)
             // 走设置页同一组互斥函数（withChineseGlideTyping）：开中文滑行时顺带关掉键盘手写。
             Item.CHINESE_GLIDE -> input.withChineseGlideTyping(on).save(context)
-            Item.TRADITIONAL -> input.copy(traditionalOutput = on).save(context)
-            Item.RARE_CHARACTERS -> input.copy(rareCharacters = on).save(context)
-            Item.JAPANESE_KANJI -> input.copy(japaneseKanji = on).save(context)
-            Item.KOREAN_HANJA -> input.copy(koreanHanja = on).save(context)
-            Item.CANTONESE_CHARACTERS -> input.copy(cantoneseCharacters = on).save(context)
-            Item.DATETIME -> input.copy(datetimeCandidates = on).save(context)
-            Item.EMOJI -> input.copy(candidateEmoji = on).save(context)
-            Item.SYMBOL_NAMES -> input.copy(symbolNames = on).save(context)
-            Item.CHEMICAL_FORMULAS -> input.copy(chemicalFormulas = on).save(context)
-            Item.GREEK_LETTERS -> input.copy(greekLetters = on).save(context)
+            Item.TRADITIONAL -> input.copy(language = input.language.copy(traditionalOutput = on)).save(context)
+            Item.RARE_CHARACTERS -> input.copy(language = input.language.copy(rareCharacters = on)).save(context)
+            Item.JAPANESE_KANJI -> input.copy(language = input.language.copy(japaneseKanji = on)).save(context)
+            Item.KOREAN_HANJA -> input.copy(language = input.language.copy(koreanHanja = on)).save(context)
+            Item.CANTONESE_CHARACTERS -> input.copy(language = input.language.copy(cantoneseCharacters = on)).save(context)
+            Item.DATETIME -> input.copy(language = input.language.copy(datetimeCandidates = on)).save(context)
+            Item.EMOJI -> input.copy(language = input.language.copy(candidateEmoji = on)).save(context)
+            Item.SYMBOL_NAMES -> input.copy(language = input.language.copy(symbolNames = on)).save(context)
+            Item.CHEMICAL_FORMULAS -> input.copy(language = input.language.copy(chemicalFormulas = on)).save(context)
+            Item.GREEK_LETTERS -> input.copy(language = input.language.copy(greekLetters = on)).save(context)
             Item.PREDICTION -> {
                 SettingsPreferences.setSmartPredictionEnabled(context, on)
                 SettingsPreferences.setDirectWordCompletionEnabled(context, on)
@@ -282,22 +282,22 @@ object PerformanceCosts {
             Item.KEY_ANIMATION -> KeyEffectPreferences.setAnimationEnabled(prefs, on)
             Item.KEY_GLOW -> KeyEffectPreferences.setGlowEnabled(prefs, on)
             Item.KEY_GAP_LIGHT -> KeyGapLightPreferences.setEnabled(prefs, on)
-            Item.LANGUAGE_KEY_IME_PICKER -> input.copy(languageKeyImePicker = on).save(context)
+            Item.LANGUAGE_KEY_IME_PICKER -> input.copy(gesture = input.gesture.copy(languageKeyImePicker = on)).save(context)
             Item.RECENT_SCREENSHOTS -> com.kingzcheung.xime.clipboard.ClipboardImages.getInstance(context).enableRecentScreenshots(on)
-            Item.HIDE_FUNCTION_KEY_HINTS -> input.copy(hideFunctionKeyHints = on).save(context)
+            Item.HIDE_FUNCTION_KEY_HINTS -> input.copy(appearance = input.appearance.copy(hideFunctionKeyHints = on)).save(context)
             Item.GLIDE_TYPING -> input.withGlideTyping(on).save(context)
-            Item.GLIDE_PREVIEW -> input.copy(glidePreview = on).save(context)
+            Item.GLIDE_PREVIEW -> input.copy(glide = input.glide.copy(glidePreview = on)).save(context)
             Item.T9_GLIDE -> input.withT9GlideTyping(on).save(context)
-            Item.T9_TYPING_CORRECTION -> input.copy(t9TypingCorrection = on).save(context)
+            Item.T9_TYPING_CORRECTION -> input.copy(language = input.language.copy(t9TypingCorrection = on)).save(context)
             // 和主题页一样：开液态玻璃时玻璃没开就一起开；关只关液态这一层，玻璃留给 GLASS 那一项管。
             Item.LIQUID_GLASS -> {
                 if (on) FrostedGlassPreferences.saveProfiles(context, FrostedGlassPreferences.readProfiles(context).withEnabled(true))
                 SettingsPreferences.setGlassLiquid(context, on)
             }
             Item.PRESS_BUBBLE -> SettingsPreferences.setShowPressBubble(context, on)
-            Item.DOUBLE_PINYIN_KEY_HINTS -> input.copy(doublePinyinKeyHints = on).save(context)
+            Item.DOUBLE_PINYIN_KEY_HINTS -> input.copy(language = input.language.copy(doublePinyinKeyHints = on)).save(context)
             Item.DELETE_RECOVERY -> SettingsPreferences.setDeleteRecovery(context, on)
-            Item.HANDWRITING_LIVE -> input.copy(handwritingRecognizeWhileWriting = on).save(context)
+            Item.HANDWRITING_LIVE -> input.copy(handwriting = input.handwriting.copy(handwritingRecognizeWhileWriting = on)).save(context)
             Item.TYPING_STATS -> com.kingzcheung.xime.stats.TypingStats.setEnabled(context, on)
             Item.DIGIT_PHRASES -> com.kingzcheung.xime.service.DigitPhrases.setEnabled(context, on)
             Item.BACKGROUND_MOTION -> BackgroundMotionPreferences.setEnabled(context, on)

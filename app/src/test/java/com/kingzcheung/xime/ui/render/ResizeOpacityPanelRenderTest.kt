@@ -55,6 +55,7 @@ import com.kingzcheung.xime.keyboard.ToolbarAction
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
@@ -63,6 +64,7 @@ import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardResizeOverlay
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
 import com.kingzcheung.xime.ui.keyboard.KeyboardResizePreviewState
@@ -183,7 +185,7 @@ class ResizeOpacityPanelRenderTest {
         }
         CompositionLocalProvider(LocalConfiguration provides config, LocalDensity provides Density(1f, 1f),
             LocalKeyboardPalette provides palette,
-            LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glassConfig)) {
+            LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glassConfig))) {
             MaterialTheme {
                 // 宿主：玻璃开时垫一张彩色“壁纸”，才看得出半透明；上面留 100dp 当宿主页面。
                 Box(Modifier.padding(4.dp).size(width.dp, (height + 100).dp)
@@ -242,7 +244,7 @@ class ResizeOpacityPanelRenderTest {
             CompositionLocalProvider(LocalDensity provides Density(1.5f, if (floating) 1.3f else 1f),
                 LocalConfiguration provides config, LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(splitKeyboardEnabled = split)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(splitKeyboardEnabled = split))) {
                 MaterialTheme {
                     Box(Modifier.size(width.dp, height.dp).background(palette.background).testTag("preview")) {
                         Column {

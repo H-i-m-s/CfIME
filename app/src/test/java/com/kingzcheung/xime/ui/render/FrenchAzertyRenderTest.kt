@@ -23,6 +23,7 @@ import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LetterLayouts
 import com.kingzcheung.xime.settings.SchemaInfo
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
@@ -79,7 +80,7 @@ class FrenchAzertyRenderTest {
             }
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(width, height).testTag("layout-body")
                         .keyboardBackground(KeyboardThemes.getRenderingScheme(theme).keyboardBackground, dark,

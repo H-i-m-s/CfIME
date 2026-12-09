@@ -45,7 +45,7 @@ class NumberRowLongPressTest {
         KeysConfigHelper.loadConfig(app)
         com.kingzcheung.xime.ui.theme.KeyboardThemes.initFromConfig(app)
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(numberRow = true)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(numberRow = true))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 60.dp)) {
                         NumberKeyRow(

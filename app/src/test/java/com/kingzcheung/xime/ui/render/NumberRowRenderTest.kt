@@ -24,9 +24,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyCornerRadius
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.legibleForTheme
@@ -81,8 +83,7 @@ class NumberRowRenderTest {
             val glass = FrostedGlassConfig.defaults(dark, enabled = false).legibleForTheme(theme, dark)
             CompositionLocalProvider(LocalKeyboardPalette provides palette,
                 LocalKeyCornerRadius provides KeysConfigHelper.getKeyboardKeyConfig().cornerRadius.dp,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass,
-                    numberRow = numberRow, splitKeyboardEnabled = layout == "26-split")) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass), layout = LayoutPrefs(numberRow = numberRow, splitKeyboardEnabled = layout == "26-split"))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(800.dp, 320.dp).testTag("number-row-canvas").background(Color(0xFF808080))) {
                         Box(Modifier.requiredSize(size.first.dp, size.second.dp)

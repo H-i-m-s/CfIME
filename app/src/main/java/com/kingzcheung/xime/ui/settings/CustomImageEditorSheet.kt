@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.KeyboardHeightProfiles
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.legibleForTheme
@@ -300,7 +301,7 @@ private fun CustomImageEditorCanvas(
                         .background(glassPreviewHost(isDark)),
                 ) {
                     CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                        frostedGlass = previewGlass)) {
+                        appearance = AppearancePrefs(frostedGlass = previewGlass))) {
                         ThemeKeyboardPreview(theme = previewTheme, isDark = isDark, modifier = Modifier.fillMaxSize(),
                             colorThemeId = colorThemeId)
                     }

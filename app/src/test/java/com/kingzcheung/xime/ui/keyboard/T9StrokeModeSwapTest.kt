@@ -42,7 +42,7 @@ class T9StrokeModeSwapTest {
         AppFonts.initialize(rule.activity.application)
         val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {})
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(swapModeKeys = swapped)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(swapModeKeys = swapped))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 260.dp)) {
                         T9KeyboardLayout({}, callbacks, KeyboardUiState(currentSchemaId = "t9_pinyin"),
@@ -59,7 +59,7 @@ class T9StrokeModeSwapTest {
         AppFonts.initialize(rule.activity.application)
         KeysConfigHelper.loadConfig(rule.activity.application)
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(swapModeKeys = swapped)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(swapModeKeys = swapped))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 260.dp)) {
                         StrokeKeyboardLayout({}, Color.DarkGray, Color.White, Color.Gray,

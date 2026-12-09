@@ -43,7 +43,7 @@ class T9GlideInputTest {
 
     private fun show(enabled: Boolean, inPreeditEditor: Boolean = true) {
         AppFonts.initialize(rule.activity.application)
-        val prefs = KeyboardInputPreferences(t9GlideTyping = enabled, t9FlickLetters = true)
+        val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(t9FlickLetters = true), glide = GlidePrefs(t9GlideTyping = enabled))
         val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
             inputAdmissionTicket = { editor },
             preeditEdit = PreeditEditCallbacks(onPreeditKeyInput = {

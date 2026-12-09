@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.SchemaInfo
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputActions
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LanguageKeyButton
@@ -37,7 +38,7 @@ class HoldTimingSplitTest {
 
     @Test fun languageKeyOpensAtItsOwnDefaultAndSpaceRepeatsAtItsOwn() {
         var spaces = 0
-        val prefs = KeyboardInputPreferences(spaceHold = SpaceHoldAction.REPEAT, cursorGesture = CursorGestureMode.NONE)
+        val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.REPEAT, cursorGesture = CursorGestureMode.NONE))
         assertEquals(0.15f, prefs.languageMenuHoldSeconds, 0f)
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f),

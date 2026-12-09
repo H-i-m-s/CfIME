@@ -51,7 +51,7 @@ class CornerVisibilitySettingsTest {
         AppFonts.initialize(rule.activity)
         SettingsPreferences.setSwipeUpHintsEnabled(rule.activity, false)
         SettingsPreferences.setSwipeDownHintsEnabled(rule.activity, true)
-        KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS, reverseSymbolSwipe = true).save(rule.activity)
+        KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, reverseSymbolSwipe = true)).save(rule.activity)
         rule.setContent {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.requiredSize(width.dp, 920.dp).testTag("settings-root")) {

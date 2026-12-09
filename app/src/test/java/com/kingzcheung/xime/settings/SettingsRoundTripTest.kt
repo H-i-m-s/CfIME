@@ -85,23 +85,31 @@ class SettingsRoundTripTest {
 
     /** 各布局、角标、光标、手写等设置都存在同一个对象里：每一项改成非默认值保存后都要原样读回。 */
     @Test fun keyboardInputSettingsReadBackEveryField() {
-        val changed = KeyboardInputPreferences().copy(
-            spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD,
-            cursorHoldSeconds = 0.5f, languageMenuHoldSeconds = 0.3f, symbolKeyHoldSeconds = 1.5f, candidateDragPercent = 30f, neighborCorrection = false,
-            fourteenLetterSwipe = false, fourteenLetterSwipeDp = 30f, symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.45f,
-            reverseSymbolSwipe = true, clearAllWhileComposing = true, clearBeforeCursorOnly = true, kanaDirectionHints = true, flickDirectionDisc = false, glideTyping = true,
-            t9FlickLetters = true, letterLongPressMenu = true, cursorStepDp = 14f, cursorSwipeLines = 1.75f, keyTextScale = 1.3f, handwritingPauseSeconds = 0.8f,
-            formulaDelimiter = FormulaDelimiter.entries.last { it != FormulaDelimiter.DOLLAR }, fixedSymbols = "，\n。",
-            qwertyStagger = QwertyStaggerMode.PHYSICAL, qwertyStaggerCustom = 0.25f,
-            qwertyCommaKey = false, qwertyPeriodKey = false, shiftTapLocks = true,
-        )
+        val changed = KeyboardInputPreferences().let { next ->
+            next.copy(
+                gesture = next.gesture.copy(spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD,
+                    cursorHoldSeconds = 0.5f, languageMenuHoldSeconds = 0.3f, symbolKeyHoldSeconds = 1.5f, candidateDragPercent = 30f,
+                    fourteenLetterSwipe = false, fourteenLetterSwipeDp = 30f, symbolInputMode = SymbolInputMode.LONG_PRESS,
+                    symbolLongPressSeconds = 0.45f, reverseSymbolSwipe = true, kanaDirectionHints = true, flickDirectionDisc = false,
+                    t9FlickLetters = true, cursorStepDp = 14f, cursorSwipeLines = 1.75f, shiftTapLocks = true),
+                deleteKey = next.deleteKey.copy(clearAllWhileComposing = true, clearBeforeCursorOnly = true),
+                appearance = next.appearance.copy(letterLongPressMenu = true, keyTextScale = 1.3f),
+                layout = next.layout.copy(fixedSymbols = "，\n。", qwertyStagger = QwertyStaggerMode.PHYSICAL,
+                    qwertyStaggerCustom = 0.25f, qwertyCommaKey = false, qwertyPeriodKey = false),
+                handwriting = next.handwriting.copy(handwritingPauseSeconds = 0.8f,
+                    formulaDelimiter = FormulaDelimiter.entries.last { it != FormulaDelimiter.DOLLAR }),
+                glide = next.glide.copy(glideTyping = true),
+                language = next.language.copy(neighborCorrection = false),
+            )
+        }
         changed.save(context)
         val read = KeyboardInputPreferences.read(context)
         // 玻璃、炫光、分体等由各自的设置函数保存，不经 save()；只比 save() 负责的字段。
-        assertEquals(changed, read.copy(frostedGlass = changed.frostedGlass, keyGlowEnabled = changed.keyGlowEnabled,
-            keyAnimationEnabled = changed.keyAnimationEnabled, showPressBubble = changed.showPressBubble,
-            splitKeyboardEnabled = changed.splitKeyboardEnabled, splitGapPortrait = changed.splitGapPortrait,
-            splitGapLandscape = changed.splitGapLandscape, sideSymbols = changed.sideSymbols))
+        assertEquals(changed, read.copy(
+            appearance = read.appearance.copy(frostedGlass = changed.frostedGlass, keyGlowEnabled = changed.keyGlowEnabled,
+                keyAnimationEnabled = changed.keyAnimationEnabled, showPressBubble = changed.showPressBubble),
+            layout = read.layout.copy(splitKeyboardEnabled = changed.splitKeyboardEnabled, splitGapPortrait = changed.splitGapPortrait,
+                splitGapLandscape = changed.splitGapLandscape, sideSymbols = changed.sideSymbols)))
     }
 
     /**

@@ -24,7 +24,7 @@ class NumberPadOrderTest {
         var top789 by mutableStateOf(false)
         var kana by mutableStateOf(false)
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(numberPadTop789 = top789)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(numberPadTop789 = top789))) {
                 MaterialTheme {
                     NumberKeyboardLayout({}, Color.Gray, Color.White, Color.DarkGray,
                         modifier = Modifier.requiredSize(360.dp, 260.dp), isJapaneseKana = kana)

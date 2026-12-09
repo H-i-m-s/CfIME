@@ -38,15 +38,15 @@ class T9SwipeActionTest {
     @Test fun directionsMatchTheActualFlickAndGlideSlots() {
         val normal = KeyboardInputPreferences()
         assertEquals("上滑", normal.t9ActionDirection("2"))
-        assertEquals("下滑", normal.copy(reverseSymbolSwipe = true).t9ActionDirection("2"))
-        val flick = normal.copy(t9FlickLetters = true)
+        assertEquals("下滑", normal.copy(gesture = normal.gesture.copy(reverseSymbolSwipe = true)).t9ActionDirection("2"))
+        val flick = normal.copy(gesture = normal.gesture.copy(t9FlickLetters = true))
         assertEquals("上滑", flick.t9ActionDirection("1"))
         for (digit in listOf("2", "3", "4", "5", "6", "8")) assertEquals("下滑", flick.t9ActionDirection(digit))
         assertNull(flick.t9ActionDirection("7"))
         assertNull(flick.t9ActionDirection("9"))
-        val glide = normal.copy(t9GlideTyping = true)
+        val glide = normal.copy(glide = normal.glide.copy(t9GlideTyping = true))
         assertEquals("上滑", glide.t9ActionDirection("1"))
         for (digit in 2..9) assertNull(glide.t9ActionDirection(digit.toString()))
-        assertEquals("上滑", glide.copy(cursorGesture = CursorGestureMode.KEYBOARD).t9ActionDirection("2"))
+        assertEquals("上滑", glide.copy(gesture = glide.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD)).t9ActionDirection("2"))
     }
 }

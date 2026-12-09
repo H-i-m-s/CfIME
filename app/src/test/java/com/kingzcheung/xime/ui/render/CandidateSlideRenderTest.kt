@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -77,7 +78,7 @@ class CandidateSlideRenderTest {
                                 listOf(Color(0xFF2E7D32), Color(0xFFF9A825), Color(0xFFC62828), Color(0xFF1565C0)))) else Modifier)
                             .keyboardBackground(KeyboardThemes.getRenderingScheme(id).keyboardBackground, dark, palette.background, config)) {
                             CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                                 CandidateBar(
                                     state = CandidateBarState.ChineseCandidates(words.value, inputText = "zhedaodi", hasMore = true,
                                         highlightIndex = focus.value),

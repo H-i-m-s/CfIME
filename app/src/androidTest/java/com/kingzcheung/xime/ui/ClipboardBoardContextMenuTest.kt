@@ -25,6 +25,7 @@ import com.kingzcheung.xime.clipboard.ClipboardCard
 import com.kingzcheung.xime.clipboard.ClipboardImage
 import com.kingzcheung.xime.clipboard.ClipboardItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.menubar.ClipboardBoardView
@@ -296,8 +297,7 @@ class ClipboardBoardContextMenuTest {
             val isDark = darkAppearance.value
             CompositionLocalProvider(
                 LocalDensity provides Density(1f, boardFontScale.value),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    frostedGlass = FrostedGlassConfig.defaults(isDark, enabled = glassEnabled.value)),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(isDark, enabled = glassEnabled.value))),
             ) {
                 MaterialTheme(colorScheme = if (isDark) darkColorScheme() else lightColorScheme()) {
                     Box(Modifier.requiredSize(boardWidth.value.dp, boardHeight.value.dp)) {

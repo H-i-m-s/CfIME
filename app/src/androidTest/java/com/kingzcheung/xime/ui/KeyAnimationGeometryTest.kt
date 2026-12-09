@@ -24,8 +24,7 @@ class KeyAnimationGeometryTest {
         rule.setContent {
             CompositionLocalProvider(
                 LocalLetterGeometry provides geometry,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    keyGlowEnabled = true, keyAnimationEnabled = true),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true)),
             ) {
                 Box(Modifier.size(80.dp, 64.dp)) {
                     SwipeableKeyButton(text = "q", onClick = {}, backgroundColor = Color.DarkGray,

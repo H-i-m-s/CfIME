@@ -158,7 +158,7 @@ class ShiftHoldTypingTest {
 
     @Test fun english26() { show(ascii = true); typeCyLM() }
 
-    @Test fun english26WithGlide() { show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true)); typeCyLM() }
+    @Test fun english26WithGlide() { show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true))); typeCyLM() }
 
     @Test fun pinyin14() { show("pinyin_14jian"); typeCyLM(expected = "CtyLM") }
 
@@ -170,7 +170,7 @@ class ShiftHoldTypingTest {
     @Test fun heldFingerDrifts14() { show("pinyin_14jian"); typeCyLM(Offset(12f, -6f), "CtyLM") }
 
     @Test fun heldFingerDriftsEnglishGlide() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true)); typeCyLM(Offset(12f, -6f))
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true))); typeCyLM(Offset(12f, -6f))
     }
 
     /** 一直按住 Shift 连打多个字母。 */

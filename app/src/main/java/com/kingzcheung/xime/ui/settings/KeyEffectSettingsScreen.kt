@@ -483,9 +483,11 @@ internal fun KeyVisualEffectSettings(
             Text("点按下方按键预览。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            val preview = rememberKeyboardInputPreferences().copy(
-                keyHighlightEnabled = state.keyHighlightEnabled, keyGlowEnabled = state.keyGlowEnabled,
-                keyAnimationEnabled = state.keyAnimationEnabled, gapLight = gapLight)
+            val preview = rememberKeyboardInputPreferences().let { next ->
+                next.copy(appearance = next.appearance.copy(
+                    keyHighlightEnabled = state.keyHighlightEnabled, keyGlowEnabled = state.keyGlowEnabled,
+                    keyAnimationEnabled = state.keyAnimationEnabled, gapLight = gapLight))
+            }
             CompositionLocalProvider(LocalKeyboardInputPreferences provides preview,
                 LocalKeyCornerRadius provides KeysConfigHelper.getKeyboardKeyConfig().cornerRadius.dp) {
                 // 预览也带键缝光层：和键盘上一样画在键帽底下，从这四个键的键缝里露出来。

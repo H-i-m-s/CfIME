@@ -66,14 +66,14 @@ class CommaSplitSwipeTest {
     }
 
     @Test fun fullPinyinDefaultPrefs() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true))
+        show("rime_ice", KeyboardInputPreferences(gesture = InputGesturePrefs(syllableSplitKey = true)))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
     /** 关了「底排标点固定上滑」、角标下拉输入上角标：分词仍下滑（键面 ' 在左下角），副标点上滑。 */
     @Test fun fullPinyinSwipeDownForUpperCorner() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true, bottomPunctuationSwipeUp = false))
+        show("rime_ice", KeyboardInputPreferences(gesture = InputGesturePrefs(syllableSplitKey = true), layout = LayoutPrefs(bottomPunctuationSwipeUp = false)))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
         keys.clear()
@@ -83,19 +83,19 @@ class CommaSplitSwipeTest {
     }
 
     @Test fun fullPinyinLongPressCorners() {
-        show("rime_ice", KeyboardInputPreferences(syllableSplitKey = true, symbolInputMode = SymbolInputMode.LONG_PRESS))
+        show("rime_ice", KeyboardInputPreferences(gesture = InputGesturePrefs(syllableSplitKey = true, symbolInputMode = SymbolInputMode.LONG_PRESS)))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
     @Test fun doublePinyin() {
-        show("double_pinyin_flypy", KeyboardInputPreferences(syllableSplitKey = true))
+        show("double_pinyin_flypy", KeyboardInputPreferences(gesture = InputGesturePrefs(syllableSplitKey = true)))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }
 
     @Test fun fourteenKey() {
-        show("pinyin_14jian", KeyboardInputPreferences(syllableSplitKey = true))
+        show("pinyin_14jian", KeyboardInputPreferences(gesture = InputGesturePrefs(syllableSplitKey = true)))
         swipeDownOnComma()
         assertEquals(listOf("'"), keys)
     }

@@ -41,8 +41,7 @@ class SpaceSwipeCursorTest {
     private fun setKey(gesture: CursorGestureMode) {
         rule.setContent {
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
-                    cursorGesture = gesture),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = gesture)),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onCursorMove = { moved += it },
                     onVoiceToggle = { voiceStarts++ },

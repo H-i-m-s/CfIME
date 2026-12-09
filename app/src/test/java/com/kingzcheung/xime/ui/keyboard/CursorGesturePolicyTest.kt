@@ -6,7 +6,7 @@ import org.junit.Test
 class CursorGesturePolicyTest {
     @Test fun everyCombinationHasExactlyOneSpaceActionAndOneCursorSurface() {
         for (gesture in CursorGestureMode.entries) for (hold in SpaceHoldAction.entries) {
-            val prefs = KeyboardInputPreferences(spaceHold = hold, cursorGesture = gesture)
+            val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = hold, cursorGesture = gesture))
             assertEquals(gesture == CursorGestureMode.SPACE, prefs.effectiveSpaceHold == SpaceHoldAction.CURSOR)
             // 2026-10-12：空格所有长按行为共用“空格长按触发”时长，默认 0.2 秒。
             assertEquals(200L, prefs.spaceHoldDelayMs)
@@ -14,9 +14,9 @@ class CursorGesturePolicyTest {
         }
     }
     @Test fun changingCursorSurfaceKeepsTheUsersOtherSpaceAction() {
-        val voice = KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE)
-        val cursor = voice.copy(cursorGesture = CursorGestureMode.SPACE)
+        val voice = KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.VOICE_TOGGLE))
+        val cursor = voice.copy(gesture = voice.gesture.copy(cursorGesture = CursorGestureMode.SPACE))
         assertEquals(SpaceHoldAction.CURSOR, cursor.effectiveSpaceHold)
-        assertEquals(SpaceHoldAction.VOICE_TOGGLE, cursor.copy(cursorGesture = CursorGestureMode.KEYBOARD).effectiveSpaceHold)
+        assertEquals(SpaceHoldAction.VOICE_TOGGLE, cursor.copy(gesture = cursor.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD)).effectiveSpaceHold)
     }
 }

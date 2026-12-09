@@ -15,7 +15,7 @@ import org.junit.Test
  * 不能稍微动一点就开始手写。」
  */
 class KeyboardHandwritingTest {
-    private val base = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE)
+    private val base = KeyboardInputPreferences(gesture = InputGesturePrefs(cursorGesture = CursorGestureMode.SPACE))
     private val w = 50f
     private val h = 60f
     private val keys: Map<Char, LetterKeyRect> = buildMap {
@@ -27,7 +27,7 @@ class KeyboardHandwritingTest {
     @Test fun `three choices are mutually exclusive and default stays symbols`() {
         assertFalse(KeyboardInputPreferences().keyboardHandwriting)
         assertEquals(LetterDragChoice.SYMBOLS, LetterDragChoice.of(base))
-        val hw = LetterDragChoice.HANDWRITING.applyTo(base.copy(glideTyping = true, chineseGlideTyping = true))
+        val hw = LetterDragChoice.HANDWRITING.applyTo(base.copy(glide = base.glide.copy(glideTyping = true, chineseGlideTyping = true)))
         assertEquals(LetterDragChoice.HANDWRITING, LetterDragChoice.of(hw))
         assertFalse(hw.glideTyping || hw.chineseGlideTyping)
         assertTrue(hw.keyboardHandwritingActive)
@@ -36,7 +36,7 @@ class KeyboardHandwritingTest {
         assertFalse(glide.keyboardHandwriting)
         assertTrue(glide.glideTyping && glide.chineseGlideTyping)
         // 只开了中文滑行的人选滑行：不替他打开英文滑行。
-        val chineseOnly = LetterDragChoice.GLIDE.applyTo(base.copy(chineseGlideTyping = true))
+        val chineseOnly = LetterDragChoice.GLIDE.applyTo(base.copy(glide = base.glide.copy(chineseGlideTyping = true)))
         assertFalse(chineseOnly.glideTyping)
         val symbols = LetterDragChoice.SYMBOLS.applyTo(glide)
         assertEquals(LetterDragChoice.SYMBOLS, LetterDragChoice.of(symbols))
@@ -44,17 +44,17 @@ class KeyboardHandwritingTest {
     }
 
     @Test fun `old saved state with both on behaves as glide`() {
-        val both = base.copy(glideTyping = true, keyboardHandwriting = true)
+        val both = base.copy(handwriting = base.handwriting.copy(keyboardHandwriting = true), glide = base.glide.copy(glideTyping = true))
         assertEquals(LetterDragChoice.GLIDE, LetterDragChoice.of(both))
         assertFalse(both.keyboardHandwritingActive)
     }
 
     @Test fun `keyboard swipe cursor locks handwriting and corners go to long press`() {
-        val cursor = base.copy(cursorGesture = CursorGestureMode.KEYBOARD, keyboardHandwriting = true)
+        val cursor = base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD), handwriting = base.handwriting.copy(keyboardHandwriting = true))
         assertFalse(cursor.keyboardHandwritingActive)
         assertNotNull(LetterDragChoice.lockFor(cursor, LetterDragChoice.HANDWRITING))
         assertNull(LetterDragChoice.lockFor(cursor, LetterDragChoice.SYMBOLS))
-        val hw = base.copy(keyboardHandwriting = true)
+        val hw = base.copy(handwriting = base.handwriting.copy(keyboardHandwriting = true))
         assertNull(LetterDragChoice.lockFor(hw, LetterDragChoice.HANDWRITING))
         assertTrue(InputGestureLocks.of(hw).any { it.option == InputGestureLock.Option.SYMBOL_INPUT_MODE })
     }

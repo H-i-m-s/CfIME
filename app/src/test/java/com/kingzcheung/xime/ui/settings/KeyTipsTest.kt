@@ -1,6 +1,10 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
+import com.kingzcheung.xime.ui.keyboard.DeleteKeyPrefs
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,18 +30,18 @@ class KeyTipsTest {
     }
 
     @Test fun directionsFollowReverseLongPressAndHoldSettings() {
-        val reversed = text(KeyboardInputPreferences(reverseSymbolSwipe = true, symbolKeyHoldSeconds = 1.5f))
+        val reversed = text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true, symbolKeyHoldSeconds = 1.5f)))
         assertTrue(reversed.contains("上拉字母键|输入键上方的角标；下拉输入下方的角标。"))
         assertTrue(reversed.contains("删除键上拉|"))
         assertTrue(reversed.contains("1.5 秒内"))
         // 删除键单独反向：只对调删除键，角标方向不变。
-        val deleteOnly = text(KeyboardInputPreferences(reverseDeleteSwipe = true))
+        val deleteOnly = text(KeyboardInputPreferences(deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)))
         assertTrue(deleteOnly.contains("删除键上拉|"))
         assertTrue(deleteOnly.contains("下拉字母键|"))
-        val both = text(KeyboardInputPreferences(reverseSymbolSwipe = true, reverseDeleteSwipe = true))
+        val both = text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)))
         assertTrue(both.contains("删除键下拉|"))
         assertTrue(both.contains("上拉字母键|"))
-        val longPress = text(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS))
+        val longPress = text(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS)))
         assertTrue(longPress.contains("长按字母键|"))
     }
 
@@ -47,10 +51,10 @@ class KeyTipsTest {
         assertTrue(normal.contains("长按「下一项」|"))
         assertTrue(normal.contains("从「下一项」拖到候选上松手|"))
         assertFalse(normal.contains("回车下拉|"))
-        val merged = text(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        val merged = text(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         assertFalse(merged.contains("下一项」|"))
         assertTrue(merged.contains("回车下拉|打 0"))
-        assertTrue(text(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, reverseSymbolSwipe = true)).contains("回车上拉|打 0"))
-        assertFalse(text(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, cornerSymbolInput = false)).contains("打 0"))
+        assertTrue(text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), layout = LayoutPrefs(t9MergeZeroIntoEnter = true))).contains("回车上拉|打 0"))
+        assertFalse(text(KeyboardInputPreferences(appearance = AppearancePrefs(cornerSymbolInput = false), layout = LayoutPrefs(t9MergeZeroIntoEnter = true))).contains("打 0"))
     }
 }

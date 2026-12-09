@@ -15,16 +15,16 @@ class NumberRowTest {
     }
 
     @Test fun ownOrderWinsAndBlankCellsAreDropped() {
-        val prefs = KeyboardInputPreferences(sideSymbols = mapOf("number_row" to "0\n1\n\n2\n3\n4\n5\n6\n7\n8\n9"))
+        val prefs = KeyboardInputPreferences(layout = LayoutPrefs(sideSymbols = mapOf("number_row" to "0\n1\n\n2\n3\n4\n5\n6\n7\n8\n9")))
         assertEquals(listOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), prefs.numberRowKeys())
         // 也能放符号或短语，格数不限。
-        val mixed = KeyboardInputPreferences(sideSymbols = mapOf("number_row" to "1\n2\n3\n@\n#"))
+        val mixed = KeyboardInputPreferences(layout = LayoutPrefs(sideSymbols = mapOf("number_row" to "1\n2\n3\n@\n#")))
         assertEquals(listOf("1", "2", "3", "@", "#"), mixed.numberRowKeys())
     }
 
     @Test fun theOldSharedSymbolListNeverReplacesTheDigits() {
         // 旧的共用快捷符号列表只给九键、笔画等老栏兜底；数字行没单独改过就是 1-0。
-        val prefs = KeyboardInputPreferences(fixedSymbols = "，\n。\n……")
+        val prefs = KeyboardInputPreferences(layout = LayoutPrefs(fixedSymbols = "，\n。\n……"))
         assertEquals(SideSymbolTarget.NUMBER_ROW_DEFAULT, prefs.numberRowKeys())
         assertEquals(listOf("，", "。", "……"), prefs.symbolsFor(SideSymbolTarget.T9))
     }

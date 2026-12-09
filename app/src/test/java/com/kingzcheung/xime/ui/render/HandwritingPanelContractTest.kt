@@ -20,6 +20,7 @@ import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.HandwritingKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -60,7 +61,7 @@ class HandwritingPanelContractTest {
     private fun show(language: InputLanguage, expanded: Boolean = false) {
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false))) {
+                KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false)))) {
                 MaterialTheme {
                     HandwritingKeyboardLayout(language = language, bottomPaddingDp = 0, expanded = expanded,
                         modifier = Modifier.requiredSize(400.dp, 260.dp))
@@ -95,7 +96,7 @@ class HandwritingPanelContractTest {
     @Test fun fullscreenFooterMaterialCoversSidesAndBottom() {
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false))) {
+                KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false)))) {
                 MaterialTheme {
                     HandwritingKeyboardLayout(language = InputLanguage.CHINESE, bottomPaddingDp = 0, expanded = true,
                         expandedControlsWidthDp = 400, modifier = Modifier.requiredSize(400.dp, 260.dp).testTag("host"))

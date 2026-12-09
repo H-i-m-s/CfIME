@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -62,7 +63,7 @@ class ShiftDragRenderTest {
             Box(Modifier.width(460.dp).height(200.dp).background(Color(0xFF3A6EA5))
                 .keyboardBackground(KeyboardThemes.getRenderingScheme(theme).keyboardBackground, dark, palette.background, config)) {
                 CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                     Column {
                         CandidateBar(
                             state = CandidateBarState.ChineseCandidates(listOf("这到底", "是什么", "原理", "这到底是什么原理"),

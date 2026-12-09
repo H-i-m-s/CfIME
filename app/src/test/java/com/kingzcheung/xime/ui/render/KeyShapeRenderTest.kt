@@ -31,6 +31,7 @@ import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.TypewiseLayout
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.EditKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -123,7 +124,7 @@ class KeyShapeRenderTest {
             // KeyboardView provides the key radius around every layout and overlay; do the same here.
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardPalette provides palette,
                 LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(400.dp, 280.dp).testTag("shape-body")
                         // 玻璃时垫一块彩色宿主，看得出键帽透出的边。

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.JapaneseKanaAction
 import com.kingzcheung.xime.ui.keyboard.KanaFlickButton
 import com.kingzcheung.xime.ui.keyboard.japaneseKanaKeys
@@ -52,7 +53,7 @@ class JapaneseKanaGestureTest {
                 // These tests cover the optional direction disc (off by default).
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences provides
-                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences(flickDirectionDisc = true)) {
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences(gesture = InputGesturePrefs(flickDirectionDisc = true))) {
                 KanaFlickButton(japaneseKanaKeys.first { it.center.romaji == romaji }, { actions += it },
                     Color.White, Color.Black, Modifier.size(140.dp).testTag("kana"), shadowEnabled = false)
                 }

@@ -80,7 +80,7 @@ class ResourceAndCategoryConsistencyTest {
         val reversed = mutableStateOf(false)
         val commits = mutableListOf<String>()
         rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f),
-            LocalKeyboardInputPreferences provides KeyboardInputPreferences(reverseSymbolSwipe = reversed.value)) {
+            LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = reversed.value))) {
             Box(Modifier.requiredSize(240.dp)) {
                 SwipeableKeyButton("ABC", { commits += "tap" }, Color.DarkGray, Color.White,
                     Modifier.fillMaxSize().testTag("common-symbol-key"), swipeText = "2", swipeDownText = "!",

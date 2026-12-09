@@ -22,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.ForgetLearningConfirm
 import com.kingzcheung.xime.ui.keyboard.KaomojiKeyboard
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
@@ -68,7 +69,7 @@ class SurfaceConsistencyRenderTest {
             val config = FrostedGlassConfig.defaults(dark, enabled = glass)
             XimeTheme(darkTheme = dark, themeId = theme) {
                 CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                     Row(Modifier.requiredSize(1240.dp, 300.dp).testTag("surface-body")
                         // 玻璃时后面是一张彩色页面，看透出去的效果。
                         .then(if (glass) Modifier.background(Brush.linearGradient(listOf(Color(0xFF2E7D32),

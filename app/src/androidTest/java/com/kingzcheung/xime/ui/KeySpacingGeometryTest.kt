@@ -108,7 +108,7 @@ class KeySpacingGeometryTest {
             }
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalDensity provides Density(1f),
                 LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(splitKeyboardEnabled = mode.value.split)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(splitKeyboardEnabled = mode.value.split))) {
                 MaterialTheme {
                     key(mode.value) {
                         val vm = remember { KeyboardViewModel(app) }

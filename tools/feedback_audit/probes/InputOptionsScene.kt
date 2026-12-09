@@ -153,9 +153,10 @@ fun verifyDictationRestart(app: Application) {
 @Composable
 internal fun InputOptionsScene(app: Application, record: (String) -> Unit, mode: String) {
     val vm = remember {
-        KeyboardInputPreferences(bottomPunctuationSwipeUp = !mode.endsWith("legacy"),
-            reverseSymbolSwipe = mode.endsWith("reversed"), syllableSplitKey = true,
-            symbolInputMode = if (mode.endsWith("long")) SymbolInputMode.LONG_PRESS else SymbolInputMode.SWIPE_UP
+        KeyboardInputPreferences(
+            gesture = InputGesturePrefs(reverseSymbolSwipe = mode.endsWith("reversed"), syllableSplitKey = true,
+                symbolInputMode = if (mode.endsWith("long")) SymbolInputMode.LONG_PRESS else SymbolInputMode.SWIPE_UP),
+            layout = LayoutPrefs(bottomPunctuationSwipeUp = !mode.endsWith("legacy"))
         ).save(app)
         KeysConfigHelper.loadConfig(app)
         KeyboardThemes.initFromConfig(app)

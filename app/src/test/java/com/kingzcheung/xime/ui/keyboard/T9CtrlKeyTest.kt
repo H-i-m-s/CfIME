@@ -59,7 +59,7 @@ class T9CtrlKeyTest {
         AppFonts.initialize(rule.activity.application)
         val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {})
         rule.setContent {
-            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(symbolKeyHoldSeconds = 1f)) {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(symbolKeyHoldSeconds = 1f))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 260.dp)) {
                         T9KeyboardLayout({ keys += it }, callbacks, KeyboardUiState(currentSchemaId = "t9_pinyin"),

@@ -87,7 +87,7 @@ class QwertyRowOptionsTest {
     }
 
     @Test fun uppercasePreferenceDoesNotSelectShiftedKoreanJamo() {
-        val upper = KeyboardInputPreferences(uppercaseKeyLabels = true)
+        val upper = KeyboardInputPreferences(appearance = AppearancePrefs(uppercaseKeyLabels = true))
         val korean = InputProfiles.describe("korean")
         assertFalse(letterLabelsUppercase(upper, false, korean))
         assertTrue(letterLabelsUppercase(upper, true, korean))
@@ -97,7 +97,7 @@ class QwertyRowOptionsTest {
     @Test fun chineseUppercaseLabelsShowTheLanguageOnTheKeys() {
         val pinyin = InputProfiles.describe("rime_ice")
         val off = KeyboardInputPreferences()
-        val chinese = off.copy(chineseUppercaseKeyLabels = true)
+        val chinese = off.copy(appearance = off.appearance.copy(chineseUppercaseKeyLabels = true))
         // 默认关：中英文都和以前一样小写（大写只看 Shift）。
         assertFalse(letterLabelsUppercase(off, ascii = false, profile = pinyin))
         // 开了：中文大写，切到英文回到小写；双拼、14 键也是中文。
@@ -108,7 +108,7 @@ class QwertyRowOptionsTest {
         // 日文罗马字不是中文：照旧小写。
         assertFalse(letterLabelsUppercase(chinese, ascii = false, profile = InputProfiles.describe("japanese")))
         // 「字母键显示大写」一律大写，英文也大写（与以前相同）。
-        assertTrue(letterLabelsUppercase(off.copy(uppercaseKeyLabels = true), ascii = true, profile = pinyin))
+        assertTrue(letterLabelsUppercase(off.copy(appearance = off.appearance.copy(uppercaseKeyLabels = true)), ascii = true, profile = pinyin))
     }
 
     @Test fun syllableSplitSitsOnTheCommaKeyOrTheOnlyPunctuationKey() {

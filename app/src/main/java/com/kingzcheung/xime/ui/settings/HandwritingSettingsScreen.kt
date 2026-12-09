@@ -200,7 +200,7 @@ private fun HandwritingInkSection(
             Row(Modifier.fillMaxWidth().choiceCardRowHeight(96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 INK_STYLES.forEach { (style, label) ->
                     IllustratedChoiceCard(title = label, selected = prefs.handwritingInkStyle == style,
-                        onClick = { onChange(prefs.copy(handwritingInkStyle = style)) },
+                        onClick = { onChange(prefs.copy(handwriting = prefs.handwriting.copy(handwritingInkStyle = style))) },
                         modifier = Modifier.weight(1f), tag = "handwriting-ink-style:${style.name}") {
                         HandwritingInkSample(style, ink, prefs.handwritingInkWidth)
                     }
@@ -220,7 +220,7 @@ private fun HandwritingInkSection(
                         selected = current == argb,
                         onClick = {
                             customOpen = false
-                            onChange(prefs.copy(handwritingInkColor = argb))
+                            onChange(prefs.copy(handwriting = prefs.handwriting.copy(handwritingInkColor = argb)))
                         }) {
                         if (argb == null) {
                             // 跟随主题：一半主题墨色、一半键面底色，看得出它跟着底下那块走。
@@ -253,14 +253,14 @@ private fun HandwritingInkSection(
                 InkSlider(tag = "handwriting-ink-hue", value = hue, valueRange = 0f..360f, steps = 0,
                     gradient = Brush.horizontalGradient(RAINBOW_HUES), thumb = ink,
                     onValueChange = { hue = it },
-                    onValueChangeFinished = { onChange(prefs.copy(handwritingInkColor = inkArgbOf(hue, brightness))) })
+                    onValueChangeFinished = { onChange(prefs.copy(handwriting = prefs.handwriting.copy(handwritingInkColor = inkArgbOf(hue, brightness)))) })
                 Text("明度：${(brightness * 100).roundToInt()}%")
                 InkSlider(tag = "handwriting-ink-lightness", value = brightness, valueRange = 0.15f..0.95f, steps = 15,
                     gradient = Brush.horizontalGradient(
                         listOf(inkColorOf(inkArgbOf(hue, 0.15f)), inkColorOf(inkArgbOf(hue, 0.95f)))),
                     thumb = ink,
                     onValueChange = { brightness = it },
-                    onValueChangeFinished = { onChange(prefs.copy(handwritingInkColor = inkArgbOf(hue, brightness))) })
+                    onValueChangeFinished = { onChange(prefs.copy(handwriting = prefs.handwriting.copy(handwritingInkColor = inkArgbOf(hue, brightness)))) })
             }
             SettingsNote(if (customOpen) "自定义颜色的饱和度固定 70%，只调色相和明度；颜色原样用，不按底色自动调深浅。"
             else "跟键盘主题时用主题墨色；颜色原样用，不按底色自动调深浅。")
@@ -275,7 +275,7 @@ private fun HandwritingInkSection(
             Text("粗细：${(width * 100).roundToInt()}%", style = MaterialTheme.typography.titleSmall)
             Slider(value = width, modifier = Modifier.testTag("handwriting-ink-width"),
                 onValueChange = { width = normalizeHandwritingInkWidth(it) },
-                onValueChangeFinished = { onChange(prefs.copy(handwritingInkWidth = width)) },
+                onValueChangeFinished = { onChange(prefs.copy(handwriting = prefs.handwriting.copy(handwritingInkWidth = width))) },
                 valueRange = 0.6f..2f, steps = 13)
             SettingsNote("60%–200%，100% 是原来的粗细。")
             HandwritingInkSample(prefs.handwritingInkStyle, ink, width)

@@ -36,8 +36,7 @@ class SpaceKeyGestureTest {
         rule.setContent {
             density = LocalDensity.current.density
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = mode, cursorGesture = cursor,
-                    cursorStepDp = 10f, cursorHoldSeconds = cursorHoldSeconds.value),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = mode, cursorGesture = cursor, cursorStepDp = 10f, cursorHoldSeconds = cursorHoldSeconds.value)),
                 LocalKeyboardInputActions provides KeyboardInputActions(onCursorMove = { moves += it }, onCursorMoveVertical = { rows += it },
                     onVoiceToggle = { voices++ }, onVoiceHoldEnd = { voiceEnds++ }, isVoiceMode = voiceSticky, voiceSticky = voiceSticky),
             ) {

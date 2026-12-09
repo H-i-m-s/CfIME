@@ -66,8 +66,9 @@ internal fun CornerHintOpacitySetting(modifier: Modifier = Modifier) {
         Slider(value = cornerOpacity,
             onValueChange = { cornerOpacity = com.kingzcheung.xime.ui.keyboard.normalizeCornerHintOpacity(it) },
             onValueChangeFinished = {
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.read(context)
-                    .copy(cornerHintOpacity = cornerOpacity).save(context)
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.read(context).let { next ->
+                    next.copy(appearance = next.appearance.copy(cornerHintOpacity = cornerOpacity))
+                }.save(context)
             },
             valueRange = 0.1f..1f, steps = 17, modifier = Modifier.testTag("corner-hint-opacity"))
     }

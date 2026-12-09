@@ -30,6 +30,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.clipboard.ClipboardItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CLIPBOARD_SEARCH_PANEL_HEIGHT
 import com.kingzcheung.xime.ui.keyboard.clipboardPanelBounds
 import com.kingzcheung.xime.ui.keyboard.clipboardSearchInline
@@ -84,7 +85,7 @@ class ClipboardSearchRenderTest {
         Column(Modifier.padding(4.dp)) {
             Text(label, fontSize = 10.sp, color = Color.White)
             CompositionLocalProvider(LocalKeyboardPalette provides palette, LocalKeyboardInputPreferences provides
-                KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass))) {
+                KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass)))) {
                 MaterialTheme(colorScheme = (if (dark) darkColorScheme() else lightColorScheme())
                     .copy(surface = palette.background, onSurface = palette.text)) {
                     val wallpaper = if (glass) Brush.linearGradient(listOf(Color(0xFF2E7D32), Color(0xFFF9A825), Color(0xFF1565C0)))

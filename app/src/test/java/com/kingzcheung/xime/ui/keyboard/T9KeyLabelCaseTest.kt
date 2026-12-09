@@ -93,7 +93,7 @@ class T9KeyLabelCaseTest {
     }
 
     @Test fun flickStillSendsTheSameLettersWhenFacesAreLowercase() {
-        show(KeyboardInputPreferences(t9FlickLetters = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9FlickLetters = true)))
         val abc = rule.onNodeWithText("abc", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center
         // 拂动门槛是 24dp（xhdpi 下 48px）：按 dp 拂 28dp（同 T9GlideInputTest），确实越过门槛，上拂也不出键盘。
         val d = with(rule.density) { 28.dp.toPx() }
@@ -119,7 +119,7 @@ class T9KeyLabelCaseTest {
         val committed = mutableListOf<String>()
         AppFonts.initialize(rule.activity.application)
         // 11-24 长按方案：九键跟设置卡走，选「滑动＋字母气泡」才弹这一排。
-        val prefs = KeyLabelCaseChoice.UPPER.applyTo(KeyboardInputPreferences()).copy(letterLongPressMenu = true)
+        val prefs = KeyLabelCaseChoice.UPPER.applyTo(KeyboardInputPreferences()).let { next -> next.copy(appearance = next.appearance.copy(letterLongPressMenu = true)) }
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs) {
                 MaterialTheme {

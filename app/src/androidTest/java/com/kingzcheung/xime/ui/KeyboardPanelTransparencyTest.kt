@@ -43,7 +43,7 @@ class KeyboardPanelTransparencyTest {
         rule.mainClock.autoAdvance = false
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass))) {
                 MaterialTheme {
                     reveal = rememberKeyboardPanelRevealState(visible)
                     Box(Modifier.requiredSize(220.dp, 220.dp).background(Color.White).testTag("glass-layers")) {

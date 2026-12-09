@@ -43,7 +43,7 @@ class HandwritingInkAppearanceTest {
             val density = if (phone) 2.75f else 1f
             val palette = resolveKeyboardPalette(id, dark)
             CompositionLocalProvider(LocalDensity provides Density(density), LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(handwritingPauseSeconds = 2.5f)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(handwriting = HandwritingPrefs(handwritingPauseSeconds = 2.5f))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(if(phone) 384.dp else 620.dp, if(phone) 300.dp else 360.dp).background(palette.background).testTag("ink-host")) {
                         if (complex) Canvas(Modifier.fillMaxSize()) {

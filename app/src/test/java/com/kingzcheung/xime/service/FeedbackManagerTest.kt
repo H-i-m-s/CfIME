@@ -211,7 +211,7 @@ class FeedbackManagerTest {
         org.junit.Assert.assertFalse(prefers(custom = true, systemOn = false))
     }
 
-    @Test fun `held delete vibrates like a tap with pauses instead of a continuous buzz`() {
+    @Test fun `held delete vibrates on every repeat like a single tap`() {
         val view = mock<View>()
         val m = manager(HapticMode.Enabled)
         // 单点：两下相隔 150 ms，每下都震。
@@ -219,9 +219,9 @@ class FeedbackManagerTest {
         m.performKeyPressDownEffect("delete", view, nowUptime = 1_150L)
         verify(view, times(2)).performHapticFeedback(eq(HapticFeedbackConstants.KEYBOARD_TAP), any())
         clearInvocations(view)
-        // 按住：每 30 ms 连删一下，振动隔开到至少 100 ms 一下，每下仍是按键的 KEYBOARD_TAP。
+        // 按住（12-06 起）：每 30 ms 连删一下，振动间隔就是标准档的 30 ms，删一下震一下，每下仍是按键的 KEYBOARD_TAP。
         (1..10).forEach { m.performKeyPressDownEffect("delete", view, nowUptime = 1_150L + it * 30L) }
-        verify(view, times(2)).performHapticFeedback(eq(HapticFeedbackConstants.KEYBOARD_TAP), any())
+        verify(view, times(10)).performHapticFeedback(eq(HapticFeedbackConstants.KEYBOARD_TAP), any())
         // 其他键不受影响。
         clearInvocations(view)
         m.performKeyPressDownEffect("a", view, nowUptime = 2_000L)
@@ -237,28 +237,28 @@ class FeedbackManagerTest {
         org.junit.Assert.assertTrue(FeedbackManager.deleteRepeatHapticDue(600L, 500L))
     }
 
-    @Test fun `delete repeat speed keeps the old feel by default and haptics follow the repeat rate`() {
+    @Test fun `delete repeat speed keeps the standard interval and vibrates on every repeat`() {
         val standard = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.DEFAULT
         org.junit.Assert.assertEquals(30L, standard.intervalMs)
         org.junit.Assert.assertEquals(FeedbackManager.DELETE_REPEAT_GAP_MS, standard.repeatGapMs)
-        org.junit.Assert.assertEquals(FeedbackManager.DELETE_REPEAT_HAPTIC_MS, FeedbackManager.deleteRepeatHapticGapMs(standard, 0L))
         val speeds = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries
         speeds.zipWithNext().forEach { (slower, faster) ->
             org.junit.Assert.assertTrue(faster.intervalMs < slower.intervalMs)
             org.junit.Assert.assertTrue(faster.hapticGapMs < slower.hapticGapMs)
         }
         speeds.forEach { speed ->
-            // 每档都是连删两到四下振一下；最快一档也留出停顿，转子马达 45 ms 一下不会首尾相接。
-            org.junit.Assert.assertTrue(speed.name, speed.hapticGapMs in speed.intervalMs * 2..speed.intervalMs * 4)
-            org.junit.Assert.assertTrue(speed.name, speed.hapticGapMs >= 45L)
+            // 12-06 起删一下震一下：每一档的振动间隔都等于该档的连删间隔，没有隔两三下才震的档。
+            org.junit.Assert.assertEquals(speed.name, speed.intervalMs, speed.hapticGapMs)
+            org.junit.Assert.assertEquals(speed.name, speed.hapticGapMs, FeedbackManager.deleteRepeatHapticGapMs(speed, 0L))
             // 连删的下一下仍算连删，手指连点（>= 100 ms）不算。
             org.junit.Assert.assertTrue(FeedbackManager.isDeleteRepeat(1000L + speed.intervalMs + 15L, 1000L, speed.repeatGapMs))
             org.junit.Assert.assertFalse(FeedbackManager.isDeleteRepeat(1120L, 1000L, speed.repeatGapMs))
         }
-        // 「长按振动时长」调长时间隔让出一下振动的长度。
+        // 「长按振动时长」调长时把间隔拉成那一下的长度；调得比档位间隔还短（或没调）时就是档位本身的间隔。
         val fast = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.FAST
+        val slow = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.SLOW
         org.junit.Assert.assertEquals(120L, FeedbackManager.deleteRepeatHapticGapMs(fast, 100L))
-        org.junit.Assert.assertEquals(fast.hapticGapMs, FeedbackManager.deleteRepeatHapticGapMs(fast, 20L))
+        org.junit.Assert.assertEquals(slow.hapticGapMs, FeedbackManager.deleteRepeatHapticGapMs(slow, 20L))
     }
 
     @Test fun `only repeated delete sounds cut off the previous one`() {

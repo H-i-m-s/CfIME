@@ -106,10 +106,22 @@ object PluginSources {
     }
 
     /** 官方源：标识与名字固定，基址跟随全局配置。 */
-    fun official(context: Context): PluginSourceEntry = PluginSourceEntry(
+    fun official(context: Context): PluginSourceEntry =
+        officialEntry(KeysConfigHelper.loadXimeIndexConfig(context).baseUrls)
+
+    /**
+     * 地址为空的官方源。
+     *
+     * 用户清空官方源地址后，[configuredSources] 里就没有官方源了；而随包插件只挂在官方源名下，
+     * 官方分组不在，它们就没地方可挂。市场用它补一个只参与分组的官方源：不取目录，这一组只有随包内容。
+     */
+    fun unconfiguredOfficial(): PluginSourceEntry = officialEntry(emptyList())
+
+    /** 官方源的形状：标识、名字、官方性、可删性都固定，只有地址是变量。 */
+    private fun officialEntry(baseUrls: List<String>): PluginSourceEntry = PluginSourceEntry(
         id = OFFICIAL_ID,
         name = OFFICIAL_NAME,
-        baseUrls = KeysConfigHelper.loadXimeIndexConfig(context).baseUrls,
+        baseUrls = baseUrls,
         official = true,
         deletable = false,
     )

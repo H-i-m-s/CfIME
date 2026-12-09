@@ -79,7 +79,10 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
     private val state = MutableStateFlow(PluginMarketState())
     val uiState = state.asStateFlow()
 
-    /** 本次刷新用的源。安装时要知道条目出自哪个源，这一步需要它的名字与官方性。 */
+    /**
+     * 这一轮展示的源：官方源总在里面，地址为空时是一个占位条目（见 [groupSources]）。
+     * 安装时要知道条目出自哪个源——分组标题、信任展示、归属校验都以它为准。
+     */
     private var sources: List<PluginSourceEntry> = emptyList()
     private var sourcesById: Map<String, PluginSourceEntry> = emptyMap()
 
@@ -110,8 +113,8 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val configured = withContext(Dispatchers.IO) { PluginSources.configuredSources(context) }
-                sources = configured
-                sourcesById = configured.associateBy { it.id }
+                sources = groupSources(configured)
+                sourcesById = sources.associateBy { it.id }
                 sourceFingerprint = fingerprint(configured)
                 val bundled = withContext(Dispatchers.IO) {
                     runCatching { XimeIndexSource.bundledPlugins(context) }.getOrNull()
@@ -123,7 +126,7 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
                     configured.mapNotNull { source -> PluginMarketCache.load(context, source.id) }
                         .associateBy { it.sourceId }
                 }
-                seedFromCache(configured, cached, bundled)
+                seedFromCache(sources, cached, bundled)
                 // 一个源一个协程：谁先回来先换谁，官方那四条线路再慢也不牵连第三方源，
                 // 反过来也一样。等全部到齐才把 refreshing 放下，下拉刷新的转圈才对得上真实进度。
                 configured.map { source ->
@@ -199,6 +202,19 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 展示用的源列表：官方源总在里面。
+     *
+     * 官方源的地址来自配置，用户清空后 [PluginSources.configuredSources] 里就没有它了；
+     * 而随包插件只挂在官方源名下（见 [buildMarketCatalog]），官方分组不在，随包插件就没地方可挂，
+     * 整个市场会跟着空掉。清空地址的意思是「不联网拉新的」，不是「连自带的都不看了」，
+     * 所以这里补一个地址为空的官方源只参与分组——拉取只走 [refresh] 里的 configured，它不会被拉。
+     * 地址正常时官方源已经在列表里，这里原样返回，不多出任何东西。
+     */
+    private fun groupSources(configured: List<PluginSourceEntry>): List<PluginSourceEntry> =
+        if (configured.any { it.official }) configured
+        else listOf(PluginSources.unconfiguredOfficial()) + configured
+
+    /**
      * 把缓存铺进 [shown]：进页面时首屏不等网络。
      *
      * 只补那些手上还没有的源，不覆盖已经在显示的：刷新途中重新铺一遍不该把这次刚拉回来的结果换回旧缓存，
@@ -206,12 +222,18 @@ class PluginMarketViewModel(app: Application) : AndroidViewModel(app) {
      * 已经不存在的源去安装。
      */
     private fun seedFromCache(
-        configured: List<PluginSourceEntry>,
+        displayed: List<PluginSourceEntry>,
         cached: Map<String, CachedSourceCatalog>,
         bundled: PluginsDirectIndex?,
     ) {
-        shown.keys.retainAll(configured.mapTo(mutableSetOf()) { it.id })
-        for (source in configured) {
+        shown.keys.retainAll(displayed.mapTo(mutableSetOf()) { it.id })
+        for (source in displayed) {
+            // 没有地址的源不取目录，也就没有「这次的内容」，更不读缓存：它这一格永远是空的，随包插件随后并进来。
+            // 必须盖掉已有的那一格——否则清空地址后，上一次拉到的官方目录还挂在官方分组上。
+            if (!source.configured) {
+                shown[source.id] = ShownSource(SourceCatalogResult(source.id, source.name, source.official))
+                continue
+            }
             if (shown.containsKey(source.id)) continue
             val last = cached[source.id]
             shown[source.id] = if (last == null) {

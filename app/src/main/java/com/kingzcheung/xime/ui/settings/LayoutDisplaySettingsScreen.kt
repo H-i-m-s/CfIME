@@ -248,8 +248,8 @@ private fun LayoutDisplayPage(
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     var enterSends by remember { mutableStateOf(SettingsPreferences.isEnterSendsEnabled(context)) }
                     SettingsToggleItem(Icons.AutoMirrored.TwoTone.Send, "回车发送",
-                        "应用支持时，回车直接发送消息，长按回车换行；表情面板里的回车同此",
-                        // 上游 1.16.8 这里随开关换成两种说法（"应用支持时点按发送，长按换行" / "回车换行，!@# + 回车发送"）。
+                        // 随开关换说法（上游 1.16.8）：开着教「点按发送、长按换行」，关着教「!@# + 回车」这个快捷键。
+                        if (enterSends) "应用支持时点按发送，长按换行" else "回车换行，!@# + 回车发送",
                         checked = enterSends, onCheckedChange = {
                             enterSends = it; SettingsPreferences.setEnterSendsEnabled(context, it)
                         })

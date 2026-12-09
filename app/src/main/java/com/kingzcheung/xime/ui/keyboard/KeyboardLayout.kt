@@ -726,11 +726,11 @@ fun KeyboardLayout(
                     leftContext = left,
                     previewToken = heldPreview,
                     personalLearning = learningGlide,
+                    fixedTwoKey = doublePinyin != null,
                 )
-                // 「滑行整句重排」开关（本地设置页有）关掉、或是双拼时照旧用几何第一名；重排与自学习记录全在服务层。
-                val useRerank = glidePrefs.chineseGlideSentenceRerank && doublePinyin == null
+                // 「滑行整句重排」开关（本地设置页有）关掉时照旧用几何第一名；重排与自学习记录全在服务层。
                 kotlinx.coroutines.withContext(inputContext) {
-                    (if (useRerank) callbacks.onGlideCandidates?.invoke(dispatch) else null)
+                    (if (glidePrefs.chineseGlideSentenceRerank) callbacks.onGlideCandidates?.invoke(dispatch) else null)
                         ?: callbacks.onGlideCode?.invoke(
                             candidates.first().word,
                             com.kingzcheung.xime.glide.chineseGlideAlternatives(candidates),

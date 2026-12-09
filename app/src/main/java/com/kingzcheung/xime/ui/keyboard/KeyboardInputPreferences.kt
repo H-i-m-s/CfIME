@@ -325,7 +325,7 @@ data class KeyboardInputPreferences(
      */
     val personalChineseGlideLearning: Boolean = true,
     /**
-     * 中文 26 键全拼滑行的整句重排：抬手后把前几名几何候选各送进隔离预演引擎换成真实汉字句子，
+     * 中文 26 键全拼、双拼滑行的整句重排：抬手后把前几名几何候选各送进隔离预演引擎换成真实汉字句子，
      * 用词模型和词组凝聚度合成分，选语义最通顺的那条编码当首选。默认开；关掉完全回到只按几何排序，
      * 一次预览都不多跑。见 [com.kingzcheung.xime.glide.ChineseSentenceGlideScorer]。
      */
@@ -515,7 +515,7 @@ data class KeyboardInputPreferences(
         /** 笔画输入（有候选时在按键区画一笔按笔画筛），见 [strokeInput]。新键，读不到就是关。 */
         const val STROKE_INPUT_KEY = "keyboard_stroke_input"
         const val PERSONAL_CHINESE_GLIDE_LEARNING_KEY = "personal_chinese_glide_learning"
-        /** 滑行整句重排（中文 26 键全拼）；新键，读不到就是开。 */
+        /** 滑行整句重排（中文 26 键全拼、双拼）；新键，读不到就是开。 */
         const val CHINESE_GLIDE_SENTENCE_RERANK_KEY = "chinese_glide_sentence_rerank"
         /** 新键（11-14），没存过就是开：老用户升级后行为不变。 */
         const val CORNER_SYMBOL_INPUT_KEY = "corner_symbol_input"

@@ -15,6 +15,8 @@ data class ChineseGlideDispatch(
     val leftContext: String?,
     val previewToken: Long?,
     val personalLearning: Boolean = true,
+    /** 当前方案是不是固定两键的双拼：后级重排据此按码长推出该覆盖几个字。 */
+    val fixedTwoKey: Boolean = false,
 )
 
 /**
@@ -98,6 +100,7 @@ internal object ChineseSentenceGlideScorer {
         leftContext: String?,
         lm: WordLanguageModel?,
         personalDelta: (String, Collection<String>) -> Float = { _, _ -> 0f },
+        fixedTwoKey: Boolean = false,
         preview: (String) -> SentencePreview?,
     ): RerankedResult {
         if (candidates.isEmpty()) return RerankedResult("", emptyList(), null)
@@ -156,7 +159,20 @@ internal object ChineseSentenceGlideScorer {
                 if (hasUnresolvedAscii) score += INCOMPLETE_PENALTY * 0.7f
 
                 val effectiveUnits = countEffectiveTextUnits(topText)
+                // 固定两键的双拼一个音节两个键：回显的编码与当前候选一致、又是偶数长度的纯 ASCII 码时，
+                // 码长除以 2 就是这段编码该覆盖的字数。残缺比例按它算，与待定音节数取较大者。
+                val inputMatchesCode = prev?.inputText.isNullOrEmpty() ||
+                    prev?.inputText.equals(cand.word, ignoreCase = true)
+                val expectedFixedTwoKeySyllables = if (fixedTwoKey && pureAsciiCode && inputMatchesCode &&
+                    cand.word.length >= 4 && cand.word.length % 2 == 0 && isPureCjkText(topText)
+                ) {
+                    cand.word.length / 2
+                } else 0
                 val incompleteRatio = when {
+                    expectedFixedTwoKeySyllables > 0 -> {
+                        val expected = maxOf(pendingTokens, expectedFixedTwoKeySyllables)
+                        if (effectiveUnits < expected) (expected - effectiveUnits).toFloat() / expected else 0f
+                    }
                     pendingTokens >= 2 && effectiveUnits < pendingTokens ->
                         (pendingTokens - effectiveUnits).toFloat() / pendingTokens
                     // 连续未分隔长拼音（pendingTokens == 0 或 1，如 "jintianwanshang"）同样校验最小字数下界。
@@ -229,6 +245,16 @@ internal object ChineseSentenceGlideScorer {
             }
         }
         return tokens
+    }
+
+    /** 整串是否全落在基本汉字区与扩展 A 区（双拼长句的期望字数只对纯汉字回显成立）。 */
+    private fun isPureCjkText(text: String): Boolean {
+        if (text.isEmpty()) return false
+        for (ch in text) {
+            val isCjk = ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
+            if (!isCjk) return false
+        }
+        return true
     }
 
     private fun countEffectiveTextUnits(text: String): Int {

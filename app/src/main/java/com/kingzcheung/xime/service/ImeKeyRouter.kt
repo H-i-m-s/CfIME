@@ -1247,6 +1247,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 lm = lm,
                 // GlideLexicon.decodeStroke 已在几何阶段叠加过一次 candidateCostDelta，这里不再重复计分。
                 personalDelta = { _, _ -> 0f },
+                fixedTwoKey = dispatch.fixedTwoKey,
             ) { code ->
                 runCatching {
                     service.rimeEngine.glidePreview(code, revision)?.let { res ->

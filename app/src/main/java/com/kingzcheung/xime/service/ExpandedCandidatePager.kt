@@ -92,4 +92,9 @@ object ExpandedCandidatePager {
  * 候选栏、展开页、实体键盘候选窗共用，同一个候选在哪里都是同一个判断（审计 F09）。
  */
 internal fun String.isSingleCharacter(): Boolean = isNotEmpty() && codePointCount(0, length) == 1 &&
-    Character.getType(codePointAt(0)) != Character.OTHER_SYMBOL.toInt()
+    isCharacterCodePoint(codePointAt(0))
+
+/** 能当「单字」的码位：So 类符号不算。表情区段（0x1F000–0x1FAFF）直接不算字：
+ *  JDK 自带的 Unicode 表比系统 emoji 旧，新表情（🫡 1FAE1）在那边是「未分配」，光看类别会把它当字。 */
+private fun isCharacterCodePoint(codePoint: Int): Boolean =
+    Character.getType(codePoint) != Character.OTHER_SYMBOL.toInt() && codePoint !in 0x1F000..0x1FAFF

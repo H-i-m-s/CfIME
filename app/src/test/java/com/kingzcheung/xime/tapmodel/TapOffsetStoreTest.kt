@@ -281,7 +281,7 @@ class TapOffsetStoreTest {
     fun aFailedReplaceLeavesNoTempFile() {
         assertTrue(file.mkdirs())
         val placeholder = File(file, "占位")
-        assertTrue(placeholder.writeText("x"))
+        placeholder.writeText("x")
         assertFalse(TapOffsetStore.save(dir, learned(portrait)))
         assertFalse(tmp.exists())
         assertTrue(file.isDirectory)
@@ -320,7 +320,7 @@ class TapOffsetStoreTest {
     @Test
     fun loadingReplacesTheSnapshotImmediately() {
         val model = learned(portrait, taps = 400)
-        assertTrue(model.snapshot.offsetX('a') > 0.1f)
+        assertTrue(kotlin.math.abs(model.snapshot.offsetX('a')) > 0.1f)
 
         model.load(TapOffsetData.empty(portrait))
         assertEquals(0f, model.snapshot.offsetX('a'), 0f)

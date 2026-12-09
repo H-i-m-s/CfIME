@@ -288,27 +288,34 @@ class SyllableGlide(
         private val spanCache = arrayOfNulls<List<SyllableSpan>>(px.size * keys.size)
         private val minRemBoundaryCache = FloatArray(px.size * keys.size) { Float.NaN }
 
-        /** 明显停留的帧：停顿强度（pause 低于 [DWELL_PAUSE_THRESHOLD] 记 0）与该帧最近的键，供漏认罚取用。 */
-        private val dwellStrength = FloatArray(px.size) {
-            if (hasTrustedTs && pause[it] >= DWELL_PAUSE_THRESHOLD) pause[it] else 0f
-        }
-        /** 近键集里离帧位最近的那一个；同距取键序靠前者，帧上没有近键时记 -1。 */
-        private val dwellNearestKey = IntArray(px.size) { frame ->
-            var nearest = -1
-            var nearestDist = Float.POSITIVE_INFINITY
-            for (k in nearKeys[frame]) {
-                val d = dist(px[frame], py[frame], keyX[k], keyY[k])
-                if (d < nearestDist) {
-                    nearestDist = d
-                    nearest = k
+        /**
+         * 明显停留的帧，升序稀疏表：帧号、停顿强度、该帧近键集里最近的键（同距取键序靠前者，无近键记 -1）。
+         * 真实轨迹里一整个也只有几帧，存成稀疏表后查询成本与边跨度无关。
+         */
+        private val dwellFrameCount = if (hasTrustedTs) pause.count { it >= DWELL_PAUSE_THRESHOLD } else 0
+        private val dwellFrames = IntArray(dwellFrameCount)
+        private val dwellFrameStrength = FloatArray(dwellFrameCount)
+        private val dwellFrameNearestKey = IntArray(dwellFrameCount)
+
+        init {
+            if (hasTrustedTs) {
+                var slot = 0
+                for (frame in 0 until px.size) {
+                    if (pause[frame] < DWELL_PAUSE_THRESHOLD) continue
+                    var nearest = -1
+                    var nearestDist = Float.POSITIVE_INFINITY
+                    for (k in nearKeys[frame]) {
+                        val d = dist(px[frame], py[frame], keyX[k], keyY[k])
+                        if (d < nearestDist) {
+                            nearestDist = d
+                            nearest = k
+                        }
+                    }
+                    dwellFrames[slot] = frame
+                    dwellFrameStrength[slot] = pause[frame]
+                    dwellFrameNearestKey[slot] = nearest
+                    slot++
                 }
-            }
-            nearest
-        }
-        /** 停留帧计数前缀：区间里没有停留帧时两次读表就免掉逐帧扫，匀速与无时间戳的整笔走这条路。 */
-        private val dwellPrefix = IntArray(px.size + 1).also { prefix ->
-            for (frame in 0 until px.size) {
-                prefix[frame + 1] = prefix[frame] + if (dwellStrength[frame] > 0f) 1 else 0
             }
         }
 
@@ -325,16 +332,26 @@ class SyllableGlide(
          * 依据：少认一个键省下的是那条边的键费 0.45 加落点距离项，直线划过七键的用例里合计约 0.67；
          * 罚在满停顿处取 [DWELL_SKIP_PENALTY] 0.9，扣掉 0.67 后仍留余量，pause 高于 0.75 的停留都翻不过来。
          * 匀速滑行与时间戳不可信时 pause 恒为 0，罚恒为 0。
+         *
+         * 成本：二分定位到 [fromFrame] 之后，只遍历落在区间内的那几帧停顿，与边的跨度无关。
          */
         fun dwellSkipPenalty(fromFrame: Int, toFrame: Int, fromKey: Int, toKey: Int): Float {
-            if (dwellPrefix[toFrame] == dwellPrefix[fromFrame + 1]) return 0f
+            var lo = 0
+            var hi = dwellFrames.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (dwellFrames[mid] <= fromFrame) lo = mid + 1 else hi = mid
+            }
             var strongest = 0f
-            for (m in fromFrame + 1 until toFrame) {
-                val strength = dwellStrength[m]
-                if (strength <= strongest) continue
-                val nearest = dwellNearestKey[m]
-                if (nearest == fromKey || nearest == toKey) continue
-                strongest = strength
+            while (lo < dwellFrames.size) {
+                val frame = dwellFrames[lo]
+                if (frame >= toFrame) break
+                val strength = dwellFrameStrength[lo]
+                if (strength > strongest) {
+                    val nearest = dwellFrameNearestKey[lo]
+                    if (nearest != fromKey && nearest != toKey) strongest = strength
+                }
+                lo++
             }
             return DWELL_SKIP_PENALTY * strongest
         }

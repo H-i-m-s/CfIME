@@ -377,8 +377,8 @@ internal fun FloatingKeyboardContainer(
         val dragging = isDragging
         // 固定键盘上拉刚变成悬浮：卡片跟着那根手指走（只在摆放阶段读手指位置，不重组键盘）。
         val undockFollow = LocalKeyboardUndockFollow.current?.takeIf { !geometryLocked && previewRect == null && rotatedRect == null }
-        // 拖着走、拖角调大小、上拉变悬浮跟手指时，窗口按屏幕最高刷新率画（用户 11-19）。
-        HighRefreshWhile(isDragging || cornerRect != null || undockFollow != null)
+        // 拖着走、拖角调大小、上拉变悬浮跟手指时，告诉服务窗口在动：这期间不重算触摸区、不重排（用户 11-19）。
+        WindowMotionWhile(isDragging || cornerRect != null || undockFollow != null)
         val followBounds = floatingViewportBounds(maxWidth.value * density.density, maxHeight.value * density.density,
             minOffsetY.coerceAtLeast(0) * density.density)
         fun followShiftPx(): Offset {

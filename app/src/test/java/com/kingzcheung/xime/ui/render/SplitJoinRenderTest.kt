@@ -144,7 +144,7 @@ class SplitJoinRenderTest {
             assertTrue(split.value)
             assertTrue(gap.value!! < 0.25f)
             assertNull(motion.active)
-            assertTrue(ImeHighRefresh.active)
+            assertTrue(WindowMotion.active)
         }
         shot("1")
         rule.mainClock.autoAdvance = false
@@ -160,7 +160,7 @@ class SplitJoinRenderTest {
         rule.runOnIdle {
             assertTrue(running.joined)
             assertTrue(running.width < full.width)
-            assertTrue(ImeHighRefresh.active)
+            assertTrue(WindowMotion.active)
         }
         shot("4")
         rule.mainClock.advanceTimeBy(600)
@@ -168,7 +168,7 @@ class SplitJoinRenderTest {
             assertNull(motion.active)
             assertEquals(listOf(false), changes)
             assertEquals(full, rect.value)
-            assertFalse(ImeHighRefresh.active)
+            assertFalse(WindowMotion.active)
         }
         shot("5")
         rule.mainClock.autoAdvance = true
@@ -219,7 +219,7 @@ class SplitJoinRenderTest {
             assertEquals(listOf(false), changes)
             assertEquals(narrow, rect.value)
             assertEquals(0, commits)
-            assertFalse(ImeHighRefresh.active)
+            assertFalse(WindowMotion.active)
         }
     }
 
@@ -231,7 +231,7 @@ class SplitJoinRenderTest {
         rule.runOnIdle {
             assertTrue(changes.isEmpty())
             assertTrue(gap.value!! > 0.08f)
-            assertFalse(ImeHighRefresh.active)
+            assertFalse(WindowMotion.active)
         }
     }
 
@@ -242,7 +242,7 @@ class SplitJoinRenderTest {
         frame.performTouchInput { moveBy(Offset(140f, 0f)); up() }
         advanceUntil { (motion.active?.travel ?: 0f) > 0.05f }
         rule.runOnIdle {
-            assertTrue(ImeHighRefresh.active)
+            assertTrue(WindowMotion.active)
             editing.value = false
         }
         rule.mainClock.advanceTimeByFrame()
@@ -252,7 +252,7 @@ class SplitJoinRenderTest {
         rule.runOnIdle {
             assertTrue(changes.isEmpty())
             assertEquals(0, commits)
-            assertFalse(ImeHighRefresh.active)
+            assertFalse(WindowMotion.active)
         }
     }
 
@@ -283,7 +283,7 @@ class SplitJoinRenderTest {
             assertTrue("row clipping: ${running?.rows}, ${running?.leftCut}..${running?.rightCut}", narrowed)
             assertTrue(running?.joined == true)
             assertEquals(listOf(false), changes)
-            assertFalse(ImeHighRefresh.active)
+            assertFalse(WindowMotion.active)
         }
     }
 }

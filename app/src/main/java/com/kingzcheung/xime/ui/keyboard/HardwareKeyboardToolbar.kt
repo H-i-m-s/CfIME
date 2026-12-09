@@ -256,8 +256,8 @@ internal fun HardwareKeyboardToolbar(
             ?: if (samsung) HardwareToolbarOffset(animatedOffset.x, animatedOffset.y)
             else geometry.constrain(animatedOffset.x, animatedOffset.y)
         val currentResting by rememberUpdatedState(displayedOffset)
-        // 拖着浮条时按屏幕最高刷新率跟手（用户 11-19）。
-        HighRefreshWhile(dragging != null)
+        // 拖着浮条时告诉服务窗口在动：这期间不重算触摸区（用户 11-19）。
+        WindowMotionWhile(dragging != null)
         // 挡住正在打的字：浮条和候选卡一起在 220ms 内淡到 40% 透明，不挡了再恢复（用户 11-20，与 Windows 一致）。
         // 拖动时不算：手里拖着的东西要看得清。
         val typingLine = hardwareTypingLine(cursorAnchor?.inHost(hostScreenOrigin.x, hostScreenOrigin.y),

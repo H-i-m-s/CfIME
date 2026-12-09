@@ -1047,15 +1047,17 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
         candidateState != null) remember(candidateState) {
         androidx.compose.runtime.derivedStateOf { awaitsDoublePinyinFinal(candidateState.value.inputText) }
     } else null
-    // 双拼辅助码（双拼方案 › 辅助码，默认关）：打拼音时 Shift 键变成「辅」，点它再打形码筛候选。
-    // 只认补丁真写进当前方案的（RimeEngine.auxCodeActive，按键队列第一键就读到），14 键、合并键布局没有。
-    val auxOnShift = if (LocalKeyboardInputPreferences.current.doublePinyinAuxCode && doublePinyin && !isAsciiMode &&
-        !fourteenKey && candidateState != null) remember(candidateState, uiState.currentSchemaId) {
-        androidx.compose.runtime.derivedStateOf {
-            val input = candidateState.value.inputText
-            auxCodeKeyShown(input, ingOnShift?.value == true) && com.kingzcheung.xime.rime.RimeEngine.isInitialized() &&
-                com.kingzcheung.xime.rime.RimeEngine.getInstance().auxCodeActive(uiState.currentSchemaId)
-        }
+    // 统一辅助码（语言与方案 › 辅助码，默认关；选了形码表也算开着）：全拼、双拼的 26 键和 14 键打拼音时 Shift 键变成「辅」，
+    // 点它给刚打完的字补形码、笔画或声调（AuxCodeController），开着时高亮，再点收起。
+    val auxOnShift = if (LocalKeyboardInputPreferences.current.auxCodeEnabled && !isAsciiMode && candidateState != null &&
+        com.kingzcheung.xime.service.AuxCodeController.layoutSupports(uiState.inputProfile.scheme, uiState.inputProfile.layout.kind))
+        remember(candidateState) {
+            androidx.compose.runtime.derivedStateOf {
+                candidateState.value.auxCodeOpen || auxCodeKeyShown(candidateState.value.inputText, ingOnShift?.value == true)
+            }
+        } else null
+    val auxOpenOnShift = if (auxOnShift != null && candidateState != null) remember(candidateState) {
+        androidx.compose.runtime.derivedStateOf { candidateState.value.auxCodeOpen }
     } else null
     val standardRowEndInset = overrideRowInset ?: letterRowGeometry?.middleRowEndInsetDp?.dp
     val letterDeleteKeyWeight = geometryOverride?.deleteKeyWeight ?: letterRowGeometry?.deleteKeyWeight ?: 1.4f
@@ -1358,6 +1360,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         SemicolonShiftKey(
                             ingActive = ingOnShift,
                             auxActive = auxOnShift,
+                            auxOpen = auxOpenOnShift,
                             onKeyPress = onKeyPress,
                             onKeyPressDown = onKeyPressDown,
                             backgroundColor = specialKeyBackgroundColor,

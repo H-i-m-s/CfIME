@@ -563,6 +563,7 @@ private fun KeyboardCandidateBar(
         hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
         liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
         strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar, radicalReadingStrip, cs.isRadicalLookup,
+        cs.auxCodeLabel,
     ) {
         if (sentenceEdit != null) {
             val owner = sentenceEdit!!
@@ -625,7 +626,10 @@ private fun KeyboardCandidateBar(
                 candidates = shownTexts,
                 candidateComments = shownComments,
                 inputText = cs.inputText,
-                preeditText = cs.shownPreedit(state.inputProfile),
+                // 辅助码只显示在拼音后面（“辅 ky·ˋ”），不进编码、不随回车上屏。
+                preeditText = cs.shownPreedit(state.inputProfile).let { shown ->
+                    if (cs.auxCodeLabel.isEmpty() || shown.isEmpty()) shown else shown + " " + cs.auxCodeLabel
+                },
                 isComposing = cs.isComposing,
                 associationCandidates = when {
                     // 筛选中换成筛后的那几项（这时也没有待定的英文原词）。
@@ -2928,6 +2932,13 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         // 横滑删除：有笔画删笔画、有没确认的手写删手写，都没有照旧交给服务层。
                         LocalDeleteDrag provides letterDeleteDrag,
                     ) {
+                        // 辅助码的笔画 + 声调小键盘盖在键区上（AuxCodeController 开了「辅」且用小键盘时）。
+                        val auxPad by remember(candidateState) {
+                            derivedStateOf { candidateState.value.auxCodePad }
+                        }
+                        // weight 从键区提到这层 Box：键区原来就是这一格的唯一占用者，权重改挂在盒子上，
+                        // 辅助码关着时盒子只装键区一个孩子，键区的尺寸、位置与点击区域与改动前一致。
+                        Box(Modifier.weight(1f)) {
                         KeyboardLayoutScreen(
                             keyboardState = keyboardState,
                             uiState = stableUnderlayState,
@@ -2939,7 +2950,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             callbacks = if (previewLetterLayout) remember { KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}) }
                                 else callbacks,
                             onKeyPress = stableKeyboardPress,
-                            modifier = Modifier.weight(1f)
+                            // 尺寸由外层 Box 给（weight 在盒子上），这里铺满盒子即可，不再自己带 weight。
+                            modifier = Modifier.fillMaxSize()
                                 // 笔画在光标手势之前：两者都先看后挡，笔画这一层判定成立就抢下这一批事件。
                                 .keyboardStrokeInput(
                                     enabled = strokeInputEnabled,
@@ -2967,6 +2979,15 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 }
                             },
                         )
+                        if (auxPad && !previewLetterLayout) AuxCodePad(
+                            onKeyPress = { key -> callbacks.onKeyPress(key, false) },
+                            onKeyPressDown = callbacks.onKeyPressDown,
+                            keyBackgroundColor = keyBgColor, keyTextColor = keyTextColor,
+                            specialKeyBackgroundColor = specialKeyBgColor, specialKeyTextColor = specialKeyTextColor,
+                            panelColor = keyboardBgColor,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        }
                         KeyboardBottomLiftStrip(
                             state = state, viewModel = viewModel, callbacks = callbacks, inputPreferences = inputPreferences,
                             palette = palette, page = page, keyboardState = keyboardState, handwritingPending = handwritingPending,

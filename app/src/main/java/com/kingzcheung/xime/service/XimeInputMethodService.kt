@@ -1153,6 +1153,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** 数字后面先上半角的 . ,，下一个上屏的不是数字时改成全角（见 [DigitSeparatorGuess]）。主线程读写。 */
     internal val digitSeparatorGuess = DigitSeparatorGuess()
+
+    /**
+     * 智能标点刚转成半角的那个标点，下一个上屏的内容以汉字开头时改回全角（见 [SmartPunctuation]）。
+     * 只管一次上屏：下一次上屏不管是什么都取空，换输入框也清。按键线程写、主线程读。
+     */
+    @Volatile
+    internal var pendingSmartPunctuation: SmartPunctuation.PendingRevert? = null
     
     private val inlineSuggestionManager = if (AndroidPlatform.inlineSuggestions) {
         InlineSuggestionManager(this)
@@ -4445,6 +4452,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         endGlidePreview()
         super.onStartInput(attribute, restarting)
         digitSeparatorGuess.reset()
+        pendingSmartPunctuation = null
         editorStartedAt = android.os.SystemClock.uptimeMillis()
         val preview = KeyboardPanelLaunch.isPreview(attribute, packageName)
         val requestedTool = if (preview) KeyboardPanelLaunch.editorPanel(attribute) else null
@@ -6905,6 +6913,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         InputCommandOwner.requireOwner().requireCurrent(inputReadiness, uiState.value.inputSessionId)
         // 「我的短语」的换行在短语表里是 U+2028，上屏换回换行；粘贴的原文不动。
         val delivered = if (isPaste) text else com.kingzcheung.xime.settings.PhraseLineBreaks.typed(text)
+        // 智能标点（[SmartPunctuation]）：上一次转成半角的标点只管这一次上屏——这段字以汉字开头就改回全角，
+        // 别的上屏（粘贴、符号、带换行的短语）不往回改，但同样把状态清掉，不留到下一次。
+        val revertPunctuation = pendingSmartPunctuation.also { pendingSmartPunctuation = null }?.takeIf {
+            !isPaste && caret == CommitCaret.NONE && com.kingzcheung.xime.settings.PhraseLineBreaks.STORED !in text &&
+                SmartPunctuation.startsWithHan(delivered)
+        }
         val target = uiState.value.inputTarget
         if (target.isInternal) {
             val editor = target.editText() ?: return TextCommitResult.NO_CONNECTION
@@ -6922,11 +6936,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (isPaste) digitSeparatorGuess.reset()
         else if (digitSeparatorGuess.beforeCommit(connection, delivered, android.os.SystemClock.uptimeMillis()))
             return TextCommitResult.ACCEPTED_HOST
+        // 智能标点回改：输入框里正显示着拼音编码时先收掉编码区（不收的话光标前读到的是编码的最后一个字母），
+        // 再把那个半角标点改回全角，和这段字同一批写下去。
+        if (revertPunctuation != null && inlineComposition.active) endComposingInputBox()
+        val revertedPunctuation = revertPunctuation != null &&
+            connection.commitRevertingSmartPunctuation(revertPunctuation, withTextLocale(delivered))
         // 测试包：把这次跨进程提交单独记成一段系统追踪，用来分清上屏慢在这一步还是对面应用的渲染。
         val commitTrace = com.kingzcheung.xime.perf.PerfProbe.ENABLED
         if (commitTrace) android.os.Trace.beginSection("CyIME.commitText")
         val committed = try {
             when {
+                revertedPunctuation -> true
                 caret != CommitCaret.NONE -> connection.commitTextWithCaret(delivered, caret)
                 // 多行短语一行一行上屏（见 commitPhraseLines）。
                 com.kingzcheung.xime.settings.PhraseLineBreaks.STORED in text && !isPaste -> connection.commitPhraseLines(delivered)

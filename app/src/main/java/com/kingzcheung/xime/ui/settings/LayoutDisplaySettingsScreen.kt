@@ -28,6 +28,7 @@ import androidx.compose.material.icons.twotone.FormatBold
 import androidx.compose.material.icons.twotone.FormatColorFill
 import androidx.compose.material.icons.twotone.AspectRatio
 import androidx.compose.material.icons.twotone.DataObject
+import androidx.compose.material.icons.twotone.Translate
 import androidx.compose.material.icons.twotone.RecordVoiceOver
 import androidx.compose.material.icons.twotone.Spellcheck
 import androidx.compose.material.icons.twotone.EmojiSymbols
@@ -220,6 +221,14 @@ private fun LayoutDisplayPage(
                         "数字后输入「。」「，」「、」先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角",
                         checked = digitSmartPunctuation, onCheckedChange = {
                             digitSmartPunctuation = it; SettingsPreferences.setDigitSmartPunctuationEnabled(context, it)
+                        })
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    var smartPunctuation by remember { mutableStateOf(com.kingzcheung.xime.service.SmartPunctuation.isEnabled(context)) }
+                    SettingsToggleItem(Icons.TwoTone.Translate, "智能标点",
+                        "数字或英文字母后的标点按半角上屏，接着打汉字再改回全角",
+                        checked = smartPunctuation, onCheckedChange = {
+                            smartPunctuation = it
+                            com.kingzcheung.xime.service.SmartPunctuation.setEnabled(context, it)
                         })
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     var symbolReturn by remember { mutableStateOf(SettingsPreferences.isSymbolReturnAfterPickEnabled(context)) }

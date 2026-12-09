@@ -2257,6 +2257,8 @@ settings-fold:语言键切换方式	=
 输入成对符号	Type paired symbols
 数字后标点自动半角	Half-width punctuation after digits
 数字后输入「。」「，」「、」先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角	Commit half-width . or , after digits and convert to full-width before non-digits; when off, commit as-is and one Backspace converts to half-width
+智能标点	Smart punctuation
+数字或英文字母后的标点按半角上屏，接着打汉字再改回全角	Type punctuation after digits or English letters in half-width, then switch it back to full-width before the next Chinese character
 选完 Emoji 自动返回	Return after picking an emoji
 选完 Emoji 回打字键盘	Return to typing after picking an emoji
 锁定在表情页	Stay in the emoji panel

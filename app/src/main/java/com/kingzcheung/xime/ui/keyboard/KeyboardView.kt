@@ -563,6 +563,7 @@ private fun KeyboardCandidateBar(
         hardwareCandidateHighlight, glossRevision, glossChinese, glossSwap,
         liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
         strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar, radicalReadingStrip, cs.isRadicalLookup,
+        cs.auxCodeLabel,
     ) {
         if (sentenceEdit != null) {
             val owner = sentenceEdit!!
@@ -625,7 +626,10 @@ private fun KeyboardCandidateBar(
                 candidates = shownTexts,
                 candidateComments = shownComments,
                 inputText = cs.inputText,
-                preeditText = cs.shownPreedit(state.inputProfile),
+                // 辅助码只显示在拼音后面（“辅 ky·ˋ”），不进编码、不随回车上屏。
+                preeditText = cs.shownPreedit(state.inputProfile).let { shown ->
+                    if (cs.auxCodeLabel.isEmpty() || shown.isEmpty()) shown else shown + " " + cs.auxCodeLabel
+                },
                 isComposing = cs.isComposing,
                 associationCandidates = when {
                     // 筛选中换成筛后的那几项（这时也没有待定的英文原词）。

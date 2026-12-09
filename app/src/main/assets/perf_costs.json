@@ -58,6 +58,7 @@
         "fuzzy_in_ing": {"keyMs": 0.02, "keyP95Ms": 0.13, "basis": "engine"},
         "fuzzy_ian_iang": {"keyMs": 0.02, "keyP95Ms": 0.13, "basis": "engine"},
         "fuzzy_uan_uang": {"keyMs": 0.02, "keyP95Ms": 0.13, "basis": "engine"},
+        "fuzzy_u_v": {"keyMs": 0.02, "keyP95Ms": 0.13, "basis": "engine"},
         "glide_typing": {"keyMs": 0.2, "memoryMb": 8, "estimated": true},
         "glide_preview": {"keyMs": 0.0, "memoryMb": 0, "estimated": true, "note": "只在滑行时边滑边认词，多用些 CPU；点按打字不受影响"},
         "liquid_glass": {"keyMs": 0.8, "memoryMb": 1, "estimated": true},
@@ -81,6 +82,7 @@
         "t9_fuzzy_in_ing": {"keyMs": 0.05, "keyP95Ms": 0.50, "baselineKeyMs": 39.0, "basis": "engine"},
         "t9_fuzzy_ian_iang": {"keyMs": 0.05, "keyP95Ms": 0.50, "baselineKeyMs": 39.0, "basis": "engine"},
         "t9_fuzzy_uan_uang": {"keyMs": 0.05, "keyP95Ms": 0.50, "baselineKeyMs": 39.0, "basis": "engine"},
+        "t9_fuzzy_u_v": {"keyMs": 0.05, "keyP95Ms": 0.50, "baselineKeyMs": 39.0, "basis": "engine"},
         "t9_glide_typing": {"keyMs": 0.0, "memoryMb": 6, "baselineKeyMs": 39.0, "estimated": true},
         "t9_typing_correction": {"keyMs": 16.1, "keyP95Ms": 21.8, "memoryMb": 0, "baselineKeyMs": 33.3}
       }

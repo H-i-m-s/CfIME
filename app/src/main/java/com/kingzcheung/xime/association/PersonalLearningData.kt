@@ -145,7 +145,8 @@ data class PersonalLearningData(
          *
          * 打字时一个词一个词上屏，还会记「上一个词 → 下一个词」（[TypedPhraseTable]），联想整词给出。文字里没有上屏的边界，
          * 给了 [isWord]（内置词库的词，见 [WordContinuationTable.lexicon]）时按它把每段连着的汉字切成词（词越少越好），
-         * 相邻两个词照打字的规矩记成词组接续；不给时只学字的搭配（以前导入文字从来不学词组，和打一遍学到的不一样）。
+         * 相邻两个词照打字的规矩记成词组接续（含上两个词一起接下一个，见 [TypedPhraseTable.forEachPair]）；
+         * 不给时只学字的搭配（以前导入文字从来不学词组，和打一遍学到的不一样）。
          * 这些词组接续放进「个人语料方案」（[continuations]）：导入的文字就是自己的语料，设置页那一行的条数跟着涨；
          * 以前 app 里没有任何地方能往这里写，普通用户永远看到 0 条（他 12-02 截图）。
          */
@@ -161,8 +162,9 @@ data class PersonalLearningData(
                 tokens.windowed(2).forEach { bigrams.merge(it, 1, Int::plus) }
                 tokens.windowed(3).forEach { trigrams.merge(it, 1, Int::plus) }
                 if (isWord != null) for (run in hanRuns(cleaned)) {
-                    segmentWords(run, isWord).zipWithNext().forEach { (previous, next) ->
-                        if (TypedPhraseTable.learns(previous, next) && previous.length <= 8) phrases.merge(previous to next, 1, Int::plus)
+                    // 导入的文字没有「上屏时选中的词」这一层，四字词两半各自成词的拆法用不到，只按词表切词。
+                    TypedPhraseTable.forEachPair(run, isWord, inDictionary = { false }) { previous, next ->
+                        phrases.merge(previous to next, 1, Int::plus)
                     }
                 }
             }
@@ -344,11 +346,21 @@ data class PersonalLearningData(
 class PersonalContinuationIndex(rows: List<PersonalContinuation>) {
     private val groups = rows.groupBy { it.context }.mapValues { (_, group) ->
         val total = group.sumOf { it.count.toLong() }.toFloat()
-        group.sortedByDescending { it.count }.map { AssociationCandidate(it.text, 0.4f * it.count / total) }
+        total to group.sortedByDescending { it.count }.map { AssociationCandidate(it.text, 0.4f * it.count / total) }
     }
+
+    /**
+     * 上文结尾最长的、学过的词组优先，但它只出现过一次时先让给更短的习惯：一次偶然的长搭配不挤掉
+     * 反复用过的短搭配，同一个组合再出现一次才顶上来。
+     */
     fun predict(context: String, topK: Int = 10): List<AssociationCandidate> {
         if (topK <= 0) return emptyList()
-        for (size in minOf(context.length, 8) downTo 1) groups[context.takeLast(size)]?.let { return it.take(topK) }
-        return emptyList()
+        var single: List<AssociationCandidate>? = null
+        for (size in minOf(context.length, 8) downTo 1) {
+            val (total, candidates) = groups[context.takeLast(size)] ?: continue
+            if (total >= 2f) return candidates.take(topK)
+            if (single == null) single = candidates
+        }
+        return single.orEmpty().take(topK)
     }
 }

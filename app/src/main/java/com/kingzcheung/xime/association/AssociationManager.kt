@@ -20,7 +20,9 @@ object AssociationManager {
     
     private var learningCache: UserNgramCache? = null
     private fun learningCache(ctx: Context): UserNgramCache = synchronized(this) {
-        learningCache ?: UserNgramCache(ctx.applicationContext).also { learningCache = it }
+        val app = ctx.applicationContext ?: ctx
+        // 关闭联想后仍可导入学习数据。同目录复用尚未落盘的学习，切换数据目录时不能写回旧位置。
+        learningCache?.takeIf { it.belongsTo(app) } ?: UserNgramCache(app).also { learningCache = it }
     }
     
     suspend fun initialize(ctx: Context): Boolean {

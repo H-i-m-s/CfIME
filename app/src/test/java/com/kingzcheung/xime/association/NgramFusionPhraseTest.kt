@@ -38,6 +38,19 @@ class NgramFusionPhraseTest {
         }
     }
 
+    /**
+     * 上屏学习是两段式：[PredictionManager.confirmPendingLearning] 只把落地排进后台，
+     * 真正写进学习表要等那条后台任务跑完，所以断言前先等它。
+     */
+    private suspend fun awaitLearning(ready: (PersonalLearningData) -> Boolean): PersonalLearningData {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (true) {
+            val data = AssociationManager.learningData(app)
+            if (ready(data) || System.currentTimeMillis() > deadline) return data
+            kotlinx.coroutines.delay(10)
+        }
+    }
+
     @Test fun aCombinationTypedTwiceLeadsTheAssociationAsAWholeWord() {
         val (engine, cache) = engine()
         assertNotEquals("开会", engine.fuseCandidates("明天", afterWholeWord = true).firstOrNull()?.text)
@@ -176,7 +189,9 @@ class NgramFusionPhraseTest {
             manager.noteCommitted("明天")
             manager.committedToEditor("出发", "今天公司明天出发")
             manager.noteCommitted("出发")
-            val learned = AssociationManager.learningData(app).phrases
+            // 上屏学习两段式：文字确认留下才落地，这里用「换框」那条路把挂起的整批落地。
+            manager.confirmPendingLearning()
+            val learned = awaitLearning { PersonalContinuation("学校明天", "放假", 2) in it.phrases }.phrases
             assertFalse(learned.any { it.text == "出发" })
             assertTrue(PersonalContinuation("明天", "开会", 8) in learned)
             assertTrue(PersonalContinuation("学校明天", "放假", 2) in learned)
@@ -205,6 +220,7 @@ class NgramFusionPhraseTest {
                 manager.appendCommittedText("联想")
                 manager.noteCommitted("联想")
                 manager.clearCommittedText()
+                manager.confirmPendingLearning()
             }
             assertEquals(listOf(PersonalContinuation("智能", "联想", 1)), AssociationManager.learningData(app).phrases)
         } finally {
@@ -224,10 +240,14 @@ class NgramFusionPhraseTest {
             // 新框里本来就写着「明天」，宿主在上屏后返回完整的光标前内容。
             manager.replaceCommittedText("明天开会")
             manager.noteCommitted("开会")
-            assertTrue(AssociationManager.learningData(app).trigrams.isEmpty())
+            manager.confirmPendingLearning()
+            val afterFirstField = awaitLearning { data -> data.bigrams.any { it.tokens == listOf("开", "会") } }
+            assertTrue("新框里的「明天」被当成了上一次上屏的上文", afterFirstField.trigrams.isEmpty())
             manager.appendCommittedText("讨论")
             manager.noteCommitted("讨论")
-            assertEquals(listOf(PersonalContinuation("开会", "讨论", 1)), AssociationManager.learningData(app).phrases)
+            manager.confirmPendingLearning()
+            val data = awaitLearning { PersonalContinuation("开会", "讨论", 1) in it.phrases }
+            assertEquals(listOf(PersonalContinuation("开会", "讨论", 1)), data.phrases)
         } finally {
             AssociationManager.saveUserData()
             AssociationManager.release()
@@ -255,7 +275,8 @@ class NgramFusionPhraseTest {
             type("能")
             type("联")
             type("想")
-            val data = AssociationManager.learningData(app)
+            manager.confirmPendingLearning()
+            val data = awaitLearning { "想" in it.recentInputs }
             assertEquals(setOf("开会", "明天", "智能", "能联", "联想"),
                 data.bigrams.map { it.tokens.joinToString("") }.toSet())
             assertEquals(setOf("智能联", "能联想"), data.trigrams.map { it.tokens.joinToString("") }.toSet())

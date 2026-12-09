@@ -134,7 +134,11 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
         val baseCtxLen = baseModel?.contextLength(context) ?: 0
         // The corpus table knows the last one or two characters only. When the context ends with a longer
         // dictionary word (厄尔尼诺), what follows that whole word (现象) joins on the same scale.
-        mergeWordContinuations(allCandidates, baseCtxLen, wordTable?.lookup(context), BASE_WEIGHT)
+        val whole = wordTable?.lookup(context)
+        mergeWordContinuations(allCandidates, baseCtxLen, whole, BASE_WEIGHT)
+        // 随包的产品语料里的整词搭配（智能→联想）：只在同样具体或更长的上文下补充，不用末尾两个字盖过完整词。
+        // 它不是用户自己打的字，权重只有个人学习的一半（见 [DomainContinuations.merge]）。
+        learningLexicon.domain?.merge(allCandidates, context, maxOf(baseCtxLen, whole?.contextLength ?: 0))
         // Imported personal corpora carry their own counts (0.4·share); typed observations are
         // shares over few events, so they earn weight gradually (n/USER_CONFIDENCE_EVENTS).
         userNgramCache.profileCandidates(context).forEach { candidate ->
@@ -153,13 +157,34 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             explainedByWords[first] = (explainedByWords[first] ?: 0f) + score
         }
         val userCandidates = userNgramCache.getUserCandidates(context, 10)
-        val confidence = minOf(1f, userNgramCache.observationCount(context) / USER_CONFIDENCE_EVENTS)
+        val observations = userNgramCache.observationCount(context)
+        val confidence = minOf(1f, observations / USER_CONFIDENCE_EVENTS)
+        // 词组按「学校明天」预测，字却只按「明天」统计：扣掉已归入整词的首字，
+        // 免得别处学过的「开会」以单字「开」抢占同一上文下的「放假」。这一份只扣分，不给整词加分。
+        for ((first, count) in phrases.shorterInitialCounts) {
+            val covered = USER_WEIGHT * (count.toFloat() / maxOf(observations.toFloat(), USER_CONFIDENCE_EVENTS))
+            explainedByWords[first] = maxOf(covered, explainedByWords[first] ?: 0f)
+        }
         val tailCjkLen = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.length
+        // 旧版本整句只学过字：两步记录可能来自不同句子，只能拿末尾两字去问最可能接哪个字，
+        // 分一小部分给推出来的整词，最多抵半次真实选词，且从不覆盖已经真实选过的词对。
+        val previous = context.takeLast(2).takeIf { userCandidates.isNotEmpty() && knownWord(it) }
         userCandidates.forEach { (word, userScore) ->
             // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
             val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
             // 词组接续里已经算过这一份的词不再重复加，字自己多出来的（单独打过）照常算。
-            val score = USER_WEIGHT * confidence * userScore * singleFactor - (explainedByWords[word] ?: 0f)
+            var score = USER_WEIGHT * confidence * userScore * singleFactor - (explainedByWords[word] ?: 0f)
+            if (score > 0f && previous != null && word !in explainedByWords) {
+                userNgramCache.likelySecond(previous, word)?.let { (second, share) ->
+                    val pair = word + second
+                    if (knownWord(pair)) {
+                        // 两步计数可能来自不同句子。保留至少四分之三给首字，推断最多抵半次真实选词。
+                        val inferred = minOf(score * share * .25f, USER_WEIGHT / USER_CONFIDENCE_EVENTS * .5f)
+                        allCandidates[pair] = (allCandidates[pair] ?: 0f) + inferred
+                        score -= inferred
+                    }
+                }
+            }
             if (score > 0f) allCandidates[word] = (allCandidates[word] ?: 0f) + score
         }
 

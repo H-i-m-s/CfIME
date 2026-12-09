@@ -2488,19 +2488,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         // 邮箱后缀只能点选：@ 后面按空格还是空格。
                         !EmailSuffixes.isSuggestionList(candState.associationCandidates)
                     ) {
-                        // 空格上屏联想候选（中文模式 + 开关开启 + 联想候选存在）：上屏第一个联想词。
-                        // 仅中文联想——英文模式此分支不生效，空格保持上屏空格字符；
-                        // 连续联想模式：commitText 会自动触发下一轮推理（一直上屏一直推理）；
-                        // 单次联想模式：先置抑制标志，上屏引发的那轮推理被跳过并清空联想候选。
-                        // 笔画筛过联想时栏里第一个已经不是引擎第一个：提交筛出来的那个，版本对不上才退回 0。
-                        val association = candState.associationCandidates[
-                            CandidateStrokePick.associationIndexOfFirst(candState) ?: 0]
-                        withEditor {
-                            if (SettingsPreferences.isSingleAssociationMode(service)) {
-                                service.predictionManager.suppressNextPredictionOnce()
-                            }
-                            service.commitTextAndPredict(association, isPaste = false, chained = true)
-                        }
+                        // 空格上屏联想词和点选走同一条提交：单次联想只限制这一次，不能留标志误吞下一次输入的联想。
+                        withEditor { selectAssociation(0) }
                     } else {
                         withEditor {
                             service.commitText(service.textCommit.keyboardLiteral(" "))
@@ -4281,7 +4270,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val result = service.rimeEngine.forgetCandidateAtRevision(engineIndex, snapshot.engineRevision)
             FileLogger.i(
                 XimeInputMethodService.TAG,
-                "ForgetCandidate: text='$text' display=$displayIndex engine=$engineIndex result=$result"
+                "ForgetCandidate: len=${text.length} display=$displayIndex engine=$engineIndex result=$result"
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
             if (result == 0) return@postRimeJob
@@ -4477,7 +4466,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val result = service.rimeEngine.forgetCandidateAtRevision(engineIndex, snapshot.engineRevision, global = true)
             FileLogger.i(
                 "ImeKeyRouter",
-                "forgetCandidateGlobal: text='$text' index=$globalIndex result=$result"
+                "forgetCandidateGlobal: len=${text.length} index=$globalIndex result=$result"
             )
             if (result == 2 && demoteEnglishWord(text)) return@postRimeJob
             if (result == 0) return@postRimeJob
@@ -4499,7 +4488,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
             val done = service.rimeEngine.setCandidatePinnedAtRevision(text, pinned, snapshot.engineRevision)
-            FileLogger.i(XimeInputMethodService.TAG, "PinCandidate: text='$text' pinned=$pinned result=$done")
+            FileLogger.i(XimeInputMethodService.TAG, "PinCandidate: len=${text.length} pinned=$pinned result=$done")
             if (done) {
                 withEditor { service.updateUI() }
             } else if (pinned) {
@@ -4519,7 +4508,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob
             val done = service.rimeEngine.setCandidatePinnedAtPlace(text, place, snapshot.engineRevision)
-            FileLogger.i(XimeInputMethodService.TAG, "PinCandidateAt: text='$text' place=$place result=$done")
+            FileLogger.i(XimeInputMethodService.TAG, "PinCandidateAt: len=${text.length} place=$place result=$done")
             if (done) {
                 withEditor { service.updateUI() }
             } else {

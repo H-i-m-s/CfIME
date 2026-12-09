@@ -10,6 +10,9 @@ import java.io.File
 
 class UserNgramCache(context: Context) {
     private val cacheFile = File(context.filesDir, "user_ngram_cache.json")
+
+    /** 这份缓存是否就落在 [context] 的学习目录上：换了目录（测试、双开）不能把新位置写回旧文件。 */
+    internal fun belongsTo(context: Context): Boolean = cacheFile.parentFile == context.filesDir
     /** [cacheFile] 的二进制快照，只是缓存，可随时删除。 */
     private val snapshotFile = File(context.filesDir, SNAPSHOT_FILE_NAME)
     private val bigramTrie = NgramTrie()
@@ -213,6 +216,10 @@ class UserNgramCache(context: Context) {
     fun phraseCandidates(context: String, topK: Int = 10): TypedPhraseTable.Prediction =
         synchronized(stateLock) { phrases.predict(context, topK) }
 
+    /** 旧版整句只学到字时，上文后用 [first] 起头、最可能接哪个字；见 [NgramTrie.likelySecond]。 */
+    internal fun likelySecond(context: String, first: String): Pair<String, Float>? =
+        synchronized(stateLock) { trigramTrie.likelySecond(context, first) }
+
     /** Observations behind [getUserCandidates] for this context: the trigram node when it has any, else the bigram node. */
     fun observationCount(context: String): Long = synchronized(stateLock) {
         val tokens = tokenize(context)
@@ -256,10 +263,7 @@ class UserNgramCache(context: Context) {
                 val file = profileFile(hash)
                 if (!file.exists()) {
                     check(file.parentFile!!.mkdirs() || file.parentFile!!.isDirectory)
-                    val atomic = AtomicFile(file)
-                    val stream = atomic.startWrite()
-                    try { stream.write(profile); atomic.finishWrite(stream) }
-                    catch (error: Exception) { atomic.failWrite(stream); throw error }
+                    writeAtomically(file, profile)
                 }
                 hash
             }
@@ -270,15 +274,7 @@ class UserNgramCache(context: Context) {
         // 旧快照先丢掉：它记的修改时间和长度属于马上要被换掉的那份 JSON，留着它只有在
         // 「JSON 已落盘、快照还没写」那一瞬间进程被杀时才可能被当成有效（同一秒内的两次写入长度也可能相同）。
         if (snapshotFile.exists() && !snapshotFile.delete()) Log.w("UserNgramCache", "旧学习快照没能删掉")
-        val atomic = AtomicFile(cacheFile)
-        val stream = atomic.startWrite()
-        try {
-            stream.write(text.toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(stream)
-        } catch (error: Exception) {
-            atomic.failWrite(stream)
-            throw error
-        }
+        writeAtomically(cacheFile, text.toByteArray(Charsets.UTF_8))
         removeUnreferencedProfiles(storedProfileReference)
         // 快照必须落在 JSON 之后：它记的是这份 JSON 的修改时间和长度。写快照失败只记日志，JSON 才是真相源。
         // 快照要等价于「重新读这份 JSON」的结果：JSON 里的方案名恒为空，名字在语料文件里。
@@ -288,6 +284,24 @@ class UserNgramCache(context: Context) {
     }
 
     private fun profileFile(reference: String) = File(cacheFile.parentFile, "learning-profiles/$reference.json")
+
+    /**
+     * 写完换成正式文件。不用 [AtomicFile]：它的 finishWrite 在改名失败时只写一行日志就返回，
+     * 磁盘满、目录被占时调用方会以为已经存好了，下一轮又把内存当成已落盘。这里让失败直接抛出去。
+     */
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val pending = File.createTempFile("ngram-", ".tmp", target.parentFile)
+        try {
+            pending.outputStream().use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            java.nio.file.Files.move(pending.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            pending.delete()
+        }
+    }
 
     // ---- 学习数据二进制快照 ----
 

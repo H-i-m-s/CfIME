@@ -1776,7 +1776,10 @@ fun CandidateItem(
                 if (isSelected && selectionFill) accentColor.copy(alpha = 0.2f)
                 else Color.Transparent
             )
-            .semantics {
+            // 一个候选就是一个语义节点：字、选中状态、点按都归在它上面（[mergeDescendants]）。
+            // 点按与长按改成宽容点击后不再自带合并语义，不手动合上的话读屏（和测试里的 assertIsSelected）
+            // 拿到的是里面那个字，选中状态不在它上面，看不出当前选的是哪一个。
+            .semantics(mergeDescendants = true) {
                 selected = isSelected
                 // 点击与长按改由宽容点击接管后，不再自带点击语义：读屏和测试里的「点一下候选」靠这两个动作。
                 if (interactive) {

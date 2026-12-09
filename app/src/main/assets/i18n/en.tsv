@@ -2259,6 +2259,12 @@ settings-fold:语言键切换方式	=
 数字后输入「。」「，」「、」先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角	Commit half-width . or , after digits and convert to full-width before non-digits; when off, commit as-is and one Backspace converts to half-width
 智能标点	Smart punctuation
 数字或英文字母后的标点按半角上屏，接着打汉字再改回全角	Type punctuation after digits or English letters in half-width, then switch it back to full-width before the next Chinese character
+紧凑一行	Compact bottom row
+底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长	Keep only one 123 key in the bottom row (the symbol page merges into it), hide the language switch, and center a longer space bar
+打开「底部留白快捷按钮」后可用	Available after turning on “Bottom lift shortcut buttons”
+底部留白长按进入选字	Long-press in the bottom lift to select
+在留白空白区按住 1 秒，之后左右拖动是选中文字；关掉后按住不动不再进选字，横滑照旧移光标。	Hold for one second in the blank bottom area, then drag to select text; when off, holding still does nothing and sliding still moves the cursor.
+打开「底部留白滑动移动光标」后可用	Available after turning on “Slide in the bottom lift to move the cursor”
 选完 Emoji 自动返回	Return after picking an emoji
 选完 Emoji 回打字键盘	Return to typing after picking an emoji
 锁定在表情页	Stay in the emoji panel

@@ -1,9 +1,11 @@
 package com.kingzcheung.xime.glide
 
 import java.util.PriorityQueue
+import kotlin.math.acos
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** 可微调的音节连续滑行解码参数（默认值与原始基线一致，可由本机历史回放调优更新）。 */
@@ -214,6 +216,8 @@ class SyllableGlide(
                     val candidatesAtJ = nearKeys[j]
                     val remJ = rem[j]
                     val secondaryPenalty = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val arcSmooth = ctx.edgeArcSmoothness(i, j)
+                    val transitPen = ctx.transitKeyPenalty(j)
                     for (idx in candidatesAtJ.indices) {
                         val next = candidatesAtJ[idx]
                         if (next == k) continue
@@ -223,8 +227,8 @@ class SyllableGlide(
                         val h1 = if (target >= 0) remJ[target] else Float.POSITIVE_INFINITY
                         val h0 = if (target0 >= 0) remJ[target0] else Float.POSITIVE_INFINITY
                         if (!h1.isFinite() && !h0.isFinite()) continue
-                        val stepEdge = segmentCost(px, py, i, j, k, next, step) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty
+                        val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty + transitPen
                         val c = keys[next]
                         if (h1.isFinite()) {
                             val g = cur.g + stepEdge
@@ -260,6 +264,10 @@ class SyllableGlide(
         val px: FloatArray,
         val py: FloatArray,
         val pause: FloatArray,
+        val transitStrength: FloatArray,
+        val transitPrefix: FloatArray,
+        val arcBreakPrefix: IntArray,
+        val hasTrustedTs: Boolean,
         val step: Float,
         val nearKeys: Array<IntArray>,
         val straightUntil: IntArray,
@@ -276,13 +284,21 @@ class SyllableGlide(
         private val spanCache = arrayOfNulls<List<SyllableSpan>>(px.size * keys.size)
         private val minRemBoundaryCache = FloatArray(px.size * keys.size) { Float.NaN }
 
+        fun edgeArcSmoothness(fromFrame: Int, toFrame: Int): Float =
+            computeEdgeArcSmoothness(fromFrame, toFrame, transitPrefix, arcBreakPrefix, hasTrustedTs)
+
+        fun transitKeyPenalty(frame: Int): Float =
+            if (hasTrustedTs && frame in 1 until last) TRANSIT_KEY_PENALTY * transitStrength[frame] else 0f
+
         fun startHitCost(frame: Int, keyIdx: Int): Float =
             params.hitWeight * dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx])
 
         fun moveTransitionCost(fromFrame: Int, toFrame: Int, fromKey: Int, toKey: Int): Float {
             val secondaryPenalty = if (toFrame > straightUntil[fromFrame]) SECONDARY_STRAIGHT_PENALTY else 0f
-            return segmentCost(px, py, fromFrame, toFrame, fromKey, toKey, step) + params.keyCost +
-                params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) + secondaryPenalty
+            val arcSmooth = edgeArcSmoothness(fromFrame, toFrame)
+            return segmentCostWithArc(px, py, fromFrame, toFrame, fromKey, toKey, step, arcSmooth) + params.keyCost +
+                params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) +
+                secondaryPenalty + transitKeyPenalty(toFrame)
         }
 
         fun minRemainingAfterBoundary(frame: Int, prevKey: Int): Float {
@@ -297,6 +313,7 @@ class SyllableGlide(
                 val cands = nearKeys[j]
                 val remJ = rem[j]
                 val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                val transitPen = transitKeyPenalty(j)
                 for (idx in cands.indices) {
                     val next = cands[idx]
                     if (next == prevKey) continue
@@ -304,7 +321,7 @@ class SyllableGlide(
                     if (target < 0) continue
                     val r = remJ[target]
                     if (r.isFinite()) {
-                        val est = params.keyCost + secPen + r
+                        val est = params.keyCost + secPen + transitPen + r
                         if (est < best) best = est
                     }
                 }
@@ -375,6 +392,8 @@ class SyllableGlide(
                     val cands = nearKeys[j]
                     val remJ = rem[j]
                     val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val arcSmooth = edgeArcSmoothness(frame, j)
+                    val transitPen = transitKeyPenalty(j)
                     for (idx in cands.indices) {
                         val next = cands[idx]
                         if (next == k) continue
@@ -382,8 +401,8 @@ class SyllableGlide(
                         if (target < 0) continue
                         val r = remJ[target]
                         if (!r.isFinite()) continue
-                        val nextCost = accCost + segmentCost(px, py, frame, j, k, next, step) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen
+                        val nextCost = accCost + segmentCostWithArc(px, py, frame, j, k, next, step, arcSmooth) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
                         if (nextCost + r <= cutoff) {
                             dfs(j, target, nextCost, false)
                         }
@@ -416,11 +435,14 @@ class SyllableGlide(
     ): LatticeContext? {
         if (xs.size < 2 || xs.size != ys.size) return null
         val unit = keyboard.keyUnit
-        val (px, py, pause) = resampleWithPause(
+        val kin = resampleWithKinematics(
             FloatArray(xs.size) { xs[it] / unit },
             FloatArray(ys.size) { ys[it] / unit },
             ts,
         )
+        val px = kin.px
+        val py = kin.py
+        val pause = kin.pause
         val n = px.size
         if (n < 2) return null
         val step = pathLength(px, py) / (n - 1)
@@ -429,11 +451,22 @@ class SyllableGlide(
         }
         val straightUntil = IntArray(n) { i ->
             var j = i + 1
-            while (j < n && maxDeviation(px, py, i, j) <= params.straightTolerance &&
-                (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= params.straightTolerance) j++
+            while (j < n) {
+                val dev = maxDeviation(px, py, i, j)
+                val det = (j - i) * step - dist(px[i], py[i], px[j], py[j])
+                val okStrict = dev <= params.straightTolerance && det <= params.straightTolerance
+                val okFastArc = !okStrict && kin.hasTrustedTs && j - i >= 2 &&
+                    computeEdgeArcSmoothness(i, j, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs) >= FAST_ARC_MIN_SMOOTH &&
+                    dev <= FAST_ARC_TOLERANCE && det <= FAST_ARC_TOLERANCE
+                if (!okStrict && !okFastArc) break
+                j++
+            }
             j - 1
         }
-        val strictCtx = runBackwardDp(px, py, pause, step, nearKeys, straightUntil, straightUntil, deadlineNs)
+        val strictCtx = runBackwardDp(
+            px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
+            step, nearKeys, straightUntil, straightUntil, deadlineNs,
+        )
         val relaxedTolerance = max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE)
         if (!isFixedTwoKey || relaxedTolerance <= params.straightTolerance) {
             return strictCtx
@@ -448,13 +481,20 @@ class SyllableGlide(
                 (j - i) * step - dist(px[i], py[i], px[j], py[j]) <= relaxedTolerance) j++
             j - 1
         }
-        return runBackwardDp(px, py, pause, step, nearKeys, straightUntil, relaxedStraightUntil, deadlineNs) ?: strictCtx
+        return runBackwardDp(
+            px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
+            step, nearKeys, straightUntil, relaxedStraightUntil, deadlineNs,
+        ) ?: strictCtx
     }
 
     private fun runBackwardDp(
         px: FloatArray,
         py: FloatArray,
         pause: FloatArray,
+        transitStrength: FloatArray,
+        transitPrefix: FloatArray,
+        arcBreakPrefix: IntArray,
+        hasTrustedTs: Boolean,
         step: Float,
         nearKeys: Array<IntArray>,
         straightUntil: IntArray,
@@ -499,11 +539,13 @@ class SyllableGlide(
                     val candidatesAtJ = nearKeys[j]
                     val remJ = rem[j]
                     val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val arcSmooth = computeEdgeArcSmoothness(i, j, transitPrefix, arcBreakPrefix, hasTrustedTs)
+                    val transitPen = if (hasTrustedTs && j in 1 until last) TRANSIT_KEY_PENALTY * transitStrength[j] else 0f
                     for (idx in candidatesAtJ.indices) {
                         val next = candidatesAtJ[idx]
                         if (next == k) continue
-                        val stepEdge = segmentCost(px, py, i, j, k, next, step) + params.keyCost +
-                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen
+                        val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
                         val rootTarget = rootChild[next]
                         val rootRem = if (rootTarget >= 0) remJ[rootTarget] else Float.POSITIVE_INFINITY
                         val rootHasRem = rootRem.isFinite()
@@ -568,7 +610,10 @@ class SyllableGlide(
             }
         }
         if (!bestGlobal.isFinite()) return null
-        return LatticeContext(px, py, pause, step, nearKeys, straightUntil, relaxedStraightUntil, remMove, rem, bestGlobal)
+        return LatticeContext(
+            px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs,
+            step, nearKeys, straightUntil, relaxedStraightUntil, remMove, rem, bestGlobal,
+        )
     }
 
     /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
@@ -587,12 +632,45 @@ class SyllableGlide(
         val code: String,
     )
 
-    private fun segmentCost(px: FloatArray, py: FloatArray, i: Int, j: Int, a: Int, b: Int, step: Float): Float {
+    private fun segmentCost(px: FloatArray, py: FloatArray, i: Int, j: Int, a: Int, b: Int, step: Float): Float =
+        segmentCostWithArc(px, py, i, j, a, b, step, arcSmooth = 0f)
+
+    private fun segmentCostWithArc(
+        px: FloatArray,
+        py: FloatArray,
+        i: Int,
+        j: Int,
+        a: Int,
+        b: Int,
+        step: Float,
+        arcSmooth: Float,
+    ): Float {
         var sum = 0f
         for (m in i + 1 until j) sum += pointToSegment(px[m], py[m], keyX[a], keyY[a], keyX[b], keyY[b])
-        val detour = ((j - i) * step - dist(px[i], py[i], px[j], py[j])).coerceAtLeast(0f)
-        return params.segmentWeight * sum * step + params.detourWeight * detour
+        val arcLen = (j - i) * step
+        val detour = (arcLen - dist(px[i], py[i], px[j], py[j])).coerceAtLeast(0f)
+        if (arcSmooth <= 0f) {
+            return params.segmentWeight * sum * step + params.detourWeight * detour
+        }
+        val segMult = 1f - ARC_SEG_RELIEF * arcSmooth
+        val detourMult = 1f - ARC_DETOUR_RELIEF * arcSmooth
+        val rawArea = sum * step
+        val effectiveArea = if (arcLen > ARC_REF_SPAN && rawArea > 0f) {
+            val dampedLen = ARC_REF_SPAN + (arcLen - ARC_REF_SPAN) * (1f - ARC_SPAN_DAMPING * arcSmooth)
+            rawArea * (dampedLen / arcLen)
+        } else rawArea
+        return params.segmentWeight * segMult * effectiveArea + params.detourWeight * detourMult * detour
     }
+
+    internal class ResampledKinematics(
+        val px: FloatArray,
+        val py: FloatArray,
+        val pause: FloatArray,
+        val transitStrength: FloatArray,
+        val transitPrefix: FloatArray,
+        val arcBreakPrefix: IntArray,
+        val hasTrustedTs: Boolean,
+    )
 
     companion object {
         const val STEP = 0.25f
@@ -614,6 +692,34 @@ class SyllableGlide(
         private const val RELAXED_TRIGGER_COST_PER_FRAME = 0.42f
         /** 双拼同键音节（如 ee/ii/vv）局部减速停留时的 repeatCost 最大抵扣量。 */
         const val SAME_KEY_DWELL_DISCOUNT = 0.30f
+
+        /** 快滑平滑过境特征参数：仅在可信时间戳且局部速度超过 [FAST_SPEED_START]（键宽/秒）时平滑启用，慢滑保持原行为。 */
+        const val FAST_SPEED_START = 9.0f
+        const val FAST_SPEED_FULL = 16.0f
+        const val TRANSIT_MAX_PAUSE = 0.32f
+        const val TRANSIT_MAX_TURN_RAD = 0.48f
+        const val CORNER_PEAK_MIN_RAD = 0.32f
+        const val ARC_MAX_INTERIOR_TURN = 0.48f
+        const val ARC_MAX_INTERIOR_PAUSE = 0.40f
+        const val TRANSIT_KEY_PENALTY = 0.26f
+        const val ARC_SEG_RELIEF = 0.35f
+        const val ARC_DETOUR_RELIEF = 0.35f
+        const val ARC_REF_SPAN = 2.8f
+        const val ARC_SPAN_DAMPING = 0.35f
+        const val FAST_ARC_TOLERANCE = 0.60f
+        const val FAST_ARC_MIN_SMOOTH = 0.40f
+
+        private fun computeEdgeArcSmoothness(
+            i: Int,
+            j: Int,
+            transitPrefix: FloatArray,
+            arcBreakPrefix: IntArray,
+            hasTrustedTs: Boolean,
+        ): Float {
+            if (!hasTrustedTs || j - i < 2) return 0f
+            if (arcBreakPrefix[j] != arcBreakPrefix[i + 1]) return 0f
+            return ((transitPrefix[j] - transitPrefix[i + 1]) / (j - i - 1).toFloat()).coerceIn(0f, 1f)
+        }
 
         private fun dist(ax: Float, ay: Float, bx: Float, by: Float): Float {
             val dx = ax - bx; val dy = ay - by
@@ -647,33 +753,102 @@ class SyllableGlide(
         }
 
         internal fun resampleWithPause(xs: FloatArray, ys: FloatArray, ts: LongArray?): Triple<FloatArray, FloatArray, FloatArray> {
+            val kin = resampleWithKinematics(xs, ys, ts)
+            return Triple(kin.px, kin.py, kin.pause)
+        }
+
+        internal fun resampleWithKinematics(xs: FloatArray, ys: FloatArray, ts: LongArray?): ResampledKinematics {
             val (px, py) = resampleByStep(xs, ys)
             val n = px.size
             val pause = FloatArray(n)
-            if (ts == null || ts.size != xs.size || xs.size < 3) return Triple(px, py, pause)
+            val transitStrength = FloatArray(n)
+            val transitPrefix = FloatArray(n + 1)
+            val arcBreakPrefix = IntArray(n + 1)
+            if (ts == null || ts.size != xs.size || xs.size < 3 || n < 2) {
+                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+            }
+
+            val totalDtMs = ts.last() - ts.first()
+            if (totalDtMs < 15L) {
+                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+            }
 
             val segSpeed = FloatArray(xs.size - 1)
             val cumDist = FloatArray(xs.size)
+            var monotonic = true
             for (k in 0 until xs.size - 1) {
                 val d = dist(xs[k], ys[k], xs[k + 1], ys[k + 1])
                 cumDist[k + 1] = cumDist[k] + d
-                val dtMs = (ts[k + 1] - ts[k]).coerceAtLeast(1L).toFloat()
+                val rawDt = ts[k + 1] - ts[k]
+                if (rawDt < 0L) monotonic = false
+                val dtMs = rawDt.coerceAtLeast(1L).toFloat()
                 segSpeed[k] = d / dtMs
             }
             val sortedSpeeds = segSpeed.filter { it > 0f }.sorted()
-            val medianSpeed = sortedSpeeds.getOrNull(sortedSpeeds.size / 2) ?: return Triple(px, py, pause)
-            if (medianSpeed <= 0f) return Triple(px, py, pause)
-
+            val medianSpeed = sortedSpeeds.getOrNull(sortedSpeeds.size / 2)
+                ?: return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             val total = cumDist.last()
-            if (total <= 0f) return Triple(px, py, pause)
+            if (medianSpeed <= 0f || total <= 0f) {
+                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+            }
+
+            val rawSpeedKwPerSec = FloatArray(n)
             var origIdx = 0
             for (i in 0 until n) {
                 val targetD = total * i / max(1, n - 1)
                 while (origIdx < cumDist.size - 2 && cumDist[origIdx + 1] < targetD) origIdx++
                 val v = segSpeed[origIdx]
                 pause[i] = ((medianSpeed - v) / medianSpeed).coerceIn(0f, 1f)
+                rawSpeedKwPerSec[i] = v * 1000f
             }
-            return Triple(px, py, pause)
+
+            if (!monotonic) {
+                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+            }
+
+            val step = total / max(1, n - 1)
+            val angleWin = max(1, (0.45f / max(step, 0.05f)).roundToInt())
+            val turnAngle = FloatArray(n)
+            for (i in 1 until n - 1) {
+                val prev = max(0, i - angleWin)
+                val next = min(n - 1, i + angleWin)
+                val v1x = px[i] - px[prev]; val v1y = py[i] - py[prev]
+                val v2x = px[next] - px[i]; val v2y = py[next] - py[i]
+                val l1 = sqrt(v1x * v1x + v1y * v1y)
+                val l2 = sqrt(v2x * v2x + v2y * v2y)
+                if (l1 > 1e-4f && l2 > 1e-4f) {
+                    val cosA = ((v1x * v2x + v1y * v2y) / (l1 * l2)).coerceIn(-1f, 1f)
+                    turnAngle[i] = acos(cosA)
+                }
+            }
+
+            val smoothPause = FloatArray(n)
+            for (i in 1 until n - 1) {
+                val lo = max(0, i - 1)
+                val hi = min(n - 1, i + 1)
+                var speedSum = 0f
+                for (t in lo..hi) speedSum += rawSpeedKwPerSec[t]
+                val speed = speedSum / (hi - lo + 1)
+                // 用 3 帧平滑速度算过境停顿，屏蔽 120Hz 触控单帧时间取整抖动，同时保留真实停留减速。
+                val sp = ((medianSpeed * 1000f - speed) / (medianSpeed * 1000f)).coerceIn(0f, 1f)
+                smoothPause[i] = sp
+                val speedFactor = ((speed - FAST_SPEED_START) / (FAST_SPEED_FULL - FAST_SPEED_START)).coerceIn(0f, 1f)
+                val lowPauseFactor = ((TRANSIT_MAX_PAUSE - sp) / TRANSIT_MAX_PAUSE).coerceIn(0f, 1f)
+                val isCornerPeak = turnAngle[i] >= CORNER_PEAK_MIN_RAD &&
+                    turnAngle[i] >= turnAngle[i - 1] && turnAngle[i] >= turnAngle[i + 1]
+                val noCornerFactor = if (isCornerPeak) 0f
+                else ((TRANSIT_MAX_TURN_RAD - turnAngle[i]) / TRANSIT_MAX_TURN_RAD).coerceIn(0f, 1f)
+                transitStrength[i] = speedFactor * lowPauseFactor * noCornerFactor
+            }
+
+            for (i in 0 until n) {
+                transitPrefix[i + 1] = transitPrefix[i] + transitStrength[i]
+                val isBreak = i in 1 until (n - 1) &&
+                    (turnAngle[i] > ARC_MAX_INTERIOR_TURN || smoothPause[i] > ARC_MAX_INTERIOR_PAUSE)
+                arcBreakPrefix[i + 1] = arcBreakPrefix[i] + if (isBreak) 1 else 0
+            }
+
+            return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = true)
         }
     }
 }

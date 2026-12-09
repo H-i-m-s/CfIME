@@ -1210,7 +1210,8 @@ fun KeyboardView(
     val splitFitsScreen = SplitKeyboardGeometry.fitsScreen(LocalConfiguration.current.screenWidthDp)
     val inputPreferences = remember(storedInputPreferences, splitFitsScreen) {
         if (storedInputPreferences.splitKeyboardEnabled && !splitFitsScreen)
-            storedInputPreferences.copy(splitKeyboardEnabled = false) else storedInputPreferences
+            storedInputPreferences.copy(layout = storedInputPreferences.layout.copy(splitKeyboardEnabled = false))
+        else storedInputPreferences
     }
     // 「ing 放在 Shift 键上」决定 26 键第二排补不补分号键；只由输入法自己的键盘交给 KeysConfigHelper（设置页的预览不改它）。
     LaunchedEffect(inputPreferences.doublePinyinSemicolonOnShift) {
@@ -2156,7 +2157,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 ToolbarButton.FULL_SHAPE -> widthSwitch?.let { sw -> { callbacks.onToggleSchemaSwitch?.invoke(sw) } } ?: return null
                 // 拼音、双拼、仓颉、注音共用一个简繁开关。
                 ToolbarButton.TRADITIONAL -> if (traditionalSwitchApplies) ({
-                    inputPreferences.copy(traditionalOutput = !inputPreferences.traditionalOutput).save(quickContext)
+                    inputPreferences.copy(language = inputPreferences.language.copy(traditionalOutput = !inputPreferences.traditionalOutput)).save(quickContext)
                 }) else return null
                 // 「语音转文本」关着时麦克风入口不出现（工具栏和菜单都是），不再显示一个点了只弹提示的图标。
                 ToolbarButton.VOICE -> if (!state.isSttEnabled) return null else ({

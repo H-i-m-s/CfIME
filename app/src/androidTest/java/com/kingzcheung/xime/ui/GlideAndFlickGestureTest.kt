@@ -177,7 +177,7 @@ class GlideAndFlickGestureTest {
         awaitCommit()
         rule.runOnIdle { assertEquals(listOf("glide:hello"), commits.toList()); commits.clear() }
         // 与设置页 LayoutInputSettingsScreen 同一写法保存。
-        KeyboardInputPreferences.read(app).copy(glideTyping = false).save(app)
+        KeyboardInputPreferences.read(app).let { next -> next.copy(glide = next.glide.copy(glideTyping = false)) }.save(app)
         rule.waitForIdle()
         glideThrough("hello")
         rule.waitForIdle()
@@ -186,7 +186,7 @@ class GlideAndFlickGestureTest {
             assertTrue("glide must stop once switched off: $commits", commits.none { it.startsWith("glide:") })
             commits.clear()
         }
-        KeyboardInputPreferences.read(app).copy(glideTyping = true).save(app)
+        KeyboardInputPreferences.read(app).let { next -> next.copy(glide = next.glide.copy(glideTyping = true)) }.save(app)
         rule.waitForIdle()
         glideThrough("hello")
         awaitCommit()
@@ -202,7 +202,7 @@ class GlideAndFlickGestureTest {
         val left = Offset(-40f, 0f)
         rule.onNodeWithTag("glide-host").performTouchInput { down(abc); moveTo(abc + left * 0.5f); moveTo(abc + left); up() }
         rule.runOnIdle { assertEquals(listOf("key:A"), commits.toList()); commits.clear() }
-        KeyboardInputPreferences.read(app).copy(t9FlickLetters = false).save(app)
+        KeyboardInputPreferences.read(app).let { next -> next.copy(gesture = next.gesture.copy(t9FlickLetters = false)) }.save(app)
         rule.waitForIdle()
         rule.onNodeWithTag("glide-host").performTouchInput { down(abc); moveTo(abc + left * 0.5f); moveTo(abc + left); up() }
         rule.waitForIdle()

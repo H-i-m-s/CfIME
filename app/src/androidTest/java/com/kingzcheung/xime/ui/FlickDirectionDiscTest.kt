@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kingzcheung.xime.ui.keyboard.FLICK_DISC_HOLD_MS
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalFourteenKeyLayout
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -37,7 +38,7 @@ class FlickDirectionDiscTest {
         val committed = mutableListOf<String>()
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(t9FlickLetters = true, flickDirectionDisc = true)) {
+                CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(t9FlickLetters = true, flickDirectionDisc = true))) {
                     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.BottomCenter) {
                         Row(Modifier.background(Color(0xFF121212))) {
                             SwipeableKeyButton("ABC", onClick = { committed += "tap" }, backgroundColor = Color(0xFF3C3C3C),

@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui
 
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import org.junit.Before
 import org.junit.After
 
@@ -88,7 +89,7 @@ class FrostedBackgroundCompositingTest {
             val cap = Color(if (dark) 0xFF2E323A else 0xFFFFFFFF)
             val text = Color(if (dark) 0xFFE9EDF5 else 0xFF20242C)
             CompositionLocalProvider(LocalContext provides context, LocalDensity provides Density(1f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass)),
                 LocalMaterialPalette provides MaterialPalette(panel, text)) {
                 MaterialTheme {
                     KeyboardBackdropHost(shared, null, dark, panel, glass, 204.dp,

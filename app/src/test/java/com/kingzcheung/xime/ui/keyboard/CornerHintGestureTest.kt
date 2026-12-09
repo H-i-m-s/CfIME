@@ -152,13 +152,13 @@ class CornerHintGestureTest {
     }
 
     @Test fun reversedSwipesSwapOnEveryLayout() {
-        preferences = KeyboardInputPreferences(reverseSymbolSwipe = true)
+        preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true))
         show()
         checkEveryKey(reverse = true)
     }
 
     @Test fun longPressGivesTheTopHintOnEveryLayout() {
-        preferences = KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS)
+        preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS))
         show()
         for (board in layouts) {
             use(board)

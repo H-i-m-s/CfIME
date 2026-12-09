@@ -34,6 +34,7 @@ import com.kingzcheung.xime.settings.LetterLayouts
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
 import com.kingzcheung.xime.settings.SchemaInfo
 import com.kingzcheung.xime.settings.TypewiseLayout
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
@@ -156,7 +157,7 @@ class LetterLayoutRenderTest {
             }
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(width, height).testTag("layout-body")
                         .then(if (glass) Modifier.background(Brush.linearGradient(listOf(Color(0xFF2E7D32),

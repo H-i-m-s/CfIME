@@ -89,7 +89,7 @@ class StrokeMergeZeroEnterTest {
     }
 
     @Test fun mergedSendHoldInsertsOnlyOneNewline() {
-        show(KeyboardInputPreferences(strokeMergeZeroIntoEnter = true), enterKeyText = "发送")
+        show(KeyboardInputPreferences(layout = LayoutPrefs(strokeMergeZeroIntoEnter = true)), enterKeyText = "发送")
         val enter = rule.onNodeWithTag("stroke-enter-key", true)
         enter.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(1000)
@@ -100,7 +100,7 @@ class StrokeMergeZeroEnterTest {
     }
 
     @Test fun mergedRemovesZeroKeyAndEnterTakesTwoRows() {
-        show(KeyboardInputPreferences(strokeMergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(strokeMergeZeroIntoEnter = true)))
         assertFalse("开了没有 0 键", exists("stroke-zero-key"))
         val enter = bounds("stroke-enter-key")
         val delete = bounds("stroke-delete-key")
@@ -109,7 +109,7 @@ class StrokeMergeZeroEnterTest {
     }
 
     @Test fun mergedEnterTapIsEnterAndPullTypesZero() {
-        show(KeyboardInputPreferences(strokeMergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(strokeMergeZeroIntoEnter = true)))
         tap("stroke-enter-key")
         assertEquals(listOf("enter"), keys)
         keys.clear()
@@ -118,13 +118,13 @@ class StrokeMergeZeroEnterTest {
     }
 
     @Test fun reversedDirectionTypesZeroOnPushUp() {
-        show(KeyboardInputPreferences(strokeMergeZeroIntoEnter = true, reverseSymbolSwipe = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), layout = LayoutPrefs(strokeMergeZeroIntoEnter = true)))
         pullEnter(down = false)
         assertEquals("反转后上滑打 0", listOf("0"), keys)
     }
 
     @Test fun noZeroWhenCornerSymbolInputOff() {
-        show(KeyboardInputPreferences(strokeMergeZeroIntoEnter = true, cornerSymbolInput = false))
+        show(KeyboardInputPreferences(appearance = AppearancePrefs(cornerSymbolInput = false), layout = LayoutPrefs(strokeMergeZeroIntoEnter = true)))
         pullEnter()
         assertTrue("关了上下滑输入符号不打 0：$keys", "0" !in keys)
     }

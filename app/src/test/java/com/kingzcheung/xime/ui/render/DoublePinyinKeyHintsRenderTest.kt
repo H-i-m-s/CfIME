@@ -23,9 +23,12 @@ import com.kingzcheung.xime.settings.CustomKeyboardLayouts
 import com.kingzcheung.xime.settings.DoublePinyinScheme
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.LanguageOutputPrefs
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -88,8 +91,7 @@ class DoublePinyinKeyHintsRenderTest {
         KeysConfigHelper.setActiveKeyboardSchema(schema)
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(doublePinyinKeyHints = hints,
-                    swipeUpHints = false, swipeDownHints = false)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(swipeUpHints = false, swipeDownHints = false), language = LanguageOutputPrefs(doublePinyinKeyHints = hints))) {
                 MaterialTheme {
                     KeyboardLayout({}, vm, callbacks,
                         KeyboardUiState(currentSchemaId = schema), false,
@@ -137,8 +139,7 @@ class DoublePinyinKeyHintsRenderTest {
             val palette = resolveKeyboardPalette(theme, dark)
             val config = FrostedGlassConfig.defaults(dark, enabled = glass)
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config, doublePinyinKeyHints = hints,
-                    swipeUpHints = !hints, swipeDownHints = !hints)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config, swipeUpHints = !hints, swipeDownHints = !hints), language = LanguageOutputPrefs(doublePinyinKeyHints = hints))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(width.dp, height.dp).testTag("layout-body")
                         .keyboardBackground(KeyboardThemes.getRenderingScheme(theme).keyboardBackground, dark,
@@ -196,10 +197,8 @@ class DoublePinyinKeyHintsRenderTest {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
                 com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputActions provides
                     com.kingzcheung.xime.ui.keyboard.KeyboardInputActions(onLetterSwipeAction = {}),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config,
-                    doublePinyinKeyHints = true, doublePinyinKeyHintsWithCorners = false,
-                    chineseLetterSwipes = if (edit) com.kingzcheung.xime.settings.LetterSwipeBindings.withEditPreset(emptyMap(), false)
-                        else emptyMap())) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config), layout = LayoutPrefs(chineseLetterSwipes = if (edit) com.kingzcheung.xime.settings.LetterSwipeBindings.withEditPreset(emptyMap(), false)
+                        else emptyMap()), language = LanguageOutputPrefs(doublePinyinKeyHints = true, doublePinyinKeyHintsWithCorners = false))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(width.dp, height.dp).testTag("layout-body")
                         .keyboardBackground(KeyboardThemes.getRenderingScheme("soft_blue").keyboardBackground, false,

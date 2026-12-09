@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.FloatingKeyboardContainer
 import com.kingzcheung.xime.ui.keyboard.KeyboardDockTarget
 import com.kingzcheung.xime.ui.keyboard.KeyButton
@@ -140,7 +141,7 @@ class FloatingKeyboardUiTest {
     @Test fun unspecifiedControlFontUsesReadableDefault() {
         rule.setContent {
             MaterialTheme {
-                CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyTextScale = 1f)) {
+                CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyTextScale = 1f))) {
                 KeyButton("符号", {}, Color.Gray, Color.White,
                     modifier = Modifier.size(64.dp, 48.dp), fontSize = TextUnit.Unspecified)
                 }

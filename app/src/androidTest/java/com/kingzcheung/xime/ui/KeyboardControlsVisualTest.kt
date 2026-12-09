@@ -39,8 +39,7 @@ class KeyboardControlsVisualTest {
                             val panel = if (dark) Color(0xFF202027) else Color(0xFFF5F5F8)
                             val key = if (dark) Color(0xFF555461) else Color(0xFFDDDDE4)
                             val text = if (dark) Color.White else Color.Black
-                            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                                frostedGlass = FrostedGlassConfig(enabled = glass))) {
+                            CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = glass)))) {
                                 Column(Modifier.background(panel)) {
                                     Text("${if (dark) "深色" else "浅色"} · ${if (glass) "毛玻璃" else "普通"}", color = text)
                                     Row(Modifier.height(70.dp)) {
@@ -70,7 +69,7 @@ class KeyboardControlsVisualTest {
         val events = mutableListOf<String>()
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(reverseSymbolSwipe = reverse)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = reverse))) {
                 Box(Modifier.size(240.dp)) {
                     SwipeableIconKeyButton(ColorPainter(Color.Transparent), onClick = { events += "tap" },
                         backgroundColor = Color.Gray, iconColor = Color.White,

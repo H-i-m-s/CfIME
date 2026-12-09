@@ -26,10 +26,12 @@ import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.CustomKeyboardLayouts
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutScreen
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyCornerRadius
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.legibleForTheme
@@ -111,7 +113,7 @@ class EvenMergedKeysRenderTest {
             val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
             CompositionLocalProvider(LocalKeyboardPalette provides palette,
                 LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config, evenMergedKeys = even)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config), layout = LayoutPrefs(evenMergedKeys = even))) {
                 MaterialTheme {
                     // 固定 360 宽的画布，320 的键盘靠左画，右边留灰。
                     Box(Modifier.requiredSize(360.dp, 232.dp).testTag("even-body").background(Color(0xFF808080))) {

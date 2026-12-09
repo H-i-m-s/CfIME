@@ -47,8 +47,7 @@ class PressDrawScopeTest {
         val mode = mutableIntStateOf(0)
         rule.setContent {
             XimeTheme(darkTheme = false) {
-                val prefs = KeyboardInputPreferences(keyHighlightEnabled = mode.intValue != 0,
-                    keyAnimationEnabled = mode.intValue == 2, keyGlowEnabled = mode.intValue == 2)
+                val prefs = KeyboardInputPreferences(appearance = AppearancePrefs(keyHighlightEnabled = mode.intValue != 0, keyAnimationEnabled = mode.intValue == 2, keyGlowEnabled = mode.intValue == 2))
                 CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs) {
                     Row(Modifier.width(320.dp).height(68.dp).testTag("row")) {
                         SwipeableKeyButton("a", { output.append('a') }, Color.LightGray, Color.Black, Modifier.weight(1f))

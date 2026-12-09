@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.HardwareKeyboardCandidateBar
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -71,7 +72,7 @@ class HardwareStripRenderTest {
                         Box(Modifier.width(680.dp).height(260.dp)
                             .background(Brush.linearGradient(listOf(Color(0xFF2E7D32), Color(0xFFF9A825), Color(0xFF1565C0))))) {
                             CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                                 HardwareKeyboardCandidateBar(
                                     inputText = "zhegeluojibudui", preeditText = "zhe ge luo ji bu d|ui",
                                     candidates = words, hasNextPage = true, hasPrevPage = false, cursorAnchor = null,

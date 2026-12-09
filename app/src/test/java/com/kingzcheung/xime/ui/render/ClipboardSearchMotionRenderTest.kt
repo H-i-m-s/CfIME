@@ -36,6 +36,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.clipboard.ClipboardItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CLIPBOARD_SEARCH_PANEL_HEIGHT
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -85,7 +86,7 @@ class ClipboardSearchMotionRenderTest {
     private fun Stack(open: Boolean, after: Boolean) {
         val palette = resolveKeyboardPalette("soft_blue", true)
         CompositionLocalProvider(LocalKeyboardPalette provides palette, LocalKeyboardInputPreferences provides
-            KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(true, enabled = false))) {
+            KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(true, enabled = false)))) {
             MaterialTheme(colorScheme = darkColorScheme().copy(surface = palette.background, onSurface = palette.text)) {
                 // The app behind the keyboard: it is pushed up as the window grows.
                 Box(Modifier.width(360.dp).height((results + CLIPBOARD_SEARCH_PANEL_HEIGHT + keyboard + 120).dp)

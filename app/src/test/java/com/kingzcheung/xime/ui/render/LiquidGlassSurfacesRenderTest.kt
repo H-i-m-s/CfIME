@@ -23,6 +23,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.RecognitionState
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBarVisuals
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -68,7 +69,7 @@ class LiquidGlassSurfacesRenderTest {
     private fun InKeyboard(glass: Boolean, content: @Composable () -> Unit) {
         if (!glass) content()
         else CompositionLocalProvider(LocalKeyboardInputPreferences provides
-            KeyboardInputPreferences(frostedGlass = FrostedGlassConfig(enabled = true)), content = content)
+            KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = true))), content = content)
     }
 
     /**

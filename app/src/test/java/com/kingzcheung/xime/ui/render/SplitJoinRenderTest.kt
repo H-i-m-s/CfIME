@@ -83,7 +83,7 @@ class SplitJoinRenderTest {
                 LocalKeyboardResizePreviewState provides preview, LocalSplitJoinMotion provides motion,
                 LocalSplitKeyboardGap provides measured, LocalSplitGapPreview provides gap,
                 LocalKeyboardExplicitWidth provides true, LocalKeyboardInputPreferences provides
-                    KeyboardInputPreferences(splitKeyboardEnabled = split.value)) {
+                    KeyboardInputPreferences(layout = LayoutPrefs(splitKeyboardEnabled = split.value))) {
                 MaterialTheme {
                     Box(Modifier.size(960.dp, 460.dp).background(Color.DarkGray).testTag("board")) {
                         FloatingKeyboardContainer(floating, 1f, offsetX = 0, offsetY = 0, contentHeightDp = 340,

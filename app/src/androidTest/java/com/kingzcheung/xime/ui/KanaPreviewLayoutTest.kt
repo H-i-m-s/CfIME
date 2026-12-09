@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.JapaneseKanaKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -31,7 +32,7 @@ class KanaPreviewLayoutTest {
     private fun checkLayout(width: Int, fontScale: Float) {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(kanaDirectionHints = true, flickDirectionDisc = true)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(kanaDirectionHints = true, flickDirectionDisc = true))) {
                 MaterialTheme {
                     Box(Modifier.size(width.dp, 500.dp).testTag("kana-window"), contentAlignment = Alignment.BottomCenter) {
                         JapaneseKanaKeyboardLayout(onKanaAction = {}, onKeyPress = {}, keyBackgroundColor = Color.DarkGray,

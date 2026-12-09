@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -129,7 +130,7 @@ class PreeditTabTest {
                 Box(Modifier.fillMaxWidth().height(200.dp))
                 Box(Modifier.width(400.dp).height(44.dp).background(Color.White).testTag("bar")) {
                     CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE),
+                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)),
                         LocalPreeditLineCorrections provides corrections.value) {
                         CandidateBar(state = state.value,
                             visuals = CandidateBarVisuals(Color.Transparent, palette.candidateText, Color.Gray, palette.accent, palette.selectedText),
@@ -168,7 +169,7 @@ class PreeditTabTest {
     /** 四种样式都能选左中右（11-21）：小签、方块靠边贴死卡片边缘，顶上一行和卡片一样宽；底边都贴着栏顶。 */
     @Test fun stylesAndAlignments() {
         KeyboardThemes.initFromConfig(context)
-        val prefs = mutableStateOf(KeyboardInputPreferences(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE))
+        val prefs = mutableStateOf(KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)))
         rule.setContent {
             val palette = resolveKeyboardPalette("soft_blue", false)
             Column(Modifier.fillMaxWidth()) {
@@ -187,7 +188,7 @@ class PreeditTabTest {
         val bar = rule.onNodeWithTag("bar").fetchSemanticsNode().boundsInWindow
         fun tab() = rule.onNodeWithTag("preedit-tab", true).fetchSemanticsNode().config[PreeditPopupBoundsKey].toRect()
         fun set(style: String, align: String) {
-            rule.runOnIdle { prefs.value = KeyboardInputPreferences(preeditStyle = style, preeditAlign = align) }
+            rule.runOnIdle { prefs.value = KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = style, preeditAlign = align)) }
             rule.waitForIdle()
         }
         val px = with(rule.density) { 2.dp.toPx() }
@@ -227,8 +228,7 @@ class PreeditTabTest {
                 Box(Modifier.fillMaxWidth().height(200.dp))
                 Box(Modifier.width(400.dp).background(Color.White).testTag("card")) {
                     CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                            preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP, preeditAlign = align.value),
+                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP, preeditAlign = align.value)),
                         LocalPreeditStripRow provides PREEDIT_STRIP_ROW_DP.dp) {
                         CandidateBar(state = state.value,
                             visuals = CandidateBarVisuals(Color.Transparent, palette.candidateText, Color.Gray, palette.accent, palette.selectedText),
@@ -266,13 +266,13 @@ class PreeditTabTest {
 
     /** 留不留这一行：只有选了整行、拼音显示在候选栏、这时排得进键盘时才留。 */
     @Test fun stripRowOnlyForTheFullRowStyle() {
-        val strip = KeyboardInputPreferences(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP)
+        val strip = KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP))
         assertEquals(PREEDIT_STRIP_ROW_DP, preeditStripRowDp(strip, available = true))
         assertEquals("悬浮转了角度、手写全屏等排不进时不留", 0, preeditStripRowDp(strip, available = false))
         assertEquals("小标签不留", 0, preeditStripRowDp(
-            KeyboardInputPreferences(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE), available = true))
+            KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)), available = true))
         assertEquals("气泡（默认）不留", 0, preeditStripRowDp(KeyboardInputPreferences(), available = true))
-        assertEquals("关了拼音编辑栏不留", 0, preeditStripRowDp(strip.copy(showPreeditPreview = false), available = true))
+        assertEquals("关了拼音编辑栏不留", 0, preeditStripRowDp(strip.copy(appearance = strip.appearance.copy(showPreeditPreview = false)), available = true))
     }
 
     /** 「拼音显示声调」（11-20）：开着时小签和气泡都按首选的读音标调；关着（没给读音表）照原样。 */
@@ -295,7 +295,7 @@ class PreeditTabTest {
                 Box(Modifier.fillMaxWidth().height(200.dp))
                 Box(Modifier.width(400.dp).height(44.dp).background(Color.White)) {
                     CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(preeditStyle = style.value),
+                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = style.value)),
                         LocalPreeditToneData provides toneData.value) {
                         CandidateBar(state = if (nineKey.value) state.copy(preeditText = "jiu shi'zhe yang'") else state,
                             visuals = CandidateBarVisuals(Color.Transparent, palette.candidateText, Color.Gray, palette.accent,
@@ -355,9 +355,7 @@ class PreeditTabTest {
             Box(Modifier.fillMaxWidth().background(Color.White)) {
                 CompositionLocalProvider(LocalKeyboardPalette provides palette,
                     LocalSplitKeyboardGap provides gap,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                        preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP,
-                        preeditAlign = SettingsPreferences.PREEDIT_ALIGN_CENTER),
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP, preeditAlign = SettingsPreferences.PREEDIT_ALIGN_CENTER)),
                     LocalPreeditStripRow provides PREEDIT_STRIP_ROW_DP.dp) {
                     CandidateBar(state = CandidateBarState.ChineseCandidates(listOf("你"), inputText = "ni", preeditText = "ni", hasMore = false),
                         visuals = CandidateBarVisuals(Color.White, Color.Black, Color.Gray, palette.accent, palette.selectedText),

@@ -24,6 +24,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.clipboard.ClipboardItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.menubar.ClipboardBoardView
@@ -61,7 +62,7 @@ class ClipboardFoldRenderTest {
                         Text("${width}dp ${if (dark) "深" else "浅"} ${if (glass) "玻璃" else "实色"}", fontSize = 10.sp,
                             color = Color.White, modifier = Modifier.width(90.dp))
                         CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                            KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass))) {
+                            KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(dark, enabled = glass)))) {
                             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                                 ClipboardBoardView(history, emptyList(), false, false, pins, false, null,
                                     onBack = {}, onQuickSend = {}, onSelectText = {}, onSelectImage = {},

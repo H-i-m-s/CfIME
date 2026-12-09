@@ -42,7 +42,7 @@ internal class PressBubbleScene {
 
     @Composable
     fun Content() {
-        CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(showPressBubble = enabled),
+        CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(showPressBubble = enabled)),
             LocalFloatingKeyboardRotation provides rotation) {
             Box(Modifier.fillMaxSize().background(Color(0xffedf1f4)), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(240.dp, 110.dp).graphicsLayer { rotationZ = rotation }.clip(RoundedCornerShape(12.dp))

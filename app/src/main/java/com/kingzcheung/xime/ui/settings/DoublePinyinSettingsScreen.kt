@@ -197,7 +197,7 @@ fun DoublePinyinSettingsContent(onBack: () -> Unit) {
                                 }
                                 Switch(keyboardPrefs.doublePinyinSemicolonOnShift, enabled = !busy && ingLock == null, colors = settingsSwitchColors(),
                                     modifier = Modifier.testTag("double-pinyin-semicolon-on-shift:${scheme.id}"),
-                                    onCheckedChange = { keyboardPrefs.copy(doublePinyinSemicolonOnShift = it).save(context) })
+                                    onCheckedChange = { keyboardPrefs.copy(language = keyboardPrefs.language.copy(doublePinyinSemicolonOnShift = it)).save(context) })
                             }
                             if (scheme.usesSemicolon) SemicolonOnShiftLegend(keyboardPrefs.doublePinyinSemicolonOnShift)
                             Row {

@@ -32,6 +32,7 @@ import com.kingzcheung.xime.plugin.core.api.TOOL_PANEL_EDIT_ACTION
 import com.kingzcheung.xime.plugin.core.config.UiNode
 import com.kingzcheung.xime.plugin.core.config.UiNodeType
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.InfoPanel
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -119,7 +120,7 @@ class ToolInfoPanelRenderTest {
         val palette = resolveKeyboardPalette("soft_blue", dark)
         val glassConfig = FrostedGlassConfig.defaults(dark, enabled = glass)
         CompositionLocalProvider(LocalKeyboardPalette provides palette,
-            LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glassConfig)) {
+            LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glassConfig))) {
             MaterialTheme {
                 Box(Modifier.padding(4.dp).size(411.dp, 560.dp).background(if (dark) Color(0xFF202124) else Color(0xFFF1F3F4))) {
                     // 假的设置页：一排排字，透上来就能看出叠字。

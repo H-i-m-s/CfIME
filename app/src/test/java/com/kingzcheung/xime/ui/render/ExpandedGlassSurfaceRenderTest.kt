@@ -28,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateEntry
 import com.kingzcheung.xime.ui.keyboard.CandidatePage
 import com.kingzcheung.xime.ui.keyboard.CandidatePageCallbacks
@@ -76,7 +77,7 @@ class ExpandedGlassSurfaceRenderTest {
             Column(Modifier.width(400.dp).background(Color.White).testTag("sample")) {
                 Spacer(Modifier.height(24.dp))
                 CompositionLocalProvider(LocalSharedKeyboardBackdrop provides shared,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass))) {
                     // 和键盘里一样：整块键盘画一层玻璃底色，候选栏透明，展开页沿用键盘底色。
                     Column(Modifier.fillMaxWidth().height(300.dp).testTag("card").keyboardBackground(null, true, fallback, glass)) {
                         Box(Modifier.fillMaxWidth().height(44.dp).testTag("bar"))

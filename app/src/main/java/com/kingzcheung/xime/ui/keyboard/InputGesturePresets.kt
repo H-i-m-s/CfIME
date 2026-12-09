@@ -15,9 +15,12 @@ enum class CornerInputChoice(val label: String) {
 
     /** 选它时写回的值；选「长按输入」照旧顺带打开九键拂动（[InputGestureLocks.withSymbolInputMode]）。 */
     fun applyTo(settings: KeyboardInputPreferences): KeyboardInputPreferences = when (this) {
-        SWIPE -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.SWIPE_UP).copy(letterLongPressMenu = false)
-        SWIPE_BUBBLE -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.SWIPE_UP).copy(letterLongPressMenu = true)
-        LONG_PRESS -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.LONG_PRESS).copy(letterLongPressMenu = false)
+        SWIPE -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.SWIPE_UP)
+            .let { it.copy(appearance = it.appearance.copy(letterLongPressMenu = false)) }
+        SWIPE_BUBBLE -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.SWIPE_UP)
+            .let { it.copy(appearance = it.appearance.copy(letterLongPressMenu = true)) }
+        LONG_PRESS -> InputGestureLocks.withSymbolInputMode(settings, SymbolInputMode.LONG_PRESS)
+            .let { it.copy(appearance = it.appearance.copy(letterLongPressMenu = false)) }
     }
 
     companion object {
@@ -47,11 +50,13 @@ enum class LetterDragChoice(val label: String) {
     HANDWRITING("键盘上手写");
 
     fun applyTo(settings: KeyboardInputPreferences): KeyboardInputPreferences = when (this) {
-        SYMBOLS -> settings.copy(glideTyping = false, chineseGlideTyping = false, keyboardHandwriting = false)
-        GLIDE -> settings.copy(keyboardHandwriting = false).let {
-            if (it.glideTyping || it.chineseGlideTyping) it else it.copy(glideTyping = true, chineseGlideTyping = true)
+        SYMBOLS -> settings.copy(handwriting = settings.handwriting.copy(keyboardHandwriting = false),
+            glide = settings.glide.copy(glideTyping = false, chineseGlideTyping = false))
+        GLIDE -> settings.copy(handwriting = settings.handwriting.copy(keyboardHandwriting = false)).let {
+            if (it.glideTyping || it.chineseGlideTyping) it else it.copy(glide = it.glide.copy(glideTyping = true, chineseGlideTyping = true))
         }
-        HANDWRITING -> settings.copy(glideTyping = false, chineseGlideTyping = false, keyboardHandwriting = true)
+        HANDWRITING -> settings.copy(handwriting = settings.handwriting.copy(keyboardHandwriting = true),
+            glide = settings.glide.copy(glideTyping = false, chineseGlideTyping = false))
     }
 
     companion object {
@@ -86,7 +91,7 @@ enum class KeyLabelCaseChoice(val label: String) {
     CHINESE_UPPER("中文大写");
 
     fun applyTo(settings: KeyboardInputPreferences): KeyboardInputPreferences = settings.copy(
-        uppercaseKeyLabels = this == UPPER, chineseUppercaseKeyLabels = this == CHINESE_UPPER)
+        appearance = settings.appearance.copy(uppercaseKeyLabels = this == UPPER, chineseUppercaseKeyLabels = this == CHINESE_UPPER))
 
     companion object {
         /** 两个都开着（加锁以前）时键盘按「一律大写」画，见 QwertyRowOptions。 */
@@ -110,7 +115,8 @@ object CursorChoices {
 
     /** 选「移动光标」：整个键盘滑动随之关掉（两个都要占手指拖动）；选另两项沿用 [KeyboardInputPreferences.withSpaceHold]。 */
     fun withSpaceHold(settings: KeyboardInputPreferences, action: SpaceHoldAction): KeyboardInputPreferences =
-        if (action == SpaceHoldAction.CURSOR) settings.copy(cursorGesture = CursorGestureMode.SPACE)
+        if (action == SpaceHoldAction.CURSOR) settings.copy(
+            gesture = settings.gesture.copy(cursorGesture = CursorGestureMode.SPACE))
         else settings.withSpaceHold(action)
 
     fun keyboardSwipe(settings: KeyboardInputPreferences): Boolean = settings.cursorGesture == CursorGestureMode.KEYBOARD
@@ -123,7 +129,7 @@ object CursorChoices {
     }
 
     fun withKeyboardSwipe(settings: KeyboardInputPreferences, on: Boolean): KeyboardInputPreferences =
-        settings.copy(cursorGesture = if (on) CursorGestureMode.KEYBOARD else CursorGestureMode.NONE)
+        settings.copy(gesture = settings.gesture.copy(cursorGesture = if (on) CursorGestureMode.KEYBOARD else CursorGestureMode.NONE))
 }
 
 /** 一个被锁住的选项值：[option] 不能设成 [lockedValue]，原因是 [by] 这个设置。 */
@@ -219,8 +225,7 @@ object InputGestureLocks {
 
     /** 选“长按”角标时顺带打开九键拂动（否则九键没法选字母）；设置页改角标方式时用它代替直接 copy。 */
     fun withSymbolInputMode(settings: KeyboardInputPreferences, mode: SymbolInputMode): KeyboardInputPreferences =
-        settings.copy(symbolInputMode = mode,
-            t9FlickLetters = settings.t9FlickLetters || mode == SymbolInputMode.LONG_PRESS)
+        settings.copy(gesture = settings.gesture.copy(symbolInputMode = mode, t9FlickLetters = settings.t9FlickLetters || mode == SymbolInputMode.LONG_PRESS))
 
     /** 角标的滑动输入被 26 键滑行锁住时返回那把锁（设置页置灰「滑动输入」两张卡并说明原因）。 */
     fun glideCornerLock(settings: KeyboardInputPreferences): InputGestureLock? =

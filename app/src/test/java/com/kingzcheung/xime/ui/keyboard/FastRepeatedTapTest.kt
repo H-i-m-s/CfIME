@@ -105,7 +105,7 @@ class FastRepeatedTapTest {
     @Test fun alternatingThumbs26() { show(); alternatingThumbsUuru("uuru") }
 
     @Test fun alternatingThumbsEnglishGlide() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true)); alternatingThumbsUuru("uuru")
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true))); alternatingThumbsUuru("uuru")
     }
 
     /**
@@ -113,7 +113,7 @@ class FastRepeatedTapTest {
      * 两手交替时也一样（中文滑行走同一个按键手势）。
      */
     @Test fun driftingTapWithGlideStillTypes() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true))
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true)))
         val g = point('g'); val h = point('h')
         // xhdpi：触摸阈值 8dp = 16px，这里挪 24px，还在 g 键里。
         touches { step -> down(0, g); step(); moveTo(0, g + Offset(24f, 6f)); step(); up(0) }
@@ -139,11 +139,11 @@ class FastRepeatedTapTest {
     }
 
     @Test fun upwardDriftOffTheKeyWithEnglishGlideStillTypes() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true)); upwardDriftTypesG()
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true))); upwardDriftTypesG()
     }
 
     @Test fun upwardDriftOffTheKeyWithChineseGlideStillTypes() {
-        show("rime_ice", prefs = KeyboardInputPreferences(chineseGlideTyping = true)); upwardDriftTypesG()
+        show("rime_ice", prefs = KeyboardInputPreferences(glide = GlidePrefs(chineseGlideTyping = true))); upwardDriftTypesG()
     }
 
     /** 14 键点双字母键提交整键：四下都要到。 */
@@ -197,21 +197,20 @@ class FastRepeatedTapTest {
     @Test fun nestedLettersTypeInPressOrder26() { show(); nested(point('n'), point('i')); assertEquals("ni", typed.toString()) }
 
     @Test fun nestedLettersTypeInPressOrderEnglishGlide() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true))
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true)))
         nested(point('n'), point('i'))
         assertEquals("ni", typed.toString())
     }
 
     @Test fun nestedLettersTypeInPressOrderChineseGlide() {
-        show("rime_ice", prefs = KeyboardInputPreferences(chineseGlideTyping = true))
+        show("rime_ice", prefs = KeyboardInputPreferences(glide = GlidePrefs(chineseGlideTyping = true)))
         nested(point('n'), point('i'))
         assertEquals("ni", typed.toString())
     }
 
     /** #813：每 50 ms 按下一个字母，双指时 y 往上挪过 touchSlop，o 先抬，u 按下后 y 才抬。 */
     @Test fun rapidYouWithSymbolSwipes() {
-        show("rime_ice", prefs = KeyboardInputPreferences(symbolSwipeDp = 50f,
-            chineseLetterSwipes = mapOf("y.up" to "text:6")))
+        show("rime_ice", prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolSwipeDp = 50f), layout = LayoutPrefs(chineseLetterSwipes = mapOf("y.up" to "text:6"))))
         val y = point('y'); val o = point('o'); val u = point('u')
         // 先确认这颗键真的有上滑动作，避免没有绑定方向的普通触摸也让用例通过。
         touches { _ ->
@@ -239,7 +238,7 @@ class FastRepeatedTapTest {
 
     /** #813：真实的 26 键父层不能把两指横跨 y、o、u 的距离拼成一条滑行。 */
     @Test fun rapidYouWithChineseGlide() {
-        show("rime_ice", prefs = KeyboardInputPreferences(chineseGlideTyping = true))
+        show("rime_ice", prefs = KeyboardInputPreferences(glide = GlidePrefs(chineseGlideTyping = true)))
         val y = point('y'); val o = point('o'); val u = point('u')
         for (interval in listOf(10L, 20L, 40L, 50L, 60L)) {
             for (drift in listOf(false, true)) {
@@ -263,7 +262,7 @@ class FastRepeatedTapTest {
 
     /** 相同键位由同一根手指连续划过，必须真正交给中文滑行且不附带点按。 */
     @Test fun continuousYouStrokeWithChineseGlide() {
-        show("rime_ice", prefs = KeyboardInputPreferences(chineseGlideTyping = true))
+        show("rime_ice", prefs = KeyboardInputPreferences(glide = GlidePrefs(chineseGlideTyping = true)))
         val y = point('y'); val o = point('o'); val u = point('u')
         touches { _ ->
             down(0, y)
@@ -293,7 +292,7 @@ class FastRepeatedTapTest {
 
     /** 开着滑行时前一根手指挪了一点（没成滑行）：照样按按下的先后。 */
     @Test fun nestedLettersWithDriftAndGlide() {
-        show(ascii = true, prefs = KeyboardInputPreferences(glideTyping = true))
+        show(ascii = true, prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = true)))
         val g = point('g'); val h = point('h')
         touches { step ->
             down(0, g); step(); moveTo(0, g + Offset(24f, 6f)); step()

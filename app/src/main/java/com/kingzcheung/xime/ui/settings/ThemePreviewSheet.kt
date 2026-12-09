@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.keyDividerFrame
@@ -232,7 +233,7 @@ private fun ThemePreviewPager(
                 contentAlignment = Alignment.Center,
             ) {
                 CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    frostedGlass = previewGlass)) {
+                    appearance = AppearancePrefs(frostedGlass = previewGlass))) {
                     ThemeKeyboardPreview(
                         theme = theme,
                         isDark = preview.isDark,

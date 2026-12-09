@@ -330,15 +330,19 @@ object SetupGuide {
         // 和设置页三张卡同一个写法（选长按顺带打开九键拂动）。
         if (to.corner != from.corner) to.corner.applyTo(KeyboardInputPreferences.read(app)).save(app)
         if (to.reverseSwipe != from.reverseSwipe)
-            KeyboardInputPreferences.read(app).copy(reverseSymbolSwipe = to.reverseSwipe).save(app)
+            KeyboardInputPreferences.read(app).let { next -> next.copy(gesture = next.gesture.copy(reverseSymbolSwipe = to.reverseSwipe)) }.save(app)
         if (to.cancelButton != from.cancelButton) SettingsPreferences.setShowCandidateCancelButton(app, to.cancelButton)
         if (to.deleteSkipsAssociation != from.deleteSkipsAssociation)
             SettingsPreferences.setDeleteSkipsAssociation(app, to.deleteSkipsAssociation)
         if (to.clearBeforeCursorOnly != from.clearBeforeCursorOnly)
-            KeyboardInputPreferences.read(app).copy(clearBeforeCursorOnly = to.clearBeforeCursorOnly).save(app)
+            KeyboardInputPreferences.read(app).let { next ->
+                next.copy(deleteKey = next.deleteKey.copy(clearBeforeCursorOnly = to.clearBeforeCursorOnly))
+            }.save(app)
         if (to.textSize != from.textSize && to.textSize != TextSizeChoice.CUSTOM) {
             SettingsPreferences.setCandidateTextSize(app, to.textSize.candidateSp)
-            KeyboardInputPreferences.read(app).copy(keyTextScale = to.textSize.keyScale).save(app)
+            KeyboardInputPreferences.read(app).let { next ->
+                next.copy(appearance = next.appearance.copy(keyTextScale = to.textSize.keyScale))
+            }.save(app)
         }
         if (to.feedback != from.feedback) {
             SettingsPreferences.setSoundEnabled(app, to.feedback.sound)

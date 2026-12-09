@@ -80,7 +80,7 @@ internal fun ExternalGlideSchemeItems(settings: KeyboardInputPreferences, onChan
             }
         }, confirmButton = {
             TextButton(onClick = {
-                onChange(settings.copy(externalGlideEncodings = ExternalGlideEncodings.with(settings.externalGlideEncodings, id, selected)))
+                onChange(settings.copy(glide = settings.glide.copy(externalGlideEncodings = ExternalGlideEncodings.with(settings.externalGlideEncodings, id, selected))))
                 editing = null
             }) { Text("确定") }
         }, dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } })

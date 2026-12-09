@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.SchemaInfo
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateEntry
 import com.kingzcheung.xime.ui.keyboard.CandidatePage
 import com.kingzcheung.xime.ui.keyboard.CandidatePageCallbacks
@@ -62,7 +63,7 @@ class KeyboardPanelGlassTest {
             val foreground = if (dark) Color.White else Color.Black
             val glass = FrostedGlassConfig.defaults(dark, enabled)
             CompositionLocalProvider(LocalDensity provides Density(1f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass))) {
                 MaterialTheme(colorScheme = if (dark) darkColorScheme(surface = background, onSurface = foreground)
                     else lightColorScheme(surface = background, onSurface = foreground)) {
                     CompositionLocalProvider(LocalContentColor provides foreground) {

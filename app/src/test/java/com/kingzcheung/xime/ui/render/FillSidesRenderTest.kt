@@ -42,9 +42,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.BackgroundConfig
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.FloatingKeyboardCardCorner
 import com.kingzcheung.xime.ui.keyboard.FloatingKeyboardContainer
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyboardBackdropHost
 import com.kingzcheung.xime.ui.theme.KeyboardPalette
@@ -198,7 +200,7 @@ class FillSidesRenderTest {
                     else Modifier.keyboardBackgroundBesideCard(background, case.dark, palette.background,
                         card = { case.card.value }, frostedGlass = glass, topCorner = FloatingKeyboardCardCorner)))
                 CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                    KeyboardInputPreferences(fillBlankAreas = !case.old, frostedGlass = glass)) {
+                    KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass), layout = LayoutPrefs(fillBlankAreas = !case.old))) {
                     FloatingKeyboardContainer(isFloatingMode = false, scaleFactor = 1f, contentHeightDp = KB_H,
                         offsetX = 0, offsetY = 0, onDrag = { _, _ -> }, onDragEnd = {},
                         fixedWidthDp = case.cardWidthDp, resolvedWidthDp = case.cardWidthDp, fixedOffsetX = case.offsetDp,

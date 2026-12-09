@@ -93,7 +93,7 @@ class T9SpaceUpZeroTest {
     }
 
     @Test fun onSwipeUpTypesZeroAndTapIsStillSpace() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true)))
         swipeSpaceUp()
         assertEquals(listOf("0"), keys.filter { it == "0" || it == "space" })
         keys.clear()
@@ -102,14 +102,14 @@ class T9SpaceUpZeroTest {
     }
 
     @Test fun mostlySidewaysIsNotSwipeUp() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true)))
         swipeSpaceUp(sideways = 12f)
         assertTrue("往旁边多于往上不打 0：$keys", "0" !in keys)
     }
 
     @Test fun quickDragBeforeHoldMovesCursorWithAssociationsAndNeverTypesZero() {
         candidate.value = CandidateState(associationCandidates = listOf("的", "了", "一下"))
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true, bottomPunctuationSwipeUp = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true), layout = LayoutPrefs(bottomPunctuationSwipeUp = true)))
         rule.onNodeWithTag("space-key", true).performTouchInput {
             down(center)
             moveBy(Offset(-38.dp.toPx(), 0f), 50)
@@ -125,13 +125,13 @@ class T9SpaceUpZeroTest {
 
     @Test fun noZeroWhileTyping() {
         candidate.value = CandidateState(candidates = listOf("你好"), inputText = "64", preeditText = "ni", isComposing = true)
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true)))
         swipeSpaceUp()
         assertTrue("打字时空格上滑不打 0：$keys", "0" !in keys)
     }
 
     @Test fun zeroKeyIsArrowThatMovesCursorWhenIdle() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true)))
         tap("t9-zero-key")
         assertTrue("开了以后 0 键不再打 0：$keys", "0" !in keys)
         assertEquals(listOf(1), moves)
@@ -150,7 +150,7 @@ class T9SpaceUpZeroTest {
      * 反转了就是上滑。滑到一半看得到 0 从右上角移进键中央（和数字键同一个动画）。
      */
     @Test fun directionFollowsBottomRowAndDigitKeys() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true, bottomPunctuationSwipeUp = false))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true), layout = LayoutPrefs(bottomPunctuationSwipeUp = false)))
         swipeSpaceUp()
         assertTrue("底排不固定上滑、没反转：上滑不打 0：$keys", "0" !in keys)
         rule.onNodeWithTag("space-key", true).performTouchInput {
@@ -171,14 +171,14 @@ class T9SpaceUpZeroTest {
     }
 
     @Test fun reversedSwipeMakesItUpAgain() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true, bottomPunctuationSwipeUp = false, reverseSymbolSwipe = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true, reverseSymbolSwipe = true), layout = LayoutPrefs(bottomPunctuationSwipeUp = false)))
         swipeSpaceUp()
         assertTrue("反转后上滑出上角标：$keys", "0" in keys)
     }
 
     /** 去掉了 0 键时空格上滑一样打 0（两处都能打，不冲突）。 */
     @Test fun worksTogetherWithMergedZero() {
-        show(KeyboardInputPreferences(t9SpaceSwipeUpZero = true, t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true), layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         swipeSpaceUp()
         assertTrue("$keys", "0" in keys)
     }

@@ -114,7 +114,7 @@ class MergedKeyboardGestureTest {
         KeysConfigHelper.setActiveKeyboardSchema("pinyin_14jian")
         val commits = mutableListOf<String>()
         // In-key preview mode; the direction disc (default on) is covered by FlickDirectionDiscTest.
-        val settings = mutableStateOf(KeyboardInputPreferences(flickDirectionDisc = false))
+        val settings = mutableStateOf(KeyboardInputPreferences(gesture = InputGesturePrefs(flickDirectionDisc = false)))
         var density = 1f
         rule.setContent {
             density = LocalDensity.current.density
@@ -139,7 +139,7 @@ class MergedKeyboardGestureTest {
         // 和方向盘、日语假名同一套判定（用户 11-22）：拖出去再回到键中央松手 = 点按中央。
         key.performTouchInput { down(center); moveTo(center + Offset(40f * density, 0f)); moveTo(center); up() }
         key.performTouchInput { down(center); moveTo(center + Offset(40f * density, 0f)); cancel() }
-        rule.runOnIdle { assertEquals(listOf("w", "q", "qw"), commits); settings.value = settings.value.copy(fourteenLetterSwipeDp = 48f) }
+        rule.runOnIdle { assertEquals(listOf("w", "q", "qw"), commits); settings.value = settings.value.copy(gesture = settings.value.gesture.copy(fourteenLetterSwipeDp = 48f)) }
         // Below the longer threshold this is an ordinary tap, which keeps the ambiguous pair.
         key.performTouchInput { down(center); moveTo(center + Offset(30f * density, 0f)); up() }
         key.performTouchInput { down(center); moveTo(center + Offset(52f * density, 0f)); up() }
@@ -149,7 +149,7 @@ class MergedKeyboardGestureTest {
         rule.onNodeWithTag("key-flick-sector:RIGHT").assertExists()
         key.performTouchInput { up() }
         rule.onNodeWithTag("key-flick-sector:RIGHT").assertDoesNotExist()
-        rule.runOnIdle { assertEquals(listOf("w", "q", "qw", "qw", "w", "w"), commits); settings.value = settings.value.copy(fourteenLetterSwipe = false) }
+        rule.runOnIdle { assertEquals(listOf("w", "q", "qw", "qw", "w", "w"), commits); settings.value = settings.value.copy(gesture = settings.value.gesture.copy(fourteenLetterSwipe = false)) }
         key.performTouchInput { down(center); moveTo(center + Offset(70f * density, 0f)); up() }
         key.performTouchInput { down(center); moveTo(center + Offset(0f, 75f * density)); up() }
         rule.runOnIdle { assertEquals(listOf("w", "q", "qw", "qw", "w", "w", "symbol:1"), commits) }

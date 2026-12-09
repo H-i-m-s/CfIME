@@ -37,8 +37,7 @@ class QwertyExpandedRailGeometryTest {
         var glass by mutableStateOf(false)
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(.5f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    frostedGlass = FrostedGlassConfig(enabled = glass))) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = glass)))) {
                 MaterialTheme {
                     // Keep the Android host fixed while only the keyboard viewport changes.
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -84,9 +83,7 @@ class QwertyExpandedRailGeometryTest {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(.5f),
                 LocalKeyboardExplicitWidth provides window.explicit,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    splitKeyboardEnabled = window.split,
-                    frostedGlass = FrostedGlassConfig(enabled = window.glass))) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = window.glass)), layout = LayoutPrefs(splitKeyboardEnabled = window.split))) {
                 MaterialTheme {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val modifier = Modifier.requiredSize(window.width.dp, window.height.dp).testTag("comparison-body")

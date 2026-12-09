@@ -25,6 +25,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.EditKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -192,8 +193,7 @@ class EditKeyboardLayoutTest {
             CompositionLocalProvider(
                 LocalDensity provides Density(1f, 1f),
                 LocalMaterialPalette provides MaterialPalette(palette.background, palette.accent),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    frostedGlass = FrostedGlassConfig(enabled = true, backgroundOpacity = .65f, keyOpacity = .35f)),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = true, backgroundOpacity = .65f, keyOpacity = .35f))),
             ) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF637382)), contentAlignment = Alignment.Center) {
                     EditKeyboardLayout({}, {}, palette.background, palette.text, palette.accent, palette.key,

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.FLOATING_DRAG_BAR_HEIGHT_DP
 import com.kingzcheung.xime.ui.keyboard.FloatingKeyboardContainer
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -214,7 +215,7 @@ class PositionHighlightRenderTest {
         val palette = resolveKeyboardPalette(id, dark)
         val glassConfig = FrostedGlassConfig.defaults(dark, enabled = glass)
         CompositionLocalProvider(LocalKeyboardPalette provides palette,
-            LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glassConfig)) {
+            LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glassConfig))) {
             MaterialTheme {
                 Box(Modifier.requiredSize(hostW.dp, hostH.dp).then(if (glass) Modifier.background(Brush.linearGradient(
                     listOf(Color(0xFF2E7D32), Color(0xFFF9A825), Color(0xFFC62828), Color(0xFF1565C0))))

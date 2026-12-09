@@ -13,9 +13,9 @@ class DeleteSwipeMappingTest {
     fun upSwipeClearsOnlyWhenTheDeleteKeyIsReversed() {
         // 「反转上下滑方向」和「删除键单独反向」合出来的结论就是「上滑清空」。
         assertTrue("上滑清空时 deleteSwipeReversed 为真",
-            KeyboardInputPreferences(reverseSymbolSwipe = true).deleteSwipeReversed)
+            KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true)).deleteSwipeReversed)
         assertTrue("两个开关一起打开又回到上滑撤回，所以这里不为真",
-            !KeyboardInputPreferences(reverseSymbolSwipe = true, reverseDeleteSwipe = true).deleteSwipeReversed)
+            !KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)).deleteSwipeReversed)
     }
 
     @Test
@@ -43,8 +43,7 @@ class DeleteSwipeMappingTest {
             Case(symbol = true, delete = true, up = "undo_clear"),
         )
         for (case in cases) {
-            val preferences = KeyboardInputPreferences(
-                reverseSymbolSwipe = case.symbol, reverseDeleteSwipe = case.delete)
+            val preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = case.symbol), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = case.delete))
             assertEquals("反转=${case.symbol} 单独反向=${case.delete}",
                 case.up, preferences.deleteSwipeUpKey)
             assertEquals("反转=${case.symbol} 单独反向=${case.delete} 上滑与下滑要相反",
@@ -55,7 +54,7 @@ class DeleteSwipeMappingTest {
     @Test
     fun everyCombinationBindsBothDirectionsAndOnlyThose() {
         for (symbol in listOf(false, true)) for (delete in listOf(false, true)) {
-            val preferences = KeyboardInputPreferences(reverseSymbolSwipe = symbol, reverseDeleteSwipe = delete)
+            val preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = symbol), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = delete))
             assertEquals("上滑下滑只有清空和撤回两种，且不重样",
                 setOf("clear_all", "undo_clear"),
                 setOf(preferences.deleteSwipeUpKey, preferences.deleteSwipeDownKey))

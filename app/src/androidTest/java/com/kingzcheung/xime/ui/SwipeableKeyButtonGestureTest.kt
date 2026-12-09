@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.SwipeState
 import com.kingzcheung.xime.ui.keyboard.SwipeableKeyButton
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -79,7 +80,7 @@ class SwipeableKeyButtonGestureTest {
                 }
             } else Modifier
             CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                KeyboardInputPreferences(symbolInputMode = symbolMode, reverseSymbolSwipe = reverseSymbols)) {
+                KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = symbolMode, reverseSymbolSwipe = reverseSymbols))) {
             Box(Modifier.size(200.dp).then(parentInput)) {
                 SwipeableKeyButton(
                     text = "q",

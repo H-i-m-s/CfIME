@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.EditKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
@@ -62,7 +63,7 @@ class EditPanelRenderTest {
                 CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
                     androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
                         androidx.compose.ui.platform.LocalDensity.current.density, fontScale),
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                     Box(Modifier.requiredSize(width.dp, height.dp).testTag("edit-body")
                         .keyboardBackground(KeyboardThemes.getRenderingScheme(theme).keyboardBackground,
                             dark, palette.background, config)) {

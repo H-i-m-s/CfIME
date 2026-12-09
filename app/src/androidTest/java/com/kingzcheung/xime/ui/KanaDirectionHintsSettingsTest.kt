@@ -72,7 +72,7 @@ class KanaDirectionHintsSettingsTest {
             }
             rule.runOnIdle {
                 assertEquals(true, prefs.getBoolean("kana_direction_hints", false))
-                assertEquals(before, KeyboardInputPreferences.read(context).copy(kanaDirectionHints = false))
+                assertEquals(before, KeyboardInputPreferences.read(context).let { next -> next.copy(gesture = next.gesture.copy(kanaDirectionHints = false)) })
             }
             toggle.performClick().assertIsOff()
             rule.onNodeWithTag("kana-key-hint:a:UP", useUnmergedTree = true).assertDoesNotExist()

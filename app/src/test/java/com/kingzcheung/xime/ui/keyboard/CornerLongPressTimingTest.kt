@@ -173,15 +173,14 @@ class CornerLongPressTimingTest {
     }
 
     @Test fun lettersCommitTheTopHintAtTheConfiguredDelayOnEveryLayout() {
-        preferences = KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds)
+        preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds))
         showLetters()
         checkLetters(everyNth = 1)
     }
 
     @Test fun lettersShowTheKeyBubbleOnPressThenTheHintAtTheDelay() {
         // 按键浮标（用户 11-09 改回默认开）：按下就显示按的键，到点换成输入的角标，松手消失。
-        preferences = KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
-            symbolLongPressSeconds = delaySeconds, showPressBubble = true)
+        preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds), appearance = AppearancePrefs(showPressBubble = true))
         showLetters()
         checkLetters(everyNth = 4, keyBubble = true)
     }
@@ -230,8 +229,7 @@ class CornerLongPressTimingTest {
         // 不动松手出上角标、往键盘中间挪一格松手出下角标（11-24 起右半边的键往左挪）；存的仍是「滑动输入」的老用户也一样。
         // 滑行管不到的键（14/17/18 键的字母对等）存「长按输入」时照旧到点立刻输入上角标。
         for (stored in listOf(SymbolInputMode.LONG_PRESS, SymbolInputMode.SWIPE_UP)) {
-            preferences = KeyboardInputPreferences(symbolInputMode = stored, symbolLongPressSeconds = delaySeconds,
-                glideTyping = true, chineseGlideTyping = true)
+            preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = stored, symbolLongPressSeconds = delaySeconds), glide = GlidePrefs(glideTyping = true, chineseGlideTyping = true))
             if (stored == SymbolInputMode.LONG_PRESS) showLetters(glide = true) else rule.waitForIdle()
             var menus = 0
             for (board in layouts) {
@@ -297,14 +295,12 @@ class CornerLongPressTimingTest {
 
     @Test fun nineKeyShowsTheKeyBubbleOnPressWithFlickAndDisc() {
         // 以前开着方向盘的九键把按键浮标整个屏蔽了；现在按下就出，到点换数字，方向盘不出。
-        checkNine(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
-            symbolLongPressSeconds = delaySeconds, t9FlickLetters = true, flickDirectionDisc = true, showPressBubble = true))
+        checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = true, flickDirectionDisc = true), appearance = AppearancePrefs(showPressBubble = true)))
     }
 
     @Test fun withCornerSwipeOnTheDiscReplacesTheKeyBubbleInsteadOfStackingOnIt() {
         // 角标滑动开着时按住 180 毫秒仍会出方向盘：方向盘出来时按键浮标收掉，同一时间只有一个。
-        showNine(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.SWIPE_UP,
-            t9FlickLetters = true, flickDirectionDisc = true, showPressBubble = true))
+        showNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.SWIPE_UP, t9FlickLetters = true, flickDirectionDisc = true), appearance = AppearancePrefs(showPressBubble = true)))
         val key = rule.onAllNodesWithText("JKL", ignoreCase = true, useUnmergedTree = true).onFirst()
         rule.mainClock.autoAdvance = false
         key.performTouchInput { down(center) }
@@ -324,20 +320,17 @@ class CornerLongPressTimingTest {
 
     @Test fun nineKeyDigitsCommitAtTheConfiguredDelayWithFlickLetters() {
         // 「长按输入」会顺带开九键拂动：拂动时数字以前是长按弹出、松手才输入，现在和别的布局一样到点输入。
-        checkNine(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
-            symbolLongPressSeconds = delaySeconds, t9FlickLetters = true))
+        checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = true)))
     }
 
     @Test fun nineKeyDigitsCommitAtTheConfiguredDelayWithoutFlickLetters() {
-        checkNine(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
-            symbolLongPressSeconds = delaySeconds, t9FlickLetters = false))
+        checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = false)))
     }
 
     @Test fun nineKeyDigitsBehaveTheSameWithNineKeyGlideOn() {
         for (flick in listOf(true, false)) {
             committed.clear()
-            checkNine(KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
-                symbolLongPressSeconds = delaySeconds, t9FlickLetters = flick, t9GlideTyping = true))
+            checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = flick), glide = GlidePrefs(t9GlideTyping = true)))
         }
     }
 
@@ -346,8 +339,7 @@ class CornerLongPressTimingTest {
      * 以前上滑出数字滑不出来、长按也不出；现在和 26 键滑行一样按长按输入，到点出数字。
      */
     @Test fun nineKeyGlideTurnsSavedSwipeIntoLongPressDigits() {
-        val prefs = KeyboardInputPreferences(symbolInputMode = SymbolInputMode.SWIPE_UP,
-            symbolLongPressSeconds = delaySeconds, t9FlickLetters = false, t9GlideTyping = true)
+        val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.SWIPE_UP, symbolLongPressSeconds = delaySeconds, t9FlickLetters = false), glide = GlidePrefs(t9GlideTyping = true))
         showNine(prefs)
         for ((digit, letters) in listOf("2" to "ABC", "5" to "JKL", "7" to "PQRS", "9" to "WXYZ")) {
             val key = rule.onAllNodesWithText(letters, ignoreCase = true, useUnmergedTree = true).onFirst()

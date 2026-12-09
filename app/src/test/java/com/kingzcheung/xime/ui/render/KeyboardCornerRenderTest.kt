@@ -32,6 +32,7 @@ import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -123,7 +124,7 @@ class KeyboardCornerRenderTest {
             val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardPalette provides palette,
                 LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Column(Modifier.testTag("corner-body").background(Color(0xFF808080)).padding(8.dp)) {
                         Row {

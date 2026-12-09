@@ -53,7 +53,7 @@ class FourteenBottomRowGeometryTest {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale),
                 LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = FrostedGlassConfig(enabled = glass))) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = glass)))) {
                 MaterialTheme {
                     targetPitch = keyboardPhysicalMetrics(app, LocalView.current.display, 1f)
                         ?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)

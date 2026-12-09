@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
@@ -65,8 +66,7 @@ class PreeditTapTest {
                 Box(Modifier.fillMaxWidth().height(200.dp))
                 Box(Modifier.width(400.dp).background(Color.White)) {
                     CompositionLocalProvider(LocalKeyboardPalette provides palette,
-                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                            preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP),
+                        LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP)),
                         LocalPreeditStripRow provides PREEDIT_STRIP_ROW_DP.dp) {
                         CandidateBar(state = typing,
                             visuals = CandidateBarVisuals(Color.Transparent, palette.candidateText, Color.Gray, palette.accent, palette.selectedText),

@@ -60,7 +60,7 @@ class GlideCornerHintTest {
         com.kingzcheung.xime.ui.theme.KeyboardThemes.initFromConfig(app)
         AppFonts.initialize(app)
         val vm = KeyboardViewModel(app)
-        prefs = KeyboardInputPreferences(glideTyping = glide, chineseGlideTyping = chinese, glidePreview = preview)
+        prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = glide, chineseGlideTyping = chinese, glidePreview = preview))
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardInputPreferences provides prefs) {
                 MaterialTheme {
@@ -138,11 +138,11 @@ class GlideCornerHintTest {
         fun snapshot() = boards.flatMap { (id, english) -> use(id, english); listOf("q", "f", "m").map { "$id/$english/$it" to hints(it) } }
         val plain = snapshot()
         plain.forEach { (key, shown) -> assertEquals("$key 没开滑行：上下两个角标 $shown", 2, shown.size) }
-        rule.runOnIdle { prefs = prefs.copy(glideTyping = true, chineseGlideTyping = true) }
+        rule.runOnIdle { prefs = prefs.copy(glide = prefs.glide.copy(glideTyping = true, chineseGlideTyping = true)) }
         rule.waitForIdle()
         // 用户 11-11「关闭数字行，滑行打不出 !@#」：下角标在长按弹出的两格里选得到，键上照样画，开关滑行位置不变。
         assertEquals("开着滑行，上下角标照样都画", plain, snapshot())
-        rule.runOnIdle { prefs = prefs.copy(glideTyping = false, chineseGlideTyping = false) }
+        rule.runOnIdle { prefs = prefs.copy(glide = prefs.glide.copy(glideTyping = false, chineseGlideTyping = false)) }
         rule.waitForIdle()
         assertEquals("关掉滑行，下角标照旧显示", plain, snapshot())
     }

@@ -124,7 +124,7 @@ class KeyboardHandwritingGlideMutexTest {
 
     /** 旧版本、备份恢复留下的「两个都开」：整份保存时按手写优先收敛，和键盘上那条判据一致。 */
     @Test fun savingLegacyBothOnStateConvergesToHandwriting() {
-        KeyboardInputPreferences(keyboardHandwriting = true, glideTyping = true, chineseGlideTyping = true).save(app)
+        KeyboardInputPreferences(handwriting = HandwritingPrefs(keyboardHandwriting = true), glide = GlidePrefs(glideTyping = true, chineseGlideTyping = true)).save(app)
         val after = now()
         assertTrue(after.keyboardHandwriting)
         assertFalse(after.glideTyping)

@@ -29,6 +29,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CANDIDATE_BAR_BASE_HEIGHT_DP
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
@@ -104,7 +105,7 @@ class CandidateBarScaleRenderTest {
                 KeyboardThemes.getDividerColor(theme, dark), palette.accent, palette.selectedText, dark, palette.key)
             CompositionLocalProvider(LocalConfiguration provides configuration, LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config))) {
                 MaterialTheme {
                     Column(Modifier.requiredSize(size.width.dp, size.height.dp + bubbleArea).testTag("scale-body")
                         .background(if (dark) Color(0xFF303030) else Color(0xFFEDEDED))) {

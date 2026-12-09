@@ -12,7 +12,7 @@ import org.junit.Test
  * 被锁的一项写明被谁锁；两个都开着时都不锁。默认都关、都不锁。
  */
 class T9SpaceUpZeroLockTest {
-    private val voice = KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE)
+    private val voice = KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.VOICE_TOGGLE))
 
     private fun zeroLock(p: KeyboardInputPreferences) =
         InputGestureLocks.lockFor(p, InputGestureLock.Option.T9_SPACE_UP_ZERO, true)
@@ -30,26 +30,26 @@ class T9SpaceUpZeroLockTest {
     }
 
     @Test fun zeroOnLocksSwipeCancel() {
-        val p = voice.copy(t9SpaceSwipeUpZero = true)
+        val p = voice.copy(gesture = voice.gesture.copy(t9SpaceSwipeUpZero = true))
         assertEquals("已被「九键与 14 键 › 空格上滑输入 0」锁定", cancelLock(p)?.message)
         assertNull(zeroLock(p))
     }
 
     @Test fun swipeCancelOnLocksZero() {
-        val p = voice.copy(voiceSwipeCancel = true)
+        val p = voice.copy(gesture = voice.gesture.copy(voiceSwipeCancel = true))
         assertEquals("已被「长按空格 › 上滑取消」锁定", zeroLock(p)?.message)
         assertNull(cancelLock(p))
     }
 
     /** 长按空格不是语音时上滑取消不起作用（设置页也不显示），不去锁 0。 */
     @Test fun swipeCancelWithoutVoiceHoldDoesNotLock() {
-        val p = KeyboardInputPreferences(voiceSwipeCancel = true)
+        val p = KeyboardInputPreferences(gesture = InputGesturePrefs(voiceSwipeCancel = true))
         assertEquals(SpaceHoldAction.CURSOR, p.effectiveSpaceHold)
         assertNull(zeroLock(p))
     }
 
     @Test fun bothOnLocksNeither() {
-        val p = voice.copy(voiceSwipeCancel = true, t9SpaceSwipeUpZero = true)
+        val p = voice.copy(gesture = voice.gesture.copy(voiceSwipeCancel = true, t9SpaceSwipeUpZero = true))
         assertNull(zeroLock(p))
         assertNull(cancelLock(p))
     }

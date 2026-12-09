@@ -113,7 +113,7 @@ internal fun InputExperienceSettings(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = settings.cornerSymbolInput, colors = settingsSwitchColors(), modifier = Modifier.testTag("corner-symbol-input"),
-                    onCheckedChange = { settings = settings.copy(cornerSymbolInput = it); settings.save(context) })
+                    onCheckedChange = { settings = settings.copy(appearance = settings.appearance.copy(cornerSymbolInput = it)); settings.save(context) })
             }
             if (settings.cornerSymbolInput) {
             HorizontalDivider()
@@ -168,7 +168,7 @@ internal fun InputExperienceSettings(
                         Text("长按多久输入角标：${symbolLongPressLabel(settings.symbolLongPressSeconds)} 秒")
                         Text("所有键盘共用", style = MaterialTheme.typography.bodySmall)
                         Slider(value = settings.symbolLongPressSeconds, modifier = Modifier.testTag("symbol-long-press-slider"),
-                            onValueChange = { settings = settings.copy(symbolLongPressSeconds = normalizeSymbolLongPressSeconds(it)) },
+                            onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(symbolLongPressSeconds = normalizeSymbolLongPressSeconds(it))) },
                             onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..1f, steps = 17)
                     }
                 }
@@ -181,7 +181,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.reverseSymbolSwipe,
                     modifier = Modifier.testTag("reverse-symbol-swipe"), onCheckedChange = {
-                        settings = settings.copy(reverseSymbolSwipe = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(reverseSymbolSwipe = it)); settings.save(context)
                     })
             }
             }
@@ -204,7 +204,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.swipeDistanceDelete, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("swipe-distance-delete"), onCheckedChange = {
-                        settings = settings.copy(swipeDistanceDelete = it); settings.save(context)
+                        settings = settings.copy(deleteKey = settings.deleteKey.copy(swipeDistanceDelete = it)); settings.save(context)
                     })
             }
             divider()
@@ -212,8 +212,8 @@ internal fun InputExperienceSettings(
             Column(Modifier.settingsSearchAnchor("长按删除速度", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("长按删除速度：${settings.deleteRepeatSpeed.label}")
                 Slider(value = settings.deleteRepeatSpeed.ordinal.toFloat(), modifier = Modifier.testTag("delete-repeat-speed"),
-                    onValueChange = { settings = settings.copy(deleteRepeatSpeed =
-                        com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.fromIndex(kotlin.math.round(it).toInt())) },
+                    onValueChange = { settings = settings.copy(deleteKey = settings.deleteKey.copy(deleteRepeatSpeed =
+                        com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.fromIndex(kotlin.math.round(it).toInt()))) },
                     onValueChangeFinished = { settings.save(context) },
                     valueRange = 0f..com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries.lastIndex.toFloat(),
                     steps = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.entries.size - 2)
@@ -228,7 +228,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.reverseDeleteSwipe, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("reverse-delete-swipe"), onCheckedChange = {
-                        settings = settings.copy(reverseDeleteSwipe = it); settings.save(context)
+                        settings = settings.copy(deleteKey = settings.deleteKey.copy(reverseDeleteSwipe = it)); settings.save(context)
                     })
             }
             divider()
@@ -237,8 +237,8 @@ internal fun InputExperienceSettings(
                 val percent = com.kingzcheung.xime.ui.keyboard.normalizeClearSwipePercent(settings.clearSwipePercent).toInt()
                 Text("清空滑动距离：${if (percent == 100) "标准" else "$percent%"}")
                 Slider(value = percent.toFloat(), modifier = Modifier.testTag("clear-swipe-percent"),
-                    onValueChange = { settings = settings.copy(clearSwipePercent =
-                        com.kingzcheung.xime.ui.keyboard.normalizeClearSwipePercent(it)) },
+                    onValueChange = { settings = settings.copy(deleteKey = settings.deleteKey.copy(clearSwipePercent =
+                        com.kingzcheung.xime.ui.keyboard.normalizeClearSwipePercent(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 70f..120f, steps = 4)
                 Text("删除键滑动清空要滑多远", style = MaterialTheme.typography.bodySmall)
             }
@@ -253,7 +253,7 @@ internal fun InputExperienceSettings(
                     }
                     Switch(checked = settings.clearAllWhileComposing, colors = settingsSwitchColors(),
                         modifier = Modifier.testTag("clear-all-while-composing"), onCheckedChange = {
-                            settings = settings.copy(clearAllWhileComposing = it); settings.save(context)
+                            settings = settings.copy(deleteKey = settings.deleteKey.copy(clearAllWhileComposing = it)); settings.save(context)
                         })
                 }
                 ClearWhileComposingLegend(settings.clearAllWhileComposing, settings.deleteSwipeReversed)
@@ -268,7 +268,7 @@ internal fun InputExperienceSettings(
                     }
                     Switch(checked = settings.clearBeforeCursorOnly, colors = settingsSwitchColors(),
                         modifier = Modifier.testTag("clear-before-cursor-only"), onCheckedChange = {
-                            settings = settings.copy(clearBeforeCursorOnly = it); settings.save(context)
+                            settings = settings.copy(deleteKey = settings.deleteKey.copy(clearBeforeCursorOnly = it)); settings.save(context)
                         })
                 }
                 ClearBeforeCursorLegend(settings.clearBeforeCursorOnly, settings.deleteSwipeReversed)
@@ -324,7 +324,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.flickDirectionDisc,
                     modifier = Modifier.testTag("flick-direction-disc"), onCheckedChange = {
-                        settings = settings.copy(flickDirectionDisc = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(flickDirectionDisc = it)); settings.save(context)
                     })
             }
             }
@@ -339,7 +339,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.kanaDirectionHints,
                     modifier = Modifier.testTag("kana-direction-hints"), onCheckedChange = {
-                        settings = settings.copy(kanaDirectionHints = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(kanaDirectionHints = it)); settings.save(context)
                     })
             }
             }
@@ -357,7 +357,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.edgeGestureExclusion, enabled = com.kingzcheung.xime.platform.AndroidPlatform.gestureExclusion,
                     colors = settingsSwitchColors(), modifier = Modifier.testTag("edge-gesture-exclusion-switch"),
-                    onCheckedChange = { settings = settings.copy(edgeGestureExclusion = it); settings.save(context) })
+                    onCheckedChange = { settings = settings.copy(gesture = settings.gesture.copy(edgeGestureExclusion = it)); settings.save(context) })
             }
             }
             if (InputExperiencePart.CURSOR in parts) {
@@ -395,7 +395,7 @@ internal fun InputExperienceSettings(
                         }
                         Switch(checked = settings.voiceSwipeCancel, enabled = swipeCancelLock == null,
                             colors = settingsSwitchColors(), modifier = Modifier.testTag("voice-swipe-cancel"),
-                            onCheckedChange = { settings = settings.copy(voiceSwipeCancel = it); settings.save(context) })
+                            onCheckedChange = { settings = settings.copy(gesture = settings.gesture.copy(voiceSwipeCancel = it)); settings.save(context) })
                     }
                 }
             }
@@ -432,7 +432,7 @@ internal fun InputExperienceSettings(
                 // 默认关：开了以后「按住空格就拖」要等长按触发，手感变了，让用户自己选。
                 Switch(checked = settings.spaceStrokeFilter, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("space-stroke-filter"), onCheckedChange = {
-                        settings = settings.copy(spaceStrokeFilter = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(spaceStrokeFilter = it)); settings.save(context)
                     })
             }
             HorizontalDivider()
@@ -464,7 +464,7 @@ internal fun InputExperienceSettings(
                         jumps = listOf("键盘尺寸与位置"), style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = settings.bottomLiftCursor, modifier = Modifier.testTag("bottom-lift-cursor-switch"),
-                    onCheckedChange = { settings = settings.copy(bottomLiftCursor = it); settings.save(context) })
+                    onCheckedChange = { settings = settings.copy(gesture = settings.gesture.copy(bottomLiftCursor = it)); settings.save(context) })
             }
             // 它是上面那个开关的子项：光标开关关着时留白上根本不能滑，这一项也就没意义，
             // 照同类项的做法写明原因并置灰（关掉的值不动，光标开关打开后照旧生效）。
@@ -479,7 +479,7 @@ internal fun InputExperienceSettings(
                 Switch(checked = settings.bottomLiftCursorLongPressSelect, enabled = settings.bottomLiftCursor,
                     modifier = Modifier.testTag("bottom-lift-cursor-long-press-select-switch"),
                     onCheckedChange = {
-                        settings = settings.copy(bottomLiftCursorLongPressSelect = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(bottomLiftCursorLongPressSelect = it)); settings.save(context)
                     })
             }
             if (settings.cursorGesture != CursorGestureMode.NONE || settings.bottomLiftCursor) {
@@ -497,9 +497,9 @@ internal fun InputExperienceSettings(
                     }
                 }
                 if (SettingsPreferences.getHapticMode(context) != "disabled") cursorStepSwitch("移动光标时振动",
-                    "光标每移一字振动一下", settings.cursorStepHaptic, "cursor-step-haptic") { settings.copy(cursorStepHaptic = it) }
+                    "光标每移一字振动一下", settings.cursorStepHaptic, "cursor-step-haptic") { settings.copy(gesture = settings.gesture.copy(cursorStepHaptic = it)) }
                 if (SettingsPreferences.isSoundEnabled(context)) cursorStepSwitch("移动光标时播放按键音",
-                    "光标每移一字响一下", settings.cursorStepSound, "cursor-step-sound") { settings.copy(cursorStepSound = it) }
+                    "光标每移一字响一下", settings.cursorStepSound, "cursor-step-sound") { settings.copy(gesture = settings.gesture.copy(cursorStepSound = it)) }
             }
             }
             if (InputExperiencePart.TIMING in parts) {
@@ -512,7 +512,7 @@ internal fun InputExperienceSettings(
                 Column(Modifier.settingsSearchAnchor("长按空格多久开始", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("长按空格多久开始$actionText：${"%.1f".format(settings.cursorHoldSeconds)} 秒")
                     Slider(value = settings.cursorHoldSeconds, modifier = Modifier.testTag("cursor-hold-slider"),
-                        onValueChange = { settings = settings.copy(cursorHoldSeconds = normalizeCursorHoldSeconds(it)) },
+                        onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(cursorHoldSeconds = normalizeCursorHoldSeconds(it))) },
                         onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..1f, steps = 8)
                 }
             }
@@ -522,13 +522,13 @@ internal fun InputExperienceSettings(
                 Column(Modifier.settingsSearchAnchor("从中间滑到边缘走几行", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("从中间滑到屏幕边缘走：${"%.2f".format(settings.cursorSwipeLines).trimEnd('0').trimEnd('.')} 行")
                     Text("按输入框宽度算", style = MaterialTheme.typography.bodySmall)
-                    Slider(value = settings.cursorSwipeLines, onValueChange = { settings = settings.copy(cursorSwipeLines = normalizeCursorSwipeLines(it)) },
+                    Slider(value = settings.cursorSwipeLines, onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(cursorSwipeLines = normalizeCursorSwipeLines(it))) },
                         onValueChangeFinished = { settings.save(context) }, valueRange = 0.5f..3f, steps = 9)
                 }
                 Column(Modifier.settingsSearchAnchor("光标每移动一字所需距离", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("光标移动一字的距离：${settings.cursorStepDp.toInt()} 档(约 ${"%.1f".format(cursorDistanceMillimeters(settings.cursorStepDp))} 毫米)")
                     Text("越小越灵敏", style = MaterialTheme.typography.bodySmall)
-                    Slider(value = settings.cursorStepDp, onValueChange = { settings = settings.copy(cursorStepDp = it) },
+                    Slider(value = settings.cursorStepDp, onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(cursorStepDp = it)) },
                         onValueChangeFinished = { settings.save(context) }, valueRange = 6f..24f, steps = 17)
                 }
             }
@@ -541,14 +541,14 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.languageKeyImePicker, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("language-key-ime-picker"), onCheckedChange = {
-                        settings = settings.copy(languageKeyImePicker = it); settings.save(context)
+                        settings = settings.copy(gesture = settings.gesture.copy(languageKeyImePicker = it)); settings.save(context)
                     })
             }
             Column(Modifier.settingsSearchAnchor("长按语言键弹出列表", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // 开着「长按语言键切换输入法」时长按弹的是系统输入法框，不是列表；时长照样管它，标题跟着说实话。
                 Text("${if (settings.languageKeyImePicker) "长按语言键弹出输入法列表" else "长按语言键弹出列表"}：${"%.2f".format(settings.languageMenuHoldSeconds)} 秒")
                 Slider(value = settings.languageMenuHoldSeconds, modifier = Modifier.testTag("language-menu-hold-slider"),
-                    onValueChange = { settings = settings.copy(languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(it)) },
+                    onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.05f..1f, steps = 18)
             }
             // #426：打拼音时手指一偏就滑出符号，可以调远一点。
@@ -557,14 +557,14 @@ internal fun InputExperienceSettings(
                 Text("越大越不容易误触；快速轻推另按半颗键高判定，比这个短", style = MaterialTheme.typography.bodySmall)
                 Text("开键盘手写时字母键不按这项：上下角标靠快速轻推，长按出气泡；14 键双字母键照旧用拂动距离", style = MaterialTheme.typography.bodySmall)
                 Slider(value = settings.symbolSwipeDp, modifier = Modifier.testTag("symbol-swipe-distance-slider"),
-                    onValueChange = { settings = settings.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it)) },
+                    onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 30f..90f, steps = 14)
             }
             Column(Modifier.settingsSearchAnchor("符号键变 Ctrl 的时长", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("符号键变 Ctrl 的时长：${"%.1f".format(settings.symbolKeyHoldSeconds)} 秒")
                 Text("长按 !@# 达到设定时间后切换为 Ctrl", style = MaterialTheme.typography.bodySmall)
                 Slider(value = settings.symbolKeyHoldSeconds, modifier = Modifier.testTag("symbol-key-hold-slider"),
-                    onValueChange = { settings = settings.copy(symbolKeyHoldSeconds = normalizeSymbolKeyHoldSeconds(it)) },
+                    onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(symbolKeyHoldSeconds = normalizeSymbolKeyHoldSeconds(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..2f, steps = 18)
             }
             }
@@ -574,7 +574,7 @@ internal fun InputExperienceSettings(
                 Text("手写停顿识别：${"%.1f".format(settings.handwritingPauseSeconds)} 秒")
                 Text("停笔这么久后开始识别", style = MaterialTheme.typography.bodySmall)
                 Slider(value = settings.handwritingPauseSeconds, modifier = Modifier.testTag("handwriting-pause-slider"),
-                    onValueChange = { settings = settings.copy(handwritingPauseSeconds = normalizeHandwritingPause(it)) },
+                    onValueChange = { settings = settings.copy(handwriting = settings.handwriting.copy(handwritingPauseSeconds = normalizeHandwritingPause(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..2.5f, steps = 23)
             }
             Row(Modifier.settingsSearchAnchor("手写边写边识别", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -586,7 +586,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.handwritingRecognizeWhileWriting, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("handwriting-recognize-while-writing"), onCheckedChange = {
-                        settings = settings.copy(handwritingRecognizeWhileWriting = it); settings.save(context)
+                        settings = settings.copy(handwriting = settings.handwriting.copy(handwritingRecognizeWhileWriting = it)); settings.save(context)
                     })
             }
             Row(Modifier.settingsSearchAnchor("手写笔迹随时间变淡", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -596,7 +596,7 @@ internal fun InputExperienceSettings(
                 }
                 Switch(checked = settings.handwritingInkFade, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("handwriting-ink-fade"), onCheckedChange = {
-                        settings = settings.copy(handwritingInkFade = it); settings.save(context)
+                        settings = settings.copy(handwriting = settings.handwriting.copy(handwritingInkFade = it)); settings.save(context)
                     })
             }
             Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -608,11 +608,11 @@ internal fun InputExperienceSettings(
                     jumps = listOf("手写 › 已安装的手写模型"),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FormulaDelimiter.entries.forEach { option ->
-                    Row(Modifier.fillMaxWidth().clickable { settings = settings.copy(formulaDelimiter = option); settings.save(context) }
+                    Row(Modifier.fillMaxWidth().clickable { settings = settings.copy(handwriting = settings.handwriting.copy(formulaDelimiter = option)); settings.save(context) }
                         .padding(vertical = 4.dp).testTag("formula-delimiter:${option.name}"),
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = settings.formulaDelimiter == option,
-                            onClick = { settings = settings.copy(formulaDelimiter = option); settings.save(context) })
+                            onClick = { settings = settings.copy(handwriting = settings.handwriting.copy(formulaDelimiter = option)); settings.save(context) })
                         Text(option.label)
                     }
                 }
@@ -625,14 +625,14 @@ internal fun InputExperienceSettings(
                 // 按四舍五入显示，滑块值也落到 5% 一档上再存。
                 Text("按键字号：${kotlin.math.round(settings.keyTextScale * 100).toInt()}%")
                 Text("a b c  A B C  拼音", fontSize = (16f * settings.keyTextScale).sp)
-                Slider(value = settings.keyTextScale, onValueChange = { settings = settings.copy(keyTextScale = kotlin.math.round(it * 20) / 20f) },
+                Slider(value = settings.keyTextScale, onValueChange = { settings = settings.copy(appearance = settings.appearance.copy(keyTextScale = kotlin.math.round(it * 20) / 20f)) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.8f..1.6f, steps = 15)
             }
             divider()
             Row(Modifier.settingsSearchAnchor("盲打模式", bleed = 16.dp, bleedVertical = 6.dp)
                 .fillMaxWidth()
                 .toggleable(value = settings.blindTyping, role = Role.Switch) {
-                    settings = settings.copy(blindTyping = it)
+                    settings = settings.copy(appearance = settings.appearance.copy(blindTyping = it))
                     settings.save(context)
                 }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

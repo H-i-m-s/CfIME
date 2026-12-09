@@ -18,6 +18,7 @@ import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
@@ -80,7 +81,7 @@ class ShiftLiquidGlassRenderTest {
         rule.setContent {
             XimeTheme(darkTheme = true, themeId = "soft_blue") {
                 CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = FrostedGlassConfig(enabled = true))) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig(enabled = true)))) {
                     Box(Modifier.requiredSize(411.dp, 260.dp).background(Color(0xFF203040))) {
                         KeyboardLayout({}, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}),
                             KeyboardUiState(currentSchemaId = ""), false, Modifier.requiredSize(411.dp, 260.dp))

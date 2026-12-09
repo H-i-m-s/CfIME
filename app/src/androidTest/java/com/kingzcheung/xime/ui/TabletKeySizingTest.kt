@@ -32,7 +32,7 @@ class TabletKeySizingTest {
         rule.setContent {
             // Physical pixel bounds permit a tablet-sized layout on the dedicated phone emulator.
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyTextScale = 1f)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyTextScale = 1f))) {
                 MaterialTheme {
                     JapaneseKanaKeyboardLayout({}, {}, Color(0xFF2C3036), Color.White, Color(0xFF405F91),
                         modifier = Modifier.size(width.dp, height.dp).testTag("sizing-keyboard"), shadowEnabled = false)

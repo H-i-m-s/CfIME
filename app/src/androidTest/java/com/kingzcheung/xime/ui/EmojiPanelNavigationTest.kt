@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.data.EmojiCategory
 import com.kingzcheung.xime.data.ExpressionPanelMemory
 import com.kingzcheung.xime.plugin.ExtensionManager
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.EmojiKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -268,7 +269,7 @@ class EmojiPanelNavigationTest {
     @Test fun theDeleteHintFollowsTheSameSwitchAsTheMainKeyboard() {
         // 设置里「功能键不显示提示字」开着：角标不画，滑动还是能用（和主键盘删除键同一个开关）。
         show(com.kingzcheung.xime.data.EmojiData.categories, width = 380, height = 184, bottomPadding = 20,
-            preferences = KeyboardInputPreferences(hideFunctionKeyHints = true))
+            preferences = KeyboardInputPreferences(appearance = AppearancePrefs(hideFunctionKeyHints = true)))
         rule.waitForIdle()
         rule.onNodeWithTag("expression-delete").assertIsDisplayed()
         rule.onNodeWithTag("expression-delete-hint").assertDoesNotExist()

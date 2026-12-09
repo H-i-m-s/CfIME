@@ -41,7 +41,7 @@ class SetupMoreSyncTest {
         val before = SetupGuide.readMoreChoices(context)
         SettingsPreferences.setDeleteSkipsAssociation(context, !before.deleteSkipsAssociation)
         SettingsPreferences.setShowCandidateCancelButton(context, !before.cancelButton)
-        KeyboardInputPreferences.read(context).copy(reverseSymbolSwipe = !before.reverseSwipe).save(context)
+        KeyboardInputPreferences.read(context).let { next -> next.copy(gesture = next.gesture.copy(reverseSymbolSwipe = !before.reverseSwipe)) }.save(context)
         val after = SetupGuide.readMoreChoices(context)
         assertEquals(!before.deleteSkipsAssociation, after.deleteSkipsAssociation)
         assertEquals(!before.cancelButton, after.cancelButton)

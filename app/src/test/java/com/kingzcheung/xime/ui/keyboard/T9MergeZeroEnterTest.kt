@@ -92,7 +92,7 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun mergedRemovesZeroKeyAndEnterTakesTwoRows() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         assertFalse("开了没有 0 键", exists("t9-zero-key"))
         val enter = bounds("t9-enter-key")
         val delete = bounds("t9-delete-key")
@@ -102,7 +102,7 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun mergedEnterTapIsEnterAndPullTypesZero() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         rule.onNodeWithTag("t9-enter-key", true).performTouchInput { down(center); up() }
         rule.waitForIdle()
         assertEquals(listOf("enter"), keys)
@@ -113,7 +113,7 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun mergedSendHoldInsertsOneNewlinePerPressWithoutSendingOrTypingZero() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         val enter = rule.onNodeWithTag("t9-enter-key", true)
         repeat(2) { index ->
             enter.performTouchInput { down(center) }
@@ -130,7 +130,7 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun mergedEnterSwipeStartedBeforeHoldOnlyTypesZero() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         val enter = rule.onNodeWithTag("t9-enter-key", true)
         enter.performTouchInput { down(center); moveTo(center + Offset(0f, 96.dp.toPx())) }
         rule.mainClock.advanceTimeBy(1000)
@@ -141,7 +141,7 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun mergedSearchHoldKeepsNormalEnterOnRelease() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true), enterKeyText = "搜索")
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)), enterKeyText = "搜索")
         val enter = rule.onNodeWithTag("t9-enter-key", true)
         enter.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(1000)
@@ -153,27 +153,27 @@ class T9MergeZeroEnterTest {
     }
 
     @Test fun reversedDirectionTypesZeroOnPushUp() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, reverseSymbolSwipe = true))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         pullEnter(down = false)
         assertEquals("反转后上滑打 0", listOf("0"), keys)
     }
 
     @Test fun noZeroWhileChoosingCandidates() {
         candidate.value = CandidateState(candidates = listOf("你好"), inputText = "64", preeditText = "ni", isComposing = true)
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true))
+        show(KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         pullEnter()
         assertTrue("打字选词时滑了不打 0：$keys", "0" !in keys)
     }
 
     @Test fun noZeroWhenCornerSymbolInputOff() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, cornerSymbolInput = false))
+        show(KeyboardInputPreferences(appearance = AppearancePrefs(cornerSymbolInput = false), layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         pullEnter()
         assertTrue("关了上下滑输入符号不打 0：$keys", "0" !in keys)
     }
 
     /** 大回车照旧是 Ctrl+回车的目标：从 !@# 拖到回车上松手发送。 */
     @Test fun mergedEnterStillTakesCtrlEnter() {
-        show(KeyboardInputPreferences(t9MergeZeroIntoEnter = true, symbolKeyHoldSeconds = 1f))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolKeyHoldSeconds = 1f), layout = LayoutPrefs(t9MergeZeroIntoEnter = true)))
         val symbol = bounds("mode-slot-1")
         val enter = bounds("t9-enter-key").center
         rule.onNodeWithTag("mode-slot-1", true).performTouchInput {

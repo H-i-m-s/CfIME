@@ -34,8 +34,7 @@ class T9SidebarScaleTest {
         var many by mutableStateOf(false)
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    fixedSymbols = if (many) "jie\njin\njing\nju\njuan\njue\njun\nshuang" else "j\nk\nl")) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(fixedSymbols = if (many) "jie\njin\njing\nju\njuan\njue\njun\nshuang" else "j\nk\nl"))) {
                 MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
                     T9KeyboardLayout({}, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}),
                         KeyboardUiState(currentSchemaId = "t9_pinyin"), remember { T9InputController() },

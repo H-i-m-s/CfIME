@@ -12,19 +12,19 @@ import org.junit.Test
  * 这里检查旧值组合换算成的选项和键盘实际效果一致，选了以后写回的值也和以前一样。
  */
 class InputGesturePresetsTest {
-    private val base = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE)
+    private val base = KeyboardInputPreferences(gesture = InputGesturePrefs(cursorGesture = CursorGestureMode.SPACE))
 
     @Test fun `corner input choice reads old values the way the keyboard behaves`() {
         assertEquals(CornerInputChoice.SWIPE, CornerInputChoice.of(base))
-        assertEquals(CornerInputChoice.SWIPE_BUBBLE, CornerInputChoice.of(base.copy(letterLongPressMenu = true)))
-        assertEquals(CornerInputChoice.LONG_PRESS, CornerInputChoice.of(base.copy(symbolInputMode = SymbolInputMode.LONG_PRESS)))
+        assertEquals(CornerInputChoice.SWIPE_BUBBLE, CornerInputChoice.of(base.copy(appearance = base.appearance.copy(letterLongPressMenu = true))))
+        assertEquals(CornerInputChoice.LONG_PRESS, CornerInputChoice.of(base.copy(gesture = base.gesture.copy(symbolInputMode = SymbolInputMode.LONG_PRESS))))
         // 加锁以前两个都开着：长按总是出角标、气泡出不来，按实际效果算「长按输入」。
         assertEquals(CornerInputChoice.LONG_PRESS, CornerInputChoice.of(
-            base.copy(symbolInputMode = SymbolInputMode.LONG_PRESS, letterLongPressMenu = true)))
+            base.copy(gesture = base.gesture.copy(symbolInputMode = SymbolInputMode.LONG_PRESS), appearance = base.appearance.copy(letterLongPressMenu = true))))
     }
 
     @Test fun `every corner input choice is recognised after applying it and keeps unrelated settings`() {
-        for (start in listOf(base, base.copy(reverseSymbolSwipe = true, keyTextScale = 1.3f, letterLongPressMenu = true))) {
+        for (start in listOf(base, base.copy(gesture = base.gesture.copy(reverseSymbolSwipe = true), appearance = base.appearance.copy(keyTextScale = 1.3f, letterLongPressMenu = true)))) {
             for (choice in CornerInputChoice.entries) {
                 val applied = choice.applyTo(start)
                 assertEquals(choice, CornerInputChoice.of(applied))
@@ -39,7 +39,7 @@ class InputGesturePresetsTest {
         assertEquals(SymbolInputMode.SWIPE_UP, bubble.symbolInputMode)
         assertTrue(bubble.letterLongPressMenu)
         // 选长按：照旧顺带打开九键拂动，字母气泡关掉（长按被角标占了）。
-        val longPress = CornerInputChoice.LONG_PRESS.applyTo(base.copy(letterLongPressMenu = true))
+        val longPress = CornerInputChoice.LONG_PRESS.applyTo(base.copy(appearance = base.appearance.copy(letterLongPressMenu = true)))
         assertEquals(SymbolInputMode.LONG_PRESS, longPress.symbolInputMode)
         assertTrue(longPress.t9FlickLetters)
         assertFalse(longPress.letterLongPressMenu)
@@ -47,13 +47,13 @@ class InputGesturePresetsTest {
 
     @Test fun `key label case choice maps the two old switches`() {
         assertEquals(KeyLabelCaseChoice.LOWER, KeyLabelCaseChoice.of(base))
-        assertEquals(KeyLabelCaseChoice.UPPER, KeyLabelCaseChoice.of(base.copy(uppercaseKeyLabels = true)))
-        assertEquals(KeyLabelCaseChoice.CHINESE_UPPER, KeyLabelCaseChoice.of(base.copy(chineseUppercaseKeyLabels = true)))
+        assertEquals(KeyLabelCaseChoice.UPPER, KeyLabelCaseChoice.of(base.copy(appearance = base.appearance.copy(uppercaseKeyLabels = true))))
+        assertEquals(KeyLabelCaseChoice.CHINESE_UPPER, KeyLabelCaseChoice.of(base.copy(appearance = base.appearance.copy(chineseUppercaseKeyLabels = true))))
         // 加锁以前两个都开着：键盘按「一律大写」画（QwertyRowOptions）。
         assertEquals(KeyLabelCaseChoice.UPPER, KeyLabelCaseChoice.of(
-            base.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true)))
+            base.copy(appearance = base.appearance.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true))))
         for (choice in KeyLabelCaseChoice.entries) {
-            val applied = choice.applyTo(base.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true))
+            val applied = choice.applyTo(base.copy(appearance = base.appearance.copy(uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true)))
             assertEquals(choice, KeyLabelCaseChoice.of(applied))
             assertFalse("$choice writes at most one", applied.uppercaseKeyLabels && applied.chineseUppercaseKeyLabels)
         }
@@ -63,7 +63,7 @@ class InputGesturePresetsTest {
         // 原「滑动移动光标：长按空格」= 长按空格三选一的「移动光标」。
         assertEquals(SpaceHoldAction.CURSOR, CursorChoices.spaceHold(base))
         assertFalse(CursorChoices.keyboardSwipe(base))
-        val keyboard = base.copy(cursorGesture = CursorGestureMode.KEYBOARD, spaceHold = SpaceHoldAction.VOICE_TOGGLE)
+        val keyboard = base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD, spaceHold = SpaceHoldAction.VOICE_TOGGLE))
         assertTrue(CursorChoices.keyboardSwipe(keyboard))
         assertEquals(SpaceHoldAction.VOICE_TOGGLE, CursorChoices.spaceHold(keyboard))
         // 选「移动光标」写回 cursorGesture=SPACE；键盘面板滑动随之关掉。
@@ -75,63 +75,62 @@ class InputGesturePresetsTest {
         // 开关：开=KEYBOARD，关=NONE；长按空格的选择不动。
         assertEquals(CursorGestureMode.NONE, CursorChoices.withKeyboardSwipe(keyboard, false).cursorGesture)
         assertEquals(SpaceHoldAction.VOICE_TOGGLE, CursorChoices.spaceHold(CursorChoices.withKeyboardSwipe(keyboard, false)))
-        assertEquals(CursorGestureMode.KEYBOARD, CursorChoices.withKeyboardSwipe(repeat.copy(cursorGesture = CursorGestureMode.NONE), true).cursorGesture)
+        assertEquals(CursorGestureMode.KEYBOARD, CursorChoices.withKeyboardSwipe(repeat.copy(gesture = repeat.gesture.copy(cursorGesture = CursorGestureMode.NONE)), true).cursorGesture)
     }
 
     @Test fun `keyboard swipe switch says why it cannot be turned on`() {
         assertNotNull(CursorChoices.keyboardSwipeLock(base))
         assertEquals("已被「英文滑行」锁定", CursorChoices.keyboardSwipeLock(
-            base.copy(cursorGesture = CursorGestureMode.NONE, glideTyping = true)))
-        assertNull(CursorChoices.keyboardSwipeLock(base.copy(cursorGesture = CursorGestureMode.NONE)))
+            base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.NONE), glide = base.glide.copy(glideTyping = true))))
+        assertNull(CursorChoices.keyboardSwipeLock(base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.NONE))))
         // 已经开着时不锁，关掉总行。
-        assertNull(CursorChoices.keyboardSwipeLock(base.copy(cursorGesture = CursorGestureMode.KEYBOARD, glideTyping = true)))
+        assertNull(CursorChoices.keyboardSwipeLock(base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD), glide = base.glide.copy(glideTyping = true))))
     }
 
     /** 合成一个选择的几对不再产生锁；剩下的锁照旧。 */
     @Test fun `merged pairs no longer lock each other, the remaining locks still do`() {
-        val everything = base.copy(symbolInputMode = SymbolInputMode.LONG_PRESS, letterLongPressMenu = true,
-            doublePinyinKeyHints = true, uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true)
+        val everything = base.copy(gesture = base.gesture.copy(symbolInputMode = SymbolInputMode.LONG_PRESS), appearance = base.appearance.copy(letterLongPressMenu = true, uppercaseKeyLabels = true, chineseUppercaseKeyLabels = true), language = base.language.copy(doublePinyinKeyHints = true))
         val merged = setOf(InputGestureLock.Option.SYMBOL_INPUT_MODE, InputGestureLock.Option.LETTER_LONG_PRESS_MENU,
             InputGestureLock.Option.DOUBLE_PINYIN_KEY_HINTS, InputGestureLock.Option.CORNER_HINTS,
             InputGestureLock.Option.UPPERCASE_KEY_LABELS, InputGestureLock.Option.CHINESE_UPPERCASE_KEY_LABELS)
         for (settings in listOf(base, everything)) {
             assertTrue(InputGestureLocks.of(settings).none { it.option in merged })
         }
-        assertNotNull(InputGestureLocks.lockFor(base.copy(glideTyping = true),
+        assertNotNull(InputGestureLocks.lockFor(base.copy(glide = base.glide.copy(glideTyping = true)),
             InputGestureLock.Option.CURSOR_GESTURE, CursorGestureMode.KEYBOARD))
-        assertEquals("已被「键盘面板滑动光标」锁定", InputGestureLocks.lockFor(base.copy(cursorGesture = CursorGestureMode.KEYBOARD),
+        assertEquals("已被「键盘面板滑动光标」锁定", InputGestureLocks.lockFor(base.copy(gesture = base.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD)),
             InputGestureLock.Option.GLIDE_TYPING, true)?.message)
         assertEquals("已被「按键角标的符号和数字：长按输入」锁定", InputGestureLocks.lockFor(everything,
             InputGestureLock.Option.T9_FLICK_LETTERS, false)?.message)
         // Shift：先开的锁住另一个。
-        assertEquals("已被「ing 放在 Shift 键上」锁定", InputGestureLocks.lockFor(base.copy(doublePinyinSemicolonOnShift = true),
+        assertEquals("已被「ing 放在 Shift 键上」锁定", InputGestureLocks.lockFor(base.copy(language = base.language.copy(doublePinyinSemicolonOnShift = true)),
             InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true)?.message)
-        assertEquals("已被「Shift 键分词」锁定", InputGestureLocks.lockFor(base.copy(shiftSyllableSplit = true),
+        assertEquals("已被「Shift 键分词」锁定", InputGestureLocks.lockFor(base.copy(gesture = base.gesture.copy(shiftSyllableSplit = true)),
             InputGestureLock.Option.SEMICOLON_ON_SHIFT, true)?.message)
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true))
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.SEMICOLON_ON_SHIFT, true))
         // 辅助码（12-01 统一：全拼、双拼、14 键）打字时把 Shift 键变成「辅」，和 Shift 键分词互锁；辅助码开着时它说了算。
-        assertEquals("已被「辅助码」锁定", InputGestureLocks.lockFor(base.copy(auxCodeEnabled = true),
+        assertEquals("已被「辅助码」锁定", InputGestureLocks.lockFor(base.copy(language = base.language.copy(auxCodeEnabled = true)),
             InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true)?.message)
-        assertEquals("已被「Shift 键分词」锁定", InputGestureLocks.lockFor(base.copy(shiftSyllableSplit = true),
+        assertEquals("已被「Shift 键分词」锁定", InputGestureLocks.lockFor(base.copy(gesture = base.gesture.copy(shiftSyllableSplit = true)),
             InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true)?.message)
-        assertEquals("已被「辅助码」锁定", InputGestureLocks.lockFor(base.copy(auxCodeEnabled = true, shiftSyllableSplit = true),
+        assertEquals("已被「辅助码」锁定", InputGestureLocks.lockFor(base.copy(gesture = base.gesture.copy(shiftSyllableSplit = true), language = base.language.copy(auxCodeEnabled = true)),
             InputGestureLock.Option.SHIFT_SYLLABLE_SPLIT, true)?.message)
         assertNull(InputGestureLocks.lockFor(base, InputGestureLock.Option.DOUBLE_PINYIN_AUX_CODE, true))
     }
 
     @Test fun `twenty six key glide locks corner symbols to long press and says which glide`() {
         // 11-24 解绑：26 键滑行不再把角标锁成「长按输入」；九键滑行仍锁（它的滑动全给了数字键）。
-        val glide = base.copy(glideTyping = true)
+        val glide = base.copy(glide = base.glide.copy(glideTyping = true))
         assertEquals(CornerInputChoice.SWIPE, CornerInputChoice.of(glide))
         assertNull(InputGestureLocks.glideCornerLock(glide))
-        assertNull(InputGestureLocks.glideCornerLock(base.copy(chineseGlideTyping = true)))
+        assertNull(InputGestureLocks.glideCornerLock(base.copy(glide = base.glide.copy(chineseGlideTyping = true))))
         // 用户 11-11「只有九键不会跳转」：九键滑行占了 2～9 键的滑动，同样锁成长按；整个键盘滑动移光标时九键不滑行，不锁。
-        val nine = base.copy(t9GlideTyping = true)
+        val nine = base.copy(glide = base.glide.copy(t9GlideTyping = true))
         assertEquals("已被「九键滑行」锁定", InputGestureLocks.glideCornerLock(nine)?.message)
         assertEquals(CornerInputChoice.LONG_PRESS, CornerInputChoice.of(CornerInputChoice.SWIPE.applyTo(nine)))
-        assertEquals("关掉九键滑行，存的选择照旧", CornerInputChoice.SWIPE, CornerInputChoice.of(nine.copy(t9GlideTyping = false)))
-        assertNull(InputGestureLocks.glideCornerLock(nine.copy(cursorGesture = CursorGestureMode.KEYBOARD)))
+        assertEquals("关掉九键滑行，存的选择照旧", CornerInputChoice.SWIPE, CornerInputChoice.of(nine.copy(glide = nine.glide.copy(t9GlideTyping = false))))
+        assertNull(InputGestureLocks.glideCornerLock(nine.copy(gesture = nine.gesture.copy(cursorGesture = CursorGestureMode.KEYBOARD))))
         assertNull(InputGestureLocks.glideCornerLock(base))
         assertEquals(CornerInputChoice.SWIPE, CornerInputChoice.of(base))
     }

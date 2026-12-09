@@ -1,8 +1,11 @@
 package com.kingzcheung.xime.ui.settings
 
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
+import com.kingzcheung.xime.ui.keyboard.GlidePrefs
 import com.kingzcheung.xime.ui.keyboard.InputGestureLocks
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LanguageOutputPrefs
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,7 +33,7 @@ class SettingsJumpsTest {
 
     @Test fun keyTipJumpsResolveAndAppearInTheirText() {
         for (reverse in listOf(false, true)) {
-            keyTipGroups(KeyboardInputPreferences(reverseSymbolSwipe = reverse)).flatMap { it.tips }.forEach { tip ->
+            keyTipGroups(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = reverse))).flatMap { it.tips }.forEach { tip ->
                 tip.jumps.forEach { label ->
                     assertTrue(label, "「$label」" in tip.what)
                     assertNotNull(label, settingsJumpEntry(label))
@@ -42,13 +45,12 @@ class SettingsJumpsTest {
     /** 「已被「X」锁定」里的 X 都能跳过去，在那边关掉就解锁。 */
     @Test fun everyLockPointsAtARealSetting() {
         val all = listOf(
-            KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS, glideTyping = true,
-                cursorGesture = CursorGestureMode.KEYBOARD, doublePinyinSemicolonOnShift = true),
-            KeyboardInputPreferences(chineseGlideTyping = true, shiftSyllableSplit = true),
-            KeyboardInputPreferences(t9GlideTyping = true),
+            KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, cursorGesture = CursorGestureMode.KEYBOARD), glide = GlidePrefs(glideTyping = true), language = LanguageOutputPrefs(doublePinyinSemicolonOnShift = true)),
+            KeyboardInputPreferences(gesture = InputGesturePrefs(shiftSyllableSplit = true), glide = GlidePrefs(chineseGlideTyping = true)),
+            KeyboardInputPreferences(glide = GlidePrefs(t9GlideTyping = true)),
             // 九键空格上滑输入 0 ↔ 上滑取消（11-22），两个方向各一把。
-            KeyboardInputPreferences(t9SpaceSwipeUpZero = true),
-            KeyboardInputPreferences(spaceHold = com.kingzcheung.xime.ui.keyboard.SpaceHoldAction.VOICE_TOGGLE, voiceSwipeCancel = true),
+            KeyboardInputPreferences(gesture = InputGesturePrefs(t9SpaceSwipeUpZero = true)),
+            KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = com.kingzcheung.xime.ui.keyboard.SpaceHoldAction.VOICE_TOGGLE, voiceSwipeCancel = true)),
         ).flatMap { InputGestureLocks.of(it) }.map { it.message }.distinct()
         assertTrue(all.size >= 7)
         for (message in all) {

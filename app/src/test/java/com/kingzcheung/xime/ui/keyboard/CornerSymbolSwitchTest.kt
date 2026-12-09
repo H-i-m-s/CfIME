@@ -82,7 +82,7 @@ class CornerSymbolSwitchTest {
     }
 
     @Test fun switchedOffNoCornerAndSlidingPressesTheKeyUnderTheFinger() {
-        show(KeyboardInputPreferences(cornerSymbolInput = false))
+        show(KeyboardInputPreferences(appearance = AppearancePrefs(cornerSymbolInput = false)))
         // 同样的手势：不出角标，松手在 a 上就是 a。
         drag(center("qwerty-key:q"), center("qwerty-key:a"))
         assertEquals(listOf("a"), typed)
@@ -104,7 +104,7 @@ class CornerSymbolSwitchTest {
 
     /** 关掉以后长按也不出角标：「长按输入」时按住字母键不放，松手只是这个字母。 */
     @Test fun switchedOffLongPressTypesNoCorner() {
-        show(KeyboardInputPreferences(cornerSymbolInput = false, symbolInputMode = SymbolInputMode.LONG_PRESS))
+        show(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS), appearance = AppearancePrefs(cornerSymbolInput = false)))
         val w = center("qwerty-key:w")
         rule.onRoot().performTouchInput { down(w) }
         rule.mainClock.advanceTimeBy(1200)
@@ -138,7 +138,7 @@ class CornerSymbolSwitchTest {
     @Test fun switchDefaultsOnAndRoundTrips() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         assertTrue(KeyboardInputPreferences.read(app).cornerSymbolInput)
-        KeyboardInputPreferences.read(app).copy(cornerSymbolInput = false).save(app)
+        KeyboardInputPreferences.read(app).let { next -> next.copy(appearance = next.appearance.copy(cornerSymbolInput = false)) }.save(app)
         assertFalse(KeyboardInputPreferences.read(app).cornerSymbolInput)
     }
 }

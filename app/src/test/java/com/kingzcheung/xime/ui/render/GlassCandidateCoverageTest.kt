@@ -66,7 +66,7 @@ class GlassCandidateCoverageTest {
             Column(Modifier.width(388.dp).background(Color.White).testTag("sample")) {
                 Text("聊天输入框", Modifier.height(44.dp).padding(8.dp), color = Color.DarkGray)
                 CompositionLocalProvider(LocalSharedKeyboardBackdrop provides shared,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass)) {
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass))) {
                     Column(Modifier.fillMaxWidth().height(280.dp).testTag("card").onGloballyPositioned {
                         origin = it.positionInWindow(); size = it.size
                     }.keyboardBackground(null, true, fallback, glass)) {

@@ -25,10 +25,12 @@ import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutScreen
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyCornerRadius
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SymbolKeyboardLayout
@@ -98,7 +100,7 @@ class WideKeysRenderTest {
             val kbShadow = KeysConfigHelper.getKeyboardShadow()
             CompositionLocalProvider(LocalKeyboardPalette provides palette,
                 LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = config, wideKeys = wide)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = config), layout = LayoutPrefs(wideKeys = wide))) {
                 MaterialTheme {
                     // 固定 411 宽的画布，360 的键盘靠左画，右边留灰，两列对比时左边缘对齐。
                     Box(Modifier.requiredSize(411.dp, 232.dp).testTag("wide-body").background(Color(0xFF808080))) {

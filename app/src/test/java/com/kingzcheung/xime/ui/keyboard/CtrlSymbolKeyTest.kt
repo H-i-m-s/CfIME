@@ -51,7 +51,7 @@ class CtrlSymbolKeyTest {
         val vm = KeyboardViewModel(app)
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(symbolKeyHoldSeconds = 1f)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(symbolKeyHoldSeconds = 1f))) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(360.dp, 240.dp)) {
                         KeyboardLayout({ keys += it }, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},

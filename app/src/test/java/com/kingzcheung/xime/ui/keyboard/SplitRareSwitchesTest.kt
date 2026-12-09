@@ -42,7 +42,7 @@ class SplitRareSwitchesTest {
         assertTrue(read.japaneseKanji)
         assertTrue(read.koreanHanja)
         assertTrue(read.cantoneseCharacters)
-        read.copy(japaneseKanji = false).save(context)
+        read.copy(language = read.language.copy(japaneseKanji = false)).save(context)
         val saved = KeyboardInputPreferences.read(context)
         assertFalse(saved.japaneseKanji)
         assertTrue(saved.rareCharacters)

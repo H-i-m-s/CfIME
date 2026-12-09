@@ -48,7 +48,7 @@ class MouseGlideInputTest {
         KeyboardThemes.reload(app)
         AppFonts.initialize(app)
         val vm = KeyboardViewModel(app)
-        val prefs = KeyboardInputPreferences(glideTyping = enabled, chineseGlideTyping = enabled)
+        val prefs = KeyboardInputPreferences(glide = GlidePrefs(glideTyping = enabled, chineseGlideTyping = enabled))
         val callbacks = KeyboardCallbacks(onKeyPress = { key, _ -> commits += "key:$key" },
             onCandidateSelect = {}, onCommitText = { commits += "literal:$it" },
             glide = GlideCallbacks(onGlidePreviewHold = { releasedTraces++; null },

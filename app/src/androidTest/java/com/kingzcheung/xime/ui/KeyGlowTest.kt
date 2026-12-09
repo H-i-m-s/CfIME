@@ -33,7 +33,7 @@ class KeyGlowTest {
 
     @Test fun quickTapShrinksWholeCapThenRecoversAndDisappearsAtHalfSecond() {
         var taps = 0
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true))) {
             Box(Modifier.size(160.dp, 110.dp).background(Color.White).testTag("frame").padding(24.dp)) {
                 KeyButton("A", { taps++ }, Color.DarkGray, Color.White, Modifier.testTag("key"), shadowEnabled = false)
             }
@@ -68,7 +68,7 @@ class KeyGlowTest {
     }
 
     @Test fun heldKeyKeepsItsColourUntilReleaseThenFades() {
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true))) {
             Box(Modifier.size(160.dp, 110.dp).background(Color(0xFF191C22)).testTag("held-frame").padding(24.dp)) {
                 KeyButton("←", {}, Color(0xFF525252), Color.White, Modifier.testTag("held-key"), shadowEnabled = false)
             }
@@ -92,7 +92,7 @@ class KeyGlowTest {
     }
 
     @Test fun exportActualSquareGlowFrames() {
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true))) {
             Box(Modifier.size(180.dp, 130.dp).background(Color(0xFF191C22)).testTag("square-frame").padding(24.dp)) {
                 KeyButton("ABC", {}, Color(0xFF525252), Color.White, Modifier.testTag("square-key"), shadowEnabled = false)
             }
@@ -127,7 +127,7 @@ class KeyGlowTest {
     @Test fun exportActualSquareGlowGrid() {
         val labels = listOf("分词", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz")
         rule.setContent { MaterialTheme { CompositionLocalProvider(
-            LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true),
+            LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true)),
             LocalKeyCornerRadius provides 5.dp,
         ) {
             Column(Modifier.size(338.dp, 199.dp).background(Color.Black).testTag("glow-grid")) {
@@ -158,7 +158,7 @@ class KeyGlowTest {
     @Test fun repeatedPressesRestartDecorationAndDisableRemovesItImmediately() {
         var enabled by mutableStateOf(true)
         var taps = 0
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = enabled, keyAnimationEnabled = enabled)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = enabled, keyAnimationEnabled = enabled))) {
             KeyButton("A", { taps++ }, Color.DarkGray, Color.White, Modifier.size(100.dp, 60.dp).testTag("key"), shadowEnabled = false)
         } } }
         rule.mainClock.autoAdvance = false
@@ -179,7 +179,7 @@ class KeyGlowTest {
 
     @Test fun textIconSwipeKanaAndSpaceKeysAllUseTheSameDecoration() {
         var taps = 0
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true)) { Column(Modifier.width(160.dp)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true))) { Column(Modifier.width(160.dp)) {
             val color = Color.DarkGray
             KeyButton("A", { taps++ }, color, Color.White, Modifier.height(55.dp).testTag("plain"), shadowEnabled = false)
             SwipeableKeyButton("Q", { taps++ }, color, Color.White, Modifier.height(55.dp).testTag("swipe"), shadowEnabled = false)
@@ -219,7 +219,7 @@ class KeyGlowTest {
         var motion by mutableStateOf(false)
         var taps = 0
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides
-            KeyboardInputPreferences(keyGlowEnabled = glow, keyAnimationEnabled = motion)) {
+            KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = glow, keyAnimationEnabled = motion))) {
             Box(Modifier.size(160.dp, 110.dp).background(Color.White).testTag("frame").padding(24.dp)) {
                 KeyButton("A", { taps++ }, Color.DarkGray, Color.White, Modifier.testTag("key"), shadowEnabled = false)
             }
@@ -266,7 +266,7 @@ class KeyGlowTest {
 
     @Test fun animationNeverShrinksEmojiHitTargetsDuringRapidEdgeTaps() {
         var taps = 0
-        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(keyGlowEnabled = true, keyAnimationEnabled = true)) {
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(keyGlowEnabled = true, keyAnimationEnabled = true))) {
             EmojiButton("🙂", { taps++ }, Modifier.size(100.dp).testTag("emoji"))
         } } }
         rule.mainClock.autoAdvance = false

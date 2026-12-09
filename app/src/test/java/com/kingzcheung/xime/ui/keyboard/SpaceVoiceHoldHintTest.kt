@@ -39,8 +39,7 @@ class SpaceVoiceHoldHintTest {
     private fun setKey(micStarts: Boolean, swipeCancel: Boolean = false) {
         rule.setContent {
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
-                    cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel)),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onVoiceToggle = { if (micStarts) listening = true },
                     onVoiceHoldEnd = { listening = false },
@@ -134,8 +133,7 @@ class SpaceVoiceHoldHintTest {
     private fun setKeyWithBar(swipeCancel: Boolean, micStarts: Boolean = true) {
         rule.setContent {
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
-                    cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD, voiceSwipeCancel = swipeCancel)),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onVoiceToggle = { if (micStarts) listening = !listening },
                     onVoiceHoldEnd = { listening = false },

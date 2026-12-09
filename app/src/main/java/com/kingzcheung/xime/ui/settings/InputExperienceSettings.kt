@@ -699,11 +699,13 @@ internal fun LetterDragChoiceCards(settings: KeyboardInputPreferences, onChange:
                 }
             }
         }
+        // 滑行、手写都不再锁角标（11-24 / 11-25）：字母键的上下滑照旧出角标，这两句里原来那句「角标改为长按输入」
+        // 早就不成立了（和上面「按键角标的符号和数字」里“快速上下滑动输入角标，不影响滑词”自相矛盾）。
         Text(when (current) {
             com.kingzcheung.xime.ui.keyboard.LetterDragChoice.SYMBOLS -> "上下滑输入角标，方式见下面「按键角标的符号和数字」。"
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.GLIDE -> "划过字母输入整个词，开关在「键盘布局 › 滑行输入」；角标改为长按输入。"
+            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.GLIDE -> "划过字母输入整个词，开关在「键盘布局 › 滑行输入」；角标照旧快速上下滑动输入。"
             com.kingzcheung.xime.ui.keyboard.LetterDragChoice.HANDWRITING ->
-                "中文 26 键上一笔划过一个半键宽就开始手写，停一下出字；点按照常打字母。角标改为长按输入。"
+                "中文 26 键上一笔划过一个半键宽就开始手写，停一下出字；点按照常打字母。"
         }, style = MaterialTheme.typography.bodySmall)
         com.kingzcheung.xime.ui.keyboard.LetterDragChoice.entries.firstNotNullOfOrNull {
             com.kingzcheung.xime.ui.keyboard.LetterDragChoice.lockFor(settings, it)

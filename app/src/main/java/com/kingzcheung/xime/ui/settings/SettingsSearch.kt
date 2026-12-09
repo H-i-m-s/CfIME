@@ -119,6 +119,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val ninePath = "$layouts › 九键与 14 键"
     val glidePath = "$layouts › 滑行输入"
     val gestures = "$input › 按键与手势"
+    // 「自定义按键」是独立的 Activity（[KEY_EDITOR_TITLE]、[SEARCH_TARGET_KEY_EDITOR]）：角标怎么输入、键上画不画、
+    // 角标不透明度 12-04 搬进去以后，索引里还指着「按键与手势」和「主题与外观」，搜到点进去是跳转行而不是那一项。
+    val keyEditor = "$layouts › $KEY_EDITOR_TITLE"
     val hardware = "$input › 物理键盘"
     val theme = "$look › 主题与外观"
     val candidates = "$look › 候选词"
@@ -296,9 +299,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 输入 › 按键与手势
         // 12-08：预输入（按下先算、抬手取用），在「按键与手势」最上面的「共通输入」一节。
         SettingsSearchEntry("预输入", gestures, gesturePage, "预输入 按下 先算 提前计算 提前算 预计算 预先算 抬手 取用 直接上屏 出字 延迟 慢 卡 卡顿 打字 反应 关掉 关闭 暂时关", section = "共通输入"),
-        SettingsSearchEntry("按键角标的符号和数字", gestures, gesturePage, "角标 角标输入方式 滑动输入 长按输入 符号 数字 上滑 下滑 输入方式 手势预设 预设 关闭角标滑动 长按时间 长按时长 长按触发 触发时间"),
-        SettingsSearchEntry("长按弹出字母气泡", gestures, gesturePage, "长按 字母 大写 小写 音调 气泡 弹出 拼音声调 九键 字母键长按弹出大小写 字母菜单 滑动＋字母气泡", section = "按键角标的符号和数字"),
-        SettingsSearchEntry("反转上下滑方向", gestures, gesturePage, "反转 方向 上滑 下滑 上拉 下拉 删除键 清空 撤销"),
+        SettingsSearchEntry("按键角标的符号和数字", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 角标输入方式 滑动输入 长按输入 符号 数字 上滑 下滑 输入方式 手势预设 预设 关闭角标滑动 长按时间 长按时长 长按触发 触发时间"),
+        SettingsSearchEntry("长按弹出字母气泡", keyEditor, SEARCH_TARGET_KEY_EDITOR, "长按 字母 大写 小写 音调 气泡 弹出 拼音声调 九键 字母键长按弹出大小写 字母菜单 滑动＋字母气泡", section = "按键角标的符号和数字"),
+        SettingsSearchEntry("反转上下滑方向", keyEditor, SEARCH_TARGET_KEY_EDITOR, "反转 方向 上滑 下滑 上拉 下拉 删除键 清空 撤销"),
     ) +
     listOf(
         SettingsSearchEntry("左右滑动删除", gestures, gesturePage, "删除键 左滑 右滑 滑动删除 按距离 向后删 Delete 光标后 连删 长按 误触 撤回 恢复", section = "删除键"),
@@ -364,10 +367,10 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("按键字号", theme, SettingsRoutes.Theme, "字号 字体 文字大小 按键文字 字体大小"),
         SettingsSearchEntry("键帽字母大小写", theme, SettingsRoutes.Theme, "大写 小写 大小写 字母 键帽 按键文字 显示 干净 简洁 中英 中文 英文 分辨 区分 搜狗 盲打 大写QWER 字母键显示大写 中文键盘字母显示大写"),
         SettingsSearchEntry("盲打模式", theme, SettingsRoutes.Theme, "盲打 空白键帽 隐藏字母 数字 角标 按键文字 无字键盘"),
-        SettingsSearchEntry("上下滑输入符号", gestures, gesturePage, "角标 符号 上滑 下滑 上下滑 拖动 滑动 关闭 关掉 误触 滑到哪个键 三星 滑动按键 手势"),
-        SettingsSearchEntry("上方角标提示", gestures, gesturePage, "角标 提示 符号 显示 上方 干净 干净模式 简洁 隐藏"),
-        SettingsSearchEntry("下方角标提示", gestures, gesturePage, "角标 提示 符号 显示 下方 干净 干净模式 简洁 隐藏"),
-        SettingsSearchEntry("角标不透明度", theme, SettingsRoutes.Theme, "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字"),
+        SettingsSearchEntry("上下滑输入符号", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 符号 上滑 下滑 上下滑 拖动 滑动 关闭 关掉 误触 滑到哪个键 三星 滑动按键 手势"),
+        SettingsSearchEntry("上方角标提示", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 提示 符号 显示 上方 干净 干净模式 简洁 隐藏"),
+        SettingsSearchEntry("下方角标提示", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 提示 符号 显示 下方 干净 干净模式 简洁 隐藏"),
+        SettingsSearchEntry("角标不透明度", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字"),
         SettingsSearchEntry("功能键不显示提示字", theme, SettingsRoutes.Theme, "空格 方案名 方案名称 隐藏 不显示 删除键 清空 重输 提示 小字 功能键 干净"),
         SettingsSearchEntry("点按弹出气泡", theme, SettingsRoutes.Theme, "气泡 预览 弹出 按键放大"),
         SettingsSearchEntry("键盘顶部样式", theme, SettingsRoutes.Theme, "圆角 顶部 顶部圆角 上圆角 直角 方角 关圆角 关闭圆角 柔化 柔化顶部边缘 羽化 渐变 边缘 上沿 割裂 衔接 玻璃 毛玻璃"),

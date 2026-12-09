@@ -65,18 +65,30 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
 ) {
     val context = LocalContext.current
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
-    // Same as the emoji panel: page 0 is 最近, page i + 1 is category i, in tab order;
-    // swiping the grid left/right moves between categories and the tab strip follows.
+    // 三页一组：0 是「我的」（自己从剪贴板收进来的）、1 是最近、2 起是分类（和表情面板同一种排法）。
+    // 左右滑就是换页，下面那排页签跟着跟。
     val categories = KaomojiData.categories
-    // 打开时停在上次那一页（页数按现在的分类夹一次）；没记过时有记录就停在「最近」，没有记录才去第一个分类
-    // （和表情面板一样）。
-    val restoredPage = memory.kaomojiPage.takeIf { it in 0..categories.size }
-    val pager = rememberPagerState(initialPage = restoredPage ?: if (recent.isEmpty()) 1 else 0,
-        pageCount = { categories.size + 1 })
+    val personalPage = 0
+    val recentPage = 1
+    val firstCategory = 2
+    // 打开时回到上次看的那一页（11-29，和表情面板一样）：页签按名字记，插件增减分类后序号变了也认得。
+    // 没记过时有记录就停在「最近」，没有记录才去第一个分类。
+    val pageKeys = remember(categories) {
+        listOf("personal", com.kingzcheung.xime.data.ExpressionPanelMemory.KAOMOJI_RECENT) + categories.map { it.name }
+    }
+    val initialPage = remember {
+        com.kingzcheung.xime.data.ExpressionPanelMemory.indexOf(pageKeys, com.kingzcheung.xime.data.ExpressionPanelMemory.kaomojiPage(context))
+            ?: if (recent.isEmpty()) firstCategory else recentPage
+    }
+    val pager = rememberPagerState(initialPage = initialPage, pageCount = { pageKeys.size })
     val tabs = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    // 停在哪一页随时记回去：进搜索时面板要离开界面，回来还停在原来那个分类。
-    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { memory.kaomojiPage = it } }
+    // 停在哪一页随时记回去：进搜索时面板要离开界面，收起后再打开还停在原来那个分类。
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            pageKeys.getOrNull(page)?.let { com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiPage(context, it) }
+        }
+    }
     LaunchedEffect(pager.currentPage) {
         if (tabs.layoutInfo.visibleItemsInfo.isNotEmpty() &&
             tabs.layoutInfo.visibleItemsInfo.none { it.index == pager.currentPage })
@@ -84,7 +96,15 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     }
     // 在「最近」页上点时不立刻重排，离开这一页再刷新（和表情面板一样）。
     LaunchedEffect(pager.settledPage) {
-        if (pager.settledPage != 0) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
+        if (pager.settledPage != recentPage) recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
+    }
+    // 点一枚颜文字：记进「最近」、交给面板上屏；个人页、分类页走同一条。
+    val pick: (String) -> Unit = { face ->
+        val updated = RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_KAOMOJI, face)
+        if (pager.settledPage != recentPage) recent = updated
+        if (picked.size >= 32) picked.removeFirst()
+        picked.addLast(face)
+        onSelect(face)
     }
     Column(modifier.fillMaxSize()) {
         val chooseCategory: (Int) -> Unit = { page ->
@@ -95,19 +115,31 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
-                    ExpressionCategoryTab("最近", pager.currentPage == 0, textColor, accentColor, Modifier.testTag("kaomoji-recent")) {
-                        chooseCategory(0)
+                    ExpressionCategoryTab("我的", pager.currentPage == personalPage, textColor, accentColor,
+                        Modifier.testTag("kaomoji-personal")) {
+                        chooseCategory(personalPage)
+                    }
+                }
+                item {
+                    ExpressionCategoryTab("最近", pager.currentPage == recentPage, textColor, accentColor, Modifier.testTag("kaomoji-recent")) {
+                        chooseCategory(recentPage)
                     }
                 }
                 itemsIndexed(categories) { index, item ->
-                    ExpressionCategoryTab(item.name, pager.currentPage == index + 1, textColor, accentColor, Modifier.testTag("kaomoji-category:$index")) {
-                        chooseCategory(index + 1)
+                    ExpressionCategoryTab(item.name, pager.currentPage == index + firstCategory, textColor, accentColor, Modifier.testTag("kaomoji-category:$index")) {
+                        chooseCategory(index + firstCategory)
                     }
                 }
             }
         }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
-        val faces = if (page == 0) recent else categories[page - 1].faces
+        if (page == personalPage) {
+            PersonalKaomojiPage(textColor, accentColor, pick, onCategoryFeedback) {
+                recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
+            }
+            return@HorizontalPager
+        }
+        val faces = if (page == recentPage) recent else categories[page - firstCategory].faces
         if (faces.isEmpty()) PanelEmptyHint("暂无颜文字记录", textColor, Modifier.fillMaxSize())
         else BoxWithConstraints(Modifier.fillMaxSize()) {
             // 长颜文字占几格：按 16sp 下的实测宽度算，宽了就多占格子，不折行也不缩字。
@@ -156,11 +188,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             key = { it }) { cellModifier, _, face, _ ->
                 Box(cellModifier.clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
                     .background(textColor.copy(alpha = .08f)).testTag("kaomoji:$face").clickable {
-                        val updated = RecentUsageStore.record(context, RecentUsageStore.KEY_RECENT_KAOMOJI, face)
-                        if (pager.settledPage != 0) recent = updated
-                        if (picked.size >= 32) picked.removeFirst()
-                        picked.addLast(face)
-                        onSelect(face)
+                        pick(face)
                     }.padding(horizontal = 6.dp, vertical = KAOMOJI_CELL_VERTICAL_PADDING_DP.dp), contentAlignment = Alignment.Center) {
                     Text(face, color = textColor, fontSize = 16.sp, lineHeight = KAOMOJI_LABEL_LINE_HEIGHT_SP.sp, textAlign = TextAlign.Center)
                 }

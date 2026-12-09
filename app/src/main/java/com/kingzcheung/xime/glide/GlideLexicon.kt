@@ -149,6 +149,45 @@ object GlideLexicon {
     }
 
     /**
+     * 移动中实时预览专用入口：与 [decodeStroke] 复用同一份偏移键盘、模板缓存槽与整句的音节词组前缀树，
+     * 只收窄候选上限、解码档位（束宽减半、时间预算十毫秒），也不做抬手那套裁尾——预览在手指还动的时候反复算，
+     * 一次裁尾就是两三次解码。预览只用来显示抬手大概会出哪个词，首个候选之外的名额留给有上文时的重排。
+     * 须在后台线程调用。
+     */
+    fun decodePreview(context: Context, keyboard: GlideKeyboard, doublePinyin: DoublePinyinScheme?,
+        xs: FloatArray, ys: FloatArray, left: String? = null, ts: LongArray? = null,
+        /** 方案标识（[PersonalGlideCalibration] 按它把调参权重分成全拼、双拼两类）：按它取本类的解码权重，传空时不取。 */
+        schemaKey: String = "",
+        /** 方向桶（[PersonalGlideCalibration.bucketFor]）：开个人校准时按它取本机学到的键位偏移。 */
+        bucket: String = "p", personalCalibration: Boolean = false,
+    ): List<GlideCandidate> = decodeOrEmpty {
+        val filesDir = context.applicationContext.filesDir
+        val calibrated = if (personalCalibration)
+            PersonalGlideCalibration.applyOffsets(filesDir, bucket, keyboard) else keyboard
+        val decoder = chineseDecoder(context, calibrated, doublePinyin, schemaKey)
+        val lm = ChineseGlideContext.model(filesDir)
+        val wordTrie = chineseWordTrie(context, doublePinyin, decoder, lm)
+        // 没有上文时只留两条：这时不会走下面的上文重排，多算的候选只是白花时间。
+        val raw = decoder.decodeWithJointLm(xs, ys, limit = if (left.isNullOrEmpty()) 2 else 6, ts = ts,
+            wordTrie = wordTrie, lm = lm, leftContext = left, isPreview = true)
+        if (raw.isEmpty()) return@decodeOrEmpty raw
+        // 个人高频词与历史误认按候选编码调代价；只有一条候选时无先后可调，跳过。
+        val adjusted = if (!personalCalibration || schemaKey.isEmpty() || raw.size < 2) raw else {
+            val allCodes = raw.map { it.word }
+            raw.map { c ->
+                val delta = PersonalGlideCalibration.candidateCostDelta(filesDir, schemaKey, c.word, allCodes)
+                if (delta == 0f) c else c.copy(cost = c.cost + delta)
+            }.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
+        }
+        // 联合束已经带过左文 Trigram 打分时不再叠加一次左文重排；拿不到词树或模型时照旧（[GlideRanking]）。
+        if (left.isNullOrEmpty() || adjusted.size < 2 || (wordTrie != null && lm != null)) adjusted
+        else lm?.let { model ->
+            val wordOf = chineseWordOf(context, doublePinyin)
+            GlideRanking.rerank(adjusted, { code -> listOfNotNull(wordOf(code)) }, GlideContextScorer(model, left))
+        } ?: adjusted
+    }
+
+    /**
      * 抬手后的整笔识别。随包词表读不出来时（1.15.82 有人遇到 glide_pinyin.txt 找不到，一滑整个输入法闪退）
      * 不闪退：这一笔当没认出，日志只记第一次（用户 11-12）。须在后台线程调用。
      */

@@ -605,8 +605,9 @@ fun KeyboardLayout(
                     runCatching {
                         val keyboard = com.kingzcheung.xime.glide.GlideLexicon.keyboard(keys)
                         if (chinese) {
+                            // 有上文走预览入口：候选上限、束宽、时间预算都按预览档位，也不裁尾。
                             (if (left.isNullOrEmpty()) com.kingzcheung.xime.glide.GlideLexicon.chineseDecoder(glideContext, keyboard, doublePinyin).decode(xs, ys, limit = 1)
-                            else com.kingzcheung.xime.glide.GlideLexicon.decodeStroke(glideContext, keyboard, true, doublePinyin, xs, ys, left))
+                            else com.kingzcheung.xime.glide.GlideLexicon.decodePreview(glideContext, keyboard, doublePinyin, xs, ys, left))
                                 .firstOrNull()?.word?.let { it to null }
                         } else {
                             val candidates = com.kingzcheung.xime.glide.GlideLexicon.decoder(glideContext, keyboard).decode(xs, ys)

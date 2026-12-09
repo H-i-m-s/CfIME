@@ -17,7 +17,8 @@ class SetupMoreTest {
 
     @Test fun onlyTappedItemsAreListed() {
         val changes = SetupMore.changes(now, now.copy(spaceHold = SpaceHoldAction.VOICE_TOGGLE, glass = true))
-        assertEquals(listOf("长按空格键的操作已设为「语音开关」。", "已开启「玻璃效果」。"), changes)
+        // 并入上游 1.16.8 时这半句照旧留我们这边的写法（「打开了」），见 SetupMore.changes 里的注释。
+        assertEquals(listOf("长按空格键的操作已设为「语音开关」。", "打开了「玻璃效果」。"), changes)
     }
 
     @Test fun defaultsMatchStandardSize() {
@@ -57,7 +58,7 @@ class SetupMoreTest {
         // 11-24 解绑：26 键滑行不再把角标锁成「长按输入」，字母键照旧能快速上下滑出角标。
         // （上游口径：滑行会把角标锁成「长按输入」LONG_PRESS，并多写一句「已启用滑行输入，改为长按输入角标。」）
         assertEquals(CornerInputChoice.SWIPE, SetupMore.effectiveCorner(glide))
-        assertEquals(listOf("滑行输入改成「中文、英文都滑行」。"), SetupMore.changes(now, glide))
+        assertEquals(listOf("滑行输入已设为「中英文滑行」。"), SetupMore.changes(now, glide))
         // 关掉滑行回到存着的方式，不另写角标。
         val stored = now.copy(corner = CornerInputChoice.SWIPE_BUBBLE)
         assertEquals(CornerInputChoice.SWIPE_BUBBLE, SetupMore.effectiveCorner(stored))

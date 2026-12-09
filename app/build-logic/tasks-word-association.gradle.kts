@@ -1,3 +1,4 @@
+import java.io.DataOutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -102,6 +103,19 @@ val prepareWordAssociations by tasks.registering {
         check(text.contains("\n厄尔尼诺\t现象\t")) { "Word continuations: 厄尔尼诺 -> 现象 is missing" }
         val output = File(wordAssociationRoot.get().asFile.apply { mkdirs() }, "dict-words-v1.gz")
         GZIPOutputStream(output.outputStream()).use { it.write(text.toString().toByteArray(Charsets.UTF_8)) }
+
+        // 一个词可以从不打头成词，也不当谁的接续。词表本身就是上面那张表的输入，另存一份两字词名录
+        // （LearningLexicon.DICTIONARY），切词和词内拆分只看它，不去猜接续片段是不是词。
+        // 首个字相对「一」的偏移进高位，打包后的键在带符号 Int 序里仍然为正。
+        val entries = weights.asSequence().filter { (word, weight) ->
+            word.length == 2 && weight >= wordAssociationMinWeight
+        }.map { (word, _) -> ((word[0] - '一') shl 16) or word[1].code }.sorted().toList()
+        check(entries.isNotEmpty() && entries.size < 1_000_000)
+        val lexicon = File(output.parentFile, "han-words-2-v1.bin")
+        DataOutputStream(lexicon.outputStream().buffered()).use { data ->
+            data.writeInt(entries.size)
+            entries.forEach { data.writeInt(it) }
+        }
 
         // 运行时直接读的二进制（WordContinuationTable.readBinary）：小端，七项头 + 四组数组 + 两段 UTF-8。
         // 数组里存的是「字符」下标，不是字节下标，与文本路径解出来的 CharArray 一一对应。

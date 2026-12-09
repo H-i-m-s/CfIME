@@ -8,10 +8,11 @@ import kotlin.math.hypot
  * 一次点按要不要改判成旁边的键：返回 null 表示不改判，否则是应当改判成的字母。
  *
  * [key] 是按下的那颗键的字母，[x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0），
- * [rects] 是各字母键的矩形（键盘根坐标），[model] 是学到的偏移，[enabled] 是开关。
+ * [rects] 是各字母键的矩形（键盘根坐标），[snapshot] 是当时发布的那份偏移快照，[enabled] 是开关。
  *
  * 纯函数：不读文件、不打日志、不加锁、不用协程；一次调用除了返回值不建对象，
- * 遍历只发生在几何里的字母上（最多 26 个）。
+ * 遍历只发生在几何里的字母上（最多 26 个）。偏移全在快照里算好了，这里不碰任何统计量，
+ * 只剩两次距离计算（各自按键宽、键高归一化一次）。
  *
  * 依次是：
  * 1. 开关关着、不是 a-z 的字母键、几何里取不到这颗键，都不改；
@@ -29,7 +30,7 @@ fun correctTap(
     x: Float,
     y: Float,
     rects: Map<Char, LetterKeyRect>,
-    model: TapOffsetModel,
+    snapshot: TapOffsetSnapshot,
     enabled: Boolean,
 ): Char? {
     // 只处理 26 键的字母：空格、标点、数字这些键没有左右邻键可言，一概不动。
@@ -40,9 +41,8 @@ fun correctTap(
     val ny = y - 0.5f
     if (!nx.isFinite() || !ny.isFinite()) return null
 
-    val config = model.config
     // 腹地：两根轴都没到边界带，说明这一下落在键心附近，手指没有往邻键去的意思。
-    if (abs(nx) < config.band && abs(ny) < config.band) return null
+    if (abs(nx) < snapshot.band && abs(ny) < snapshot.band) return null
 
     val next: Char? = if (abs(nx) >= abs(ny)) {
         // 横向偏得多：同一排里左右紧挨着的那一颗。
@@ -58,9 +58,9 @@ fun correctTap(
 
     val tapX = cur.x + x * cur.width
     val tapY = cur.y + y * cur.height
-    val currentDistance = expectedDistance(cur, model.offsetX(key), model.offsetY(key), tapX, tapY)
-    val nextDistance = expectedDistance(nextRect, model.offsetX(next), model.offsetY(next), tapX, tapY)
-    return if (currentDistance - nextDistance > config.margin) next else null
+    val currentDistance = expectedDistance(cur, snapshot.offsetX(key), snapshot.offsetY(key), tapX, tapY)
+    val nextDistance = expectedDistance(nextRect, snapshot.offsetX(next), snapshot.offsetY(next), tapX, tapY)
+    return if (currentDistance - nextDistance > snapshot.margin) next else null
 }
 
 /**

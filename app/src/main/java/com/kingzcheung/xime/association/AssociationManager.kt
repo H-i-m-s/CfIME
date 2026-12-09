@@ -85,7 +85,14 @@ object AssociationManager {
     }
 
     /** [preceding]、[previousCommit]、[wordContext] 见 [UserNgramCache.recordInput]。 */
-    fun recordInput(text: String, preceding: String = "", previousCommit: String = "", wordContext: String = "") {
+    fun recordInput(
+        ctx: Context,
+        text: String,
+        preceding: String = "",
+        previousCommit: String = "",
+        wordContext: String = "",
+    ) {
+        if (!learnsNew(ctx)) return
         fusionEngine?.recordUserInput(text, preceding, previousCommit, wordContext)
     }
     
@@ -132,16 +139,24 @@ object AssociationManager {
     fun isInitialized(): Boolean = fusionEngine != null
 
     /** 光标前文与本次上屏词的跨边界字对：只记跨界组合，词内部字对交给整词记录；缓存懒建，没建就静默跳过。 */
-    fun recordBoundary(prefix: String, committed: String) {
+    fun recordBoundary(ctx: Context, prefix: String, committed: String) {
+        if (!learnsNew(ctx)) return
         synchronized(this) { learningCache }?.recordBoundary(prefix, committed)
     }
 
-    /** 个人联想学习落盘的目录：无痕（含密码框、不学习标记的输入框）与联想关闭时一律不记，返回 null。 */
-    private fun personalAssociationDir(ctx: Context): java.io.File? {
-        if (com.kingzcheung.xime.settings.IncognitoState.active) return null
-        if (!SettingsPreferences.isSmartPredictionEnabled(ctx)) return null
-        return (ctx.applicationContext ?: ctx).filesDir
-    }
+    /**
+     * 能不能把新打的词学进个人联想与个人词频：无痕（含密码框、不学习标记的输入框）、关掉智能联想、关掉「个人联想学习」
+     * 都只停止学新的，不停止使用——已经学到的照常读、照常参与排序。打字学到的写入口都问它；导入、清空、删掉
+     * 屏蔽搭配是用户自己动手，不走这里。
+     */
+    private fun learnsNew(ctx: Context): Boolean =
+        !com.kingzcheung.xime.settings.IncognitoState.active &&
+            SettingsPreferences.isSmartPredictionEnabled(ctx) &&
+            SettingsPreferences.isPersonalAssociationLearningEnabled(ctx)
+
+    /** 个人联想学习落盘的目录：不学新的时（见 [learnsNew]）返回 null。 */
+    private fun personalAssociationDir(ctx: Context): java.io.File? =
+        if (learnsNew(ctx)) (ctx.applicationContext ?: ctx).filesDir else null
 
     /** 用户从联想里点了某个词：记下当时的上文、点中的词与展示过的词，下次同上文优先出它。 */
     fun recordPickedAssociation(

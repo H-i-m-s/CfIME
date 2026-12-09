@@ -142,6 +142,8 @@ object SettingsPreferences {
     private const val KEY_KEYBOARD_THEME = "keyboard_theme"
     
     const val KEY_SMART_PREDICTION_ENABLED = "smart_prediction_enabled"
+    /** 个人联想学习（默认开）：关掉只停止学新词，已学到的照常出，见 isPersonalAssociationLearningEnabled。 */
+    const val KEY_PERSONAL_ASSOCIATION_LEARNING = "personal_association_learning"
     /** 候选按前文排序（默认开）：26 键、双拼、14 键用光标前的文字排序，见 isCandidateLeftContextEnabled。 */
     const val KEY_CANDIDATE_LEFT_CONTEXT = "cyime_candidate_left_context"
     /** 候选随选择调整（默认开）：同上文下常选的词提前，见 isCandidateSelectionBiasEnabled。 */
@@ -1308,6 +1310,19 @@ object SettingsPreferences {
     
     fun setSmartPredictionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CHINESE_PREDICTION, enabled).apply()
+    }
+
+    /**
+     * 个人联想学习（默认开）：打字时把新打的词学进个人联想与个人词频。关掉只停止学习新的，已经学到的
+     * 照常读、照常参与排序。与 [isSmartPredictionEnabled] 不是一个层次：那个关掉整块联想都不出，这个关掉
+     * 联想照出，只是不再学。
+     */
+    fun isPersonalAssociationLearningEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, true)
+    }
+
+    fun setPersonalAssociationLearningEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, enabled).apply()
     }
 
     fun isDirectWordCompletionEnabled(context: Context): Boolean {

@@ -419,6 +419,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("贡献词库", dictionary, SettingsRoutes.DictContribute, "贡献 分享 上传 词库 常用词 改进词库 用户词库 导出", anchor = null),
         // 智能 › 智能联想
         SettingsSearchEntry("启用智能联想", prediction, SettingsRoutes.SmartPrediction, "联想 开关 预测 基础联想"),
+        SettingsSearchEntry("个人联想学习", prediction, SettingsRoutes.SmartPrediction, "学习 学新词 不再学 停止学习 自学习 记住 记忆 个人词频 词频 不学 关掉", section = "功能开关"),
         SettingsSearchEntry("候选按前文排序", prediction, SettingsRoutes.SmartPrediction, "前文 上文 上下文 上一个词 候选排序 排序 句子中间 光标前 接上文 关掉", section = "功能开关"),
         SettingsSearchEntry("候选随选择调整", prediction, SettingsRoutes.SmartPrediction, "选择 选词 学我的 常用词 排序 搭配 习惯 学习 偏好 改过 往前提 关掉", section = "功能开关"),
         // 短语匹配长度（12-05）：定位到「统一设定」那一行；那一行此刻不在时退而亮「短语匹配长度」这一组。

@@ -34,10 +34,6 @@ data class ScoredCode(
  * 中文滑行按音节逐键识别：
  * 在音节前缀树 × 轨迹位置 DAG 上先做反向最短剩余代价表 [rem]，再做前向精确 K-Best A* 搜索，
  * 保留中间分叉路径，避免长句（5～12 字）在单一维特比槽位被截断；同时利用速度停顿微特征辅助音节边界。
- *
- * 两条形状与时间的修正（只动音节目录，词表模板那条路照旧）：
- * - 手指整笔偏低、偏一侧时先量出偏移把轨迹挪回键心，再按音节认（[strokeOffset]）；
- * - 给了时间戳且可信时，明显慢下来的轨迹点算「停在键上」：认它便宜、从它上面划过去要多付代价（[skipSlowdownCost]）。
  */
 class SyllableGlide(
     private val keyboard: GlideKeyboard,
@@ -144,7 +140,9 @@ class SyllableGlide(
         val px = ctx.px
         val py = ctx.py
         val pause = ctx.pause
+        val step = ctx.step
         val nearKeys = ctx.nearKeys
+        val straightUntil = ctx.straightUntil
         val relaxedStraightUntil = ctx.relaxedStraightUntil
         val remMove = ctx.remMove
         val rem = ctx.rem
@@ -212,10 +210,14 @@ class SyllableGlide(
                     }
                 }
 
+                val strictMaxJ = straightUntil[i]
                 val maxJ = relaxedStraightUntil[i]
                 for (j in i + 1..maxJ) {
                     val candidatesAtJ = nearKeys[j]
                     val remJ = rem[j]
+                    val secondaryPenalty = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val arcSmooth = ctx.edgeArcSmoothness(i, j)
+                    val transitPen = ctx.transitKeyPenalty(j)
                     for (idx in candidatesAtJ.indices) {
                         val next = candidatesAtJ[idx]
                         if (next == k) continue
@@ -225,7 +227,8 @@ class SyllableGlide(
                         val h1 = if (target >= 0) remJ[target] else Float.POSITIVE_INFINITY
                         val h0 = if (target0 >= 0) remJ[target0] else Float.POSITIVE_INFINITY
                         if (!h1.isFinite() && !h0.isFinite()) continue
-                        val stepEdge = ctx.moveTransitionCost(i, j, k, next)
+                        val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secondaryPenalty + transitPen
                         val c = keys[next]
                         if (h1.isFinite()) {
                             val g = cur.g + stepEdge
@@ -294,8 +297,8 @@ class SyllableGlide(
             val secondaryPenalty = if (toFrame > straightUntil[fromFrame]) SECONDARY_STRAIGHT_PENALTY else 0f
             val arcSmooth = edgeArcSmoothness(fromFrame, toFrame)
             return segmentCostWithArc(px, py, fromFrame, toFrame, fromKey, toKey, step, arcSmooth) + params.keyCost +
-                landingCost(px, py, pause, hasTrustedTs, toFrame, toKey) + secondaryPenalty +
-                transitKeyPenalty(toFrame) + skipSlowdownCost(pause, hasTrustedTs, step, fromFrame, toFrame)
+                params.hitWeight * dist(px[toFrame], py[toFrame], keyX[toKey], keyY[toKey]) +
+                secondaryPenalty + transitKeyPenalty(toFrame)
         }
 
         fun minRemainingAfterBoundary(frame: Int, prevKey: Int): Float {
@@ -383,10 +386,14 @@ class SyllableGlide(
                 }
 
                 if (frame >= last) return
+                val strictMaxJ = straightUntil[frame]
                 val maxJ = relaxedStraightUntil[frame]
                 for (j in frame + 1..maxJ) {
                     val cands = nearKeys[j]
                     val remJ = rem[j]
+                    val secPen = if (j > strictMaxJ) SECONDARY_STRAIGHT_PENALTY else 0f
+                    val arcSmooth = edgeArcSmoothness(frame, j)
+                    val transitPen = transitKeyPenalty(j)
                     for (idx in cands.indices) {
                         val next = cands[idx]
                         if (next == k) continue
@@ -394,7 +401,8 @@ class SyllableGlide(
                         if (target < 0) continue
                         val r = remJ[target]
                         if (!r.isFinite()) continue
-                        val nextCost = accCost + moveTransitionCost(frame, j, k, next)
+                        val nextCost = accCost + segmentCostWithArc(px, py, frame, j, k, next, step, arcSmooth) + params.keyCost +
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
                         if (nextCost + r <= cutoff) {
                             dfs(j, target, nextCost, false)
                         }
@@ -432,14 +440,11 @@ class SyllableGlide(
             FloatArray(ys.size) { ys[it] / unit },
             ts,
         )
-        val n = kin.px.size
-        if (n < 2) return null
-        // 手指整笔偏低、偏一侧（多数人偏低一点）：先量出整笔离键心平均偏了多少，把轨迹挪回去再认。
-        // 不挪的话每个命中点都多付一笔距离代价，长连划会靠少认几个键来省这笔钱，一整句就退化成一串短音节。
-        val offset = strokeOffset(kin.px, kin.py)
-        val px = if (offset == null) kin.px else FloatArray(n) { kin.px[it] - offset[0] }
-        val py = if (offset == null) kin.py else FloatArray(n) { kin.py[it] - offset[1] }
+        val px = kin.px
+        val py = kin.py
         val pause = kin.pause
+        val n = px.size
+        if (n < 2) return null
         val step = pathLength(px, py) / (n - 1)
         val nearKeys = Array(n) { i ->
             keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= params.hitRadius }.toIntArray()
@@ -540,8 +545,7 @@ class SyllableGlide(
                         val next = candidatesAtJ[idx]
                         if (next == k) continue
                         val stepEdge = segmentCostWithArc(px, py, i, j, k, next, step, arcSmooth) + params.keyCost +
-                            landingCost(px, py, pause, hasTrustedTs, j, next) + secPen + transitPen +
-                            skipSlowdownCost(pause, hasTrustedTs, step, i, j)
+                            params.hitWeight * dist(px[j], py[j], keyX[next], keyY[next]) + secPen + transitPen
                         val rootTarget = rootChild[next]
                         val rootRem = if (rootTarget >= 0) remJ[rootTarget] else Float.POSITIVE_INFINITY
                         val rootHasRem = rootRem.isFinite()
@@ -612,81 +616,12 @@ class SyllableGlide(
         )
     }
 
-    /**
-     * 整笔偏移（键宽）：各命中点离键心的平均偏差，把轨迹挪回去再认。
-     * 只算落在键上的采样点（离最近的键心不超过 [STROKE_OFFSET_RADIUS]）：走过两个键之间的点离两边一样远，
-     * 把它算进来只会把估计拉向零或者拉偏。命中点不到 [OFFSET_MIN_HITS] 个不挪（短笔量不准），最多挪 [OFFSET_MAX]。
-     */
-    private fun strokeOffset(px: FloatArray, py: FloatArray): FloatArray? {
-        var hits = 0
-        var dx = 0f
-        var dy = 0f
-        for (i in px.indices) {
-            var nearest = -1
-            var nearestDist = STROKE_OFFSET_RADIUS
-            for (k in keys.indices) {
-                val d = dist(px[i], py[i], keyX[k], keyY[k])
-                if (d < nearestDist) {
-                    nearestDist = d
-                    nearest = k
-                }
-            }
-            if (nearest < 0) continue
-            hits++
-            dx += px[i] - keyX[nearest]
-            dy += py[i] - keyY[nearest]
-        }
-        if (hits < OFFSET_MIN_HITS) return null
-        val ox = (dx / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
-        val oy = (dy / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
-        return if (ox == 0f && oy == 0f) null else floatArrayOf(ox, oy)
-    }
-
     /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
     private fun intraRepeatEdgeCost(pauseVal: Float): Float {
         val base = params.keyCost + params.repeatCost
         return if (isFixedTwoKey && pauseVal > 0f) (base - SAME_KEY_DWELL_DISCOUNT * pauseVal).coerceAtLeast(params.keyCost)
         else base
     }
-
-    /**
-     * 认一个键的代价：离键心越远越贵。手在这一帧明显放慢（[pause]）说明是停在键上而不是路过，
-     * 扣掉一部分——否则长句里慢下来的键白白被跳过，一整句就退化成一串更短的音节。
-     * 最低到 0：代价不能为负，否则前向搜索的剩余代价下界不成立。
-     */
-    private fun landingCost(
-        px: FloatArray,
-        py: FloatArray,
-        pause: FloatArray,
-        timing: Boolean,
-        frame: Int,
-        keyIdx: Int,
-    ): Float {
-        val hit = params.hitWeight * dist(px[frame], py[frame], keyX[keyIdx], keyY[keyIdx])
-        if (!timing) return hit
-        return (hit - SLOW_HIT_BONUS * pause[frame]).coerceAtLeast(0f)
-    }
-
-    /**
-     * 跨过一帧明显放慢的轨迹点的代价：两个命中点之间的点如果慢下来，说明手在那里停过、该处应当认一个键，
-     * 从它上面直接划过去就要付这笔代价。离两端越近权重越小，两端本身也常是停下来的地方。
-     * 取中间最大的那一帧（不是累加）：一段慢下来只说明那一个键该被认。
-     */
-    private fun skipSlowdownCost(pause: FloatArray, timing: Boolean, step: Float, from: Int, to: Int): Float {
-        if (!timing || to - from < 2) return 0f
-        var slow = 0f
-        for (m in from + 1 until to) {
-            val weight = slowdownWeight(min(m - from, to - m) * step)
-            if (weight <= 0f) continue
-            val slowed = pause[m] * weight
-            if (slowed > slow) slow = slowed
-        }
-        return SKIP_SLOWDOWN * slow
-    }
-
-    /** 离两端不足 [SLOWDOWN_NEAR] 键的慢点权重递减，超过 [SLOWDOWN_FAR] 键算完全慢点。 */
-    private fun slowdownWeight(distance: Float): Float =
-        ((distance - SLOWDOWN_NEAR) / (SLOWDOWN_FAR - SLOWDOWN_NEAR)).coerceIn(0f, 1f)
 
     private class AStarState(
         val i: Int,
@@ -749,15 +684,6 @@ class SyllableGlide(
         const val SYLLABLE_COST = 0.2f
         const val SYLLABLE_PRIOR = 0.6f
         const val PAUSE_BONUS = 0.22f
-        /** 停在键上（明显放慢）最多抵扣多少认键代价；跨过这样的点最多多少代价。取自 12-05 那一版（重写前）的两个权重。 */
-        const val SLOW_HIT_BONUS = 0.75f
-        const val SKIP_SLOWDOWN = 1.8f
-        const val SLOWDOWN_NEAR = 0.25f
-        const val SLOWDOWN_FAR = 0.8f
-        /** 离最近的键心不超过这么远才算命中点（键宽）；命中点至少这么多个才挪整笔，最多挪这么远。 */
-        const val STROKE_OFFSET_RADIUS = 0.4f
-        const val OFFSET_MIN_HITS = 6
-        const val OFFSET_MAX = 0.6f
         const val STRAIGHT_TOLERANCE = 0.5f
         /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
         const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f

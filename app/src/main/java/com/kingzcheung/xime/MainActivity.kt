@@ -178,7 +178,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(exitSettingsTask)
         enableEdgeToEdge()
-        com.kingzcheung.xime.ui.settings.SettingsRefreshRate.apply(this)
         
         // The Application owns engine preparation, including installation and deployment.
         prewarmKeyboardConfig()

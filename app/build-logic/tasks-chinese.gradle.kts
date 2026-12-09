@@ -117,7 +117,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("candidateComments", 1)
     inputs.property("cyimeTerms", 3)
     inputs.property("taiwanTraditional", 1)
-    inputs.property("rareCharacters", 4)
+    inputs.property("rareCharacters", 5)
     inputs.property("datetimeHints", 2)
     inputs.property("symbolNames", 1)
     inputs.property("chemicalFormulas", 1)
@@ -163,6 +163,9 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.file(singleSyllable)
     val rareChars = file("data/cyime_rare_chars.lua")
     inputs.file(rareChars)
+    // 通用规范汉字表 8105 字和规范读音（tools/dictionaries/standard_chars/build_standard_chars.py），缺字门禁用。
+    val standardChars = file("data/cyime_standard_chars.tsv")
+    inputs.file(standardChars)
     // 日文汉字、韩文汉字、粤语字（他 11-20：是什么就叫什么），各自一个默认关的开关，不进主词库也不算生僻字。
     val japaneseKanji = file("data/cyime_japanese_kanji.txt")
     inputs.file(japaneseKanji)
@@ -1308,9 +1311,34 @@ val prepareChineseDictionaries by tasks.registering {
         // upstream's large table 41448.dict.yaml (Unihan kMandarin + zdic readings) ships disabled. Importing all of
         // it cost the nine-key replay +140% dictionary entries per key at the same first candidates, so the
         // characters 8105 lacks go to cyime_rare.txt instead, read by lua/cyime_rare_chars.lua for full-pinyin 26 keys,
-        // nine keys (t9_pinyin.schema.yaml), double pinyin and 14 keys (2026-11-02) only while its switch is on (default off; 槻 gui 2026-10-31 too). Only the BMP (URO and Ext A, about 18,000): most Android fonts
-        // have no glyphs for Ext B and beyond, which would show as empty boxes. Only readings 8105 already has (drops
-        // 黁 nun). The large table itself is no longer bundled: the generated list is about half its size.
+        // nine keys (t9_pinyin.schema.yaml), double pinyin and 14 keys (2026-11-02) only while its switch is on (default off; 槻 gui 2026-10-31 too).
+        // Keep newer extensions even if the build JDK predates them. Android checks the actual font when installing
+        // these assets. The large table itself is no longer bundled: the generated lists together are about half its size.
+        // 常用字几乎不用的读音（他 11-29：九键打 de ni 首选成了「怎么做的呢」，呢 在 8105 里读 ni 的权重是 9，读 ne 的是
+        // 150 万）：一个字的某个读音不到这个字最常用读音的万分之一，整句拿它凑字只会凑出没打的那个音。挪出主词库，和下面
+        // 大字表的少见读音一样跟生僻字开关走（默认关）。词里的读音在词库里（呢喃 ni nan、呢子），不受影响。
+        val faintReadings = ArrayList<String>()
+        run {
+            val charTable = File(root, "cn_dicts/8105.dict.yaml")
+            val lines = charTable.readLines()
+            var inBody = false
+            val rows = lines.map { line ->
+                if (!inBody) { inBody = line.trimEnd() == "..."; null }
+                else line.split('\t').takeIf { !line.startsWith("#") && it.size >= 3 && it[2].trim().toLongOrNull() != null }
+            }
+            val best = HashMap<String, Long>()
+            rows.forEach { f -> if (f != null) best.merge(f[0], f[2].trim().toLong()) { x, y -> maxOf(x, y) } }
+            val kept = lines.filterIndexed { i, _ ->
+                val f = rows[i]
+                val faint = f != null && f[2].trim().toLong() * 10000 < best.getValue(f[0])
+                if (faint) faintReadings += f!![0] + "\t" + f[1]
+                !faint
+            }
+            check("呢\tni" in faintReadings && "了\tliao" !in faintReadings && faintReadings.size in 100..400) {
+                "8105 faint readings changed: ${faintReadings.size}"
+            }
+            charTable.writeText(kept.joinToString("\n", postfix = "\n"))
+        }
         val common = HashSet<String>()
         val commonCodes = HashSet<String>()
         val commonReadings = HashMap<String, MutableSet<String>>()
@@ -1372,34 +1400,72 @@ val prepareChineseDictionaries by tasks.registering {
                 fields[1] !in commonReadings.getValue(fields[0]) && line != "雫\tna"
         }.distinct()
         check(rareReadings.any { it == "谜\tmei" } && rareReadings.size in 300..2000) { "Upstream readings changed: ${rareReadings.size}" }
-        File(root, "cyime_rare_readings.txt").writeText(rareReadings.joinToString("\n", postfix = "\n"))
+        // 缺字门禁（他 12-01：手写、打字补了还缺）：通用规范汉字表 8105 字的每个规范读音（data/cyime_standard_chars.tsv，
+        // 《通用规范汉字字典》）都要不开生僻字开关就能打出来。8105 字表里没有的规范读音（上面挪走的 单 shan、识 zhi、
+        // 行 heng、尉 yu，雾凇本来就没收的 嗯 ng、呣 m）写进 cyime_standard_readings.txt，lua/cyime_rare_chars.lua 一直补：
+        // 只在整段输入正好是这个读音（组词时是开头那个读音）时补成单字候选，排在同音字后面，不进整句，所以不会再出
+        // 上面「怎么做的呢」那种整句拿它凑字的事。这些读音不再跟生僻字开关（开着时也不重复出）。
+        val standardReadings = ArrayList<String>()
+        val standardSet = HashSet<String>()
+        standardChars.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
+            val fields = line.split('\t')
+            check(fields.size == 2 && fields[0].codePointCount(0, fields[0].length) == 1) { "Bad row in ${standardChars.name}: $line" }
+            standardSet += fields[0]
+            fields[1].split(' ').forEach { code ->
+                if (code !in commonReadings[fields[0]].orEmpty()) standardReadings += fields[0] + "\t" + code
+            }
+        }
+        check(standardSet.size == 8105) { "${standardChars.name} must list the 8105 characters: ${standardSet.size}" }
+        check("单\tshan" in standardReadings && "呢\tne" !in standardReadings && standardReadings.size in 50..400) {
+            "Standard readings missing from 8105.dict.yaml changed: ${standardReadings.size}"
+        }
+        File(root, "cyime_standard_readings.txt").writeText(standardReadings.joinToString("\n", postfix = "\n"))
+        val standardReadingSet = standardReadings.toHashSet()
+        File(root, "cyime_rare_readings.txt").writeText((rareReadings + faintReadings).distinct()
+            .filter { it !in standardReadingSet }.joinToString("\n", postfix = "\n"))
         var largeBody = false
-        val rare = largeTable.readLines().filter { line ->
+        val largeSingles = largeTable.readLines().filter { line ->
             if (!largeBody) { largeBody = line.trimEnd() == "..."; return@filter false }
             val fields = line.split('\t')
             val text = fields[0]
-            !line.startsWith("#") && fields.size == 2 && text.codePointCount(0, text.length) == 1 &&
-                text.codePointAt(0) < 0x10000 && Character.isIdeographic(text.codePointAt(0)) && text !in common &&
-                text !in directRareTexts &&
-                fields[1] in commonCodes
+            !line.startsWith("#") && fields.size == 2 && text.codePointCount(0, text.length) == 1
         }
-        check(rare.any { it == "瀺\tchan" } && rare.size > 15000) { "Upstream 41448.dict.yaml changed" }
-        // Within a reading the large table goes by code point, Ext A (㙴) first; the URO ones (瀺) are the likelier.
+        val rare = largeSingles.filter { line ->
+            val text = line.substringBefore('\t')
+            text !in common && text !in directRareTexts
+        }
+        // The optional translator builds its own spelling index. 黁 nun and 𲰹 nia have no main-table syllable.
+        val validReading = Regex("[a-z]+")
+        check(rare.all { validReading.matches(it.substringAfter('\t')) }) { "Invalid character reading in 41448.dict.yaml" }
+        val expected = largeSingles.mapTo(HashSet()) { it.substringBefore('\t') }
+        check(expected.size >= 40423 && "瀺\tchan" in rare) { "Upstream 41448.dict.yaml changed" }
+        // Stable within each group. Append supplementary characters after both existing groups.
+        fun charGroup(row: String) = when {
+            row[0].isHighSurrogate() -> 2
+            row[0].code < 0x4E00 -> 1
+            else -> 0
+        }
         fun writeList(name: String, rows: List<String>) = File(root, name).writeText(
-            rows.sortedBy { if (it.codePointAt(0) < 0x4E00) 1 else 0 }.joinToString("\n", postfix = "\n"))
+            rows.sortedBy(::charGroup).joinToString("\n", postfix = "\n"))
         val (japaneseCharRows, notJapanese) = rare.partition { it.substringBefore('\t') in japaneseChars }
         val (koreanRows, notKorean) = notJapanese.partition { it.substringBefore('\t') in koreanSet }
         val (cantoneseRows, chineseRows) = notKorean.partition { it.substringBefore('\t') in cantoneseSet }
-        // 表里的字都要在大字表里找得到（𠮟 是扩展 B，字体多半没有，不收）。
+        // 包括扩展 B 的 𠮟，仍由日文汉字开关控制。
         val found = (japaneseCharRows + koreanRows + cantoneseRows).map { it.substringBefore('\t') }.toSet()
-        check(found == (japaneseChars + koreanSet + cantoneseSet).filter { it.codePointAt(0) < 0x10000 }.toSet() &&
+        check(found == (japaneseChars + koreanSet + cantoneseSet) &&
             japaneseCharRows.any { it == "沢\tze" }) { "Character lists no longer match 41448.dict.yaml" }
         writeList("cyime_rare.txt", chineseRows)
         // Words keep their order (by reading as in rime-ice) after the characters.
-        File(root, "cyime_japanese.txt").writeText((japaneseCharRows.sortedBy { if (it.codePointAt(0) < 0x4E00) 1 else 0 } +
+        File(root, "cyime_japanese.txt").writeText((japaneseCharRows.sortedBy(::charGroup) +
             japaneseRows.distinct()).joinToString("\n", postfix = "\n"))
         writeList("cyime_korean.txt", koreanRows)
         writeList("cyime_cantonese.txt", cantoneseRows)
+        expected.removeAll(common)
+        expected.removeAll(directRareTexts)
+        for (category in listOf("rare", "japanese", "korean", "cantonese")) {
+            File(root, "cyime_$category.txt").forEachLine { expected.remove(it.substringBefore('\t')) }
+        }
+        check(expected.isEmpty()) { "Missing characters from 41448.dict.yaml: ${expected.take(12)}" }
         largeTable.delete()
         val iceDict = File(root, "rime_ice.dict.yaml")
         val othersImport = "  - cn_dicts/others   # 一些杂项\n"

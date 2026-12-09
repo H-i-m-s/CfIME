@@ -75,7 +75,8 @@ class GlideLowerCornerSettingsTest {
         count("@", inLongPressCard = true).assertCountEquals(2)
         count("↓下滑", inLongPressCard = true).assertCountEquals(0)
         count("1", inLongPressCard = true).assertCountEquals(0)
-        count("锁定：角标改为长按输入", substring = true).assertCountEquals(1)
+        // 26 键滑行不锁角标（11-24 解绑，见 InputGestureLocks）：选「长按输入」也不会多出一行「锁定：角标改为长按输入」，
+        // 那一行只在九键滑行锁角标时才有。下面那条「角标改为长按输入」计数 0 就是钉这个。
         count("右移一格出下方的", substring = true).assertCountEquals(1)
         count("角标改为长按输入", substring = true).assertCountEquals(0)
         count("不显示下角标", substring = true).assertCountEquals(0)

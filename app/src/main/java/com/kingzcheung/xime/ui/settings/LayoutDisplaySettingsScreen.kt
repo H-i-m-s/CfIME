@@ -1199,8 +1199,18 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             .padding(start = 32.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("紧凑一行", style = MaterialTheme.typography.titleSmall)
-                Text("底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 紧凑一行会隐掉主键盘底排的切换中英文键：留白左右都没设「语言切换」时把这句话写成警告色。
+                val hasBottomLiftLanguage = bottomLiftLeftAction == BottomLiftAction.LANGUAGE ||
+                    bottomLiftRightAction == BottomLiftAction.LANGUAGE
+                Text(
+                    if (hasBottomLiftLanguage)
+                        "底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长"
+                    else
+                        "注意：当前留白左右按钮均未设为「语言切换」，开启此项后会隐去主键盘底排的切换中英文键，请确认已保留其他切换入口",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasBottomLiftLanguage) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                )
                 // 它是上面那个开关的子项：母开关关着时不生效，写明原因（同其他被锁住的项）。
                 if (!bottomLiftActions) SettingsLockNote("打开「底部留白快捷按钮」后可用")
             }

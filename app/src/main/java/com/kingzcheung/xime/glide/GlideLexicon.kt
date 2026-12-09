@@ -167,7 +167,9 @@ object GlideLexicon {
         val filesDir = context.applicationContext.filesDir
         val lm = ChineseGlideContext.model(filesDir)
         val wordTrie = chineseWordTrie(context, doublePinyin, decoder, lm)
-        val candidates = decodeTrimmingTail(xs, ys, calibrated.keyUnit, ts = ts) { x, y, times ->
+        // 整笔认得出但代价偏高、或抬手前甩出去一截时，截尾候选加轻量惩罚与整笔结果一起进候选池，由后级语言模型裁决。
+        val candidates = decodeTrimmingTail(xs, ys, calibrated.keyUnit, ts = ts,
+            softCompeteThreshold = 1.05f, keyboard = calibrated) { x, y, times ->
             // 联合束按时间戳算停顿与轨迹动力学：裁掉尾巴时时间按同一段一起裁。
             decoder.decodeWithJointLm(x, y, limit = 10, ts = times,
                 wordTrie = wordTrie, lm = lm, leftContext = left)
@@ -204,21 +206,65 @@ object GlideLexicon {
      * 整笔认不出时去掉末尾一段再认（11-17 他报「划的时候候选已经对了，一松手字没了」）：快划时抬手那一下手指还在往前甩，
      * 轨迹末端冲出最后一个键一个键宽左右，起止点对不上任何词，整笔就没有候选，什么都不出。
      * 依次去掉末尾 [TAIL_CUTS] 个键宽各认一次，取首选代价最低的那次；去掉后剩下的不到一个键宽就不再试（短划照旧按点按算）。
-     * 整笔本来认得出时不走这里，结果不变。
+     * 整笔本来认得出时不走这里，结果不变。不传时间戳的版本只做这种救援（软竞争关闭），英文路径用。
      */
     internal fun decodeTrimmingTail(xs: FloatArray, ys: FloatArray, keyUnit: Float,
         decode: (FloatArray, FloatArray) -> List<GlideCandidate>): List<GlideCandidate> =
-        decodeTrimmingTail(xs, ys, keyUnit, ts = null) { x, y, _ -> decode(x, y) }
+        decodeTrimmingTail(xs, ys, keyUnit, ts = null, softCompeteThreshold = Float.POSITIVE_INFINITY) { x, y, _ -> decode(x, y) }
 
-    /** [ts] 与 [xs]/[ys] 同一批采样点：切短轨迹时时间只保留同一段，联合束的停顿与速度按它算。 */
+    /**
+     * [ts] 与 [xs]/[ys] 同一批采样点：切短轨迹时时间只保留同一段，联合束的停顿与速度按它算。
+     * [softCompeteThreshold] 是软竞争代价阈值：整笔有候选、首选代价高过它时进入按代价竞争；正无穷表示关闭软竞争，
+     * 只保留整笔认不出时的救援。软竞争只在整笔认得出时才发生：11-17「划的时候候选已经对了，一松手字没了」里
+     * 还有一半是整笔认得出却认错，而认得出就直接返回的旧做法不会去比截尾后的那个候选。
+     * [keyboard] 只给甩尾识别算末点与截点到最近键心的距离，可为空。
+     * 软竞争路径按弧长精确插值截断，其余路径按采样点整数截断。
+     */
     internal fun decodeTrimmingTail(xs: FloatArray, ys: FloatArray, keyUnit: Float,
         ts: LongArray?,
+        softCompeteThreshold: Float = Float.POSITIVE_INFINITY,
+        keyboard: GlideKeyboard? = null,
         decode: (FloatArray, FloatArray, LongArray?) -> List<GlideCandidate>): List<GlideCandidate> {
         val validTs = ts?.takeIf { it.size == xs.size }
         val whole = decode(xs, ys, validTs)
-        if (whole.isNotEmpty() || xs.size < 3 || xs.size != ys.size || keyUnit <= 0f) return whole
+        if (xs.size < 3 || xs.size != ys.size || keyUnit <= 0f) return whole
         var length = 0f
         for (i in 1 until xs.size) length += kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        // 软竞争的两条门槛：首选代价超过阈值，或（代价不离谱且这一笔够长时）抬手前甩出去一截。
+        val needCostCompete = whole.isNotEmpty() && whole.first().cost > softCompeteThreshold
+        val flickCut = if (whole.isNotEmpty() && !needCostCompete && length >= 2.2f * keyUnit) {
+            detectTailFlickCut(xs, ys, keyUnit, keyboard, validTs, whole.first().shape)
+        } else null
+        val needSoftCompete = needCostCompete || flickCut != null
+        // 整笔认得出又没有软竞争的理由：直接返回，与改前一样；认不出才去逐档裁尾救援。
+        if (!needSoftCompete) return if (whole.isNotEmpty()) whole else trimUnrecognized(xs, ys, keyUnit, length, validTs, whole, decode)
+        var best = whole
+        // 甩尾识别到就只试那一处截断，按代价竞争试短档两处；截尾候选整体加一点惩罚，挤得进前 [SOFT_TAIL_POOL] 就与整笔结果合并去重。
+        val cuts = if (flickCut != null) floatArrayOf(flickCut) else SOFT_TAIL_CUTS
+        val penalty = if (flickCut != null) FLICK_TAIL_PENALTY else SOFT_TAIL_PENALTY
+        for (cut in cuts) {
+            if (length - cut * keyUnit < keyUnit) break
+            val trimmedTrace = trimTailByArcLength(xs, ys, validTs, cut * keyUnit) ?: continue
+            val trimmed = decode(trimmedTrace.xs, trimmedTrace.ys, trimmedTrace.ts)
+            if (trimmed.isEmpty()) continue
+            val penalized = trimmed.map { it.copy(cost = it.cost + penalty) }
+            val worstKept = if (best.size < SOFT_TAIL_POOL) Float.POSITIVE_INFINITY else best.last().cost
+            if (penalized.first().cost >= worstKept) continue
+            val merged = LinkedHashMap<String, GlideCandidate>(best.size + penalized.size)
+            for (candidate in best) merged[candidate.word] = candidate
+            for (candidate in penalized) {
+                val existing = merged[candidate.word]
+                if (existing == null || candidate.cost < existing.cost) merged[candidate.word] = candidate
+            }
+            best = merged.values.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word }).take(SOFT_TAIL_POOL)
+        }
+        return best
+    }
+
+    /** 整笔认不出时的救援：依次按采样点整数截断，取首选代价最低的那次；去掉后剩下的不到一个键宽就不再试。 */
+    private fun trimUnrecognized(xs: FloatArray, ys: FloatArray, keyUnit: Float, length: Float, validTs: LongArray?,
+        whole: List<GlideCandidate>, decode: (FloatArray, FloatArray, LongArray?) -> List<GlideCandidate>,
+    ): List<GlideCandidate> {
         var kept = xs.size
         var best = whole
         for (cut in TAIL_CUTS) {
@@ -234,6 +280,130 @@ object GlideLexicon {
 
     /** 抬手前甩出去的那段最多试去掉几个键宽。 */
     internal val TAIL_CUTS = floatArrayOf(0.5f, 1f, 1.5f, 2f, 2.5f)
+
+    /** 按代价竞争时试去掉的几个键宽；代价不离谱时甩尾多半只有短促一截。 */
+    private val SOFT_TAIL_CUTS = floatArrayOf(0.5f, 1f)
+    /** 按代价竞争的截尾惩罚。 */
+    private const val SOFT_TAIL_PENALTY = 0.08f
+    /** 甩尾截尾的惩罚，比普通截尾重：甩出去那段本来就不属于要划的词。 */
+    private const val FLICK_TAIL_PENALTY = 0.22f
+    /** 软竞争合并后的候选池大小：与中文滑行整笔解码的上限一致，后级语言模型在这几名里裁决。 */
+    private const val SOFT_TAIL_POOL = 10
+
+    private class TrimmedTrace(val xs: FloatArray, val ys: FloatArray, val ts: LongArray?)
+
+    /** 按弧长精确插值截掉末尾 [cut] 像素：端点落在两个采样点之间时按比例插出新末点，时间戳同样插值。 */
+    private fun trimTailByArcLength(xs: FloatArray, ys: FloatArray, ts: LongArray?, cut: Float): TrimmedTrace? {
+        if (xs.size < 3 || cut <= 0f) return null
+        var removed = 0f
+        var i = xs.size - 1
+        while (i > 0) {
+            val seg = kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+            if (removed + seg >= cut) {
+                val remain = (cut - removed).coerceIn(0f, seg)
+                val fracFromPrev = if (seg > 1e-4f) (1f - remain / seg).coerceIn(0f, 1f) else 0f
+                val endX = xs[i - 1] + (xs[i] - xs[i - 1]) * fracFromPrev
+                val endY = ys[i - 1] + (ys[i] - ys[i - 1]) * fracFromPrev
+                val newSize = i + 1
+                if (newSize < 2) return null
+                val outX = xs.copyOf(newSize)
+                val outY = ys.copyOf(newSize)
+                outX[newSize - 1] = endX
+                outY[newSize - 1] = endY
+                val outT = ts?.let { t ->
+                    val arr = t.copyOf(newSize)
+                    arr[newSize - 1] = t[i - 1] + ((t[i] - t[i - 1]) * fracFromPrev).toLong()
+                    arr
+                }
+                return TrimmedTrace(outX, outY, outT)
+            }
+            removed += seg
+            i--
+        }
+        return null
+    }
+
+    /**
+     * 检测抬手末段短促甩尾：仅在末段 0.55–1.35 键宽内存在明显折角（或贴近键心的转折后向外直甩）时返回单次截尾长度，
+     * 正常干净抬手返回 null（零额外解码开销）。
+     */
+    private fun detectTailFlickCut(
+        xs: FloatArray,
+        ys: FloatArray,
+        keyUnit: Float,
+        keyboard: GlideKeyboard?,
+        ts: LongArray?,
+        wholeShapeCost: Float,
+    ): Float? {
+        val lastIdx = xs.lastIndex
+        val endX = xs[lastIdx]
+        val endY = ys[lastIdx]
+        var endKeyDist = Float.POSITIVE_INFINITY
+        if (keyboard != null) {
+            for ((_, c) in keyboard.centers) {
+                val d = kotlin.math.hypot(endX - c.first, endY - c.second) / keyUnit
+                if (d < endKeyDist) endKeyDist = d
+            }
+        }
+        var bestCut: Float? = null
+        var bestScore = 0f
+        var acc = 0f
+        var i = lastIdx
+        while (i > 1) {
+            acc += kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+            val cutUnits = acc / keyUnit
+            if (cutUnits > 1.38f) break
+            if (cutUnits >= 0.55f) {
+                val pivotIdx = i - 1
+                val tailDx = endX - xs[pivotIdx]
+                val tailDy = endY - ys[pivotIdx]
+                val tailDisp = kotlin.math.hypot(tailDx, tailDy)
+                val straightness = if (acc > 1e-4f) tailDisp / acc else 0f
+                if (straightness >= 0.88f && tailDisp >= 0.55f * keyUnit) {
+                    var prevAcc = 0f
+                    var k = pivotIdx
+                    while (k > 0 && prevAcc < 0.65f * keyUnit) {
+                        prevAcc += kotlin.math.hypot(xs[k] - xs[k - 1], ys[k] - ys[k - 1])
+                        k--
+                    }
+                    var pivotKeyDist = 0.5f
+                    if (keyboard != null) {
+                        var minD = Float.POSITIVE_INFINITY
+                        for ((_, c) in keyboard.centers) {
+                            val d = kotlin.math.hypot(xs[pivotIdx] - c.first, ys[pivotIdx] - c.second) / keyUnit
+                            if (d < minD) minD = d
+                        }
+                        pivotKeyDist = minD
+                    }
+                    // 只认两种低误报甩尾信号：
+                    // 1) 落点明显甩离任意键心，且截点正贴在合法键心上（overshootOut）；
+                    // 2) 抬手前最后 110ms 内出现明显加速直甩（speedSpike），哪怕落到邻键也能救回。
+                    val overshootOut = endKeyDist >= 0.46f && pivotKeyDist <= 0.34f && endKeyDist - pivotKeyDist >= 0.20f
+                    val speedSpike = if (ts != null && pivotIdx > 0) {
+                        val totalDt = (ts[lastIdx] - ts[0]).coerceAtLeast(1L).toFloat()
+                        val tailDt = (ts[lastIdx] - ts[pivotIdx]).coerceAtLeast(1L).toFloat()
+                        val prevDt = (ts[pivotIdx] - ts[k]).coerceAtLeast(1L).toFloat()
+                        val tailSpeed = acc / tailDt
+                        val prevSpeed = prevAcc / prevDt
+                        tailDt <= 110f && totalDt >= 80f && prevAcc >= 0.4f * keyUnit &&
+                            tailSpeed > prevSpeed * 1.45f && pivotKeyDist <= 0.34f
+                    } else false
+                    val poorWholeTail = wholeShapeCost >= 0.68f && endKeyDist >= 0.42f && pivotKeyDist <= 0.34f
+                    if (overshootOut || speedSpike || poorWholeTail) {
+                        val score = (if (overshootOut) (endKeyDist - pivotKeyDist) else 0f) +
+                            (if (speedSpike) 0.45f else 0f) +
+                            (if (poorWholeTail) 0.25f else 0f) - pivotKeyDist * 0.4f
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestCut = cutUnits
+                        }
+                    }
+                }
+            }
+            i--
+        }
+        return bestCut
+    }
 
     /** 从末尾往回去掉至少 [cut] 长的一段后还剩几个点。 */
     private fun keptAfterCut(xs: FloatArray, ys: FloatArray, cut: Float): Int {

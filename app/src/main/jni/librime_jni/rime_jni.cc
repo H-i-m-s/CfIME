@@ -19,6 +19,7 @@
 #include <opencc/Config.hpp>
 #include <opencc/Converter.hpp>
 #include "candidate_policy.h"
+#include "exact_letter_mask.h"
 #include "candidate_pins.h"
 #include "jni_text.h"
 #include "pinyin_syllable_selection.h"
@@ -241,6 +242,33 @@ public:
         return "";
     }
 
+    // A derived prism spelling constrains the selected key without changing
+    // Context::input(), English capitals, Shift or the user's dictionary keys.
+    bool processMarkedKey(int keycode, int mask) {
+        namespace exact = cyime::exact_letter;
+        if (keycode < (exact::kFlag | 'a') || keycode > (exact::kFlag | 'z'))
+            return rime->process_key(session_id_, keycode, mask);
+        const char letter = static_cast<char>(keycode & ~exact::kFlag);
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        auto* ctx = session ? session->context() : nullptr;
+        std::string pairs;
+        if (mask || !ctx || ctx->get_option("ascii_mode") || !session->schema() ||
+            !session->schema()->config()->GetString(exact::kAliases, &pairs))
+            return rime->process_key(session_id_, letter, mask);
+        const auto previous = ctx->get_property(exact::kProperty);
+        const auto pending = exact::Insert(previous, ctx->input(), ctx->caret_pos(), letter,
+                                           exact::Alias(pairs, letter));
+        if (pending.empty()) return rime->process_key(session_id_, letter, mask);
+        const auto original = ctx->input();
+        ctx->set_property(exact::kProperty, pending);
+        const bool processed = rime->process_key(session_id_, letter, mask);
+        // A processor can eat a key without inserting it. Do not leave a lock
+        // for a later tap of that same letter.
+        if (ctx->input() == original && ctx->get_property(exact::kProperty) == pending)
+            ctx->set_property(exact::kProperty, previous);
+        return processed;
+    }
+
     bool processKey(int keycode, int mask) {
         if (!rime || !session_id_) {
             LOGE("processKey: rime or session not available");
@@ -252,7 +280,7 @@ public:
         // rather than letting it compete until the new candidate batch exists.
         if (mask == 0 && ((keycode >= '2' && keycode <= '9') || keycode == 0xff08))
             rime::T9CancelSentenceScores();
-        bool result = rime->process_key(session_id_, keycode, mask);
+        bool result = processMarkedKey(keycode, mask);
         LOGD("processKey result: %d", result);
         return result;
     }
@@ -270,7 +298,7 @@ public:
         }
 
         ensureCandidateComments();
-        result.processed = rime->process_key(session_id_, keycode, mask);
+        result.processed = processMarkedKey(keycode, mask);
         readCurrentState(result);
         return result;
     }

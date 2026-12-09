@@ -165,15 +165,14 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             val covered = USER_WEIGHT * (count.toFloat() / maxOf(observations.toFloat(), USER_CONFIDENCE_EVENTS))
             explainedByWords[first] = maxOf(covered, explainedByWords[first] ?: 0f)
         }
-        val tailCjkLen = context.takeLastWhile { it in '\u4e00'..'\u9fff' }.length
         // 旧版本整句只学过字：两步记录可能来自不同句子，只能拿末尾两字去问最可能接哪个字，
         // 分一小部分给推出来的整词，最多抵半次真实选词，且从不覆盖已经真实选过的词对。
         val previous = context.takeLast(2).takeIf { userCandidates.isNotEmpty() && knownWord(it) }
         userCandidates.forEach { (word, userScore) ->
-            // 整词上屏后，UserNgramCache 的单字预测若不在语料候选中则温和降权，避免半截字抢占整词位。
-            val singleFactor = if (afterWholeWord && tailCjkLen >= 2 && word.length == 1 && word !in allCandidates) 0.55f else 1f
+            // 字学到的份额一律照给，整词上屏也不额外打折：单字被压低的那些，首字已在上面按词组扣过，
+            // 再压一次会让真实打过的单字（「智能」后面单独打过 20 次的「联」）只剩一半分，整词反倒靠推断吃满。
             // 词组接续里已经算过这一份的词不再重复加，字自己多出来的（单独打过）照常算。
-            var score = USER_WEIGHT * confidence * userScore * singleFactor - (explainedByWords[word] ?: 0f)
+            var score = USER_WEIGHT * confidence * userScore - (explainedByWords[word] ?: 0f)
             if (score > 0f && previous != null && word !in explainedByWords) {
                 userNgramCache.likelySecond(previous, word)?.let { (second, share) ->
                     val pair = word + second

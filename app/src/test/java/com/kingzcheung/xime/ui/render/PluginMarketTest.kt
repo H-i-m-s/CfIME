@@ -38,9 +38,11 @@ class PluginMarketTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
 
     @Before fun setup() {
+        // 断网模拟：官方源留着（随包插件属于官方源，把地址清空等于把官方源一起删掉，
+        // 随包插件也就不会进市场了），只把地址指向一个必然连不上的本地端口。
         File(app.filesDir, "rime/xime.custom.yaml").apply {
             parentFile!!.mkdirs()
-            writeText("xime_index:\n  base_urls: []\n")
+            writeText("xime_index:\n  base_urls:\n    - https://127.0.0.1:1/\n")
         }
         KeyboardThemes.initFromConfig(app)
         PluginManager.initialize(app)

@@ -56,11 +56,21 @@ class Merged14CaretEditTest {
     fun editorSendsPressedKeysAndKeepsMergedTapsInside() {
         val root = generateSequence(File("").absoluteFile) { it.parentFile }
             .first { File(it, "app/src/main/java").isDirectory }
-        val editor = File(root, "app/src/main/java/com/kingzcheung/xime/service/ImePreeditEditor.kt").readText()
-        assertTrue(editor.contains("?: keys?.takeIf { it.length == text.length } ?: text"))
-        assertTrue(editor.contains("keys = keys?.removeRange(caret - 1, caret)"))
-        val view = File(root, "app/src/main/java/com/kingzcheung/xime/ui/keyboard/KeyboardView.kt").readText()
-        assertTrue(view.contains("com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,\n" +
-            "                        state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14"))
+        val editor = File(root, "app/src/main/java/com/kingzcheung/xime/service/ImePreeditEditor.kt")
+        assertTrue(editor.containsCode("?: keys?.takeIf { it.length == text.length } ?: text"))
+        assertTrue(editor.containsCode("keys = keys?.removeRange(caret - 1, caret)"))
+        val view = File(root, "app/src/main/java/com/kingzcheung/xime/ui/keyboard/KeyboardView.kt")
+        assertTrue(view.containsCode("com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key, " +
+            "state.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14"))
     }
 }
+
+/**
+ * 这段代码在不在源码里：连续空白（含换行、缩进）先压成一个空格再比。
+ * 这里守的是「调了 isGroup、看的还是 MERGED14 布局」这件事，不是守缩进——那几行的缩进随外层层级变，
+ * 并入上游时就已经和我们不一样了（代码本身逐字一致，只浅了一层）。
+ */
+private fun File.containsCode(snippet: String): Boolean =
+    readText().squeezedWhitespace().contains(snippet.squeezedWhitespace())
+
+private fun String.squeezedWhitespace(): String = replace(Regex("\\s+"), " ")

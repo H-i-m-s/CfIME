@@ -72,8 +72,5 @@ internal fun internalBackspaceRange(text: CharSequence, selectionStart: Int, sel
     // 只看光标前一小段：长草稿每删一下不整段拷贝；最长的组合表情也远短于这个窗口。
     val windowStart = (start - 64).coerceAtLeast(0)
     val window = text.subSequence(windowStart, start).toString()
-    val breaks = java.text.BreakIterator.getCharacterInstance()
-    breaks.setText(window)
-    val previous = breaks.preceding(window.length).takeIf { it != java.text.BreakIterator.DONE } ?: (window.length - 1)
-    return (windowStart + previous) until start
+    return (windowStart + graphemeStartBefore(window, window.length)) until start
 }

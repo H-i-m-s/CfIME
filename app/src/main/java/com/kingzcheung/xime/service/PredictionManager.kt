@@ -647,8 +647,5 @@ internal class LearningHistory {
  */
 internal fun String.dropLastCharacter(): String {
     if (isEmpty()) return this
-    val boundaries = java.text.BreakIterator.getCharacterInstance()
-    boundaries.setText(this)
-    val start = boundaries.preceding(length)
-    return if (start == java.text.BreakIterator.DONE) "" else substring(0, start)
+    return substring(0, graphemeStartBefore(this, length))
 }

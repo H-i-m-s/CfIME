@@ -268,6 +268,7 @@ class SyllableGlide(
         val px: FloatArray,
         val py: FloatArray,
         val pause: FloatArray,
+        val speedKwPerSec: FloatArray,
         val transitStrength: FloatArray,
         val transitPrefix: FloatArray,
         val arcBreakPrefix: IntArray,
@@ -290,34 +291,36 @@ class SyllableGlide(
 
         /**
          * 明显停留的帧，升序稀疏表：帧号、停顿强度、该帧近键集里最近的键（同距取键序靠前者，无近键记 -1）。
-         * 真实轨迹里一整个也只有几帧，存成稀疏表后查询成本与边跨度无关。
+         * 一条真实轨迹里往往只有几帧，收成稀疏表后查询成本与边的跨度无关。
          */
-        private val dwellFrameCount = if (hasTrustedTs) pause.count { it >= DWELL_PAUSE_THRESHOLD } else 0
+        private val dwellFrameCount = (0 until px.size).count { isDwellFrame(it) }
         private val dwellFrames = IntArray(dwellFrameCount)
         private val dwellFrameStrength = FloatArray(dwellFrameCount)
         private val dwellFrameNearestKey = IntArray(dwellFrameCount)
 
         init {
-            if (hasTrustedTs) {
-                var slot = 0
-                for (frame in 0 until px.size) {
-                    if (pause[frame] < DWELL_PAUSE_THRESHOLD) continue
-                    var nearest = -1
-                    var nearestDist = Float.POSITIVE_INFINITY
-                    for (k in nearKeys[frame]) {
-                        val d = dist(px[frame], py[frame], keyX[k], keyY[k])
-                        if (d < nearestDist) {
-                            nearestDist = d
-                            nearest = k
-                        }
+            var slot = 0
+            for (frame in 0 until px.size) {
+                if (!isDwellFrame(frame)) continue
+                var nearest = -1
+                var nearestDist = Float.POSITIVE_INFINITY
+                for (k in nearKeys[frame]) {
+                    val d = dist(px[frame], py[frame], keyX[k], keyY[k])
+                    if (d < nearestDist) {
+                        nearestDist = d
+                        nearest = k
                     }
-                    dwellFrames[slot] = frame
-                    dwellFrameStrength[slot] = pause[frame]
-                    dwellFrameNearestKey[slot] = nearest
-                    slot++
                 }
+                dwellFrames[slot] = frame
+                dwellFrameStrength[slot] = pause[frame]
+                dwellFrameNearestKey[slot] = nearest
+                slot++
             }
         }
+
+        /** 明显停留：时间戳可信，这一帧既比整笔中位速度慢到 [DWELL_PAUSE_THRESHOLD] 之上，绝对速度也不高于 [DWELL_MAX_SPEED]。 */
+        private fun isDwellFrame(frame: Int): Boolean =
+            hasTrustedTs && pause[frame] >= DWELL_PAUSE_THRESHOLD && speedKwPerSec[frame] <= DWELL_MAX_SPEED
 
         fun edgeArcSmoothness(fromFrame: Int, toFrame: Int): Float =
             computeEdgeArcSmoothness(fromFrame, toFrame, transitPrefix, arcBreakPrefix, hasTrustedTs)
@@ -531,7 +534,7 @@ class SyllableGlide(
             j - 1
         }
         val strictCtx = runBackwardDp(
-            px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
+            px, py, pause, kin.speedKwPerSec, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
             step, nearKeys, straightUntil, straightUntil, deadlineNs,
         )
         val relaxedTolerance = max(params.straightTolerance, SECONDARY_STRAIGHT_TOLERANCE)
@@ -549,7 +552,7 @@ class SyllableGlide(
             j - 1
         }
         return runBackwardDp(
-            px, py, pause, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
+            px, py, pause, kin.speedKwPerSec, kin.transitStrength, kin.transitPrefix, kin.arcBreakPrefix, kin.hasTrustedTs,
             step, nearKeys, straightUntil, relaxedStraightUntil, deadlineNs,
         ) ?: strictCtx
     }
@@ -558,6 +561,7 @@ class SyllableGlide(
         px: FloatArray,
         py: FloatArray,
         pause: FloatArray,
+        speedKwPerSec: FloatArray,
         transitStrength: FloatArray,
         transitPrefix: FloatArray,
         arcBreakPrefix: IntArray,
@@ -678,7 +682,7 @@ class SyllableGlide(
         }
         if (!bestGlobal.isFinite()) return null
         return LatticeContext(
-            px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs,
+            px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs,
             step, nearKeys, straightUntil, relaxedStraightUntil, remMove, rem, bestGlobal,
         )
     }
@@ -733,6 +737,7 @@ class SyllableGlide(
         val px: FloatArray,
         val py: FloatArray,
         val pause: FloatArray,
+        val speedKwPerSec: FloatArray,
         val transitStrength: FloatArray,
         val transitPrefix: FloatArray,
         val arcBreakPrefix: IntArray,
@@ -752,12 +757,21 @@ class SyllableGlide(
         const val SYLLABLE_PRIOR = 0.6f
         const val PAUSE_BONUS = 0.22f
         /**
-         * 边跨过一个明显停留键的漏认罚，满停顿处取 [DWELL_SKIP_PENALTY]：少认一键省下约 0.67
-         * （键费 0.45 加落点距离项），罚 0.9 使 pause 高于 0.75 的停留都翻不过来。
+         * 明显停留的判据：时间戳可信，pause 比整笔中位速度慢到 [DWELL_PAUSE_THRESHOLD] 之上，
+         * 且该帧绝对速度不高于 [DWELL_MAX_SPEED] 键宽/秒。
+         *
+         * 只用相对降幅判不住：整笔都慢时相对值看不出停留，等间隔采样配不等步长时
+         * （短步长帧天然就比中位数慢）也会把一路快滑的帧当成停留，罚于是成片生效、搜索被拖慢。
+         * 绝对速度这道门限把「真停下」和「只是比同笔中位数慢」分开。
+         *
+         * [DWELL_MAX_SPEED] 取 4.6：目标用例停顿帧的绝对速度约 4.3 键宽/秒，快滑过境的门是 9，
+         * 取在两者之间、靠近真停留的一侧，真停住的那几帧都收得住，快滑帧一律不算；
          * [DWELL_PAUSE_THRESHOLD] 0.45 高于快滑过境的 0.32 与弯段转折的 0.40，普通减速不算停留。
+         * [DWELL_SKIP_PENALTY]：漏认一键省下约 0.67（键费 0.45 加落点距离项），罚 0.9 扣完仍留余量。
          */
         const val DWELL_SKIP_PENALTY = 0.9f
         const val DWELL_PAUSE_THRESHOLD = 0.45f
+        const val DWELL_MAX_SPEED = 4.6f
         const val STRAIGHT_TOLERANCE = 0.5f
         /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
         const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f
@@ -835,16 +849,17 @@ class SyllableGlide(
             val (px, py) = resampleByStep(xs, ys)
             val n = px.size
             val pause = FloatArray(n)
+            val speedKwPerSec = FloatArray(n)
             val transitStrength = FloatArray(n)
             val transitPrefix = FloatArray(n + 1)
             val arcBreakPrefix = IntArray(n + 1)
             if (ts == null || ts.size != xs.size || xs.size < 3 || n < 2) {
-                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+                return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             }
 
             val totalDtMs = ts.last() - ts.first()
             if (totalDtMs < 15L) {
-                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+                return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             }
 
             val segSpeed = FloatArray(xs.size - 1)
@@ -860,24 +875,23 @@ class SyllableGlide(
             }
             val sortedSpeeds = segSpeed.filter { it > 0f }.sorted()
             val medianSpeed = sortedSpeeds.getOrNull(sortedSpeeds.size / 2)
-                ?: return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+                ?: return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             val total = cumDist.last()
             if (medianSpeed <= 0f || total <= 0f) {
-                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+                return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             }
 
-            val rawSpeedKwPerSec = FloatArray(n)
             var origIdx = 0
             for (i in 0 until n) {
                 val targetD = total * i / max(1, n - 1)
                 while (origIdx < cumDist.size - 2 && cumDist[origIdx + 1] < targetD) origIdx++
                 val v = segSpeed[origIdx]
                 pause[i] = ((medianSpeed - v) / medianSpeed).coerceIn(0f, 1f)
-                rawSpeedKwPerSec[i] = v * 1000f
+                speedKwPerSec[i] = v * 1000f
             }
 
             if (!monotonic) {
-                return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
+                return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = false)
             }
 
             val step = total / max(1, n - 1)
@@ -901,7 +915,7 @@ class SyllableGlide(
                 val lo = max(0, i - 1)
                 val hi = min(n - 1, i + 1)
                 var speedSum = 0f
-                for (t in lo..hi) speedSum += rawSpeedKwPerSec[t]
+                for (t in lo..hi) speedSum += speedKwPerSec[t]
                 val speed = speedSum / (hi - lo + 1)
                 // 用 3 帧平滑速度算过境停顿，屏蔽 120Hz 触控单帧时间取整抖动，同时保留真实停留减速。
                 val sp = ((medianSpeed * 1000f - speed) / (medianSpeed * 1000f)).coerceIn(0f, 1f)
@@ -922,7 +936,7 @@ class SyllableGlide(
                 arcBreakPrefix[i + 1] = arcBreakPrefix[i] + if (isBreak) 1 else 0
             }
 
-            return ResampledKinematics(px, py, pause, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = true)
+            return ResampledKinematics(px, py, pause, speedKwPerSec, transitStrength, transitPrefix, arcBreakPrefix, hasTrustedTs = true)
         }
     }
 }

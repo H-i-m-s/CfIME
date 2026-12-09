@@ -434,7 +434,16 @@ fun CandidateBar(
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val showCompositionCancel = showCancelButton && state !is CandidateBarState.Idle && callbacks.onCancelInput != null
+    // 纯联想态（手写候选已经改成候选态，不再是联想；手写页那格要掉的也是手写候选，不是联想）。
+    val closesAssociation = state is CandidateBarState.AssociationOnly &&
+        !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
+    // 两个开关分开管（11-24 用户反馈：关掉取消键后联想就没办法关了）：「显示 ‹ 取消键」管打字时左边的「‹」，
+    // 「关联想用 ⊗」管联想时左边的 ⊗——取消键关着、⊗ 开着，联想时左边照样有 ⊗。两个都关时联想左边不放键；
+    // 取消键开着、⊗ 关着时联想左边仍是「‹」。
+    // 删字后换上的同音字候选不吃退格，必须留一个出口：取消键关着时左边也放 ⊗（见 [recoveryCross]），只影响这一排。
+    val recoveryCross = state is CandidateBarState.AssociationOnly && state.deletionRecovery && !showCancelButton
+    val showCompositionCancel = state !is CandidateBarState.Idle && callbacks.onCancelInput != null &&
+        (showCancelButton || (closesAssociation && (associationCancelCross || recoveryCross)))
     // 「默认」照上游 1.15.106：左「‹」取消（受「候选栏取消按钮」开关），右边 ▾/▴。
     // 「经典」（11-24 他定：把我 11-23 那套挪到这里）：左边不放「‹」，设置里也不给这个开关；
     // 打字时候选词右边依旧是 ▾/▴ 下拉展开，上屏完的联想词换成关闭键——点一下只关掉联想，键盘留着，
@@ -463,9 +472,6 @@ fun CandidateBar(
     // 手写页这一格清掉的是手写候选，读屏说法同左边的取消键。
     val associationCloseLabel =
         if (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) "取消输入" else "关闭联想"
-    // 纯联想态（手写候选已经改成候选态，不再是联想；手写页那格要掉的也是手写候选，不是联想）。
-    val closesAssociation = state is CandidateBarState.AssociationOnly &&
-        !(page is KeyboardPage.Main && page.type == MainType.HANDWRITING)
     // 「<」右边那 4dp：开了「候选滑到头回弹展开」、后面是候选行时算拉动区的一部分（11-21 平板上按在空白处拉不动）；
     // 开关关着时和 1.15.101 一样画在拉动区外面。
     val pullLeadingGap = if (swipeExpand && cancelAtLeft && autofillChips.isEmpty()) 4.dp else 0.dp
@@ -821,7 +827,7 @@ fun CandidateBar(
                 // 点旁边不会选到第一个候选，也不会落进取消输入或候选行的拉动区。
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             }
-            if (cancelAtLeft && closesAssociation && associationCancelCross) {
+            if (cancelAtLeft && closesAssociation && (associationCancelCross || recoveryCross)) {
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
                     modifier = Modifier.testTag("association-cancel-cross"), restingFill = edgeButtonFill,
                     slotWidth = edgeSlot, cornerRadius = edgeCorner, continuousPill = true) {

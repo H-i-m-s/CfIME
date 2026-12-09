@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
@@ -317,8 +319,10 @@ private fun rememberBottomLiftCursorModifier(
     val cursorUnitPx = rememberCursorUnitPx()
     val view = LocalView.current
     val rootView = view.rootView
+    // 「长按 1 秒进入选字」开着才给判定设时限；关着就一直等到横滑或松手。
+    val longPressSelect = prefs.bottomLiftCursorLongPressSelect
     return Modifier.testTag("bottom-lift-cursor").then(trackOrigin).pointerInput(
-        prefs.cursorStepDp, prefs.cursorSwipeLines, cursorUnitPx, excludedSideDp, measuredButtons
+        prefs.cursorStepDp, prefs.cursorSwipeLines, longPressSelect, cursorUnitPx, excludedSideDp, measuredButtons
     ) {
         val fallbackStepPx = prefs.cursorStepDp * cursorUnitPx
         val excludedSidePx = excludedSideDp.toPx()
@@ -341,26 +345,8 @@ private fun rememberBottomLiftCursorModifier(
             try {
                 // 先等：横着滑过 slop → 移光标；按满 [BOTTOM_LIFT_SELECT_MS] 没动 → 选字；
                 // 松手、被别人用掉、先竖着走 → 什么都不做。这里只判档，不画任何东西。
-                val decided = withTimeoutOrNull(BOTTOM_LIFT_SELECT_MS) {
-                    var result: BottomLiftPhase? = null
-                    while (result == null) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed || change.isConsumed) {
-                            result = BottomLiftPhase.IDLE
-                            break
-                        }
-                        val dx = change.position.x - down.position.x
-                        val dy = change.position.y - down.position.y
-                        // 先竖着走的不是移光标（比如从这里往上划），放手不管。
-                        if (abs(dy) > slop && abs(dy) > abs(dx)) result = BottomLiftPhase.IDLE
-                        else if (abs(dx) > slop) {
-                            change.consume()
-                            lastX = change.position.x
-                            result = BottomLiftPhase.CURSOR
-                        }
-                    }
-                    result
-                } ?: BottomLiftPhase.SELECT
+                // 关了「长按 1 秒进入选字」就没有这个时限，按住多久都只是等着。
+                val decided = awaitBottomLiftPhase(down, slop, longPressSelect) { lastX = it }
                 if (decided == BottomLiftPhase.IDLE) return@awaitEachGesture
                 started = decided
                 // 进哪一档振一下：移光标是轻的「哒」，进选字用长按那一下。按住期间没有进度提示，
@@ -388,6 +374,45 @@ private fun rememberBottomLiftCursorModifier(
             } finally {
                 if (started != BottomLiftPhase.IDLE) SpaceCursorShift.end()
             }
+        }
+    }
+}
+
+/**
+ * 按下之后先定下这一段手势走哪一档：横着滑过 [slop] → [BottomLiftPhase.CURSOR]，起滑那一点交给 [onCursorStart]
+ * （后面的位移从那里量）；松手、被别人用掉、先竖着走 → [BottomLiftPhase.IDLE]。
+ * [selectOnHold] 开着时，按满 [BOTTOM_LIFT_SELECT_MS] 没动 → [BottomLiftPhase.SELECT]；
+ * 关着就不设这个时限，一直等到横滑或松手，按住多久都还是等着。这里只判档，不画任何东西，也不振。
+ */
+private suspend fun AwaitPointerEventScope.awaitBottomLiftPhase(
+    down: PointerInputChange,
+    slop: Float,
+    selectOnHold: Boolean,
+    onCursorStart: (Float) -> Unit,
+): BottomLiftPhase {
+    if (!selectOnHold) return awaitCursorOrIdle(down, slop, onCursorStart)
+    return withTimeoutOrNull(BOTTOM_LIFT_SELECT_MS) { awaitCursorOrIdle(down, slop, onCursorStart) }
+        ?: BottomLiftPhase.SELECT
+}
+
+/** 等这一下的结果：横滑过 [slop] 算移光标，松手、被别人用掉、先竖着走都算无事发生。 */
+private suspend fun AwaitPointerEventScope.awaitCursorOrIdle(
+    down: PointerInputChange,
+    slop: Float,
+    onCursorStart: (Float) -> Unit,
+): BottomLiftPhase {
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+            ?: return BottomLiftPhase.IDLE
+        if (!change.pressed || change.isConsumed) return BottomLiftPhase.IDLE
+        val dx = change.position.x - down.position.x
+        val dy = change.position.y - down.position.y
+        // 先竖着走的不是移光标（比如从这里往上划），放手不管。
+        if (abs(dy) > slop && abs(dy) > abs(dx)) return BottomLiftPhase.IDLE
+        if (abs(dx) > slop) {
+            change.consume()
+            onCursorStart(change.position.x)
+            return BottomLiftPhase.CURSOR
         }
     }
 }

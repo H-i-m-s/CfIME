@@ -1259,6 +1259,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 }
                 com.kingzcheung.xime.settings.CustomKeyboardLayouts.REVISION -> schemaController.applyCustomLayouts()
                 com.kingzcheung.xime.settings.SpellingPatches.REVISION -> schemaController.applySpellingPatches()
+                // 换了形码表、或开关直接辅助：先把形码表备好，第一次打形码不用等读表。
+                AuxCodeController.AUTO_KEY, com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY ->
+                    inputCommands.submit { keyRouter.auxCode.prepareDirect(refresh = true) }
                 // 九键双拼的显示在引擎显示层换，下一次按键就用新设置；26 键随 REVISION 重新部署。
                 com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_RAW_PREEDIT_KEY -> {
                     rimeEngine.doublePinyinKeysPreedit = com.kingzcheung.xime.settings.SpellingPatches.doublePinyinRawPreedit(this)
@@ -4673,6 +4676,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         com.kingzcheung.xime.perf.StartupProbe.mark("弹出开始")
         com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowStart()
         super.onStartInputView(info, restarting)
+        // 辅助码开着就每次弹出重备一次形码表（收起期间可能换了方案或键盘），第一次打形码不用等读表。
+        if (SettingsPreferences.getPrefsPublic(this).getBoolean(AuxCodeController.AUTO_KEY, false))
+            inputCommands.submit { keyRouter.auxCode.prepareDirect(refresh = true) }
         // #404「打开键盘时退出英文」：每次弹出都查（收起再打开、回到应用时系统不一定再调 onStartInput）。
         EditorInputPreparation(this).leaveEnglishOnShow(restarting)
         // 收起后很快又弹出（游戏里一句一句发）：手写模型不卸载；已经卸载了而手写板开着，就趁弹出先在后台加载，

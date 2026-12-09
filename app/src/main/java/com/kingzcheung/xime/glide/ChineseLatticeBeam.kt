@@ -11,6 +11,7 @@ import kotlin.math.ln
 internal class ChineseWordTrie private constructor(
     private val children: Array<HashMap<Int, Int>?>,
     private val wordLmId: IntArray,
+    private val altWordLmId: IntArray,
     private val wordRankPrior: FloatArray,
     private val syllableCount: ByteArray,
     val syllableStrings: List<String>,
@@ -19,6 +20,10 @@ internal class ChineseWordTrie private constructor(
     fun hasWord(node: Int): Boolean = syllableCount[node] > 0
     fun hasChildren(node: Int): Boolean = children[node]?.isNotEmpty() == true
     fun lmId(node: Int): Int = wordLmId[node]
+
+    /** 同音节碰撞终点保留的第 2 高频词在模型里的编号；无第 2 词或建树时无模型时为 -1。 */
+    fun altLmId(node: Int): Int = altWordLmId[node]
+
     fun rankPrior(node: Int): Float = wordRankPrior[node]
     fun syllables(node: Int): Int = syllableCount[node].toInt()
 
@@ -35,12 +40,17 @@ internal class ChineseWordTrie private constructor(
         ): ChineseWordTrie {
             val childList = ArrayList<HashMap<Int, Int>?>(32768)
             val lmIds = ArrayList<Int>(32768)
+            val altRanks = ArrayList<Int>(32768)
+            // 代表词下标只用于建树时判断第 2 词是否与代表词同字面，建完即丢。
+            val primRanks = ArrayList<Int>(32768)
             val priors = ArrayList<Float>(32768)
             val counts = ArrayList<Byte>(32768)
 
             fun addNode(): Int {
                 childList.add(null)
                 lmIds.add(-1)
+                altRanks.add(-1)
+                primRanks.add(-1)
                 priors.add(1f)
                 counts.add(0)
                 return childList.size - 1
@@ -72,8 +82,13 @@ internal class ChineseWordTrie private constructor(
                 if (counts[node].toInt() == 0) {
                     val text = if (hasWords) words[rank] else ""
                     lmIds[node] = if (lm != null && text.isNotEmpty()) lm.id(text) else -1
+                    primRanks[node] = if (hasWords) rank else -1
                     priors[node] = (ln(rank + 2.0).toFloat() / logMax).coerceIn(0f, 1f)
                     counts[node] = syllables.size.toByte()
+                } else if (hasWords && altRanks[node] < 0 && words[rank].isNotEmpty()) {
+                    // 同音节碰撞终点额外保留第 2 高频词，供联合束按真实左文 Trigram 择优。
+                    val primRank = primRanks[node]
+                    if (primRank < 0 || words[primRank] != words[rank]) altRanks[node] = rank
                 }
             }
 
@@ -88,9 +103,16 @@ internal class ChineseWordTrie private constructor(
                 }
             }
 
+            // 第 2 词与代表词同口径在建树时解析完编号，搜索期间不再回查词典。
+            val altLmIds = IntArray(altRanks.size) { node ->
+                val rank = altRanks[node]
+                if (hasWords && rank >= 0 && lm != null) lm.id(words[rank]) else -1
+            }
+
             return ChineseWordTrie(
                 children = childList.toTypedArray(),
                 wordLmId = lmIds.toIntArray(),
+                altWordLmId = altLmIds,
                 wordRankPrior = priors.toFloatArray(),
                 syllableCount = counts.toByteArray(),
                 syllableStrings = syllableList,
@@ -118,11 +140,14 @@ internal object ChineseLatticeBeam {
     private const val MAX_PER_SLOT_NO_LM = 8
     private const val MAX_WORD_SPANS_PER_ORIGIN = 40
     private const val GLOBAL_PRUNE_SLACK = 5.5f
+    private const val LONG_STROKE_PRUNE_FRAME_THRESHOLD = 40
+    private const val LONG_STROKE_MAX_EXTRA_SLACK = 1.5f
 
     private class WordSpan(
         val endFrame: Int,
         val lastKey: Int,
         val wordLmId: Int,
+        val altWordLmId: Int,
         val wordRankPrior: Float,
         val syllableCount: Int,
         val geomCost: Float,
@@ -181,7 +206,11 @@ internal object ChineseLatticeBeam {
 
         val beam = Array<ArrayList<BeamState>?>(n) { null }
         val completed = ArrayList<BeamState>(beamWidth * 2)
-        val geomPruneLimit = ctx.bestGlobalCost + GLOBAL_PRUNE_SLACK
+        // 多圆角长句（>=40 帧）按轨迹长度温和放宽全局几何剪枝余量（5.5 -> 最多 7.0），短中句维持原 5.5。
+        val dynamicSlack = if (n >= LONG_STROKE_PRUNE_FRAME_THRESHOLD) {
+            GLOBAL_PRUNE_SLACK + ((n - LONG_STROKE_PRUNE_FRAME_THRESHOLD) / 40f).coerceAtMost(LONG_STROKE_MAX_EXTRA_SLACK)
+        } else GLOBAL_PRUNE_SLACK
+        val geomPruneLimit = ctx.bestGlobalCost + dynamicSlack
         val maxPerSlot = if (lm != null) MAX_PER_SLOT_LM else MAX_PER_SLOT_NO_LM
 
         // 按深度复用的起点转移原始数组缓冲，消除 Triple 装箱分配。
@@ -190,24 +219,36 @@ internal object ChineseLatticeBeam {
         val bufKeys = Array(maxDepth) { IntArray(64) }
         val bufCosts = Array(maxDepth) { FloatArray(64) }
 
-        fun wordLmCost(h2: Int, h1: Int, wid: Int, rankPrior: Float): Float {
+        fun selectBestWordLm(h2: Int, h1: Int, wid: Int, altWid: Int, rankPrior: Float): Pair<Int, Float> {
             if (lm == null) {
-                return NO_LM_WORD_BASE + NO_LM_WORD_PRIOR * rankPrior
+                return wid to (NO_LM_WORD_BASE + NO_LM_WORD_PRIOR * rankPrior)
             }
-            val negLogP = if (wid >= 0) {
+            var chosenWid = wid
+            var negLogP = if (wid >= 0) {
                 (-lm.trigram(h2, h1, wid)).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
             } else {
                 (OOV_NEG_LOGP - (1f - rankPrior) * 2.0).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
             }
-            return (negLogP * LM_COST_SCALE).toFloat()
+            if (altWid >= 0) {
+                val altNegLogP = (-lm.trigram(h2, h1, altWid)).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
+                if (altNegLogP + 0.05 < negLogP) {
+                    negLogP = altNegLogP
+                    chosenWid = altWid
+                }
+            }
+            return chosenWid to (negLogP * LM_COST_SCALE).toFloat()
         }
 
-        fun wordPriorEstimate(wid: Int, rankPrior: Float): Float {
+        fun wordPriorEstimate(wid: Int, altWid: Int, rankPrior: Float): Float {
             if (lm == null) return NO_LM_WORD_BASE + NO_LM_WORD_PRIOR * rankPrior
-            val negLogP = if (wid >= 0) {
+            var negLogP = if (wid >= 0) {
                 (-lm.unigram(wid)).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
             } else {
                 (OOV_NEG_LOGP - (1f - rankPrior) * 2.0).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
+            }
+            if (altWid >= 0) {
+                val altNeg = (-lm.unigram(altWid)).coerceIn(MIN_NEG_LOGP, MAX_NEG_LOGP)
+                if (altNeg < negLogP) negLogP = altNeg
             }
             return (negLogP * LM_COST_SCALE).toFloat()
         }
@@ -286,9 +327,10 @@ internal object ChineseLatticeBeam {
                         if (wordTrie.hasWord(nextNode) && (originKey < 0 || sp.endFrame > originFrame)) {
                             val spanCode = codeBuf.toString()
                             val wid = wordTrie.lmId(nextNode)
+                            val altWid = wordTrie.altLmId(nextNode)
                             val rPrior = wordTrie.rankPrior(nextNode)
                             // 按「累计几何 + 剩余下界 + 词先验」排名，避免短跨度挤掉完整多音节词。
-                            val rankCost = newGeom + remAfter + wordPriorEstimate(wid, rPrior)
+                            val rankCost = newGeom + remAfter + wordPriorEstimate(wid, altWid, rPrior)
                             val bucket = bestByEndCode.getOrPut(sp.endFrame) { HashMap(8) }
                             val old = bucket[spanCode]
                             if (old == null || newGeom < old.geomCost) {
@@ -296,6 +338,7 @@ internal object ChineseLatticeBeam {
                                     endFrame = sp.endFrame,
                                     lastKey = sp.lastKey,
                                     wordLmId = wid,
+                                    altWordLmId = altWid,
                                     wordRankPrior = rPrior,
                                     syllableCount = depth,
                                     geomCost = newGeom,
@@ -352,9 +395,9 @@ internal object ChineseLatticeBeam {
 
         val initialSpans = expandWordsFrom(0, -1, 0f)
         for (sp in initialSpans) {
-            val lCost = wordLmCost(h2Init, h1Init, sp.wordLmId, sp.wordRankPrior)
-            val nextH2 = if (sp.wordLmId >= 0) h1Init else -1
-            val nextH1 = sp.wordLmId
+            val (chosenWid, lCost) = selectBestWordLm(h2Init, h1Init, sp.wordLmId, sp.altWordLmId, sp.wordRankPrior)
+            val nextH2 = if (chosenWid >= 0) h1Init else -1
+            val nextH1 = chosenWid
             pushState(
                 sp.endFrame,
                 BeamState(sp.lastKey, nextH2, nextH1, sp.geomCost, lCost, sp.code),
@@ -382,9 +425,10 @@ internal object ChineseLatticeBeam {
                         val nextCodeLen = st.code.length + sp.code.length
                         if (nextCodeLen > GlideDecoder.MAX_SENTENCE_KEYS) continue
                         val nextGeom = st.geomCost + sp.geomCost
-                        val nextLm = st.lmCost + wordLmCost(st.h2, st.h1, sp.wordLmId, sp.wordRankPrior)
-                        val nextH2 = if (sp.wordLmId >= 0) st.h1 else -1
-                        val nextH1 = sp.wordLmId
+                        val (chosenWid, stepLm) = selectBestWordLm(st.h2, st.h1, sp.wordLmId, sp.altWordLmId, sp.wordRankPrior)
+                        val nextLm = st.lmCost + stepLm
+                        val nextH2 = if (chosenWid >= 0) st.h1 else -1
+                        val nextH1 = chosenWid
                         pushState(
                             sp.endFrame,
                             BeamState(sp.lastKey, nextH2, nextH1, nextGeom, nextLm, st.code + sp.code),

@@ -124,6 +124,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("greekLetters", 1)
     inputs.property("unicodeCodes", 2)
     inputs.property("doublePinyinSentences", 3)
+    inputs.property("doublePinyinCandidatePolicy", 1)
     inputs.property("shortcutOrder", 1)
     inputs.property("englishWordsDictionary", 2)
     inputs.file(file("src/main/assets/english_contractions.txt"))
@@ -437,14 +438,23 @@ val prepareChineseDictionaries by tasks.registering {
         shortcutOrder.copyTo(File(root, "lua/cyime_shortcut_order.lua"), overwrite = true)
         val dateLua = File(root, "lua/date_translator.lua")
         val timestampYield = "yield_cand(seg, string.format('%d', current_time))"
+        val dateEntry = "function M.func(input, seg, env)"
         val dateSource = dateLua.readText()
-        check(dateSource.split(timestampYield).size == 2) { "Upstream timestamp translator changed" }
-        dateLua.writeText(dateSource.replace(timestampYield, """
-            if env.engine.context:get_option('_cyime_datetime_off') then return end
+        check(dateSource.split(timestampYield).size == 2 && dateSource.split(dateEntry).size == 2) {
+            "Upstream date translator changed"
+        }
+        dateLua.writeText(dateSource.replace(dateEntry, "$dateEntry\n    if env.engine.context:get_option('_cyime_datetime_off') then return end")
+            .replace(timestampYield, """
             local stamp = Candidate('timestamp', seg.start, seg._end, string.format('%d', current_time), '时间戳')
             stamp.quality = 100
             yield(stamp)
         """.trimIndent().replace("\n", "\n        ")))
+        val lunarLua = File(root, "lua/lunar.lua")
+        val lunarEntry = "function lunar_translator.func( input, seg, env )"
+        val lunarSource = lunarLua.readText()
+        check(lunarSource.split(lunarEntry).size == 2) { "Upstream lunar translator changed" }
+        lunarLua.writeText(lunarSource.replace(lunarEntry,
+            "$lunarEntry\n    if env.engine.context:get_option('_cyime_datetime_off') then return end"))
         // Unicode 码（雾凇 26 键大写 U 加十六进制，U2603 → ☃）：至少 4 位才出字符，U2、U23 这类不会被空格换成控制符、#；
         // 「再打一位」的 16 个字只列手机字体有的：基本平面（U260 → ☀☁☂☃…）和表情（U1f60 → 😀😁😂…）；
         // 别的 5 位码（U2603 后面的扩展 B 汉字、U62fc 后面的未分配码位）手机上是方框，不列。
@@ -919,9 +929,13 @@ val prepareChineseDictionaries by tasks.registering {
             .lineSequence().filterNot { it.contains("- lua_filter@*long_word_filter") || it.contains("- lua_translator@*force_gc") }
             .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_shortcut_order", "    - lua_filter@*cyime_acronym_filter",
                 "    - lua_filter@*cyime_single_syllable", "    - lua_filter@*cyime_en_memory")
-                else if (it == "    - script_translator") sequenceOf(it, "    - lua_translator@*cyime_rare_chars") else sequenceOf(it) }
+                // 中英混输 (zhegefeaturemingtianreviewyixia → 这个feature明天review一下): the engine's cyime_mixed_input
+                // translator and cyime_mixed_order filter (librime_jni/mixed_input.cc), Rime option cyime_mixed_input,
+                // default off. The same two in double pinyin below and in the 14-key schemas (assets/rime_chinese).
+                else if (it == "    - script_translator") sequenceOf(it, "    - cyime_mixed_input",
+                    "    - lua_translator@*cyime_rare_chars") else sequenceOf(it) }
             .joinToString("\n")
-            .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n")
+            .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n    - cyime_mixed_order\n")
             // ü after n and l is typed v, as pinyin writes it (nv 女, lv 绿, nve 虐); nu and lu read only nu and lu.
             // From 11-03 to 12-01 nü and lü also read nu and lu as a fuzzy spelling, and since the fuzzy reading
             // counted as typed, nu showed 女 before 怒 努 and nuer 女儿 before 努尔 (26-key only).
@@ -975,7 +989,7 @@ val prepareChineseDictionaries by tasks.registering {
             // rule is always on, so without this a sentence typed with an accent is not readable in full and the pause
             // rebuilds nothing for it (14 keys: 85.6% -> 93.7% of such sentences kept). Built sentences through fuzzy
             // spellings keep a count of their own and pay this for each such syllable; -1 (unset) keeps them out.
-            "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+            "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
             "  model_sentences_fuzzy_penalty: 1\n" +
             "  spelling_penalty: 0\n  word_penalty: 8.0\n  correction_penalty: -9.2\n  whole_input_phrases: 16\n" +
             "  prefer_user_entries: true\n  ngram_model: t9_ngram\n" +
@@ -1062,7 +1076,7 @@ val prepareChineseDictionaries by tasks.registering {
             // With CyLM started while Rime builds its sentence most keys find it done; a key waits at most 6 ms.
             "  budget_ms: 6\n"
         check(baseSchema.contains("cyime_neighbor_correction: true"))
-        check(baseSchema.contains("    - lua_translator@*cyime_rare_chars\n")) {
+        check(baseSchema.contains("    - cyime_mixed_input\n    - lua_translator@*cyime_rare_chars\n")) {
             "Upstream rime_ice translator list changed"
         }
         // The 14-key and 注音 schemas (assets/rime_chinese) repeat these sentence rules; keep them the same list.
@@ -1173,9 +1187,77 @@ val prepareChineseDictionaries by tasks.registering {
         val flypyCnEn = "\ncn_en:\n  dictionary: \"\"\n  user_dict: en_dicts/cn_en_flypy\n  db_class: stabledb\n" +
             "  enable_completion: true\n  enable_sentence: false\n  initial_quality: 0.5\n"
         check(doublePinyin.readText().split(flypyCnEn).size == 2) { "Upstream double_pinyin_flypy cn_en changed" }
+        // 2026-12-04 他定（B站：小鹤 uu'yr'ig 没有 uu远程，「自己打的……下次并不会被记住」）：双拼的混合词表原来就是上面
+        // 雾凇的 cn_en_flypy（只读 stabledb），选过也不记，data/cyime_mixed_words.tsv 补的词也只进全拼。现在和全拼的
+        // cyime_cn_en 一样编成带用户词典的 cyime_cn_en_flypy：雾凇那份的词和码，加补的词（码按小鹤编），权重同全拼
+        // (mixedWeight)。stabledb 的条目自带 exp(weight) = 0.5（上面「total 1.0 / 2.1」），编译词典的条目只有
+        // exp(log 概率) ≈ 0，所以 initial_quality 1.6 → 2.1，和以前同一档；混合词之间改由语料权重排，选过的往前。
+        // 生成的双拼方案（首道、自然码……）由 DoublePinyinScheme.cnEnDict 按各自键位转一份 cyime_cn_en_<方案>。
+        val flypyCnEnDict = "cyime_cn_en_flypy"
         // 拆字配置在这里一并摘掉：withoutRadical 要求每处正好命中一次，所以只在这最后一次写盘时做一次。
         doublePinyin.writeText(withoutRadical("double_pinyin_flypy.schema.yaml",
-            doublePinyin.readText().replace(flypyCnEn, flypyCnEn.replace("initial_quality: 0.5", "initial_quality: 1.6"))))
+            doublePinyin.readText().replace(flypyCnEn,
+                "\ncn_en:\n  dictionary: $flypyCnEnDict\n  enable_user_dict: true\n" +
+                "  enable_completion: true\n  enable_sentence: false\n  initial_quality: 2.1\n")))
+        run {
+            // 全拼音节 → 小鹤双拼两键（零声母：单韵母双写 aa oo ee，两字母韵母照写，ang eng 写 ah eg）。
+            val flypyFinals = mapOf("iu" to "q", "ei" to "w", "uan" to "r", "van" to "r", "ue" to "t", "ve" to "t",
+                "un" to "y", "vn" to "y", "u" to "u", "i" to "i", "uo" to "o", "o" to "o", "ie" to "p", "a" to "a",
+                "ong" to "s", "iong" to "s", "ai" to "d", "en" to "f", "eng" to "g", "ang" to "h", "an" to "j",
+                "ing" to "k", "uai" to "k", "iang" to "l", "uang" to "l", "ou" to "z", "ia" to "x", "ua" to "x",
+                "ao" to "c", "ui" to "v", "v" to "v", "in" to "b", "iao" to "n", "ian" to "m", "e" to "e")
+            fun flypy(syllable: String): String? {
+                val zero = mapOf("a" to "aa", "o" to "oo", "e" to "ee", "ang" to "ah", "eng" to "eg")
+                if (syllable.first() in "aoe") return zero[syllable] ?: syllable.takeIf { it.length == 2 }
+                val initial = listOf("zh" to "v", "ch" to "i", "sh" to "u").firstOrNull { syllable.startsWith(it.first) }
+                val head = initial?.second ?: syllable.take(1)
+                val rest = syllable.drop(initial?.first?.length ?: 1)
+                return flypyFinals[rest]?.let { head + it }
+            }
+            // 补的词：字母照写（大小写同雾凇两行：照词里的写一行、全小写一行），汉字按它在全拼码里的读音转两键。
+            fun flypyCode(text: String, code: String): String? {
+                val points = text.codePoints().toArray()
+                fun walk(i: Int, at: Int): String? {
+                    if (i == points.size) return if (at == code.length) "" else null
+                    val c = points[i]
+                    if (c < 128 && Character.isLetter(c)) {
+                        if (at >= code.length || code[at] != Character.toLowerCase(c.toChar())) return null
+                        return walk(i + 1, at + 1)?.let { c.toChar() + it }
+                    }
+                    for (s in hanReadings[c].orEmpty().sortedByDescending { it.length })
+                        if (code.startsWith(s, at)) { val two = flypy(s) ?: continue; walk(i + 1, at + s.length)?.let { return two + it } }
+                    return null
+                }
+                return walk(0, 0)
+            }
+            val rows = linkedSetOf<String>()
+            File(root, "en_dicts/cn_en_flypy.txt").readLines().forEach { line ->
+                if (line.startsWith("#")) return@forEach
+                val f = line.split('\t')
+                if (f.size < 2 || f[0].isBlank() || f[1].isBlank()) return@forEach
+                rows.add(f[0] + "\t" + f[1] + "\t" + mixedWeight(f[0]))
+            }
+            val known = rows.map { it.substringBefore('\t') }.toSet()
+            for ((text, code) in extraMixed.map { it[0] to it[1] }) {
+                if (text in known || text.none { Character.isIdeographic(it.code) }) continue
+                val typed = flypyCode(text, code) ?: error("data/cyime_mixed_words.tsv: $text $code has no 小鹤 code")
+                for (variant in listOf(typed, typed.lowercase(java.util.Locale.ROOT)).distinct())
+                    rows.add(text + "\t" + variant + "\t" + mixedWeight(text))
+            }
+            check(rows.any { it.startsWith("B站\tbvj\t") } && rows.any { it.startsWith("UU远程\tuuyrig\t") }) {
+                "Double pinyin mixed words missing"
+            }
+            File(root, "$flypyCnEnDict.dict.yaml").writeText(
+                "# Generated from bundled rime-ice en_dicts/cn_en_flypy.txt and data/cyime_mixed_words.tsv.\n" +
+                "---\nname: $flypyCnEnDict\nversion: \"1\"\nsort: by_weight\n...\n" + rows.joinToString("\n", postfix = "\n"))
+            File(root, "$flypyCnEnDict.schema.yaml").writeText(
+                "# Internal compilation dependency, not a user-visible input mode.\n" +
+                "schema:\n  schema_id: $flypyCnEnDict\n  name: 双拼中英混合词依赖\n  version: \"1\"\n" +
+                "engine:\n  processors: [speller, selector, express_editor]\n  segmentors: [abc_segmentor]\n" +
+                "  translators: [table_translator]\n" +
+                "speller:\n  alphabet: \"zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA\"\n  algebra: []\n" +
+                "translator:\n  dictionary: $flypyCnEnDict\n  enable_completion: true\n  enable_sentence: false\n")
+        }
         // enable_correction: upstream flypy has no such line, so the replace below never applied and double pinyin had
         // no corrector at all. With it on, the keyboard decides: 双拼邻键纠错 on sends its layout (full correction), off
         // sends it marked "~;" so only a pair that spells nothing is corrected (wp for wo had no candidate at all).
@@ -1204,13 +1286,15 @@ val prepareChineseDictionaries by tasks.registering {
             "  max_sentences: 32\n  sentence_cutoff_threshold: 100\n" +
             "  sentence_word_homophones: 2\n  sentence_word_max_syllables: 4\n  sentence_other_prefixes: 4\n" +
             "  sentence_near_homophone_margin: 3.5\n  sentence_short_max_sentences: 32\n")
-            .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n")
+            .replace("  filters:\n", "  filters:\n    - cyime_candidate_policy\n    - cyime_mixed_order\n")
             // No force_gc translator, as in full pinyin above.
             .also { check(it.contains("\n    - lua_translator@*force_gc")) { "Upstream double_pinyin_flypy translator list changed" } }
             .also { check(it.contains("\n    - lua_filter@*autocap_filter")) { "Upstream double_pinyin_flypy filter list changed" } }
             // English memory as in full pinyin (11-25 他：双拼里打过的 Abc123 也要能补全): the letters typed are the word's.
             .lineSequence().filterNot { it.contains("- lua_translator@*force_gc") }
-            .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_en_memory") else sequenceOf(it) }
+            .flatMap { if (it.contains("- lua_filter@*autocap_filter")) sequenceOf(it, "    - lua_filter@*cyime_en_memory")
+                // 中英混输 as in full pinyin above.
+                else if (it == "    - script_translator") sequenceOf(it, "    - cyime_mixed_input") else sequenceOf(it) }
             .joinToString("\n")
             .let { withUserPhraseForms(withGreekLetters(withChemicalFormulas(withSymbolNames(withDatetimeHints(it))))) }
             // 生僻字 also for double pinyin (GitHub #72, same default-off switch): the Lua translator maps the two keys
@@ -1226,7 +1310,13 @@ val prepareChineseDictionaries by tasks.registering {
                     "\ncyime_rare_double_pinyin: true\n" +
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
-                    "  menu_prefixes: 3\n"
+                    "  menu_prefixes: 3\n" +
+                    // 2026-12-04 停顿后让词组模型自己再拼句，同全拼（上面 26 键 t9 段）；拼句设置值同 26 键。云端 3ec5d6b + v10d：
+                    // tune 双拼 2153 句首选 1666 → 1680（修好 14、改坏 0）。每个键的候选和耗时不变。
+                    "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+                    "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n  dictionary_beam: 64\n  sentence_beam: 8\n" +
+                    "  result_budget: 12\n  spelling_penalty: 0\n  word_penalty: 8.0\n  whole_input_phrases: 16\n" +
+                    "  prefer_user_entries: true\n  ngram_dictionary_prior: 0.02\n  reading_table: cyime_readings\n"
             })
         // Double pinyin after a pause (2026-11-16): one key left out, a key pressed twice, two keys swapped. A helper
         // prism spells every two-key code those ways as well; it is read only after a pause, and candidate_policy.cc
@@ -1246,7 +1336,8 @@ val prepareChineseDictionaries by tasks.registering {
             "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n  algebra:\n" + flypyAlgebra +
             listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").joinToString("") { "    - fuzz/^([a-z])([a-z])\$/$it/\n" })
         check(doublePinyin.readText().split("  dependencies:\n").size == 2) { "Upstream double_pinyin_flypy dependencies changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n") +
+        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n    - $flypyCnEnDict\n") +
+            "\ncyime:\n  candidate_policy: true\n" +
             "\ncyime_omission_schema: $pauseId\n\ncyime_pause_correction:\n  margin: 3.0\n  max_keys: 24\n")
         // 14-key full pinyin after a pause (2026-11-20, 九键14键纠错方案 A): 14 keys had no correction at all. The input
         // is merged keys (QETUOADGJZCB, l and m alone), so this prism spells every syllable with merged keys only and

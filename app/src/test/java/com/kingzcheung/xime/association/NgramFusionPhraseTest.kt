@@ -164,18 +164,18 @@ class NgramFusionPhraseTest {
                 manager.clearCommittedText()
                 for (word in words) {
                     manager.appendCommittedText(word)
-                    manager.recordInput(word)
+                    manager.noteCommitted(word)
                 }
             }
             repeat(8) { type("公司", "明天", "开会") }
             repeat(2) { type("学校", "明天", "放假") }
             manager.clearCommittedText()
             manager.committedToEditor("公司", "昨天公司")
-            manager.recordInput("公司")
+            manager.noteCommitted("公司")
             manager.committedToEditor("明天", "昨天公司明天")
-            manager.recordInput("明天")
+            manager.noteCommitted("明天")
             manager.committedToEditor("出发", "今天公司明天出发")
-            manager.recordInput("出发")
+            manager.noteCommitted("出发")
             val learned = AssociationManager.learningData(app).phrases
             assertFalse(learned.any { it.text == "出发" })
             assertTrue(PersonalContinuation("明天", "开会", 8) in learned)
@@ -201,9 +201,9 @@ class NgramFusionPhraseTest {
             kotlinx.coroutines.coroutineScope {
                 val manager = PredictionManager(app, this, {})
                 manager.appendCommittedText("智能")
-                manager.recordInput("智能")
+                manager.noteCommitted("智能")
                 manager.appendCommittedText("联想")
-                manager.recordInput("联想")
+                manager.noteCommitted("联想")
                 manager.clearCommittedText()
             }
             assertEquals(listOf(PersonalContinuation("智能", "联想", 1)), AssociationManager.learningData(app).phrases)
@@ -219,14 +219,14 @@ class NgramFusionPhraseTest {
         try {
             val manager = PredictionManager(app, this, {})
             manager.appendCommittedText("明天")
-            manager.recordInput("明天")
+            manager.noteCommitted("明天")
             manager.clearCommittedText()
             // 新框里本来就写着「明天」，宿主在上屏后返回完整的光标前内容。
             manager.replaceCommittedText("明天开会")
-            manager.recordInput("开会")
+            manager.noteCommitted("开会")
             assertTrue(AssociationManager.learningData(app).trigrams.isEmpty())
             manager.appendCommittedText("讨论")
-            manager.recordInput("讨论")
+            manager.noteCommitted("讨论")
             assertEquals(listOf(PersonalContinuation("开会", "讨论", 1)), AssociationManager.learningData(app).phrases)
         } finally {
             AssociationManager.saveUserData()
@@ -242,7 +242,7 @@ class NgramFusionPhraseTest {
             val manager = PredictionManager(app, this, {})
             fun type(text: String) {
                 manager.appendCommittedText(text)
-                manager.recordInput(text)
+                manager.noteCommitted(text)
             }
             IncognitoState.manual = true
             type("私密")

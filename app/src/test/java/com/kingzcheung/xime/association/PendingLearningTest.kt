@@ -97,7 +97,7 @@ class PendingLearningTest {
 
     @Test fun missingInputMeansNoJudging() {
         val queue = PendingLearning()
-        queue.enqueue(Entry("明天"), "明天")
+        queue.enqueue(Entry("明天", emptyList()), "明天")
         assertTrue(queue.discardMissing(null).isEmpty())
         assertTrue(queue.discardMissing("").isEmpty())
         assertEquals(1, queue.size)
@@ -114,7 +114,7 @@ class PendingLearningTest {
     @Test fun entriesWithoutTextAreNeverJudged() {
         val queue = PendingLearning()
         // 这次上屏根本没有文字（纯符号）：位置无从谈起，任何核对都保留。
-        queue.enqueue(Entry("", LearningCall.Boundary(prefix = "明天", committed = "。")), null)
+        queue.enqueue(Entry("", listOf(LearningCall.Boundary(prefix = "明天", committed = "。"))), null)
         assertTrue(queue.discardMissing("别的内容").isEmpty())
         assertEquals(1, queue.size)
     }

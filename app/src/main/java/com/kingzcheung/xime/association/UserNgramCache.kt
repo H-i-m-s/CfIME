@@ -90,9 +90,13 @@ class UserNgramCache(context: Context) {
      *
      * [withinCommit] 是这次上屏内部切出来的词对（「明天开会」→ 明天/开会），[wordContext] 是核对过的词组上文
      * （上上个词接上一个词，如「明天开会」），两者都由调用方用成词判定算好再传进来，默认都不记。
+     *
+     * [wholeWordAllowed] 是「这次上屏的整段能不能当一个词记」：词表可用时只认词表认得的整段，不可用时调用方传真、
+     * 不额外限制。它只管 [previousCommit] 与 [wordContext] 这两条整段记录，[withinCommit] 与字级接续不受影响。
      */
     fun recordInput(text: String, preceding: String = "", previousCommit: String = "",
-                    withinCommit: List<Pair<String, String>> = emptyList(), wordContext: String = "") {
+                    withinCommit: List<Pair<String, String>> = emptyList(), wordContext: String = "",
+                    wholeWordAllowed: Boolean = true) {
         val tokens = segments(text)
         if (tokens.none(String::isNotEmpty)) return
         // 先截最后两个字再切：这两个字里本身就带边界，切出来的空段留着当边界用。
@@ -108,9 +112,12 @@ class UserNgramCache(context: Context) {
                 insertSequence(bigramTrie, listOf(all[i - 1], all[i]))
                 if (i >= 2) insertSequence(trigramTrie, listOf(all[i - 2], all[i - 1], all[i]))
             }
-            if (TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
+            // 整段确实是词才记：一次上屏的是一整句时，记成「前一词 → 整段」等于给联想挖了个坑。
+            if (wholeWordAllowed && TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
             // 词组上文与这次上屏都成词才记：接续表里不会混进「明天开」这种半截词组。
-            if (wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) phrases.record(wordContext, text)
+            if (wholeWordAllowed && wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) {
+                phrases.record(wordContext, text)
+            }
             withinCommit.forEach { (left, right) -> phrases.record(left, right) }
             dirty = true
             // 每次保存都要把全部学习条目（上限 10 万＋10 万条）重新编码、整份写盘，原来每次上屏停顿 0.5 秒就写一次，

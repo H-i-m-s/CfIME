@@ -173,6 +173,9 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val cleanWord = cleanChineseWord(nextWord)
         if (cleanWord.isEmpty() || weight <= 0f) return
+        // 一次上屏的整段只有词表认得它时才当一个词记：认不出就不写，连惩罚表也不动。
+        // 判定为空表示没有词表（或引擎已放掉），此时照旧记，免得词表读不出来的环境把这条学习整个停掉。
+        if (wordJudge?.invoke(cleanWord) == false) return
         val contexts = wordContexts(contextText)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()

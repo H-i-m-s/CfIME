@@ -101,9 +101,16 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     /** 把词交给成词判定，问它认不认识。 */
     private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
 
+    /**
+     * 一次上屏的整段算不算一个词：词表可用时只认词表认得的（[typedWordLookup] 已经把词长限在 2～4 字，
+     * 更长的整句必然认不出）；词表不可用时它认不出、也没有判别力，不额外限制，
+     * 免得词表读不出来的环境把词对学习整个停掉。
+     */
+    private fun wholeWordAllowed(text: String): Boolean = !learningLexicon.isUsable || typedWordLookup(text)
+
     fun recordUserInput(text: String, preceding: String = "", previousCommit: String = "", wordContext: String = "") {
         userNgramCache.recordInput(text, preceding, previousCommit,
-            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext)
+            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext, wholeWordAllowed(text))
     }
 
     fun recordUserBoundary(prefix: String, committed: String) {

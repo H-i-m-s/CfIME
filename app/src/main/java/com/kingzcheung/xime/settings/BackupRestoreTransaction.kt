@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.settings
 
+import com.kingzcheung.xime.association.PersonalAssociationBooster
 import java.io.File
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -137,6 +138,9 @@ internal object BackupRestoreTransaction {
                 }
                 throw failure
             }
+            // 三张联想表可能刚被整包备份整个覆盖（旧版本写下的条目里可能有整段当词的）：文件真正写完、
+            // 不再回滚之后，让一次性清理的标记与已装载的内存状态一起失效，下次装载重读、重清一遍。
+            PersonalAssociationBooster.invalidateLongWordPrune(filesDir)
             return Result.success(Unit)
         } catch (failure: Exception) {
             return Result.failure(failure)

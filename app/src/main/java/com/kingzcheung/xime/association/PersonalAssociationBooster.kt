@@ -17,6 +17,8 @@ object PersonalAssociationBooster {
     private const val BOOSTS_FILE = "personal_assoc_boosts.tsv"
     private const val PENALTIES_FILE = "personal_assoc_penalties.tsv"
     private const val BLOCKS_FILE = "personal_assoc_blocks.tsv"
+    /** 一次性清理「整段当词」记录的标记：和三个表放在同一个目录，写过之后装载不再扫。 */
+    private const val LONG_WORD_PRUNE_MARKER = "personal_assoc_long_words_pruned"
     private const val MAX_BOOSTS = 4000
     private const val MAX_PENALTIES = 1500
     private const val MAX_BLOCKS = 1500
@@ -115,6 +117,21 @@ object PersonalAssociationBooster {
         loadEntries(File(dir, BLOCKS_FILE), blocks, blocksByCtx, filterSingleCharLongWord = true)
         // 读一次就按当时的时刻算一次残余强度：长期没再触发的屏蔽在这里丢掉，误触会自己消失。
         if (pruneBlocksLocked(System.currentTimeMillis())) saveEntries(File(dir, BLOCKS_FILE), blocks)
+        // 旧规则留下的「整段当词」记录清一次，标记写下之后不再扫。
+        pruneLongWordsLocked(dir)
+    }
+
+    /**
+     * 让一次性清理重新跑一遍：恢复进来的数据按当前规则应当重清一遍。
+     * 除了删标记，还把已装载目录置空——只删标记的话，表已经在内存里时装载会提前返回，
+     * 清理就被押在键盘收起那个时序上；置空之后下一次装载一定重新读盘。三张表每次改动都即写即落盘，
+     * 内存与盘一致，这里丢掉内存不会丢数据。于是恢复后的第一份数据是「读进来 → 删掉超长词 → 落盘」之后的，
+     * 用户看到的就是清理过的。
+     */
+    @Synchronized
+    fun invalidateLongWordPrune(dir: File) {
+        File(dir, LONG_WORD_PRUNE_MARKER).delete()
+        loadedDir = null
     }
 
     /** 装上取上文切词用的成词判定。词表换了要重新装，不再可用时用 [clearWordJudge]。 */
@@ -695,6 +712,42 @@ object PersonalAssociationBooster {
             if (entry.score * writeHalfLifeDecay(entry.lastUsedMs, nowMs) < MIN_BLOCK_STRENGTH) {
                 iter.remove()
                 removeFromIndexLocked(blocksByCtx, entry)
+                removed = true
+            }
+        }
+        return removed
+    }
+
+    /**
+     * 一次性清掉旧规则留下的「整段当词」记录：词表最长四个字，五个汉字以上的条目一定是整句被当成一个词记下的。
+     * 三张表（加成、惩罚、屏蔽）都扫，只按词长判；字级接合、词组接续表、词库都不动。
+     * 和装载同一把锁：在 [ensureLoaded] 里、三张表读完之后跑；删完和装载里其它清理一样走 saveEntries 落盘。
+     * 标记文件写完就不再跑第二次，下次装载连扫都不扫。
+     */
+    private fun pruneLongWordsLocked(dir: File) {
+        val marker = File(dir, LONG_WORD_PRUNE_MARKER)
+        if (marker.exists()) return
+        val boostsChanged = dropLongWordsLocked(boosts, boostsByCtx)
+        val penaltiesChanged = dropLongWordsLocked(penalties, penaltiesByCtx)
+        val blocksChanged = dropLongWordsLocked(blocks, blocksByCtx)
+        if (boostsChanged) saveEntries(File(dir, BOOSTS_FILE), boosts)
+        if (penaltiesChanged) saveEntries(File(dir, PENALTIES_FILE), penalties)
+        if (blocksChanged) saveEntries(File(dir, BLOCKS_FILE), blocks)
+        runCatching { marker.writeText("1") }
+    }
+
+    /** 词长超过词表上限的条目一定是整段被当成了一个词：按词长删，不看分数与上文。 */
+    private fun dropLongWordsLocked(
+        map: LinkedHashMap<String, Entry>,
+        byCtx: HashMap<String, ArrayList<Entry>>,
+    ): Boolean {
+        var removed = false
+        val iter = map.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next().value
+            if (entry.word.length > WordContinuationTable.MAX_CONTEXT_LENGTH) {
+                iter.remove()
+                removeFromIndexLocked(byCtx, entry)
                 removed = true
             }
         }

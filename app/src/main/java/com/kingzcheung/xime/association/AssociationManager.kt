@@ -110,6 +110,8 @@ object AssociationManager {
         val cache = learningCache(ctx)
         cache.initialize()
         cache.importData(data, merge)
+        // 恢复进来的数据按当前规则应当重清一遍：让一次性清理的标记失效，下次装载重跑。
+        PersonalAssociationBooster.invalidateLongWordPrune(appFilesDir(ctx))
     }
     
     /**

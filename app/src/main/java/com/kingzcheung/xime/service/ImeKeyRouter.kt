@@ -4045,17 +4045,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /**
      * uU 入口的三条非引擎前提：不在拆字模式里、不是英文态、当前是中文方案。
      * 三条都在调用线程直接读界面状态，不碰引擎。
+     *
+     * 不看工具栏上有没有「拆字」：那一枚是进入模式的另一个入口，不是这个功能要不要的开关。
+     * 早先要求它在工具栏里才接管，结果把按钮拖走的人连 uU／u'u 一起哑掉：想要功能、
+     * 只是不想让按钮占位置，被当成了不要功能。三个入口只看眼下在不在打字、方案是不是中文。
      */
     private fun radicalLookupEntryReady(): Boolean {
         // 已经在拆字里：Shift+u 是往编码上追加一个 u，不能再进一次。
         if (radicalLookup.isActive) return false
-        // 工具栏里没有「拆字」按钮就不接管：用户把它移走，等于明说不要这个功能，
-        // 留给他自由输入大写 U（例如拼英文缩写）。按钮默认在工具栏上，正常用户不受影响。
-        if (com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id !in
-            com.kingzcheung.xime.settings.SettingsPreferences.getToolbarButtons(service)
-        ) {
-            return false
-        }
         val state = service.uiState.value
         return !state.isAsciiMode &&
             state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE

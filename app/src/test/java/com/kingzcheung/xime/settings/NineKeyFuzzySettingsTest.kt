@@ -115,8 +115,8 @@ class NineKeyFuzzySettingsTest {
             assertFalse(file.name, text.contains("derive/^sh/s/"))
             assertFalse(file.name, text.contains("/^n/l/"))
         }
-        // 上游口径：九键这一段仍写同权 derive（derive/^(shu)$/ⓢⓤ/），不写降权的 fuzz。
-        assertTrue(full.readText().lastIndexOf("fuzz/^sh/s/") > full.readText().indexOf("derive/[wxyz]/9/"))
+        // 近音那一段（derive/^(shu)$/ⓢⓤ/）排在数字映射之后：只有点选读音传入字母时才查近音。
+        assertTrue(full.readText().indexOf("derive/^(shu)$/ⓢⓤ/") > full.readText().indexOf("derive/[wxyz]/9/"))
         // 26 键的全拼方案不受这个开关影响（26 键写降权的 fuzz）。
         val qwerty = File(dir, "rime_ice.custom.yaml").readText()
         assertEquals(1, Regex(Regex.escape("fuzz/^sh/s/")).findAll(qwerty).count())
@@ -125,8 +125,8 @@ class NineKeyFuzzySettingsTest {
         SpellingPatches.setFuzzyT9Digits(app, false)
         assertTrue(SpellingPatches.sync(app, dir))
         assertFalse(full.readText().substringBefore("derive/[abc]/2/").contains("/^sh/s/"))
-        // 上游口径：关九键数字模糊后剩下的是 derive/^(shu)$/ⓢⓤ/，不是 fuzz/^sh/s/。
-        assertTrue(full.readText().contains("fuzz/^sh/s/"))
+        // 关九键数字模糊后剩下的是近音那一段的 derive/^(shu)$/ⓢⓤ/，不是降权的 fuzz/^sh/s/。
+        assertTrue(full.readText().contains("derive/^(shu)$/ⓢⓤ/"))
         SpellingPatches.setFuzzy(app, SpellingPatches.Fuzzy.S, false)
     }
 

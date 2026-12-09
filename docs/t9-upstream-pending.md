@@ -90,7 +90,7 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 - 做法建议：不搬上游的函数，把「什么时候换成辅键」的判断写进左列现有那一格（判据：`LocalKeyboardInputPreferences.auxCodeEnabled`、非英文、`AuxCodeController.layoutSupports(...)`、候选状态里正在组字）。
 - 能不能独立做：能，但要动左列，单独一单。
 
-### 10. 右列整块抽成 `T9ActionColumn`（1 块，186 行）
+### 10. 右列整块抽成 `T9RightColumn`（1 块，186 行）
 
 - 上游做了什么：把右列（退格/重输/确定）整块抽成函数，理由是 `T9KeyboardContent` 的寄存器逼近 R8 的 256 上限（上游注释写到 253）。
 - 冲突点：今天的拆分已经做了同一件事（`T9RightColumn`）。

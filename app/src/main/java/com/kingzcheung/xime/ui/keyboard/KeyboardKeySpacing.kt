@@ -96,41 +96,50 @@ internal fun KeyboardKeySpacingScope(
     content: @Composable (Modifier) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
+        // 无间距键帽（见 KeyShape.isSeamless）：键区两侧与上下留白、逐键声明的缝都归零，键格紧贴。
+        val seamless = com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless
         val widened = widenKeys && applyGutter
         val basePolicy = if (widened) policy.widened() else policy
         // 不铺 gutter 时（嵌套面板/编辑盘）：不加键宽上限，度量按真实格宽算，
-        // 避免"按上限缩格"却又不把多出的宽度变成留白。
+        // 避免"按上限缩格"却又不把多出的宽度变成留白。无间距模式同样去掉两侧最小留白。
         val effectivePolicy = when {
             !applyGutter -> basePolicy.copy(maxKeyWidth = Float.MAX_VALUE, minGutter = 0f)
-            LocalKeyboardExplicitWidth.current -> basePolicy.copy(maxKeyWidth = Float.MAX_VALUE)
+            LocalKeyboardExplicitWidth.current -> basePolicy.copy(
+                maxKeyWidth = Float.MAX_VALUE,
+                minGutter = if (seamless) 0f else basePolicy.minGutter,
+            )
+            seamless -> basePolicy.copy(minGutter = 0f)
             else -> basePolicy
         }
-        // 调用方声明的 horizontalInset 是 gutter 下限；加宽按键时下限同样收到 WideKeysGutter。
-        val insetFloor = if (widened) minOf(horizontalInset.value, KeyVisualPolicy.WideKeysGutter)
-            else horizontalInset.value
+        // 调用方声明的 horizontalInset 是 gutter 下限；加宽按键时下限同样收到 WideKeysGutter；无间距模式清零。
+        val insetFloor = when {
+            seamless -> 0f
+            widened -> minOf(horizontalInset.value, KeyVisualPolicy.WideKeysGutter)
+            else -> horizontalInset.value
+        }
         val metrics = keyboardGridMetrics(
             policy = effectivePolicy,
             availableWidthDp = maxWidth.value,
             availableHeightDp = maxHeight.value,
             columns = columns,
             rows = rows,
-            verticalInsetDp = verticalInset.value,
+            verticalInsetDp = if (seamless) 0f else verticalInset.value,
             allowShrink = allowShrink,
             horizontalInsetDp = insetFloor,
             applyGutter = applyGutter,
             widthFraction = widthFraction,
-            growthSpacing = growthSpacing,
+            growthSpacing = if (seamless) (0f to 0f) else growthSpacing,
         )
         val bottomClearance = LocalFloatingBottomClearance.current
         val capInset = LocalFloatingKeyCapInset.current
         val outerScale = LocalFloatingContentScale.current
         if (bottomClearance != null && growthSpacing != null) {
             // 只有下面真正施加在整行外面的 padding 可以用来拖动；键帽内缩处仍是底排按键的触摸区。
-            val clearance = metrics.bottomSpaceDp + gridBottomMargin.value
-            val capPadding = resolvedKeyInset((growthSpacing.second ?: KeyVisualPolicy.DeclaredDefaultGap).dp, metrics.insetY)
+            val clearance = (if (seamless) 0f else metrics.bottomSpaceDp) + gridBottomMargin.value
+            val capPadding = if (seamless) 0.dp else resolvedKeyInset((growthSpacing.second ?: KeyVisualPolicy.DeclaredDefaultGap).dp, metrics.insetY)
             SideEffect {
                 bottomClearance.floatValue = clearance * outerScale
-                capInset?.floatValue = (capPadding.value + metrics.extraInsetY) * outerScale
+                capInset?.floatValue = (capPadding.value + if (seamless) 0f else metrics.extraInsetY) * outerScale
             }
             DisposableEffect(bottomClearance) {
                 onDispose { bottomClearance.floatValue = 0f; capInset?.floatValue = 0f }
@@ -145,8 +154,10 @@ internal fun KeyboardKeySpacingScope(
         ) {
             // 调用方声明的 horizontalInset 只作为 gutter 下限（历史参数：曾经只是公式预留）
             val gutter = metrics.gutterX
+            val topSpace = if (seamless) 0f else metrics.topSpaceDp
+            val bottomSpace = if (seamless) 0f else metrics.bottomSpaceDp
             content(Modifier.fillMaxSize().padding(start = gutter.dp, end = gutter.dp,
-                top = metrics.topSpaceDp.dp, bottom = metrics.bottomSpaceDp.dp))
+                top = topSpace.dp, bottom = bottomSpace.dp))
         }
     }
 }
@@ -160,6 +171,8 @@ internal fun KeyboardKeySpacingScope(
  */
 @Composable
 internal fun scaledKeyVisualPadding(padding: PaddingValues = LocalKeyVisualPadding.current): PaddingValues {
+    // 无间距键帽：布局声明的键帽内缩一律不施加，键帽画满整格（触摸区仍是整格）。
+    if (com.kingzcheung.xime.ui.theme.KeyShapes.current.isSeamless) return PaddingValues(0.dp)
     val metrics = LocalKeyboardKeyVisualMetrics.current
     val direction = LocalLayoutDirection.current
     return remember(padding, metrics, direction) {

@@ -199,7 +199,7 @@ fun KeyButton(
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)
@@ -783,7 +783,7 @@ fun SwipeableKeyButton(
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
-        if (shadowEnabled && !frostedGlass.enabled && !hexagonal) {
+        if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(resolvedBackground)
@@ -1149,7 +1149,7 @@ fun IconKeyButton(
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)
@@ -1304,7 +1304,7 @@ fun SwipeableIconKeyButton(
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)

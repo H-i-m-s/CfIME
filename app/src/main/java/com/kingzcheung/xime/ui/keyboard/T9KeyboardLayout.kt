@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -520,7 +521,7 @@ private fun T9KeyboardContent(
     val dragSpace = LocalKeyDragSpace.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val candidateShadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, keyBackgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(keyBackgroundColor)
@@ -655,6 +656,8 @@ private fun RowScope.T9LeftColumn(
                 .then(candidateShadowModifier)
                 .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                 .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                // 分割框：九键左栏候选面板算一个键格，同样在它内侧画一圈细线。
+                .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(keyTextColor)) else Modifier)
         ) {
             val showCandidates = controller.leftPanelState != T9InputController.LeftPanelState.IDLE
             // 同一个音节可能有多个切分，左栏只在对应的选项变化时重组。
@@ -1633,7 +1636,7 @@ internal fun ResetKey(
     val shape = RoundedCornerShape(KeyShapes.current.radius(shadowShapeRadius))
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)

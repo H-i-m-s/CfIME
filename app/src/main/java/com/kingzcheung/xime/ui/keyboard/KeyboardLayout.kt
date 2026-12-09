@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import com.kingzcheung.xime.ui.theme.keyDividerFrame
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.liquidGlassCap
@@ -2182,8 +2183,11 @@ fun KeyboardRowWithConfig(
         ?: keys.map { customLayout?.widths?.get(it) ?: letterKeySpan(it, weighted, evenMerged) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
     val totalWeight = spans.sum().coerceAtLeast(1f)
-    val startInset = edgeStartInset.coerceAtMost(maxWidth / 4)
-    val endInset = edgeEndInset.coerceAtMost(maxWidth / 4)
+    // 无间距键帽：行首行尾的留空归零（它既是键帽内缩，也算在键的宽度里；留着会让行首尾两个键变宽）。
+    // 蜂窝布局的六边形靠这半格错位，不改。
+    val seamless = KeyShapes.current.isSeamless && !LocalHoneycombKeys.current
+    val startInset = if (seamless) 0.dp else edgeStartInset.coerceAtMost(maxWidth / 4)
+    val endInset = if (seamless) 0.dp else edgeEndInset.coerceAtMost(maxWidth / 4)
     val gap = if (splitAt in 0..keys.size) splitGap.coerceAtMost(maxWidth) else 0.dp
     val unitWidth = (maxWidth - startInset - endInset - gap) / totalWeight
     // 没打开或不适用时原样返回：键、缝宽、行尾留白都不变。
@@ -2377,7 +2381,7 @@ internal fun ShiftCapsKeyButton(
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
     val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadowElevation.toPx() }
             val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
             val color = crispShadowColor(backgroundColor)
@@ -2513,10 +2517,22 @@ internal fun ShiftCapsKeyButton(
             .padding(scaledKeyVisualPadding())
             // 键缝动效：Shift 自己按下不画线，只登记位置，大写出现时从它扩开。
             .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true))
-            .then(if (liquidCap) Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).background(colors.background), keyCornerRadius)
-                else (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
+            .then(when {
+                // 无框：不画材质描边（阴影已在 shadowModifier 里取消），只剩键底色。
+                KeyShapes.current.isBorderless ->
+                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                        .clip(keyClipShape).background(colors.background)
+                // 分割框：同样不画材质，改成每个键格内侧一圈细线。
+                KeyShapes.current.hasDividerFrame ->
+                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                        .clip(keyClipShape).background(colors.background)
+                        .keyDividerFrame(candidateDividerColor(
+                            com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
+                liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).background(colors.background), keyCornerRadius)
+                else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
                     .clip(keyClipShape)
-                    .background(colors.background).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)),
+                    .background(colors.background).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+            }),
         contentAlignment = Alignment.Center
     ) {
         // 空心箭头＝小写，实心＝下一个字母大写，实心加底横线＝大写锁定。

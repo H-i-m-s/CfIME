@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
+import com.kingzcheung.xime.ui.theme.KeyShapes
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.visualMaterial
 
@@ -359,8 +360,8 @@ internal fun EditorActionKey(
     val shadow = LocalEditorKeyShadow.current
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadow, density, background, plain, frostedGlass.enabled) {
-        if (shadow.enabled && !plain && !frostedGlass.enabled) {
+    val shadowModifier = remember(shadow, density, background, plain, frostedGlass.enabled, KeyShapes.current) {
+        if (shadow.enabled && !plain && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadow.elevation.toPx() }
             val cornerPx = with(density) { shadow.shapeRadius.toPx() }
             val color = crispShadowColor(background)

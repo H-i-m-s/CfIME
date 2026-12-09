@@ -42,10 +42,10 @@ class ExpressionPanelMemory {
      */
     var tabId = EXPRESSION_TAB_EMOJI
 
-    /** 内置两页各自停在哪个分类。-1 表示这一份还没记过，面板按自己的规矩（有最近使用就停在那里）开。
-     *  分类数可能因为插件增减而变化，用的时候按当前页数夹一次。 */
+    /** 表情页停在哪个分类。-1 表示这一份还没记过，面板按自己的规矩（有最近使用就停在那里）开。
+     *  分类数可能因为插件增减而变化，用的时候按当前页数夹一次。颜文字页停在哪儿存在偏好里（见
+     *  [com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiPage]），那次一页的名字随分类增减变了也认得。 */
     var emojiPage = -1
-    var kaomojiPage = -1
 
     private val emojiScroll = HashMap<Int, Pair<Int, Int>>()
     private val kaomojiScroll = HashMap<Int, Pair<Int, Int>>()
@@ -85,7 +85,6 @@ class ExpressionPanelMemory {
     fun reset() {
         tabId = EXPRESSION_TAB_EMOJI
         emojiPage = -1
-        kaomojiPage = -1
         emojiScroll.clear()
         kaomojiScroll.clear()
         pluginPages.clear()

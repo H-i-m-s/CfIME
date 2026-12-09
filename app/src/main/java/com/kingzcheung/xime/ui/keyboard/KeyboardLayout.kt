@@ -1589,9 +1589,11 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                 // 底排保留共用权重及逗号/地球等宽；宽屏实体字母错位不移动底排。
                 // 注音的底排同 26 键的比例（首行 11 键不是旧式布局）。
-                val bottom = letterKeyboardBottomRow(keyRows, fourteenKey || zhuyin)
-                // 空格左侧逗号、右侧句号；只开逗号时沿用原配置的逗号键。
                 val bottomPrefs = LocalKeyboardInputPreferences.current
+                // 「紧凑一行」：!@# 并入 123、不画语言切换键、空格居中加长；母开关关着时它存着也不生效。
+                val compactBottomRow = bottomPrefs.compactBottomRow
+                val bottom = letterKeyboardBottomRow(keyRows, fourteenKey || zhuyin, compact = compactBottomRow)
+                // 空格左侧逗号、右侧句号；只开逗号时沿用原配置的逗号键。
                 val commaOnLeft = bottomPrefs.qwertyCommaKey
                 val periodOnRight = bottomPrefs.qwertyPeriodKey
                 val punctuationFull = LocalKeyboardPunctuation.current?.full ?: !isAsciiMode
@@ -1657,14 +1659,17 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     if (isVoiceMode && !isVoiceSticky) {
                         DummyKeyButton(
                             backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
-                            modifier = Modifier.weight(bottom.mode * 2)
+                            modifier = Modifier.weight(bottom.mode * (if (compactBottomRow) 1 else 2))
                         )
                         if (commaOnLeft) DummyKeyButton(
                             backgroundColor = specialKeyBackgroundColor.copy(alpha = 0.5f),
                             modifier = Modifier.weight(bottom.punctuation)
                         )
                     } else {
-                        for (slot in com.kingzcheung.xime.keyboard.modeSlotOrder(numberRowPrefs.swapModeKeys)) {
+                        // 紧凑一行时 !@# 并入 123，只画一个模式键；按住照样当 Ctrl，见 allowMergedCtrlDrag。
+                        val modeSlots = if (compactBottomRow) listOf(2)
+                            else com.kingzcheung.xime.keyboard.modeSlotOrder(numberRowPrefs.swapModeKeys)
+                        for (slot in modeSlots) {
                             KeyboardModeKey(
                                 slot = slot, onKeyPress = onKeyPress,
                                 backgroundColor = specialKeyBackgroundColor,
@@ -1678,6 +1683,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onCtrlShortcut = { letter ->
                                     onGestureAction(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter))
                                 },
+                                allowMergedCtrlDrag = compactBottomRow,
                             )
                         }
 
@@ -1796,7 +1802,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                     // 分体时空格在中线处分成左右两块，两块都是完整的空格键。
                     val spaceParts = if (splitKeyboard) SplitKeyboardGeometry.spaceSplit(bottom, bottomSpaceWeight,
-                        bottom.mode * 2f + if (commaOnLeft) bottom.punctuation else 0f).toList()
+                        bottom.mode * (if (compactBottomRow) 1f else 2f) +
+                            if (commaOnLeft) bottom.punctuation else 0f).toList()
                         else listOf(bottomSpaceWeight)
                     spaceParts.forEachIndexed { part, spaceWeight ->
                         if (part > 0) SplitGapSpacer(3, splitGapDp)
@@ -1829,7 +1836,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                     // 中/英切换 + 回车（硬编码 + 配置驱动）
                     if (isVoiceMode && !isVoiceSticky) {
-                        DummyKeyButton(
+                        // 紧凑一行不给语言键留格（权重 0），也就不画占位。
+                        if (!compactBottomRow) DummyKeyButton(
                             backgroundColor = keyBackgroundColor.copy(alpha = 0.5f),
                             modifier = Modifier.weight(bottom.language)
                         )
@@ -1838,7 +1846,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             modifier = Modifier.weight(bottom.enter)
                         )
                     } else {
-                        // earth — 从配置读取
+                        // earth — 从配置读取（紧凑一行时不画键盘的语言切换键）
+                        if (!compactBottomRow) {
                         val k4KeyGesture = KeysConfigHelper.getKeyGesture("earth", isAsciiMode)
                         val k4TapAction = k4KeyGesture?.tap?.action
                         // 无 tap 手势配置时回退地球键默认语义：地球图标 + 中英切换。
@@ -1956,6 +1965,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
                             )
+                        }
                         }
 
                         // 回车 — 硬编码。按住 !@# 时另一根手指点回车、或从 !@# 拖到回车上松手：Ctrl+回车，发送（用户 11-03）。

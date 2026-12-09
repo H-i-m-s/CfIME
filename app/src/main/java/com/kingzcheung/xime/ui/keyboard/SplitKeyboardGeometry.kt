@@ -203,7 +203,7 @@ internal object SplitKeyboardGeometry {
     fun spaceSplit(
         bottom: QwertyBottomRowWeights,
         space: Float = bottom.space,
-        leftFixed: Float = bottom.mode * 2f + bottom.punctuation,
+        leftFixed: Float = bottom.mode * bottom.modeCount + bottom.punctuation,
     ): Pair<Float, Float> {
         val left = (bottom.total / 2f - leftFixed).coerceIn(space * 0.2f, space * 0.8f)
         return left to space - left

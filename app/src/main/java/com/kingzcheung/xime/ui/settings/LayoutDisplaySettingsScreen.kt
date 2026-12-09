@@ -1018,6 +1018,10 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
             .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true))
     }
+    var bottomLiftCompactBottomRow by remember(context) {
+        mutableStateOf(SettingsPreferences.getPrefsPublic(context)
+            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false))
+    }
     var bottomLiftLeftAction by remember(context) {
         mutableStateOf(BottomLiftAction.fromId(
             SettingsPreferences.getPrefsPublic(context)
@@ -1052,6 +1056,9 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             // 留白按钮的开关与左右功能可能在别处改（恢复备份、性能项），这一页跟着刷新。
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
                 bottomLiftActions = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true)
+            }
+            if (key == KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY) {
+                bottomLiftCompactBottomRow = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false)
             }
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY) {
                 bottomLiftLeftAction = BottomLiftAction.fromId(
@@ -1183,6 +1190,30 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
                         }
                     }
                     editor.apply()
+                },
+            )
+        }
+        HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp))
+        Row(Modifier.fillMaxWidth()
+            .settingsSearchAnchor("紧凑一行", bleed = 16.dp, bleedVertical = 6.dp)
+            .padding(start = 32.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("紧凑一行", style = MaterialTheme.typography.titleSmall)
+                Text("底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 它是上面那个开关的子项：母开关关着时不生效，写明原因（同其他被锁住的项）。
+                if (!bottomLiftActions) SettingsLockNote("打开「底部留白快捷按钮」后可用")
+            }
+            Switch(
+                checked = bottomLiftCompactBottomRow && bottomLiftActions,
+                enabled = bottomLiftActions,
+                colors = settingsSwitchColors(),
+                modifier = Modifier.testTag("bottom-lift-compact-bottom-row-switch"),
+                onCheckedChange = { enabled ->
+                    SettingsPreferences.getPrefsPublic(context).edit()
+                        .putBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, enabled)
+                        .apply()
+                    bottomLiftCompactBottomRow = enabled
                 },
             )
         }

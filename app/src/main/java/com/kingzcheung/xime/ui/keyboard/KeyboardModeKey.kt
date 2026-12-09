@@ -32,10 +32,13 @@ internal fun KeyboardModeKey(
     /** 26 键传入：符号键按住当 Ctrl，拖到字母上发 Ctrl+字母（用户 10-24）。 */
     ctrlTargets: ShiftSlideTargets? = null,
     onCtrlShortcut: ((Char) -> Unit)? = null,
+    /** 底排紧凑一行时 !@# 并入 123：合并后的 123 键照样按住当 Ctrl、拖到字母上发 Ctrl+字母。 */
+    allowMergedCtrlDrag: Boolean = false,
 ) {
     val target = modeSlotTarget(page, slot, LocalTextModeLabel.current)
     androidx.compose.runtime.CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-    if (ctrlTargets != null && onCtrlShortcut != null && target.action == "symbol") CtrlSymbolKeyButton(
+    if (ctrlTargets != null && onCtrlShortcut != null &&
+        (target.action == "symbol" || (allowMergedCtrlDrag && target.action == "number"))) CtrlSymbolKeyButton(
         text = target.label,
         targets = ctrlTargets,
         holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,

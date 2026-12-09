@@ -99,10 +99,16 @@ internal fun letterKeyboardColumns(rows: List<List<String>>, fourteenKey: Boolea
  * 底排一律用 26 键那套比例：符号、数字、标点、地球、回车的宽度和位置都和 26 键一样，「，」「。」照同一个开关，
  * 只有空格让位。以前第一排不是 10 个键的布局（乱序十七 6/6/5、俄语 11 键、自建的 6 列）还套 9 月以前的老比例，
  * 符号数字键和标点窄、空格长（用户 11-23：「跟我 26 键保持一致…中间空格给它缩短点」）。
+ * [compact] 是「底部留白快捷按钮 › 紧凑一行」真正生效时（见 [KeyboardInputPreferences.compactBottomRow]）：
+ * 换成合并模式键、不画语言键、空格居中加长的那一套，参数同 26 键（14 键与注音的底排也只让空格让位）。
  */
 @Suppress("UNUSED_PARAMETER")
-internal fun letterKeyboardBottomRow(rows: List<List<String>>, fourteenKey: Boolean): QwertyBottomRowWeights =
-    QwertyBottomRowWeights.Standard
+internal fun letterKeyboardBottomRow(
+    rows: List<List<String>>,
+    fourteenKey: Boolean,
+    compact: Boolean = false,
+): QwertyBottomRowWeights =
+    if (compact) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
 
 /**
  * 第一行一格的宽度（dp），给 xime.custom.yaml 的 geometry.middle_row_inset 当单位：

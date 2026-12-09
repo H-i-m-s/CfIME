@@ -231,6 +231,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("底部诊断", layouts, layoutPage("bottom_gap"), "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
         SettingsSearchEntry("底部留白快捷按钮", layouts, layoutPage("bottom_gap"),
             "底部留白 快捷按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义 开关"),
+        SettingsSearchEntry("紧凑一行", layouts, layoutPage("bottom_gap"),
+            "紧凑 一行 底排 单行 合并 123 !@# 符号 数字 语言切换键 隐藏 空格 加长 居中 省高度"),
         SettingsSearchEntry("底部留白左侧按钮功能", layouts, layoutPage("bottom_gap"),
             "底部留白 左侧按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
         SettingsSearchEntry("底部留白右侧按钮功能", layouts, layoutPage("bottom_gap"),

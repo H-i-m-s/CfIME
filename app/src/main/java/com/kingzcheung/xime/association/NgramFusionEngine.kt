@@ -81,6 +81,15 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             LearningLexicon.load(context, wordTable, baseModel?.let { it::hasTwoCharacterContext })
         }
         isInitialized = result || baseModel != null
+        // 个人联想取上文也走这套切词：装进去的是同一个判定，取上文与上屏学习切出来的词序列才不会两样。
+        // 装配不读盘，词表在上面已经读完。只装在真正立起来、词表也确实有东西的引擎上：
+        // 没装成时 AssociationManager 不会保存这个引擎，装上去等于让 booster 握着一份用不上的词表切词、
+        // 还回收不掉；词表全空时 knows 恒为假，切词只会退化成全单字，那比按字取法更碎。
+        if (isInitialized && learningLexicon.isUsable) {
+            PersonalAssociationBooster.installWordJudge(learningLexicon::knows)
+        } else {
+            PersonalAssociationBooster.clearWordJudge()
+        }
         return isInitialized
     }
     

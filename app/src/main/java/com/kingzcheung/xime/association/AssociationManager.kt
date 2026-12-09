@@ -215,6 +215,8 @@ object AssociationManager {
     @Synchronized fun release() {
         generation.incrementAndGet()
         fusionEngine = null
+        // 融合引擎连同它那份词表一起放掉，联想那边不能还握着旧词表切词。
+        PersonalAssociationBooster.clearWordJudge()
     }
 
     /**
@@ -225,6 +227,7 @@ object AssociationManager {
         generation.incrementAndGet()
         fusionEngine = null
         learningCache = null
+        PersonalAssociationBooster.clearWordJudge()
     }
 
 }

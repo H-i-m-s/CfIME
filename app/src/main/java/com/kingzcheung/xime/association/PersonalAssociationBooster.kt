@@ -1,7 +1,5 @@
 package com.kingzcheung.xime.association
 
-import com.kingzcheung.xime.glide.ChineseGlideContext
-import com.kingzcheung.xime.glide.ChineseSentenceGlideScorer
 import java.io.File
 import kotlin.math.ln
 import kotlin.math.max
@@ -95,6 +93,11 @@ object PersonalAssociationBooster {
     private val penaltiesByCtx = HashMap<String, ArrayList<Entry>>()
     private val blocksByCtx = HashMap<String, ArrayList<Entry>>()
     @Volatile private var recentPick: RecentPick? = null
+    /**
+     * 取上文切词用的成词判定，由 [NgramFusionEngine.initialize] 在词表读完之后装上（[LearningLexicon.knows]），
+     * 和上屏学习用的是同一个判定、同一套切法。为空表示此刻没有词表可用，[wordContexts] 退回按字取法。
+     */
+    @Volatile private var wordJudge: ((String) -> Boolean)? = null
 
     @Synchronized
     fun ensureLoaded(dir: File) {
@@ -114,13 +117,26 @@ object PersonalAssociationBooster {
         if (pruneBlocksLocked(System.currentTimeMillis())) saveEntries(File(dir, BLOCKS_FILE), blocks)
     }
 
+    /** 装上取上文切词用的成词判定。词表换了要重新装，不再可用时用 [clearWordJudge]。 */
+    @Synchronized
+    fun installWordJudge(judge: (String) -> Boolean) {
+        wordJudge = judge
+    }
+
+    /** 词表随融合引擎一起放掉时清掉判定，免得这里还握着一份已经作废的词表。 */
+    @Synchronized
+    fun clearWordJudge() {
+        wordJudge = null
+    }
+
     /**
-     * 键盘收起后释放：清空联想加分/降分/屏蔽的三张表和按上下文建的索引，下次 ensureLoaded 重新读盘。
-     * 只放内存，不删文件、不改磁盘。
+     * 键盘收起后释放：清空联想加分/降分/屏蔽的三张表、按上下文建的索引和切词判定，下次 ensureLoaded 重新读盘、
+     * 下次融合引擎初始化重新装判定。只放内存，不删文件、不改磁盘。
      */
     @Synchronized
     fun releaseMemory() {
         loadedDir = null
+        wordJudge = null
         boosts.clear()
         penalties.clear()
         blocks.clear()
@@ -157,7 +173,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val cleanWord = cleanChineseWord(nextWord)
         if (cleanWord.isEmpty() || weight <= 0f) return
-        val contexts = wordContexts(contextText, dir)
+        val contexts = wordContexts(contextText)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         var boostChanged = false
@@ -181,7 +197,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val cleanWord = cleanChineseWord(pickedWord)
         if (cleanWord.isEmpty()) return
-        val contexts = wordContexts(contextText, dir)
+        val contexts = wordContexts(contextText)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         val pickedRank = shownWords.indexOf(pickedWord)
@@ -213,7 +229,7 @@ object PersonalAssociationBooster {
         ensureLoaded(dir)
         val actual = cleanChineseWord(committedWord)
         if (actual.isEmpty()) return
-        val contexts = wordContexts(shownContext, dir)
+        val contexts = wordContexts(shownContext)
         if (contexts.isEmpty()) return
         val now = System.currentTimeMillis()
         val topShown = shownWords.asSequence()
@@ -251,7 +267,7 @@ object PersonalAssociationBooster {
             return
         }
         recentPick = null
-        val contexts = wordContexts(pick.context, dir)
+        val contexts = wordContexts(pick.context)
         if (contexts.isEmpty()) return
         var penaltyChanged = false
         for (ctx in contexts) {
@@ -284,7 +300,7 @@ object PersonalAssociationBooster {
         val now = System.currentTimeMillis()
         var boostChanged = false
         var penaltyChanged = false
-        val editContexts = wordContexts(prefix, dir)
+        val editContexts = wordContexts(prefix)
         for (ctx in editContexts) {
             if (cleanBad.isNotEmpty() && cleanBad != cleanGood) {
                 penaltyChanged = addPenaltyLocked(ctx, cleanBad, 2.0f, now) || penaltyChanged
@@ -352,7 +368,7 @@ object PersonalAssociationBooster {
     @Synchronized
     fun blockPair(dir: File, contextText: String, word: String): Boolean {
         if (!isPureChineseWord(word)) return false
-        val contexts = wordContexts(contextText, dir)
+        val contexts = wordContexts(contextText)
         if (contexts.isEmpty()) return false
         ensureLoaded(dir)
         val now = System.currentTimeMillis()
@@ -421,13 +437,13 @@ object PersonalAssociationBooster {
     /**
      * 这条搭配能不能「不再推荐」：能时返回弹窗要写的上文，不能时返回 null。
      * 取的是 [wordContexts] 里最长的那条——写进屏蔽表的键就是它，弹窗上写的必须与实际生效的对得上，
-     * 否则用户看到的和真正压下去的是两回事；没有模型时它就是按字取法里四字那条，与降级路径的写入一致。
-     * 不读联想表，只为切词取一次模型（模型缺失时按字取法不需要它）。
+     * 否则用户看到的和真正压下去的是两回事；没有词表时它就是按字取法里四字那条，与降级路径的写入一致。
+     * 不读盘、不读联想表：切词只用已经装好的判定。
      * [allowsAssociationWord] 挡掉的搭配在 [blockPair] 里一条都写不进去，这里同样返回 null：弹窗不给写不进去的搭配。
      */
-    fun blockableContext(dir: File, contextText: String, word: String): String? {
+    fun blockableContext(contextText: String, word: String): String? {
         if (!isPureChineseWord(word)) return null
-        val longest = wordContexts(contextText, dir).firstOrNull() ?: return null
+        val longest = wordContexts(contextText).firstOrNull() ?: return null
         return longest.takeIf { allowsAssociationWord(it.length, word.length) }
     }
 
@@ -447,7 +463,7 @@ object PersonalAssociationBooster {
     ) {
         ensureLoaded(dir)
         if (boosts.isEmpty() && penalties.isEmpty() && blocks.isEmpty()) return
-        val contexts = wordContexts(contextText, dir)
+        val contexts = wordContexts(contextText)
         if (contexts.isEmpty()) return
         val hasMultiCharTail = contexts.first().length >= 2
         val now = System.currentTimeMillis()
@@ -541,39 +557,31 @@ object PersonalAssociationBooster {
     }
 
     /**
-     * 按词取上文：把光标前末尾 [WORD_CONTEXT_CHARS] 个汉字交给本机已装好的整句模型切词
-     * （滑行、九键整句共用同一份 rime/t9_ngram.lm），再从尾部往前取 1、2、3 个词拼成三条上文，
-     * 顺序与按字取法一致：长 → 短，[applyToCandidates] 与 [blockableContext] 都依赖首条最长。
+     * 按词取上文：把光标前末尾 [WORD_CONTEXT_CHARS] 个汉字交给 [PersonalLearningData.segmentWords] 切词，
+     * 成词判定由 [installWordJudge] 装进来（与上屏学习同一份词表、同一套动态规划切法），
+     * 再从尾部往前取 1、2、3 个词拼成三条上文，顺序与按字取法一致：长 → 短，
+     * [applyToCandidates] 与 [blockableContext] 都依赖首条最长。
      *
-     * 为什么换成按词：「天」这种单字上文会同时命中「今天」「明天」「昨天」「聊天」，否掉一处会牵连别处；
+     * 为什么按词：「天」这种单字上文会同时命中「今天」「明天」「昨天」「聊天」，否掉一处会牵连别处；
      * 按词之后「明天」自成一条、「今天」是另一条，牵连范围正好就是这个词。而四字以上要求逐字相同的旧取法
      * 又让「明天开会」与「明儿开会」对不上，按词取能把后者归到同一档前文。
      * 词长就是拼接后的字数，权重仍走 [contextWeight] 那套阶梯，所以「明天」这条两字上文的压强与从前一样，
      * 变的只是它不再额外产生「天」那条单字记录。
      *
-     * 没有模型（设置里没下载整句模型、或文件读不出来）时退回 [charContexts] 的按字取法：
+     * 没有词表（判定还没装上、或装的时候词表读不出来）时退回 [charContexts] 的按字取法：
      * 返回空等于把整个个人反馈层关掉，那比粒度粗是严重得多的退化。
      *
      * 表里已有的记录是按字写的上文，切到按词之后查询键换了一套，旧记录不再匹配。这里不做迁移、不做格式转换：
      * 它们会随半衰期淡掉、再被装载与容量清理规则丢掉，失效是预期行为，不要再为「救回」旧键另写一套兼容取法。
      */
-    private fun wordContexts(contextText: String, dir: File): List<String> {
+    private fun wordContexts(contextText: String): List<String> {
         val tail = contextText.takeLastWhile(::isCjk).takeLast(WORD_CONTEXT_CHARS)
         if (tail.isEmpty()) return emptyList()
-        val words = segmentTail(tail, dir)
-        if (words.isEmpty()) return charContexts(contextText)
+        val judge = wordJudge ?: return charContexts(contextText)
+        val words = PersonalLearningData.segmentWords(tail, WordContinuationTable.MAX_CONTEXT_LENGTH, judge)
         return (min(CONTEXT_WORDS, words.size) downTo 1).map { n ->
             words.subList(words.size - n, words.size).joinToString("")
         }
-    }
-
-    /**
-     * 借本机整句模型切词。模型没装或打不开时 [ChineseGlideContext.model] 给空；映射文件读坏时切词也可能抛，
-     * 两种情况都当「没有模型」处理，让 [wordContexts] 退回按字取法——一次切词失败不该把整层个人反馈带掉。
-     */
-    private fun segmentTail(text: String, dir: File): List<String> {
-        val lm = ChineseGlideContext.model(dir) ?: return emptyList()
-        return runCatching { ChineseSentenceGlideScorer.segmentWords(text, lm) }.getOrDefault(emptyList())
     }
 
     /** 降级用的按字取法，也是这条路径上唯一的按字实现：末尾最多 [CHAR_CONTEXT_CHARS] 个汉字，从长到短各取一条后缀。 */

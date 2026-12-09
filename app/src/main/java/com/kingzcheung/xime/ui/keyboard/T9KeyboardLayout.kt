@@ -1112,6 +1112,8 @@ private fun RowScope.T9RightColumn(
         val arrowOnly = LocalKeyboardInputPreferences.current.t9SpaceSwipeUpZero && !nextCandidate
         val onCursorMove = LocalKeyboardInputActions.current.onCursorMove
         if (!mergeZero) NineKeyButton(
+            // 盲打只藏真打字的键：0 键这会儿是「下一项」或光标箭头时，键面的字还留着（和图标的含义一样）。
+            isTypingKey = !nextCandidate && !arrowOnly,
             digit = "", letters = if (nextCandidate) "下一项" else if (arrowOnly) "光标右移" else "0",
             icon = if (nextCandidate || arrowOnly) rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowRight) else null,
             // 箭头只占图标框中间一小块，按退格等功能图标的视觉高度放大（用户 10-24：太小看不清）。
@@ -1355,6 +1357,7 @@ internal fun T9DigitKey(
 
     SwipeableKeyButton(
         text = t9LetterLabel(letters, uppercaseLetters),
+        isTypingKey = true,
         onClick = { currentOnClick() },
         backgroundColor = backgroundColor,
         textColor = textColor,
@@ -1623,12 +1626,15 @@ internal fun NineKeyButton(
     flickDigitLongPress: Boolean = false,
     /** 按住 !@# 当 Ctrl 时这个键代表的字母（1 键 = W 关闭）。 */
     ctrlShortcutLetter: Char? = null,
+    /** 盲打模式藏不藏键面上的字：2～9 是打字的键，0 键在当「下一项」时不是。 */
+    isTypingKey: Boolean = false,
 ) {
     val digitLongPress = swipes.onSwipeUp.takeIf {
         flickDigitLongPress && digit.isNotEmpty() && LocalKeyboardInputPreferences.current.t9FlickLetters
     }
     SwipeableKeyButton(
         text = letters,
+        isTypingKey = isTypingKey,
         longPressItems = digitLongPress?.let { listOf(digit) },
         onLongPressSelect = digitLongPress?.let { handler -> { _: String -> handler() } },
         longPressTimeoutMillis = digitLongPress?.let { 300L },

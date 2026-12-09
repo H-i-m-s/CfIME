@@ -88,7 +88,8 @@ object AppUpdateCatalog {
     // 三段的版本号跟上游，第四段是自己在上游同一版上的修复轮次；缺位比较时按 0 算，所以 1.15.108.1 排在 1.15.108 之后、1.15.109 之前。
     private val androidTag = Regex("""^v?(\d+(?:\.\d+){2,})$""")
     // CfIME-1.14.156-arm64-v8a.apk / CfIME-1.14.156-full-arm64-v8a.apk（1.14.72 里的完整版文件名是 1.14.73）。
-    private val apkName = Regex("""^CfIME-\d+(?:\.\d+)*(-full)?-(.+)\.apk$""")
+    // 改名（CfIME）之前的发布用的是 CyIME- 前缀，1.15.109 及更早的真实安装包都是那样：两边都认，否则旧版只剩发布页。
+    private val apkName = Regex("""^(?:CfIME|CyIME)-\d+(?:\.\d+)*(-full)?-(.+)\.apk$""")
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parseVersion(text: String): List<Int> =
@@ -159,5 +160,5 @@ object AppUpdateCatalog {
 
     /** 下载目录里留下的安装包名对应的版本；用来清掉已经装上的旧包。 */
     fun versionOfApk(fileName: String): String? =
-        Regex("""^CfIME-(\d+(?:\.\d+)*)""").find(fileName)?.groupValues?.get(1)
+        Regex("""^(?:CfIME|CyIME)-(\d+(?:\.\d+)*)""").find(fileName)?.groupValues?.get(1)
 }

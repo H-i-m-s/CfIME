@@ -63,7 +63,8 @@ object TxtCellDictionary {
         var header = -1
         val headerLines = ArrayList<String>()
         lines(open, charset, bom) { index, line ->
-            if (header < 0 && index > 0 && line == "...") header = index
+            // librime 读表头时先剪掉行尾空白再认这个标记：`... \t ` 一样算表头结束。
+            if (header < 0 && index > 0 && line.trimEnd() == "...") header = index
             if (header < 0 && headerLines.size < 1000) headerLines += line
         }
         val columns = if (header >= 0) rimeColumns(headerLines) else null
@@ -194,11 +195,13 @@ object TxtCellDictionary {
     internal fun rimeColumns(header: List<String>): RimeColumns {
         var names: List<String>? = null
         for ((i, raw) in header.withIndex()) {
-            val line = raw.substringBefore(" #").trimEnd()
+            val line = raw.substringBefore('#').trimEnd()
             if (!line.startsWith("columns:")) continue
             val inline = line.removePrefix("columns:").trim()
             names = if (inline.startsWith("[")) inline.trim('[', ']').split(',').map { it.trim().trim('"', '\'') }
-            else header.drop(i + 1).map { it.substringBefore(" #").trim() }.takeWhile { it.startsWith("-") }
+            // 列表项之间的空行和注释行跳过，不当成列表结尾；项尾的行内注释一并剪掉。
+            else header.drop(i + 1).map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+                .takeWhile { it.startsWith("-") }
                 .map { it.removePrefix("-").trim().trim('"', '\'') }
             break
         }

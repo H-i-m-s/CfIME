@@ -208,11 +208,14 @@ fun HardwareKeyboardCandidateBar(
         )
         val shownCount = candidates.size.coerceAtMost(MAX_VISIBLE_CANDIDATES)
         val commentStyle = TextStyle(fontSize = (fontSize.value * 11f / 19f).sp, fontFamily = AppFonts.commentFontFamily)
+        // 选中的候选按和别处同一个字重量宽（「突出显示选中词」关着时就是普通字重）。
+        val selectedWeight = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current
         val textWidth = candidates.take(MAX_VISIBLE_CANDIDATES).mapIndexed { index, text ->
             val comment = comments.getOrNull(index).orEmpty()
-            // 选中的候选按同一份「选中即中黑」量宽（[candidatePrimaryTextStyle] 只认布尔）。
+            val weight = if (index == highlightIndex) selectedWeight
+                else androidx.compose.ui.text.font.FontWeight.Normal
             measurer.measure(AnnotatedString(candidateNumberedText(text, index, showNumberLabels)),
-                candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, index == highlightIndex), softWrap = false).size.width +
+                candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, weight), softWrap = false).size.width +
                 if (comment.isEmpty()) 0 else measurer.measure(AnnotatedString(comment), commentStyle, softWrap = false).size.width +
                     with(density) { 3.dp.roundToPx() }
         }.sum()

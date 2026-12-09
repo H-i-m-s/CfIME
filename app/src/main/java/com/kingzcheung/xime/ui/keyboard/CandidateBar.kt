@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.magnifier
 import androidx.compose.ui.input.pointer.pointerInput
 
+import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.drawUnderTopFeather
@@ -1574,11 +1575,11 @@ internal fun clipboardCapsuleWidths(availablePx: Int, gapPx: Int, extractedWantP
 internal fun candidatePrimaryTextStyle(
     fontSize: androidx.compose.ui.unit.TextUnit,
     fontFamily: androidx.compose.ui.text.font.FontFamily,
-    isSelected: Boolean,
+    weight: FontWeight,
 ) = TextStyle(
     fontSize = fontSize,
     fontFamily = fontFamily,
-    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+    fontWeight = weight,
     lineHeight = (fontSize.value * 1.35f).sp,
     platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
 )
@@ -1797,7 +1798,21 @@ fun CandidateItem(
     ) {
         val textSize = fit?.fontSize ?: fontSize
         val twoLineWidth = fit?.takeIf { it.twoLines }?.textWidth
-        val primaryStyle = candidatePrimaryTextStyle(textSize, candidateFontFamily, isSelected).let {
+        // 「突出显示选中词」开着选中才是中黑，关着只用底色：字色也得回到普通字色，
+        // 不然同一套字体的 400 和 500 落到同一个中文字形时只剩一块底色、看不出选的是哪个（见 [CandidateWeightSetting]）。
+        val weight = if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal
+        val foreground = when {
+            !isSelected -> textColor
+            weight != FontWeight.Normal -> selectedTextColor
+            else -> {
+                val surface = com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface
+                remember(surface, accentColor, textColor) {
+                    if (surface == null || surface == Color.Unspecified) textColor
+                    else readableThemeText(textColor, accentColor.copy(alpha = 0.2f).compositeOver(surface))
+                }
+            }
+        }
+        val primaryStyle = candidatePrimaryTextStyle(textSize, candidateFontFamily, weight).let {
             if (twoLineWidth != null) candidateTwoLineTextStyle(it, textSize) else it
         }.copy(shadow = textShadow).withInputTextLocale()
         Text(
@@ -1885,9 +1900,9 @@ fun CandidateItem(
                 }
             } else Modifier),
             onTextLayout = { textLayout = it },
-            color = if (isSelected) selectedTextColor else textColor,
+            color = foreground,
             fontSize = textSize,
-            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = weight,
             maxLines = if (twoLineWidth != null) 2 else 1,
             fontFamily = candidateFontFamily,
             style = primaryStyle,
@@ -2680,7 +2695,7 @@ private fun rememberFirstScreenCount(texts: List<String>, enabled: Boolean, avai
     return remember(texts, enabled, availablePx, fontSize, fontFamily, itemPadding, spacing, numbered, textWidths) {
         if (!enabled || texts.isEmpty()) texts.size else {
             val padding = with(density) { 2 * itemPadding.roundToPx() }
-            val style = candidatePrimaryTextStyle(fontSize, fontFamily, false)
+            val style = candidatePrimaryTextStyle(fontSize, fontFamily, FontWeight.Normal)
             val fitting = candidatePrefixCount(texts.size, availablePx, with(density) { spacing.roundToPx() }) { index ->
                 textWidths.of(candidateNumberedText(texts[index], index, numbered), style) + padding
             }
@@ -2827,13 +2842,16 @@ internal fun FixedCandidateStrip(
         val correctedCandidates = shownCorrections(LocalCorrectedCandidates.current, commentsShown)
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
         val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
-        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly) {
+        // 选中的候选按「突出显示选中词」的字重画，量宽度也得拿同一个字重量：两边不一致就会把候选栏最后一个算成放得下。
+        val selectedWeight = LocalSelectedCandidateWeight.current
+        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly) {
+            fun weightAt(index: Int) = if (index == selectedIndex) selectedWeight else FontWeight.Normal
             val bodyWidths = HashMap<Int, Int>()
             fun bodyWidth(index: Int): Int = bodyWidths.getOrPut(index) {
                 val numbered = index < candidates.size
                 val text = candidateNumberedText(all[index], index, showNumberLabels && numbered)
                 val primary = textWidths.of(text,
-                    candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, index == selectedIndex))
+                    candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, weightAt(index)))
                 primary + with(density) { 2 * itemPadding.roundToPx() }
             }
             // 学习标记画在字后面，不往字里挪，量宽度时一样算上（[learnedMarkReservedPx]）。
@@ -2862,7 +2880,7 @@ internal fun FixedCandidateStrip(
                 var size = kotlin.math.floor(fontSize.value * room / primary * 2f) / 2f
                 while (size >= fontSize.value * CANDIDATE_SHRINK_FLOOR) {
                     val width = textWidths.of(text, candidatePrimaryTextStyle(size.sp, AppFonts.candidateFontFamily,
-                        index == selectedIndex))
+                        weightAt(index)))
                     if (width <= room) return CandidateFit(size.sp, twoLines = false, width, others + width, hideSecondary)
                     size -= 0.5f
                 }
@@ -2875,7 +2893,7 @@ internal fun FixedCandidateStrip(
                 var twoSize = kotlin.math.floor(minOf(fontSize.value * CANDIDATE_SHRINK_FLOOR, twoLineCap) * 2f) / 2f
                 while (twoSize >= fontSize.value * CANDIDATE_TWO_LINE_FLOOR) {
                     val wrapped = measurer.measure(text, candidateTwoLineTextStyle(candidatePrimaryTextStyle(twoSize.sp,
-                        AppFonts.candidateFontFamily, index == selectedIndex), twoSize.sp)
+                        AppFonts.candidateFontFamily, weightAt(index)), twoSize.sp)
                             .let { st -> inheritedTextStyle.localeList?.let { st.copy(localeList = it) } ?: st }, maxLines = 2,
                         constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
                     if (!wrapped.hasVisualOverflow && wrapped.size.height <= twoLineRoom)
@@ -2889,7 +2907,7 @@ internal fun FixedCandidateStrip(
                 if (full <= constraints.maxWidth) return null
                 val text = AnnotatedString(candidateNumberedText(all[index], index, showNumberLabels && index < candidates.size))
                 val primary = textWidths.of(text, candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily,
-                    index == selectedIndex))
+                    weightAt(index)))
                 if (primary <= 0) return null
                 // 先带着注释缩；带着注释怎么缩都放不下（平板横屏 35 字整句后面跟着 35 个音节的拼音，注释比整条还宽，
                 // 留给字的地方是负的，以前直接放弃，整句一行被栏边切掉、没有「…」），就不画注释再缩一次。

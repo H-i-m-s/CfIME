@@ -84,6 +84,9 @@ private const val KEY_SYMBOL_TAB_HIDDEN = "symbol_category_tab_hidden"
 /** 长按分类标签弹出编辑卡的时限：比按键长，一秒钟，免得只是按住看一眼就弹卡。 */
 private const val SYMBOL_TAB_LONG_PRESS_MS = 1_000L
 
+/** 切页后把选中标签滚进可见区时两侧留的空隙：贴边的标签叫人看不出选中了哪一个。 */
+private val SymbolTabScrollMargin = 12.dp
+
 /**
  * 完整的标签顺序（含被隐藏的）：存下的顺序优先，没排到的按原顺序补在后面。
  * 隐藏不从这份清单里剔除：顺序清单是隐藏项的占位凭据，恢复时靠它回到原位。
@@ -191,6 +194,7 @@ fun SymbolKeyboardLayout(
     var hiddenTabs by remember(tabPrefs) {
         mutableStateOf(tabPrefs.getStringSet(KEY_SYMBOL_TAB_HIDDEN, emptySet()).orEmpty().toSet())
     }
+    // 编辑卡改的是哪个标签；清单卡开着时这条不清，它同时记着「从哪张编辑卡进来的」。
     var editingTabId by remember { mutableStateOf<String?>(null) }
     // 「已隐藏的标签」清单卡：从编辑卡里点开，和编辑卡同一层、同一套样式，一次恢复一条。
     var showingHiddenTabs by remember { mutableStateOf(false) }
@@ -447,12 +451,35 @@ fun SymbolKeyboardLayout(
                 // background this equals the former lerp(background, text, 0.05).
                 val categoryColor = frostedKeyColor(lerp(backgroundColor, textColor, 0.05f), textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
+                // 切页后让选中的标签露出来。标签等宽、之间无间距，总宽与可滚范围都能直接算：
+                // 不必换成懒加载列表，也就不用等测量回调才能知道哪个标签在视口里。
+                val tabScroll = rememberScrollState()
+                val tabInset = scaledKeyVisualPadding()
+                val tabDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                val tabInsetStart = tabInset.calculateLeftPadding(tabDirection)
+                val tabInsetEnd = tabInset.calculateRightPadding(tabDirection)
+                val density = LocalDensity.current
+                LaunchedEffect(pagerState.settledPage, displayCategories.size, maxWidth, tabWidth) {
+                    val index = pagerState.settledPage
+                    if (index !in displayCategories.indices) return@LaunchedEffect
+                    val tab = with(density) { tabWidth.toPx() }
+                    val viewport = with(density) { (maxWidth - tabInsetStart - tabInsetEnd).toPx() }
+                    val start = tab * index
+                    val end = start + tab
+                    // 整个标签已经在视口里就不动：每次翻页都滚一下会抖。
+                    val current = tabScroll.value.toFloat()
+                    if (start >= current && end <= current + viewport) return@LaunchedEffect
+                    val margin = with(density) { SymbolTabScrollMargin.toPx() }
+                    val maxScroll = (tab * displayCategories.size - viewport).coerceAtLeast(0f)
+                    val target = if (start < current) start - margin else end - viewport + margin
+                    tabScroll.animateScrollTo(target.coerceIn(0f, maxScroll).toInt())
+                }
                 Row(
-                    Modifier.fillMaxSize().padding(scaledKeyVisualPadding())
+                    Modifier.fillMaxSize().padding(tabInset)
                         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                         .background(categoryColor)
                         .wheelPages(pagerState)
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(tabScroll),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     displayCategories.forEachIndexed { index, category ->
@@ -495,11 +522,18 @@ fun SymbolKeyboardLayout(
         }
 
     }
+    // 收起标签卡：编辑卡和它盖在上面的清单卡一起关。两件事必须同进同退——
+    // 清单卡的开关没跟着清，下次再长按标签、删掉一个标签时那张旧清单会自己冒出来。
+    fun closeTabCards() {
+        editingTabId = null
+        showingHiddenTabs = false
+    }
+
     // 前移、后移是同一个动作，只是方向不同：在完整顺序里换位，页跟着落到这个标签新的显示位置。
     fun moveEditingTab(categoryId: String, delta: Int) {
         val nextOrder = moveSymbolTab(fullTabOrder, hiddenTabs, categoryId, delta)
         saveTabPrefs(nextOrder, hiddenTabs)
-        editingTabId = null
+        closeTabCards()
         val page = resolveSymbolCategories(baseCategories, nextOrder, hiddenTabs).indexOfFirst { it.id == categoryId }
         scope.launch { pagerState.scrollToPage(page.coerceAtLeast(0)) }
     }
@@ -509,7 +543,8 @@ fun SymbolKeyboardLayout(
     fun restoreHiddenTab(categoryId: String) {
         val nextHidden = hiddenTabs - categoryId
         saveTabPrefs(tabOrder, nextHidden)
-        showingHiddenTabs = false
+        // 清单留着继续恢复下一条；恢复掉最后一条时隐藏清单变空，清单卡的条件不成立、
+        // 自己消失，下面那张编辑卡接回来。
         val page = resolveSymbolCategories(baseCategories, tabOrder, nextHidden).indexOfFirst { it.id == categoryId }
         scope.launch { pagerState.scrollToPage(page.coerceAtLeast(0)) }
     }
@@ -545,7 +580,7 @@ fun SymbolKeyboardLayout(
         val visibleIds = displayCategories.map { it.id }
         val indexInTabs = visibleIds.indexOf(editingCategory.id)
         val modified = hiddenTabs.isNotEmpty() || visibleIds != defaultCategoryIds
-        SymbolTabCard(tag = "symbol-tab-editor", onDismiss = { editingTabId = null }) { cardColors, _ ->
+        SymbolTabCard(tag = "symbol-tab-editor", onDismiss = { closeTabCards() }) { cardColors, _ ->
             Text("编辑「${editingCategory.name}」标签", color = cardColors.text, fontSize = 14.sp, maxLines = 1)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SymbolTabActionPill(
@@ -577,7 +612,7 @@ fun SymbolKeyboardLayout(
                     onHapticFeedback?.invoke()
                     val nextHidden = hideSymbolTab(visibleIds, hiddenTabs, editingCategory.id)
                     saveTabPrefs(tabOrder, nextHidden)
-                    editingTabId = null
+                    closeTabCards()
                     // 藏掉的那个不一定是当前页：停在哪页就还在那页上，页数变少了收回到最后一页。
                     val pages = resolveSymbolCategories(baseCategories, tabOrder, nextHidden).size
                     val target = pagerState.currentPage.coerceIn(0, (pages - 1).coerceAtLeast(0))
@@ -591,7 +626,7 @@ fun SymbolKeyboardLayout(
                 ) {
                     onHapticFeedback?.invoke()
                     saveTabPrefs(emptyList(), emptySet())
-                    editingTabId = null
+                    closeTabCards()
                     scope.launch { pagerState.scrollToPage(0) }
                 }
             }
@@ -605,7 +640,8 @@ fun SymbolKeyboardLayout(
                     modifier = Modifier.fillMaxWidth().testTag("symbol-tab-restore-list"),
                 ) {
                     onHapticFeedback?.invoke()
-                    editingTabId = null
+                    // 编辑卡的状态留着：清单卡盖在它上面，关掉清单（或隐藏项恢复完、清单条件
+                    // 不再成立而自己消失）就回到这张编辑卡，不会什么都不剩。
                     showingHiddenTabs = true
                 }
             }

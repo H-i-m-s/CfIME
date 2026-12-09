@@ -4141,7 +4141,7 @@ private fun ClipboardSearchResults(
 }
 
 /**
- * 「键盘滑动」移光标：在键盘上横着滑过 60dp 后按格移动光标。字母键盘（含九键、笔画）和数字页、常用符号页共用这一套；
+ * 「键盘滑动」移光标：在键盘上横着滑过「键盘面板滑动光标」的起滑距离后按格移动光标。字母键盘（含九键、笔画）和数字页、常用符号页共用这一套；
  * 以前只有字母键盘接了，切到数字页、常用符号页就滑不动（用户反馈 10-31「左右快捷横移在部分界面不可用」）。
  * [suppressCursorMove] 由页面里的语言键、退格左滑等置位，这一下手势不再当成移光标。
  */
@@ -4154,7 +4154,7 @@ private fun keyboardSwipeCursor(onCursorMove: ((Int) -> Unit)?, inputPreferences
     if (onCursorMove == null || inputPreferences.cursorGesture != CursorGestureMode.KEYBOARD) return Modifier
     return Modifier.pointerInput(inputPreferences.cursorStepDp, inputPreferences.cursorSwipeLines, cursorUnitPx) {
         val fallbackStepPx = inputPreferences.cursorStepDp * cursorUnitPx
-        val activationThresholdPx = 60.dp.toPx()
+        val activationThresholdPx = KEYBOARD_SWIPE_CURSOR_START_DP.dp.toPx()
         awaitEachGesture {
             suppressCursorMove.value = false
             val down = awaitFirstDown(requireUnconsumed = false)

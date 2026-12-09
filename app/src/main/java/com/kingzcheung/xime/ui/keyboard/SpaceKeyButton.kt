@@ -233,11 +233,11 @@ fun SpaceKeyButton(
                         spaceStroke?.onInkPoint?.invoke(rootPoint)
                     }
                 }
-                // 开着「键盘面板滑动光标」（长按空格这时是连续空格或语音）：空格也是键盘的一块，不长按直接横滑同样移光标，
-                // 距离、方向判断和在别的键上滑一样（用户 11-22：长按空格给了语音，还想要空格滑动移光标）。
+                // 空格也是键盘的一块，不长按直接横滑同样移光标（用户 11-22：长按空格给了语音，还想要空格滑动移光标）：
+                // 「键盘面板滑动光标」和「长按空格移光标」开着都接，光标手势整个关着才不接。
+                // 起滑距离用空格自己的点按容差，不用面板上那 60dp——手机九键从空格中央拖到边缘常常不到 60dp。
                 // 以前空格自己接住触摸，在空格上横滑什么都不做（不出空格，也不移光标）。
-                val swipeCursorOn = settings.cursorGesture == CursorGestureMode.KEYBOARD
-                val swipeStartPx = KEYBOARD_SWIPE_CURSOR_START_DP.dp.toPx()
+                val swipeCursorOn = settings.cursorGesture != CursorGestureMode.NONE
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -354,8 +354,11 @@ fun SpaceKeyButton(
                             // 画一笔比点按慢，不先停的话 0.2 秒的长按会把这次起笔先吃掉（光标/语音/连续空格）。
                             // 语音已经锁着时（这一下是「结束听」）：不起笔，别把上屏和结束听的手势变成画一笔。
                             val canStroke = !endsLock && spaceStroke?.canTrigger?.invoke() == true
-                            val offsetX = abs(change.position.x - down.position.x)
-                            val offsetY = abs(change.position.y - down.position.y)
+                            // 手指离按下处多远：绝对值判起笔门槛和点按容差，带符号的那一份判横滑移光标。
+                            val fromDownX = change.position.x - down.position.x
+                            val fromDownY = change.position.y - down.position.y
+                            val offsetX = abs(fromDownX)
+                            val offsetY = abs(fromDownY)
                             if (!held && canStroke &&
                                 (offsetX > viewConfiguration.touchSlop || offsetY > viewConfiguration.touchSlop)) timer.cancel()
                             if (drawingStroke) {
@@ -389,7 +392,7 @@ fun SpaceKeyButton(
                             // 进画笔态时进度和到位已清零，抬手那一下也走笔迹那一条。
                             if (swipeUp != null && !drawingStroke) {
                                 val up = if (swipeDownward) change.position.y - down.position.y else down.position.y - change.position.y
-                                val vertical = !held && !swipeCursor && up > abs(change.position.x - down.position.x)
+                                val vertical = !held && !swipeCursor && up > offsetX
                                 swipeUpProgress = if (vertical) (up / tapTolerance).coerceIn(0f, 1f) else 0f
                                 val armed = vertical && up > tapTolerance
                                 if (armed != swipeUpArmed) {
@@ -404,19 +407,22 @@ fun SpaceKeyButton(
                                 timer.cancel()
                             }
                             // 只在长按还没到点时接：到点开了语音以后，左右挪照旧是滑到右上角锁定、上滑取消，长按时长和锁定都不变。
-                            if (swipeCursorOn && !held && !swipeCursor && !endsLock && keyboardSwipeCursorStarts(
-                                    change.position.x - down.position.x, change.position.y - down.position.y, swipeStartPx)) {
+                            val startsSwipe = swipeCursorOn && !held && !swipeCursor && !endsLock &&
+                                keyboardSwipeCursorStarts(fromDownX, fromDownY, tapTolerance)
+                            if (startsSwipe) {
                                 swipeCursor = true
                                 movedBeforeHold = true
                                 timer.cancel()
                                 // 按住 Shift 滑是选中；单次大写不算，同键盘上滑（见 SpaceCursorShift）。
                                 SpaceCursorShift.begin(oneShotShift = false)
                                 CursorLineMetrics.request()
-                                gapLightTrigger.cursorAt(change.position.x)
-                            } else if (swipeCursor) {
+                            }
+                            if (swipeCursor) {
                                 cursorSteps.stepPx = lineCursorStepPx(view.rootView.width / 2f, settings.cursorSwipeLines,
                                     CursorLineMetrics.charsPerLine, step, cursorUnitPx)
-                                val steps = cursorSteps.move(dx)
+                                // 越过起滑距离的这一下就走第一格，不等下一个事件：快速一拖可能只有一个移动事件。
+                                val steps = if (startsSwipe) cursorSteps.startDrag(fromDownX, tapTolerance)
+                                    else cursorSteps.move(dx)
                                 gapLightTrigger.cursorAt(change.position.x)
                                 if (steps != 0) {
                                     gapLightTrigger.cursorStep()

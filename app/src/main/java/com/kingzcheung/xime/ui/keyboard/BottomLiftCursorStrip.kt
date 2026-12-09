@@ -355,6 +355,16 @@ private fun rememberBottomLiftCursorModifier(
                     else HapticFeedbackConstants.CLOCK_TICK)
                 SpaceCursorShift.begin(select = decided == BottomLiftPhase.SELECT)
                 CursorLineMetrics.request()
+                if (decided == BottomLiftPhase.CURSOR) {
+                    steps.stepPx = lineCursorStepPx(rootView.width / 2f, prefs.cursorSwipeLines,
+                        CursorLineMetrics.charsPerLine, fallbackStepPx, cursorUnitPx)
+                    // 越过 slop 的这一下就走第一格：快速一拖可能直接抬手，等下一个事件就一格也不动。
+                    val n = steps.startDrag(lastX - down.position.x, slop)
+                    if (n != 0) {
+                        currentMove(n)
+                        SpaceAfterCursorGuard.mark(down.uptimeMillis)
+                    }
+                }
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
@@ -379,8 +389,8 @@ private fun rememberBottomLiftCursorModifier(
 }
 
 /**
- * 按下之后先定下这一段手势走哪一档：横着滑过 [slop] → [BottomLiftPhase.CURSOR]，起滑那一点交给 [onCursorStart]
- * （后面的位移从那里量）；松手、被别人用掉、先竖着走 → [BottomLiftPhase.IDLE]。
+ * 按下之后先定下这一段手势走哪一档：横着滑过 [slop] → [BottomLiftPhase.CURSOR]，越过 slop 的那一点交给 [onCursorStart]
+ * （第一格从按下处算到那里，之后的位移从那里接着量）；松手、被别人用掉、先竖着走 → [BottomLiftPhase.IDLE]。
  * [selectOnHold] 开着时，按满 [BOTTOM_LIFT_SELECT_MS] 没动 → [BottomLiftPhase.SELECT]；
  * 关着就不设这个时限，一直等到横滑或松手，按住多久都还是等着。这里只判档，不画任何东西，也不振。
  */

@@ -3,8 +3,8 @@ package com.kingzcheung.xime.ui.keyboard
 import kotlin.math.abs
 
 /**
- * 「键盘面板滑动光标」横着滑过这么远才开始移光标（dp）；键盘上和空格上同一个距离。
- * （上游 1.16.8 的注释说「空格单独用点按容差」，我们这边空格（SpaceKeyButton）用的就是这个常量，所以说法不改。）
+ * 「键盘面板滑动光标」横着滑过这么远才开始移光标（dp）。空格不用这个距离，它用点按容差（24dp）：
+ * 手机九键从空格中央拖到边缘常常不到 60dp。
  */
 internal const val KEYBOARD_SWIPE_CURSOR_START_DP = 60f
 

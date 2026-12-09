@@ -35,8 +35,9 @@ data class ScoredCode(
  * 在音节前缀树 × 轨迹位置 DAG 上先做反向最短剩余代价表 [rem]，再做前向精确 K-Best A* 搜索，
  * 保留中间分叉路径，避免长句（5～12 字）在单一维特比槽位被截断；同时利用速度停顿微特征辅助音节边界。
  *
- * 时间修正：给了时间戳且可信时，明显慢下来的轨迹点算「停在键上」——认它便宜、从它上面划过去要多付代价
- * （[skipSlowdownCost]）。
+ * 两条形状与时间的修正（只动音节目录，词表模板那条路照旧）：
+ * - 手指整笔偏低、偏一侧时先量出偏移把轨迹挪回键心，再按音节认（[strokeOffset]）；
+ * - 给了时间戳且可信时，明显慢下来的轨迹点算「停在键上」：认它便宜、从它上面划过去要多付代价（[skipSlowdownCost]）。
  */
 class SyllableGlide(
     private val keyboard: GlideKeyboard,
@@ -433,8 +434,11 @@ class SyllableGlide(
         )
         val n = kin.px.size
         if (n < 2) return null
-        val px = kin.px
-        val py = kin.py
+        // 手指整笔偏低、偏一侧（多数人偏低一点）：先量出整笔离键心平均偏了多少，把轨迹挪回去再认。
+        // 不挪的话每个命中点都多付一笔距离代价，长连划会靠少认几个键来省这笔钱，一整句就退化成一串短音节。
+        val offset = strokeOffset(kin.px, kin.py)
+        val px = if (offset == null) kin.px else FloatArray(n) { kin.px[it] - offset[0] }
+        val py = if (offset == null) kin.py else FloatArray(n) { kin.py[it] - offset[1] }
         val pause = kin.pause
         val step = pathLength(px, py) / (n - 1)
         val nearKeys = Array(n) { i ->
@@ -608,6 +612,36 @@ class SyllableGlide(
         )
     }
 
+    /**
+     * 整笔偏移（键宽）：各命中点离键心的平均偏差，把轨迹挪回去再认。
+     * 只算落在键上的采样点（离最近的键心不超过 [STROKE_OFFSET_RADIUS]）：走过两个键之间的点离两边一样远，
+     * 把它算进来只会把估计拉向零或者拉偏。命中点不到 [OFFSET_MIN_HITS] 个不挪（短笔量不准），最多挪 [OFFSET_MAX]。
+     */
+    private fun strokeOffset(px: FloatArray, py: FloatArray): FloatArray? {
+        var hits = 0
+        var dx = 0f
+        var dy = 0f
+        for (i in px.indices) {
+            var nearest = -1
+            var nearestDist = STROKE_OFFSET_RADIUS
+            for (k in keys.indices) {
+                val d = dist(px[i], py[i], keyX[k], keyY[k])
+                if (d < nearestDist) {
+                    nearestDist = d
+                    nearest = k
+                }
+            }
+            if (nearest < 0) continue
+            hits++
+            dx += px[i] - keyX[nearest]
+            dy += py[i] - keyY[nearest]
+        }
+        if (hits < OFFSET_MIN_HITS) return null
+        val ox = (dx / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
+        val oy = (dy / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
+        return if (ox == 0f && oy == 0f) null else floatArrayOf(ox, oy)
+    }
+
     /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
     private fun intraRepeatEdgeCost(pauseVal: Float): Float {
         val base = params.keyCost + params.repeatCost
@@ -720,6 +754,10 @@ class SyllableGlide(
         const val SKIP_SLOWDOWN = 1.8f
         const val SLOWDOWN_NEAR = 0.25f
         const val SLOWDOWN_FAR = 0.8f
+        /** 离最近的键心不超过这么远才算命中点（键宽）；命中点至少这么多个才挪整笔，最多挪这么远。 */
+        const val STROKE_OFFSET_RADIUS = 0.4f
+        const val OFFSET_MIN_HITS = 6
+        const val OFFSET_MAX = 0.6f
         const val STRAIGHT_TOLERANCE = 0.5f
         /** 双拼弯段次级直线容差上限（仅针对固定两键方案），次级边额外叠加 [SECONDARY_STRAIGHT_PENALTY]。 */
         const val SECONDARY_STRAIGHT_TOLERANCE = 0.65f

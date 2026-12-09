@@ -4598,7 +4598,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (com.kingzcheung.xime.settings.IncognitoState.active) return null
         if (!SettingsPreferences.isSmartPredictionEnabled(service)) return null
         return com.kingzcheung.xime.association.PersonalAssociationBooster
-            .blockableContext(service.filesDir, service.predictionManager.shownAssociationContext, word)
+            .blockableContext(service.predictionManager.shownAssociationContext, word)
     }
 
     /**

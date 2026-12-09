@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.twotone.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,7 +50,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 不再推荐的搭配（设置 › 智能联想 › 用户学习数据）：长按联想词选过「不再推荐」的「上文 → 词」都列在这里，可以逐条撤掉。
+ * 不再推荐的搭配（设置 › 智能联想 › 用户学习数据）：长按联想词选过「不再推荐」的「上文 → 词」都列在这里，可以撤掉。
+ * 一次屏蔽会按词级上文从长到短写几条，是同一件事的几个档位：这里按（词，写入时刻）合成一行，
+ * 最长那条压住这一句，其余是相似结尾的兜底降频，展开能看全部。
  * 屏蔽本身是会淡掉的学习数据，长期没再触发的记录在装载时就被丢掉，所以列出来的就是此刻还在压分的那一批。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,6 +64,8 @@ fun BlockedAssociationsScreen(onBack: () -> Unit) {
     var pairs by remember { mutableStateOf<List<PersonalAssociationBooster.BlockedPair>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
+    // 展开的是哪一组（组键 = 词 + 写入时刻）：同时只开一组，和语言列表那边一样。
+    var expandedKey by remember { mutableStateOf<String?>(null) }
 
     // 读盘一律放后台线程：表里最多一千多条，主线程读会卡住整页。
     // 每次改动都重读一遍盘，界面上的列表就是磁盘上的样子，不在本地另维护一份增删后的状态。
@@ -66,14 +74,17 @@ fun BlockedAssociationsScreen(onBack: () -> Unit) {
     }
     LaunchedEffect(Unit) { reload() }
 
-    /** 删一条，删完立刻重读：那一行当场消失，不用退出去再进来。 */
-    fun remove(pair: PersonalAssociationBooster.BlockedPair) {
+    // 一次屏蔽按词级上文从长到短写了几条，是同一件事的几个档位：这里聚成一行，不改存储格式。
+    val groups = remember(pairs) { blockedPairGroups(pairs.orEmpty()) }
+
+    /** 删一组：组内逐条调现有删除接口（粒度仍是「上文 + 词」），删完立刻重读。 */
+    fun remove(group: BlockedGroup) {
         if (busy) return
         busy = true
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AssociationManager.removeBlockedAssociation(context, pair.ctx, pair.word)
+                    group.pairs.forEach { AssociationManager.removeBlockedAssociation(context, it.ctx, it.word) }
                 }
                 reload()
             } finally {
@@ -103,7 +114,7 @@ fun BlockedAssociationsScreen(onBack: () -> Unit) {
     if (confirmingClear) AlertDialog(
         onDismissRequest = { confirmingClear = false },
         title = { Text("撤销全部不再推荐的搭配？") },
-        text = { Text("${pairs.orEmpty().size} 条搭配都会恢复推荐。撤销后只能重新长按屏蔽。") },
+        text = { Text("${groups.size} 条搭配都会恢复推荐。撤销后只能重新长按屏蔽。") },
         confirmButton = {
             Button(onClick = {
                 confirmingClear = false
@@ -172,19 +183,40 @@ fun BlockedAssociationsScreen(onBack: () -> Unit) {
                 }
                 else -> {
                     // 行本身不套卡片：(index, count) 让同一组行连成一张卡片，行多了也只排看得见的那几行。
-                    item { SettingsGroupTitle("已屏蔽 ${current.size} 条搭配", Modifier.padding(top = 8.dp)) }
-                    itemsIndexed(current, key = { _, pair -> "${pair.ctx}\t${pair.word}" }) { index, pair ->
-                        SettingsGroupRow(index, current.size) {
+                    item { SettingsGroupTitle("已屏蔽 ${groups.size} 条搭配", Modifier.padding(top = 8.dp)) }
+                    itemsIndexed(groups, key = { _, group -> group.key }) { index, group ->
+                        val key = group.key
+                        val open = expandedKey == key
+                        SettingsGroupRow(index, groups.size) {
                             // 上文和词是用户自己的内容，不进翻译表：英文界面下别把「确定」翻成 OK。
                             UntranslatedContent {
                                 SettingsListRow(
-                                    title = "${pair.ctx} → ${pair.word}",
-                                    detail = blockedPairDetail(pair),
+                                    title = "${group.longest.ctx} → ${group.word}",
+                                    detail = blockedGroupDetail(group),
                                 ) {
-                                    IconButton(onClick = { remove(pair) }, enabled = !busy) {
+                                    if (group.pairs.size > 1) IconButton(onClick = { expandedKey = if (open) null else key }) {
+                                        Icon(
+                                            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = if (open) "收起全部记录" else "展开全部记录",
+                                        )
+                                    }
+                                    IconButton(onClick = { remove(group) }, enabled = !busy) {
                                         Icon(
                                             Icons.TwoTone.DeleteOutline,
-                                            contentDescription = "撤销「${pair.ctx} → ${pair.word}」",
+                                            contentDescription = "撤销「${group.longest.ctx} → ${group.word}」",
+                                        )
+                                    }
+                                }
+                                // 展开看组内全部记录：最长那条压住这一句，其余压相似结尾。
+                                if (open) Column(
+                                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    group.pairs.forEach { pair ->
+                                        Text(
+                                            "${pair.ctx} → ${pair.word} · ${blockedPairDetail(pair)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -195,6 +227,38 @@ fun BlockedAssociationsScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * 同一次屏蔽写下的几条记录：词相同、写入时刻相同，只是上文从长到短各一条。
+ * 组内按上文长度降序，第一条是精确压住这一句的最长上文，其余是相似结尾的兜底降频。
+ */
+internal data class BlockedGroup(
+    val word: String,
+    val lastUsedMs: Long,
+    val pairs: List<PersonalAssociationBooster.BlockedPair>,
+) {
+    /** 列表 key 与展开状态用：同一个词在不同时刻各屏蔽过一次时是两组。 */
+    val key: String get() = "$word\t$lastUsedMs"
+    val longest: PersonalAssociationBooster.BlockedPair get() = pairs.first()
+}
+
+/**
+ * 把一次屏蔽写下的几条记录聚成一行：按（词，写入时刻）分组，组内按上文长度降序。
+ * 不改存储格式、不加按组删除的存储接口，分组只在这一页做。传入的顺序就是
+ * [PersonalAssociationBooster.blockedPairs] 按残余强度排好的顺序，分组按首条（也就是最强那条）的出现顺序排，不另外排一次。
+ */
+internal fun blockedPairGroups(pairs: List<PersonalAssociationBooster.BlockedPair>): List<BlockedGroup> =
+    pairs.groupBy { it.word to it.lastUsedMs }.map { (key, rows) ->
+        BlockedGroup(key.first, key.second,
+            rows.sortedWith(compareByDescending<PersonalAssociationBooster.BlockedPair> { it.ctx.length }.thenBy { it.ctx }))
+    }
+
+/** 行内那行小字：最长那条的剩余天数；组内多于一条时说明还带相似结尾的降频。 */
+private fun blockedGroupDetail(group: BlockedGroup): String {
+    val detail = blockedPairDetail(group.longest)
+    val extra = group.pairs.size - 1
+    return if (extra <= 0) detail else "$detail · 另带 $extra 条相似结尾降频"
 }
 
 /**

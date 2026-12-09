@@ -110,6 +110,8 @@ object AssociationManager {
         val cache = learningCache(ctx)
         cache.initialize()
         cache.importData(data, merge)
+        // 恢复进来的数据按当前规则应当重清一遍：让一次性清理的标记失效，下次装载重跑。
+        PersonalAssociationBooster.invalidateLongWordPrune(appFilesDir(ctx))
     }
     
     /**
@@ -215,6 +217,8 @@ object AssociationManager {
     @Synchronized fun release() {
         generation.incrementAndGet()
         fusionEngine = null
+        // 融合引擎连同它那份词表一起放掉，联想那边不能还握着旧词表切词。
+        PersonalAssociationBooster.clearWordJudge()
     }
 
     /**
@@ -225,6 +229,7 @@ object AssociationManager {
         generation.incrementAndGet()
         fusionEngine = null
         learningCache = null
+        PersonalAssociationBooster.clearWordJudge()
     }
 
 }

@@ -22,6 +22,12 @@ internal class LearningLexicon(
         (inDictionary(word) || (word.length == 2 && basePair?.invoke(word) == true) ||
             table?.hasContext(word) == true || domain?.knows(word) == true)
 
+    /**
+     * 词表可用性：词典二字表、整词接续表、领域表三者有其一就算能切词。
+     * 三者全空时 [knows] 恒为假，拿它切词只会把任何一段汉字切成全单字，所以调用方宁可不用它。
+     */
+    val isUsable: Boolean get() = dictionary.isNotEmpty() || table != null || domain != null
+
     companion object {
         const val DICTIONARY = "association/han-words-2-v1.bin"
 

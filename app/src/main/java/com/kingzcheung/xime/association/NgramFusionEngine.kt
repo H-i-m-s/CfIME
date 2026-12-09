@@ -81,6 +81,15 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             LearningLexicon.load(context, wordTable, baseModel?.let { it::hasTwoCharacterContext })
         }
         isInitialized = result || baseModel != null
+        // 个人联想取上文也走这套切词：装进去的是同一个判定，取上文与上屏学习切出来的词序列才不会两样。
+        // 装配不读盘，词表在上面已经读完。只装在真正立起来、词表也确实有东西的引擎上：
+        // 没装成时 AssociationManager 不会保存这个引擎，装上去等于让 booster 握着一份用不上的词表切词、
+        // 还回收不掉；词表全空时 knows 恒为假，切词只会退化成全单字，那比按字取法更碎。
+        if (isInitialized && learningLexicon.isUsable) {
+            PersonalAssociationBooster.installWordJudge(learningLexicon::knows)
+        } else {
+            PersonalAssociationBooster.clearWordJudge()
+        }
         return isInitialized
     }
     
@@ -92,9 +101,16 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     /** 把词交给成词判定，问它认不认识。 */
     private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
 
+    /**
+     * 一次上屏的整段算不算一个词：词表可用时只认词表认得的（[typedWordLookup] 已经把词长限在 2～4 字，
+     * 更长的整句必然认不出）；词表不可用时它认不出、也没有判别力，不额外限制，
+     * 免得词表读不出来的环境把词对学习整个停掉。
+     */
+    private fun wholeWordAllowed(text: String): Boolean = !learningLexicon.isUsable || typedWordLookup(text)
+
     fun recordUserInput(text: String, preceding: String = "", previousCommit: String = "", wordContext: String = "") {
         userNgramCache.recordInput(text, preceding, previousCommit,
-            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext)
+            TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext, wholeWordAllowed(text))
     }
 
     fun recordUserBoundary(prefix: String, committed: String) {

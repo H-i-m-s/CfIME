@@ -90,6 +90,10 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     // 这一页的图按当前这套键盘实际的行来画：从键盘配置里取 section 的行（十四键 5/5/4、十七键 6/6/5、
     // 二十六键 10/9/7），合并键的 ID 就是组内字母拼接。配置还没读进来时先读一次（设置里其他页也是这么做的）；
     // 代码布局（九键、笔画这类）没有行数据，拿来是空表，那种键盘本来也没有“每颗键”可言。
+    //
+    // 这份行必须与键盘那边同源：键盘按当前方案取行（见 KeyboardLayout 里的 keyRows），这里按配置预览取。
+    // 两边现在结果一样，但只是约定——改了其中一边（多一颗、少一颗、换顺序），另一边的格子会静默对错位置，
+    // 不报错，只是数字落到别的键上。
     val rows = remember(context, profile.layout) {
         if (!KeysConfigHelper.hasLoadedLayoutBindings) KeysConfigHelper.loadConfig(context)
         KeysConfigHelper.previewKeyRows(profile.layout, profile.language)

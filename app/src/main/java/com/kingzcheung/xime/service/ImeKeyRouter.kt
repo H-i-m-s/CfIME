@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.KeyEvent
 import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.keyboard.OverlayRoute
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import com.kingzcheung.xime.perf.SpeculationTestSwitch
 import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
@@ -984,6 +985,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor) {
                 KeyLatencyProbe.handed()
                 withContext(owner.context()) { block() }
+                // 候选状态已经写到界面层：与上面的引擎派发各记一条，用来看异步顺序。
+                if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.candidateToUi()
                 com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.CANDIDATE)
                 KeyLatencyProbe.applied()
             }

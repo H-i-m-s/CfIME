@@ -73,4 +73,15 @@ internal class HandwritingCandidateQueue {
     fun deleteLast() { previewPhrases = null; if (pending.isNotEmpty()) pending.removeLast(); rebuild() }
     fun clear() { pending.clear(); phrases = emptyList(); previewPhrases = null }
     fun confirmAll(): String = candidates.firstOrNull().orEmpty().also { clear() }
+
+    /** 诊断探针读的三个数：只读，不改队列。 */
+    fun counts(): HandwritingQueueCounts = HandwritingQueueCounts(
+        // -1 表示当前没有预览那一份（与「预览为空」区分开）。
+        preview = previewPhrases?.size ?: -1,
+        confirmed = phrases.size,
+        pending = pending.size,
+    )
 }
+
+/** [HandwritingCandidateQueue.counts] 的结果：预览那份的候选数、已定稿那份的候选数、未确认的笔数。 */
+internal data class HandwritingQueueCounts(val preview: Int, val confirmed: Int, val pending: Int)

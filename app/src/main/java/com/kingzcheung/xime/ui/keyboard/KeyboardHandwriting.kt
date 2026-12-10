@@ -23,6 +23,7 @@ import com.kingzcheung.xime.handwriting.StrokePoint
 import com.kingzcheung.xime.handwriting.StrokeStyleParams
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
 import com.kingzcheung.xime.handwriting.renderStrokes
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
@@ -103,6 +104,7 @@ internal fun Modifier.keyboardHandwriting(
                     cachePoint(point)
                     if (tracker.move(point.x, point.y, point.timeMs) != Decision.Claim) continue
                     claimed = true
+                    if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.judgeClaim("move")
                     openStroke()
                     if (index + 1 < points.size) session.moveAll(token, points.subList(index + 1, points.size))
                     return
@@ -114,6 +116,7 @@ internal fun Modifier.keyboardHandwriting(
             // 会话中这一笔落在字母区（tracker 直接 Claim）：down 就消费掉，按键连按下高亮都不该有。
             if (downDecision == Decision.Claim) {
                 claimed = true
+                if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.judgeClaim("down")
                 openStroke()
                 down.consume()
             }
@@ -134,6 +137,9 @@ internal fun Modifier.keyboardHandwriting(
                     if (change.pressed) continue
                     // 抬手：这一组点上面已经喂进去了（短笔画可能这时才越过阈值），再问 tracker 这一笔算不算。
                     val upClaim = tracker.up(change.uptimeMillis) == Decision.Claim
+                    if (KeyboardHandwritingTrace.ENABLED) {
+                        KeyboardHandwritingTrace.judgeUp(upClaim, tracker.candidateOnUp, tracker.strokeToKeysOnUp)
+                    }
                     when {
                         upClaim -> {
                             change.consume()
@@ -152,6 +158,7 @@ internal fun Modifier.keyboardHandwriting(
                         // 竖直向下但没滑够候选距离：这是写字的一竖，补画出来并抢下抬手，按键不出符号。
                         cache.size > 3 && !claimed -> {
                             claimed = true
+                            if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.judgeClaim("up_fill")
                             openStroke()
                             change.consume()
                             session.end(token, cancelled = false)

@@ -67,6 +67,7 @@ import com.kingzcheung.xime.handwriting.KeyboardHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.rememberHandwritingInk
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import com.kingzcheung.xime.settings.swipeHandlerFor
 import com.kingzcheung.xime.keyboard.GestureAction
 
@@ -519,7 +520,7 @@ fun KeyboardLayout(
     // 否则新框第一次点按会被当成会话中的笔画吞掉。
     val handwritingInputGeneration = uiState.inputSessionId
     LaunchedEffect(handwritingInputGeneration) {
-        keyboardHandwritingSession?.clear()
+        keyboardHandwritingSession?.clear("input_session")
         keyboardHandwritingTracker?.endSession()
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
@@ -532,7 +533,7 @@ fun KeyboardLayout(
     LaunchedEffect(handwritingBlocked) {
         androidx.compose.runtime.snapshotFlow { handwritingBlocked?.value == true }.collect { composing ->
             if (composing) {
-                keyboardHandwritingSession?.clear()
+                keyboardHandwritingSession?.clear("composition")
                 keyboardHandwritingTracker?.endSession()
             } else if (wasComposing) {
                 // 只认“从组合中回到非组合”这个下降沿：首次进入组合、本来就不在组合中时不开抑制。
@@ -544,6 +545,16 @@ fun KeyboardLayout(
     // 识别完（或没认出）再过一会儿结束会话：中间接着写仍算同一次手写，超过时限后再落笔重新按首笔判定。
     // 带上输入框那一代：换框时这段延迟跟着作废重来，不会在新框的第一笔上把会话掐掉。
     KeyboardHandwritingSessionEnd(keyboardHandwritingSession, keyboardHandwritingTracker, handwritingInputGeneration)
+    // 布局被换掉（切到手写页、换布局、开关手写）时会话跟着被销毁，没有任何 clear 会被调到。
+    // 诊断探针在这里补一条，否则日志里看到会话凭空消失。
+    DisposableEffect(keyboardHandwritingSession) {
+        onDispose {
+            val session = keyboardHandwritingSession
+            if (session != null && KeyboardHandwritingTrace.ENABLED) {
+                KeyboardHandwritingTrace.sessionEnd("dispose", session.strokes.size)
+            }
+        }
+    }
     // 滑行：英文 26 键出整词（「滑行输入」）；中文全拼、双拼 26 键（含分体、自定义字母排列）出一个词的编码交给 Rime
     // （「中文滑行输入」，单独的开关，默认关）。整键盘滑动移动光标与其冲突时让位。
     // 角标照常按两个角标提示开关显示，滑行不改它（用户 10-31：不能改他的习惯）。

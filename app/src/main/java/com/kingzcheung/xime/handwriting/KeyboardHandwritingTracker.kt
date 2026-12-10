@@ -2,6 +2,7 @@ package com.kingzcheung.xime.handwriting
 
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -187,10 +188,15 @@ internal class KeyboardHandwritingTracker(
             strokeToKeys = true
             // 只改这一笔的归属，不结束已有会话：Writing 保持 Writing，Judging 退回 Idle。
             if (state == State.Judging) state = State.Idle
+            if (KeyboardHandwritingTrace.ENABLED) {
+                KeyboardHandwritingTrace.suppressHit(suppressUntilMs - time)
+                // 抑制期内没取区域（也不该为了记日志去取）。
+                KeyboardHandwritingTrace.judgeDown("pass", "suppressed", inSession)
+            }
             return Decision.Pass
         }
         val region = regionAt(x, y)
-        return when (state) {
+        val decision = when (state) {
             State.Idle -> {
                 // 控制行与删除键整笔归按键：空格、标点的上下滑、长按、滑动删字都先给按键（用户 11-25）。
                 if (region != HandwritingRegion.LETTER || !writingArea(x, y)) {
@@ -218,6 +224,10 @@ internal class KeyboardHandwritingTracker(
                 }
             }
         }
+        if (KeyboardHandwritingTrace.ENABLED) {
+            KeyboardHandwritingTrace.judgeDown(decision.name.lowercase(), region.name.lowercase(), inSession)
+        }
+        return decision
     }
 
     /**
@@ -290,6 +300,9 @@ internal class KeyboardHandwritingTracker(
      */
     fun suppressAfterInput(nowMs: Long) {
         suppressUntilMs = nowMs + config.suppressAfterInputMs
+        if (KeyboardHandwritingTrace.ENABLED) {
+            KeyboardHandwritingTrace.suppressOpen(config.suppressAfterInputMs, state.name.lowercase())
+        }
     }
 
     /**

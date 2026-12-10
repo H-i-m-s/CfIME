@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import com.kingzcheung.xime.settings.EnglishWordMemory
 import com.kingzcheung.xime.util.FileLogger
 import android.util.Log
@@ -542,6 +543,7 @@ class RimeEngine {
 
     fun processKey(keycode: Int, mask: Int): Boolean {
         if (!isInitialized) return false
+        if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.engineDispatch()
         return tryMutating(false) {
             if (!nativeHasSession() && !createSession()) return@tryMutating false
             enforceAsciiWidth()
@@ -551,6 +553,7 @@ class RimeEngine {
 
     fun processKeyAndGetResult(keycode: Int, mask: Int): RimeProcessResult {
         if (!isInitialized) return RimeProcessResult(false, "", "", "", emptyArray(), false, false, false)
+        if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.engineDispatch()
         return tryMutating(RimeProcessResult(false, "", "", "", emptyArray(), false, false, false)) {
             if (!nativeHasSession() && !createSession())
                 return@tryMutating RimeProcessResult(false, "", "", "", emptyArray(), false, false, false)

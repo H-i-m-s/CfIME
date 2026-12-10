@@ -3440,7 +3440,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
             // 2. Rime 编码中：让 Rime 处理退格，更新候选
             target == DeletionTarget.COMPOSITION -> {
+                // 删的是编码里的哪个字母：负反馈要靠它对上刚才那一下出字（见 TapOffsetLearning.noteDeleted）。
+                // 只有「删掉一个、剩下的正好是原来的前缀」才算得准；整段清掉、音节重排都给 null。
+                val compositionBefore = candState.inputText
                 val result = service.rimeEngine.deleteCompositionAndGetResult()
+                val compositionAfter = result.inputText
+                com.kingzcheung.xime.tapmodel.TapOffsetLearning.noteDeleted(
+                    if (compositionAfter.length == compositionBefore.length - 1 &&
+                        compositionBefore.startsWith(compositionAfter)) compositionBefore.last() else null)
                 if (owner != service.uiState.value.inputSessionId) return
                 if (result.inputText.isEmpty()) {
                     // T9 部分提交：剩余编码删完后，已上屏/ composing 的部分候选词无法用

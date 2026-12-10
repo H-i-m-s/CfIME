@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +109,13 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     editSymbols: Boolean = false, symbolTarget: String? = null, initialLanguage: InputLanguage? = null, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    /**
+     * 空白新建时填的来源：当前正在用的那套布局的 id（与落点校准认的「当前键盘」同一个判断）。
+     * 只在新建那一刻读一次；编辑器怎么展示、怎么改，下一单做。
+     */
+    val currentLayoutId = remember(context) {
+        InputProfiles.current(SettingsPreferences.getCurrentSchema(context)).layout.id
+    }
     var layouts by remember { mutableStateOf<List<CustomKeyboardLayout>>(emptyList()) }
     var id by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -115,6 +123,10 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     var widthText by rememberSaveable { mutableStateOf("") }
     var red by rememberSaveable { mutableStateOf(false) }
     var redMoved by rememberSaveable { mutableStateOf(true) }
+    var source by rememberSaveable { mutableStateOf("") }
+    var pickingSource by remember { mutableStateOf(false) }
+    /** 「来源布局」那一项的可选值：只取决于存着的布局与当前这一份草稿，不随按键排列变。 */
+    val sourceOptions = remember(layouts, id, source) { layoutSourceOptions(layouts, id, source) }
     var selected by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -131,10 +143,10 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     fun edit(layout: CustomKeyboardLayout) {
         id = layout.id; name = layout.name; rowText = layout.withSpareSlot().rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
-        red = layout.redVowels; redMoved = layout.redMoved; selected = null; message = ""
+        red = layout.redVowels; redMoved = layout.redMoved; source = layout.source; selected = null; message = ""
     }
     fun draft() = CustomKeyboardLayout(id.orEmpty(), name.trim(), rowText.split('/').map { it.split(',') }, red, redMoved,
-        decodeWidths(widthText))
+        decodeWidths(widthText), source)
     fun update(layout: CustomKeyboardLayout) {
         rowText = layout.rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
@@ -145,7 +157,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
         runCatching { withContext(Dispatchers.IO) { CustomKeyboardLayouts.load(context) } }
             .onSuccess {
                 layouts = it
-                if (pendingCreate && id == null) edit(CustomKeyboardLayout.fresh())
+                if (pendingCreate && id == null) edit(CustomKeyboardLayout.fresh(currentLayoutId))
                 pendingCreate = false
             }
             .onFailure { message = "无法读取布局：${it.message}" }
@@ -174,7 +186,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
             )
         },
         floatingActionButton = {
-            if (id == null) FloatingActionButton(onClick = { if (!busy) edit(CustomKeyboardLayout.fresh()) },
+            if (id == null) FloatingActionButton(onClick = { if (!busy) edit(CustomKeyboardLayout.fresh(currentLayoutId)) },
                 containerColor = MaterialTheme.colorScheme.primary) {
                 Icon(Icons.Default.Add, contentDescription = "新建布局", tint = MaterialTheme.colorScheme.onPrimary)
             }
@@ -193,7 +205,8 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 layouts.forEachIndexed { index, layout ->
                     if (index > 0) SettingsRowDivider()
                     CustomLayoutRow(layout, enabled = !busy, onEdit = { edit(layout) },
-                        onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"))) },
+                        onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"),
+                            source = layout.id)) },
                         onDelete = { deleteId = layout.id })
                 }
             }
@@ -268,6 +281,13 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
             }
             }
             }
+            SettingsSection(title = "学习来源") {
+            SettingsListRow("来源布局", "决定它学到的落点记在哪一份数据里。",
+                Modifier.clickable(enabled = !busy) { pickingSource = true }) {
+                Text(sourceOptions.firstOrNull { it.first == source }?.second.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            }
             SettingsSection(title = "按键强调") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -297,6 +317,25 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("放弃未保存的修改？") },
         confirmButton = { TextButton(onClick = { discard = false; id = null }) { Text("放弃") } },
         dismissButton = { TextButton(onClick = { discard = false }) { Text("继续编辑") } })
+    if (pickingSource) AlertDialog(onDismissRequest = { pickingSource = false }, title = { Text("来源布局") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text("改了以后，学到的落点会记到另一套数据里，原来那套留在原处。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                sourceOptions.forEach { (value, label) ->
+                    val choose = { source = value; pickingSource = false }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = choose),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = value == source, onClick = choose)
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (value == source) FontWeight.Medium else FontWeight.Normal)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { pickingSource = false }) { Text("取消") } })
     deleteId?.let { target -> AlertDialog(onDismissRequest = { deleteId = null }, title = { Text("删除自定义布局？") },
         text = { Text("仅删除此布局，保留词库和学习记录。若正在使用此布局，将切换至中文 26 键。") },
         confirmButton = { TextButton(onClick = {
@@ -307,6 +346,33 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 busy = false
             }
         }) { Text("删除") } }, dismissButton = { TextButton(onClick = { deleteId = null }) { Text("取消") } }) }
+}
+
+/**
+ * 「来源布局」那一项的可选值：26 键那几套内置排列（含 Colemak、Typewise 这类）、14 键、17 键，再是别的自建
+ * 布局，最后是「这套布局自己」（空串＝自己就是基础）。
+ *
+ * 名字都用布局自己的名字（内置排列的名字、14 键/17 键、其他自建布局的名字），不另起一套说法。
+ * 存着的值不在这几项里时（例如从九键新建的布局，记下来的来源是九键）把它自己也列进去，
+ * 否则当前那一项就标不出来。
+ *
+ * internal 而不是 private：这份「哪一项是当前值、有哪些可选」的排法由测试核着，界面怎么画不归它。
+ */
+internal fun layoutSourceOptions(layouts: List<CustomKeyboardLayout>, editingId: String?,
+    current: String): List<Pair<String, String>> {
+    val options = buildList {
+        add(InputLayout.QWERTY.id to InputLayout.QWERTY.displayName)
+        BuiltinLetterLayouts.all.forEach { add(it.id to it.name) }
+        add(InputLayout.MERGED14.id to InputLayout.MERGED14.displayName)
+        add(InputLayout.MERGED17.id to InputLayout.MERGED17.displayName)
+        layouts.filter { it.id != editingId }.forEach { add(it.id to it.name) }
+    }
+    val extra = if (current.isNotEmpty() && options.none { it.first == current }) {
+        listOf(current to InputProfiles.resolveLayout(current, CustomKeyboardLayouts.find(current)).displayName)
+    } else {
+        emptyList()
+    }
+    return options + extra + ("" to "这套布局自己")
 }
 
 /** 布局管理里的一个布局：点整行编辑，复制和删除在「更多」里，和词库页的一行一样。 */

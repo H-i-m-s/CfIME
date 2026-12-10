@@ -130,6 +130,7 @@ fun SettingsScreen(
             }
         }
         composable(SettingsRoutes.TypingStats) { TypingStatsScreen { navController.popBackStack() } }
+        composable(SettingsRoutes.TapFieldPanel) { TapFieldPanelScreen { navController.popBackStack() } }
         composable(SettingsRoutes.HardwareKeyboard) { HardwareKeyboardSettingsContent { navController.popBackStack() } }
         composable("languages") {
             LanguageSettingsContent(onBack = { navController.popBackStack() },
@@ -140,7 +141,10 @@ fun SettingsScreen(
                 onOpenChineseInput = { navController.navigate(SettingsRoutes.ChineseInput) },
                 onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) })
         }
-        composable(SettingsRoutes.ChineseInput) { ChineseInputSettingsContent { navController.popBackStack() } }
+        composable(SettingsRoutes.ChineseInput) {
+            ChineseInputSettingsContent(onBack = { navController.popBackStack() },
+                onOpenTapFieldPanel = { navController.navigate(SettingsRoutes.TapFieldPanel) })
+        }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.DoublePinyin) { DoublePinyinSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.AuxCode) { AuxCodeSettingsContent { navController.popBackStack() } }

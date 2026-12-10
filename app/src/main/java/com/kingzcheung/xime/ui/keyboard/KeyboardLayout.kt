@@ -186,20 +186,27 @@ fun KeyboardLayout(
     // 自建合并键布局（a、s 合一个键）：合并键上的字母也登记位置，邻键表才齐、才交给引擎（14 键用自己固定的表，不在这里）。
     val spreadMergedKeys = !isAsciiMode && letterLayout?.mergedGroups?.isNotEmpty() == true &&
         uiState.inputProfile.layout != com.kingzcheung.xime.settings.InputLayout.MERGED14
+    // Shared physical frame and bottom-row spacing for 14/26 keys. The paired
+    // alphabet keys still occupy their own five-column rows inside that frame.
+    // （排在 geometry 前面：它在造几何时要告诉 LetterGeometry 合并键点按送整组。）
+    val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
+    // 落点校准的位置号：按**来源那套**的标准排布算（见 tapFieldSourcePositions），不是按当前这套的行——当前这套
+    // 合并了键、换了字母排列，号都不该跟着动。配置变了（cfgVer）或者换了布局就重算，与键表一起换。
+    val tapFieldPositions = remember(cfgVer, uiState.inputProfile) {
+        com.kingzcheung.xime.settings.tapFieldSourcePositions(uiState.inputProfile)
+    }
     val geometry = remember(cfgVer, keyRows, neighborCorrection, doublePinyin, doublePinyinCorrection, uiState.currentSchemaId, splitKeyboard,
-        zhuyinNeighbors, spreadMergedKeys) {
+        zhuyinNeighbors, spreadMergedKeys, fourteenKey) {
         LetterGeometry({ encoded ->
             callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId,
                 com.kingzcheung.xime.keyboard.letterNeighborsForEngine(encoded, neighborCorrection, doublePinyin, doublePinyinCorrection))
-        }, if (zhuyinNeighbors) com.kingzcheung.xime.service.ZhuyinKeys.neighborGeometry else null, spreadMergedKeys)
+        }, if (zhuyinNeighbors) com.kingzcheung.xime.service.ZhuyinKeys.neighborGeometry else null, spreadMergedKeys,
+            mergedKeysSendGroup = fourteenKey, tapPositions = tapFieldPositions)
     }
     DisposableEffect(geometry) {
         callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId, "")
         onDispose { }
     }
-    // Shared physical frame and bottom-row spacing for 14/26 keys. The paired
-    // alphabet keys still occupy their own five-column rows inside that frame.
-    val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
     // 逗号键分词（默认关）：中文全拼、双拼时标点键多一个 ' 角标，字母键角标里的 ' 打拼音时也是分词。
     val syllableSplit = syllableSplitActive(LocalKeyboardInputPreferences.current.syllableSplitKey, isAsciiMode, uiState.inputProfile)
     // 英文和西、德、法、意语：打单词时 Shift 键写 '，点一下打撇号（what's）；没在打词时照旧是 Shift。
@@ -815,11 +822,55 @@ fun KeyboardLayout(
     // 换了一块新键盘、收起符号页时，从刚才点的切换键扩开（用户 11-22，见 KeyGapLightHandoff）。
     KeyGapLightUncover(gapLight)
 
+    // 按键落点校准（默认关）：按这套键盘的**来源**那一套看形态——二十六键、十四键、十七键（自建布局记着它
+    // 复制自哪一套，见 tapFieldSource；合并了两颗、只改了字母排列的二十六键变体仍在同一套数据里学）。
+    // 语言与方案不是门槛：同一颗键在中文全拼、双拼、英文下是同一颗，学到的偏移也该是同一份；英文态还是那块
+    // 二十六键，照样接。（哪套算数见 tapFieldSupported，设置里的行与面板也读它；九键、手写、笔画、日文假名、
+    // 数字键盘不接。）
+    // 开关单独读（不在 KeyboardInputPreferences 里，理由见 TapFieldCalibrationPreferences）：只在布局时读一次，
+    // 它的键在 watchedKeys 里，设置页改了会把这个布局重新组合一遍，于是重新读到这里。
+    val tapFieldProfile = uiState.inputProfile
+    val tapFieldOn = com.kingzcheung.xime.settings.tapFieldSupported(tapFieldProfile) &&
+        com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.isOn(context)
+    // 根标识（kb/26 这样的指纹）由 tapFieldFingerprint 拼：设置里的面板要知道该看哪一节，
+    // 两边得是同一个拼法；拿不到根（不接的形态）时它是 null。
+    val tapFieldFingerprint = if (!tapFieldOn) null
+        else com.kingzcheung.xime.settings.tapFieldFingerprint(tapFieldProfile)
+    // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完
+    // （见 LetterGeometry.place）。键宽、键高、分体、数字行这些偏好也会改矩形，而它们不改键盘区的外框，
+    // 所以把当前这一份偏好整个当键：任一项变了就重算一版（只读设置时才变，不在按键路径上）。
+    // 用 tapFieldKeys 而不是 snapshot：那里是一颗键一项（合并键也在里面，代表字母是组里第一个）。
+    val tapFieldGeometry = if (tapFieldFingerprint == null) null else remember(
+        tapFieldFingerprint, keyboardBounds, cfgVer, letterLayout, pixelsPerDp,
+        LocalKeyboardInputPreferences.current,
+    ) {
+        tapFieldGeometryOf(geometry.tapFieldKeys(), pixelsPerDp, nextTapFieldLayoutVersion())
+    }
+    // 这套键盘换了（转屏、切方案、改布局、开关动了）就换一套数据；指纹为 null 时不读盘、不存盘，整套零开销。
+    // 槽位数（26/14/17）与键表的「字母 → 位置号」一起送进去：存盘按槽位数认那一节，删除键报上来的字母
+    // 要靠后者换回位置号（见 TapOffsetLearning.noteDeleted）。
+    LaunchedEffect(tapFieldFingerprint, tapFieldGeometry, geometry) {
+        com.kingzcheung.xime.tapmodel.TapOffsetLearning.use(
+            context.applicationContext.filesDir,
+            tapFieldFingerprint,
+            com.kingzcheung.xime.settings.tapFieldSlots(tapFieldProfile),
+            tapFieldGeometry,
+            geometry.letterPositions(),
+        )
+    }
+    // 「影响范围」是偏好，模型活在进程内存里：每次接上这套键盘时把上次调好的值告诉它一次（与模型上的一样就
+    // 不重算，见 TapOffsetLearning.setFieldPower）。面板改了它也是直接改模型，不必等到下一次布局。
+    LaunchedEffect(tapFieldOn) {
+        if (tapFieldOn) com.kingzcheung.xime.tapmodel.TapOffsetLearning.setFieldPower(
+            com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.power(context))
+    }
+
     CompositionLocalProvider(
         LocalKeyGapLight provides gapLight,
         LocalFourteenKeyLayout provides fourteenKey,
         LocalLongVowelOnL provides (longVowelKey == JapaneseLongVowelKey.L_KEY),
         LocalLetterGeometry provides geometry,
+        LocalTapFieldCalibration provides tapFieldFingerprint,
         LocalCustomLayout provides letterLayout,
         LocalEvenMergedKeys provides evenMergedKeys,
         LocalLongSwipeDownLabels provides longSwipeDownLabels,

@@ -24,14 +24,31 @@ fun encodeKeyNeighbors(keys: Map<Char, LetterKeyRect>, expected: Set<Char>, sepa
     }) return ""
     return keys.toSortedMap().entries.joinToString(separator) { (letter, a) ->
         val near = keys.entries.asSequence().filter { it.key != letter }.map { (other, b) ->
-            val dx = ((b.x + b.width / 2) - (a.x + a.width / 2)) / ((a.width + b.width) / 2)
-            val dy = ((b.y + b.height / 2) - (a.y + a.height / 2)) / ((a.height + b.height) / 2)
-            other to hypot(dx, dy)
-        }.filter { it.second in 0.01f..1.3f }.sortedWith(compareBy({ it.second }, { it.first })).take(6)
+            other to keyDistance(a, b)
+        }.filter { it.second in 0.01f..NEIGHBOR_DISTANCE }.sortedWith(compareBy({ it.second }, { it.first })).take(6)
             .map { it.first }.joinToString("")
         "$letter:$near"
     }
 }
+
+/**
+ * 两颗键之间隔多远：横纵各按两颗键的平均键宽、键高归一化，再取直线距离。对称，且与单位无关
+ * （两边用同一种长度单位即可）。
+ */
+fun keyDistance(a: LetterKeyRect, b: LetterKeyRect): Float {
+    val dx = ((b.x + b.width / 2) - (a.x + a.width / 2)) / ((a.width + b.width) / 2)
+    val dy = ((b.y + b.height / 2) - (a.y + a.height / 2)) / ((a.height + b.height) / 2)
+    return hypot(dx, dy)
+}
+
+/**
+ * 多远还算「隔壁」：一颗键宽（高）为 1，隔着一颗键是 2，上下加斜着是 1.4 上下。
+ * 取 1.3 把正上下与斜对角都算进来，把隔着一颗键、隔着一排的都挡在外面。
+ *
+ * 邻键表（[encodeKeyNeighbors]）与「删掉重打」认的相邻
+ * （[com.kingzcheung.xime.tapmodel.positionsAdjacent]）共用这一个数，两边对「隔壁是哪颗」不会有两套说法。
+ */
+internal const val NEIGHBOR_DISTANCE = 1.3f
 
 /**
  * What the engine gets (Rime property cyime_neighbors): the layout with correction on, nothing with it off. With

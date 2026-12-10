@@ -21,6 +21,17 @@ data class CustomKeyboardLayout(
      * 只存差异，旧布局和内置排列读出来仍是空的，行为和以前完全一样。
      */
     val widths: Map<String, Float> = emptyMap(),
+    /**
+     * 这套布局从哪套布局复制来的：存那一套的布局 id。空串表示「我就是基础」——内置排列、旧版本存下的布局、
+     * 从空白新建但没记来源的都是空串。
+     *
+     * 只有这里记一句来源，不存每颗键的编号：落点校准拿它去查位置号（见 tapFieldSourcePositions），
+     * 字母在来源那套的标准排布里是第几颗，这个键就是第几个位置。改字母排列、合并两颗键，位置都不会跟着当前
+     * 键数移位。代价是来源记错了数据就会挂到另一套上，这是换来的简单。
+     *
+     * 编辑器里怎么展示和修改还没做。
+     */
+    val source: String = "",
 ) {
     /** Precomputed for the per-key preedit path; copies rebuild it with the new rows. */
     val mergedGroups: List<String> = rows.flatten().filter { it.length > 1 }
@@ -236,7 +247,8 @@ data class CustomKeyboardLayout(
         fun legacyRule(layout: CustomKeyboardLayout) = "    - xlit/abcdefghijklmnopqrstuvwxyz/${layout.encode("abcdefghijklmnopqrstuvwxyz")}/\n"
         val HONEYCOMB_ROWS = listOf(6, 7, 6, 7)
         val BASE = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-        fun fresh() = CustomKeyboardLayout("custom_pinyin_" + UUID.randomUUID().toString().replace("-", ""), "我的布局", BASE.map { it.map(Char::toString) })
+        fun fresh(source: String = "") = CustomKeyboardLayout("custom_pinyin_" + UUID.randomUUID().toString().replace("-", ""),
+            "我的布局", BASE.map { it.map(Char::toString) }, source = source)
     }
 }
 
@@ -281,17 +293,19 @@ object CustomKeyboardLayouts {
                         }
                     }
                 } else emptyMap()
+                // 第四版才有来源；旧布局没有这个字段，读出来是空串，也就是「来源是自己」，行为与以前一样。
+                val source = if (version >= 4) o.optString("source").trim() else ""
                 CustomKeyboardLayout(o.getString("id"), o.getString("name"),
-                    migratedRows, o.optBoolean("redVowels"), o.optBoolean("redMoved", true), widths)
+                    migratedRows, o.optBoolean("redVowels"), o.optBoolean("redMoved", true), widths, source)
             }.also { list -> require(list.all { it.valid() } && list.map { it.id }.distinct().size == list.size) }
         }
         return cached
     }
     private fun persist(context: Context, layouts: List<CustomKeyboardLayout>) {
         val array = JSONArray()
-        layouts.forEach { layout -> array.put(JSONObject().put("formatVersion", 3).put("id", layout.id).put("name", layout.name)
+        layouts.forEach { layout -> array.put(JSONObject().put("formatVersion", 4).put("id", layout.id).put("name", layout.name)
             .put("rows", layout.rows.joinToString("/") { it.joinToString(",") }).put("redVowels", layout.redVowels)
-            .put("redMoved", layout.redMoved)
+            .put("redMoved", layout.redMoved).put("source", layout.source)
             .put("widths", JSONObject().apply { layout.widths.forEach { (key, width) -> put(key, width.toDouble()) } })) }
         writeAtomically(File(context.filesDir, "custom-keyboard-layouts.json"), array.toString())
     }

@@ -4699,6 +4699,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 不等第一个字写完才加载。没开手写不加载。
         mainHandler.removeCallbacks(releaseHandwritingWhileHidden)
         mainHandler.removeCallbacks(releaseLearningWhileHidden)
+        // 落点校准：收起一段时间后统计已经放掉了，弹出时把同一套键盘的数据读回来（见 TapOffsetLearning.releaseMemory）。
+        com.kingzcheung.xime.tapmodel.TapOffsetLearning.warmUp()
         if (keyboardViewModel.hasTemporaryHandwriting || keyboardViewModel.page.value ==
                 com.kingzcheung.xime.keyboard.KeyboardPage.Main(com.kingzcheung.xime.keyboard.MainType.HANDWRITING)) {
             val app = applicationContext
@@ -5326,6 +5328,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         softEditorBoundsOnScreen = null
         runtimeObserver?.stop()
         com.kingzcheung.xime.stats.TypingStats.flush()
+        // 落点校准：缓冲里的那批先结算、再写盘（在它自己那条后台线上做）；释放内存留到下面一起做。
+        com.kingzcheung.xime.tapmodel.TapOffsetLearning.save()
         // 键盘收起：这一刻没被删掉的挂起学习都当作已经留下，落地之后由确认自己接着存盘
         // （两个动作在同一条后台线上串着做；分开发的话存盘可能赶在落地前面写完，这批学习就丢了）。
         predictionManager.confirmPendingLearning(flushAfter = true)
@@ -5398,6 +5402,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 保存必须在释放之前：释放后内存里就再没有还没落盘的学习了。
         com.kingzcheung.xime.association.AssociationManager.flushLearning()
         com.kingzcheung.xime.perf.LearningWarmUp.release()
+        // 落点校准的统计也在这里放掉：收起那一刻已经存过盘（见 onFinishInputView），这里只清内存。
+        com.kingzcheung.xime.tapmodel.TapOffsetLearning.releaseMemory()
         // 通讯录索引只存在于内存，清掉后下次弹出键盘的 sync 会重读。
         com.kingzcheung.xime.contacts.ContactSuggestions.clear()
     }

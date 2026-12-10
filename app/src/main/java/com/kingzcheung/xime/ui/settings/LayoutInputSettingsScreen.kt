@@ -12,6 +12,7 @@ import androidx.compose.material.icons.twotone.KeyboardCapslock
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material.icons.twotone.Abc
 import androidx.compose.material.icons.twotone.Spellcheck
+import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material.icons.twotone.Hearing
 import androidx.compose.material.icons.automirrored.twotone.KeyboardReturn
 import androidx.compose.material.icons.Icons
@@ -26,7 +27,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.settings.InputProfiles
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.tapFieldSupported
 import com.kingzcheung.xime.settings.SpellingPatches
 import com.kingzcheung.xime.settings.TypoEffects
 import com.kingzcheung.xime.settings.TypoStrength
@@ -322,7 +325,10 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
  * 是新键，默认开，同以前的效果。哪种在哪个键盘起作用见 [TypoCorrectionSupport]；用不上的灰掉并写原因。
  */
 @Composable
-internal fun NeighborCorrectionSection() {
+internal fun NeighborCorrectionSection(
+    /** 进「查看学习情况」那一页（样本数、每颗键的落点、影响范围、清除）。 */
+    onOpenTapFieldPanel: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = rememberKeyboardInputPreferences()
@@ -340,6 +346,19 @@ internal fun NeighborCorrectionSection() {
         else "只用于 26 键全拼、双拼、九键、14 键"
     // 强度（11-16）：邻键纠错和九键各一条滑条，每一档下面写实测效果；最后几行是现在这种开关和强度组合测出来的效果。
     val on = typos.filterValues { it }.keys
+    // 按键落点校准按这套键盘的来源那一套看形态：26 键、14 键、17 键（自建布局按它复制自的那一套算，
+    // 见 tapFieldSource；到底哪套算数见 tapFieldSupported：键盘侧、这一行、学习情况页读的是同一个判断，
+    // 不能一处接上了、另一处说这套不支持；语言与方案不是门槛）。
+    val tapFieldProfile = remember(context) {
+        InputProfiles.current(SettingsPreferences.getCurrentSchema(context))
+    }
+    val tapFieldLock = if (tapFieldSupported(tapFieldProfile)) null else "只用于 26 键、14 键、17 键"
+    // 落点校准的开关不在 [com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences] 里（那个数据类的 copy 已经贴着
+    // 寄存器红线，见 TapFieldCalibrationPreferences），所以在这里自己持一份状态：改了先更新这一份，界面马上跟着变，
+    // 再写进偏好；键盘那边靠 watchedKeys 的监听重新读。
+    var tapFieldCalibration by remember(context) {
+        mutableStateOf(com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.isOn(context))
+    }
     var lead by remember { mutableStateOf(TypoStrength.lead(context)) }
     var digit by remember { mutableStateOf(TypoStrength.digit(context)) }
     val effects by produceState<TypoEffects.Table?>(null) {
@@ -363,6 +382,21 @@ internal fun NeighborCorrectionSection() {
                 scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
             }
         }
+        // 落点校准紧跟在「邻键纠错」后面（强度滑条是邻键纠错自己的细节，排完它再接这一行）：
+        // 两者都是「按偏了也算对」的手感修正，前一行纠候选、这一行纠字母。
+        HorizontalDivider()
+        SettingsToggleItem(Icons.TwoTone.OpenWith, "按键落点校准",
+            "按落点习惯修正边界误判，数据仅存本机",
+            checked = tapFieldCalibration, onCheckedChange = { enabled ->
+                tapFieldCalibration = enabled
+                com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.setOn(context, enabled)
+            }, lockMessage = tapFieldLock)
+        // 入口直接跟在开关下面：进去看这套键盘到底学到了什么，学歪了在那一页清。开关关着也能进（看历史数据），
+        // 不支持时与上面那个开关一样不放行。
+        SettingsItem(Icons.TwoTone.TouchApp, "查看学习情况",
+            tapFieldLock ?: "每颗键学到的落点与样本数，也能清除",
+            onClick = if (tapFieldLock == null) onOpenTapFieldPanel else null,
+            showArrow = tapFieldLock == null)
         if (showDouble) {
             HorizontalDivider()
             SettingsToggleItem(Icons.TwoTone.Spellcheck, "双拼邻键纠错",

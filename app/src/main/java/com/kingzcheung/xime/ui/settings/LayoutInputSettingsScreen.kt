@@ -12,6 +12,7 @@ import androidx.compose.material.icons.twotone.KeyboardCapslock
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material.icons.twotone.Abc
 import androidx.compose.material.icons.twotone.Spellcheck
+import androidx.compose.material.icons.twotone.TouchApp
 import androidx.compose.material.icons.twotone.Hearing
 import androidx.compose.material.icons.automirrored.twotone.KeyboardReturn
 import androidx.compose.material.icons.Icons
@@ -322,7 +323,10 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
  * 是新键，默认开，同以前的效果。哪种在哪个键盘起作用见 [TypoCorrectionSupport]；用不上的灰掉并写原因。
  */
 @Composable
-internal fun NeighborCorrectionSection() {
+internal fun NeighborCorrectionSection(
+    /** 进「查看学习情况」那一页（样本数、每颗键的落点、影响范围、清除）。 */
+    onOpenTapFieldPanel: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = rememberKeyboardInputPreferences()
@@ -380,6 +384,12 @@ internal fun NeighborCorrectionSection() {
                 tapFieldCalibration = enabled
                 com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.setOn(context, enabled)
             }, lockMessage = fullPinyinOnly)
+        // 入口直接跟在开关下面：进去看这套键盘到底学到了什么，学歪了在那一页清。开关关着也能进（看历史数据），
+        // 不支持 26 键全拼时与上面那个开关一样不放行。
+        SettingsItem(Icons.TwoTone.TouchApp, "查看学习情况",
+            fullPinyinOnly ?: "每颗键学到的落点与样本数，也能清除",
+            onClick = if (fullPinyinOnly == null) onOpenTapFieldPanel else null,
+            showArrow = fullPinyinOnly == null)
         if (showDouble) {
             HorizontalDivider()
             SettingsToggleItem(Icons.TwoTone.Spellcheck, "双拼邻键纠错",

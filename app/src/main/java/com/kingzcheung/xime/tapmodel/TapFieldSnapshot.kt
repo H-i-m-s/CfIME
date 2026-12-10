@@ -1,14 +1,15 @@
 package com.kingzcheung.xime.tapmodel
 
 /**
- * 判定侧一次读到的全部东西：偏移快照、由它算出来的位移场、这张场属于哪一版键位，以及四个观测计数。
+ * 判定侧一次读到的全部东西：偏移快照、由它算出来的位移场、这张场属于哪一版键位、按哪个幂次摊的，
+ * 以及观测计数与每颗键的样本数。
  *
  * 为什么要连偏移一起放着：场是从偏移算出来的，两者必须成对。结算先发布新的偏移、再拿同一份偏移
  * 算场，中间那一小段里偏移已经是新的、场还是旧的。封进同一份快照整体替换，读者就只会看到
  * 「旧偏移 + 旧场」或「新偏移 + 新场」，不会拿一个用旧统计算出来的场去挪新数据下的落点。
  *
- * 观测计数（样本、有数据的键数、丢弃、负样本）也一并带上：看面板的人只读这一份，不必再去问模型哪个
- * 数该从哪儿取，也不会读到一半结算换了数据的半套数。
+ * 观测计数（样本、有数据的键数、丢弃、负样本）与每颗键的样本数也一并带上：看面板的人只读这一份，
+ * 不必再去问模型哪个数该从哪儿取，也不会读到一半结算换了数据的半套数。
  *
  * 构造之后不再改变：结算侧每算完一批就整体换一份新的，读的人要么看到旧的、要么看到新的。
  */
@@ -23,6 +24,8 @@ class TapFieldSnapshot internal constructor(
     val globalSamples: Long,
     /** 有样本的字母键个数（0..26）：只按过三颗键的键盘，这里就是 3。 */
     val keysWithData: Int,
+    /** 每颗字母自己的样本数（衰减后的加权条数），下标是字母减 a。构造时拷一份，发布之后不再变。 */
+    keySamples: FloatArray,
     /** 到目前为止被丢掉的记录条数（见 [TapOffsetModel.dropped]）。 */
     val drops: Long,
     /**
@@ -30,7 +33,24 @@ class TapFieldSnapshot internal constructor(
      * 多少次，不是统计本身，所以不落盘，换一套数据就归零。
      */
     val negatives: Long,
+    /**
+     * 这张场是按哪个幂次摊出来的（见 [TapOffsetConfig.fieldPower]）：面板上的「影响范围」读的就是它，
+     * 改它走 [TapOffsetModel.setFieldPower]，改完场按新幂次重算、随这份快照一起换出去。
+     */
+    val fieldPower: Float,
 ) {
+    /** 拷一份：发布之后不再变，读的人放心用，也改不到结算那边去。 */
+    val keySamples: FloatArray = keySamples.copyOf()
+
+    init {
+        // 少一个数就说明发布的那一侧和这里对不上：宁可在这里断掉，也别让界面拿到一条缺口的表。
+        require(this.keySamples.size == LETTERS) { "keySamples.size: ${this.keySamples.size}" }
+    }
+
+    /** [letter] 自己攒了多少样本（衰减后的加权条数）；不在 a-z 里时给 0。界面用它分辨「哪颗键还没数据」。 */
+    fun samples(letter: Char): Float =
+        if (letter < 'a' || letter > 'z') 0f else keySamples[letter - 'a']
+
     companion object {
         /**
          * 「没有布局」的版本号：没收到几何、场为空时用它占位。
@@ -40,5 +60,8 @@ class TapFieldSnapshot internal constructor(
          * 判定侧本来就不看这个值（场为空直接不改判），它只影响读数时能不能分辨。
          */
         const val NO_LAYOUT = Int.MIN_VALUE
+
+        /** 字母键个数：快照里那组样本数就是这个长度。 */
+        const val LETTERS = 26
     }
 }

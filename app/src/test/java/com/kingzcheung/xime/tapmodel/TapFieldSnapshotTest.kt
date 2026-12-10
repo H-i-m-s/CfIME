@@ -188,6 +188,78 @@ class TapFieldSnapshotTest {
         assertEquals(0L, model.fieldSnapshot.negatives)
     }
 
+    /**
+     * 每颗键的样本数：长度是 26，按过的键有自己的数，没按过的是 0；与偏移、场在同一份快照里换。
+     */
+    @Test
+    fun fieldSnapshotCarriesPerKeySamples() {
+        val model = TapOffsetModel().apply { setGeometry(geometry()) }
+            .press('f', 3, -0.2f)
+            .press('g', 5, 0.1f)
+        val published = model.fieldSnapshot
+        assertEquals(TapFieldSnapshot.LETTERS, published.keySamples.size)
+        assertEquals(3f, published.samples('f'), 0.1f)
+        assertEquals(5f, published.samples('g'), 0.1f)
+        assertEquals(0f, published.samples('a'), 0f)
+        assertEquals(published.samples('f'), model.samples('f').toFloat(), 0.01f)
+    }
+
+    /**
+     * 改幂次：场按新幂次重算换上去，偏移与每颗键的样本一个都不动；快照里的幂次跟着换。
+     * 幂次只决定场怎么摊（见 TapOffsetConfig.fieldPower），不碰统计。
+     */
+    @Test
+    fun fieldPowerRebuildsTheFieldOnly() {
+        val model = TapOffsetModel().apply { setGeometry(geometry()) }
+            .press('f', 200, -0.2f)
+            .press('g', 200, 0.2f)
+        val soft = model.fieldSnapshot
+        // 两颗键之间的过渡：两颗键的位移相反，这一点上的修正量随幂次变。
+        val x = rects.getValue('f').centerX + 0.45f * (rects.getValue('g').centerX - rects.getValue('f').centerX)
+        val y = rects.getValue('f').centerY
+        val softField = requireNotNull(soft.field)
+        val (softColumn, softRow) = softField.cellAt(x, y)
+        val softValue = softField.correctionX(softColumn, softRow)
+
+        model.setFieldPower(20f)
+        val sharp = model.fieldSnapshot
+        assertEquals(20f, sharp.fieldPower, 0f)
+        assertNotSame(soft.field, sharp.field)
+        assertEquals(soft.offsets.offsetX('f'), sharp.offsets.offsetX('f'), 0f)
+        assertEquals(soft.samples('f'), sharp.samples('f'), 0f)
+
+        val sharpField = requireNotNull(sharp.field)
+        val (sharpColumn, sharpRow) = sharpField.cellAt(x, y)
+        val sharpValue = sharpField.correctionX(sharpColumn, sharpRow)
+        assertTrue("软的 $softValue，硬的 $sharpValue", kotlin.math.abs(sharpValue - softValue) > 0.5f)
+    }
+
+    /**
+     * 清除（删文件、清统计、挂回当前这套）之后，面板上那四个数与每颗键的样本全回到零。
+     * 这里验到模型这一层：装载一份空数据就是清除的那一半动作（见 TapOffsetLearning.reset）。
+     */
+    @Test
+    fun clearingTheDataZeroesEverythingThePanelShows() {
+        val model = TapOffsetModel().apply { setGeometry(geometry()) }
+        model.press('f', 100, -0.2f)
+        model.recordNegative('g', -0.5f, 0f)
+        model.flush()
+        // 不结算、一直记：缓冲满了就开始丢，好让丢弃条数不为 0。
+        repeat(model.config.bufferCapacity + 1) { model.record('a', 0f, 0f) }
+        assertTrue(model.dropped > 0)
+        assertTrue(model.negatives > 0)
+
+        model.load(TapOffsetData.empty("tap3|kb/zh/pinyin/qwerty"))
+        val cleared = model.fieldSnapshot
+        assertEquals(0L, cleared.globalSamples)
+        assertEquals(0, cleared.keysWithData)
+        assertEquals(0L, cleared.negatives)
+        assertEquals(0L, cleared.drops)
+        assertEquals(0L, model.dropped)
+        assertEquals(0f, cleared.samples('f'), 0f)
+        assertEquals(0f, cleared.offsets.offsetX('f'), 0f)
+    }
+
     private companion object {
         /** 版本号取一个不是 0 的数，好让「版本不符」验得出差别。 */
         const val LAYOUT_VERSION = 11

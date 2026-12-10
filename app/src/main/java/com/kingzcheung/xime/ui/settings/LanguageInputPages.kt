@@ -34,7 +34,10 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 
 /** 中文输入：中文输出、拼音纠错、模糊音。 */
 @Composable
-fun ChineseInputSettingsContent(onBack: () -> Unit) {
+fun ChineseInputSettingsContent(onBack: () -> Unit,
+    /** 进「查看学习情况」那一页；默认空动作，给只拿这一页当渲染测试的调用方留口。 */
+    onOpenTapFieldPanel: () -> Unit = {},
+) {
     val list = rememberLazyListState()
     KeyboardSettingsScaffold("中文输入", onBack, preview = true, modifier = Modifier.testTag("chinese-input-settings")) { modifier ->
         SettingsSearchAutoScroll(list)
@@ -43,7 +46,7 @@ fun ChineseInputSettingsContent(onBack: () -> Unit) {
             state = list, verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = keyboardPreviewContentPadding()) {
             item(key = "chinese-output") { ChineseOutputSection() }
-            item(key = "neighbor-correction") { NeighborCorrectionSection() }
+            item(key = "neighbor-correction") { NeighborCorrectionSection(onOpenTapFieldPanel) }
             item(key = "fuzzy-pinyin") { FuzzyPinyinSection() }
         }
     }

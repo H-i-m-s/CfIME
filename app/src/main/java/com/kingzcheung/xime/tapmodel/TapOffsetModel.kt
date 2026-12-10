@@ -62,7 +62,7 @@ class TapOffsetModel(
     /** 已经写进缓冲的条数（含已被结算取走的）。 */
     val written: Long get() = produced
 
-    /** 因为缓冲满被丢掉的条数。 */
+    /** 因为缓冲满被丢掉的条数。它是「这一份数据期间」的数：换一套数据、清空之后从头算（见 [load]）。 */
     val dropped: Long get() = drops
 
     /**
@@ -102,8 +102,17 @@ class TapOffsetModel(
      */
     @Volatile
     var fieldSnapshot: TapFieldSnapshot =
-        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, 0L, 0L)
+        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, FloatArray(TapFieldSnapshot.LETTERS), 0L, 0L, config.fieldPower)
         private set
+
+    /**
+     * 位移场的幂次（见 [TapOffsetConfig.fieldPower]）：越大越接近「只有最近的键说了算」，越小摊得越开。
+     *
+     * 可以改，见 [setFieldPower]；默认取配置里的值。换数据、清空都不动它：这是整套键盘的调法，
+     * 不是某一套数据的属性。
+     */
+    @Volatile
+    private var fieldPower = config.fieldPower
 
     // ---- 几何：调用方量好布局后送进来，结算时读一遍 ----
 
@@ -248,18 +257,36 @@ class TapOffsetModel(
     }
 
     /**
+     * 改位移场的幂次并立即重建场（面板上的「影响范围」）。
+     *
+     * 幂次只决定场怎么摊，不影响每颗键的偏移与样本：所以不碰统计、不衰减、不换偏移，只把场按新幂次重算一遍
+     * 换上去。与结算同一把锁：光栅化要读本统计，中途被 [load] 换掉，就会把按旧统计算出来的场盖到新数据上。
+     *
+     * 重算要数遍全表，调用方在后台线上调；改的时候用户不在打字，慢一点没关系。
+     */
+    @Synchronized
+    fun setFieldPower(power: Float) {
+        require(power.isFinite() && power > 0f) { "fieldPower: $power" }
+        fieldPower = power
+        publishField(snapshot)
+    }
+
+    /**
      * 换成另一份统计：读盘、换键盘时用。缓冲里还没结算的样本一并丢掉——它们属于上一份数据，
      * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据；
      * 场也一并重算：数据换了场不换，判定就还在按旧数据挪落点。
      *
      * 负样本次数也跟着归零：它描述的是「这套数据被改对过几次」，换一套、或者被清空之后就该从零算。
+     * 丢弃条数同理：它说的是「这一份数据期间」缓冲满丢了多少条，换一套之后新的一轮从头算。
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
         // 先归零再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
+        // 负样本次数与丢弃条数都描述「这一份数据期间」，换一套、或清空之后从头算。
         negatives = 0L
+        drops = 0L
         val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
         snapshot = offsets
         publishField(offsets)
@@ -306,6 +333,8 @@ class TapOffsetModel(
      */
     private fun publishField(offsets: TapOffsetSnapshot) {
         val geometry = geometry
+        // 每颗键的样本数一并写进快照：面板要看「哪颗键攒了多少」，而这量原来只能从结算线程读。
+        val samples = FloatArray(TapFieldSnapshot.LETTERS) { data[KEY_SAMPLES + it].toFloat() }
         fieldSnapshot = TapFieldSnapshot(
             offsets = offsets,
             field = geometry?.let { rasterizeField(offsets, it) },
@@ -313,9 +342,11 @@ class TapOffsetModel(
             // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。
             globalSamples = data[GLOBAL_SAMPLES].roundToLong(),
             keysWithData = countKeysWithData(),
+            keySamples = samples,
             // 丢弃与负样本都由写作侧推，这里只是顺手抄一个当下的值；它们的更新与结算不同步，差这一拍没有影响。
             drops = drops,
             negatives = negatives,
+            fieldPower = fieldPower,
         )
     }
 
@@ -339,7 +370,7 @@ class TapOffsetModel(
             right = geometry.right,
             bottom = geometry.bottom,
             spacing = config.fieldSpacing,
-            power = config.fieldPower,
+            power = fieldPower,
         )
 
     /** 有样本的字母键个数。样本是衰减后的量，只要大于零就说明这颗键按过。 */

@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import java.io.File
 import java.util.concurrent.Executors
@@ -39,6 +41,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 第二个「对不上」是布局版本：[layoutVersion] 是这套键盘此刻的几何版本（主线程随几何写进来），场里带的是
  * 它算出来时用那套几何的版本（后台线光栅化时从几何原样带进快照）。几何一变、场还没按新几何重算的那一小段，
  * 两者不等，判定自己就不改。
+ *
+ * 面板（设置里的「查看学习情况」）看的是 [panel]：模型刚发布的场快照（偏移、场、每颗键的样本数、几个计数、
+ * 幂次）。结算、装载、清除、改幂次之后各自在后台线上换一份新的；面板不需要锁，也不去碰只在结算线程上
+ * 读的 `samples(Char)`。
  */
 internal object TapOffsetLearning {
     private const val TAG = "CYTAP"
@@ -54,6 +60,12 @@ internal object TapOffsetLearning {
 
     /** 已经排上一个结算任务：避免同一批积压排上好几个，结算本身在 [io] 上串着，不会并发。 */
     private val flushPending = AtomicBoolean(false)
+
+    /** 面板滑条最后给的幂次（见 [setFieldPower]）：已经有任务在跑时不再排新的。 */
+    @Volatile
+    private var pendingPower = 0f
+
+    private val powerPending = AtomicBoolean(false)
 
     /** 应用私有目录；[use] 记下。这套键盘不参与时一直是 null，存盘、读盘都直接返回。 */
     @Volatile
@@ -76,6 +88,19 @@ internal object TapOffsetLearning {
 
     /** 已经打过日志的丢弃条数，只在 [io] 上读写。 */
     private var loggedDrops = 0L
+
+    /**
+     * 上次用过的那套键盘（[use] 拿到的最后一个非空指纹）。[releaseMemory] 不消它，开关关掉也不消：
+     * 设置里的面板往往在键盘收起很久之后、或者开关已经关着的时候才打开，得靠它把「上次那套」从盘上读出来看。
+     */
+    @Volatile
+    private var lastFingerprint: String? = null
+
+    /** 面板订阅的那一份：模型刚发布的场快照（偏移、场、每颗键的样本数、几个计数、幂次都在里面）。 */
+    private val panelState = mutableStateOf(model.fieldSnapshot)
+
+    /** 面板读的那一份，见 [TapFieldSnapshot]。只在 [publish] 里整体替换。 */
+    val panel: State<TapFieldSnapshot> get() = panelState
 
     /**
      * 短历史留几条。它只回答「删除键删掉的是不是刚才那一下」：一次删除只能对上最新那一条，再早的要么在
@@ -132,6 +157,7 @@ internal object TapOffsetLearning {
     fun use(dir: File, fingerprint: String?, geometry: TapFieldGeometry?) {
         // 这套键盘从头到尾不参与（开关关着、不是 26 键全拼）：一次都不碰，连目录都不记。
         if (fingerprint == null && requested == null) return
+        if (fingerprint != null) lastFingerprint = fingerprint
         this.dir = dir
         val version = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT
         val switched = fingerprint != requested
@@ -157,6 +183,7 @@ internal object TapOffsetLearning {
                     TapOffsetStore.load(dir, fingerprint, model)
                 }
                 settled = model.written
+                publish()
             }
         } else if (geometry != null) {
             // 捕获这一版的几何活体（局部 val）：后面的任务比的是它的版本，不是参数本身可能更新到的那份。
@@ -349,6 +376,77 @@ internal object TapOffsetLearning {
             if (requested != fingerprint || model.fingerprint == fingerprint) return@execute
             TapOffsetStore.load(dir, fingerprint, model)
             settled = model.written
+            publish()
+        }
+    }
+
+    /**
+     * 面板打开时调：把要展示的那一套读回内存，再发布一份。
+     *
+     * 看哪一套：[requested]（现在键盘上那套）→ [fingerprint]（面板自己按当前方案算出来的那一套）→
+     * [lastFingerprint]（上次用过的那套）。后两个是为「开关关着」「还没弹过键盘」准备的：这时候
+     * [requested] 是 null，但盘上那节数据还在，面板应该看得到它而不是一片零。
+     *
+     * 只读不改：[requested] 一律不动，判定与记录都不受影响（开关关着时它们本来就不跑）。
+     */
+    fun showPanel(dir: File, fingerprint: String?) {
+        this.dir = dir
+        val target = requested ?: fingerprint ?: lastFingerprint
+        if (target == null || model.fingerprint == target) {
+            publish()
+            return
+        }
+        io.execute {
+            // 排队期间换了一套：那一边的装载比这次新，让它赢。
+            if ((requested ?: fingerprint ?: lastFingerprint) != target) return@execute
+            TapOffsetStore.load(dir, target, model)
+            publish()
+        }
+    }
+
+    /**
+     * 改「影响范围」（场里的幂次），立刻按当前统计重算场并发布一份给面板。面板上的滑条调它。
+     *
+     * 拖滑条时一秒能来几十个值：排队只排一个，任务里每次都只认最后一个（见 [applyPower]），免得重算排一长队、
+     * 图比手指慢半秒。重算在后台线上做，和结算、存盘串着。
+     */
+    fun setFieldPower(power: Float) {
+        pendingPower = power
+        if (!powerPending.compareAndSet(false, true)) return
+        io.execute { applyPower() }
+    }
+
+    /** 后台线：把滑条最后给的那个幂次装上，重算一次场再发布；拖动期间可能连着跑几轮。 */
+    private fun applyPower() {
+        try {
+            while (true) {
+                val target = pendingPower
+                model.setFieldPower(target)
+                publish()
+                if (pendingPower == target) break
+            }
+        } finally {
+            powerPending.set(false)
+        }
+    }
+
+    /**
+     * 清掉学到的落点（面板底部那个按钮）。
+     *
+     * 删文件、删上一版没写完的临时文件与认不出的 .bad 备份，统计、每颗键的样本数、负样本次数、丢弃条数
+     * 一并归零；清完把当前这套键盘挂回去——重置之后接着学这套，不是停用它。
+     * 全在后台线上，和结算、存盘串着。
+     */
+    fun reset() {
+        val dir = dir ?: return
+        // 清完之后要给谁挂着：开关关着时按「上次那套」挂，面板才看得到这套键盘的零。
+        val fingerprint = requested ?: lastFingerprint
+        io.execute {
+            TapOffsetStore.reset(dir, model)
+            // store 那一步把指纹也清了，这里把当前这套接回去。
+            model.load(TapOffsetData.empty(fingerprint))
+            settled = model.written
+            publish()
         }
     }
 
@@ -375,15 +473,26 @@ internal object TapOffsetLearning {
         val end = model.written
         model.flush()
         settled = end
+        // 偏移、场、样本数、负样本次数都跟着这一轮结算变了：顺手换一份给面板。
+        publish()
         logDrops()
     }
 
+    /** 面板订阅的那一份换成「现在」：模型刚发布的那份场快照。谁都可以调，只是换一个不可变引用。 */
+    private fun publish() {
+        panelState.value = model.fieldSnapshot
+    }
+
     /**
-     * 缓冲满了丢掉的样本数：只进日志，界面上没有地方显示（查看面板留给后面那一单）。
+     * 缓冲满了丢掉的样本数：进了日志，也上了面板顶部那一行。
      * 丢掉说明结算没跟上，调 [TapOffsetConfig.bufferCapacity] 之前先看这条。
+     *
+     * 丢弃数是「这一份数据期间」的（见 [TapOffsetModel.load]）：换数据、清除之后它从零起，
+     * 这里的基准跟着退回去，否则新的一轮再也不报。
      */
     private fun logDrops() {
         val drops = model.dropped
+        if (drops < loggedDrops) loggedDrops = 0L
         if (drops <= loggedDrops) return
         Log.i(TAG, "落点样本缓冲满，丢了 ${drops - loggedDrops} 条（累计 $drops 条）")
         loggedDrops = drops

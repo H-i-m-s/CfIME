@@ -55,11 +55,11 @@ import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.TapFieldCalibrationPreferences
 import com.kingzcheung.xime.settings.tapFieldFingerprint
+import com.kingzcheung.xime.settings.tapFieldSourcePositions
 import com.kingzcheung.xime.settings.tapFieldSupported
 import com.kingzcheung.xime.tapmodel.TapField
 import com.kingzcheung.xime.tapmodel.TapFieldSnapshot
 import com.kingzcheung.xime.tapmodel.TapOffsetLearning
-import com.kingzcheung.xime.tapmodel.tapFieldPositions
 import com.kingzcheung.xime.ui.i18n.Text
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -98,9 +98,15 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
         if (!KeysConfigHelper.hasLoadedLayoutBindings) KeysConfigHelper.loadConfig(context)
         KeysConfigHelper.previewKeyRows(profile.layout, profile.language)
     }
-    // 图上画的键与它们的位置号：位置号由行结构给（见 tapFieldPositions），键盘那边用的是同一个函数——
-    // 两边编号差一位，图上的格子就对不上真正学到的那颗键。分母就是这里的键数，不是固定的 26。
-    val positions = remember(rows) { tapFieldPositions(rows) }
+    // 图上画的键与它们的位置号：图按当前布局的行画（rows），取数用位置号——位置号来自**来源那套**的标准排布
+    // （见 tapFieldSourcePositions：当前布局合并了键、换了排列，号也不跟着动），键盘那边用的是同一个函数，
+    // 两边差一位，图上的格子就对不上真正学到的那颗键。
+    val positions = remember(rows, profile) { tapFieldSourcePositions(profile) }
+    // 图上真画出来的那些键的位置号（按行序）：分母与「有数据的键」只看这些——一套合并过的布局键数比来源
+    // 那套少，拿来源的位置数当分母会凭空多出几颗不存在的键。
+    val drawnPositions = remember(rows, positions) {
+        rows.flatMap { row -> row.mapNotNull(::panelKeyLetter) }.mapNotNull { positions[it] }
+    }
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
     // 幂次是偏好：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份告诉它，这一层的宽窄才是
@@ -131,7 +137,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                 Text("这套键盘不是 26 键、14 键、17 键的字母键盘，落点校准不在它上面学习；切到其中一种再回来。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            PanelSummary(snapshot, positions)
+            PanelSummary(snapshot, drawnPositions)
             if (rows.isNotEmpty()) PanelKeys(snapshot, rows, positions)
             PanelRange(editable = supported)
             PanelClear(enabled = supported) { confirming = true }
@@ -156,17 +162,18 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
 /**
  * 顶部那一行四个数：累计样本、有数据的键数、纠正次数、丢弃条数。
  *
- * 「有数据的键」的分母是这套键盘实际有几颗键（[positions] 的大小），不是固定的 26：十四键上写 7/14，
- * 十七键上写 9/17。拿不到这套键盘的行（代码布局这类）时这个数无所指，就不列它，其余三个照旧。
+ * 「有数据的键」的分母是图上画出来的键数（[drawnPositions]），不是固定的 26，也不是来源那套的位置数：
+ * 十四键上写 7/14，十七键上写 9/17，合并过两颗的二十六键变体写 7/25。拿不到这套键盘的行（代码布局这类）时
+ * 这个数无所指，就不列它，其余三个照旧。
  */
 @Composable
-private fun PanelSummary(snapshot: TapFieldSnapshot, positions: Map<Char, Int>) {
+private fun PanelSummary(snapshot: TapFieldSnapshot, drawnPositions: List<Int>) {
     SettingsSection(title = "概况") {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelStat(snapshot.globalSamples.toString(), "样本", Modifier.weight(1f))
-            if (positions.isNotEmpty()) {
+            if (drawnPositions.isNotEmpty()) {
                 PanelStat(
-                    "${positions.values.count { snapshot.samples(it) > 0f }} / ${positions.size}",
+                    "${drawnPositions.count { snapshot.samples(it) > 0f }} / ${drawnPositions.size}",
                     "有数据的键",
                     Modifier.weight(1f),
                 )

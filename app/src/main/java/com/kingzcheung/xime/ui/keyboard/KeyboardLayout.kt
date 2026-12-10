@@ -189,9 +189,11 @@ fun KeyboardLayout(
     // alphabet keys still occupy their own five-column rows inside that frame.
     // （排在 geometry 前面：它在造几何时要告诉 LetterGeometry 合并键点按送整组。）
     val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
-    // 落点校准的位置号：来自布局的行（见 tapFieldPositions），必须与键表一起换——否则表上的号对不上这颗键。
-    // 用 keyRows（拆开合并键、分体拆半之前的那一份）：分体拆开的那两颗在布局里仍然是一个组、一个号。
-    val tapFieldPositions = remember(keyRows) { com.kingzcheung.xime.tapmodel.tapFieldPositions(keyRows) }
+    // 落点校准的位置号：按**来源那套**的标准排布算（见 tapFieldSourcePositions），不是按当前这套的行——当前这套
+    // 合并了键、换了字母排列，号都不该跟着动。配置变了（cfgVer）或者换了布局就重算，与键表一起换。
+    val tapFieldPositions = remember(cfgVer, uiState.inputProfile) {
+        com.kingzcheung.xime.settings.tapFieldSourcePositions(uiState.inputProfile)
+    }
     val geometry = remember(cfgVer, keyRows, neighborCorrection, doublePinyin, doublePinyinCorrection, uiState.currentSchemaId, splitKeyboard,
         zhuyinNeighbors, spreadMergedKeys, fourteenKey) {
         LetterGeometry({ encoded ->
@@ -809,9 +811,11 @@ fun KeyboardLayout(
     // 换了一块新键盘、收起符号页时，从刚才点的切换键扩开（用户 11-22，见 KeyGapLightHandoff）。
     KeyGapLightUncover(gapLight)
 
-    // 按键落点校准（默认关）：只看键盘形态——二十六键、十四键、十七键。语言与方案不是门槛：同一颗键在中文
-    // 全拼、双拼、英文下是同一颗，学到的偏移也该是同一份；英文态还是那块二十六键，照样接。（哪套算数见
-    // tapFieldSupported，设置里的行与面板也读它；九键、手写、笔画、日文假名、数字键盘不接。）
+    // 按键落点校准（默认关）：按这套键盘的**来源**那一套看形态——二十六键、十四键、十七键（自建布局记着它
+    // 复制自哪一套，见 tapFieldSource；合并了两颗、只改了字母排列的二十六键变体仍在同一套数据里学）。
+    // 语言与方案不是门槛：同一颗键在中文全拼、双拼、英文下是同一颗，学到的偏移也该是同一份；英文态还是那块
+    // 二十六键，照样接。（哪套算数见 tapFieldSupported，设置里的行与面板也读它；九键、手写、笔画、日文假名、
+    // 数字键盘不接。）
     // 开关单独读（不在 KeyboardInputPreferences 里，理由见 TapFieldCalibrationPreferences）：只在布局时读一次，
     // 它的键在 watchedKeys 里，设置页改了会把这个布局重新组合一遍，于是重新读到这里。
     val tapFieldProfile = uiState.inputProfile

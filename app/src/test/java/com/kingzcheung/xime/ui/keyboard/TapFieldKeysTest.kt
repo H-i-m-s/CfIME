@@ -32,7 +32,7 @@ class TapFieldKeysTest {
 
     /** 按行把每颗键摆上去：合并键两倍宽，键 ID 就是它那组字母（与键盘配置里一样）。 */
     private fun geometryOf(rows: List<List<String>>, sendGroup: Boolean = false): LetterGeometry {
-        // 位置号由行结构给，和键盘那边同一个函数（见 tapFieldPositions）：没有号就不进落点表。
+        // 位置号由来源那套的标准排布给（见 tapFieldPositions）：没有号就不进落点表。这套测试里来源与当前相同。
         val geometry = LetterGeometry(
             publish = {},
             mergedKeysSendGroup = sendGroup,

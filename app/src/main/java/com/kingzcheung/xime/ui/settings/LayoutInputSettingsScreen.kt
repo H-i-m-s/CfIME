@@ -346,8 +346,9 @@ internal fun NeighborCorrectionSection(
         else "只用于 26 键全拼、双拼、九键、14 键"
     // 强度（11-16）：邻键纠错和九键各一条滑条，每一档下面写实测效果；最后几行是现在这种开关和强度组合测出来的效果。
     val on = typos.filterValues { it }.keys
-    // 按键落点校准只看键盘形态：26 键、14 键、17 键（到底哪套算数见 tapFieldSupported：键盘侧、这一行、
-    // 学习情况页读的是同一个判断，不能一处接上了、另一处说这套不支持；语言与方案不是门槛）。
+    // 按键落点校准按这套键盘的来源那一套看形态：26 键、14 键、17 键（自建布局按它复制自的那一套算，
+    // 见 tapFieldSource；到底哪套算数见 tapFieldSupported：键盘侧、这一行、学习情况页读的是同一个判断，
+    // 不能一处接上了、另一处说这套不支持；语言与方案不是门槛）。
     val tapFieldProfile = remember(context) {
         InputProfiles.current(SettingsPreferences.getCurrentSchema(context))
     }

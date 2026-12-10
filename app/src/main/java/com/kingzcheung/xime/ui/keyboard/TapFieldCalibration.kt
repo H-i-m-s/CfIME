@@ -34,8 +34,9 @@ internal fun nextTapFieldLayoutVersion(): Int = layoutVersions.incrementAndGet()
  */
 internal class TapKey(
     /**
-     * 这颗键在这套布局行结构里的位置号（行优先，见 [com.kingzcheung.xime.tapmodel.TapOffsetData]）。
-     * 同一套行结构里，同一颗物理键每次重建都拿到同一个号；换一种字母排列也不变——这是数据能共用的前提。
+     * 这颗键的位置号：它第一个字母在**来源那套**标准排布里是第几颗（见 tapFieldSourcePositions）。
+     * 当前布局合并了两颗、换了字母排列，这个号都不变——数据能共用、不跟着键数移位，靠的就是这一点。
+     * 来源里没有这个字母的键拿不到号，也就不进落点表（不判也不记）。
      */
     val position: Int,
     /** 代表字母（合并键是组里第一个）：只在「删掉的是哪个字母」换回位置号时用到。 */

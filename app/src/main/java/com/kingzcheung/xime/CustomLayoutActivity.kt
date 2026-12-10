@@ -108,6 +108,13 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     editSymbols: Boolean = false, symbolTarget: String? = null, initialLanguage: InputLanguage? = null, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    /**
+     * 空白新建时填的来源：当前正在用的那套布局的 id（与落点校准认的「当前键盘」同一个判断）。
+     * 只在新建那一刻读一次；编辑器怎么展示、怎么改，下一单做。
+     */
+    val currentLayoutId = remember(context) {
+        InputProfiles.current(SettingsPreferences.getCurrentSchema(context)).layout.id
+    }
     var layouts by remember { mutableStateOf<List<CustomKeyboardLayout>>(emptyList()) }
     var id by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -115,6 +122,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     var widthText by rememberSaveable { mutableStateOf("") }
     var red by rememberSaveable { mutableStateOf(false) }
     var redMoved by rememberSaveable { mutableStateOf(true) }
+    var source by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -131,10 +139,10 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     fun edit(layout: CustomKeyboardLayout) {
         id = layout.id; name = layout.name; rowText = layout.withSpareSlot().rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
-        red = layout.redVowels; redMoved = layout.redMoved; selected = null; message = ""
+        red = layout.redVowels; redMoved = layout.redMoved; source = layout.source; selected = null; message = ""
     }
     fun draft() = CustomKeyboardLayout(id.orEmpty(), name.trim(), rowText.split('/').map { it.split(',') }, red, redMoved,
-        decodeWidths(widthText))
+        decodeWidths(widthText), source)
     fun update(layout: CustomKeyboardLayout) {
         rowText = layout.rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
@@ -145,7 +153,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
         runCatching { withContext(Dispatchers.IO) { CustomKeyboardLayouts.load(context) } }
             .onSuccess {
                 layouts = it
-                if (pendingCreate && id == null) edit(CustomKeyboardLayout.fresh())
+                if (pendingCreate && id == null) edit(CustomKeyboardLayout.fresh(currentLayoutId))
                 pendingCreate = false
             }
             .onFailure { message = "无法读取布局：${it.message}" }
@@ -174,7 +182,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
             )
         },
         floatingActionButton = {
-            if (id == null) FloatingActionButton(onClick = { if (!busy) edit(CustomKeyboardLayout.fresh()) },
+            if (id == null) FloatingActionButton(onClick = { if (!busy) edit(CustomKeyboardLayout.fresh(currentLayoutId)) },
                 containerColor = MaterialTheme.colorScheme.primary) {
                 Icon(Icons.Default.Add, contentDescription = "新建布局", tint = MaterialTheme.colorScheme.onPrimary)
             }
@@ -193,7 +201,8 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 layouts.forEachIndexed { index, layout ->
                     if (index > 0) SettingsRowDivider()
                     CustomLayoutRow(layout, enabled = !busy, onEdit = { edit(layout) },
-                        onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"))) },
+                        onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"),
+                            source = layout.id)) },
                         onDelete = { deleteId = layout.id })
                 }
             }

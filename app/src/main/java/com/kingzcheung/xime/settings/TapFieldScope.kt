@@ -1,26 +1,76 @@
 package com.kingzcheung.xime.settings
 
+import com.kingzcheung.xime.tapmodel.tapFieldPositions
 import com.kingzcheung.xime.tapmodel.tapLayoutFingerprint
 
 /**
- * 这套键盘有几个位置（26 / 14 / 17）：就是这颗键盘上有几颗字母键，也就是存盘那一节里有几个位置行。
+ * 这套布局的**来源**：[CustomKeyboardLayout.source] 里记着的那一套。
  *
- * 只看键盘形态，与语言、方案无关。三种形态——二十六键、十四键、十七键；同一个形态在任何语言、任何方案下都是
- * 同一个数：中文全拼、双拼、英文，以及别的语言别的方案，只要是二十六键就是 26；十四键的普通版本与它的双拼
- * 版本都是 14。判定本身不看方案——它只回答「这一下按的是哪颗键」，改判完还是那颗键的代表字母，引擎照常解析——
- * 所以方案这一层不该是门槛。
+ * 内置排列、旧版本存下的布局、从空白新建却没记来源的，来源都是它自己——空串就是「我就是基础」。来源那一套
+ * 被删掉、或者认不出来时也退回它自己，否则一套布局会因为别人消失而彻底不参与学习。
  *
- * 不接的形态——九键、手写、笔画、日文假名、数字键盘，以及十八键这类第四种形态——给 0：没有这一套位置可言。
- *
- * **位置号是行的序号，不是字母的序号**（见 [com.kingzcheung.xime.tapmodel.tapFieldPositions]）：同一套行结构
- * 换个字母排列（Colemak 这类），同一颗物理键还是同一个号，数据照样对得上——这正是按位置记的好处。
- * 还没处理的只有「血缘」：自建布局把行结构改过（多一颗、少一颗、换地方），号还是那几个号，指的却是另一颗键。
+ * 为什么不一路追到根：来源只需要回答「按哪套的标准排布算位置」，而那一套自己记的是谁并不影响这次查询。
+ * 追下去只在链条很深时多绕几步，还会把「来源记错了」这种问题藏起来。复制时记的是被复制的那一套自己
+ * （见 CustomLayoutActivity 的复制入口），所以链条永远只有一层。
  */
-fun tapFieldSlots(profile: InputProfile): Int = when {
-    profile.layout.kind == LayoutKind.ALPHABETIC -> 26
-    profile.layout == InputLayout.MERGED14 -> 14
-    profile.layout == InputLayout.MERGED17 -> 17
-    else -> 0
+fun tapFieldSource(layout: InputLayout): InputLayout {
+    val stored = CustomKeyboardLayouts.find(layout.id)?.source.orEmpty().trim()
+    if (stored.isEmpty() || stored == layout.id) return layout
+    // 自建布局、内置字母排列：拿它自己那份布局对象去解析，合并与否决定它的形态。
+    CustomKeyboardLayouts.find(stored)?.let { return InputProfiles.resolveLayout(stored, it) }
+    val resolved = InputProfiles.resolveLayout(stored)
+    // 认不出的 id 会被解析成「名字就是 id 的合并布局」；内置的合并键盘都有中文名（14 键、18 键这类的），
+    // 所以那种形状只可能是那一套已经不在了。这时退回它自己，不让一套布局因为别人被删而彻底不参加学习。
+    val unknown = resolved.kind == LayoutKind.MERGED && resolved.displayName == stored
+    return if (unknown) layout else resolved
+}
+
+/**
+ * 这套键盘的位置号表：代表字母 → 位置号（一颗键一个位置）。
+ *
+ * 位置号是这颗键的**第一个字母在来源那套的标准排布里是第几颗**，从 0 起（见 [tapFieldPositions]）。字母只
+ * 用来查位置，不是身份：同一个字母在两种排列里落在不同的物理键上时，各按各的来源算，位置号指向的仍是
+ * 手指实际按的那一颗。
+ *
+ * 于是改字母排列、合并两颗键，位置号都不会跟着当前键数移位：二十六键合并两颗之后，合并后的那颗键仍是它
+ * 第一个字母在标准排布里的位置，被合并掉的那个字母的位置就空着，后面的键一位都不动。
+ *
+ * 来源那套自己可能是合并布局——十四键的来源是十四键时，标准排布就是它合并后的样子，按它的键数算位置，
+ * 合并键取组里第一个字母去查。所以位置数的上限是来源那套的键数（二十六、十四、十七），不是当前布局的。
+ *
+ * 查不到的字母（当前布局有、来源里没有）就没有位置，那颗键既不判也不记：宁可少一颗，也不拿一个猜出来的
+ * 号把数据记到别的键上。
+ *
+ * **取舍**：只存一句来源，不存每颗键的编号，靠字母去查，换来的是编辑器不用维护一份编号表、方案与语言换了
+ * 也不用跟着改。代价是来源记错了，学到的数据就会挂到另一套上——这是设计上换来的简单，不是遗漏。
+ *
+ * 键盘侧（[com.kingzcheung.xime.ui.keyboard.LetterGeometry] 的键表）与学习情况页读的是同一个函数，
+ * 两边的号才不会差一位。
+ */
+fun tapFieldSourcePositions(profile: InputProfile): Map<Char, Int> =
+    tapFieldPositions(KeysConfigHelper.previewKeyRows(tapFieldSource(profile.layout), profile.language))
+
+/**
+ * 这套键盘有几个位置（26 / 14 / 17），按**来源**那套的形态算，与当前布局自己合并了几颗无关。
+ *
+ * 三种形态各一个根——二十六键 `kb/26`、十四键 `kb/14`、十七键 `kb/17`。同一个形态在任何语言、任何方案下
+ * 算出来的都是同一个根：中文全拼、双拼、英文，以及别的语言别的方案，只要是二十六键就共用 `kb/26`；
+ * 十四键的普通版本与它的双拼版本共用 `kb/14`。判定本身不看方案——它只回答「这一下按的是哪颗键」，
+ * 改判完还是那颗键的代表字母，引擎照常解析——所以方案这一层不该是门槛。
+ *
+ * 槽位数等于来源那套的键数，当前布局合并掉几颗之后，空出来的位置留着零，绝不让槽位跟着当前键数缩。
+ *
+ * 不接的形态——九键、手写、笔画、日文假名、数字键盘、十八键、乱序十七，以及来源不是这三种形态的自建布局
+ * ——给 0：没有这一套位置可言。
+ */
+fun tapFieldSlots(profile: InputProfile): Int {
+    val source = tapFieldSource(profile.layout)
+    return when {
+        source.id == InputLayout.MERGED14.id -> 14
+        source.id == InputLayout.MERGED17.id -> 17
+        source.kind == LayoutKind.ALPHABETIC -> 26
+        else -> 0
+    }
 }
 
 /**

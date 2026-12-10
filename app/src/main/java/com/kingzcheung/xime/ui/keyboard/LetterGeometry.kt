@@ -17,8 +17,8 @@ import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
  * 落点校准用的是第三张表（[tapFieldKeys]）：一颗键一项，合并键只算一颗、代表字母是组里第一个。
  * 三张表各管各的：邻键表要全部字母，滑行要单字母键，落点校准要「一颗键一个唯一位置」。
  *
- * 落点校准那张表按位置号（[TapKey.position]）排，号不是这里数的，是布局的行给的（见 [tapPositions]）：
- * 测量回调的先后随重建变，拿它编号的话同一颗键下次就会拿到另一个号。
+ * 落点校准那张表按位置号（[TapKey.position]）排，号不是这里数的，是来源那套的标准排布给的
+ * （见 tapFieldSourcePositions）：当前布局合并了键、换了排列，同一个键的号都不会变。
  */
 class LetterGeometry(
     private val publish: (String) -> Unit,
@@ -31,8 +31,8 @@ class LetterGeometry(
      */
     private val mergedKeysSendGroup: Boolean = false,
     /**
-     * 布局的行给的位置号（代表字母 → 位置号，见 [com.kingzcheung.xime.tapmodel.tapFieldPositions]）。
-     * 里面没有的字母不进落点校准那张表，也不占号。
+     * 来源那套标准排布给的位置号（代表字母 → 位置号，见 tapFieldSourcePositions）。里面没有的字母不进
+     * 落点校准那张表，也不占号。
      */
     private val tapPositions: Map<Char, Int> = emptyMap(),
 ) {

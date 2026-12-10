@@ -102,7 +102,18 @@ class TapOffsetModel(
      */
     @Volatile
     var fieldSnapshot: TapFieldSnapshot =
-        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, FloatArray(TapFieldSnapshot.LETTERS), 0L, 0L, config.fieldPower)
+        TapFieldSnapshot(
+            offsets = snapshot,
+            field = null,
+            layoutVersion = TapFieldSnapshot.NO_LAYOUT,
+            fieldScaleX = 0f,
+            globalSamples = 0L,
+            keysWithData = 0,
+            keySamples = FloatArray(TapFieldSnapshot.LETTERS),
+            drops = 0L,
+            negatives = 0L,
+            fieldPower = config.fieldPower,
+        )
         private set
 
     /**
@@ -339,6 +350,7 @@ class TapOffsetModel(
             offsets = offsets,
             field = geometry?.let { rasterizeField(offsets, it) },
             layoutVersion = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT,
+            fieldScaleX = fullScaleX(geometry),
             // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。
             globalSamples = data[GLOBAL_SAMPLES].roundToLong(),
             keysWithData = countKeysWithData(),
@@ -348,6 +360,19 @@ class TapOffsetModel(
             negatives = negatives,
             fieldPower = fieldPower,
         )
+    }
+
+    /**
+     * 满色对应的横向修正量（dp）：偏移上限是「占键宽的比例」，换成 dp 得乘键宽——取各键的平均值。
+     *
+     * 光栅化时每一格限幅到这个上限乘它最近那颗键的宽，键宽不同的键盘上同一个比例换出来的长度也不同，
+     * 所以看场的时候不能拿「最大的那一格」当满色（一换幂次，最大处就变了，深浅就没得比）。
+     */
+    private fun fullScaleX(geometry: TapFieldGeometry?): Float {
+        if (geometry == null) return 0f
+        var widthSum = 0f
+        for (rect in geometry.rects.values) widthSum += rect.width
+        return config.limit * widthSum / geometry.rects.size
     }
 
     /** 把每颗键的比例偏移与几何交给光栅化：场里的数是长度（dp），偏移要以键宽、键高换算，见 [rasterizeTapField]。 */

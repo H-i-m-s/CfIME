@@ -20,6 +20,11 @@ class TapFieldSnapshot internal constructor(
     val field: TapField?,
     /** 这张场是按哪一版键位算的；没有场时是 [NO_LAYOUT]。 */
     val layoutVersion: Int,
+    /**
+     * 满色对应的横向修正量（dp）：偏移上限（[TapOffsetConfig.limit]，占键宽的比例）按平均键宽换算成的长度。
+     * 看面板的人把场里那一格的修正量除以它，就是这块颜色该多深；没有几何、也就没有场时是 0。
+     */
+    val fieldScaleX: Float,
     /** 全区有效样本数（四舍五入到整数）：攒了多少、被衰减掉多少，一个数看得出来。 */
     val globalSamples: Long,
     /** 有样本的字母键个数（0..26）：只按过三颗键的键盘，这里就是 3。 */

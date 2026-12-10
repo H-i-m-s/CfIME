@@ -405,12 +405,17 @@ internal object TapOffsetLearning {
     }
 
     /**
-     * 改「影响范围」（场里的幂次），立刻按当前统计重算场并发布一份给面板。面板上的滑条调它。
+     * 改「影响范围」（场里的幂次），立刻按当前统计重算场并发布一份给面板。面板上的滑条调它，
+     * 键盘刚接上时也用偏好里那一份调一下（模型活在进程内存里，重启后默认回到配置值）。
+     *
+     * 已经是这个幂次就不重建场（见 [applyPower]）：键盘刚接上时会把偏好里那一份告诉模型一次，
+     * 大多数时候它与模型上的值一样，那一下不该白重算一遍。
      *
      * 拖滑条时一秒能来几十个值：排队只排一个，任务里每次都只认最后一个（见 [applyPower]），免得重算排一长队、
      * 图比手指慢半秒。重算在后台线上做，和结算、存盘串着。
      */
     fun setFieldPower(power: Float) {
+        // 无条件记下：即使最后又拖回原值，排队的那一次也会以这里为准，不会把场改成中间那个值。
         pendingPower = power
         if (!powerPending.compareAndSet(false, true)) return
         io.execute { applyPower() }
@@ -418,15 +423,14 @@ internal object TapOffsetLearning {
 
     /** 后台线：把滑条最后给的那个幂次装上，重算一次场再发布；拖动期间可能连着跑几轮。 */
     private fun applyPower() {
-        try {
-            while (true) {
-                val target = pendingPower
-                model.setFieldPower(target)
-                publish()
-                if (pendingPower == target) break
-            }
-        } finally {
+        while (true) {
+            val target = pendingPower
+            if (model.fieldSnapshot.fieldPower != target) model.setFieldPower(target)
+            publish()
+            // 先放掉「排队中」再复查：这中间来的新值若排在队里（它 CAS 成功），这里就接不上、直接退出；
+            // 若它 CAS 撞上了仍为 true 而没排上，就得由这里接下来，否则滑条最后那一下会被漏掉。
             powerPending.set(false)
+            if (pendingPower == target || !powerPending.compareAndSet(false, true)) return
         }
     }
 

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -50,9 +55,11 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.TapFieldCalibrationPreferences
 import com.kingzcheung.xime.settings.tapFieldFingerprint
 import com.kingzcheung.xime.settings.tapFieldSupported
+import com.kingzcheung.xime.tapmodel.TapField
 import com.kingzcheung.xime.tapmodel.TapFieldSnapshot
 import com.kingzcheung.xime.tapmodel.TapOffsetLearning
 import com.kingzcheung.xime.ui.i18n.Text
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -77,7 +84,10 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     val supported = remember(profile) { tapFieldSupported(profile) }
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
+    // 幂次是偏好：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份告诉它，这一层的宽窄才是
+    // 用户调过的样子。
     LaunchedEffect(Unit) {
+        if (supported) TapOffsetLearning.setFieldPower(TapFieldCalibrationPreferences.power(context))
         TapOffsetLearning.showPanel(context.applicationContext.filesDir,
             if (supported) tapFieldFingerprint(profile) else null)
     }
@@ -105,7 +115,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
             }
             PanelSummary(snapshot)
             PanelKeys(snapshot)
-            PanelRange(snapshot, editable = supported)
+            PanelRange(editable = supported)
             PanelClear(enabled = supported) { confirming = true }
         }
     }
@@ -146,16 +156,79 @@ private fun PanelStat(value: String, label: String, modifier: Modifier = Modifie
     }
 }
 
-/** 26 颗键按键盘的样子排三行：中间、下面两行各缩进半格、一格半，和手指实际够到的位置对得上。 */
+/** 26 颗键按键盘的样子排三行：中间、下面两行各缩进半格、一格半，和手指实际够到的位置对得上。
+ *
+ * 整块区域铺一层场的底色（见 [PanelFieldLayer]），字键画在它上面。
+ */
 @Composable
 private fun PanelKeys(snapshot: TapFieldSnapshot) {
+    val field = snapshot.field
     SettingsSection(title = "各键落点") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PanelKeyRow("qwertyuiop", inset = 0f, snapshot = snapshot)
-            PanelKeyRow("asdfghjkl", inset = 0.5f, snapshot = snapshot)
-            PanelKeyRow("zxcvbnm", inset = 1.5f, snapshot = snapshot)
+            Box(Modifier.fillMaxWidth()) {
+                PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelKeyRow("qwertyuiop", inset = 0f, snapshot = snapshot)
+                    PanelKeyRow("asdfghjkl", inset = 0.5f, snapshot = snapshot)
+                    PanelKeyRow("zxcvbnm", inset = 1.5f, snapshot = snapshot)
+                }
+            }
+            Text(
+                if (field == null) "还没量到这套键盘的尺寸：用它打几个字再回来看这一层。"
+                else "底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
+}
+
+/**
+ * 键盘图背后那一层：场的网格铺满这整块区域，一格一块半透明的颜色。
+ *
+ * 横向修正往左是冷色、往右是暖色，深浅是这一格被往那个方向推了多少——除以满色对应的量
+ * （[TapFieldSnapshot.fieldScaleX]）取绝对值。纵向那道不画：冷暖只有两端，两个方向叠在一格里
+ * 就分不清是被往哪边推了。
+ *
+ * 看的正是「过渡有多宽」：幂次小，冷暖从一颗键漫到下一颗；幂次大，颜色只在键心附近浓、到键边就淡了。
+ * 滑条一动，后台按新幂次重算出一张场、快照整体换一份，这一层跟着重画。
+ *
+ * 颜色相近的相邻格并成一段再画：整块区域有几千格，拖滑条时每帧都要重画，一格一笔会明显发涩。
+ */
+@Composable
+private fun PanelFieldLayer(field: TapField?, scaleX: Float, modifier: Modifier = Modifier) {
+    if (field == null || scaleX <= 0f) return
+    Canvas(modifier) {
+        val cellWidth = size.width / field.columns
+        val cellHeight = size.height / field.rows
+        for (row in 0 until field.rows) {
+            val top = row * cellHeight
+            var start = 0
+            var step = fieldStep(field.correctionX(0, row) / scaleX)
+            // 走到 columns 那一步是为了把最后一段也收掉：那一步的「下一格」不存在，给一个用不上的值。
+            for (column in 1..field.columns) {
+                val next = if (column == field.columns) Int.MIN_VALUE
+                else fieldStep(field.correctionX(column, row) / scaleX)
+                if (next != step) {
+                    drawFieldCell(step, start * cellWidth, top, (column - start) * cellWidth, cellHeight)
+                    start = column
+                    step = next
+                }
+            }
+        }
+    }
+}
+
+/** 修正量除以满色量，量化到 [FIELD_STEPS] 档：同档的相邻格就能并成一段画。 */
+private fun fieldStep(ratio: Float): Int = (ratio.coerceIn(-1f, 1f) * FIELD_STEPS).roundToInt()
+
+/** 一段同色的格子：冷暖由方向定，深浅由大小定；落在零上（这一片没被推过）就不画。 */
+private fun DrawScope.drawFieldCell(step: Int, left: Float, top: Float, width: Float, height: Float) {
+    if (step == 0) return
+    val alpha = (abs(step).toFloat() / FIELD_STEPS * FIELD_MAX_ALPHA).coerceAtMost(FIELD_MAX_ALPHA)
+    val color = if (step < 0) FIELD_COOL else FIELD_WARM
+    // 宽高各多画半像素：格子按浮点数切，少画一点就会在行与行、段与段之间留下一条发丝缝。
+    drawRect(color.copy(alpha = alpha), Offset(left, top), Size(width + 0.5f, height + 0.5f))
 }
 
 @Composable
@@ -205,13 +278,14 @@ private fun PanelKeyCell(letter: Char, snapshot: TapFieldSnapshot, modifier: Mod
 
 /**
  * 「影响范围」：值就是场里的幂次。越大越接近「只有最近的键说了算」，单颗键的修正只能在近处起作用；
- * 越小越平缓，一颗键的习惯会摊到更远。拖一下就在后台重算，不用退出页面。
+ * 越小越平缓，一颗键的习惯会摊到更远。拖一下就在后台重算，不用退出页面；同时写回偏好，下次开机还是这个值。
  */
 @Composable
-private fun PanelRange(snapshot: TapFieldSnapshot, editable: Boolean) {
+private fun PanelRange(editable: Boolean) {
+    val context = LocalContext.current
     // 滑条以自己这份为准：重算在后台线上跑，回来要几毫秒，直接绑在发布值上推手会发涩。
-    // 初值取自场快照里的幂次——模型一直在内存里，面板打开时就它是最新的。
-    var power by remember { mutableStateOf(snapshot.fieldPower) }
+    // 初值取偏好里那个——进页时已经告诉过模型了（见上面的 LaunchedEffect），两边是同一个数。
+    var power by remember { mutableStateOf(TapFieldCalibrationPreferences.power(context)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("影响范围", style = MaterialTheme.typography.titleSmall)
@@ -227,11 +301,14 @@ private fun PanelRange(snapshot: TapFieldSnapshot, editable: Boolean) {
                 val next = raw.roundToInt().toFloat()
                 if (next != power) {
                     power = next
+                    // 两处一起改：模型（这一会话立刻按新幂次重算）与偏好（下次开机还是这个值）。
                     TapOffsetLearning.setFieldPower(next)
+                    TapFieldCalibrationPreferences.setPower(context, next)
                 }
             },
-            valueRange = POWER_MIN..POWER_MAX,
-            steps = (POWER_MAX - POWER_MIN).toInt() - 1,
+            valueRange = TapFieldCalibrationPreferences.POWER_MIN..TapFieldCalibrationPreferences.POWER_MAX,
+            steps = (TapFieldCalibrationPreferences.POWER_MAX - TapFieldCalibrationPreferences.POWER_MIN)
+                .toInt() - 1,
             enabled = editable,
             modifier = Modifier.testTag("tap-field-power"),
         )
@@ -254,6 +331,12 @@ private fun PanelClear(enabled: Boolean, onClear: () -> Unit) {
     }
 }
 
-/** 幂次的滑条端点：整数一档，默认 8（见 TapOffsetConfig.fieldPower）。 */
-private const val POWER_MIN = 1f
-private const val POWER_MAX = 20f
+/** 场那一层的颜色：冷的一端、暖的一端。深浅只看修正量的大小，色相不参与——它只表示往哪边推。 */
+private val FIELD_COOL = Color(0xFF2E62C8)
+private val FIELD_WARM = Color(0xFFD0533C)
+
+/** 一格最多铺到多深：再深就把键和点压住了。 */
+private const val FIELD_MAX_ALPHA = 0.45f
+
+/** 一格量化成几档深浅：同档的相邻格并成一段画，颜色差到这个量级已经看不出来。 */
+private const val FIELD_STEPS = 32f

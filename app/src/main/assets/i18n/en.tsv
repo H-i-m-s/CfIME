@@ -5083,3 +5083,26 @@ CfIME词库-{0}-{1}.{2}	=
 全	All
 预输入	Precompute on press
 按下时开始计算，抬起后直接取用结果。出字延迟异常时可关闭。	Computes while the key is held down and reuses the result on release. Turn off if characters appear late.
+# 按键落点校准（12-10）
+按键落点校准	Tap-offset calibration
+按落点习惯修正边界误判，数据仅存本机	Correct boundary misreads by where you actually tap; data stays on this device
+查看学习情况	View what it has learned
+每颗键学到的落点与样本数，也能清除	Tap position and sample count for each key; you can clear it here too
+只统计本机落点，不上传。样本攒得越多，修正越准。	Counts taps on this device only, nothing is uploaded. More samples mean better correction.
+已关闭，不会记录新的落点。	Off: new taps are not recorded.
+这套键盘不是 26 键全拼中文拼音，落点校准不在它上面学习；切到 26 键全拼后再回来。	This keyboard is not 26-key full pinyin, so tap offset is not learned on it. Switch to 26-key full pinyin and come back.
+概况	Overview
+样本	Samples
+有数据的键	Keys with data
+纠正	Corrections
+丢弃	Dropped
+各键落点	Tap position per key
+还没量到这套键盘的尺寸：用它打几个字再回来看这一层。	This keyboard has not been measured yet: type a few letters with it and come back to see this layer.
+底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。	The shading shows horizontal correction only: cool is left, warm is right, darker means more.
+影响范围	Spread
+单颗键的修正能波及多远	How far one key's correction reaches
+波及更远	Reaches farther
+只在近处	Stays near
+清除学习数据	Clear learned data
+清除后重新学习，无法恢复。	Learning starts over; this cannot be undone.
+清除	Clear

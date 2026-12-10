@@ -205,6 +205,17 @@ class TapFieldSnapshotTest {
     }
 
     /**
+     * 面板底色的满色量：偏移上限是「占键宽的比例」，换成 dp 得乘键宽（各键取平均）。
+     * 键 100 宽、上限四分之一，满色就是 25 dp；没给几何就没有场，也就没有满色量。
+     */
+    @Test
+    fun fieldScaleIsTheOffsetLimitInDp() {
+        assertEquals(0f, TapOffsetModel().fieldSnapshot.fieldScaleX, 0f)
+        val model = TapOffsetModel().apply { setGeometry(geometry()) }.press('f', 60, -0.1f)
+        assertEquals(25f, model.fieldSnapshot.fieldScaleX, 0.01f)
+    }
+
+    /**
      * 改幂次：场按新幂次重算换上去，偏移与每颗键的样本一个都不动；快照里的幂次跟着换。
      * 幂次只决定场怎么摊（见 TapOffsetConfig.fieldPower），不碰统计。
      */

@@ -284,7 +284,11 @@ internal object KeyboardHandwritingTrace {
             if (batch.isEmpty()) {
                 try {
                     lock.withLock {
-                        if (waitMs < 0L) signal.await() else signal.await(waitMs, TimeUnit.MILLISECONDS)
+                        // 持锁再看一次待写队列：上面那次解锁到这次加锁之间可能刚有行进来，
+                        // 那一下的通知会落空，这里必须先判空再等，否则最后一批会一直等着下一次事件。
+                        if (pending.isEmpty()) {
+                            if (waitMs < 0L) signal.await() else signal.await(waitMs, TimeUnit.MILLISECONDS)
+                        }
                     }
                 } catch (_: InterruptedException) {
                     return

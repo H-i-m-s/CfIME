@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.HighlightOff
 import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -1140,9 +1141,10 @@ fun CandidateBar(
             if (classicCloseAtRight) {
                 if (handwritingCandidatesShown) {
                     // 和左边那格同一个动作、同一个说法：清掉没确认的手写，输入框正文不动。
+                    // 图标与联想那格一致（圆圈 ×），不再用手写专有的光板 ×。
                     callbacks.onCancelInput?.let {
                         ClassicCancelButton(it, "取消输入", edgePressedFill, protectedVisuals.textColor,
-                            edgeButtonFill, edgeSlot, edgeCorner)
+                            edgeButtonFill, edgeSlot, edgeCorner, icon = Icons.Outlined.HighlightOff)
                     }
                 } else if (closeClearsCandidates) {
                     callbacks.onCancelInput?.let {
@@ -1222,11 +1224,13 @@ private fun ClassicCancelButton(
     restingFill: Color,
     slotWidth: androidx.compose.ui.unit.Dp?,
     cornerRadius: androidx.compose.ui.unit.Dp?,
+    /** 默认光板 ×；手写候选那一格用与联想一致的圆圈 ×（[Icons.Outlined.HighlightOff]）。 */
+    icon: ImageVector = Icons.Filled.Close,
 ) {
     KeyboardToolbarButton(onCancel, pressedFill,
         modifier = Modifier.testTag("candidate-close-right"), restingFill = restingFill,
         slotWidth = slotWidth, cornerRadius = cornerRadius, continuousPill = true) {
-        Icon(Icons.Filled.Close, contentDescription = label,
+        Icon(icon, contentDescription = label,
             tint = tint, modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current))
     }
 }

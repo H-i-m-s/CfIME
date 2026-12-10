@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.InputProfiles
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.TapFieldCalibrationPreferences
 import com.kingzcheung.xime.settings.tapFieldFingerprint
@@ -69,6 +70,9 @@ import kotlin.math.roundToInt
  * 数据来自 [TapOffsetLearning.panel]——模型刚发布的那份场快照，判定读的是同一份，所以这一页不加锁，
  * 也不去碰只在结算线程上读的模型内部量。
  *
+ * 键盘图按当前这套键盘实际的行来画（从键盘配置里取，不在这一页另拦一份）：二十六键十、九、七，十四键五、五、四，
+ * 十七键六、六、五。合并键在图上是一颗键的位置，标它的代表字母。
+ *
  * 刷新只有三种：打开（或重新进）这一页时读一次；滑条动了会重算并发布；底部清完之后发一份新的。没有定时器。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +86,15 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
         InputProfiles.current(SettingsPreferences.getCurrentSchema(context))
     }
     val supported = remember(profile) { tapFieldSupported(profile) }
+    // 这一页的图按当前这套键盘实际的行来画：从键盘配置里取 section 的行（十四键 5/5/4、十七键 6/6/5、
+    // 二十六键 10/9/7），合并键的 ID 就是组内字母拼接。配置还没读进来时先读一次（设置里其他页也是这么做的）；
+    // 代码布局（九键、笔画这类）没有行数据，拿来是空表，那种键盘本来也没有“每颗键”可言。
+    val rows = remember(context, profile.layout) {
+        if (!KeysConfigHelper.hasLoadedLayoutBindings) KeysConfigHelper.loadConfig(context)
+        KeysConfigHelper.previewKeyRows(profile.layout, profile.language)
+    }
+    // 图上画的字母：每颗键一个代表字母（合并键取第一个）。分母就是它的大小，不是固定的 26。
+    val letters = remember(rows) { rows.flatMap { row -> row.mapNotNull(::panelKeyLetter) } }
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
     // 幂次是偏好：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份告诉它，这一层的宽窄才是
@@ -110,11 +123,11 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!supported) {
-                Text("这套键盘不是 26 键全拼中文拼音，落点校准不在它上面学习；切到 26 键全拼后再回来。",
+                Text("这套键盘不是 26 键全拼、14 键、17 键的拼音，落点校准不在它上面学习；切到其中一套再回来。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            PanelSummary(snapshot)
-            PanelKeys(snapshot)
+            PanelSummary(snapshot, letters)
+            if (rows.isNotEmpty()) PanelKeys(snapshot, rows)
             PanelRange(editable = supported)
             PanelClear(enabled = supported) { confirming = true }
         }
@@ -135,13 +148,21 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     }
 }
 
-/** 顶部那一行四个数：累计样本、有数据的键数、纠正次数、丢弃条数。 */
+/**
+ * 顶部那一行四个数：累计样本、有数据的键数、纠正次数、丢弃条数。
+ *
+ * 「有数据的键」的分母是这套键盘实际有几颗键（[letters]），不是固定的 26：十四键上写 7/14，
+ * 十七键上写 9/17。拿不到这套键盘的行（代码布局这类）时这个数无所指，就不列它，其余三个照旧。
+ */
 @Composable
-private fun PanelSummary(snapshot: TapFieldSnapshot) {
+private fun PanelSummary(snapshot: TapFieldSnapshot, letters: List<Char>) {
     SettingsSection(title = "概况") {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelStat(snapshot.globalSamples.toString(), "样本", Modifier.weight(1f))
-            PanelStat("${snapshot.keysWithData} / ${TapFieldSnapshot.LETTERS}", "有数据的键", Modifier.weight(1f))
+            if (letters.isNotEmpty()) {
+                PanelStat("${letters.count { snapshot.samples(it) > 0f }} / ${letters.size}", "有数据的键",
+                    Modifier.weight(1f))
+            }
             PanelStat(snapshot.negatives.toString(), "纠正", Modifier.weight(1f))
             PanelStat(snapshot.drops.toString(), "丢弃", Modifier.weight(1f))
         }
@@ -156,21 +177,20 @@ private fun PanelStat(value: String, label: String, modifier: Modifier = Modifie
     }
 }
 
-/** 26 颗键按键盘的样子排三行：中间、下面两行各缩进半格、一格半，和手指实际够到的位置对得上。
+/**
+ * 这套键盘的键盘图：行从键盘配置里取（[rows]），不在这一页硬写那三排二十六键。
  *
  * 整块区域铺一层场的底色（见 [PanelFieldLayer]），字键画在它上面。
  */
 @Composable
-private fun PanelKeys(snapshot: TapFieldSnapshot) {
+private fun PanelKeys(snapshot: TapFieldSnapshot, rows: List<List<String>>) {
     val field = snapshot.field
     SettingsSection(title = "各键落点") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth()) {
                 PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PanelKeyRow("qwertyuiop", inset = 0f, snapshot = snapshot)
-                    PanelKeyRow("asdfghjkl", inset = 0.5f, snapshot = snapshot)
-                    PanelKeyRow("zxcvbnm", inset = 1.5f, snapshot = snapshot)
+                    rows.forEach { row -> PanelKeyRow(row, snapshot) }
                 }
             }
             Text(
@@ -231,14 +251,33 @@ private fun DrawScope.drawFieldCell(step: Int, left: Float, top: Float, width: F
     drawRect(color.copy(alpha = alpha), Offset(left, top), Size(width + 0.5f, height + 0.5f))
 }
 
+/**
+ * 一行键。每颗键按它有几个字母占份：合并键占两份、单字母键占一份（与真实键宽的比例一致）；整行共十份时
+ * 与手指够到的位置对得上，少的那几份从两端平分缩进——十四键、十七键的第二、三排就是这样短一截。
+ * 二十六键十、九、七三排也是同一条算式，缩进仍是 0、半格、一格半。
+ */
 @Composable
-private fun PanelKeyRow(letters: String, inset: Float, snapshot: TapFieldSnapshot) {
+private fun PanelKeyRow(ids: List<String>, snapshot: TapFieldSnapshot) {
+    val inset = panelRowInset(ids)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (inset > 0f) Spacer(Modifier.weight(inset))
-        letters.forEach { letter -> PanelKeyCell(letter, snapshot, Modifier.weight(1f)) }
+        ids.forEach { id ->
+            panelKeyLetter(id)?.let { letter -> PanelKeyCell(letter, snapshot, Modifier.weight(panelKeySpan(id))) }
+        }
         if (inset > 0f) Spacer(Modifier.weight(inset))
     }
 }
+
+/** 这一行两端各缩进几份：整行排满十份，短的那几份平分到两端。 */
+internal fun panelRowInset(ids: List<String>): Float =
+    ((PANEL_ROW_SPAN - ids.fold(0f) { sum, id -> sum + panelKeySpan(id) }) / 2f).coerceAtLeast(0f)
+
+/** 一颗键在图上占几份：合并键两个字母占两份，单字母键一份。 */
+internal fun panelKeySpan(id: String): Float = if (id.length > 1) 2f else 1f
+
+/** 这个键 ID 的代表字母（合并键取第一个字母）；不是字母键的（标点、功能键）返回空。 */
+internal fun panelKeyLetter(id: String): Char? =
+    id.firstOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
 
 /**
  * 一颗键：字母在左上，样本数在右下，中间那个点就是学到的期望落点——按这颗键自己的偏移在格子里挪，
@@ -330,6 +369,9 @@ private fun PanelClear(enabled: Boolean, onClear: () -> Unit) {
         Text("清除学习数据")
     }
 }
+
+/** 一行键的“十份”基准：二十六键每排最多十颗，合并键占两份。 */
+private const val PANEL_ROW_SPAN = 10f
 
 /** 场那一层的颜色：冷的一端、暖的一端。深浅只看修正量的大小，色相不参与——它只表示往哪边推。 */
 private val FIELD_COOL = Color(0xFF2E62C8)

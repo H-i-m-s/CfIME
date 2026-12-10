@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import com.kingzcheung.xime.keyboard.LetterKeyRect
+import com.kingzcheung.xime.perf.TapFieldProbe
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -205,7 +206,9 @@ internal object TapOffsetLearning {
         // 这套键盘不参与时就在这一行返回：不读场快照、不读盘。
         if (requested == null) return null
         val judged = judging ?: return null
-        return correctTapByField(
+        // 探针只包住真正判的那一下（见 TapFieldProbe）：上面两条早返回不是一次判定，不该计数。
+        val started = TapFieldProbe.judgeStart()
+        val letter = correctTapByField(
             key = key,
             x = x,
             y = y,
@@ -216,6 +219,8 @@ internal object TapOffsetLearning {
             margin = judged.offsets.margin,
             enabled = true,
         )
+        TapFieldProbe.judgeEnd(started)
+        return letter
     }
 
     /**
@@ -475,8 +480,16 @@ internal object TapOffsetLearning {
      */
     private fun flushSettled() {
         val end = model.written
-        model.flush()
+        // 没有积压就不记一笔：收起键盘、换键盘时也会走到这里，那时候 model.flush() 自己就立刻返回，
+        // 记成一次「结算」会把几十纳秒的空转混进平均里，把那个数拉成假的。
+        val hasSamples = end != settled
         settled = end
+        if (hasSamples) {
+            // 探针包住算那一段（见 TapFieldProbe）：摊场就在 model.flush() 里；换面板快照、记日志都不算进去。
+            val started = TapFieldProbe.settleStart()
+            model.flush()
+            TapFieldProbe.settleEnd(started)
+        }
         // 偏移、场、样本数、负样本次数都跟着这一轮结算变了：顺手换一份给面板。
         publish()
         logDrops()

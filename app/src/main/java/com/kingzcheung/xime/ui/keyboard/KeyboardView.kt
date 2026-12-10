@@ -680,10 +680,13 @@ private fun KeyboardCandidateBar(
         if (KeyboardHandwritingTrace.ENABLED) {
             KeyboardHandwritingTrace.barDispatch(
                 branch = barBranch,
+                candidates = candidateBarCandidateCount(barState),
+                // 引擎侧这一刻的候选与联想：手写候选有没有把它们顶掉，看这两个数。
+                engineCandidates = cs.candidates.size,
+                associations = cs.associationCandidates.size,
                 showHandwriting = showHandwritingCandidates,
                 // 交给渲染的那份状态是不是手写来源（只有手写候选那一支会置这个标记）。
                 handwritingSource = barState is CandidateBarState.ChineseCandidates && barState.handwriting,
-                candidates = candidateBarCandidateCount(barState),
             )
         }
         barState
@@ -2309,12 +2312,28 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         var handwritingCandidates by handwritingCandidatesState
         var handwritingClearSignal by remember(state.inputSessionId, state.inputProfile.language) { mutableIntStateOf(0) }
         val handwritingPending = remember(state.inputSessionId, state.inputProfile.language) { HandwritingCandidateQueue() }
-        fun refreshHandwritingCandidates() {
+        /**
+         * 记一条候选队列快照。
+         *
+         * [source] 是这次刷新的来源：预览更新、定稿追加、删除一个、清空；
+         * 同时带上编码与预编辑长度，一次复现里就能看出「输入框里还留着编码」。
+         */
+        fun traceHandwritingQueue(source: String) {
+            if (!KeyboardHandwritingTrace.ENABLED) return
+            val counts = handwritingPending.counts()
+            val candidate = candidateState.value
+            KeyboardHandwritingTrace.queue(
+                source = source,
+                preview = counts.preview,
+                confirmed = counts.confirmed,
+                pending = counts.pending,
+                codeLength = candidate.inputText.length,
+                preeditLength = candidate.preeditText.length,
+            )
+        }
+        fun refreshHandwritingCandidates(source: String) {
             handwritingCandidates = handwritingPending.candidates
-            if (KeyboardHandwritingTrace.ENABLED) {
-                val counts = handwritingPending.counts()
-                KeyboardHandwritingTrace.queue(counts.preview, counts.confirmed, counts.pending)
-            }
+            traceHandwritingQueue(source)
         }
 
         /**
@@ -2329,6 +2348,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             handwritingPending.clear()
             handwritingCandidates = emptyList()
             handwritingClearSignal++
+            traceHandwritingQueue("clear")
         }
         val handwritingContext = LocalContext.current
         fun selectHandwriting(index: Int) {
@@ -2356,7 +2376,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         val handwritingDelete = remember(handwritingPending) {
             HandwritingDelete(
                 remaining = { handwritingPending.size },
-                deleteOne = { handwritingPending.deleteLast(); refreshHandwritingCandidates() },
+                deleteOne = { handwritingPending.deleteLast(); refreshHandwritingCandidates("delete") },
             )
         }
 
@@ -3036,7 +3056,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 }
                                 if (!composing) {
                                     handwritingPending.append(segments)
-                                    refreshHandwritingCandidates()
+                                    refreshHandwritingCandidates("append")
                                 }
                             },
                             // 边写边识别的预览：每笔抬手先认一遍，结果暂放到候选栏。
@@ -3053,7 +3073,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 }
                                 if (!composing) {
                                     handwritingPending.preview(segments)
-                                    refreshHandwritingCandidates()
+                                    refreshHandwritingCandidates("preview")
                                 }
                             },
                         )
@@ -3144,7 +3164,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 "delete" -> {
                                     if (handwritingPending.size > 0) {
                                         handwritingPending.deleteLast()
-                                        refreshHandwritingCandidates()
+                                        refreshHandwritingCandidates("delete")
                                     } else callbacks.onKeyPress("delete", false)
                                 }
                                 "clear_all", "clear_composition" -> {
@@ -3174,12 +3194,12 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         onRecognition = { segments ->
                             if (segments.any { it.replacesPending }) handwritingPending.clear()
                             handwritingPending.append(segments)
-                            refreshHandwritingCandidates()
+                            refreshHandwritingCandidates("append")
                         },
                         // 边写边识别：每写完一笔候选栏就换成当前笔迹的结果，点它直接上屏并清掉笔迹
                         onPreview = { segments ->
                             handwritingPending.preview(segments)
-                            refreshHandwritingCandidates()
+                            refreshHandwritingCandidates("preview")
                         },
                         onButtonFeedback = { key ->
                             callbacks.onKeyPressDown?.invoke(key)

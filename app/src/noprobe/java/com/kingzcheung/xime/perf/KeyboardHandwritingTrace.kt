@@ -22,7 +22,7 @@ internal object KeyboardHandwritingTrace {
 
     fun sessionEnd(reason: String, strokes: Int) = Unit
 
-    fun judgeDown(decision: String, inSession: Boolean) = Unit
+    fun judgeDown(decision: String, region: String, inSession: Boolean) = Unit
 
     fun judgeClaim(where: String) = Unit
 
@@ -34,9 +34,16 @@ internal object KeyboardHandwritingTrace {
 
     fun recognition(preview: Boolean, segments: Int, composing: Boolean, codeLength: Int) = Unit
 
-    fun queue(preview: Int, confirmed: Int, pending: Int) = Unit
+    fun queue(source: String, preview: Int, confirmed: Int, pending: Int, codeLength: Int, preeditLength: Int) = Unit
 
-    fun barDispatch(branch: String, showHandwriting: Boolean, handwritingSource: Boolean, candidates: Int) = Unit
+    fun barDispatch(
+        branch: String,
+        candidates: Int,
+        engineCandidates: Int,
+        associations: Int,
+        showHandwriting: Boolean,
+        handwritingSource: Boolean,
+    ) = Unit
 
     fun key(category: String, handwriting: Boolean, pending: Int, drawn: Int, swallowed: Boolean) = Unit
 

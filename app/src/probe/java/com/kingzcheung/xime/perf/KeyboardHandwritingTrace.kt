@@ -1,13 +1,14 @@
 package com.kingzcheung.xime.perf
 
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * 键盘手写诊断探针：把「手写一笔、紧接着打字，候选栏里冒出写不出删不掉的手写候选」那一刻的状态记下来。
@@ -15,14 +16,16 @@ import java.io.OutputStreamWriter
  * 只编进带 `src/probe/java` 的那个包；打包器出正式包时用 -Pcyime.perfProbe=false 换成 src/noprobe 的空实现，
  * 调用点在两种实现下都能编译，正式包里是空函数与常量分支，R8 会把整段去掉（类本身不进字节码）。
  *
- * 三条纪律：
+ * 四条纪律：
  * 1. 只读。不改任何判定、时序、状态对象与内存结构，只在事件发生的位置取当时的数。
- * 2. 只记状态、长度、条数。不记按键上的字、编码内容、候选文字。
- * 3. 调用点传入的都是已经算好的局部值（回调、副作用、事件处理里读到的），本类自己不去读 Compose 状态，
- *    因此不会给组合函数多加订阅、不改重组行为。
+ * 2. 调用线程只碰内存。被诊断的就是时序问题，探针自己插进去的十几毫秒会把判定时间线整体挪走，
+ *    所以这里一律不打开文件、不 write、不 flush；全部文件操作在 [writerLoop] 那条专用线程上做。
+ * 3. 只记状态、长度、条数。不记按键上的字、编码内容、候选文字。
+ * 4. 本类不读 Compose 状态：入参都是调用点已经算好的局部值，不给组合函数加订阅、不改重组行为。
  *
- * 记录策略：内存里常驻一个 [RING] 条的环形缓冲，平时只进缓冲。一次键盘手写会话开始时把缓冲里已有的内容
- * 先写盘（这样能看到手写开始之前的组合状态），之后继续追加，会话结束后再跟 [TAIL_MS] 毫秒停止。
+ * 记录策略：内存里常驻一个 [RING] 条的环形缓冲，平时只进缓冲。一次键盘手写会话开始时把缓冲里
+ * 还没交出去的那一段交给写线程（这样能看到手写开始之前的组合状态），之后继续追加，
+ * 会话结束后再跟 [TAIL_MS] 毫秒停止写盘；这期间再开一次会话会取消停止，沿用同一条流。
  *
  * 文件写在 [FileLogger] 管理的那本日志目录下，单独一个 [FILE_NAME]，不混进现有日志。
  */
@@ -43,22 +46,40 @@ internal object KeyboardHandwritingTrace {
     /** 本文件超过这么大就在下次开写时清掉重来：诊断文件不需要保留历史。 */
     private const val MAX_FILE_BYTES = 2L * 1024 * 1024
 
-    private val lock = Any()
-    private val ring = ArrayDeque<String>(RING)
-    private val startAt = SystemClock.elapsedRealtime()
+    /** 一次唤醒最多写这么多行：一次 write、一次 flush。 */
+    private const val BATCH = 64
 
-    /** 正在写盘的那条流；null 表示当前不在记录窗口内（只在内存缓冲里）。 */
-    private var writer: OutputStreamWriter? = null
+    /**
+     * 只保护下面这几个内存结构，绝不跨 IO 持有。
+     * 写线程等活干用同一把锁上的 [signal]，等的时候锁是放开的。
+     */
+    private val lock = ReentrantLock()
+    private val signal = lock.newCondition()
+
+    private val ring = ArrayDeque<String>(RING)
+
+    /** 等着写盘的行。窗口打开时 record 会往里放，写线程整批取走。 */
+    private val pending = ArrayDeque<String>()
+
+    /** 已记录的行数与已交给写线程的行数：用来算「缓冲里还有多少行没交出去」。 */
+    private var seq = 0L
+    private var queuedSeq = 0L
+
+    /** 记录窗口是否打开。窗口外只进环形缓冲，不写盘、不刷 logcat（那条路是打字热路径）。 */
+    @Volatile
+    private var windowOpen = false
+
+    /** 窗口关闭后到这个时刻（[SystemClock.elapsedRealtime]）就关文件；0 表示不关。 */
+    private var closeAtMs = 0L
+
+    /** 写线程，懒启动一次，之后一直活着等活干（daemon）。 */
+    private var writer: Thread? = null
+
+    private val startAt = SystemClock.elapsedRealtime()
 
     /** 最近一次报告的手写相位，给按键事件带上「当时手写在做什么」。 */
     @Volatile
     private var lastPhase = "idle"
-
-    private val handler: Handler? by lazy {
-        // 单元测试（JVM）里没有主线程 Looper：拿不到就不排定时，只影响「会话结束后跟 3 秒停止」这一步。
-        runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
-    }
-    private val stopTask = Runnable { stopWriting() }
 
     // ---- 1. 组合状态翻转 ----
     fun composition(composing: Boolean, codeLength: Int, preeditLength: Int) {
@@ -79,12 +100,17 @@ internal object KeyboardHandwritingTrace {
 
     fun sessionEnd(reason: String, strokes: Int) {
         record("session", "event=end reason=$reason strokes=$strokes")
-        scheduleStop()
+        lock.withLock {
+            windowOpen = false
+            closeAtMs = SystemClock.elapsedRealtime() + TAIL_MS
+            signal.signalAll()
+        }
     }
 
     // ---- 4. 手写判定结果 ----
-    fun judgeDown(decision: String, inSession: Boolean) {
-        record("judge", "event=down decision=$decision session=${flag(inSession)}")
+    /** [region] 是起笔落到的区域；抑制期内没有区域，传 `suppressed`。 */
+    fun judgeDown(decision: String, region: String, inSession: Boolean) {
+        record("judge", "event=down decision=$decision region=$region session=${flag(inSession)}")
     }
 
     fun judgeClaim(where: String) {
@@ -117,16 +143,36 @@ internal object KeyboardHandwritingTrace {
     }
 
     // ---- 7. 候选队列 ----
-    fun queue(preview: Int, confirmed: Int, pending: Int) {
-        record("queue", "preview=$preview confirmed=$confirmed pending=$pending")
+    /**
+     * [source] 是这次刷新的来源：`preview`（边写边识别的预览）、`append`（定稿追加）、
+     * `delete`（摘掉一个）、`clear`（清空）。
+     * 同时带上编码与预编辑长度：一次复现里直接看出「输入框里还留着编码」。
+     */
+    fun queue(source: String, preview: Int, confirmed: Int, pending: Int, codeLength: Int, preeditLength: Int) {
+        record(
+            "queue",
+            "src=$source preview=$preview confirmed=$confirmed pending=$pending " +
+                "code=$codeLength preedit=$preeditLength"
+        )
     }
 
     // ---- 8/12. 候选栏分派 ----
-    fun barDispatch(branch: String, showHandwriting: Boolean, handwritingSource: Boolean, candidates: Int) {
+    /**
+     * [engineCandidates] 是候选状态里那份引擎候选的条数，[associations] 是联想候选的条数：
+     * 手写候选有没有压住打字的候选或联想，看这两个数与 [candidates] 的关系。
+     */
+    fun barDispatch(
+        branch: String,
+        candidates: Int,
+        engineCandidates: Int,
+        associations: Int,
+        showHandwriting: Boolean,
+        handwritingSource: Boolean,
+    ) {
         record(
             "bar",
-            "branch=$branch cands=$candidates show=${flag(showHandwriting)} " +
-                "hwSource=${flag(handwritingSource)}"
+            "branch=$branch cands=$candidates engine=$engineCandidates assoc=$associations " +
+                "show=${flag(showHandwriting)} hwSource=${flag(handwritingSource)}"
         )
     }
 
@@ -155,60 +201,108 @@ internal object KeyboardHandwritingTrace {
 
     private fun flag(value: Boolean) = if (value) 1 else 0
 
-    /** 追加一行：进环形缓冲；处于记录窗口内时同时写盘。 */
+    /**
+     * 追加一行。调用线程上只做三件事：进环形缓冲、进待写队列、唤醒写线程——没有文件操作。
+     *
+     * 窗口外不写盘也不刷 logcat：那条路是打字热路径，一次按键会进来三四次。
+     */
     private fun record(event: String, fields: String) {
         if (!ENABLED) return
         val line = "+" + (SystemClock.elapsedRealtime() - startAt) + " " + event + " " + fields
-        Log.i(TAG, line)
-        synchronized(lock) {
+        if (windowOpen) Log.i(TAG, line)
+        lock.withLock {
+            seq++
             ring.addLast(line)
             while (ring.size > RING) ring.removeFirst()
-            val out = writer ?: return
-            try {
-                out.write(line)
-                out.write("\n")
-                out.flush()
-            } catch (_: Throwable) {
-                // 写盘失败就退回只留内存缓冲，不再反复抛。
-                runCatching { out.close() }
-                writer = null
-            }
+            if (!windowOpen) return
+            pending.addLast(line)
+            queuedSeq = seq
+            signal.signalAll()
         }
     }
 
-    /** 会话开始：把缓冲里已有的内容先落盘，再保持追加。 */
+    /**
+     * 会话开始：打开记录窗口，把环形缓冲里还没交出去的那一段放进待写队列。
+     *
+     * 只在内存里搬字符串，调用线程立即返回；文件由写线程打开。
+     */
     private fun openWindow() {
-        handler?.removeCallbacks(stopTask)
-        synchronized(lock) {
-            if (writer != null) return
-            val out = openWriter() ?: return
-            writer = out
-            try {
-                for (line in ring) {
-                    out.write(line)
-                    out.write("\n")
+        lock.withLock {
+            if (windowOpen) return
+            windowOpen = true
+            closeAtMs = 0L
+            // 环形缓冲末尾 unqueued 条是还没交出去的；更早的已经在上一轮写过了。
+            val unqueued = (seq - queuedSeq).coerceAtMost(ring.size.toLong()).toInt()
+            for (index in ring.size - unqueued until ring.size) pending.addLast(ring[index])
+            queuedSeq = seq
+            if (writer == null) {
+                writer = Thread({ writerLoop() }, "handwriting-trace").apply {
+                    isDaemon = true
+                    start()
                 }
-                out.flush()
-            } catch (_: Throwable) {
-                runCatching { out.close() }
-                writer = null
             }
+            signal.signalAll()
         }
     }
 
-    /** 会话结束后跟 [TAIL_MS] 再停：这段时间里接着来的事件仍然值得记。 */
-    private fun scheduleStop() {
-        val target = handler ?: return
-        target.removeCallbacks(stopTask)
-        target.postDelayed(stopTask, TAIL_MS)
-    }
-
-    private fun stopWriting() {
-        synchronized(lock) {
-            val out = writer ?: return
-            writer = null
-            runCatching { out.flush() }
-            runCatching { out.close() }
+    /**
+     * 写线程：整批取走待写队列，一次 write、一次 flush。
+     *
+     * 文件在这里打开、在这里关闭。锁只在取行与判断截止时刻时短暂持有，写盘全程在锁外。
+     */
+    private fun writerLoop() {
+        var out: OutputStreamWriter? = null
+        val batch = ArrayList<String>(BATCH)
+        while (true) {
+            var close = false
+            var waitMs = -1L
+            batch.clear()
+            lock.withLock {
+                if (pending.isEmpty()) {
+                    val deadline = closeAtMs
+                    if (deadline == 0L) {
+                        waitMs = -1L
+                    } else {
+                        val left = deadline - SystemClock.elapsedRealtime()
+                        if (left <= 0L) {
+                            closeAtMs = 0L
+                            close = out != null
+                        } else {
+                            waitMs = left
+                        }
+                    }
+                } else {
+                    while (pending.isNotEmpty() && batch.size < BATCH) batch.add(pending.removeFirst())
+                }
+            }
+            if (close) {
+                runCatching { out?.flush() }
+                runCatching { out?.close() }
+                out = null
+                continue
+            }
+            if (batch.isEmpty()) {
+                try {
+                    lock.withLock {
+                        if (waitMs < 0L) signal.await() else signal.await(waitMs, TimeUnit.MILLISECONDS)
+                    }
+                } catch (_: InterruptedException) {
+                    return
+                }
+                continue
+            }
+            if (out == null) out = openWriter()
+            val stream = out ?: continue
+            try {
+                val text = StringBuilder(batch.size * 56)
+                for (line in batch) text.append(line).append('\n')
+                stream.write(text.toString())
+                stream.flush()
+            } catch (_: Throwable) {
+                // 写失败就放弃这条流，下一批重新打开；不再反复抛。
+                runCatching { stream.close() }
+                out = null
+            }
         }
     }
 

@@ -51,6 +51,7 @@ internal object KeyboardHandwritingTrace {
         isBackspace: Boolean,
         handwriting: Boolean,
         pending: Int,
+        confirmed: Int,
         drawn: Int,
         swallowed: Boolean,
     ) = Unit

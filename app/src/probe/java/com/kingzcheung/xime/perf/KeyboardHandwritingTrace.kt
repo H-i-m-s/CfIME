@@ -187,6 +187,9 @@ internal object KeyboardHandwritingTrace {
     /**
      * [isDelete] / [isBackspace] 只回答「这个键名是不是这两个」，不把键名本身写进来：
      * 字母键的名字就是用户按的字。
+     *
+     * [pending] 是还没确认的笔数，[confirmed] 是已定稿的候选数：[drawn] 有东西而这两个都为 0 时，
+     * 候选栏上是边写边识别的预览（写字快、停顿识别没跑出来）。
      */
     fun key(
         category: String,
@@ -194,13 +197,14 @@ internal object KeyboardHandwritingTrace {
         isBackspace: Boolean,
         handwriting: Boolean,
         pending: Int,
+        confirmed: Int,
         drawn: Int,
         swallowed: Boolean,
     ) {
         record(
             "key",
             "cat=$category isDelete=${flag(isDelete)} isBackspace=${flag(isBackspace)} " +
-                "hw=${flag(handwriting)} phase=$lastPhase pending=$pending " +
+                "hw=${flag(handwriting)} phase=$lastPhase pending=$pending confirmed=$confirmed " +
                 "drawn=$drawn swallowed=${flag(swallowed)}"
         )
     }

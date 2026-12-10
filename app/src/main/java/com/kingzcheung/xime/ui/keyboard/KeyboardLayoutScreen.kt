@@ -49,6 +49,8 @@ fun KeyboardLayoutScreen(
      * 26 键自己登记键位；九键不靠它（它没有这张表，按比例划区）。
      */
     gestureAreas: KeyboardHandwritingAreas? = null,
+    /** 清手写的信号（见 KeyboardView）：只给 26 键（[KeyboardLayout]），变化时把会话语迹一并收掉。 */
+    handwritingClearSignal: State<Int>? = null,
 ) {
     var lastLoggedKb by remember { mutableStateOf<KeyboardLayoutState?>(null) }
     if (keyboardState != lastLoggedKb) {
@@ -172,6 +174,7 @@ fun KeyboardLayoutScreen(
                         handwritingBlocked = handwritingBlocked,
                         spaceStroke = spaceStroke,
                         gestureAreas = gestureAreas,
+                        handwritingClearSignal = handwritingClearSignal,
                     )
                 }
             }
@@ -189,6 +192,7 @@ fun KeyboardLayoutScreen(
                     handwritingBlocked = handwritingBlocked,
                     spaceStroke = spaceStroke,
                     gestureAreas = gestureAreas,
+                    handwritingClearSignal = handwritingClearSignal,
                 )
             }
 

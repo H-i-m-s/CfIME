@@ -15,6 +15,10 @@ internal class HandwritingCandidateQueue {
     private var stale = false
     val candidates: List<String> get() = previewPhrases ?: phrases
     val size: Int get() = pending.size
+    /** 候选栏上现在有没有可提交的东西：预览也算（写字快时停顿识别跑不出来，只有预览）。 */
+    val hasCandidates: Boolean get() = candidates.isNotEmpty()
+    /** 有没有已定稿的候选：不含预览。只有预览时这一份是空的，那批笔迹还没定下来。 */
+    val hasConfirmed: Boolean get() = phrases.isNotEmpty()
 
     private fun List<Segment>.options() = mapNotNull { segment ->
         val choices = segment.candidates.filter { it.char.isNotBlank() }.distinctBy { it.char }.take(10)

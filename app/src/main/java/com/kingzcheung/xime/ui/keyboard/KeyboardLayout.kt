@@ -153,6 +153,11 @@ fun KeyboardLayout(
      * 笔画输入在键盘外沿那一层也要用同一套判起手区域，键盘层建一份传下来，两者看到的键位才是同一份。
      */
     gestureAreas: KeyboardHandwritingAreas? = null,
+    /**
+     * 上层清手写时自增的信号（见 KeyboardView）：队列清了候选、撤了预览，会话语迹也得一起收掉，
+     * 否则下一笔会把旧笔迹整段重新认一遍。为 null 时不监听。
+     */
+    handwritingClearSignal: androidx.compose.runtime.State<Int>? = null,
 ) {
     // 配置或方案变化时，行列与间距一起更新。
     val cfgVer by KeysConfigHelper.configVersion.collectAsState()
@@ -529,6 +534,23 @@ fun KeyboardLayout(
     LaunchedEffect(handwritingInputGeneration) {
         keyboardHandwritingSession?.clear("input_session")
         keyboardHandwritingTracker?.endSession()
+    }
+    // 上层清了手写（撤预览、确认上屏、切面板…）时会话跟着收掉：只在队列里清是不够的，
+    // 会话语迹还在，下一笔会把旧笔迹整段重新认一遍。
+    // 信号与两个对象一起做 key：会话被重建时这段重订阅，又从一个值开始，不会误清一次。
+    val handwritingClearState = handwritingClearSignal
+    if (handwritingClearState != null) {
+        LaunchedEffect(handwritingClearState, keyboardHandwritingSession, keyboardHandwritingTracker) {
+            // 快照流一开始先交当前值，那只是“订阅上了”，不是一次“清手写”：跳过。
+            var subscribed = false
+            androidx.compose.runtime.snapshotFlow { handwritingClearState.value }.collect {
+                if (subscribed) {
+                    keyboardHandwritingSession?.clear("discard")
+                    keyboardHandwritingTracker?.endSession()
+                }
+                subscribed = true
+            }
+        }
     }
     // 一开始拼音就收尾：正在写的字不再等识别，判定回到 Idle，免得拼音上屏后手写又接上。
     // 反过来，组合结束那一刻（候选上屏、或拼音被打空）开 200ms 的手写抑制：这一瞬间手指在键盘上轻蹭一下，

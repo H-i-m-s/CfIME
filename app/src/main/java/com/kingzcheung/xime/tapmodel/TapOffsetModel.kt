@@ -68,8 +68,8 @@ class TapOffsetModel(
     val dropped: Long get() = drops
 
     /**
-     * 负样本（删掉重打对上过的）累计条数。只给面板看，不落盘：它说的是「这套数据被人改对过多少次」这个观测量，
-     * 不是统计本身；写进文件要改格式，存盘格式不动它。[load] 换一套时归零。
+     * 负样本（删掉重打对上过的）累计条数。它跟着这份数据走：落盘时写进这一节，[load] 时从盘上恢复，
+     * 换一套键盘各算各的；只有清空数据（写一份空数据进去）才会归零。
      *
      * 只在写作线程（出字的那一条）上自增，读的人在别处（结算发布快照、面板），所以是 @Volatile。
      */
@@ -252,9 +252,12 @@ class TapOffsetModel(
 
     /**
      * 取一份统计与它的指纹，用来落盘。整份拷走，之后结算继续跑也不影响这一份。
+     *
+     * 纠正次数一并带走：它是这份数据的一部分（见 [TapOffsetData.negatives]），落盘不带上它，
+     * 键盘收收放放就把它丢了。
      */
     @Synchronized
-    fun export(): TapOffsetData = TapOffsetData.of(slots, fingerprint, data)
+    fun export(): TapOffsetData = TapOffsetData.of(slots, fingerprint, data, negatives)
 
     /**
      * 接收一套键盘的几何，供结算时算位移场。可以反复调用，后来的覆盖先前的：换语言、转屏、
@@ -302,17 +305,17 @@ class TapOffsetModel(
      * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据；
      * 场也一并重算：数据换了场不换，判定就还在按旧数据挪落点。
      *
-     * 负样本次数也跟着归零：它描述的是「这套数据被改对过几次」，换一套、或者被清空之后就该从零算。
-     * 丢弃条数同理：它说的是「这一份数据期间」缓冲满丢了多少条，换一套之后新的一轮从头算。
+     * 纠正次数跟着数据走：从 [TapOffsetData.negatives] 恢复，装载不会把它清零；
+     * 丢弃条数只描述本次驻留，换一套、或者被清空之后新的一轮从头算。
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
         resize(loaded.slots)
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
-        // 先归零再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
-        // 负样本次数与丢弃条数都描述「这一份数据期间」，换一套、或清空之后从头算。
-        negatives = 0L
+        // 先换数再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
+        // 纠正次数是这份数据的属性，跟着盘上那一份走；丢弃条数只说这一次驻留，归零。
+        negatives = loaded.negatives
         drops = 0L
         val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
         snapshot = offsets

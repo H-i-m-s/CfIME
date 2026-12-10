@@ -20,7 +20,7 @@ import java.nio.file.Files
 class TapOffsetStoreTest {
     private lateinit var dir: File
 
-    private val header = "# personal_tap_offsets v4"
+    private val header = "# personal_tap_offsets v5"
 
     /** 二十六键那套根。 */
     private val qwerty = "tap3|kb/26"
@@ -238,6 +238,15 @@ class TapOffsetStoreTest {
                     block[first] = parts.joinToString("\t")
                 }
             },
+            "缺 negatives 行" to { block -> block.removeAll { it.startsWith("negatives\t") } },
+            "negatives 重复" to { block ->
+                val at = block.indexOfFirst { it.startsWith("negatives\t") }
+                if (at >= 0) block.add(at, block[at])
+            },
+            "negatives 是负数" to { block ->
+                val at = block.indexOfFirst { it.startsWith("negatives\t") }
+                if (at >= 0) block[at] = "negatives\t-1"
+            },
         )
         for ((name, change) in breaks) {
             file.delete()
@@ -253,10 +262,11 @@ class TapOffsetStoreTest {
     }
 
     /**
-     * 头部认不出来（上一版写的、以后的版本、根本不是我们写的）：不崩溃，一个数都不装，
+     * 头部认不出来（第三版及更早、以后的版本、根本不是我们写的）：不崩溃，一个数都不装，
      * 文件改名成带 `.bad` 的原名备份，名字腾出来之后能正常写一份新的。
      *
-     * 第三版与第四版的头本来就不同，所以旧文件走的就是这一条路：认不出就直接留档，不迁移。
+     * 第三版及更早没有 negatives 那行可补、格式也对不上，旧文件走的就是这一条路：认不出就直接留档，不迁移。
+     * 第四版仍是认得的，另有兼容（见 [aVersionFourFileLoadsWithZeroNegatives]）。
      */
     @Test
     fun aFileWithAnotherHeaderIsQuarantinedAndThenReplaced() {
@@ -432,5 +442,66 @@ class TapOffsetStoreTest {
         model.flush()
         assertEquals(0.0, model.samples(pos('a')), 0.0)
         assertEquals(0f, model.snapshot.offsetX(pos('a')), 0f)
+    }
+
+    /**
+     * 纠正次数跟着数据落盘：写进去再读回来原样恢复，装载不再把它清零。
+     * 键盘收收放放（存盘、放掉内存、再读回来）就是这一条路。
+     */
+    @Test
+    fun negativesSurviveTheRoundTrip() {
+        val model = learned(qwerty)
+        repeat(3) { model.recordNegative(pos('g'), -0.4f, 0.2f) }
+        model.flush()
+        assertEquals(3L, model.negatives)
+        assertTrue(TapOffsetStore.save(dir, model))
+        // 这一节里写着这个数，在 global 之前。
+        assertTrue("negatives\t3" in sections().getValue(qwerty))
+
+        val reloaded = loaded(qwerty)
+        assertEquals(3L, reloaded.negatives)
+        assertEquals(3L, reloaded.fieldSnapshot.negatives)
+        assertTrue(reloaded.samples(pos('s')) > 100.0)
+    }
+
+    /**
+     * 手写的第四版文件（没有 negatives 行）：整节读得进来、统计不丢，纠正次数按 0 补；
+     * 它认的是四、五两个版本，所以头部与节内那行都得对得上。
+     */
+    @Test
+    fun aVersionFourFileLoadsWithZeroNegatives() {
+        file.writeText(
+            listOf(
+                "# personal_tap_offsets v4",
+                "fingerprint\t$qwerty",
+                "version\t4",
+                "key\t0\t10\t-2.5\t1.25",
+                "key\t1\t4\t0.5\t-0.75",
+                "global\t14\t-2.0\t0.5",
+            ).joinToString("\n", postfix = "\n"),
+        )
+        val model = TapOffsetModel().also { TapOffsetStore.load(dir, qwerty, 2, it) }
+        assertEquals(2, model.slots)
+        assertEquals(10.0, model.samples(0), 0.0)
+        assertEquals(4.0, model.samples(1), 0.0)
+        assertEquals(0L, model.negatives)
+
+        // 写盘时一律升到第五版：头部与那一节都重新写，再读回来一模一样。
+        assertTrue(TapOffsetStore.save(dir, model))
+        assertEquals(header, file.readLines().first())
+        assertEquals(
+            listOf(
+                "fingerprint\t$qwerty",
+                "version\t5",
+                "key\t0\t10.0\t-2.5\t1.25",
+                "key\t1\t4.0\t0.5\t-0.75",
+                "negatives\t0",
+                "global\t14.0\t-2.0\t0.5",
+            ).joinToString("\n"),
+            sections().getValue(qwerty),
+        )
+        val again = TapOffsetModel().also { TapOffsetStore.load(dir, qwerty, 2, it) }
+        assertEquals(10.0, again.samples(0), 0.0)
+        assertEquals(0L, again.negatives)
     }
 }

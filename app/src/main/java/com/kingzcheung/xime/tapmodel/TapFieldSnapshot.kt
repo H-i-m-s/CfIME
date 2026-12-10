@@ -37,8 +37,8 @@ class TapFieldSnapshot internal constructor(
     /** 到目前为止被丢掉的记录条数（见 [TapOffsetModel.dropped]）。 */
     val drops: Long,
     /**
-     * 到目前为止被「删掉重打」改对的次数（见 [TapOffsetModel.recordNegative]）。它描述的是这套数据被人改对过
-     * 多少次，不是统计本身，所以不落盘，换一套数据就归零。
+     * 到目前为止被「删掉重打」改对的次数（见 [TapOffsetModel.recordNegative]）。它是这套数据被人改对过多少次，
+     * 跟着数据一起落盘、装载时从盘上恢复，不随装载归零（见 [TapOffsetData.negatives]）。
      */
     val negatives: Long,
     /**

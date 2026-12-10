@@ -14,6 +14,9 @@ package com.kingzcheung.xime.tapmodel
  * 存的是原始量，不是算好的偏移：偏移一旦落盘就把样本数丢掉了，读回来也没法接着累加；收缩与衰减都在运行时
  * 按当前参数重算。
  *
+ * 样本、偏移与纠正次数（[negatives]）三者一起落盘（见 [TapOffsetStore]），装载时一并恢复；丢弃条数不在其中——
+ * 它只说这一次驻留期间缓冲满丢了多少条，不是这份数据的属性。
+ *
  * 数组下标是这份数据对外的形状——结算时按它取数，写文件、读文件也按它排。所以放在这里，
  * 而不是各自在模型和文件读写里各写一遍。
  */
@@ -24,7 +27,18 @@ class TapOffsetData private constructor(
     val fingerprint: String?,
     /** 原始累加量，下标见 [samplesIndex] 与 [GLOBAL_SAMPLES] 那一组常量。 */
     val stats: DoubleArray,
+    /**
+     * 这份统计被改对过多少次（删掉重打产生的负样本，见 [TapOffsetModel.recordNegative]）。
+     *
+     * 它是这份数据的一部分：跟着数据一起存盘，装载时原样恢复，不随装载归零；换一套键盘各算各的。
+     */
+    val negatives: Long,
 ) {
+    init {
+        // 负数说明哪里算错了（计数只会加一，装载的是盘上的数），在这里就拒掉，别让它渗进面板与下一次落盘。
+        require(negatives >= 0L) { "negatives: $negatives" }
+    }
+
     companion object {
         /** 全区三份：样本数、横向和、纵向和，排在最前面。 */
         const val GLOBAL_SAMPLES = 0
@@ -55,15 +69,20 @@ class TapOffsetData private constructor(
          * 非有限值没有意义（采样时已经拦掉了，衰减与收缩也只会产出有限数），真要有就是哪里算错了，
          * 在这里就拦下来，免得 NaN 渗进统计后再也判不出结果。
          */
-        fun of(slots: Int, fingerprint: String?, stats: DoubleArray): TapOffsetData {
+        fun of(
+            slots: Int,
+            fingerprint: String?,
+            stats: DoubleArray,
+            negatives: Long = 0L,
+        ): TapOffsetData {
             require(slots > 0) { "slots: $slots" }
             require(stats.size == sizeOf(slots)) { "stats.size: ${stats.size}, slots: $slots" }
             require(stats.all { it.isFinite() }) { "统计里有非有限值" }
-            return TapOffsetData(slots, fingerprint, stats.copyOf())
+            return TapOffsetData(slots, fingerprint, stats.copyOf(), negatives)
         }
 
-        /** 一份空统计：还没有任何数据，样本数与两个和都是 0，算出来的偏移也就全是 0。 */
-        fun empty(slots: Int, fingerprint: String?): TapOffsetData =
-            TapOffsetData(slots, fingerprint, DoubleArray(sizeOf(slots)))
+        /** 一份空统计：还没有任何数据，样本数与两个和都是 0，算出来的偏移也就全是 0，纠正次数同样是 0。 */
+        fun empty(slots: Int, fingerprint: String?, negatives: Long = 0L): TapOffsetData =
+            TapOffsetData(slots, fingerprint, DoubleArray(sizeOf(slots)), negatives)
     }
 }

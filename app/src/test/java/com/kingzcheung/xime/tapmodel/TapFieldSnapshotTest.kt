@@ -207,9 +207,9 @@ class TapFieldSnapshotTest {
         assertEquals(model.dropped, model.fieldSnapshot.drops)
     }
 
-    /** 换一套数据（读盘、换键盘）之后负样本次数归零：它描述的是「这套数据被改对过几次」。 */
+    /** 装载换的是整份数据：纠正次数跟着那份数据走（空数据就是 0），不再由装载清零。 */
     @Test
-    fun loadingAnotherDataSetClearsTheNegativeCount() {
+    fun loadingTakesTheNegativeCountFromTheLoadedData() {
         val model = TapOffsetModel()
         model.recordNegative(pos('g'), -0.6f, 0f)
         assertEquals(1L, model.negatives)
@@ -217,6 +217,11 @@ class TapFieldSnapshotTest {
         model.load(TapOffsetData.empty(26, "tap3|kb/26"))
         assertEquals(0L, model.negatives)
         assertEquals(0L, model.fieldSnapshot.negatives)
+
+        val saved = TapOffsetData.of(26, "tap3|kb/26", DoubleArray(TapOffsetData.sizeOf(26)), negatives = 7L)
+        model.load(saved)
+        assertEquals(7L, model.negatives)
+        assertEquals(7L, model.fieldSnapshot.negatives)
     }
 
     /**

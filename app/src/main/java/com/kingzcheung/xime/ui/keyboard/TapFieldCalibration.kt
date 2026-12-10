@@ -128,10 +128,13 @@ internal class LetterTapCalibration(
      * 这一下真正出字（点按、提前出字都走到这里）。[sent] 是按下时判好的结论，null 表示没改判。
      *
      * 记的是**实际送出的字母**，改判过就是改判后的那颗。这是简化：判错会自我强化——记错的那颗键会越来越
-     * 像用户想按的键，而想按的那颗反而学不到。现在只有收缩、衰减和偏移上限在压着它；「删掉重打、改选纠错
-     * 候选」那套负样本还没有，后续单独补。补上之前，这个风险就写在记录这一步。
+     * 像用户想按的键，而想按的那颗反而学不到。现在靠收缩、衰减、偏移上限，以及「删掉重打」的负样本
+     * （见 TapOffsetLearning）把它拉回来。
      *
      * 记之前再看一眼 Ctrl：按下之后才按住的（按住符号键当 Ctrl 会锁住）这一下就成了快捷键，不该记。
+     *
+     * 几何一路传下去：「删掉重打」对上之后要把这一次的落点换算到新键上，得用两颗键的矩形；短历史里那条
+     * 也要按实际送出的字母换算一次。
      */
     private fun commit(sent: Char?, x: Float, y: Float) {
         if (ctrlHeld()) {
@@ -139,11 +142,11 @@ internal class LetterTapCalibration(
             return
         }
         if (sent == null) {
-            TapOffsetLearning.record(letter, x, y)
+            TapOffsetLearning.record(letter = letter, pressed = letter, x = x, y = y, geometry = geometry)
             tap()
             return
         }
-        TapOffsetLearning.record(sent, x, y)
+        TapOffsetLearning.record(letter = sent, pressed = letter, x = x, y = y, geometry = geometry)
         deliver(if (uppercase) sent.uppercaseChar().toString() else sent.toString())
     }
 }

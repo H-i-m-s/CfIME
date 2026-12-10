@@ -65,6 +65,16 @@ class TapOffsetModel(
     /** 因为缓冲满被丢掉的条数。 */
     val dropped: Long get() = drops
 
+    /**
+     * 负样本（删掉重打对上过的）累计条数。只给面板看，不落盘：它说的是「这套数据被人改对过多少次」这个观测量，
+     * 不是统计本身；写进文件要改格式，存盘格式不动它。[load] 换一套时归零。
+     *
+     * 只在写作线程（出字的那一条）上自增，读的人在别处（结算发布快照、面板），所以是 @Volatile。
+     */
+    @Volatile
+    var negatives: Long = 0L
+        private set
+
     // ---- 结算层：只有结算线程碰 ----
 
     /** 81 个数：键层（样本、横向和、纵向和各 26 份）在前，全区（三个各一份）在后。整批衰减就是一遍循环乘。 */
@@ -92,7 +102,7 @@ class TapOffsetModel(
      */
     @Volatile
     var fieldSnapshot: TapFieldSnapshot =
-        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, 0L)
+        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, 0L, 0L)
         private set
 
     // ---- 几何：调用方量好布局后送进来，结算时读一遍 ----
@@ -133,6 +143,21 @@ class TapOffsetModel(
         dys[slot] = dy
         // 三条都写完了才推序号：结算读到这个序号时，记录一定已经完整。
         produced = end + 1
+    }
+
+    /**
+     * 记一次负样本的落点：这个落点其实属于 [letter]，但当时被判成了别的字母，用户删掉重打对上了
+     * （判据见 [lettersAdjacent] 与 [offsetInKey]）。
+     *
+     * 走的就是 [record] 那条路：同一个环缓冲、同一条衰减、同一个收缩与截断，不另开统计。也不给更高权重：
+     * n 在公式里是「这块落了多少次」，收缩（n + K）与半衰期都按它调，把一份落点记成两份等于凭空多一个样本，
+     * 模型只会更自信，均值却只挪一格。修正的力量来自「这个字母那里又多了一次真实落点」。
+     *
+     * 计数无条件加：它记的是「被改对过多少次」，不是「存进去了多少条」——缓冲满被丢掉的那一次也是一次纠正。
+     */
+    fun recordNegative(letter: Char, dx: Float, dy: Float) {
+        record(letter, dx, dy)
+        negatives += 1
     }
 
     /**
@@ -226,11 +251,15 @@ class TapOffsetModel(
      * 换成另一份统计：读盘、换键盘时用。缓冲里还没结算的样本一并丢掉——它们属于上一份数据，
      * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据；
      * 场也一并重算：数据换了场不换，判定就还在按旧数据挪落点。
+     *
+     * 负样本次数也跟着归零：它描述的是「这套数据被改对过几次」，换一套、或者被清空之后就该从零算。
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
+        // 先归零再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
+        negatives = 0L
         val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
         snapshot = offsets
         publishField(offsets)
@@ -284,8 +313,9 @@ class TapOffsetModel(
             // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。
             globalSamples = data[GLOBAL_SAMPLES].roundToLong(),
             keysWithData = countKeysWithData(),
-            // 丢弃由写作侧推，这里只是顺手抄一个当下的值；它的更新与结算不同步，差这一拍没有影响。
+            // 丢弃与负样本都由写作侧推，这里只是顺手抄一个当下的值；它们的更新与结算不同步，差这一拍没有影响。
             drops = drops,
+            negatives = negatives,
         )
     }
 

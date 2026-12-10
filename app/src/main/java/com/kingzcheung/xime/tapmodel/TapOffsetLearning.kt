@@ -1,5 +1,8 @@
 package com.kingzcheung.xime.tapmodel
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import java.io.File
@@ -18,8 +21,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 结算必须边打边做：缓冲只有几百条，只在键盘收起时结算会把一两秒之前的样本丢掉一大半。所以 [record]
  * 记完顺手比一下积压量，过了阈值就让后台线跑一次 [TapOffsetModel.flush]。
  *
+ * 负反馈（删掉重打）：只记正样本时，判错会自我强化——f 被判成 g，那一下的落点就记进 g 名下，g 的地盘
+ * 下次更大。能把这种错误拉回来的只有用户自己的动作：删掉、重打成另一颗。所以最近几次出字留着短历史，
+ * 删除键删掉的正好是最新那一条、而紧接着打的是键盘上相邻的另一颗时，就把原来那一下的落点换算到新键上
+ * 记成它的样本（[TapOffsetModel.recordNegative]）。判据与换算都在 [lettersAdjacent]、[offsetInKey]。
+ *
  * 线程分工：
- * - [use]、[fix]、[record] 在组合与按键线程上（主线程）；
+ * - [use]、[fix]、[record]、[noteDeleted] 在组合与按键线程上（主线程）；短历史与「待对上」只在这些地方
+ *   读写，所以不加锁；删除发生在输入线程，[noteDeleted] 把它转回主线程再碰历史（见那里的注释）；
  * - 结算、读盘、存盘、清空全在唯一一条后台线上，`flush` 因此永远只有一个调用者（模型要求单消费者）；
  * - 判定侧只读一份不可变快照，它整体替换，读到的要么是旧的、要么是新的。
  *
@@ -69,6 +78,37 @@ internal object TapOffsetLearning {
     private var loggedDrops = 0L
 
     /**
+     * 短历史留几条。它只回答「删除键删掉的是不是刚才那一下」：一次删除只能对上最新那一条，再早的要么在
+     * [REJECT_WINDOW_MS] 之外，要么已经被后面的点按压过去了。
+     */
+    private const val HISTORY = 8
+
+    /**
+     * 删掉之后多久之内重打才算「删掉重打」：与滑行那套的否定窗口是同一个数（`PersonalGlideCalibration`
+     * 里的 REJECT_WINDOW_MS，也是 20 秒）。再久就不像是「这一下按歪了」。
+     */
+    private const val REJECT_WINDOW_MS = 20_000L
+
+    // 最近几次真出字的点按：字母、落点在键内的比例（左上角为 0）。整数下标循环，不分配对象。
+    // 存比例而不是存偏移：将来要拿它去算另一颗键上的偏移，得先能还原出键盘上的位置（见 [offsetInKey]）。
+    // 只在主线程读写，所以不加锁。
+    private val historyLetter = CharArray(HISTORY)
+    private val historyX = FloatArray(HISTORY)
+    private val historyY = FloatArray(HISTORY)
+    private var historyHead = 0
+    private var historySize = 0
+
+    // 待对上的那一条：删掉的是哪颗字母、它当时的落点（键内比例）、什么时候删的。只在主线程读写。
+    private var deletedPending = false
+    private var deletedLetter = 'a'
+    private var deletedX = 0f
+    private var deletedY = 0f
+    private var deletedAt = 0L
+
+    /** 删除处理在输入线程上，短历史只在主线程读写，判断要转回主线程（见 [noteDeleted]）。 */
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
      * 判定侧看到的那一份：只有「要用的」和「装着的」是同一套时才给，否则 null（不改判）。
      * 先比 [requested]：这套键盘不参与时连模型都不碰，判定就在这一个字段上返回。
      */
@@ -96,6 +136,8 @@ internal object TapOffsetLearning {
         val version = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT
         val switched = fingerprint != requested
         if (!switched && version == layoutVersion) return
+        // 换了一套键盘：短历史与「待对上」属于上一套，一起清掉——否则「删掉重打」会拿上一套的落点给这一套记样本。
+        if (switched) clearHistory()
         // 判定立刻按新布局那一版走：场还没按这版重算之前两边版本对不上，判定自己就不改。
         layoutVersion = version
         requested = fingerprint
@@ -150,18 +192,124 @@ internal object TapOffsetLearning {
     }
 
     /**
-     * 记一次真正出字的按键：落点是键内比例 [x]、[y]（左上角为 0），模型要的是相对键中心的归一化偏移，
-     * 横向除以键宽、纵向除以键高之后减 0.5 就是——比例本身已经按下除以过了。只写缓冲、不写盘、不阻塞；
-     * 攒够 [flushThreshold] 条就让后台线结算一批。
+     * 记一次真正出字的按键。[letter] 是实际送出的字母，[pressed] 是手指真正按住的那颗键（没改判时两者相同）；
+     * [x]、[y] 是落点在 [pressed] 那颗键里的比例（左上角为 0）。
+     *
+     * 模型要的是相对键心的归一化偏移，横向除以键宽、纵向除以键高之后减 0.5 就是——比例本身已经按下除以过了。
+     * 正样本照旧按 [pressed] 的键心记（改判过就是「这一下其实想按 [letter]」，落点相对按下那颗的键心）；
+     * 这是已知的自我强化简化，记在按键侧那个手势包装的 commit 注释里。
+     *
+     * 短历史里那一条却要换算到 [letter] 的键上（见 [rememberTap]）：删掉重打时要靠它还原出键盘上的位置，
+     * 位置只对一种键心成立。两者不同才换算，一次改判一次，平常不取几何。
      *
      * 这套键盘的数据还没装好（刚弹出、刚转屏）时先不记：现在模型里装的还是上一套，记进去就会被随后的装载
      * 一并丢掉，记了也等于没记。
+     *
+     * [geometry] 只在真有「删掉重打待对上」、或者这一次是改判过的时候才会被调；平时一次也不取几何，
+     * 热路径不多一次分配。
      */
-    fun record(letter: Char, x: Float, y: Float) {
+    fun record(letter: Char, pressed: Char, x: Float, y: Float, geometry: () -> Map<Char, LetterKeyRect>) {
         if (judging == null) return
+        resolveDeleted(letter, geometry)
         model.record(letter, x - 0.5f, y - 0.5f)
+        rememberTap(letter, pressed, x, y, geometry)
         if (model.written - settled < flushThreshold) return
         if (flushPending.compareAndSet(false, true)) io.execute { settle() }
+    }
+
+    /**
+     * 删除键删掉了编码里的一个字母 [letter]（说不准删的是哪个时传 null）。删掉的正好是最近一条出字记录的字母时，
+     * 把它记成「待对上」，等下一次出字来对（见 [resolveDeleted]）。
+     *
+     * 删除跑在输入线程上，而短历史只在主线程读写，所以这里转到主线程再判：直接读历史就是数据竞争。
+     * 转一次不会把顺序弄反：删除与之后那一下点按之间隔着用户的手。
+     */
+    fun noteDeleted(letter: Char?) {
+        // 这套键盘不参与时连主线程都不打扰：开关关着、不是 26 键全拼时一次都不碰。
+        if (requested == null) return
+        val deleted = letter?.lowercaseChar() ?: return
+        if (deleted < 'a' || deleted > 'z') return
+        mainHandler.post { armDeleted(deleted) }
+    }
+
+    /** 删掉的确实是最新那条记录：把它记成待对上。早于最新那条的删不掉（用户删的是右端）。 */
+    private fun armDeleted(letter: Char) {
+        if (historySize == 0) return
+        val newest = if (historyHead == 0) HISTORY - 1 else historyHead - 1
+        if (historyLetter[newest] != letter) return
+        deletedPending = true
+        deletedLetter = letter
+        deletedX = historyX[newest]
+        deletedY = historyY[newest]
+        deletedAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * 这一次出字就是「删掉之后的那一下」：三条都满足才算，然后把原来那一次的落点记成新字母的样本。
+     *
+     * 1. 删掉到现在不超过 [REJECT_WINDOW_MS]（再久就不是「这一下按歪了」）；
+     * 2. 字母换了（重打同一个字母说明原来那次不是按歪，而是别的原因）；
+     * 3. 两颗键在键盘上相邻（隔着一颗键、隔一排的，多半是改主意或拼错词，不说明刚才按歪了）。
+     *
+     * 待对上只留一次：这次没对上也不留给再下一次。几何里缺这两颗键（量不全、或者分体键盘那种没有位置
+     * 数据的镜像键）时什么都不记——没有位置就没有换算。
+     */
+    private fun resolveDeleted(letter: Char, geometry: () -> Map<Char, LetterKeyRect>) {
+        if (!deletedPending) return
+        val from = deletedLetter
+        val x = deletedX
+        val y = deletedY
+        val age = SystemClock.uptimeMillis() - deletedAt
+        deletedPending = false
+        if (age > REJECT_WINDOW_MS || from == letter) return
+        val rects = geometry()
+        if (!lettersAdjacent(from, letter, rects)) return
+        val origin = rects[from] ?: return
+        val target = rects[letter] ?: return
+        // 落点从原来那颗键换算到新键上：直接复用原偏移会把方向弄反，见 [offsetInKey]。
+        val offset = offsetInKey(origin, target, x, y) ?: return
+        model.recordNegative(letter, offset.x, offset.y)
+    }
+
+    /**
+     * 把这一下出字记进短历史（环形覆盖最早的一条）。存键内比例，等着将来被删掉时拿去换算。
+     *
+     * 改判过的那一下（[pressed] 与 [letter] 不是同一颗）要先把比例换算到 [letter] 的键上：历史里这条是按
+     * [letter] 记的，将来删掉重打时要靠它还原绝对位置；用按下那颗键的比例去乘 [letter] 这颗键的宽高，还原出来的
+     * 位置会差一整颗键，算出来的偏移方向都可能反过来。
+     */
+    private fun rememberTap(
+        letter: Char,
+        pressed: Char,
+        x: Float,
+        y: Float,
+        geometry: () -> Map<Char, LetterKeyRect>,
+    ) {
+        var fx = x
+        var fy = y
+        if (letter != pressed) {
+            val rects = geometry()
+            val from = rects[pressed]
+            val to = rects[letter]
+            val offset = if (from != null && to != null) offsetInKey(from, to, x, y) else null
+            // 量不出来就先按原样记：这一条将来也对不上（[resolveDeleted] 取不到矩形就不产生样本）。
+            if (offset != null) {
+                fx = offset.x + 0.5f
+                fy = offset.y + 0.5f
+            }
+        }
+        historyLetter[historyHead] = letter
+        historyX[historyHead] = fx
+        historyY[historyHead] = fy
+        historyHead = if (historyHead + 1 == HISTORY) 0 else historyHead + 1
+        if (historySize < HISTORY) historySize++
+    }
+
+    /** 换了一套键盘、或者统计被放掉时清空短历史：「刚才那几下」跟着这套数据走，换了就不是同一批了。 */
+    private fun clearHistory() {
+        historyHead = 0
+        historySize = 0
+        deletedPending = false
     }
 
     /** 键盘收起：把还在缓冲里的样本结算掉再写盘。这套键盘没参与过（[dir] 为 null）时什么都不做。 */
@@ -174,9 +322,13 @@ internal object TapOffsetLearning {
      * 键盘收起一段时间仍没弹出：把这一份统计从内存里放掉（和联想、滑行校准一样按「用键盘时载入」管）。
      * 存盘在收起那一刻就做了（见 [save]），这里只清内存；[requested] 留着——它记的是「这套键盘是哪一套」，
      * 下次弹出来还要按它把那套数据读回来（见 [warmUp]）。
+     *
+     * 短历史跟着一起放掉：统计都没了，留着它也没有地方落笔（下次弹出到数据装回来之前，记下的样本会被装载丢掉）。
+     * 只在主线程上调（见类注释）。
      */
     fun releaseMemory() {
         if (requested == null && model.fingerprint == null) return
+        clearHistory()
         io.execute {
             model.load(TapOffsetData.empty(null))
             settled = model.written

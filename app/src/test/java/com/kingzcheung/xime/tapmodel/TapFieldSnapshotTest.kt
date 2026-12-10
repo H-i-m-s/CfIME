@@ -160,6 +160,34 @@ class TapFieldSnapshotTest {
         assertEquals(total, published.globalSamples.toDouble(), 0.5)
     }
 
+    /**
+     * 负样本（删掉重打对上过的）走的是同一条路：进同一份统计、同一条衰减与收缩，不另开一份；计数只加一，
+     * 快照里带的是同一个数。一次记录的偏移被收缩压得很小，所以连记二十次看方向。
+     */
+    @Test
+    fun negativeSamplesTravelTheSamePathAndAreCounted() {
+        val model = TapOffsetModel()
+        repeat(20) { model.recordNegative('g', -0.6f, 0f) }
+        assertEquals(20L, model.negatives)
+
+        model.flush()
+        assertTrue(model.snapshot.offsetX('g') < -0.2f)
+        assertEquals(20L, model.fieldSnapshot.negatives)
+        assertEquals(model.dropped, model.fieldSnapshot.drops)
+    }
+
+    /** 换一套数据（读盘、换键盘）之后负样本次数归零：它描述的是「这套数据被改对过几次」。 */
+    @Test
+    fun loadingAnotherDataSetClearsTheNegativeCount() {
+        val model = TapOffsetModel()
+        model.recordNegative('g', -0.6f, 0f)
+        assertEquals(1L, model.negatives)
+
+        model.load(TapOffsetData.empty("tap3|kb/zh/pinyin/qwerty"))
+        assertEquals(0L, model.negatives)
+        assertEquals(0L, model.fieldSnapshot.negatives)
+    }
+
     private companion object {
         /** 版本号取一个不是 0 的数，好让「版本不符」验得出差别。 */
         const val LAYOUT_VERSION = 11

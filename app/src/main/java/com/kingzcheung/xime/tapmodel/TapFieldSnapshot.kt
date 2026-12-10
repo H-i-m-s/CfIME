@@ -42,8 +42,9 @@ class TapFieldSnapshot internal constructor(
      */
     val negatives: Long,
     /**
-     * 这张场是按哪个幂次摊出来的（见 [TapOffsetConfig.fieldPower]）：面板上的「影响范围」读的就是它，
-     * 改它走 [TapOffsetModel.setFieldPower]，改完场按新幂次重算、随这份快照一起换出去。
+     * 这张场是按哪个幂次摊出来的（见 [TapOffsetConfig.fieldPower]）：面板上那条「柔和度」滑条的效果就落在这个
+     * 幂次上（两者相加恒为 21，见 [com.kingzcheung.xime.settings.TapFieldCalibrationPreferences]），改它走
+     * [TapOffsetModel.setFieldPower]，改完场按新幂次重算、随这份快照一起换出去。
      */
     val fieldPower: Float,
 ) {

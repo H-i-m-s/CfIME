@@ -326,7 +326,7 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
  */
 @Composable
 internal fun NeighborCorrectionSection(
-    /** 进「查看学习情况」那一页（样本数、每颗键的落点、影响范围、清除）。 */
+    /** 进「查看学习情况」那一页（样本数、每颗键的落点、柔和度、清除）。 */
     onOpenTapFieldPanel: () -> Unit = {},
 ) {
     val context = LocalContext.current

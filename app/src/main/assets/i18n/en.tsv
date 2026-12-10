@@ -5099,8 +5099,8 @@ CfIME词库-{0}-{1}.{2}	=
 各键落点	Tap position per key
 还没量到这套键盘的尺寸：用它打几个字再回来看这一层。	This keyboard has not been measured yet: type a few letters with it and come back to see this layer.
 底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。	The shading shows horizontal correction only: cool is left, warm is right, darker means more.
-影响范围	Spread
-单颗键的修正能波及多远	How far one key's correction reaches
+柔和度	Softness
+越大，单颗键的修正摊得越远	Higher means one key's correction spreads farther
 波及更远	Reaches farther
 只在近处	Stays near
 清除学习数据	Clear learned data

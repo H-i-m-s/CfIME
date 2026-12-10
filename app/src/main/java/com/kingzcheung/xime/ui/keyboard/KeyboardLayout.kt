@@ -858,8 +858,9 @@ fun KeyboardLayout(
             geometry.letterPositions(),
         )
     }
-    // 「影响范围」是偏好，模型活在进程内存里：每次接上这套键盘时把上次调好的值告诉它一次（与模型上的一样就
-    // 不重算，见 TapOffsetLearning.setFieldPower）。面板改了它也是直接改模型，不必等到下一次布局。
+    // 「柔和度」是偏好，模型只认幂次（换算见 TapFieldCalibrationPreferences.power）：每次接上这套键盘时把上次
+    // 调好的值告诉它一次（与模型上的一样就不重算，见 TapOffsetLearning.setFieldPower）。面板改了它也是直接改
+    // 模型，不必等到下一次布局。
     LaunchedEffect(tapFieldOn) {
         if (tapFieldOn) com.kingzcheung.xime.tapmodel.TapOffsetLearning.setFieldPower(
             com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.power(context))

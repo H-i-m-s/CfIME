@@ -56,7 +56,7 @@ object SettingsRoutes {
     const val PanelHeight = "panel_height"
     const val ToolbarArrange = "toolbar_arrange"
     const val TypingStats = "typing_stats"
-    /** 按键落点校准的学习情况：这套键盘的样本数、每颗键学到的落点、影响范围，以及清除。 */
+    /** 按键落点校准的学习情况：这套键盘的样本数、每颗键学到的落点、柔和度，以及清除。 */
     const val TapFieldPanel = "tap_field_panel"
     const val Other = "other_settings"
 }

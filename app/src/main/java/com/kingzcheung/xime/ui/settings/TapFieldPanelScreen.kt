@@ -66,9 +66,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 按键落点校准学到了什么：这套键盘攒了多少样本、每颗键学到的落点偏在哪、影响范围怎么调，以及清掉它。
+ * 按键落点校准学到了什么：这套键盘攒了多少样本、每颗键学到的落点偏在哪、柔和度怎么调，以及清掉它。
  *
- * 只读加两个动作（调影响范围、清除）：不改判定、不改记录与写盘的时机。
+ * 只读加两个动作（调柔和度、清除）：不改判定、不改记录与写盘的时机。
  * 数据来自 [TapOffsetLearning.panel]——模型刚发布的那份场快照，判定读的是同一份，所以这一页不加锁，
  * 也不去碰只在结算线程上读的模型内部量。
  *
@@ -110,8 +110,8 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     }
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
-    // 幂次是偏好：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份告诉它，这一层的宽窄才是
-    // 用户调过的样子。
+    // 柔和度是偏好，模型只认幂次：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份（换算成
+    // 幂次）告诉它，这一层的宽窄才是用户调过的样子。
     LaunchedEffect(Unit) {
         if (supported) TapOffsetLearning.setFieldPower(TapFieldCalibrationPreferences.power(context))
         TapOffsetLearning.showPanel(context.applicationContext.filesDir, tapFieldFingerprint(profile))
@@ -344,46 +344,48 @@ private fun PanelKeyCell(position: Int, letter: Char, snapshot: TapFieldSnapshot
 }
 
 /**
- * 「影响范围」：值就是场里的幂次。越大越接近「只有最近的键说了算」，单颗键的修正只能在近处起作用；
- * 越小越平缓，一颗键的习惯会摊到更远。拖一下就在后台重算，不用退出页面；同时写回偏好，下次开机还是这个值。
+ * 「柔和度」：越大，单颗键的修正摊得越远。滑条上这个是柔和度，不是场里的幂次：两者反着算、相加恒为 21
+ * （见 [TapFieldCalibrationPreferences.softnessToPower]），柔和度大就是幂次小、场更平缓。
+ * 拖一下就在后台按新幂次重算，不用退出页面；同时把柔和度写回偏好，下次开机还是这个值。
  */
 @Composable
 private fun PanelRange(editable: Boolean) {
     val context = LocalContext.current
     // 滑条以自己这份为准：重算在后台线上跑，回来要几毫秒，直接绑在发布值上推手会发涩。
-    // 初值取偏好里那个——进页时已经告诉过模型了（见上面的 LaunchedEffect），两边是同一个数。
-    var power by remember { mutableStateOf(TapFieldCalibrationPreferences.power(context)) }
+    // 初值取偏好里那个——进页时已经换算成幂次告诉过模型了（见上面的 LaunchedEffect），两边是同一个数。
+    var softness by remember { mutableStateOf(TapFieldCalibrationPreferences.softness(context)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("影响范围", style = MaterialTheme.typography.titleSmall)
+            Text("柔和度", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.weight(1f))
-            Text(power.roundToInt().toString(), style = MaterialTheme.typography.titleSmall,
+            Text(softness.roundToInt().toString(), style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("单颗键的修正能波及多远", style = MaterialTheme.typography.bodySmall,
+        Text("越大，单颗键的修正摊得越远", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Slider(
-            value = power,
+            value = softness,
             onValueChange = { raw ->
                 val next = raw.roundToInt().toFloat()
-                if (next != power) {
-                    power = next
-                    // 两处一起改：模型（这一会话立刻按新幂次重算）与偏好（下次开机还是这个值）。
-                    TapOffsetLearning.setFieldPower(next)
-                    TapFieldCalibrationPreferences.setPower(context, next)
+                if (next != softness) {
+                    softness = next
+                    // 两处一起改：模型（这一会话立刻按新幂次重算）与偏好（下次开机还是这个值）。模型只认幂次，
+                    // 取整后的柔和度到这里才换算过去；偏好存的是柔和度本身。
+                    TapOffsetLearning.setFieldPower(TapFieldCalibrationPreferences.softnessToPower(next))
+                    TapFieldCalibrationPreferences.setSoftness(context, next)
                 }
             },
-            valueRange = TapFieldCalibrationPreferences.POWER_MIN..TapFieldCalibrationPreferences.POWER_MAX,
-            steps = (TapFieldCalibrationPreferences.POWER_MAX - TapFieldCalibrationPreferences.POWER_MIN)
+            valueRange = TapFieldCalibrationPreferences.SOFTNESS_MIN..TapFieldCalibrationPreferences.SOFTNESS_MAX,
+            steps = (TapFieldCalibrationPreferences.SOFTNESS_MAX - TapFieldCalibrationPreferences.SOFTNESS_MIN)
                 .toInt() - 1,
             enabled = editable,
-            modifier = Modifier.testTag("tap-field-power"),
+            modifier = Modifier.testTag("tap-field-softness"),
         )
         Row(Modifier.fillMaxWidth()) {
-            Text("波及更远", style = MaterialTheme.typography.labelSmall,
+            Text("只在近处", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            Text("只在近处", style = MaterialTheme.typography.labelSmall,
+            Text("波及更远", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

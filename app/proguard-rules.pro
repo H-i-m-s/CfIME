@@ -72,7 +72,3 @@
     *** KeyboardSchemePreparingLayer*(...);
     *** KeyboardDeployOverlay*(...);
 }
-
-# 性能探针：类名不混淆。出包后要按类名在 dex 字符串池里确认它们还在
-# （见 AGENTS.md「性能探针只进测试包」）；名字被混淆过就搜不到，会把「探针还在」误判成「被删了」。
--keepnames class com.kingzcheung.xime.perf.** { *; }

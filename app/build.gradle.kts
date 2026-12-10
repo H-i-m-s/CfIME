@@ -259,6 +259,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 探针类名的保留规则只给带真实实现的包：无探针包里那些类应当被整个删掉，
+            // 带上这条规则 R8 会留着它们不删。判断口径与下面选源码目录那一处一致。
+            if (providers.gradleProperty("cyime.perfProbe").orNull != "false") {
+                proguardFiles("proguard-probe-rules.pro")
+            }
             // 只在本地有 keystore.properties 时才使用签名配置
             // GitHub Actions 使用自己的签名方式
             if (keystorePropertiesFile.exists()) {

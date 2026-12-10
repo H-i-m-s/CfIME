@@ -111,7 +111,10 @@ class KeyboardSurfaceConsistencyTest {
                 // remember 的依赖项，不是显示。
                 "cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText",
                 // 滑行实时预览（#235）：独立会话的结果，编码已按它的首选算好，首选就是高亮的那个。
-                "inputText = liveGlide.inputText, preeditText = liveGlide.preeditText"),
+                "inputText = liveGlide.inputText, preeditText = liveGlide.preeditText",
+                // 键盘手写诊断探针记下来的长度（12-10）：只进诊断日志，不上屏、不参与显示。
+                "preeditLength = candidate.preeditText.length",
+                "KeyboardHandwritingTrace.composition(composing, candidate.inputText.length, candidate.preeditText.length)"),
             // CandidateBarState 里的 preeditText 已经是 shownPreedit 的结果。
             "CandidateBar.kt" to listOf("it.preeditText.ifEmpty { it.inputText }"),
             // 按住 !@# 点删除：只判断是不是还在打字，不是显示。

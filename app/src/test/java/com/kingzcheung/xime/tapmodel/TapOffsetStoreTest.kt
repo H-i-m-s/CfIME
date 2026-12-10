@@ -207,22 +207,36 @@ class TapOffsetStoreTest {
     /** 一节坏了只丢那一节，别的节照常加载。 */
     @Test
     fun oneBrokenSectionDoesNotTakeTheOthersDown() {
-        val kRow = "key\t${pos('k')}\t"
+        // 破坏以这一节里真实存在的行为准，不能拿二十六键的位置号去指十四键那节：那里没有那个号，
+        // 一改就成空操作，节完好无损，「只丢这一节」就变成了什么都没丢。
         val breaks = listOf<Pair<String, (MutableList<String>) -> Unit>>(
             "没有 global 收尾" to { block -> block.removeAll { it.startsWith("global\t") } },
-            "缺一行键" to { block -> block.removeAll { it.startsWith(kRow) } },
-            "键重复" to { block -> block.add(block.indexOfFirst { it.startsWith(kRow) }, "${kRow}1.0\t0.0\t0.0") },
+            "缺一行键" to { block ->
+                val last = block.indexOfLast { it.startsWith("key\t") }
+                if (last >= 0) block.removeAt(last)
+            },
+            "键重复" to { block ->
+                val first = block.indexOfFirst { it.startsWith("key\t") }
+                if (first >= 0) block.add(first, block[first])
+            },
             "位置乱序" to { block ->
-                for (i in block.indices) if (block[i].startsWith(kRow)) block[i] = "key\t99\t1.0\t0.0\t0.0"
+                val first = block.indexOfFirst { it.startsWith("key\t") }
+                if (first >= 0) block[first] = block[first].replaceFirst(Regex("key\t\\d+"), "key\t99")
             },
             "版本不认识" to { block ->
-                for (i in block.indices) if (block[i] == "version\t$TapOffsetStore.VERSION") block[i] = "version\t7"
+                for (i in block.indices) if (block[i] == "version\t${TapOffsetStore.VERSION}") block[i] = "version\t7"
             },
             "多一个字段" to { block ->
-                for (i in block.indices) if (block[i].startsWith(kRow)) block[i] = block[i] + "\t0.0"
+                val first = block.indexOfFirst { it.startsWith("key\t") }
+                if (first >= 0) block[first] = block[first] + "\t0.0"
             },
             "数字不是数" to { block ->
-                for (i in block.indices) if (block[i].startsWith(kRow)) block[i] = "${kRow}NaN\t0.0\t0.0"
+                val first = block.indexOfFirst { it.startsWith("key\t") }
+                if (first >= 0) {
+                    val parts = block[first].split('\t').toMutableList()
+                    if (parts.size >= 3) parts[2] = "NaN"
+                    block[first] = parts.joinToString("\t")
+                }
             },
         )
         for ((name, change) in breaks) {

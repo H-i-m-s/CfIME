@@ -105,7 +105,7 @@ class TapFieldRasterTest {
     @Test
     fun noCellExceedsAQuarterOfItsNearestKey() {
         val keys = board()
-        val field = rasterizeTapField(keys, 0f, 0f, 800f, 300f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
+        val field = rasterizeTapField(LAYOUT_VERSION, keys, 0f, 0f, 800f, 300f, 8f, 3f)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 val x = field.left + (column + 0.5f) * field.spacing
@@ -128,7 +128,7 @@ class TapFieldRasterTest {
     /** 没有键就没有可学的偏移：整张表全零，不是 NaN，也不是一片随机数。 */
     @Test
     fun emptyKeyListGivesAZeroField() {
-        val field = rasterizeTapField(emptyList(), 0f, 0f, 40f, 24f, spacing = 8f, power = 2f, layoutVersion = LAYOUT_VERSION)
+        val field = rasterizeTapField(LAYOUT_VERSION, emptyList(), 0f, 0f, 40f, 24f, 8f, 2f)
         assertTrue(field.columns > 0 && field.rows > 0)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
@@ -141,7 +141,7 @@ class TapFieldRasterTest {
     /** 每格两轴都必须是有限数：NaN 或无穷会一路渗到判定，让整条改判链失去结果。 */
     @Test
     fun everyCellIsFinite() {
-        val field = rasterizeTapField(board(), 0f, 0f, 800f, 300f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
+        val field = rasterizeTapField(LAYOUT_VERSION, board(), 0f, 0f, 800f, 300f, 8f, 3f)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 assertTrue("($column, $row) 横向非有限", field.correctionX(column, row).isFinite())
@@ -161,7 +161,7 @@ class TapFieldRasterTest {
             TapFieldKey(0, 100f, 100f, 100f, 100f, 0.2f, 0f),
             TapFieldKey(1, 140f, 100f, 100f, 100f, -0.2f, 0f),
         )
-        val field = rasterizeTapField(keys, left = 116f, top = 96f, right = 140f, bottom = 120f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
+        val field = rasterizeTapField(LAYOUT_VERSION, keys, 116f, 96f, 140f, 120f, 8f, 3f)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 assertTrue("($column, $row) 横向非有限", field.correctionX(column, row).isFinite())

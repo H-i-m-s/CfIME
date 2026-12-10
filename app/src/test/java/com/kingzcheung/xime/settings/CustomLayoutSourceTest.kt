@@ -104,7 +104,7 @@ class CustomLayoutSourceTest {
         assertEquals(12, positions.getValue('d'))
         assertEquals(25, positions.getValue('m'))
         // 当前布局里没有以 s 开头的键：s 那一格留着零，谁也不用它。
-        assertEquals(listOf("as"), profile.layout.mergedGroups)
+        assertEquals(listOf("as"), CustomKeyboardLayouts.find(profile.layout.id)?.mergedGroups)
         // 每颗键都查得到位置：keys 是这颗布局的行，合并组取组里第一个字母。
         val keys = listOf("as") + "dfghjkl".map { it.toString() } + "qwertyuiop".map { it.toString() } +
             "zxcvbnm".map { it.toString() }

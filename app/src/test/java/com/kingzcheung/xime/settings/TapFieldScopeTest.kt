@@ -81,7 +81,7 @@ class TapFieldScopeTest {
             profile(layout = InputLayout.NUMBER),
             profile(layout = InputLayout.ZHUYIN),
             profile(layout = InputLayout("qwerty_18", "18键", LayoutKind.MERGED)),
-            profile(layout = InputLayout(LXSQ17_SECTION, "乱序17键", LayoutKind.MERGED)),
+            profile(layout = InputLayout("qwerty_lxsq17", "乱序17键", LayoutKind.MERGED)),
             profile(layout = InputLayout("custom_merged", "我的合并布局", LayoutKind.MERGED)),
         )
         for (board in boards) {

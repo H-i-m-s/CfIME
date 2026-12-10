@@ -202,9 +202,24 @@ class TapOffsetModel(
      *
      * 只存下来，不当场重算：场是拿当前统计计算的，等下一次 [flush] 与那一轮的偏移一起发布。
      * 中间这段旧场还在，但它带着旧的布局版本，判定侧对不上版本就不会用（见 [correctTapByField]）。
+     * 要让判定立刻按新几何走，紧接着调一次 [rebuildField]。
      */
     fun setGeometry(geometry: TapFieldGeometry) {
         this.geometry = geometry
+    }
+
+    /**
+     * 用当前统计与已经收下的几何重算一张场，换上去。几何变了、统计却没变时用它：只调 [setGeometry]
+     * 要等下一批样本结算才会换场，那之前判定拿的还是按旧几何算出来的场——同一套布局下调了行高、
+     * 挪了按键就是这样，场里的数会按旧坐标挪新落点。
+     *
+     * 与 [flush] 同一把锁：算场要读 [data]，中途被 [load] 换掉，就会把按旧统计算出来的场盖到新数据上。
+     * 光栅化要数遍全表，所以由后台线程在送几何的那一侧调，不放量布局的主线程。
+     */
+    @Synchronized
+    fun rebuildField() {
+        // 偏移没变，场必须与它成对：拿同一份快照去算（见 [TapFieldSnapshot]）。
+        publishField(snapshot)
     }
 
     /**

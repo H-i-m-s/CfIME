@@ -127,6 +127,13 @@ internal data class KeyGestureActions(
     val slideOver: ((Offset) -> Unit)? = null,
     val slideRelease: (() -> Unit)? = null,
     val slideCancel: () -> Unit = {},
+    /**
+     * 单字母键的点按落点校准（26 键全拼，见 [LetterTapCalibration]）：按下时判一次要不要改判，真正出字时
+     * 按实际送出的字母记一笔再上屏。null = 这个键不参与，点按照旧走 [onTap]。
+     *
+     * 只接「点按」与「提前出字」两条路：滑行、手写、滑到别的键、长按都不经过它。
+     */
+    val letterTap: LetterTapCalibration? = null,
 )
 
 internal fun KeyGestureActions.withLetterSwipes(
@@ -219,6 +226,17 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         TouchStats.landing(down.position.x, down.position.y, size.width, size.height, density, down.uptimeMillis)
         actions.onPress()
         val touch = TouchStats.landed()
+        // 落点校准（26 键全拼才接，见 [LetterTapCalibration]）：按下时判一次，结论在这一笔手势里只算这一遍，
+        // 后面每条出字的路都用它。落点按整格算——键缝那一圈也属于这颗键。放在按下反馈之后：
+        // 高亮、气泡、音效不能等这一下判完才出。
+        val letterTap = actions.letterTap
+        val tapX = if (size.width > 0) down.position.x / size.width else 0.5f
+        val tapY = if (size.height > 0) down.position.y / size.height else 0.5f
+        val fixedLetter = letterTap?.fix(tapX, tapY)
+        // 这一下点按真出字：接了就由它记一笔、按实际送出的字母上屏；没接照旧走 [KeyGestureActions.onTap]。
+        val tapKey: () -> Unit = if (letterTap == null) actions.onTap else {
+            { letterTap.commit(fixedLetter, tapX, tapY) }
+        }
         // 这一下最后的结果，只给统计用。长按动作已经执行、已经提前出字的，手指之后被上层拿走也不改。
         var outcome = Outcome.NONE_LOST
         var lastAt = down.uptimeMillis
@@ -313,7 +331,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 outcome = Outcome.TAP_EARLY
                 longPressJob?.cancel()
                 TouchStats.early(touch)
-                KeyLatencyProbe.tap(latencyPress, actions.onTap)
+                KeyLatencyProbe.tap(latencyPress, tapKey)
                 actions.onPreview(SwipeState())
             }
         }
@@ -457,7 +475,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                     val plainTap = !crossedSwipeThreshold && (actions.freeDirection || abs(dx) < horizontalCancelThreshold)
                     if (letter && !longPressed && !slid && !reserveDragForGlide && plainTap &&
                         KeyPressOrder.deferLetterTap(press, gestureScope) {
-                            KeyLatencyProbe.tap(latencyPress, actions.onTap)
+                            KeyLatencyProbe.tap(latencyPress, tapKey)
                         }) {
                         outcome = tap
                         break
@@ -497,8 +515,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                             { actions.onDown.invoke(actions.downText.orEmpty()); Outcome.SWIPE }
                         reserveDragForGlide && moved ->
                             if (glideDriftIsTap(down.position, change.position, size.width.toFloat(), size.height.toFloat(),
-                                    viewConfiguration.touchSlop, letterGlide, claimSpanKeys)) { KeyLatencyProbe.tap(latencyPress, actions.onTap); tap } else Outcome.NONE_DRIFT
-                        plainTap -> { KeyLatencyProbe.tap(latencyPress, actions.onTap); tap }
+                                    viewConfiguration.touchSlop, letterGlide, claimSpanKeys)) { KeyLatencyProbe.tap(latencyPress, tapKey); tap } else Outcome.NONE_DRIFT
+                        plainTap -> { KeyLatencyProbe.tap(latencyPress, tapKey); tap }
                         // 没出字：滑过了阈值（那个方向没有动作），或者横着拖出了取消的距离。
                         crossedSwipeThreshold -> Outcome.NONE_BLOCKED
                         else -> Outcome.NONE_FAR

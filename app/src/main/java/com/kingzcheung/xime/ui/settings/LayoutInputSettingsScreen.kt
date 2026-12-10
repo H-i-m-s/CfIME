@@ -340,6 +340,14 @@ internal fun NeighborCorrectionSection() {
         else "只用于 26 键全拼、双拼、九键、14 键"
     // 强度（11-16）：邻键纠错和九键各一条滑条，每一档下面写实测效果；最后几行是现在这种开关和强度组合测出来的效果。
     val on = typos.filterValues { it }.keys
+    // 按键落点校准只接 26 键全拼：双拼、九键、14 键的点按不是「一颗键一个字母」的语义。
+    val fullPinyinOnly = if (support.fullPinyin) null else "只用于 26 键全拼"
+    // 落点校准的开关不在 [com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences] 里（那个数据类的 copy 已经贴着
+    // 寄存器红线，见 TapFieldCalibrationPreferences），所以在这里自己持一份状态：改了先更新这一份，界面马上跟着变，
+    // 再写进偏好；键盘那边靠 watchedKeys 的监听重新读。
+    var tapFieldCalibration by remember(context) {
+        mutableStateOf(com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.isOn(context))
+    }
     var lead by remember { mutableStateOf(TypoStrength.lead(context)) }
     var digit by remember { mutableStateOf(TypoStrength.digit(context)) }
     val effects by produceState<TypoEffects.Table?>(null) {
@@ -363,6 +371,15 @@ internal fun NeighborCorrectionSection() {
                 scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
             }
         }
+        // 落点校准紧跟在「邻键纠错」后面（强度滑条是邻键纠错自己的细节，排完它再接这一行）：
+        // 两者都是「按偏了也算对」的手感修正，前一行纠候选、这一行纠字母。
+        HorizontalDivider()
+        SettingsToggleItem(Icons.TwoTone.OpenWith, "按键落点校准",
+            "按落点习惯修正边界误判，数据仅存本机",
+            checked = tapFieldCalibration, onCheckedChange = { enabled ->
+                tapFieldCalibration = enabled
+                com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.setOn(context, enabled)
+            }, lockMessage = fullPinyinOnly)
         if (showDouble) {
             HorizontalDivider()
             SettingsToggleItem(Icons.TwoTone.Spellcheck, "双拼邻键纠错",

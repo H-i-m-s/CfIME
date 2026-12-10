@@ -804,11 +804,45 @@ fun KeyboardLayout(
     // 换了一块新键盘、收起符号页时，从刚才点的切换键扩开（用户 11-22，见 KeyGapLightHandoff）。
     KeyGapLightUncover(gapLight)
 
+    // 按键落点校准（26 键全拼，默认关）：只接「一颗键一个字母」的 26 键全拼。双拼、十四键、十七键、九键、
+    // 英文、手写都不是这一套，一概不接。开关单独读（不在 KeyboardInputPreferences 里，理由见
+    // TapFieldCalibrationPreferences）：只在布局时读一次，它的键在 watchedKeys 里，设置页改了会把这个布局
+    // 重新组合一遍，于是重新读到这里。
+    val tapFieldProfile = uiState.inputProfile
+    val tapFieldOn = !isAsciiMode &&
+        tapFieldProfile.language == InputLanguage.CHINESE &&
+        tapFieldProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN &&
+        tapFieldProfile.layout.kind == LayoutKind.ALPHABETIC &&
+        com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.isOn(context)
+    // 根标识：语言、方案、布局各一段，最前面加 kb——形如 kb/zh/pinyin/qwerty。自建字母布局按它自己的布局标识
+    // 分家（各自的标识是 ASCII，见 CustomKeyboardLayouts），不并成一段；血缘留给后面单独一单。
+    val tapFieldFingerprint = if (!tapFieldOn) null else com.kingzcheung.xime.tapmodel.tapLayoutFingerprint(
+        "kb/" + com.kingzcheung.xime.tapmodel.tapLayoutId(
+            tapFieldProfile.language.id, tapFieldProfile.scheme.id, tapFieldProfile.layout.id,
+            customLayout = false,
+        )
+    )
+    // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完
+    // （见 LetterGeometry.place）。键宽、键高、分体、数字行这些偏好也会改矩形，而它们不改键盘区的外框，
+    // 所以把当前这一份偏好整个当键：任一项变了就重算一版（只读设置时才变，不在按键路径上）。
+    val tapFieldGeometry = if (tapFieldFingerprint == null) null else remember(
+        tapFieldFingerprint, keyboardBounds, cfgVer, letterLayout, pixelsPerDp,
+        LocalKeyboardInputPreferences.current,
+    ) {
+        tapFieldGeometryOf(geometry.snapshot(), pixelsPerDp, nextTapFieldLayoutVersion())
+    }
+    // 这套键盘换了（转屏、切方案、改布局、开关动了）就换一套数据；指纹为 null 时不读盘、不存盘，整套零开销。
+    LaunchedEffect(tapFieldFingerprint, tapFieldGeometry) {
+        com.kingzcheung.xime.tapmodel.TapOffsetLearning.use(
+            context.applicationContext.filesDir, tapFieldFingerprint, tapFieldGeometry)
+    }
+
     CompositionLocalProvider(
         LocalKeyGapLight provides gapLight,
         LocalFourteenKeyLayout provides fourteenKey,
         LocalLongVowelOnL provides (longVowelKey == JapaneseLongVowelKey.L_KEY),
         LocalLetterGeometry provides geometry,
+        LocalTapFieldCalibration provides tapFieldFingerprint,
         LocalCustomLayout provides letterLayout,
         LocalEvenMergedKeys provides evenMergedKeys,
         LocalLongSwipeDownLabels provides longSwipeDownLabels,

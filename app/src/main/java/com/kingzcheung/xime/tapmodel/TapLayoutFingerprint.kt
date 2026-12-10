@@ -1,57 +1,33 @@
 package com.kingzcheung.xime.tapmodel
 
-import com.kingzcheung.xime.keyboard.LetterKeyRect
-import kotlin.math.round
-
 /** 自定义布局统一记成这一段：用户自己起的名字不进指纹。 */
 private const val CUSTOM_LAYOUT = "custom"
 
 /** 指纹格式的版本。拼法变了就换掉，旧数据自然认不出来，不会被当成同一套键盘接着累加。 */
-private const val SCHEME = "tap1"
+private const val SCHEME = "tap3"
 
-/** 布局标识最多写这么多个字符：指纹要写进一行文本，布局标识却可能带进来很长的东西。 */
+/** 根标识最多写这么多个字符：指纹要写进一行文本，根标识却可能带进来很长的东西。 */
 private const val MAX_ID_CHARS = 64
 
 /**
- * 一套物理布局的指纹，形如 `tap1|kb/zh/pinyin/qwerty|2.31|42`。
+ * 一套根布局的指纹，形如 `tap3|kb/zh/pinyin/qwerty`。
  *
- * 三样东西回答「这 81 个统计属于哪块键盘」：
- * - [layoutId]：哪种 26 键布局——中文全拼、英文直接输入、自定义布局各算一套，见 [tapLayoutId]；
- * - 键盘区宽高比：竖屏、横屏、悬浮、分体这些形态的落点分布不一样，宽高比能把它们分开，取两位小数；
- * - 键宽（dp 取整）：用户把按键改宽、改了键盘高度，这里就变了。
+ * 学到的落点按根布局分家：二十六键、十四键、十七键各一份，用户自建的布局自己不存数据，
+ * 判定时按它声明的那套根来取（见 [TapOffsetStore]）。所以指纹只有两段——格式版本，加上
+ * 调用方给的根标识 [rootId]——没有任何尺寸。
  *
- * 只由几何和布局身份算出来，不读任何设置项，也不看主题、动画、帧率：同一套键盘每次算一模一样。
- * 量不出来时给 null——宁可这次不学，也不要拿一个假的指纹把别的键盘的数据误认成自己的。
+ * 尺寸不进指纹是有意的：键盘区宽高比和键宽都会随用户调键盘高度、转屏、悬浮而变，进了指纹就是
+ * 每调一次开一套新数据，八节的上限很快被占满，正在用的那套反被挤掉。现在同一套根换多少种形态
+ * 都是同一节。
  *
- * @param keys 各字母键的矩形（键盘根坐标，像素），只用来取键宽的中位数
- * @param keyboardWidth 键盘区宽（像素）
- * @param keyboardHeight 键盘区高（像素）
- * @param density 每 dp 多少像素，用来把键宽换成 dp
+ * [rootId] 是调用方认定的那一套根，清洗后原样写进指纹：只留字母数字和 `_ . - /`，别的字符换成
+ * `_`，过长截断，空的时候写成 `_`。清洗是为了指纹能安全地落进文件的一行——制表符、换行、`|`
+ * 会把那一行拆坏，读回来就认不出是哪一节了。同一个根每次算出来一模一样。
  */
-fun tapLayoutFingerprint(
-    layoutId: String,
-    keys: Map<Char, LetterKeyRect>,
-    keyboardWidth: Float,
-    keyboardHeight: Float,
-    density: Float,
-): String? {
-    if (!keyboardWidth.isFinite() || !keyboardHeight.isFinite() || keyboardWidth <= 0f || keyboardHeight <= 0f) return null
-    if (!density.isFinite() || density <= 0f) return null
-    val widths = keys.filterKeys { it in 'a'..'z' }.values.filter { it.measurable }.map { it.width }.sorted()
-    if (widths.isEmpty()) return null
-    // 取中位数而不是某颗固定的键：布局里字母键宽度并不总是一样（有的排少一颗），中位数才是「这一套键有多宽」。
-    val middle = widths.size / 2
-    val median = if (widths.size % 2 == 1) widths[middle] else (widths[middle - 1] + widths[middle]) / 2f
-    val keyDp = round(median / density).toInt()
-    if (keyDp <= 0) return null
-    // 两位小数自己算，不走浮点格式化：那玩意儿跟设备语言走，换成逗号小数点时指纹会跟着变。
-    val hundredths = round(keyboardWidth.toDouble() / keyboardHeight * 100.0).toInt()
-    val aspect = "${hundredths / 100}.${(hundredths % 100).toString().padStart(2, '0')}"
-    return "$SCHEME|${sanitize(layoutId)}|$aspect|$keyDp"
-}
+fun tapLayoutFingerprint(rootId: String): String = "$SCHEME|${sanitize(rootId)}"
 
 /**
- * 布局标识：语言、方案、布局各一段，如 `kb/zh/pinyin/qwerty`。自建布局的名字换成 [CUSTOM_LAYOUT]，
+ * 布局标识：语言、方案、布局各一段，如 `zh/pinyin/qwerty`。自建布局的名字换成 [CUSTOM_LAYOUT]，
  * 只按「这是自建的」分家——用户改个名字，不该把已经学到的落点丢掉。
  */
 fun tapLayoutId(languageId: String, schemeId: String, layoutId: String, customLayout: Boolean): String =

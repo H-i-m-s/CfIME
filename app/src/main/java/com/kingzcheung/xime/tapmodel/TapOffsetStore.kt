@@ -8,16 +8,16 @@ import java.nio.file.StandardCopyOption
  * 落点统计的落盘。文件是 [FILE_NAME]，和联想、滑行的学习数据一样平铺在应用私有目录根部，
  * 不分功能建子目录；备份时按「个人数据」一档走。
  *
- * 一个文件里放几套键盘的数据，每套一节：
+ * 一个文件里放几套根布局的数据，每套一节：
  * ```
- * # personal_tap_offsets v2
- * fingerprint	tap1|zh/pinyin/qwerty|2.31|42
- * version	2
+ * # personal_tap_offsets v3
+ * fingerprint	tap3|kb/zh/pinyin/qwerty
+ * version	3
  * key	a	125.5	-3.25	1.125
  * …26 个字母各一行…
  * global	1840.75	-40.5	13.875
- * fingerprint	tap1|zh/pinyin/qwerty|1.10|42
- * version	2
+ * fingerprint	tap3|kb/zh/pinyin/14
+ * version	3
  * key	a	40.0	-1.0	0.5
  * …26 行…
  * global	600.0	-9.0	3.0
@@ -26,11 +26,14 @@ import java.nio.file.StandardCopyOption
  * 键层每行是「哪颗键、样本数、横向和、纵向和」，全区一行同样三个量。数值用双精度的最短表示写，
  * 读回来一位不差。
  *
- * 分节是为了几套键盘各记各的：竖屏、横屏、悬浮各是一套指纹，换过去再换回来时自己的数据还在。
+ * 分节是为了几套根各记各的：二十六键、十四键、十七键各一套，自建布局按它声明的那套根取数，
+ * 换过去再换回来时自己的数据还在。指纹里没有尺寸（见 [tapLayoutFingerprint]），所以调键盘高度、
+ * 转屏、悬浮都是同一节。
  *
- * 校验分两层：头部那行注释认不出来（格式大改、或这文件根本不是我们写的）就整份不用；
+ * 校验分两层：头部那行注释认不出来（旧版本、或这文件根本不是我们写的）就整份不用，并改名成
+ * `personal_tap_offsets.tsv.bad` 留档——留在原地用户看不见，也永远修不好，还会把新数据挡在门外；
  * 某一节内部不合格（版本不认识、缺行、重复行、多个字段、数字不是有限值、没以 global 收尾）
- * 只丢那一节，别的节照常加载——一套键盘的坏数据不该把其他几套一起毁掉。
+ * 只丢那一节，别的节照常加载——一套根的坏数据不该把其他几套一起毁掉。
  *
  * 写先落同目录的 `.tmp`，再用 [Files.move] 原子换过去：目标要么还是旧的、要么已经是完整的新文件。
  * 存与读都在后台线程做，方法自己同步，调用方不加锁。
@@ -39,10 +42,13 @@ object TapOffsetStore {
     const val FILE_NAME = "personal_tap_offsets.tsv"
 
     /** 文件格式版本。字段的含义变了就加一；节内的这一行不认识只丢那一节。 */
-    const val VERSION = 2
+    const val VERSION = 3
 
-    /** 一个文件里最多留几套键盘。再多就是别的形态来抢位置了，按样本数留着有用的。 */
+    /** 一个文件里最多留几套根。再多就是别的语言、方案来抢位置了，按样本数留着有用的。 */
     private const val MAX_SECTIONS = 8
+
+    /** 认不出的整份文件改名留档时加这个后缀，见 [quarantine]。 */
+    private const val BAD_SUFFIX = ".bad"
 
     private const val HEADER = "# personal_tap_offsets v$VERSION"
     private const val VERSION_TAG = "version"
@@ -55,7 +61,8 @@ object TapOffsetStore {
      * 把 [model] 当前的统计写进它自己那一节：指纹相同的那节整节换掉，没有就追加在最后。
      * 别的节从文件里原样抄回来，不重算也不重排。没有数据、也还没有指纹时不写，免得留下一份空文件。
      *
-     * 文件在、头部却不是我们的版本（多半是以后的新格式）时不覆盖，返回 false：读不懂的东西不能毁掉。
+     * 头部认不出来的旧文件会先被 [read] 改名留档，留档之后按没有数据处理，写成一份新的；
+     * 留档失败（那个名字动不了）就不覆盖，返回 false：读不懂的东西不能毁掉。
      */
     @Synchronized
     fun save(dir: File, model: TapOffsetModel): Boolean {
@@ -75,7 +82,7 @@ object TapOffsetStore {
 
     /**
      * 只装 [fingerprint] 那一节：[fingerprint] 为 null、文件里没有这一节、或这一节坏了，都当作没有数据，
-     * 文件一动也不动。
+     * 文件一动也不动。头部认不出的整份文件是例外：[read] 会先把它改名留档。
      */
     @Synchronized
     fun load(dir: File, fingerprint: String?, model: TapOffsetModel) {
@@ -85,17 +92,18 @@ object TapOffsetStore {
     }
 
     /**
-     * 删掉文件（连同上次没写完的临时文件），把模型清成刚装的状态：统计归零、没结算的样本丢掉、
-     * 快照换成全零、指纹置空。给模型不留尾巴，免得下一次写盘把旧数据又写回去。
+     * 删掉文件（连同上次没写完的临时文件、认不出时留下的 `.bad` 备份），把模型清成刚装的状态：
+     * 统计归零、没结算的样本丢掉、快照换成全零、指纹置空。给模型不留尾巴，免得下一次写盘把旧数据又写回去。
      */
     @Synchronized
     fun reset(dir: File, model: TapOffsetModel) {
         File(dir, FILE_NAME).delete()
         File(dir, "$FILE_NAME.tmp").delete()
+        File(dir, "$FILE_NAME$BAD_SUFFIX").delete()
         model.load(TapOffsetData.empty(null))
     }
 
-    /** 读到的文件。[recognized] 为假表示头部不是我们的版本；[sections] 里只有通过校验的那些节。 */
+    /** 读到的文件。[recognized] 为假表示没读成（文件读不了、或认不出的文件留档失败）；[sections] 里只有通过校验的那些节。 */
     private class Stored(val recognized: Boolean, val sections: List<StoredSection>)
 
     /** 一节：指纹、统计、以及这一节在文件里的原文（没被改写的节原样写回）。 */
@@ -106,7 +114,7 @@ object TapOffsetStore {
         val lines = runCatching { file.readLines() }.getOrNull() ?: return Stored(false, emptyList())
         // 空文件不是「别人的格式」：当成还没有数据，下次写盘直接覆盖。
         if (lines.all { it.isBlank() }) return Stored(true, emptyList())
-        if (lines.first().trim() != HEADER) return Stored(false, emptyList())
+        if (lines.first().trim() != HEADER) return quarantine(file)
         val sections = ArrayList<StoredSection>()
         var block = ArrayList<String>()
         for (line in lines.drop(1)) {
@@ -121,6 +129,25 @@ object TapOffsetStore {
         parseSection(block)?.let(sections::add)
         return Stored(true, sections)
     }
+
+    /**
+     * 头部对不上时先把文件改名留档，再当作没有数据：返回 null，调用方据此写一份新的。
+     * 改名失败就保持现状、返回「没读成」，这次既不读它也不覆盖它——读不懂的东西不能毁掉，
+     * 但那个名字还被人占着，把判断权交给调用方的返回值比冒险覆盖要安全。
+     */
+    private fun quarantine(file: File): Stored? = if (backup(file)) null else Stored(false, emptyList())
+
+    /**
+     * 改名成 `.bad` 备份。同名旧备份直接换掉：里面同样是一份读不出来的东西，留最新那份就够；
+     * 换不掉的话第二次遇到认不出的文件就没法留档，那份文件会一直挡在写盘前面。
+     */
+    private fun backup(file: File): Boolean = runCatching {
+        Files.move(
+            file.toPath(),
+            file.resolveSibling(file.name + BAD_SUFFIX).toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+    }.isSuccess
 
     /** 一整节逐行检查；任何一处不合格都给 null，不留下半节数据。 */
     private fun parseSection(block: List<String>): StoredSection? {
@@ -172,7 +199,7 @@ object TapOffsetStore {
      * 节多了就丢样本最少的那一套（同分丢文件里靠前、也就是更早写进去的那套）。
      *
      * 最少的那套要是这次正在写的那套，说明调用顺序不对（应当先读再写，那样它就成了样本最多的一份）：
-     * 这时候不丢，宁可暂时多留一节，也不能把刚攒下的数据删掉。下一次别的键盘来写时就会淘汰掉它。
+     * 这时候不丢，宁可暂时多留一节，也不能把刚攒下的数据删掉。下一次别的根来写时就会淘汰掉它。
      */
     private fun trimSections(sections: MutableList<StoredSection>, current: String) {
         while (sections.size > MAX_SECTIONS) {

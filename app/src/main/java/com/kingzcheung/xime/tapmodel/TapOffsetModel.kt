@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.tapmodel
 
 import kotlin.math.pow
+import kotlin.math.roundToLong
 
 /**
  * 采样与结算。纯 Kotlin，不碰 Android，电脑上能直接测；线程由接入侧提供，这里一个都不建。
@@ -9,7 +10,7 @@ import kotlin.math.pow
  * - 写作层 [record]：按键线程调用，只把一次落点追加进环缓冲，不碰统计、不做乘法、不加锁、不分配；
  * - 结算层 [flush]：后台线程调用，把缓冲里的样本一次取走，整批衰减并累加到统计上，算出新的偏移，
  *   构造一份新的 [TapOffsetSnapshot] 换上去；
- * - 读取层 [snapshot]：判定线程只读这份不可变快照，永远看不到结算到一半的状态。
+ * - 读取层 [snapshot]、[fieldSnapshot]：判定线程只读这两份不可变快照，永远看不到结算到一半的状态。
  *
  * 统计一共 81 个数，分两份：键层（26 个字母各一份样本数、横向和、纵向和）与全区（各一份）。
  * 每按一次就把这两层都乘一次衰减系数 λ，再把样本加进去：
@@ -30,6 +31,10 @@ import kotlin.math.pow
  * （都是 @Volatile）表示占用，写入只在 `produced` 的位置落一条、写完再推 `produced`；
  * 结算先读 `produced` 的快照，拷贝 [consumed, produced) 这一段，再推 `consumed`。
  * 因此写入不会阻塞读取，结算也不会读到写了一半的记录。
+ *
+ * 结算完偏移之后，如果收到过这套键盘的几何（[setGeometry]），顺手把偏移光栅化成一张位移场
+ * （[rasterizeTapField]），与偏移、版本、几个计数封成一份 [TapFieldSnapshot] 整体换上（[fieldSnapshot]）。
+ * 场是从偏移算出来的，两者必须成对发布；只发偏移的话，判定就会拿旧统计的场去挪新数据下的落点。
  *
  * 统计整份能取出（[export]）与灌入（[load]），存盘在 [TapOffsetStore]：灌入后立刻发布一份新快照，
  * 判定侧下一次读到的就是新数据；取与灌都从后台的存盘线程来，和结算互斥。
@@ -80,6 +85,28 @@ class TapOffsetModel(
         private set
 
     /**
+     * 判定侧该读的这一份：偏移、位移场、布局版本与几个计数。结算与装载各自构造一份整体换上去，
+     * 不加锁读——它是个 volatile 引用，读到的要么是旧的、要么是新的。
+     *
+     * 只关心偏移的调用方仍可读 [snapshot]，两者是同一个对象；但场与偏移要一起用的时候必须读这里。
+     */
+    @Volatile
+    var fieldSnapshot: TapFieldSnapshot =
+        TapFieldSnapshot(snapshot, null, TapFieldSnapshot.NO_LAYOUT, 0L, 0, 0L)
+        private set
+
+    // ---- 几何：调用方量好布局后送进来，结算时读一遍 ----
+
+    /**
+     * 这套键盘的几何，由调用方在布局量好之后送进来（[setGeometry]）。没有它就只学偏移、不算场。
+     * 写入在量布局的那一侧，读取在结算线程；volatile 换引用，读到的要么是旧的、要么是新的。
+     */
+    @Volatile
+    private var geometry: TapFieldGeometry? = null
+
+    // ---- 统计属于哪套键盘，见 [tapLayoutFingerprint] ----
+
+    /**
      * 这份统计属于哪套键盘（见 [tapLayoutFingerprint]），[load] 时定下来；还没装载过时是 null。
      * 落盘时按它认数据，所以由模型自己拿着，不让调用方另外再传一个、传错了把旧数据写成新指纹。
      */
@@ -113,6 +140,9 @@ class TapOffsetModel(
      * 高频调用也只多读两个序号。
      *
      * 加锁是为了和 [export]、[load] 互斥：那两处也从别的线程整份读写统计，不能读到一个算了一半的表。
+     * 光栅化也在这把锁里做：它读的正是刚算完的这份统计，算出来的场必须与偏移一起换上去，
+     * 否则中途 [load] 换掉数据，这里就会把用旧统计算出来的场盖到新数据上。两者都在后台线程上跑，
+     * 代价只是存盘要等这一张场算完。
      */
     @Synchronized
     fun flush() {
@@ -155,7 +185,9 @@ class TapOffsetModel(
         data[GLOBAL_SAMPLES] += batchN
         data[GLOBAL_SUMS_X] += batchX
         data[GLOBAL_SUMS_Y] += batchY
-        snapshot = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
+        val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
+        snapshot = offsets
+        publishField(offsets)
     }
 
     /**
@@ -165,14 +197,28 @@ class TapOffsetModel(
     fun export(): TapOffsetData = TapOffsetData.of(fingerprint, data)
 
     /**
+     * 接收一套键盘的几何，供结算时算位移场。可以反复调用，后来的覆盖先前的：换语言、转屏、
+     * 改键宽都会走到这里。
+     *
+     * 只存下来，不当场重算：场是拿当前统计计算的，等下一次 [flush] 与那一轮的偏移一起发布。
+     * 中间这段旧场还在，但它带着旧的布局版本，判定侧对不上版本就不会用（见 [correctTapByField]）。
+     */
+    fun setGeometry(geometry: TapFieldGeometry) {
+        this.geometry = geometry
+    }
+
+    /**
      * 换成另一份统计：读盘、换键盘时用。缓冲里还没结算的样本一并丢掉——它们属于上一份数据，
-     * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据。
+     * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据；
+     * 场也一并重算：数据换了场不换，判定就还在按旧数据挪落点。
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
-        snapshot = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
+        val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
+        snapshot = offsets
+        publishField(offsets)
         fingerprint = loaded.fingerprint
     }
 
@@ -206,6 +252,57 @@ class TapOffsetModel(
     }
 
     private fun clamp(value: Double): Float = value.toFloat().coerceIn(-config.limit, config.limit)
+
+    /**
+     * 拿刚算完的偏移与手里的几何算一张位移场，与偏移、版本、计数封成一份新的 [TapFieldSnapshot] 整体换上去。
+     * 只在 [flush]、[load] 里调，也就在那把锁里：这时 [data] 已经定下来，不会有人在这中间改它。
+     *
+     * 没有几何时场为空、版本取 [TapFieldSnapshot.NO_LAYOUT]：判定退回纯几何，也就是不改判。
+     * 偏移照样发布——学到的偏移还有别的用处，不该因为差一套几何就不更新。
+     */
+    private fun publishField(offsets: TapOffsetSnapshot) {
+        val geometry = geometry
+        fieldSnapshot = TapFieldSnapshot(
+            offsets = offsets,
+            field = geometry?.let { rasterizeField(offsets, it) },
+            layoutVersion = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT,
+            // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。
+            globalSamples = data[GLOBAL_SAMPLES].roundToLong(),
+            keysWithData = countKeysWithData(),
+            // 丢弃由写作侧推，这里只是顺手抄一个当下的值；它的更新与结算不同步，差这一拍没有影响。
+            drops = drops,
+        )
+    }
+
+    /** 把每颗键的比例偏移与几何交给光栅化：场里的数是长度（dp），偏移要以键宽、键高换算，见 [rasterizeTapField]。 */
+    private fun rasterizeField(offsets: TapOffsetSnapshot, geometry: TapFieldGeometry): TapField =
+        rasterizeTapField(
+            layoutVersion = geometry.layoutVersion,
+            keys = geometry.rects.map { (letter, rect) ->
+                TapFieldKey(
+                    letter = letter,
+                    centerX = rect.centerX,
+                    centerY = rect.centerY,
+                    width = rect.width,
+                    height = rect.height,
+                    offsetX = offsets.offsetX(letter),
+                    offsetY = offsets.offsetY(letter),
+                )
+            },
+            left = geometry.left,
+            top = geometry.top,
+            right = geometry.right,
+            bottom = geometry.bottom,
+            spacing = config.fieldSpacing,
+            power = config.fieldPower,
+        )
+
+    /** 有样本的字母键个数。样本是衰减后的量，只要大于零就说明这颗键按过。 */
+    private fun countKeysWithData(): Int {
+        var count = 0
+        for (k in 0 until LETTERS) if (data[KEY_SAMPLES + k] > 0.0) count++
+        return count
+    }
 
     /** 统计的布局（哪一段是哪颗键的哪个量）以 [TapOffsetData] 为准，这里只是简写，免得两处各写一套下标。 */
     private companion object {

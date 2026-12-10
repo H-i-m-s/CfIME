@@ -28,6 +28,8 @@ package com.kingzcheung.xime.tapmodel
  *   才继续往下判，真正能改判的还要更靠边——光靠 [limit] 那点偏移，0.3 处赢不出 [margin]。
  * - [margin] 领先量：邻键的期望中心要比当前键的近出这么多才改判。留 0.1 是为了让「近一点点」
  *   不算数，统计噪声不至于把正常的按键翻成别的字母。
+ *
+ * 最后两项是位移场（[rasterizeTapField]）的：它凭空算出一张表，从哪里取数、取多细归它自己定。
  */
 data class TapOffsetConfig(
     val shrinkGlobal: Float = 40f,
@@ -46,6 +48,21 @@ data class TapOffsetConfig(
     val limit: Float = 0.25f,
     val band: Float = 0.30f,
     val margin: Float = 0.10f,
+    /**
+     * 位移场的格距（dp）：整块键盘区按这个尺度切成小格，逐格存一个修正量。
+     *
+     * 取 4 是想比一颗键（30~50 dp）细一个量级：格子粗到半颗键时，同一颗键上下的落点会分进
+     * 不同的格，改判在格边界上跳；细到 1 dp 时格数涨到十六倍，算力与内存都不划算，
+     * 而插值本来就把格与格之间过渡掉了。与几何用同一种长度单位，见 [TapFieldGeometry]。
+     */
+    val fieldSpacing: Float = 4f,
+    /**
+     * 位移场的幂次：每格修正量按各键典型落点的距离倒数加权，权重的幂次就是它。
+     *
+     * 越大越接近硬边界（只有最近的那颗键说了算），两键之间没有过渡，落点在交界处会跳；
+     * 越小越平缓，单颗键的偏移被邻键摊薄，精确插值那条性质也就没了。取 8 是两头都留了余地。
+     */
+    val fieldPower: Float = 8f,
 ) {
     init {
         // 收缩公式的分母是 n + K：K 必须为正，否则没有样本时会除零、有样本时也失去意义。
@@ -59,5 +76,9 @@ data class TapOffsetConfig(
         require(limit.isFinite() && limit >= 0f) { "limit: $limit" }
         require(band.isFinite() && band >= 0f) { "band: $band" }
         require(margin.isFinite() && margin >= 0f) { "margin: $margin" }
+        // 格距为零或负数切不出格，切出来的格中心也会朝反方向排；幂次为零则权重处处是 1，
+        // 所谓「最近的键说了算」就退化成所有键取平均。两者不是有限数时算出来的表整片是 NaN。
+        require(fieldSpacing.isFinite() && fieldSpacing > 0f) { "fieldSpacing: $fieldSpacing" }
+        require(fieldPower.isFinite() && fieldPower > 0f) { "fieldPower: $fieldPower" }
     }
 }

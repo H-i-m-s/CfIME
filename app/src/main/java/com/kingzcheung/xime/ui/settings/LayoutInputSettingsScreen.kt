@@ -27,7 +27,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.settings.InputProfiles
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.tapFieldSupported
 import com.kingzcheung.xime.settings.SpellingPatches
 import com.kingzcheung.xime.settings.TypoEffects
 import com.kingzcheung.xime.settings.TypoStrength
@@ -344,8 +346,12 @@ internal fun NeighborCorrectionSection(
         else "只用于 26 键全拼、双拼、九键、14 键"
     // 强度（11-16）：邻键纠错和九键各一条滑条，每一档下面写实测效果；最后几行是现在这种开关和强度组合测出来的效果。
     val on = typos.filterValues { it }.keys
-    // 按键落点校准只接 26 键全拼：双拼、九键、14 键的点按不是「一颗键一个字母」的语义。
-    val fullPinyinOnly = if (support.fullPinyin) null else "只用于 26 键全拼"
+    // 按键落点校准接 26 键、14 键、17 键的拼音（到底哪套算数见 tapFieldSupported：键盘侧、这一行、
+    // 学习情况页读的是同一个判断，不能一处接上了、另一处说这套不支持）。
+    val tapFieldProfile = remember(context) {
+        InputProfiles.current(SettingsPreferences.getCurrentSchema(context))
+    }
+    val tapFieldLock = if (tapFieldSupported(tapFieldProfile)) null else "只用于 26 键全拼、14 键、17 键"
     // 落点校准的开关不在 [com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences] 里（那个数据类的 copy 已经贴着
     // 寄存器红线，见 TapFieldCalibrationPreferences），所以在这里自己持一份状态：改了先更新这一份，界面马上跟着变，
     // 再写进偏好；键盘那边靠 watchedKeys 的监听重新读。
@@ -383,13 +389,13 @@ internal fun NeighborCorrectionSection(
             checked = tapFieldCalibration, onCheckedChange = { enabled ->
                 tapFieldCalibration = enabled
                 com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.setOn(context, enabled)
-            }, lockMessage = fullPinyinOnly)
+            }, lockMessage = tapFieldLock)
         // 入口直接跟在开关下面：进去看这套键盘到底学到了什么，学歪了在那一页清。开关关着也能进（看历史数据），
-        // 不支持 26 键全拼时与上面那个开关一样不放行。
+        // 不支持时与上面那个开关一样不放行。
         SettingsItem(Icons.TwoTone.TouchApp, "查看学习情况",
-            fullPinyinOnly ?: "每颗键学到的落点与样本数，也能清除",
-            onClick = if (fullPinyinOnly == null) onOpenTapFieldPanel else null,
-            showArrow = fullPinyinOnly == null)
+            tapFieldLock ?: "每颗键学到的落点与样本数，也能清除",
+            onClick = if (tapFieldLock == null) onOpenTapFieldPanel else null,
+            showArrow = tapFieldLock == null)
         if (showDouble) {
             HorizontalDivider()
             SettingsToggleItem(Icons.TwoTone.Spellcheck, "双拼邻键纠错",

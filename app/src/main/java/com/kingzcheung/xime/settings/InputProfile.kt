@@ -51,6 +51,7 @@ data class InputLayout(val id: String, val displayName: String, val kind: Layout
         val QWERTY = InputLayout("qwerty", "26键", LayoutKind.ALPHABETIC)
         val T9 = InputLayout("t9", "九键", LayoutKind.T9)
         val MERGED14 = InputLayout("qwerty_14", "14键", LayoutKind.MERGED)
+        val MERGED17 = InputLayout("qwerty_17", "17键", LayoutKind.MERGED)
         val KANA = InputLayout("japanese_kana", "假名九键", LayoutKind.KANA_KEYPAD)
         val STROKE = InputLayout("stroke", "笔画键盘", LayoutKind.STROKE_KEYPAD)
         val HANDWRITING = InputLayout("handwriting", "手写板", LayoutKind.HANDWRITING)
@@ -203,7 +204,7 @@ object InputProfiles {
         val layout = when {
             id == "t9_pinyin" || id == "t9" || DoublePinyinSchemes.isT9(id) -> InputLayout.T9
             id == "pinyin_14jian" || DoublePinyinSchemes.isK14(id) -> InputLayout.MERGED14
-            id == "pinyin_17jian" -> InputLayout("qwerty_17", "17键", LayoutKind.MERGED)
+            id == "pinyin_17jian" -> InputLayout.MERGED17
             id == "pinyin_18jian" -> InputLayout("qwerty_18", "18键", LayoutKind.MERGED)
             id == "japanese_kana" -> InputLayout.KANA
             id == "stroke" -> InputLayout.STROKE
@@ -250,7 +251,7 @@ object InputProfiles {
         else -> if (custom != null) customLayout(custom) else when (section) {
             null -> InputLayout.QWERTY
             "qwerty_14" -> InputLayout.MERGED14
-            "qwerty_17" -> InputLayout("qwerty_17", "17键", LayoutKind.MERGED)
+            "qwerty_17" -> InputLayout.MERGED17
             "qwerty_18" -> InputLayout("qwerty_18", "18键", LayoutKind.MERGED)
             // 乱序十七（DoublePinyinScheme.LXSQ17）自带的 17 键；导入的同名键盘段也用这个名字，布局栏不再显示 qwerty_lxsq17。
             LXSQ17_SECTION -> InputLayout(LXSQ17_SECTION, "乱序17键", LayoutKind.MERGED)

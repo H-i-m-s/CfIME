@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 这套键盘的落点指纹（见 [com.kingzcheung.xime.tapmodel.tapLayoutFingerprint]）：非 null 表示这套键盘参与
- * ——26 键全拼、开关开着；null 表示不参与（其余布局、开关关着）。
+ * ——中文拼音的 26 键、14 键、17 键，开关开着；null 表示不参与（其余布局、开关关着）。
  *
  * 按键只读这一个值来决定接不接：为 null 时判定与记录一概不建，一次也不碰，整套零开销。
  * 由键盘布局在落位之后提供（见 [KeyboardLayout]），是这套键盘的身份，不是当前统计——统计变化不必让按键重组。
@@ -29,11 +29,20 @@ internal fun nextTapFieldLayoutVersion(): Int = layoutVersions.incrementAndGet()
  * 判定拿像素的落点去减 dp 的修正量，挪出来的位置会差一个密度倍，改判就全乱。
  *
  * 非字母键（分号、空格）没有偏移可学；量不全的矩形换算不出宽高，光栅化会直接把它判坏，两者都跳过。
+ *
+ * 同一位置只留第一个字母：合并键（十四键、十七键）上两颗字母登记的是同一个矩形，判定要找「最近的键」时
+ * 两颗字母坐标完全重合、距离必然相等，于是永远判成平局、一次都不改判——接上了看着像在工作，实际什么都没发生。
+ * 只留一个字母、一颗键就只有一个唯一位置，比较才有胜负。留的是 [rects] 里排在前面的那个，
+ * 也就是合并键的代表字母（见 [LetterGeometry.tapFieldKeys]）。
  */
 internal fun tapFieldRectsOf(rects: Map<Char, LetterKeyRect>, pixelsPerDp: Float): Map<Char, LetterKeyRect> {
     val keys = LinkedHashMap<Char, LetterKeyRect>(rects.size)
+    // 已经占到位置的矩形（像素，与 [rects] 里那几份同一尺度）：两颗字母用的是同一个矩形，按值比就够。
+    val taken = ArrayList<LetterKeyRect>(rects.size)
     for ((letter, rect) in rects) {
         if (letter < 'a' || letter > 'z' || !rect.measurable) continue
+        if (taken.contains(rect)) continue
+        taken += rect
         keys[letter] = LetterKeyRect(
             x = rect.x / pixelsPerDp,
             y = rect.y / pixelsPerDp,
@@ -74,7 +83,10 @@ internal fun tapFieldGeometryOf(
 }
 
 /**
- * 一颗单字母键上的落点校准：把「这一下要不要改判」和「出字后记一笔落点」接到这一下点按上。
+ * 一颗字母键上的落点校准：把「这一下要不要改判」和「出字后记一笔落点」接到这一下点按上。
+ *
+ * 合并键（十四键、十七键）按第一个字母算：点按送出的就是它，判定用的几何也按位置去重、只留第一个字母
+ * （见 [tapFieldRectsOf]），滑出的第二个字母走另一条路，既不判也不记。
  *
  * 拆成两步是因为两者时机不同：[press] 在按下时算一次（结论与落点缓存在它返回的那个动作里，这一笔手势的每条
  * 出字路径都执行它），真正出字时才记样本——被滑行接管、被取消、没出字的那一下不该记进样本。

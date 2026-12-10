@@ -539,24 +539,35 @@ fun SwipeableKeyButton(
     // 拂动 + 真气泡（九键新模式）：长按走网格那套，而不是拂动分支原来的「一格数字」。
     // 圆盘开着时调用方不会传 shape，所以这里自然还是老路。
     val flickBubbleMenu = flick != null && longPressGridShape != null
-    // 落点校准（见 [LetterTapCalibration]）：只有这颗键就是一个字母、这套键盘参与、点按真能上屏时才建。
+    // 落点校准（见 [LetterTapCalibration]）：这套键盘参与、点按真能上屏、这颗键上又有字母时才建。
     // 开关、布局都在键盘那边判过了——它只在这套键盘用得上时提供指纹（[LocalTapFieldCalibration]）。
-    // 合并键（一个键帽两个字母）、拂动键、功能键都不接：改判只对「一颗键一个字母」成立。
+    // 合并键（一个键帽两个字母）按第一个字母算：点按送出的就是它（键定义里合并键的代表字母），
+    // 判定用的几何也按位置去重、只留第一个字母（见 tapFieldRectsOf）；滑出的第二个字母走横滑那条路，
+    // 不经过这里，既不判也不记。拂动键、功能键照旧不接。
     val tapFieldFingerprint = LocalTapFieldCalibration.current
     val letterGroupText = letterGroup ?: ""
-    val ownLetter = letterGroupText.singleOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
+    val ownLetter = letterGroupText.firstOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
     val letterTap = if (tapFieldFingerprint != null && flick == null && ownLetter != null && onLetterSelection != null) {
         LetterTapCalibration(
             letter = ownLetter,
-            uppercase = letterGroupText.single().isUpperCase(),
+            uppercase = letterGroupText.first().isUpperCase(),
             // 几何在按下时才取：按键落位、转屏、换布局都会改它，这层只管问它要现在那一份。
-            geometry = { letterGeometry?.snapshot().orEmpty() },
+            // 用 tapFieldKeys 而不是 snapshot：合并键也要在里面（它自己按位置去重）。
+            geometry = { letterGeometry?.tapFieldKeys().orEmpty() },
             // 判定要跟场里的数同一个单位（场按 dp 存），量出来的矩形是像素，这里给换算用的密度。
             pixelsPerDp = density.density,
             // Ctrl 组合键不是打字：按住符号键当 Ctrl 时点字母是发快捷键，不判也不记。
             ctrlHeld = { ctrlTargets?.ctrl == true },
             tap = tapOrCtrl,
-            deliver = onLetterSelection,
+            // 改判后送出去的字串要和「点目标那颗键」一模一样：十四键的合并键不按 Shift 时送的是两个字母
+            // 连成的组（见 MergedLetterInput.tapValue），只发一个字母的话引擎收到的形态与正常点按不同。
+            // Shift 开着时合并键送的就是大写单字母，这里不代它拼组。
+            deliver = { sent ->
+                val group = if (LocalFourteenKeyLayout.current && sent.length == 1 && sent[0].isLowerCase())
+                    com.kingzcheung.xime.rime.MergedLetterInput.groups.firstOrNull { it.first() == sent[0] }
+                else null
+                onLetterSelection(group ?: sent)
+            },
         )
     } else null
     val baseActions = if (flick != null) KeyGestureActions(

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.tapmodel
 
+import com.kingzcheung.xime.keyboard.LetterKeyRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -80,6 +81,32 @@ class TapFieldSnapshotTest {
         val (correctionX, correctionY) = field.correctionAt('f', published.offsets)
         assertEquals(shiftX, correctionX, 1f)
         assertEquals(shiftY, correctionY, 1f)
+    }
+
+    /**
+     * 合并键（十四键、十七键）比普通键宽好几倍：偏移是比例，换成长度要乘那颗键自己的宽，
+     * 所以同一个比例在宽键上就是更大的位移，场里也按那个量出修正量（上限同样按宽算）。
+     */
+    @Test
+    fun aWideMergedKeyMovesProportionallyMore() {
+        val keys = LinkedHashMap<Char, LetterKeyRect>()
+        keys['q'] = LetterKeyRect(0f, 0f, 200f, 100f)
+        keys['e'] = LetterKeyRect(200f, 0f, 100f, 100f)
+        val model = TapOffsetModel()
+            .apply { setGeometry(TapFieldGeometry(LAYOUT_VERSION, keys, 0f, 0f, 300f, 100f)) }
+            .press('q', 200, -0.2f)
+        val published = model.fieldSnapshot
+        val field = requireNotNull(published.field)
+
+        val wide = keys.getValue('q')
+        val shiftX = published.offsets.offsetX('q') * wide.width
+        // 两百宽的键，同一个比例就是两倍的长度：差不多四十个数，而不是二十。
+        assertTrue("两百宽的键应当挪出二十往上：$shiftX", shiftX < -20f)
+
+        val x = wide.x + wide.width / 2f + published.offsets.offsetX('q') * wide.width
+        val y = wide.y + wide.height / 2f
+        val (column, row) = field.cellAt(x, y)
+        assertEquals(shiftX, field.correctionX(column, row), 1f)
     }
 
     /**

@@ -23,11 +23,26 @@ class TapFieldScopeTest {
         assertEquals("tap3|kb/zh/pinyin/qwerty", tapFieldFingerprint(profile()))
     }
 
+    /** 合并键布局：十四键、十七键各算一套，各存一节。 */
+    @Test
+    fun mergedLetterKeyboardsAreSupported() {
+        assertTrue(tapFieldSupported(profile(layout = InputLayout.MERGED14)))
+        assertEquals("tap3|kb/zh/pinyin/qwerty_14", tapFieldFingerprint(profile(layout = InputLayout.MERGED14)))
+        assertTrue(tapFieldSupported(profile(layout = InputLayout.MERGED17)))
+        assertEquals("tap3|kb/zh/pinyin/qwerty_17", tapFieldFingerprint(profile(layout = InputLayout.MERGED17)))
+    }
+
     @Test
     fun otherKeyboardsAreNotSupported() {
         assertFalse(tapFieldSupported(profile(scheme = InputScheme.DOUBLE_PINYIN)))
-        assertFalse(tapFieldSupported(profile(layout = InputLayout.MERGED14)))
         assertFalse(tapFieldSupported(profile(language = InputLanguage.ENGLISH, scheme = InputScheme.DIRECT)))
+        // 十四键的双拼版本：那套的语义是声韵不是字母。
+        assertFalse(tapFieldSupported(profile(scheme = InputScheme.DOUBLE_PINYIN, layout = InputLayout.MERGED14)))
+        // 十八键、乱序十七各有自己的键位，不在这一单里。
+        assertFalse(tapFieldSupported(profile(layout = InputLayout("qwerty_18", "18键", LayoutKind.MERGED))))
+        assertFalse(tapFieldSupported(profile(layout = InputLayout(LXSQ17_SECTION, "乱序17键", LayoutKind.MERGED))))
+        // 九键不是「一颗键一个字母」的那套。
+        assertFalse(tapFieldSupported(profile(layout = InputLayout.T9)))
     }
 
     /** 自建字母布局按它自己的布局标识分家，不并成一段。 */

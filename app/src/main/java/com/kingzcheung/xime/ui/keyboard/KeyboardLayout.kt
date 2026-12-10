@@ -819,11 +819,12 @@ fun KeyboardLayout(
     // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完
     // （见 LetterGeometry.place）。键宽、键高、分体、数字行这些偏好也会改矩形，而它们不改键盘区的外框，
     // 所以把当前这一份偏好整个当键：任一项变了就重算一版（只读设置时才变，不在按键路径上）。
+    // 用 tapFieldKeys 而不是 snapshot：合并键（十四键、十七键）也要进来，由 tapFieldRectsOf 按位置去重。
     val tapFieldGeometry = if (tapFieldFingerprint == null) null else remember(
         tapFieldFingerprint, keyboardBounds, cfgVer, letterLayout, pixelsPerDp,
         LocalKeyboardInputPreferences.current,
     ) {
-        tapFieldGeometryOf(geometry.snapshot(), pixelsPerDp, nextTapFieldLayoutVersion())
+        tapFieldGeometryOf(geometry.tapFieldKeys(), pixelsPerDp, nextTapFieldLayoutVersion())
     }
     // 这套键盘换了（转屏、切方案、改布局、开关动了）就换一套数据；指纹为 null 时不读盘、不存盘，整套零开销。
     LaunchedEffect(tapFieldFingerprint, tapFieldGeometry) {

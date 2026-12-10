@@ -226,17 +226,16 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         TouchStats.landing(down.position.x, down.position.y, size.width, size.height, density, down.uptimeMillis)
         actions.onPress()
         val touch = TouchStats.landed()
-        // 落点校准（26 键全拼才接，见 [LetterTapCalibration]）：按下时判一次，结论在这一笔手势里只算这一遍，
+        // 落点校准（26 键全拼才接，见 [LetterTapCalibration]）：按下时判一次，结论缓存在这一笔手势里，
         // 后面每条出字的路都用它。落点按整格算——键缝那一圈也属于这颗键。放在按下反馈之后：
         // 高亮、气泡、音效不能等这一下判完才出。
         val letterTap = actions.letterTap
         val tapX = if (size.width > 0) down.position.x / size.width else 0.5f
         val tapY = if (size.height > 0) down.position.y / size.height else 0.5f
-        val fixedLetter = letterTap?.fix(tapX, tapY)
-        // 这一下点按真出字：接了就由它记一笔、按实际送出的字母上屏；没接照旧走 [KeyGestureActions.onTap]。
-        val tapKey: () -> Unit = if (letterTap == null) actions.onTap else {
-            { letterTap.commit(fixedLetter, tapX, tapY) }
-        }
+        // 这一下点按真出字：接了就按结论记一笔、上屏；没接照旧走 [KeyGestureActions.onTap]。
+        // 这颗键没有位置数据时 [LetterTapCalibration.press] 也给 null：那一笔既不判也不记，同样照旧点按。
+        val tapKey: () -> Unit = if (letterTap == null) actions.onTap
+            else (letterTap.press(tapX, tapY) ?: actions.onTap)
         // 这一下最后的结果，只给统计用。长按动作已经执行、已经提前出字的，手指之后被上层拿走也不改。
         var outcome = Outcome.NONE_LOST
         var lastAt = down.uptimeMillis

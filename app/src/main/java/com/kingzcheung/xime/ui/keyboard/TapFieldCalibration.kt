@@ -76,8 +76,12 @@ internal fun tapFieldGeometryOf(
 /**
  * 一颗单字母键上的落点校准：把「这一下要不要改判」和「出字后记一笔落点」接到这一下点按上。
  *
- * 拆成两步是因为两者时机不同：[fix] 在按下时算一次（结论由手势自己存着，这一笔手势的每条出字路径都用它），
- * [commit] 在真正出字时才调——被滑行接管、被取消、没出字的那一下不该记进样本。
+ * 拆成两步是因为两者时机不同：[press] 在按下时算一次（结论与落点缓存在它返回的那个动作里，这一笔手势的每条
+ * 出字路径都执行它），真正出字时才记样本——被滑行接管、被取消、没出字的那一下不该记进样本。
+ *
+ * 「这颗键没有位置数据」与「这颗键不值得改判」是两件事：前者根本不接（[press] 返回 null），一个样本也不该
+ * 产生；后者是判过之后不改判，照旧要记。所以这条判断留在这里，不挤进判定函数——判定返回空同时包含
+ * 「算过了，不用改」和「没得判」两种含义，记录侧分不开它们。
  *
  * 按键自己的按下高亮、气泡、音效都不经过这里：用户看到的是按了这颗键，出来的可能是旁边那颗。
  * 用不上的场合整个对象不建（见 [LocalTapFieldCalibration]），按键也就一次都不碰。
@@ -102,23 +106,34 @@ internal class LetterTapCalibration(
     private val deliver: (String) -> Unit,
 ) {
     /**
-     * 按下时判一次：返回要改判成的字母，null 表示照旧（也包括按着 Ctrl 的快捷键）。
+     * 按下时判一次，返回「这一下出字」要执行的动作：判好的字母与落点都缓存在里面，这一笔手势的每条出字路径
+     * 都执行同一个动作。返回 null 表示这颗键没有位置数据，整笔都不接——调用方照旧走普通点按，既不判也不记。
+     *
      * [x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0）。
      */
-    fun fix(x: Float, y: Float): Char? {
-        if (ctrlHeld()) return null
+    fun press(x: Float, y: Float): (() -> Unit)? {
+        // 换算用的密度坏了就量不出位置，等同于没有几何。
         if (!pixelsPerDp.isFinite() || pixelsPerDp <= 0f) return null
-        return TapOffsetLearning.fix(letter, x, y, tapFieldRectsOf(geometry(), pixelsPerDp))
+        val rects = geometry()
+        // 表为空、或者这颗字母自己没登记（分体键盘右半区那几颗镜像键就把几何置空了）：这颗键的位置不知道，
+        // 落点无从归一化，记进去只会把另一个位置的样本混进同一颗字母的均值里，两边都不对。
+        if (rects[letter]?.measurable != true) return null
+        // 按住符号键当 Ctrl 时点字母是发快捷键，不是打字：不判也不记，交回普通点按。
+        if (ctrlHeld()) return null
+        val sent = TapOffsetLearning.fix(letter, x, y, tapFieldRectsOf(rects, pixelsPerDp))
+        return { commit(sent, x, y) }
     }
 
     /**
-     * 这一下真正出字（点按、提前出字都走到这里）。[sent] 是 [fix] 在按下时给的结果，null 表示没改判。
+     * 这一下真正出字（点按、提前出字都走到这里）。[sent] 是按下时判好的结论，null 表示没改判。
      *
      * 记的是**实际送出的字母**，改判过就是改判后的那颗。这是简化：判错会自我强化——记错的那颗键会越来越
      * 像用户想按的键，而想按的那颗反而学不到。现在只有收缩、衰减和偏移上限在压着它；「删掉重打、改选纠错
      * 候选」那套负样本还没有，后续单独补。补上之前，这个风险就写在记录这一步。
+     *
+     * 记之前再看一眼 Ctrl：按下之后才按住的（按住符号键当 Ctrl 会锁住）这一下就成了快捷键，不该记。
      */
-    fun commit(sent: Char?, x: Float, y: Float) {
+    private fun commit(sent: Char?, x: Float, y: Float) {
         if (ctrlHeld()) {
             tap()
             return

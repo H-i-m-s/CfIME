@@ -144,7 +144,7 @@ fun rasterizeTapField(
                 weightedY += weight * shiftY[i]
                 val toCenter = hypot(px - centerX[i], py - centerY[i])
                 if (toCenter < nearestCenter) {
-                    nearestCenter = toCenter
+                    nearestCenter = toCenter.toDouble()
                     clampX = limitX[i]
                     clampY = limitY[i]
                 }

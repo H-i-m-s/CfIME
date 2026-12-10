@@ -94,7 +94,7 @@ class LetterGeometry(
      *
      * 与 [snapshot] 分开：滑行认的是单字母键的位置，把合并键加进去会改变它认到的键位；邻键表也是。
      */
-    fun tapFieldKeys(): List<TapKey> = tapKeys.values.toList()
+    internal fun tapFieldKeys(): List<TapKey> = tapKeys.values.toList()
 
     /**
      * 键表上的「代表字母 → 位置号」：删除键报上来的是字母，而短历史只认位置号，中间靠这张表换算。

@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,6 +115,13 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         if (supported) TapOffsetLearning.setFieldPower(TapFieldCalibrationPreferences.power(context))
         TapOffsetLearning.showPanel(context.applicationContext.filesDir, tapFieldFingerprint(profile))
+    }
+    // 面板开着期间统计不能被放掉：键盘收起一段时间后输入法服务会把它从内存里清掉（见 TapOffsetLearning.releaseMemory），
+    // 清掉之后这一页再拖滑条，重算出来的是空的一份，样本数与每颗键的数字全变成零，而盘上那份一直都在。
+    // 进来挂上、离开摘掉；离开时若期间被挡过一次性释放，由 TapOffsetLearning 补放（见 exitPanel）。
+    DisposableEffect(Unit) {
+        TapOffsetLearning.enterPanel()
+        onDispose { TapOffsetLearning.exitPanel() }
     }
     val snapshot by TapOffsetLearning.panel
     var confirming by remember { mutableStateOf(false) }

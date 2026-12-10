@@ -11,6 +11,7 @@ import com.kingzcheung.xime.perf.TapFieldProbe
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 落点学习接到输入法上的那一份：一个 [TapOffsetModel]、一条后台线，以及「现在这套键盘」是哪一套。
@@ -46,6 +47,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 面板（设置里的「查看学习情况」）看的是 [panel]：模型刚发布的场快照（偏移、场、每颗键的样本数、几个计数、
  * 幂次）。结算、装载、清除、改幂次之后各自在后台线上换一份新的；面板不需要锁，也不去碰只在结算线程上
  * 读的 `samples(position)`。
+ *
+ * 面板开着期间这份统计不从内存里放掉：这一页的滑条按内存里那份统计重算场，放掉之后再拖就只有一片零。
+ * 面板进出时调 [enterPanel]、[exitPanel]，[releaseMemory] 会先看这一页在不在（见那里的注释）。
  *
  * 键按位置号（见 [TapOffsetData]）说话，字母只在一头一尾：带字进来时要靠 [letterPositions] 把「删掉的是哪个
  * 字母」换算成位置，改判出去时再由按键侧那张键表查这个位置印的是什么。
@@ -119,6 +123,25 @@ internal object TapOffsetLearning {
 
     /** 面板读的那一份，见 [TapFieldSnapshot]。只在 [publish] 里整体替换。 */
     val panel: State<TapFieldSnapshot> get() = panelState
+
+    /**
+     * 现在开着几个面板实例（正常是 0 或 1）。开着的时候统计不从内存里放掉：面板还在按内存这一份重算场，
+     * 放掉之后再拖滑条，发布出去的就是一份全零的快照（见 [releaseMemory]）。
+     *
+     * 用计数而不是一个布尔：这一页挂在设置页的导航图里，切进切出带过渡时，新进来的那一刻退出的那一页可能
+     * 还没摘掉，两个实例短暂叠在一起。布尔会被后到的 onDispose 清掉，把刚堵上的窟窿重新捅开；计数要等最后
+     * 一个实例走了才算不可见。进出由面板的 DisposableEffect(Unit) 成对调用，不会落单。
+     */
+    private val panelOpen = AtomicInteger(0)
+
+    /**
+     * 面板开着期间有过一次释放请求被挡下（见 [releaseMemory]），[exitPanel] 据它补放一次。
+     * 没有它就只能在离开面板时无条件释放——那会把键盘正开着时用的那份也放掉，用户马上要接着打字。
+     *
+     * 只在主线程读写（面板进出、服务放内存都在主线程上），加 @Volatile 是给读它那一侧一个明确的可见性约定。
+     */
+    @Volatile
+    private var releaseDeferred = false
 
     /**
      * 短历史留几条。它只回答「删除键删掉的是不是刚才那一下」：一次删除只能对上最新那一条，再早的要么在
@@ -385,14 +408,53 @@ internal object TapOffsetLearning {
      *
      * 短历史跟着一起放掉：统计都没了，留着它也没有地方落笔（下次弹出到数据装回来之前，记下的样本会被装载丢掉）。
      * 只在主线程上调（见类注释）。
+     *
+     * 面板开着时（[panelOpen] > 0）先不放：这一页的滑条正按内存里那份统计重算场，放掉之后再拖一下，
+     * 发布给它的就是一份全零的快照——样本数、每颗键的小数字全成零，而盘上那份一直都在。这时只记下
+     * [releaseDeferred]，等人离开面板时由 [exitPanel] 补放。
      */
     fun releaseMemory() {
         if (requested == null && model.fingerprint == null) return
+        if (panelOpen.get() > 0) {
+            releaseDeferred = true
+            return
+        }
+        dropMemory()
+    }
+
+    /**
+     * 真正把统计从内存里放掉：清短历史、让后台线把模型换成空的一份、[settled] 对齐。
+     * [releaseMemory] 与 [exitPanel] 都走这里，两处不各写一份，免得一边放干净、一边留下半份。
+     */
+    private fun dropMemory() {
         clearHistory()
         io.execute {
             model.load(TapOffsetData.empty(model.slots, null))
             settled = model.written
         }
+    }
+
+    /**
+     * 面板打开时调（设置里的「按键落点校准」页）。把这一页记成开着，让 [releaseMemory] 不再把统计从内存里放掉。
+     * 与 [exitPanel] 必须成对：面板的 `DisposableEffect(Unit)` 一进一出各调一次，计数才对得上。
+     */
+    fun enterPanel() {
+        panelOpen.incrementAndGet()
+    }
+
+    /**
+     * 面板离开时调，与 [enterPanel] 成对。
+     *
+     * 等最后一个面板实例走了才收尾：期间若有被挡下的释放请求（键盘收起后统计本该放掉，只因面板开着而留着），
+     * 这里补放一次，把这段白占的内存还回去。没有请求就什么都不做——面板关掉时键盘可能正开着、用户马上要接着
+     * 打字，那时候放掉只会让下一次弹出多走一趟读盘。
+     */
+    fun exitPanel() {
+        val remaining = panelOpen.updateAndGet { if (it > 0) it - 1 else 0 }
+        if (remaining > 0) return
+        if (!releaseDeferred) return
+        releaseDeferred = false
+        dropMemory()
     }
 
     /**

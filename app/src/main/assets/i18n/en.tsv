@@ -5107,3 +5107,9 @@ CfIME词库-{0}-{1}.{2}	=
 清除后重新学习，无法恢复。	Learning starts over; this cannot be undone.
 清除	Clear
 只用于 26 键、14 键、17 键	Only for 26-key, 14-key and 17-key keyboards
+# 布局来源（12-10）
+学习来源	Source for learning
+来源布局	Source layout
+决定它学到的落点记在哪一份数据里。	Decides which set of tap data this layout learns into.
+改了以后，学到的落点会记到另一套数据里，原来那套留在原处。	After a change, new taps go into the other set; the old one stays where it is.
+这套布局自己	This layout itself

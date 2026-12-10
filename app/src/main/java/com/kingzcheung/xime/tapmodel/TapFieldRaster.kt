@@ -62,6 +62,11 @@ data class TapFieldKey(
  * 却得到两张不完全一样的表，排查起来没有尽头；排完也让「最近的键」在距离相同时有确定的胜者。
  */
 fun rasterizeTapField(
+    /**
+     * 这套几何的版本号，由调用方给：原样带进结果，判定时拿它跟当前布局比，见 [TapField.layoutVersion]。
+     * 这里不校验也不使用它，任一个整数都行。
+     */
+    layoutVersion: Int,
     /** 参与计算的键。只认 a-z、不重复，宽高必须是有限的正数，见 [requireKeyUsable]。 */
     keys: List<TapFieldKey>,
     /** 键盘区左边界（dp，键盘根坐标）。 */
@@ -152,7 +157,7 @@ fun rasterizeTapField(
             ys[index] = (weightedY / weightSum).coerceIn(-clampY, clampY).toFloat()
         }
     }
-    return TapField(left, top, spacing, columns, rows, xs, ys)
+    return TapField(layoutVersion, left, top, spacing, columns, rows, xs, ys)
 }
 
 /**

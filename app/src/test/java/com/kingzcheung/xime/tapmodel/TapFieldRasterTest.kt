@@ -6,6 +6,9 @@ import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.hypot
 
+/** 版本号在光栅化里只是过一道手：它不参与计算，也就没有该验的值，填一个常数就行。 */
+private const val LAYOUT_VERSION = 1
+
 class TapFieldRasterTest {
 
     /** 离落点最近的那一格：判定查表也是这么定位的。落点取 (x, y)，格中心在格中央。 */
@@ -59,6 +62,7 @@ class TapFieldRasterTest {
             offsetY = -0.05f,
         )
         val field = rasterizeTapField(
+            layoutVersion = LAYOUT_VERSION,
             keys = listOf(key),
             left = 90f,
             top = 86f,
@@ -82,6 +86,7 @@ class TapFieldRasterTest {
         )
         // 只留一格，格中心正好落在两键中心连线的中点 (100, 50)。
         val field = rasterizeTapField(
+            layoutVersion = LAYOUT_VERSION,
             keys = keys,
             left = 90f,
             top = 40f,
@@ -99,7 +104,7 @@ class TapFieldRasterTest {
     @Test
     fun noCellExceedsAQuarterOfItsNearestKey() {
         val keys = board()
-        val field = rasterizeTapField(keys, 0f, 0f, 800f, 300f, spacing = 8f, power = 3f)
+        val field = rasterizeTapField(keys, 0f, 0f, 800f, 300f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 val x = field.left + (column + 0.5f) * field.spacing
@@ -122,7 +127,7 @@ class TapFieldRasterTest {
     /** 没有键就没有可学的偏移：整张表全零，不是 NaN，也不是一片随机数。 */
     @Test
     fun emptyKeyListGivesAZeroField() {
-        val field = rasterizeTapField(emptyList(), 0f, 0f, 40f, 24f, spacing = 8f, power = 2f)
+        val field = rasterizeTapField(emptyList(), 0f, 0f, 40f, 24f, spacing = 8f, power = 2f, layoutVersion = LAYOUT_VERSION)
         assertTrue(field.columns > 0 && field.rows > 0)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
@@ -135,7 +140,7 @@ class TapFieldRasterTest {
     /** 每格两轴都必须是有限数：NaN 或无穷会一路渗到判定，让整条改判链失去结果。 */
     @Test
     fun everyCellIsFinite() {
-        val field = rasterizeTapField(board(), 0f, 0f, 800f, 300f, spacing = 8f, power = 3f)
+        val field = rasterizeTapField(board(), 0f, 0f, 800f, 300f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 assertTrue("($column, $row) 横向非有限", field.correctionX(column, row).isFinite())
@@ -155,7 +160,7 @@ class TapFieldRasterTest {
             TapFieldKey('a', 100f, 100f, 100f, 100f, 0.2f, 0f),
             TapFieldKey('b', 140f, 100f, 100f, 100f, -0.2f, 0f),
         )
-        val field = rasterizeTapField(keys, left = 116f, top = 96f, right = 140f, bottom = 120f, spacing = 8f, power = 3f)
+        val field = rasterizeTapField(keys, left = 116f, top = 96f, right = 140f, bottom = 120f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
         for (row in 0 until field.rows) {
             for (column in 0 until field.columns) {
                 assertTrue("($column, $row) 横向非有限", field.correctionX(column, row).isFinite())

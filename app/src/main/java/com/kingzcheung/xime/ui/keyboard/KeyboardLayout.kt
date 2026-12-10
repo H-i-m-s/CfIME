@@ -806,16 +806,16 @@ fun KeyboardLayout(
     // 换了一块新键盘、收起符号页时，从刚才点的切换键扩开（用户 11-22，见 KeyGapLightHandoff）。
     KeyGapLightUncover(gapLight)
 
-    // 按键落点校准（26 键全拼，默认关）：只接「一颗键一个字母」的 26 键全拼。双拼、十四键、十七键、九键、
-    // 英文、手写都不是这一套，一概不接（哪套算数见 tapFieldSupported，设置里的面板也读它）。
+    // 按键落点校准（默认关）：只看键盘形态——二十六键、十四键、十七键。语言与方案不是门槛：同一颗键在中文
+    // 全拼、双拼、英文下是同一颗，学到的偏移也该是同一份；英文态还是那块二十六键，照样接。（哪套算数见
+    // tapFieldSupported，设置里的行与面板也读它；九键、手写、笔画、日文假名、数字键盘不接。）
     // 开关单独读（不在 KeyboardInputPreferences 里，理由见 TapFieldCalibrationPreferences）：只在布局时读一次，
     // 它的键在 watchedKeys 里，设置页改了会把这个布局重新组合一遍，于是重新读到这里。
     val tapFieldProfile = uiState.inputProfile
-    val tapFieldOn = !isAsciiMode &&
-        com.kingzcheung.xime.settings.tapFieldSupported(tapFieldProfile) &&
+    val tapFieldOn = com.kingzcheung.xime.settings.tapFieldSupported(tapFieldProfile) &&
         com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.isOn(context)
-    // 根标识（kb/zh/pinyin/qwerty 这样的指纹）由 tapFieldFingerprint 拼：设置里的面板要知道该看哪一节，
-    // 两边得是同一个拼法。
+    // 根标识（kb/26 这样的指纹）由 tapFieldFingerprint 拼：设置里的面板要知道该看哪一节，
+    // 两边得是同一个拼法；拿不到根（不接的形态）时它是 null。
     val tapFieldFingerprint = if (!tapFieldOn) null
         else com.kingzcheung.xime.settings.tapFieldFingerprint(tapFieldProfile)
     // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完

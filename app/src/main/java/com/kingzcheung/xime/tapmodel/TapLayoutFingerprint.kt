@@ -1,8 +1,5 @@
 package com.kingzcheung.xime.tapmodel
 
-/** 自定义布局统一记成这一段：用户自己起的名字不进指纹。 */
-private const val CUSTOM_LAYOUT = "custom"
-
 /** 指纹格式的版本。拼法变了就换掉，旧数据自然认不出来，不会被当成同一套键盘接着累加。 */
 private const val SCHEME = "tap3"
 
@@ -10,13 +7,15 @@ private const val SCHEME = "tap3"
 private const val MAX_ID_CHARS = 64
 
 /**
- * 一套根布局的指纹，形如 `tap3|kb/zh/pinyin/qwerty`。
+ * 一套根布局的指纹，形如 `tap3|kb/26`。
  *
- * 学到的落点按根布局分家：二十六键、十四键、十七键各一份，用户自建的布局自己不存数据，
- * 判定时按它声明的那套根来取（见 [TapOffsetStore]）。所以指纹只有两段——格式版本，加上
- * 调用方给的根标识 [rootId]——没有任何尺寸。
+ * 学到的落点按根布局分家：二十六键、十四键、十七键各一份（根标识由调用方给，见 tapFieldFingerprint）。
+ * 所以指纹只有两段——格式版本，加上调用方给的根标识 [rootId]——没有语言、方案，也没有尺寸。
  *
- * 尺寸不进指纹是有意的：键盘区宽高比和键宽都会随用户调键盘高度、转屏、悬浮而变，进了指纹就是
+ * 根标识里不带语言、方案是有意的：判定只回答「这一下按的是哪颗键」，同一颗键在中文、双拼、英文下
+ * 是同一颗，学到的偏移也该是同一份。分家分到语言方案上就是同一个键盘各学一套，样本白白摊薄。
+ *
+ * 尺寸也不进指纹：键盘区宽高比和键宽都会随用户调键盘高度、转屏、悬浮而变，进了指纹就是
  * 每调一次开一套新数据，八节的上限很快被占满，正在用的那套反被挤掉。现在同一套根换多少种形态
  * 都是同一节。
  *
@@ -25,13 +24,6 @@ private const val MAX_ID_CHARS = 64
  * 会把那一行拆坏，读回来就认不出是哪一节了。同一个根每次算出来一模一样。
  */
 fun tapLayoutFingerprint(rootId: String): String = "$SCHEME|${sanitize(rootId)}"
-
-/**
- * 布局标识：语言、方案、布局各一段，如 `zh/pinyin/qwerty`。自建布局的名字换成 [CUSTOM_LAYOUT]，
- * 只按「这是自建的」分家——用户改个名字，不该把已经学到的落点丢掉。
- */
-fun tapLayoutId(languageId: String, schemeId: String, layoutId: String, customLayout: Boolean): String =
-    "${sanitize(languageId)}/${sanitize(schemeId)}/${if (customLayout) CUSTOM_LAYOUT else sanitize(layoutId)}"
 
 /** 只留能安全放进一行的字符：指纹原样写进文本文件，分隔符、制表符、空白都得先换掉。 */
 private fun sanitize(id: String): String = buildString {

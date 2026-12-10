@@ -101,8 +101,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     // 用户调过的样子。
     LaunchedEffect(Unit) {
         if (supported) TapOffsetLearning.setFieldPower(TapFieldCalibrationPreferences.power(context))
-        TapOffsetLearning.showPanel(context.applicationContext.filesDir,
-            if (supported) tapFieldFingerprint(profile) else null)
+        TapOffsetLearning.showPanel(context.applicationContext.filesDir, tapFieldFingerprint(profile))
     }
     val snapshot by TapOffsetLearning.panel
     var confirming by remember { mutableStateOf(false) }
@@ -123,7 +122,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!supported) {
-                Text("这套键盘不是 26 键全拼、14 键、17 键的拼音，落点校准不在它上面学习；切到其中一套再回来。",
+                Text("这套键盘不是 26 键、14 键、17 键的字母键盘，落点校准不在它上面学习；切到其中一种再回来。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             PanelSummary(snapshot, letters)

@@ -11,12 +11,12 @@ import java.nio.file.StandardCopyOption
  * 一个文件里放几套根布局的数据，每套一节：
  * ```
  * # personal_tap_offsets v3
- * fingerprint	tap3|kb/zh/pinyin/qwerty
+ * fingerprint	tap3|kb/26
  * version	3
  * key	a	125.5	-3.25	1.125
  * …26 个字母各一行…
  * global	1840.75	-40.5	13.875
- * fingerprint	tap3|kb/zh/pinyin/14
+ * fingerprint	tap3|kb/14
  * version	3
  * key	a	40.0	-1.0	0.5
  * …26 行…
@@ -26,9 +26,9 @@ import java.nio.file.StandardCopyOption
  * 键层每行是「哪颗键、样本数、横向和、纵向和」，全区一行同样三个量。数值用双精度的最短表示写，
  * 读回来一位不差。
  *
- * 分节是为了几套根各记各的：二十六键、十四键、十七键各一套，自建布局按它声明的那套根取数，
- * 换过去再换回来时自己的数据还在。指纹里没有尺寸（见 [tapLayoutFingerprint]），所以调键盘高度、
- * 转屏、悬浮都是同一节。
+ * 分节是为了几套根各记各的：二十六键、十四键、十七键各一套（根标识只看键盘形态，见 tapFieldFingerprint），
+ * 换过去再换回来时自己的数据还在。指纹里没有语言、方案与尺寸（见 [tapLayoutFingerprint]），所以同一个形态
+ * 换语言、换方案、调键盘高度、转屏、悬浮都是同一节。
  *
  * 校验分两层：头部那行注释认不出来（旧版本、或这文件根本不是我们写的）就整份不用，并改名成
  * `personal_tap_offsets.tsv.bad` 留档——留在原地用户看不见，也永远修不好，还会把新数据挡在门外；

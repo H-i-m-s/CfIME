@@ -541,9 +541,8 @@ fun SwipeableKeyButton(
     val flickBubbleMenu = flick != null && longPressGridShape != null
     // 落点校准（见 [LetterTapCalibration]）：这套键盘参与、点按真能上屏、这颗键上又有字母时才建。
     // 开关、布局都在键盘那边判过了——它只在这套键盘用得上时提供指纹（[LocalTapFieldCalibration]）。
-    // 合并键（一个键帽两个字母）按第一个字母算：点按送出的就是它（键定义里合并键的代表字母），
-    // 判定用的几何也按位置去重、只留第一个字母（见 tapFieldRectsOf）；滑出的第二个字母走横滑那条路，
-    // 不经过这里，既不判也不记。拂动键、功能键照旧不接。
+    // 合并键（一个键帽两个字母）在键表里就是一颗键：代表字母是组里第一个，点按送出的就是它（十四键除外，
+    // 那边点按送整组）；滑出的第二个字母走横滑那条路，不经过这里，既不判也不记。拂动键、功能键照旧不接。
     val tapFieldFingerprint = LocalTapFieldCalibration.current
     val letterGroupText = letterGroup ?: ""
     val ownLetter = letterGroupText.firstOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
@@ -552,22 +551,16 @@ fun SwipeableKeyButton(
             letter = ownLetter,
             uppercase = letterGroupText.first().isUpperCase(),
             // 几何在按下时才取：按键落位、转屏、换布局都会改它，这层只管问它要现在那一份。
-            // 用 tapFieldKeys 而不是 snapshot：合并键也要在里面（它自己按位置去重）。
+            // 用 tapFieldKeys 而不是 snapshot：那里是一颗键一项（合并键也在里面，代表字母是组里第一个）。
             geometry = { letterGeometry?.tapFieldKeys().orEmpty() },
             // 判定要跟场里的数同一个单位（场按 dp 存），量出来的矩形是像素，这里给换算用的密度。
             pixelsPerDp = density.density,
             // Ctrl 组合键不是打字：按住符号键当 Ctrl 时点字母是发快捷键，不判也不记。
             ctrlHeld = { ctrlTargets?.ctrl == true },
             tap = tapOrCtrl,
-            // 改判后送出去的字串要和「点目标那颗键」一模一样：十四键的合并键不按 Shift 时送的是两个字母
-            // 连成的组（见 MergedLetterInput.tapValue），只发一个字母的话引擎收到的形态与正常点按不同。
-            // Shift 开着时合并键送的就是大写单字母，这里不代它拼组。
-            deliver = { sent ->
-                val group = if (LocalFourteenKeyLayout.current && sent.length == 1 && sent[0].isLowerCase())
-                    com.kingzcheung.xime.rime.MergedLetterInput.groups.firstOrNull { it.first() == sent[0] }
-                else null
-                onLetterSelection(group ?: sent)
-            },
+            // 改判后送出去什么由校准那边从键表里取（合并键送整组、单字母键送自己，见 [TapKey.send]），
+            // 这里只是一个「把这串字上屏」的口子。
+            deliver = onLetterSelection,
         )
     } else null
     val baseActions = if (flick != null) KeyGestureActions(

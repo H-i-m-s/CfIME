@@ -185,20 +185,22 @@ fun KeyboardLayout(
     // 自建合并键布局（a、s 合一个键）：合并键上的字母也登记位置，邻键表才齐、才交给引擎（14 键用自己固定的表，不在这里）。
     val spreadMergedKeys = !isAsciiMode && letterLayout?.mergedGroups?.isNotEmpty() == true &&
         uiState.inputProfile.layout != com.kingzcheung.xime.settings.InputLayout.MERGED14
+    // Shared physical frame and bottom-row spacing for 14/26 keys. The paired
+    // alphabet keys still occupy their own five-column rows inside that frame.
+    // （排在 geometry 前面：它在造几何时要告诉 LetterGeometry 合并键点按送整组。）
+    val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
     val geometry = remember(cfgVer, keyRows, neighborCorrection, doublePinyin, doublePinyinCorrection, uiState.currentSchemaId, splitKeyboard,
-        zhuyinNeighbors, spreadMergedKeys) {
+        zhuyinNeighbors, spreadMergedKeys, fourteenKey) {
         LetterGeometry({ encoded ->
             callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId,
                 com.kingzcheung.xime.keyboard.letterNeighborsForEngine(encoded, neighborCorrection, doublePinyin, doublePinyinCorrection))
-        }, if (zhuyinNeighbors) com.kingzcheung.xime.service.ZhuyinKeys.neighborGeometry else null, spreadMergedKeys)
+        }, if (zhuyinNeighbors) com.kingzcheung.xime.service.ZhuyinKeys.neighborGeometry else null, spreadMergedKeys,
+            mergedKeysSendGroup = fourteenKey)
     }
     DisposableEffect(geometry) {
         callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId, "")
         onDispose { }
     }
-    // Shared physical frame and bottom-row spacing for 14/26 keys. The paired
-    // alphabet keys still occupy their own five-column rows inside that frame.
-    val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
     // 逗号键分词（默认关）：中文全拼、双拼时标点键多一个 ' 角标，字母键角标里的 ' 打拼音时也是分词。
     val syllableSplit = syllableSplitActive(LocalKeyboardInputPreferences.current.syllableSplitKey, isAsciiMode, uiState.inputProfile)
     // 英文和西、德、法、意语：打单词时 Shift 键写 '，点一下打撇号（what's）；没在打词时照旧是 Shift。
@@ -819,7 +821,7 @@ fun KeyboardLayout(
     // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完
     // （见 LetterGeometry.place）。键宽、键高、分体、数字行这些偏好也会改矩形，而它们不改键盘区的外框，
     // 所以把当前这一份偏好整个当键：任一项变了就重算一版（只读设置时才变，不在按键路径上）。
-    // 用 tapFieldKeys 而不是 snapshot：合并键（十四键、十七键）也要进来，由 tapFieldRectsOf 按位置去重。
+    // 用 tapFieldKeys 而不是 snapshot：那里是一颗键一项（合并键也在里面，代表字母是组里第一个）。
     val tapFieldGeometry = if (tapFieldFingerprint == null) null else remember(
         tapFieldFingerprint, keyboardBounds, cfgVer, letterLayout, pixelsPerDp,
         LocalKeyboardInputPreferences.current,

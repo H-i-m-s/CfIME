@@ -14,19 +14,27 @@ import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
  * 都记进邻键表：同一个键上的字母距离为 0，不互为邻键；按偏到旁边的键照常纠。滑行的键位（[snapshot]）不变。
  * 14 键有自己固定的邻键表，不开。
  *
- * 合并键的矩形不管开不开这个都记下来：落点校准要用它（见 [tapFieldKeys]），而那份自己按位置去重、
- * 每颗键只留第一个字母。
+ * 落点校准用的是第三张表（[tapFieldKeys]）：一颗键一项，合并键只算一颗、代表字母是组里第一个。
+ * 三张表各管各的：邻键表要全部字母，滑行要单字母键，落点校准要「一颗键一个唯一位置」。
  */
 class LetterGeometry(
     private val publish: (String) -> Unit,
     private val spelling: SpellingKeyGeometry? = null,
     private val spreadMergedKeys: Boolean = false,
     private val glideSemicolon: Boolean = false,
+    /**
+     * 合并键点按送整组（十四键）还是只送代表字母（其余合并键布局）：落点校准的键表要记下
+     * 每颗键「送出的是什么」，改判到它时才能送出同一种东西（见 [TapKey.send]）。
+     */
+    private val mergedKeysSendGroup: Boolean = false,
 ) {
     private val keys = mutableMapOf<Char, LetterKeyRect>()
     private var semicolon: LetterKeyRect? = null
     private val spellingKeys = mutableMapOf<Char, LetterKeyRect>()
     private val mergedKeys = mutableMapOf<Char, LetterKeyRect>()
+
+    /** 落点校准的键表：代表字母 → 这颗键。合并键只占一项，第二个字母从不进来。 */
+    private val tapKeys = LinkedHashMap<Char, TapKey>()
 
     /** [group]：这个键上的字母（合并键是整组，如 "as"），没有时按 [text]。 */
     fun place(text: String, rect: Rect, group: String? = null) {
@@ -45,31 +53,37 @@ class LetterGeometry(
         val key = text.lowercase().singleOrNull()?.takeIf { it in 'a'..'z' }
         if (key != null) {
             if (keys.put(key, measured) != measured) publishNeighbors()
+            // 单字母键：自己就是一颗键，点按送它自己。
+            tapKeys[key] = TapKey(key, measured, key.toString())
             return
         }
-        // 合并键（一个键帽两个字母）：两颗字母共用一个矩形。邻键表要不要算它们看 [spreadMergedKeys]——
-        // 十四键、十七键在引擎里有自己固定的表，把它们交上去会把它覆盖掉；落点校准则总要它们（按位置去重）。
+        // 合并键（一个键帽两个字母）：两颗字母共用一个矩形。
         val letters = group?.lowercase()?.takeIf { it.length > 1 && it.all { c -> c in 'a'..'z' } } ?: return
+        // 落点校准这边它就是一颗键：代表字母是组里第一个，第二个字母根本不进这张表。
+        tapKeys[letters[0]] = TapKey(
+            letter = letters[0],
+            rect = measured,
+            send = if (mergedKeysSendGroup) letters else letters.take(1),
+        )
+        // 邻键表只在自建合并键布局上要合并键的字母：十四键、十七键在引擎里有自己固定的表，交上去会把它覆盖掉。
+        if (!spreadMergedKeys) return
         var merged = false
         for (letter in letters) if (mergedKeys.put(letter, measured) != measured) merged = true
-        if (merged && spreadMergedKeys) publishNeighbors()
+        if (merged) publishNeighbors()
     }
 
-    private fun publishNeighbors() = publish(
-        encodeLetterNeighbors(if (spreadMergedKeys && mergedKeys.isNotEmpty()) mergedKeys + keys else keys)
-    )
+    private fun publishNeighbors() = publish(encodeLetterNeighbors(if (mergedKeys.isEmpty()) keys else mergedKeys + keys))
 
     /** 当前各字母键的根坐标矩形（滑行识别用）。 */
     fun snapshot(): Map<Char, LetterKeyRect> =
         semicolon?.takeIf { keys.size == 26 }?.let { keys + (';' to it) } ?: keys.toMap()
 
     /**
-     * 落点校准用的字母键矩形：单字母键，加上合并键上的字母（两颗字母共用一个矩形，由调用侧按位置去重，
-     * 只留第一个字母——见 tapFieldRectsOf）。
+     * 落点校准的键表：一颗键一项（代表字母、矩形、它送出的是什么）。合并键只算一颗，第二个字母不在这里。
      *
      * 与 [snapshot] 分开：滑行认的是单字母键的位置，把合并键加进去会改变它认到的键位；邻键表也是。
      */
-    fun tapFieldKeys(): Map<Char, LetterKeyRect> = if (mergedKeys.isEmpty()) keys.toMap() else keys + mergedKeys
+    fun tapFieldKeys(): List<TapKey> = tapKeys.values.toList()
 }
 
 val LocalLetterGeometry = staticCompositionLocalOf<LetterGeometry?> { null }

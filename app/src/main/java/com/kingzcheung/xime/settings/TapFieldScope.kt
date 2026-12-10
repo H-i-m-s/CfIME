@@ -10,7 +10,7 @@ import com.kingzcheung.xime.tapmodel.tapLayoutId
  * 两处对「哪套键盘算数」只能有一种说法，否则一边接上了按键、另一边说这套不支持。
  *
  * 十四键、十七键是合并键布局（一个键帽两个字母），它们能算进来的依据是判定那条前提仍然成立：
- * 判定用的几何里每颗键只留第一个字母（见 [com.kingzcheung.xime.ui.keyboard.tapFieldRectsOf]），
+ * 落点校准的键表里一颗键一项、只留代表字母（见 [com.kingzcheung.xime.ui.keyboard.TapKey]），
  * 于是又是一颗键一个字母、一个位置，比较分得出胜负。十四键的双拼版本是声韵不是字母，不接；
  * 十八键、乱序十七各有自己的键位，不在这一单；九键、英文、手写、自建合并键布局也都不接。
  *

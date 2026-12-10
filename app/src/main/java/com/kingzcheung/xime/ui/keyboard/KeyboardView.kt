@@ -2969,10 +2969,15 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             val letterHandwriting = keyboardHandwritingActive.value &&
                                 (latestKeyboardState.value is KeyboardLayoutState.Chinese || latestKeyboardState.value is KeyboardLayoutState.English)
                             // 有没确认的手写时删除键归手写：一次摘掉一个已认出的字，摘空以后同一次按下不再删正文。
-                            val swallowed = letterHandwriting && key == "delete" && handwritingDelete.backspace()
+                            val isDelete = key == "delete"
+                            val swallowed = letterHandwriting && isDelete && handwritingDelete.backspace()
                             if (KeyboardHandwritingTrace.ENABLED) {
                                 KeyboardHandwritingTrace.key(
                                     category = handwritingKeyCategory(key),
+                                    // 类别是按键名分的，实测里删除键的位置被记成了字母，所以再把两个名字单独标出来。
+                                    // 只回答「是不是这两个」，键名本身不写进日志。
+                                    isDelete = isDelete,
+                                    isBackspace = key == "backspace",
                                     handwriting = letterHandwriting,
                                     pending = handwritingPending.size,
                                     drawn = handwritingCandidatesState.value.size,

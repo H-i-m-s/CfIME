@@ -45,7 +45,15 @@ internal object KeyboardHandwritingTrace {
         handwritingSource: Boolean,
     ) = Unit
 
-    fun key(category: String, handwriting: Boolean, pending: Int, drawn: Int, swallowed: Boolean) = Unit
+    fun key(
+        category: String,
+        isDelete: Boolean,
+        isBackspace: Boolean,
+        handwriting: Boolean,
+        pending: Int,
+        drawn: Int,
+        swallowed: Boolean,
+    ) = Unit
 
     fun clear(reason: String, candidates: Int) = Unit
 

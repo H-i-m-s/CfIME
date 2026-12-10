@@ -24,8 +24,11 @@ import kotlin.concurrent.withLock
  * 4. 本类不读 Compose 状态：入参都是调用点已经算好的局部值，不给组合函数加订阅、不改重组行为。
  *
  * 记录策略：内存里常驻一个 [RING] 条的环形缓冲，平时只进缓冲。一次键盘手写会话开始时把缓冲里
- * 还没交出去的那一段交给写线程（这样能看到手写开始之前的组合状态），之后继续追加，
- * 会话结束后再跟 [TAIL_MS] 毫秒停止写盘；这期间再开一次会话会取消停止，沿用同一条流。
+ * 还没交出去的那一段交给写线程（这样能看到手写开始之前的组合状态），之后继续追加。
+ *
+ * 记录窗口的范围是「会话进行中，或者会话结束后 [TAIL_MS] 毫秒以内」：会话结束只设截止时刻，
+ * 窗口照旧开着，尾巴上那几秒里按的删除键、看的候选栏都要记下来；到点才由写线程 flush、关文件、
+ * 把窗口复位。这期间再开一次会话会取消截止时刻，沿用同一条流。
  *
  * 文件写在 [FileLogger] 管理的那本日志目录下，单独一个 [FILE_NAME]，不混进现有日志。
  */
@@ -40,8 +43,8 @@ internal object KeyboardHandwritingTrace {
     /** 环形缓冲条数。 */
     private const val RING = 300
 
-    /** 会话结束后再记这么久就停止写盘（缓冲照常留）。 */
-    private const val TAIL_MS = 3000L
+    /** 会话结束后再记这么久就停止写盘（留出看候选栏、按删除键的时间）。 */
+    private const val TAIL_MS = 8000L
 
     /** 本文件超过这么大就在下次开写时清掉重来：诊断文件不需要保留历史。 */
     private const val MAX_FILE_BYTES = 2L * 1024 * 1024
@@ -65,12 +68,15 @@ internal object KeyboardHandwritingTrace {
     private var seq = 0L
     private var queuedSeq = 0L
 
-    /** 记录窗口是否打开。窗口外只进环形缓冲，不写盘、不刷 logcat（那条路是打字热路径）。 */
-    @Volatile
-    private var windowOpen = false
+    /**
+     * 会话是否进行中（起笔到识别落地）。窗口是「会话进行中，或者还没到 [deadlineMs]」，
+     * 两个条件任一成立就记：尾巴那几秒里的事件正是要看的，不能一抬手就断。
+     * 窗口外只进环形缓冲，不写盘、不刷 logcat（那条路是打字热路径）。
+     */
+    private var sessionActive = false
 
-    /** 窗口关闭后到这个时刻（[SystemClock.elapsedRealtime]）就关文件；0 表示不关。 */
-    private var closeAtMs = 0L
+    /** 会话结束后记到这个时刻（[SystemClock.elapsedRealtime]）；0 表示没有截止时刻。 */
+    private var deadlineMs = 0L
 
     /** 写线程，懒启动一次，之后一直活着等活干（daemon）。 */
     private var writer: Thread? = null
@@ -100,9 +106,10 @@ internal object KeyboardHandwritingTrace {
 
     fun sessionEnd(reason: String, strokes: Int) {
         record("session", "event=end reason=$reason strokes=$strokes")
+        // 只设截止时刻，不关窗口：尾巴上那几秒里按的删除键、看的候选栏都要记下来。
         lock.withLock {
-            windowOpen = false
-            closeAtMs = SystemClock.elapsedRealtime() + TAIL_MS
+            sessionActive = false
+            deadlineMs = SystemClock.elapsedRealtime() + TAIL_MS
             signal.signalAll()
         }
     }
@@ -177,10 +184,23 @@ internal object KeyboardHandwritingTrace {
     }
 
     // ---- 9. 按键 ----
-    fun key(category: String, handwriting: Boolean, pending: Int, drawn: Int, swallowed: Boolean) {
+    /**
+     * [isDelete] / [isBackspace] 只回答「这个键名是不是这两个」，不把键名本身写进来：
+     * 字母键的名字就是用户按的字。
+     */
+    fun key(
+        category: String,
+        isDelete: Boolean,
+        isBackspace: Boolean,
+        handwriting: Boolean,
+        pending: Int,
+        drawn: Int,
+        swallowed: Boolean,
+    ) {
         record(
             "key",
-            "cat=$category hw=${flag(handwriting)} phase=$lastPhase pending=$pending " +
+            "cat=$category isDelete=${flag(isDelete)} isBackspace=${flag(isBackspace)} " +
+                "hw=${flag(handwriting)} phase=$lastPhase pending=$pending " +
                 "drawn=$drawn swallowed=${flag(swallowed)}"
         )
     }
@@ -204,33 +224,38 @@ internal object KeyboardHandwritingTrace {
     /**
      * 追加一行。调用线程上只做三件事：进环形缓冲、进待写队列、唤醒写线程——没有文件操作。
      *
-     * 窗口外不写盘也不刷 logcat：那条路是打字热路径，一次按键会进来三四次。
+     * 窗口“开着”指「会话进行中，或者还没到截止时刻」；窗口外只进环形缓冲，不写盘也不刷 logcat。
      */
     private fun record(event: String, fields: String) {
         if (!ENABLED) return
-        val line = "+" + (SystemClock.elapsedRealtime() - startAt) + " " + event + " " + fields
-        if (windowOpen) Log.i(TAG, line)
+        val now = SystemClock.elapsedRealtime()
+        val line = "+" + (now - startAt) + " " + event + " " + fields
+        var open = false
         lock.withLock {
             seq++
             ring.addLast(line)
             while (ring.size > RING) ring.removeFirst()
-            if (!windowOpen) return
-            pending.addLast(line)
-            queuedSeq = seq
-            signal.signalAll()
+            // 判定与入队在同一把锁里，免得截止时刻刚好跨过去时进出不一致。
+            open = sessionActive || (deadlineMs != 0L && now < deadlineMs)
+            if (open) {
+                pending.addLast(line)
+                queuedSeq = seq
+                signal.signalAll()
+            }
         }
+        if (open) Log.i(TAG, line)
     }
 
     /**
-     * 会话开始：打开记录窗口，把环形缓冲里还没交出去的那一段放进待写队列。
+     * 会话开始：把环形缓冲里还没交出去的那一段放进待写队列。
      *
      * 只在内存里搬字符串，调用线程立即返回；文件由写线程打开。
      */
     private fun openWindow() {
         lock.withLock {
-            if (windowOpen) return
-            windowOpen = true
-            closeAtMs = 0L
+            if (sessionActive) return
+            sessionActive = true
+            deadlineMs = 0L
             // 环形缓冲末尾 unqueued 条是还没交出去的；更早的已经在上一轮写过了。
             val unqueued = (seq - queuedSeq).coerceAtMost(ring.size.toLong()).toInt()
             for (index in ring.size - unqueued until ring.size) pending.addLast(ring[index])
@@ -248,7 +273,8 @@ internal object KeyboardHandwritingTrace {
     /**
      * 写线程：整批取走待写队列，一次 write、一次 flush。
      *
-     * 文件在这里打开、在这里关闭。锁只在取行与判断截止时刻时短暂持有，写盘全程在锁外。
+     * 文件在这里打开、在这里关闭；尾巴的截止时刻到了也由它收尾（flush、关文件、复位窗口）。
+     * 锁只在取行与判断截止时刻时短暂持有，写盘全程在锁外。
      */
     private fun writerLoop() {
         var out: OutputStreamWriter? = null
@@ -259,13 +285,15 @@ internal object KeyboardHandwritingTrace {
             batch.clear()
             lock.withLock {
                 if (pending.isEmpty()) {
-                    val deadline = closeAtMs
+                    val deadline = deadlineMs
                     if (deadline == 0L) {
                         waitMs = -1L
                     } else {
                         val left = deadline - SystemClock.elapsedRealtime()
                         if (left <= 0L) {
-                            closeAtMs = 0L
+                            // 尾巴也走完了：窗口与截止时刻一起复位，下一轮重新从会话开始算。
+                            deadlineMs = 0L
+                            sessionActive = false
                             close = out != null
                         } else {
                             waitMs = left

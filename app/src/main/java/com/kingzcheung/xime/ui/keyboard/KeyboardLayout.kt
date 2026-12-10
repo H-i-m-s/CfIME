@@ -189,13 +189,16 @@ fun KeyboardLayout(
     // alphabet keys still occupy their own five-column rows inside that frame.
     // （排在 geometry 前面：它在造几何时要告诉 LetterGeometry 合并键点按送整组。）
     val fourteenKey = !isAsciiMode && uiState.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14
+    // 落点校准的位置号：来自布局的行（见 tapFieldPositions），必须与键表一起换——否则表上的号对不上这颗键。
+    // 用 keyRows（拆开合并键、分体拆半之前的那一份）：分体拆开的那两颗在布局里仍然是一个组、一个号。
+    val tapFieldPositions = remember(keyRows) { com.kingzcheung.xime.tapmodel.tapFieldPositions(keyRows) }
     val geometry = remember(cfgVer, keyRows, neighborCorrection, doublePinyin, doublePinyinCorrection, uiState.currentSchemaId, splitKeyboard,
         zhuyinNeighbors, spreadMergedKeys, fourteenKey) {
         LetterGeometry({ encoded ->
             callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId,
                 com.kingzcheung.xime.keyboard.letterNeighborsForEngine(encoded, neighborCorrection, doublePinyin, doublePinyinCorrection))
         }, if (zhuyinNeighbors) com.kingzcheung.xime.service.ZhuyinKeys.neighborGeometry else null, spreadMergedKeys,
-            mergedKeysSendGroup = fourteenKey)
+            mergedKeysSendGroup = fourteenKey, tapPositions = tapFieldPositions)
     }
     DisposableEffect(geometry) {
         callbacks.onLetterNeighbors?.invoke(uiState.currentSchemaId, "")
@@ -829,9 +832,16 @@ fun KeyboardLayout(
         tapFieldGeometryOf(geometry.tapFieldKeys(), pixelsPerDp, nextTapFieldLayoutVersion())
     }
     // 这套键盘换了（转屏、切方案、改布局、开关动了）就换一套数据；指纹为 null 时不读盘、不存盘，整套零开销。
-    LaunchedEffect(tapFieldFingerprint, tapFieldGeometry) {
+    // 槽位数（26/14/17）与键表的「字母 → 位置号」一起送进去：存盘按槽位数认那一节，删除键报上来的字母
+    // 要靠后者换回位置号（见 TapOffsetLearning.noteDeleted）。
+    LaunchedEffect(tapFieldFingerprint, tapFieldGeometry, geometry) {
         com.kingzcheung.xime.tapmodel.TapOffsetLearning.use(
-            context.applicationContext.filesDir, tapFieldFingerprint, tapFieldGeometry)
+            context.applicationContext.filesDir,
+            tapFieldFingerprint,
+            com.kingzcheung.xime.settings.tapFieldSlots(tapFieldProfile),
+            tapFieldGeometry,
+            geometry.letterPositions(),
+        )
     }
     // 「影响范围」是偏好，模型活在进程内存里：每次接上这套键盘时把上次调好的值告诉它一次（与模型上的一样就
     // 不重算，见 TapOffsetLearning.setFieldPower）。面板改了它也是直接改模型，不必等到下一次布局。

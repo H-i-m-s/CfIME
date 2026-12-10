@@ -58,6 +58,17 @@ class TapFieldScopeTest {
         assertEquals(3, roots.toSet().size)
     }
 
+    /** 位置数：二十六键 26 个、十四键 14 个、十七键 17 个；不接的形态一个位置也没有。 */
+    @Test
+    fun slotCountFollowsTheKeyboard() {
+        assertEquals(26, tapFieldSlots(profile()))
+        assertEquals(26, tapFieldSlots(profile(scheme = InputScheme.DOUBLE_PINYIN)))
+        assertEquals(26, tapFieldSlots(profile(language = InputLanguage.ENGLISH, scheme = InputScheme.DIRECT)))
+        assertEquals(14, tapFieldSlots(profile(layout = InputLayout.MERGED14)))
+        assertEquals(17, tapFieldSlots(profile(layout = InputLayout.MERGED17)))
+        assertEquals(0, tapFieldSlots(profile(layout = InputLayout.T9)))
+    }
+
     /** 九键、手写（含英文手写）、笔画、日文假名、数字键盘，以及十八键、乱序十七、自建合并键布局，都不接。 */
     @Test
     fun otherKeyboardsHaveNoRoot() {

@@ -20,8 +20,8 @@ class TapFieldGeometry(
      * 判定侧拿它跟当前布局比，对不上就不用这张场：坐标一样时不一定是同一颗键。
      */
     val layoutVersion: Int,
-    /** 各字母键的矩形（同一种长度单位，左上角加宽、高）。 */
-    keys: Map<Char, LetterKeyRect>,
+    /** 各键的矩形（同一种长度单位，左上角加宽、高），按位置号排（见 [TapOffsetData]）。 */
+    keys: Map<Int, LetterKeyRect>,
     /** 键盘区左边界。 */
     val left: Float,
     /** 键盘区上边界。 */
@@ -32,7 +32,7 @@ class TapFieldGeometry(
     val bottom: Float,
 ) {
     /** 拷一份：量布局的一方之后复用或清空自己那张表，不该把已经存下来的几何改掉。 */
-    val rects: Map<Char, LetterKeyRect> = LinkedHashMap(keys)
+    val rects: Map<Int, LetterKeyRect> = LinkedHashMap(keys)
 
     init {
         // 四条边只要有一项不是有限数，格中心就可能是 NaN；退化的矩形一个格都切不出来。
@@ -41,11 +41,12 @@ class TapFieldGeometry(
         }
         require(right > left && bottom > top) { "键盘区: $left, $top, $right, $bottom" }
         // 空表不是一套几何，是量布局失败了：照它算出来的场处处为零，看起来像在工作，其实什么都没学。
-        require(this.rects.isNotEmpty()) { "没有字母键" }
-        for ((letter, rect) in this.rects) {
-            // 不在 a-z 的键没有偏移可学；量不全的矩形换算不出中心与宽高，光栅化会直接把它判坏。
-            require(letter in 'a'..'z') { "letter: $letter" }
-            require(rect.measurable) { "键 $letter: ${rect.x}, ${rect.y}, ${rect.width}, ${rect.height}" }
+        require(this.rects.isNotEmpty()) { "没有键" }
+        for ((position, rect) in this.rects) {
+            // 位置号从 0 开始，负数说明量布局那边把下标算错了。
+            require(position >= 0) { "position: $position" }
+            // 量不全的矩形换算不出中心与宽高，光栅化会直接把它判坏。
+            require(rect.measurable) { "位置 $position: ${rect.x}, ${rect.y}, ${rect.width}, ${rect.height}" }
         }
     }
 }

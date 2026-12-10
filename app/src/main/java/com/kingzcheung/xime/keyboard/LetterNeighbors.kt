@@ -46,7 +46,7 @@ fun keyDistance(a: LetterKeyRect, b: LetterKeyRect): Float {
  * 取 1.3 把正上下与斜对角都算进来，把隔着一颗键、隔着一排的都挡在外面。
  *
  * 邻键表（[encodeKeyNeighbors]）与「删掉重打」认的相邻
- * （[com.kingzcheung.xime.tapmodel.lettersAdjacent]）共用这一个数，两边对「隔壁是哪颗」不会有两套说法。
+ * （[com.kingzcheung.xime.tapmodel.positionsAdjacent]）共用这一个数，两边对「隔壁是哪颗」不会有两套说法。
  */
 internal const val NEIGHBOR_DISTANCE = 1.3f
 

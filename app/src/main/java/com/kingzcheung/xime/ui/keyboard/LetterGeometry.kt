@@ -16,6 +16,9 @@ import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
  *
  * 落点校准用的是第三张表（[tapFieldKeys]）：一颗键一项，合并键只算一颗、代表字母是组里第一个。
  * 三张表各管各的：邻键表要全部字母，滑行要单字母键，落点校准要「一颗键一个唯一位置」。
+ *
+ * 落点校准那张表按位置号（[TapKey.position]）排，号不是这里数的，是布局的行给的（见 [tapPositions]）：
+ * 测量回调的先后随重建变，拿它编号的话同一颗键下次就会拿到另一个号。
  */
 class LetterGeometry(
     private val publish: (String) -> Unit,
@@ -27,14 +30,19 @@ class LetterGeometry(
      * 每颗键「送出的是什么」，改判到它时才能送出同一种东西（见 [TapKey.send]）。
      */
     private val mergedKeysSendGroup: Boolean = false,
+    /**
+     * 布局的行给的位置号（代表字母 → 位置号，见 [com.kingzcheung.xime.tapmodel.tapFieldPositions]）。
+     * 里面没有的字母不进落点校准那张表，也不占号。
+     */
+    private val tapPositions: Map<Char, Int> = emptyMap(),
 ) {
     private val keys = mutableMapOf<Char, LetterKeyRect>()
     private var semicolon: LetterKeyRect? = null
     private val spellingKeys = mutableMapOf<Char, LetterKeyRect>()
     private val mergedKeys = mutableMapOf<Char, LetterKeyRect>()
 
-    /** 落点校准的键表：代表字母 → 这颗键。合并键只占一项，第二个字母从不进来。 */
-    private val tapKeys = LinkedHashMap<Char, TapKey>()
+    /** 落点校准的键表：位置号 → 这颗键。合并键只占一项，第二个字母从不进来。 */
+    private val tapKeys = LinkedHashMap<Int, TapKey>()
 
     /** [group]：这个键上的字母（合并键是整组，如 "as"），没有时按 [text]。 */
     fun place(text: String, rect: Rect, group: String? = null) {
@@ -53,18 +61,21 @@ class LetterGeometry(
         val key = text.lowercase().singleOrNull()?.takeIf { it in 'a'..'z' }
         if (key != null) {
             if (keys.put(key, measured) != measured) publishNeighbors()
-            // 单字母键：自己就是一颗键，点按送它自己。
-            tapKeys[key] = TapKey(key, measured, key.toString())
+            // 单字母键：自己就是一颗键，点按送它自己。布局没给它号的话就不进表（不判也不记）。
+            tapPositions[key]?.let { tapKeys[it] = TapKey(it, key, measured, key.toString()) }
             return
         }
         // 合并键（一个键帽两个字母）：两颗字母共用一个矩形。
         val letters = group?.lowercase()?.takeIf { it.length > 1 && it.all { c -> c in 'a'..'z' } } ?: return
         // 落点校准这边它就是一颗键：代表字母是组里第一个，第二个字母根本不进这张表。
-        tapKeys[letters[0]] = TapKey(
-            letter = letters[0],
-            rect = measured,
-            send = if (mergedKeysSendGroup) letters else letters.take(1),
-        )
+        tapPositions[letters[0]]?.let { position ->
+            tapKeys[position] = TapKey(
+                position = position,
+                letter = letters[0],
+                rect = measured,
+                send = if (mergedKeysSendGroup) letters else letters.take(1),
+            )
+        }
         // 邻键表只在自建合并键布局上要合并键的字母：十四键、十七键在引擎里有自己固定的表，交上去会把它覆盖掉。
         if (!spreadMergedKeys) return
         var merged = false
@@ -79,11 +90,19 @@ class LetterGeometry(
         semicolon?.takeIf { keys.size == 26 }?.let { keys + (';' to it) } ?: keys.toMap()
 
     /**
-     * 落点校准的键表：一颗键一项（代表字母、矩形、它送出的是什么）。合并键只算一颗，第二个字母不在这里。
+     * 落点校准的键表：一颗键一项（位置号、代表字母、矩形、它送出的是什么）。合并键只算一颗，第二个字母不在这里。
      *
      * 与 [snapshot] 分开：滑行认的是单字母键的位置，把合并键加进去会改变它认到的键位；邻键表也是。
      */
     fun tapFieldKeys(): List<TapKey> = tapKeys.values.toList()
+
+    /**
+     * 键表上的「代表字母 → 位置号」：删除键报上来的是字母，而短历史只认位置号，中间靠这张表换算。
+     *
+     * 与 [tapPositions] 不同：那张是布局给的（包含几何里还没量出来的键），这张只包含真的量到了、
+     * 进了落点校准键表的键——没量到的键本来就不参与，删掉它也不该算。
+     */
+    fun letterPositions(): Map<Char, Int> = tapKeys.values.associate { it.letter to it.position }
 }
 
 val LocalLetterGeometry = staticCompositionLocalOf<LetterGeometry?> { null }

@@ -13,8 +13,8 @@ import kotlin.math.pow
  * 否则窄键与宽键会按同一个像素量平移，宽键上的习惯偏移被放大成一个键帽。
  */
 data class TapFieldKey(
-    /** a-z 中的一个。计算里用不到它，只用它把列表排成确定的顺序（理由见 [rasterizeTapField]）。 */
-    val letter: Char,
+    /** 这颗键在这套布局里的位置号（见 [TapOffsetData]）。计算里用不到它，只用它把列表排成确定的顺序（理由见 [rasterizeTapField]）。 */
+    val position: Int,
     /** 键中心横坐标（dp，键盘根坐标）。 */
     val centerX: Float,
     /** 键中心纵坐标（dp，键盘根坐标）。 */
@@ -58,7 +58,7 @@ data class TapFieldKey(
  * 纯函数：不读快照、不碰存盘、不加锁、不建线程、不分配除了结果以外的东西，电脑上能直接测。
  * 一次调用要对每格数过每颗键（带一次求幂），所以它只在后台的结算节奏上跑，按键线程只查表。
  *
- * 键按字母排一遍再算：权重和是浮点加法，累加顺序不同会带来末位差异，同一份输入换个列表顺序
+ * 键按位置号排一遍再算：权重和是浮点加法，累加顺序不同会带来末位差异，同一份输入换个列表顺序
  * 却得到两张不完全一样的表，排查起来没有尽头；排完也让「最近的键」在距离相同时有确定的胜者。
  */
 fun rasterizeTapField(
@@ -67,7 +67,7 @@ fun rasterizeTapField(
      * 这里不校验也不使用它，任一个整数都行。
      */
     layoutVersion: Int,
-    /** 参与计算的键。只认 a-z、不重复，宽高必须是有限的正数，见 [requireKeyUsable]。 */
+    /** 参与计算的键。位置号不重复且非负，宽高必须是有限的正数，见 [requireKeyUsable]。 */
     keys: List<TapFieldKey>,
     /** 键盘区左边界（dp，键盘根坐标）。 */
     left: Float,
@@ -90,8 +90,8 @@ fun rasterizeTapField(
     require(spacing.isFinite() && spacing > 0f) { "spacing: $spacing" }
     require(power.isFinite() && power > 0f) { "power: $power" }
     for (key in keys) requireKeyUsable(key)
-    // 同一个字母给两遍等于把它的权重算两倍，排序后也会撞在一起，那不是「两颗键」而是一份错数据。
-    require(keys.distinctBy { it.letter }.size == keys.size) { "键列表里有重复的字母" }
+    // 同一个位置给两遍等于把它的权重算两倍，排序后也会撞在一起，那不是「两颗键」而是一份错数据。
+    require(keys.distinctBy { it.position }.size == keys.size) { "键列表里有重复的位置号" }
 
     val columns = cellsAcross(right - left, spacing)
     val rows = cellsAcross(bottom - top, spacing)
@@ -102,7 +102,7 @@ fun rasterizeTapField(
     val xs = FloatArray(cells.toInt())
     val ys = FloatArray(cells.toInt())
 
-    val sorted = keys.sortedBy { it.letter }
+    val sorted = keys.sortedBy { it.position }
     val count = sorted.size
     // 每颗键的换算只做一遍，格循环里只查这几个数组：位移、典型落点、两轴的限幅都跟格无关。
     val shiftX = FloatArray(count)
@@ -174,9 +174,9 @@ private fun cellsAcross(extent: Float, spacing: Float): Int {
     return count.toInt()
 }
 
-/** 一颗键的参数能不能用来算：不在 a-z、任何一项不是有限数、宽高不是正数，都直接拒掉。 */
+/** 一颗键的参数能不能用来算：位置号不是负数、任何一项不是有限数、宽高不是正数，都直接拒掉。 */
 private fun requireKeyUsable(key: TapFieldKey) {
-    require(key.letter in 'a'..'z') { "letter: ${key.letter}" }
+    require(key.position >= 0) { "position: ${key.position}" }
     require(key.centerX.isFinite() && key.centerY.isFinite()) { "中心: ${key.centerX}, ${key.centerY}" }
     require(key.width.isFinite() && key.width > 0f && key.height.isFinite() && key.height > 0f) {
         "键宽高: ${key.width}, ${key.height}"

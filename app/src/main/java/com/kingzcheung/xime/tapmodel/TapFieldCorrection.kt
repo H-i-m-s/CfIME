@@ -5,47 +5,49 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * 一次点按要不要改判成旁边的键，按位移场判定：返回 null 表示不改判，否则是应当改判成的字母。
+ * 一次点按要不要改判成旁边的键，按位移场判定：返回 null 表示不改判，否则是应当改判成的位置号。
  *
  * 这是「按位移场」这一套的判定入口，与 [correctTap] 那套按键挑方向、比两颗键的「期望中心」不同：
  * 这里不再假定手指是往左右还是往上下去了，也不看单颗键学到的偏移，而是把落点按场挪一下，
  * 再在挪过之后的位置上找最近的键。于是斜着落的、四颗键交界处的、宽窄不一的键都走同一条路，
  * 判定结果只取决于「挪完以后离谁近」这一件事。
  *
- * [key] 是按下的那颗键的字母，[x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0），
- * [rects] 是各字母键的矩形（键盘根坐标），[field] 是当前这张位移场（可以直接为空），
+ * [key] 是按下的那颗键的位置号（见 [TapOffsetData]），[x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0），
+ * [rects] 是各键的矩形，按位置号排（键盘根坐标），[field] 是当前这张位移场（可以直接为空），
  * [layoutVersion] 是当前布局的版本号，[band]、[margin] 是腹地半径与领先量（都以键宽为 1），
  * [enabled] 是开关。
  *
+ * 位置号而不是字母：判定只回答「这一下是哪颗键」，与键帽上印着哪个字母无关；字母到最后一刻才用（见按键侧那张表）。
+ *
  * 纯函数：不读快照、不碰存盘、不加锁、不建线程，一次调用除了返回值不建对象，
- * 遍历只发生在几何里的字母上（最多 26 个）。场里的数在后台算好了（[rasterizeTapField]），
+ * 遍历只发生在几何里的键上（最多 26 颗）。场里的大数在后台算好了（[rasterizeTapField]），
  * 这里只做一次双线性插值和一圈距离计算。
  *
  * 依次是：
- * 1. 开关关着、不是 a-z 的字母键、几何里取不到这颗键、几何量不全，都不改；
+ * 1. 开关关着、几何里取不到这颗键、几何量不全，都不改；
  * 2. 两根轴的落点偏差都不到 [band]，就还在键心附近的腹地，不改；
  * 3. 场为空、或者场的布局版本与当前不符，不改——这等于退回纯几何，而纯几何不偏不倚就是不改；
  * 4. 落点换算成键盘根坐标；
  * 5. 在这一点上插出修正量；
  * 6. 落点减去修正量，得到「手指本来想按的位置」；
- * 7. 在这个位置上找最近的字母键，距离按键自己的宽、高归一化；
+ * 7. 在这个位置上找最近的一颗键，距离按键自己的宽、高归一化；
  * 8. 最近的还是按下的那颗，不改；
  * 9. 最近键要近出 [margin] 才改判；
  * 10. 两者距离完全相等时算分不出胜负，不改。
  */
 fun correctTapByField(
-    key: Char,
+    key: Int,
     x: Float,
     y: Float,
-    rects: Map<Char, LetterKeyRect>,
+    rects: Map<Int, LetterKeyRect>,
     field: TapField?,
     layoutVersion: Int,
     band: Float,
     margin: Float,
     enabled: Boolean,
-): Char? {
-    // 空格、标点、数字这些键没有左右邻键可言，也没有自己的偏移，一概不动。
-    if (!enabled || key < 'a' || key > 'z') return null
+): Int? {
+    // 开关关着就什么都不动；位置号本身是调用方给的，不必像字母那样先校验范围。
+    if (!enabled) return null
     val cur = rects[key] ?: return null
     if (!cur.measurable) return null
 
@@ -101,13 +103,13 @@ fun correctTapByField(
     var nearest = key
     var nearestDistance = Float.MAX_VALUE
     // 距离完全相等时谁都不算赢：Map 的迭代顺序由实现决定，靠顺序取胜会让同一份输入在同一台设备上
-    // 都可能给出不同的字母，而这种差别事后没法复现。
+    // 都可能给出不同的结果，而这种差别事后没法复现。
     var tied = false
-    for ((letter, rect) in rects) {
-        if (letter < 'a' || letter > 'z' || !rect.measurable) continue
+    for ((position, rect) in rects) {
+        if (!rect.measurable) continue
         val distance = normalizedDistance(movedX, movedY, rect)
         if (distance < nearestDistance) {
-            nearest = letter
+            nearest = position
             nearestDistance = distance
             tied = false
         } else if (distance == nearestDistance) {
@@ -118,7 +120,7 @@ fun correctTapByField(
     // 挪过之后还是按下的这颗，没什么可改的。
     if (nearest == key) return null
     // 领先量用的是同一把尺子（归一化距离）：只近一点点不算数，统计噪声不至于把正常的按键
-    // 翻成别的字母。
+    // 翻成别的键。
     return if (normalizedDistance(movedX, movedY, cur) - nearestDistance > margin) nearest else null
 }
 

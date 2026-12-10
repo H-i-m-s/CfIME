@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 负反馈（删掉重打）：只记正样本时，判错会自我强化——f 被判成 g，那一下的落点就记进 g 名下，g 的地盘
  * 下次更大。能把这种错误拉回来的只有用户自己的动作：删掉、重打成另一颗。所以最近几次出字留着短历史，
  * 删除键删掉的正好是最新那一条、而紧接着打的是键盘上相邻的另一颗时，就把原来那一下的落点换算到新键上
- * 记成它的样本（[TapOffsetModel.recordNegative]）。判据与换算都在 [lettersAdjacent]、[offsetInKey]。
+ * 记成它的样本（[TapOffsetModel.recordNegative]）。判据与换算都在 [positionsAdjacent]、[offsetInKey]。
  *
  * 线程分工：
  * - [use]、[fix]、[record]、[noteDeleted] 在组合与按键线程上（主线程）；短历史与「待对上」只在这些地方
@@ -45,7 +45,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 面板（设置里的「查看学习情况」）看的是 [panel]：模型刚发布的场快照（偏移、场、每颗键的样本数、几个计数、
  * 幂次）。结算、装载、清除、改幂次之后各自在后台线上换一份新的；面板不需要锁，也不去碰只在结算线程上
- * 读的 `samples(Char)`。
+ * 读的 `samples(position)`。
+ *
+ * 键按位置号（见 [TapOffsetData]）说话，字母只在一头一尾：带字进来时要靠 [letterPositions] 把「删掉的是哪个
+ * 字母」换算成位置，改判出去时再由按键侧那张键表查这个位置印的是什么。
  */
 internal object TapOffsetLearning {
     private const val TAG = "CYTAP"
@@ -83,6 +86,20 @@ internal object TapOffsetLearning {
     @Volatile
     private var layoutVersion = TapFieldSnapshot.NO_LAYOUT
 
+    /**
+     * 这套键盘有几个位置（26 / 14 / 17，见 tapFieldSlots）。主线程在 [use] 里随指纹一起写进来，
+     * 后台线装载时用它；[warmUp] 与 [reset] 也要它。
+     */
+    @Volatile
+    private var layoutSlots = model.slots
+
+    /**
+     * 键表上的「字母 → 位置号」：删除键报上来的是字母，而短历史只认位置，换算在 [noteDeleted] 里做。
+     * 随键表一起在 [use] 里换；不参与时留着上一套的也无害——[requested] 为 null 时那条路根本不走。
+     */
+    @Volatile
+    private var letterPositions: Map<Char, Int> = emptyMap()
+
     /** 上一次结算时 [TapOffsetModel.written] 走到了哪儿：和它比，才知道缓冲里积了多少条。 */
     @Volatile
     private var settled = 0L
@@ -115,18 +132,18 @@ internal object TapOffsetLearning {
      */
     private const val REJECT_WINDOW_MS = 20_000L
 
-    // 最近几次真出字的点按：字母、落点在键内的比例（左上角为 0）。整数下标循环，不分配对象。
-    // 存比例而不是存偏移：将来要拿它去算另一颗键上的偏移，得先能还原出键盘上的位置（见 [offsetInKey]）。
+    // 最近几次真出字的点按：位置号、落点在键内的比例（左上角为 0）。整数下标循环，不分配对象。
+    // 存位置号而不是存字母：字母只是这颗键此刻印的东西，换一种排列就变，而位置不变。
     // 只在主线程读写，所以不加锁。
-    private val historyLetter = CharArray(HISTORY)
+    private val historyPosition = IntArray(HISTORY)
     private val historyX = FloatArray(HISTORY)
     private val historyY = FloatArray(HISTORY)
     private var historyHead = 0
     private var historySize = 0
 
-    // 待对上的那一条：删掉的是哪颗字母、它当时的落点（键内比例）、什么时候删的。只在主线程读写。
+    // 待对上的那一条：删掉的是哪个位置、它当时的落点（键内比例）、什么时候删的。只在主线程读写。
     private var deletedPending = false
-    private var deletedLetter = 'a'
+    private var deletedPosition = 0
     private var deletedX = 0f
     private var deletedY = 0f
     private var deletedAt = 0L
@@ -143,8 +160,10 @@ internal object TapOffsetLearning {
         else model.fingerprint?.takeIf { it == requested }?.let { model.fieldSnapshot }
 
     /**
-     * 告诉这一层「这套键盘是哪一套」：[fingerprint] 是根标识拼出来的指纹（null = 不参与），[geometry] 是刚
-     * 量出来的字母几何（null = 量不出来，这一版先不送）。整套键盘没变、几何也没变时一次就返回。
+     * 告诉这一层「这套键盘是哪一套」：[fingerprint] 是根标识拼出来的指纹（null = 不参与），[slots] 是这套键盘有几个
+     * 位置（26 / 14 / 17，存盘按它认节），[geometry] 是刚量出来的字母几何（null = 量不出来，这一版先不送），
+     * [letterPositions] 是键表上的「代表字母 → 位置号」（删除键报上来的是字母，得靠它换回来）。
+     * 整套键盘没变、几何也没变时一次就返回。
      *
      * 换一套键盘（转屏、切方案、改布局、开关动了）先把旧的结算、存下来：积压的样本属于上一套键盘，
      * 直接读新的会把它们扔掉。这些都在后台线上做，主线程只写指纹与版本，不等读盘。
@@ -155,11 +174,19 @@ internal object TapOffsetLearning {
      * 指纹为 null 时一律不读盘：那套键盘不参与，没有哪一节数据是给它读的。收摊时该存的那份走 [save]，
      * 存的是上一套键盘自己的那一节。
      */
-    fun use(dir: File, fingerprint: String?, geometry: TapFieldGeometry?) {
-        // 这套键盘从头到尾不参与（开关关着、不是 26 键全拼）：一次都不碰，连目录都不记。
+    fun use(
+        dir: File,
+        fingerprint: String?,
+        slots: Int,
+        geometry: TapFieldGeometry?,
+        letterPositions: Map<Char, Int>,
+    ) {
+        // 这套键盘从头到尾不参与（开关关着、不是这三类形态）：一次都不碰，连目录都不记。
         if (fingerprint == null && requested == null) return
         if (fingerprint != null) lastFingerprint = fingerprint
         this.dir = dir
+        this.letterPositions = letterPositions
+        layoutSlots = slots
         val version = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT
         val switched = fingerprint != requested
         if (!switched && version == layoutVersion) return
@@ -177,11 +204,11 @@ internal object TapOffsetLearning {
                 saveNow(dir)
                 if (fingerprint == null) {
                     // 指纹为空这一路不读盘：没有哪一节数据是给「不参与」的键盘读的，直接清空内存。
-                    model.load(TapOffsetData.empty(null))
+                    model.load(TapOffsetData.empty(model.slots, null))
                 } else {
                     // 先送几何、再装载：装载会把场按这份统计算一遍，算出来就该是按这套几何的。
                     geometry?.takeIf { it.layoutVersion == layoutVersion }?.let { model.setGeometry(it) }
-                    TapOffsetStore.load(dir, fingerprint, model)
+                    TapOffsetStore.load(dir, fingerprint, slots, model)
                 }
                 settled = model.written
                 publish()
@@ -202,14 +229,14 @@ internal object TapOffsetLearning {
      * 按下时判一次要不要改判，见 [correctTapByField]。走到这里说明这套键盘的校准是活的（开关开着、指纹与装着
      * 的数据对得上），所以开关位传 true；没数据、开关关着时 [judging] 是 null，这里直接返回。
      */
-    fun fix(key: Char, x: Float, y: Float, rects: Map<Char, LetterKeyRect>): Char? {
+    fun fix(position: Int, x: Float, y: Float, rects: Map<Int, LetterKeyRect>): Int? {
         // 这套键盘不参与时就在这一行返回：不读场快照、不读盘。
         if (requested == null) return null
         val judged = judging ?: return null
         // 探针只包住真正判的那一下（见 TapFieldProbe）：上面两条早返回不是一次判定，不该计数。
         val started = TapFieldProbe.judgeStart()
-        val letter = correctTapByField(
-            key = key,
+        val target = correctTapByField(
+            key = position,
             x = x,
             y = y,
             rects = rects,
@@ -220,18 +247,18 @@ internal object TapOffsetLearning {
             enabled = true,
         )
         TapFieldProbe.judgeEnd(started)
-        return letter
+        return target
     }
 
     /**
-     * 记一次真正出字的按键。[letter] 是实际送出的字母，[pressed] 是手指真正按住的那颗键（没改判时两者相同）；
+     * 记一次真正出字的按键。[position] 是实际送出的那个位置，[pressed] 是手指真正按住的那颗键（没改判时两者相同）；
      * [x]、[y] 是落点在 [pressed] 那颗键里的比例（左上角为 0）。
      *
      * 模型要的是相对键心的归一化偏移，横向除以键宽、纵向除以键高之后减 0.5 就是——比例本身已经按下除以过了。
-     * 正样本照旧按 [pressed] 的键心记（改判过就是「这一下其实想按 [letter]」，落点相对按下那颗的键心）；
+     * 正样本照旧按 [pressed] 的键心记（改判过就是「这一下其实想按 [position]」，落点相对按下那颗的键心）；
      * 这是已知的自我强化简化，记在按键侧那个手势包装的 commit 注释里。
      *
-     * 短历史里那一条却要换算到 [letter] 的键上（见 [rememberTap]）：删掉重打时要靠它还原出键盘上的位置，
+     * 短历史里那一条却要换算到 [position] 的键上（见 [rememberTap]）：删掉重打时要靠它还原出键盘上的位置，
      * 位置只对一种键心成立。两者不同才换算，一次改判一次，平常不取几何。
      *
      * 这套键盘的数据还没装好（刚弹出、刚转屏）时先不记：现在模型里装的还是上一套，记进去就会被随后的装载
@@ -240,89 +267,90 @@ internal object TapOffsetLearning {
      * [geometry] 只在真有「删掉重打待对上」、或者这一次是改判过的时候才会被调；平时一次也不取几何，
      * 热路径不多一次分配。
      */
-    fun record(letter: Char, pressed: Char, x: Float, y: Float, geometry: () -> Map<Char, LetterKeyRect>) {
+    fun record(position: Int, pressed: Int, x: Float, y: Float, geometry: () -> Map<Int, LetterKeyRect>) {
         if (judging == null) return
-        resolveDeleted(letter, geometry)
-        model.record(letter, x - 0.5f, y - 0.5f)
-        rememberTap(letter, pressed, x, y, geometry)
+        resolveDeleted(position, geometry)
+        model.record(position, x - 0.5f, y - 0.5f)
+        rememberTap(position, pressed, x, y, geometry)
         if (model.written - settled < flushThreshold) return
         if (flushPending.compareAndSet(false, true)) io.execute { settle() }
     }
 
     /**
-     * 删除键删掉了编码里的一个字母 [letter]（说不准删的是哪个时传 null）。删掉的正好是最近一条出字记录的字母时，
+     * 删除键删掉了编码里的一个字母 [letter]（说不准删的是哪个时传 null）。删掉的正好是最近一条出字记录那颗键时，
      * 把它记成「待对上」，等下一次出字来对（见 [resolveDeleted]）。
      *
-     * 删除跑在输入线程上，而短历史只在主线程读写，所以这里转到主线程再判：直接读历史就是数据竞争。
-     * 转一次不会把顺序弄反：删除与之后那一下点按之间隔着用户的手。
+     * 删除报上来的是字母，而短历史只认位置：这里先按键表换成位置号，换不到（这个字母不是任何一颗键的代表）
+     * 就当不是我们记的。删除跑在输入线程上，而短历史只在主线程读写，所以这里转到主线程再判：直接读历史就是
+     * 数据竞争。转一次不会把顺序弄反：删除与之后那一下点按之间隔着用户的手。
      */
     fun noteDeleted(letter: Char?) {
-        // 这套键盘不参与时连主线程都不打扰：开关关着、不是 26 键全拼时一次都不碰。
+        // 这套键盘不参与时连主线程都不打扰：开关关着、不接的形态时一次都不碰。
         if (requested == null) return
         val deleted = letter?.lowercaseChar() ?: return
-        if (deleted < 'a' || deleted > 'z') return
-        mainHandler.post { armDeleted(deleted) }
+        val position = letterPositions[deleted] ?: return
+        mainHandler.post { armDeleted(position) }
     }
 
     /** 删掉的确实是最新那条记录：把它记成待对上。早于最新那条的删不掉（用户删的是右端）。 */
-    private fun armDeleted(letter: Char) {
+    private fun armDeleted(position: Int) {
         if (historySize == 0) return
         val newest = if (historyHead == 0) HISTORY - 1 else historyHead - 1
-        if (historyLetter[newest] != letter) return
+        if (historyPosition[newest] != position) return
         deletedPending = true
-        deletedLetter = letter
+        deletedPosition = position
         deletedX = historyX[newest]
         deletedY = historyY[newest]
         deletedAt = SystemClock.uptimeMillis()
     }
 
     /**
-     * 这一次出字就是「删掉之后的那一下」：三条都满足才算，然后把原来那一次的落点记成新字母的样本。
+     * 这一次出字就是「删掉之后的那一下」：三条都满足才算，然后把原来那一次的落点记成新位置的样本。
      *
      * 1. 删掉到现在不超过 [REJECT_WINDOW_MS]（再久就不是「这一下按歪了」）；
-     * 2. 字母换了（重打同一个字母说明原来那次不是按歪，而是别的原因）；
+     * 2. 位置换了（重打同一颗键说明原来那次不是按歪，而是别的原因）；
      * 3. 两颗键在键盘上相邻（隔着一颗键、隔一排的，多半是改主意或拼错词，不说明刚才按歪了）。
      *
      * 待对上只留一次：这次没对上也不留给再下一次。几何里缺这两颗键（量不全、或者分体键盘那种没有位置
      * 数据的镜像键）时什么都不记——没有位置就没有换算。
      */
-    private fun resolveDeleted(letter: Char, geometry: () -> Map<Char, LetterKeyRect>) {
+    private fun resolveDeleted(position: Int, geometry: () -> Map<Int, LetterKeyRect>) {
         if (!deletedPending) return
-        val from = deletedLetter
+        val from = deletedPosition
         val x = deletedX
         val y = deletedY
         val age = SystemClock.uptimeMillis() - deletedAt
         deletedPending = false
-        if (age > REJECT_WINDOW_MS || from == letter) return
+        if (age > REJECT_WINDOW_MS || from == position) return
         val rects = geometry()
-        if (!lettersAdjacent(from, letter, rects)) return
+        if (!positionsAdjacent(from, position, rects)) return
         val origin = rects[from] ?: return
-        val target = rects[letter] ?: return
+        val target = rects[position] ?: return
         // 落点从原来那颗键换算到新键上：直接复用原偏移会把方向弄反，见 [offsetInKey]。
         val offset = offsetInKey(origin, target, x, y) ?: return
-        model.recordNegative(letter, offset.x, offset.y)
+        model.recordNegative(position, offset.x, offset.y)
     }
 
     /**
-     * 把这一下出字记进短历史（环形覆盖最早的一条）。存键内比例，等着将来被删掉时拿去换算。
+     * 把这一下出字记进短历史（环形覆盖最早的一条）。存位置号与键内比例，等着将来被删掉时拿去换算。
      *
-     * 改判过的那一下（[pressed] 与 [letter] 不是同一颗）要先把比例换算到 [letter] 的键上：历史里这条是按
-     * [letter] 记的，将来删掉重打时要靠它还原绝对位置；用按下那颗键的比例去乘 [letter] 这颗键的宽高，还原出来的
+     * 改判过的那一下（[pressed] 与 [position] 不是同一颗）要先把比例换算到 [position] 的键上：历史里这条是按
+     * [position] 记的，将来删掉重打时要靠它还原绝对位置；用按下那颗键的比例去乘 [position] 这颗键的宽高，还原出来的
      * 位置会差一整颗键，算出来的偏移方向都可能反过来。
      */
     private fun rememberTap(
-        letter: Char,
-        pressed: Char,
+        position: Int,
+        pressed: Int,
         x: Float,
         y: Float,
-        geometry: () -> Map<Char, LetterKeyRect>,
+        geometry: () -> Map<Int, LetterKeyRect>,
     ) {
         var fx = x
         var fy = y
-        if (letter != pressed) {
+        if (position != pressed) {
             val rects = geometry()
             val from = rects[pressed]
-            val to = rects[letter]
+            val to = rects[position]
             val offset = if (from != null && to != null) offsetInKey(from, to, x, y) else null
             // 量不出来就先按原样记：这一条将来也对不上（[resolveDeleted] 取不到矩形就不产生样本）。
             if (offset != null) {
@@ -330,7 +358,7 @@ internal object TapOffsetLearning {
                 fy = offset.y + 0.5f
             }
         }
-        historyLetter[historyHead] = letter
+        historyPosition[historyHead] = position
         historyX[historyHead] = fx
         historyY[historyHead] = fy
         historyHead = if (historyHead + 1 == HISTORY) 0 else historyHead + 1
@@ -362,7 +390,7 @@ internal object TapOffsetLearning {
         if (requested == null && model.fingerprint == null) return
         clearHistory()
         io.execute {
-            model.load(TapOffsetData.empty(null))
+            model.load(TapOffsetData.empty(model.slots, null))
             settled = model.written
         }
     }
@@ -379,7 +407,7 @@ internal object TapOffsetLearning {
         if (model.fingerprint == fingerprint) return
         io.execute {
             if (requested != fingerprint || model.fingerprint == fingerprint) return@execute
-            TapOffsetStore.load(dir, fingerprint, model)
+            TapOffsetStore.load(dir, fingerprint, layoutSlots, model)
             settled = model.written
             publish()
         }
@@ -404,7 +432,7 @@ internal object TapOffsetLearning {
         io.execute {
             // 排队期间换了一套：那一边的装载比这次新，让它赢。
             if ((requested ?: fingerprint ?: lastFingerprint) != target) return@execute
-            TapOffsetStore.load(dir, target, model)
+            TapOffsetStore.loadForDisplay(dir, target, model)
             publish()
         }
     }
@@ -453,7 +481,7 @@ internal object TapOffsetLearning {
         io.execute {
             TapOffsetStore.reset(dir, model)
             // store 那一步把指纹也清了，这里把当前这套接回去。
-            model.load(TapOffsetData.empty(fingerprint))
+            model.load(TapOffsetData.empty(model.slots, fingerprint))
             settled = model.written
             publish()
         }

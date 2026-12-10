@@ -10,21 +10,22 @@ import java.nio.file.StandardCopyOption
  *
  * 一个文件里放几套根布局的数据，每套一节：
  * ```
- * # personal_tap_offsets v3
+ * # personal_tap_offsets v4
  * fingerprint	tap3|kb/26
- * version	3
- * key	a	125.5	-3.25	1.125
- * …26 个字母各一行…
+ * version	4
+ * key	0	125.5	-3.25	1.125
+ * …每个位置各一行，位置号从 0 排到底…
  * global	1840.75	-40.5	13.875
  * fingerprint	tap3|kb/14
- * version	3
- * key	a	40.0	-1.0	0.5
- * …26 行…
+ * version	4
+ * key	0	40.0	-1.0	0.5
+ * …14 行…
  * global	600.0	-9.0	3.0
  * ```
  * 每节以 `fingerprint` 行开头、以该节自己的 `global` 行结束；节与节之间的顺序没有意义。
- * 键层每行是「哪颗键、样本数、横向和、纵向和」，全区一行同样三个量。数值用双精度的最短表示写，
- * 读回来一位不差。
+ * 键层每行是「位置号、样本数、横向和、纵向和」，全区一行同样三个量。数值用双精度的最短表示写，
+ * 读回来一位不差。位置号是这套布局行结构里的行优先序号（见 [TapOffsetData]），不是字母：换一种字母排列
+ * 还是同一颗键、同一行；一节里有几个位置行，这一节的槽位数就是几。
  *
  * 分节是为了几套根各记各的：二十六键、十四键、十七键各一套（根标识只看键盘形态，见 tapFieldFingerprint），
  * 换过去再换回来时自己的数据还在。指纹里没有语言、方案与尺寸（见 [tapLayoutFingerprint]），所以同一个形态
@@ -42,7 +43,7 @@ object TapOffsetStore {
     const val FILE_NAME = "personal_tap_offsets.tsv"
 
     /** 文件格式版本。字段的含义变了就加一；节内的这一行不认识只丢那一节。 */
-    const val VERSION = 3
+    const val VERSION = 4
 
     /** 一个文件里最多留几套根。再多就是别的语言、方案来抢位置了，按样本数留着有用的。 */
     private const val MAX_SECTIONS = 8
@@ -73,7 +74,7 @@ object TapOffsetStore {
         val stored = read(file)
         if (stored != null && !stored.recognized) return false
         val sections = ArrayList(stored?.sections.orEmpty())
-        val section = StoredSection(fingerprint, current, renderSection(fingerprint, current.stats))
+        val section = StoredSection(fingerprint, current, renderSection(fingerprint, current))
         val index = sections.indexOfFirst { it.fingerprint == fingerprint }
         if (index >= 0) sections[index] = section else sections.add(section)
         trimSections(sections, fingerprint)
@@ -81,14 +82,34 @@ object TapOffsetStore {
     }
 
     /**
-     * 只装 [fingerprint] 那一节：[fingerprint] 为 null、文件里没有这一节、或这一节坏了，都当作没有数据，
-     * 文件一动也不动。头部认不出的整份文件是例外：[read] 会先把它改名留档。
+     * 只装 [fingerprint] 那一节：[fingerprint] 为 null、文件里没有这一节、这一节的槽位数与这套键盘对不上、
+     * 或这一节坏了，都当作没有数据，文件一动也不动。头部认不出的整份文件是例外：[read] 会先把它改名留档。
+     *
+     * 槽位数由调用方告诉（这套键盘有几个位置，见 tapFieldSlots）：文件里的那一节写着别的位置数，
+     * 说明它属于另一套键位，读进来只会张冠李戴。
      */
     @Synchronized
-    fun load(dir: File, fingerprint: String?, model: TapOffsetModel) {
+    fun load(dir: File, fingerprint: String?, slots: Int, model: TapOffsetModel) {
+        val stored = read(File(dir, FILE_NAME))
+        val section = if (fingerprint == null) null else stored?.sections
+            ?.firstOrNull { it.fingerprint == fingerprint && it.data.slots == slots }
+        model.load(section?.data ?: TapOffsetData.empty(slots, fingerprint))
+    }
+
+    /**
+     * 面板看历史数据：只按 [fingerprint] 找那一节，槽位数以那一节写的为准，不拿当前键盘去卡它。
+     *
+     * 和 [load] 分两个入口，因为要求相反：键盘上要的是「这一节真的是我这张键盘的」，对不上就不能读（否则
+     * 张冠李戴）；面板要的是「把上次那份拿出来看看」，它可能是在另一张键盘上、甚至另一类布局（二十六键、
+     * 十四键、十七键）上攒的，槽位数不一样也得看得见——抽屉里有多少东西，就以抽屉里写的为准。
+     *
+     * 找不到时给这套键盘的空数据（[TapOffsetData.empty]）：指纹留着，免得下一次落盘把那一节写成别人名下的。
+     */
+    @Synchronized
+    fun loadForDisplay(dir: File, fingerprint: String?, model: TapOffsetModel) {
         val stored = read(File(dir, FILE_NAME))
         val section = if (fingerprint == null) null else stored?.sections?.firstOrNull { it.fingerprint == fingerprint }
-        model.load(section?.data ?: TapOffsetData.empty(fingerprint))
+        model.load(section?.data ?: TapOffsetData.empty(model.slots, fingerprint))
     }
 
     /**
@@ -100,7 +121,7 @@ object TapOffsetStore {
         File(dir, FILE_NAME).delete()
         File(dir, "$FILE_NAME.tmp").delete()
         File(dir, "$FILE_NAME$BAD_SUFFIX").delete()
-        model.load(TapOffsetData.empty(null))
+        model.load(TapOffsetData.empty(model.slots, null))
     }
 
     /** 读到的文件。[recognized] 为假表示没读成（文件读不了、或认不出的文件留档失败）；[sections] 里只有通过校验的那些节。 */
@@ -157,8 +178,9 @@ object TapOffsetStore {
         val fingerprint = head[1]
         var version: Int? = null
         var global = false
-        val stats = DoubleArray(TapOffsetData.SIZE)
-        val keys = BooleanArray(TapOffsetData.LETTERS)
+        // 位置行先按顺序收着：一行三份，收到第几行，这一行的位置号就该是几。
+        val rows = ArrayList<DoubleArray>()
+        var globalRow: DoubleArray? = null
         for (i in 1 until block.size) {
             if (global) return null // global 必须是这一节的最后一行
             val parts = block[i].split('\t')
@@ -170,29 +192,39 @@ object TapOffsetStore {
 
                 KEY_TAG -> {
                     if (parts.size != 5) return null
-                    val letter = parts[1]
-                    if (letter.length != 1) return null
-                    val k = letter[0] - 'a'
-                    if (k !in 0 until TapOffsetData.LETTERS || keys[k]) return null
-                    stats[TapOffsetData.KEY_SAMPLES + k] = sampleCountOrNull(parts[2]) ?: return null
-                    stats[TapOffsetData.KEY_SUMS_X + k] = sumOrNull(parts[3]) ?: return null
-                    stats[TapOffsetData.KEY_SUMS_Y + k] = sumOrNull(parts[4]) ?: return null
-                    keys[k] = true
+                    val position = parts[1].toIntOrNull() ?: return null
+                    // 位置号必须从 0 起一行接一行：缺一行、重复、乱序、超出范围都是坏数据。
+                    if (position != rows.size) return null
+                    val samples = sampleCountOrNull(parts[2]) ?: return null
+                    val sumsX = sumOrNull(parts[3]) ?: return null
+                    val sumsY = sumOrNull(parts[4]) ?: return null
+                    rows.add(doubleArrayOf(samples, sumsX, sumsY))
                 }
 
                 GLOBAL_TAG -> {
                     if (parts.size != 4) return null
-                    stats[TapOffsetData.GLOBAL_SAMPLES] = sampleCountOrNull(parts[1]) ?: return null
-                    stats[TapOffsetData.GLOBAL_SUMS_X] = sumOrNull(parts[2]) ?: return null
-                    stats[TapOffsetData.GLOBAL_SUMS_Y] = sumOrNull(parts[3]) ?: return null
+                    val samples = sampleCountOrNull(parts[1]) ?: return null
+                    val sumsX = sumOrNull(parts[2]) ?: return null
+                    val sumsY = sumOrNull(parts[3]) ?: return null
+                    globalRow = doubleArrayOf(samples, sumsX, sumsY)
                     global = true
                 }
 
                 else -> return null
             }
         }
-        if (version != VERSION || !global || keys.any { !it }) return null
-        return StoredSection(fingerprint, TapOffsetData.of(fingerprint, stats), ArrayList(block))
+        if (version != VERSION || globalRow == null || rows.isEmpty()) return null
+        val slots = rows.size
+        val stats = DoubleArray(TapOffsetData.sizeOf(slots))
+        stats[TapOffsetData.GLOBAL_SAMPLES] = globalRow[0]
+        stats[TapOffsetData.GLOBAL_SUMS_X] = globalRow[1]
+        stats[TapOffsetData.GLOBAL_SUMS_Y] = globalRow[2]
+        for (position in 0 until slots) {
+            stats[TapOffsetData.samplesIndex(position)] = rows[position][0]
+            stats[TapOffsetData.sumsXIndex(position)] = rows[position][1]
+            stats[TapOffsetData.sumsYIndex(position)] = rows[position][2]
+        }
+        return StoredSection(fingerprint, TapOffsetData.of(slots, fingerprint, stats), ArrayList(block))
     }
 
     /**
@@ -222,21 +254,21 @@ object TapOffsetStore {
         for (section in sections) for (line in section.lines) append(line).append('\n')
     }
 
-    private fun renderSection(fingerprint: String, stats: DoubleArray): List<String> {
-        val lines = ArrayList<String>(TapOffsetData.LETTERS + 3)
+    private fun renderSection(fingerprint: String, stats: TapOffsetData): List<String> {
+        val lines = ArrayList<String>(stats.slots + 3)
         lines.add("$FINGERPRINT_LINE_PREFIX$fingerprint")
         lines.add("$VERSION_TAG\t$VERSION")
-        for (k in 0 until TapOffsetData.LETTERS) {
+        for (position in 0 until stats.slots) {
             lines.add(
-                "$KEY_TAG\t${'a' + k}" +
-                    "\t${stats[TapOffsetData.KEY_SAMPLES + k]}" +
-                    "\t${stats[TapOffsetData.KEY_SUMS_X + k]}" +
-                    "\t${stats[TapOffsetData.KEY_SUMS_Y + k]}",
+                "$KEY_TAG\t$position" +
+                    "\t${stats.stats[TapOffsetData.samplesIndex(position)]}" +
+                    "\t${stats.stats[TapOffsetData.sumsXIndex(position)]}" +
+                    "\t${stats.stats[TapOffsetData.sumsYIndex(position)]}",
             )
         }
         lines.add(
-            "$GLOBAL_TAG\t${stats[TapOffsetData.GLOBAL_SAMPLES]}" +
-                "\t${stats[TapOffsetData.GLOBAL_SUMS_X]}\t${stats[TapOffsetData.GLOBAL_SUMS_Y]}",
+            "$GLOBAL_TAG\t${stats.stats[TapOffsetData.GLOBAL_SAMPLES]}" +
+                "\t${stats.stats[TapOffsetData.GLOBAL_SUMS_X]}\t${stats.stats[TapOffsetData.GLOBAL_SUMS_Y]}",
         )
         return lines
     }

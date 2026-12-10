@@ -29,7 +29,8 @@ class TapFieldRasterTest {
             for (column in 0 until 8) {
                 val index = row * 8 + column
                 keys += TapFieldKey(
-                    letter = 'a' + index,
+                    // 位置号在这一组里就是第几颗：光栅化只拿它做确定性排序，不参与计算。
+                    position = index,
                     centerX = column * 100f + 50f,
                     centerY = row * 100f + 50f,
                     width = if (index % 3 == 0) 30f else 100f,
@@ -42,9 +43,9 @@ class TapFieldRasterTest {
         return keys
     }
 
-    /** 离 (x, y) 最近的键，按键中心算；距离一样时取字母小的那颗，和光栅化的取胜规则一致。 */
+    /** 离 (x, y) 最近的键，按键中心算；距离一样时取位置号小的那颗，和光栅化取胜规则一致。 */
     private fun nearestKey(keys: List<TapFieldKey>, x: Float, y: Float): TapFieldKey =
-        keys.sortedBy { it.letter }.minByOrNull { hypot(it.centerX - x, it.centerY - y) }!!
+        keys.sortedBy { it.position }.minByOrNull { hypot(it.centerX - x, it.centerY - y) }!!
 
     /**
      * 单颗键宽 36、高 44，偏移 (0.1, -0.05)：换算出来是 3.6 dp 与 -2.2 dp，
@@ -53,7 +54,7 @@ class TapFieldRasterTest {
     @Test
     fun singleKeyLandingTakesItsOwnShift() {
         val key = TapFieldKey(
-            letter = 's',
+            position = 0,
             centerX = 100f,
             centerY = 100f,
             width = 36f,
@@ -81,8 +82,8 @@ class TapFieldRasterTest {
     @Test
     fun betweenOpposingKeysShiftStaysBetweenThem() {
         val keys = listOf(
-            TapFieldKey('a', 50f, 50f, 100f, 100f, 0.2f, 0f),
-            TapFieldKey('b', 150f, 50f, 100f, 100f, -0.2f, 0f),
+            TapFieldKey(0, 50f, 50f, 100f, 100f, 0.2f, 0f),
+            TapFieldKey(1, 150f, 50f, 100f, 100f, -0.2f, 0f),
         )
         // 只留一格，格中心正好落在两键中心连线的中点 (100, 50)。
         val field = rasterizeTapField(
@@ -157,8 +158,8 @@ class TapFieldRasterTest {
     fun coincidentLandingsStayFinite() {
         // a 偏右 0.2、b 偏左 0.2，两者键宽都是 100：典型落点都落在 (120, 100)。
         val keys = listOf(
-            TapFieldKey('a', 100f, 100f, 100f, 100f, 0.2f, 0f),
-            TapFieldKey('b', 140f, 100f, 100f, 100f, -0.2f, 0f),
+            TapFieldKey(0, 100f, 100f, 100f, 100f, 0.2f, 0f),
+            TapFieldKey(1, 140f, 100f, 100f, 100f, -0.2f, 0f),
         )
         val field = rasterizeTapField(keys, left = 116f, top = 96f, right = 140f, bottom = 120f, spacing = 8f, power = 3f, layoutVersion = LAYOUT_VERSION)
         for (row in 0 until field.rows) {

@@ -12,7 +12,9 @@ import kotlin.math.roundToLong
  *   构造一份新的 [TapOffsetSnapshot] 换上去；
  * - 读取层 [snapshot]、[fieldSnapshot]：判定线程只读这两份不可变快照，永远看不到结算到一半的状态。
  *
- * 统计一共 81 个数，分两份：键层（26 个字母各一份样本数、横向和、纵向和）与全区（各一份）。
+ * 统计分两份：键层（每个位置各一份样本数、横向和、纵向和）与全区（各一份）。
+ * 位置号是这套布局行结构里的行优先序号（见 [TapOffsetData]），与字母无关；26 键二十六个位置、
+ * 十四键十四个、十七键十七个——槽位数随根变，由 [load] 带进来的那份数据把它定下来。
  * 每按一次就把这两层都乘一次衰减系数 λ，再把样本加进去：
  * ```
  * n = n × λ + 1，sumX = sumX × λ + dx，sumY = sumY × λ + dy
@@ -46,7 +48,7 @@ class TapOffsetModel(
 
     // ---- 写作层：单生产者，只碰这几个数组和两个计数 ----
 
-    private val letters = CharArray(capacity)
+    private val positions = IntArray(capacity)
     private val dxs = FloatArray(capacity)
     private val dys = FloatArray(capacity)
 
@@ -75,23 +77,32 @@ class TapOffsetModel(
     var negatives: Long = 0L
         private set
 
+    /**
+     * 这套键盘有几个位置（26 / 14 / 17）：换根时由 [load] 带进来的那份数据定下来，结算与发布都按它走。
+     *
+     * 写作线程也读它（在门口挡住不在这套键盘里的落点号），所以是 @Volatile；改它只在 [resize] 里、也就那把锁里。
+     */
+    @Volatile
+    var slots = INITIAL_SLOTS
+        private set
+
     // ---- 结算层：只有结算线程碰 ----
 
-    /** 81 个数：键层（样本、横向和、纵向和各 26 份）在前，全区（三个各一份）在后。整批衰减就是一遍循环乘。 */
-    private val data = DoubleArray(SIZE)
+    /** 全区三份在前，每个位置三份在后（见 [TapOffsetData]）。整批衰减就是一遍循环乘。 */
+    private var data = DoubleArray(TapOffsetData.sizeOf(slots))
     private val decay = 0.5.pow(1.0 / config.halfLifeTaps)
 
-    /** 这批样本的加权累计，按字母分开；每次结算开头清零。 */
-    private val batchSamples = DoubleArray(LETTERS)
-    private val batchSumsX = DoubleArray(LETTERS)
-    private val batchSumsY = DoubleArray(LETTERS)
+    /** 这批样本的加权累计，按位置分开；每次结算开头清零。换根时跟着重新分配（见 [resize]）。 */
+    private var batchSamples = DoubleArray(slots)
+    private var batchSumsX = DoubleArray(slots)
+    private var batchSumsY = DoubleArray(slots)
 
     // ---- 读取层：整体替换，永不原地改 ----
 
     /** 当前的偏移快照。结算时构造一份新的整体换上去，读者拿到的永远是完整的一份。 */
     @Volatile
     var snapshot: TapOffsetSnapshot =
-        TapOffsetSnapshot(FloatArray(TapOffsetSnapshot.SIZE), config.band, config.margin)
+        TapOffsetSnapshot(FloatArray(TapOffsetSnapshot.sizeOf(slots)), config.band, config.margin)
         private set
 
     /**
@@ -109,7 +120,7 @@ class TapOffsetModel(
             fieldScaleX = 0f,
             globalSamples = 0L,
             keysWithData = 0,
-            keySamples = FloatArray(TapFieldSnapshot.LETTERS),
+            keySamples = FloatArray(slots),
             drops = 0L,
             negatives = 0L,
             fieldPower = config.fieldPower,
@@ -145,20 +156,20 @@ class TapOffsetModel(
         private set
 
     /**
-     * 记一次按键：落点是相对键中心的 [dx]、[dy]（已按键宽、键高归一化）。
+     * 记一次按键：落点是相对键心的 [dx]、[dy]（已按键宽、键高归一化），记在 [position] 这个位置上。
      *
      * 只写缓冲，不碰统计、不做乘法。缓冲满了就丢掉这一条并记账——不覆盖旧样本，也不在这里临时结算。
-     * 只收 26 个小写字母，非有限值也不算，免得坏数据占掉容量。
+     * 位置号不在这套键盘里的（换过根以后的旧记录）、轴不是有限值的，都不算，免得坏数据占掉容量。
      */
-    fun record(letter: Char, dx: Float, dy: Float) {
-        if (letter < 'a' || letter > 'z' || !dx.isFinite() || !dy.isFinite()) return
+    fun record(position: Int, dx: Float, dy: Float) {
+        if (position < 0 || position >= slots || !dx.isFinite() || !dy.isFinite()) return
         val end = produced
         if (end - consumed >= capacity) {
             drops += 1
             return
         }
         val slot = (end % capacity).toInt()
-        letters[slot] = letter
+        positions[slot] = position
         dxs[slot] = dx
         dys[slot] = dy
         // 三条都写完了才推序号：结算读到这个序号时，记录一定已经完整。
@@ -166,17 +177,17 @@ class TapOffsetModel(
     }
 
     /**
-     * 记一次负样本的落点：这个落点其实属于 [letter]，但当时被判成了别的字母，用户删掉重打对上了
-     * （判据见 [lettersAdjacent] 与 [offsetInKey]）。
+     * 记一次负样本的落点：这个落点其实属于 [position] 这个位置，但当时被判成了别的键，用户删掉重打对上了
+     * （判据见 [positionsAdjacent] 与 [offsetInKey]）。
      *
      * 走的就是 [record] 那条路：同一个环缓冲、同一条衰减、同一个收缩与截断，不另开统计。也不给更高权重：
      * n 在公式里是「这块落了多少次」，收缩（n + K）与半衰期都按它调，把一份落点记成两份等于凭空多一个样本，
-     * 模型只会更自信，均值却只挪一格。修正的力量来自「这个字母那里又多了一次真实落点」。
+     * 模型只会更自信，均值却只挪一格。修正的力量来自「这个位置那里又多了一次真实落点」。
      *
      * 计数无条件加：它记的是「被改对过多少次」，不是「存进去了多少条」——缓冲满被丢掉的那一次也是一次纠正。
      */
-    fun recordNegative(letter: Char, dx: Float, dy: Float) {
-        record(letter, dx, dy)
+    fun recordNegative(position: Int, dx: Float, dy: Float) {
+        record(position, dx, dy)
         negatives += 1
     }
 
@@ -205,12 +216,15 @@ class TapOffsetModel(
         var weight = 1.0
         for (i in count - 1 downTo 0) {
             val slot = ((start + i) % capacity).toInt()
-            val key = letters[slot] - 'a'
+            val position = positions[slot]
             val x = dxs[slot].toDouble()
             val y = dys[slot].toDouble()
-            batchSamples[key] += weight
-            batchSumsX[key] += weight * x
-            batchSumsY[key] += weight * y
+            // 换过根之后槽位数少了：超出这套键盘的那几条不算进统计（衰减仍然按它们的位置走）。
+            if (position in 0 until slots) {
+                batchSamples[position] += weight
+                batchSumsX[position] += weight * x
+                batchSumsY[position] += weight * y
+            }
             batchN += weight
             batchX += weight * x
             batchY += weight * y
@@ -220,16 +234,17 @@ class TapOffsetModel(
         consumed = end
         // 旧数据整体老化这一次（λ^count），再把这批加权样本加上去。
         for (i in data.indices) data[i] *= weight
-        for (k in 0 until LETTERS) {
-            if (batchSamples[k] > 0.0) {
-                data[KEY_SAMPLES + k] += batchSamples[k]
-                data[KEY_SUMS_X + k] += batchSumsX[k]
-                data[KEY_SUMS_Y + k] += batchSumsY[k]
+        for (position in 0 until slots) {
+            val samples = batchSamples[position]
+            if (samples > 0.0) {
+                data[TapOffsetData.samplesIndex(position)] += samples
+                data[TapOffsetData.sumsXIndex(position)] += batchSumsX[position]
+                data[TapOffsetData.sumsYIndex(position)] += batchSumsY[position]
             }
         }
-        data[GLOBAL_SAMPLES] += batchN
-        data[GLOBAL_SUMS_X] += batchX
-        data[GLOBAL_SUMS_Y] += batchY
+        data[TapOffsetData.GLOBAL_SAMPLES] += batchN
+        data[TapOffsetData.GLOBAL_SUMS_X] += batchX
+        data[TapOffsetData.GLOBAL_SUMS_Y] += batchY
         val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
         snapshot = offsets
         publishField(offsets)
@@ -239,7 +254,7 @@ class TapOffsetModel(
      * 取一份统计与它的指纹，用来落盘。整份拷走，之后结算继续跑也不影响这一份。
      */
     @Synchronized
-    fun export(): TapOffsetData = TapOffsetData.of(fingerprint, data)
+    fun export(): TapOffsetData = TapOffsetData.of(slots, fingerprint, data)
 
     /**
      * 接收一套键盘的几何，供结算时算位移场。可以反复调用，后来的覆盖先前的：换语言、转屏、
@@ -292,6 +307,7 @@ class TapOffsetModel(
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
+        resize(loaded.slots)
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
         // 先归零再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
@@ -309,25 +325,39 @@ class TapOffsetModel(
      * 给观测和测试核对用；判定走 [snapshot]，不碰这里。
      */
     @Synchronized
-    fun samples(letter: Char): Double =
-        if (letter < 'a' || letter > 'z') 0.0 else data[KEY_SAMPLES + (letter - 'a')]
+    fun samples(position: Int): Double =
+        if (position < 0 || position >= slots) 0.0 else data[TapOffsetData.samplesIndex(position)]
+
+    /** 换根（26 ↔ 14 ↔ 17）：统计与批量的格子数跟着变，旧统计整份作废——换数据本来就是整份换。 */
+    private fun resize(newSlots: Int) {
+        if (newSlots == slots) return
+        slots = newSlots
+        data = DoubleArray(TapOffsetData.sizeOf(newSlots))
+        batchSamples = DoubleArray(newSlots)
+        batchSumsX = DoubleArray(newSlots)
+        batchSumsY = DoubleArray(newSlots)
+    }
 
     private fun buildOffsets(): FloatArray {
-        val out = FloatArray(TapOffsetSnapshot.SIZE)
-        val n = data[GLOBAL_SAMPLES]
-        val globalX = data[GLOBAL_SUMS_X] / (n + config.shrinkGlobal)
-        val globalY = data[GLOBAL_SUMS_Y] / (n + config.shrinkGlobal)
+        val out = FloatArray(TapOffsetSnapshot.sizeOf(slots))
+        val n = data[TapOffsetData.GLOBAL_SAMPLES]
+        val globalX = data[TapOffsetData.GLOBAL_SUMS_X] / (n + config.shrinkGlobal)
+        val globalY = data[TapOffsetData.GLOBAL_SUMS_Y] / (n + config.shrinkGlobal)
         out[TapOffsetSnapshot.GLOBAL_X] = clamp(globalX)
         out[TapOffsetSnapshot.GLOBAL_Y] = clamp(globalY)
-        for (k in 0 until LETTERS) {
-            val count = data[KEY_SAMPLES + k]
+        for (position in 0 until slots) {
+            val count = data[TapOffsetData.samplesIndex(position)]
+            val index = TapOffsetSnapshot.indexOf(position)
             if (count > 0.0) {
-                out[k] = clamp((data[KEY_SUMS_X + k] + config.shrinkKey * globalX) / (count + config.shrinkKey))
-                out[TapOffsetSnapshot.KEY_Y + k] =
-                    clamp((data[KEY_SUMS_Y + k] + config.shrinkKey * globalY) / (count + config.shrinkKey))
+                out[index] = clamp(
+                    (data[TapOffsetData.sumsXIndex(position)] + config.shrinkKey * globalX) / (count + config.shrinkKey),
+                )
+                out[index + 1] = clamp(
+                    (data[TapOffsetData.sumsYIndex(position)] + config.shrinkKey * globalY) / (count + config.shrinkKey),
+                )
             } else {
-                out[k] = clamp(globalX)
-                out[TapOffsetSnapshot.KEY_Y + k] = clamp(globalY)
+                out[index] = clamp(globalX)
+                out[index + 1] = clamp(globalY)
             }
         }
         return out
@@ -345,14 +375,14 @@ class TapOffsetModel(
     private fun publishField(offsets: TapOffsetSnapshot) {
         val geometry = geometry
         // 每颗键的样本数一并写进快照：面板要看「哪颗键攒了多少」，而这量原来只能从结算线程读。
-        val samples = FloatArray(TapFieldSnapshot.LETTERS) { data[KEY_SAMPLES + it].toFloat() }
+        val samples = FloatArray(slots) { data[TapOffsetData.samplesIndex(it)].toFloat() }
         fieldSnapshot = TapFieldSnapshot(
             offsets = offsets,
             field = geometry?.let { rasterizeField(offsets, it) },
             layoutVersion = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT,
             fieldScaleX = fullScaleX(geometry),
             // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。
-            globalSamples = data[GLOBAL_SAMPLES].roundToLong(),
+            globalSamples = data[TapOffsetData.GLOBAL_SAMPLES].roundToLong(),
             keysWithData = countKeysWithData(),
             keySamples = samples,
             // 丢弃与负样本都由写作侧推，这里只是顺手抄一个当下的值；它们的更新与结算不同步，差这一拍没有影响。
@@ -379,15 +409,15 @@ class TapOffsetModel(
     private fun rasterizeField(offsets: TapOffsetSnapshot, geometry: TapFieldGeometry): TapField =
         rasterizeTapField(
             layoutVersion = geometry.layoutVersion,
-            keys = geometry.rects.map { (letter, rect) ->
+            keys = geometry.rects.map { (position, rect) ->
                 TapFieldKey(
-                    letter = letter,
+                    position = position,
                     centerX = rect.centerX,
                     centerY = rect.centerY,
                     width = rect.width,
                     height = rect.height,
-                    offsetX = offsets.offsetX(letter),
-                    offsetY = offsets.offsetY(letter),
+                    offsetX = offsets.offsetX(position),
+                    offsetY = offsets.offsetY(position),
                 )
             },
             left = geometry.left,
@@ -398,22 +428,15 @@ class TapOffsetModel(
             power = fieldPower,
         )
 
-    /** 有样本的字母键个数。样本是衰减后的量，只要大于零就说明这颗键按过。 */
+    /** 有样本的键的个数。样本是衰减后的量，只要大于零就说明这颗键按过。 */
     private fun countKeysWithData(): Int {
         var count = 0
-        for (k in 0 until LETTERS) if (data[KEY_SAMPLES + k] > 0.0) count++
+        for (position in 0 until slots) if (data[TapOffsetData.samplesIndex(position)] > 0.0) count++
         return count
     }
 
-    /** 统计的布局（哪一段是哪颗键的哪个量）以 [TapOffsetData] 为准，这里只是简写，免得两处各写一套下标。 */
     private companion object {
-        const val LETTERS = TapOffsetData.LETTERS
-        const val KEY_SAMPLES = TapOffsetData.KEY_SAMPLES
-        const val KEY_SUMS_X = TapOffsetData.KEY_SUMS_X
-        const val KEY_SUMS_Y = TapOffsetData.KEY_SUMS_Y
-        const val GLOBAL_SAMPLES = TapOffsetData.GLOBAL_SAMPLES
-        const val GLOBAL_SUMS_X = TapOffsetData.GLOBAL_SUMS_X
-        const val GLOBAL_SUMS_Y = TapOffsetData.GLOBAL_SUMS_Y
-        const val SIZE = TapOffsetData.SIZE
+        /** 还没有装过任何数据时的槽位数：二十六键，也是没有根时的约定。 */
+        const val INITIAL_SLOTS = 26
     }
 }

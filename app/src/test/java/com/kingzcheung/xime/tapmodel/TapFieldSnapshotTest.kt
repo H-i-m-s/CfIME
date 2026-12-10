@@ -16,7 +16,7 @@ import org.junit.Test
  */
 class TapFieldSnapshotTest {
 
-    private val rects = Keyboards.qwerty()
+    private val rects = Keyboards.qwertyPositions()
 
     /** 一套几何：键盘区取整块布局的外框，版本号由用例给。 */
     private fun geometry(layoutVersion: Int = LAYOUT_VERSION): TapFieldGeometry = TapFieldGeometry(
@@ -42,9 +42,10 @@ class TapFieldSnapshotTest {
      * 这颗键自己的位移换算成 dp；格中心与落点相差不到半格，误差在千分之一以内。
      */
     private fun TapField.correctionAt(letter: Char, offsets: TapOffsetSnapshot): Pair<Float, Float> {
-        val rect = rects.getValue(letter)
-        val x = rect.x + rect.width / 2f + offsets.offsetX(letter) * rect.width
-        val y = rect.y + rect.height / 2f + offsets.offsetY(letter) * rect.height
+        val position = pos(letter)
+        val rect = rects.getValue(position)
+        val x = rect.x + rect.width / 2f + offsets.offsetX(position) * rect.width
+        val y = rect.y + rect.height / 2f + offsets.offsetY(position) * rect.height
         val (column, row) = cellAt(x, y)
         return correctionX(column, row) to correctionY(column, row)
     }
@@ -57,7 +58,7 @@ class TapFieldSnapshotTest {
         assertNull(published.field)
         assertEquals(TapFieldSnapshot.NO_LAYOUT, published.layoutVersion)
         assertSame(model.snapshot, published.offsets)
-        assertTrue(published.offsets.offsetX('f') < -0.15f)
+        assertTrue(published.offsets.offsetX(pos('f')) < -0.15f)
         assertEquals(1, published.keysWithData)
     }
 
@@ -70,10 +71,10 @@ class TapFieldSnapshotTest {
         val model = TapOffsetModel().apply { setGeometry(geometry()) }.press('f', 300, -0.2f, 0.15f)
         val published = model.fieldSnapshot
         val field = requireNotNull(published.field)
-        val rect = rects.getValue('f')
+        val rect = rects.getValue(pos('f'))
 
-        val shiftX = published.offsets.offsetX('f') * rect.width
-        val shiftY = published.offsets.offsetY('f') * rect.height
+        val shiftX = published.offsets.offsetX(pos('f')) * rect.width
+        val shiftY = published.offsets.offsetY(pos('f')) * rect.height
         // 偏移已经被收缩压到 -0.2 附近，换算成 dp 就是近二十个数：方向对了、量级没差一个数量级才算数。
         assertTrue("横向位移 $shiftX", shiftX < -15f)
         assertTrue("纵向位移 $shiftY", shiftY > 10f)
@@ -89,21 +90,24 @@ class TapFieldSnapshotTest {
      */
     @Test
     fun aWideMergedKeyMovesProportionallyMore() {
-        val keys = LinkedHashMap<Char, LetterKeyRect>()
-        keys['q'] = LetterKeyRect(0f, 0f, 200f, 100f)
-        keys['e'] = LetterKeyRect(200f, 0f, 100f, 100f)
+        // 一块自编的两颗键键位：位置 0 是两百宽的大键（合并键那种），位置 1 是普通键。
+        val keys = LinkedHashMap<Int, LetterKeyRect>()
+        keys[0] = LetterKeyRect(0f, 0f, 200f, 100f)
+        keys[1] = LetterKeyRect(200f, 0f, 100f, 100f)
         val model = TapOffsetModel()
             .apply { setGeometry(TapFieldGeometry(LAYOUT_VERSION, keys, 0f, 0f, 300f, 100f)) }
             .press('q', 200, -0.2f)
         val published = model.fieldSnapshot
         val field = requireNotNull(published.field)
 
-        val wide = keys.getValue('q')
-        val shiftX = published.offsets.offsetX('q') * wide.width
+        // q 在 26 键那套键位上是位置 0，正好对上这块键位的宽键。
+        assertEquals(0, pos('q'))
+        val wide = keys.getValue(0)
+        val shiftX = published.offsets.offsetX(0) * wide.width
         // 两百宽的键，同一个比例就是两倍的长度：差不多四十个数，而不是二十。
         assertTrue("两百宽的键应当挪出二十往上：$shiftX", shiftX < -20f)
 
-        val x = wide.x + wide.width / 2f + published.offsets.offsetX('q') * wide.width
+        val x = wide.x + wide.width / 2f + published.offsets.offsetX(0) * wide.width
         val y = wide.y + wide.height / 2f
         val (column, row) = field.cellAt(x, y)
         assertEquals(shiftX, field.correctionX(column, row), 1f)
@@ -154,7 +158,7 @@ class TapFieldSnapshotTest {
         target.load(source.export())
         val published = target.fieldSnapshot
         val field = requireNotNull(published.field)
-        val shiftX = published.offsets.offsetX('f') * rects.getValue('f').width
+        val shiftX = published.offsets.offsetX(pos('f')) * rects.getValue(pos('f')).width
         assertTrue("装载之后应当是负的：$shiftX", shiftX < -15f)
         assertEquals(shiftX, field.correctionAt('f', published.offsets).first, 1f)
     }
@@ -163,7 +167,7 @@ class TapFieldSnapshotTest {
     @Test
     fun fieldSnapshotCarriesTheDropCount() {
         val model = TapOffsetModel().apply { setGeometry(geometry()) }
-        repeat(model.config.bufferCapacity + 44) { model.record('f', -0.2f, 0f) }
+        repeat(model.config.bufferCapacity + 44) { model.record(pos('f'), -0.2f, 0f) }
         assertEquals(44L, model.dropped)
 
         model.flush()
@@ -183,7 +187,7 @@ class TapFieldSnapshotTest {
             .press('z', 50, -0.2f)
         val published = model.fieldSnapshot
         assertEquals(3, published.keysWithData)
-        val total = model.samples('q') + model.samples('a') + model.samples('z')
+        val total = model.samples(pos('q')) + model.samples(pos('a')) + model.samples(pos('z'))
         assertEquals(total, published.globalSamples.toDouble(), 0.5)
     }
 
@@ -194,11 +198,11 @@ class TapFieldSnapshotTest {
     @Test
     fun negativeSamplesTravelTheSamePathAndAreCounted() {
         val model = TapOffsetModel()
-        repeat(20) { model.recordNegative('g', -0.6f, 0f) }
+        repeat(20) { model.recordNegative(pos('g'), -0.6f, 0f) }
         assertEquals(20L, model.negatives)
 
         model.flush()
-        assertTrue(model.snapshot.offsetX('g') < -0.2f)
+        assertTrue(model.snapshot.offsetX(pos('g')) < -0.2f)
         assertEquals(20L, model.fieldSnapshot.negatives)
         assertEquals(model.dropped, model.fieldSnapshot.drops)
     }
@@ -207,16 +211,17 @@ class TapFieldSnapshotTest {
     @Test
     fun loadingAnotherDataSetClearsTheNegativeCount() {
         val model = TapOffsetModel()
-        model.recordNegative('g', -0.6f, 0f)
+        model.recordNegative(pos('g'), -0.6f, 0f)
         assertEquals(1L, model.negatives)
 
-        model.load(TapOffsetData.empty("tap3|kb/zh/pinyin/qwerty"))
+        model.load(TapOffsetData.empty(26, "tap3|kb/26"))
         assertEquals(0L, model.negatives)
         assertEquals(0L, model.fieldSnapshot.negatives)
     }
 
     /**
-     * 每颗键的样本数：长度是 26，按过的键有自己的数，没按过的是 0；与偏移、场在同一份快照里换。
+     * 每颗键的样本数：长度是这套键盘的位置数（二十六键就是 26），按过的键有自己的数，没按过的是 0；
+     * 与偏移、场在同一份快照里换。
      */
     @Test
     fun fieldSnapshotCarriesPerKeySamples() {
@@ -224,11 +229,12 @@ class TapFieldSnapshotTest {
             .press('f', 3, -0.2f)
             .press('g', 5, 0.1f)
         val published = model.fieldSnapshot
-        assertEquals(TapFieldSnapshot.LETTERS, published.keySamples.size)
-        assertEquals(3f, published.samples('f'), 0.1f)
-        assertEquals(5f, published.samples('g'), 0.1f)
-        assertEquals(0f, published.samples('a'), 0f)
-        assertEquals(published.samples('f'), model.samples('f').toFloat(), 0.01f)
+        assertEquals(26, published.slots)
+        assertEquals(26, published.keySamples.size)
+        assertEquals(3f, published.samples(pos('f')), 0.1f)
+        assertEquals(5f, published.samples(pos('g')), 0.1f)
+        assertEquals(0f, published.samples(pos('a')), 0f)
+        assertEquals(published.samples(pos('f')), model.samples(pos('f')).toFloat(), 0.01f)
     }
 
     /**
@@ -253,8 +259,9 @@ class TapFieldSnapshotTest {
             .press('g', 200, 0.2f)
         val soft = model.fieldSnapshot
         // 两颗键之间的过渡：两颗键的位移相反，这一点上的修正量随幂次变。
-        val x = rects.getValue('f').centerX + 0.45f * (rects.getValue('g').centerX - rects.getValue('f').centerX)
-        val y = rects.getValue('f').centerY
+        val x = rects.getValue(pos('f')).centerX +
+            0.45f * (rects.getValue(pos('g')).centerX - rects.getValue(pos('f')).centerX)
+        val y = rects.getValue(pos('f')).centerY
         val softField = requireNotNull(soft.field)
         val (softColumn, softRow) = softField.cellAt(x, y)
         val softValue = softField.correctionX(softColumn, softRow)
@@ -263,8 +270,8 @@ class TapFieldSnapshotTest {
         val sharp = model.fieldSnapshot
         assertEquals(20f, sharp.fieldPower, 0f)
         assertNotSame(soft.field, sharp.field)
-        assertEquals(soft.offsets.offsetX('f'), sharp.offsets.offsetX('f'), 0f)
-        assertEquals(soft.samples('f'), sharp.samples('f'), 0f)
+        assertEquals(soft.offsets.offsetX(pos('f')), sharp.offsets.offsetX(pos('f')), 0f)
+        assertEquals(soft.samples(pos('f')), sharp.samples(pos('f')), 0f)
 
         val sharpField = requireNotNull(sharp.field)
         val (sharpColumn, sharpRow) = sharpField.cellAt(x, y)
@@ -280,22 +287,22 @@ class TapFieldSnapshotTest {
     fun clearingTheDataZeroesEverythingThePanelShows() {
         val model = TapOffsetModel().apply { setGeometry(geometry()) }
         model.press('f', 100, -0.2f)
-        model.recordNegative('g', -0.5f, 0f)
+        model.recordNegative(pos('g'), -0.5f, 0f)
         model.flush()
         // 不结算、一直记：缓冲满了就开始丢，好让丢弃条数不为 0。
-        repeat(model.config.bufferCapacity + 1) { model.record('a', 0f, 0f) }
+        repeat(model.config.bufferCapacity + 1) { model.record(pos('a'), 0f, 0f) }
         assertTrue(model.dropped > 0)
         assertTrue(model.negatives > 0)
 
-        model.load(TapOffsetData.empty("tap3|kb/zh/pinyin/qwerty"))
+        model.load(TapOffsetData.empty(26, "tap3|kb/26"))
         val cleared = model.fieldSnapshot
         assertEquals(0L, cleared.globalSamples)
         assertEquals(0, cleared.keysWithData)
         assertEquals(0L, cleared.negatives)
         assertEquals(0L, cleared.drops)
         assertEquals(0L, model.dropped)
-        assertEquals(0f, cleared.samples('f'), 0f)
-        assertEquals(0f, cleared.offsets.offsetX('f'), 0f)
+        assertEquals(0f, cleared.samples(pos('f')), 0f)
+        assertEquals(0f, cleared.offsets.offsetX(pos('f')), 0f)
     }
 
     private companion object {

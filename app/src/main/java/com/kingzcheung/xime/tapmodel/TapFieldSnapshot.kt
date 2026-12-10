@@ -27,9 +27,12 @@ class TapFieldSnapshot internal constructor(
     val fieldScaleX: Float,
     /** 全区有效样本数（四舍五入到整数）：攒了多少、被衰减掉多少，一个数看得出来。 */
     val globalSamples: Long,
-    /** 有样本的字母键个数（0..26）：只按过三颗键的键盘，这里就是 3。 */
+    /** 有样本的键的个数（0..slots）：只按过三颗键的键盘，这里就是 3。 */
     val keysWithData: Int,
-    /** 每颗字母自己的样本数（衰减后的加权条数），下标是字母减 a。构造时拷一份，发布之后不再变。 */
+    /**
+     * 每个位置自己的样本数（衰减后的加权条数），下标是位置号（见 [TapOffsetData.slots]）。构造时拷一份，
+     * 发布之后不再变。它的长度也就是这份快照的位置数（[slots]）。
+     */
     keySamples: FloatArray,
     /** 到目前为止被丢掉的记录条数（见 [TapOffsetModel.dropped]）。 */
     val drops: Long,
@@ -47,14 +50,12 @@ class TapFieldSnapshot internal constructor(
     /** 拷一份：发布之后不再变，读的人放心用，也改不到结算那边去。 */
     val keySamples: FloatArray = keySamples.copyOf()
 
-    init {
-        // 少一个数就说明发布的那一侧和这里对不上：宁可在这里断掉，也别让界面拿到一条缺口的表。
-        require(this.keySamples.size == LETTERS) { "keySamples.size: ${this.keySamples.size}" }
-    }
+    /** 这套键盘有几个位置（26 / 14 / 17）：快照里那组样本数就是这个长度。 */
+    val slots: Int get() = keySamples.size
 
-    /** [letter] 自己攒了多少样本（衰减后的加权条数）；不在 a-z 里时给 0。界面用它分辨「哪颗键还没数据」。 */
-    fun samples(letter: Char): Float =
-        if (letter < 'a' || letter > 'z') 0f else keySamples[letter - 'a']
+    /** 位置 [position] 那颗键攒了多少样本（衰减后的加权条数）；越界给 0。界面用它分辨「哪颗键还没数据」。 */
+    fun samples(position: Int): Float =
+        if (position < 0 || position >= keySamples.size) 0f else keySamples[position]
 
     companion object {
         /**
@@ -65,8 +66,5 @@ class TapFieldSnapshot internal constructor(
          * 判定侧本来就不看这个值（场为空直接不改判），它只影响读数时能不能分辨。
          */
         const val NO_LAYOUT = Int.MIN_VALUE
-
-        /** 字母键个数：快照里那组样本数就是这个长度。 */
-        const val LETTERS = 26
     }
 }

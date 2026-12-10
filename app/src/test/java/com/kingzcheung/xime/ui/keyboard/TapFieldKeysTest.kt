@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.ui.geometry.Rect
+import com.kingzcheung.xime.tapmodel.tapFieldPositions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,7 +32,12 @@ class TapFieldKeysTest {
 
     /** 按行把每颗键摆上去：合并键两倍宽，键 ID 就是它那组字母（与键盘配置里一样）。 */
     private fun geometryOf(rows: List<List<String>>, sendGroup: Boolean = false): LetterGeometry {
-        val geometry = LetterGeometry(publish = {}, mergedKeysSendGroup = sendGroup)
+        // 位置号由行结构给，和键盘那边同一个函数（见 tapFieldPositions）：没有号就不进落点表。
+        val geometry = LetterGeometry(
+            publish = {},
+            mergedKeysSendGroup = sendGroup,
+            tapPositions = tapFieldPositions(rows),
+        )
         rows.forEachIndexed { row, ids ->
             var x = 0f
             for (id in ids) {
@@ -42,6 +48,9 @@ class TapFieldKeysTest {
         }
         return geometry
     }
+
+    /** 十四键那套排法里这颗字母的位置号。 */
+    private fun p14(letter: Char): Int = tapFieldPositions(rows14).getValue(letter)
 
     @Test
     fun oneItemPerKey() {
@@ -77,17 +86,17 @@ class TapFieldKeysTest {
         val rects = tapFieldRectsOf(geometryOf(rows14, sendGroup = true).tapFieldKeys(), pixelsPerDp = 2f)
         assertEquals(14, rects.size)
         // 像素换成 dp：200 × 100 的合并键，密度 2 就是 100 × 50。
-        assertEquals(100f, rects.getValue('q').width, 0f)
-        assertEquals(50f, rects.getValue('q').height, 0f)
-        assertEquals(400f, rects.getValue('l').x, 0f)
+        assertEquals(100f, rects.getValue(p14('q')).width, 0f)
+        assertEquals(50f, rects.getValue(p14('q')).height, 0f)
+        assertEquals(400f, rects.getValue(p14('l')).x, 0f)
     }
 
     @Test
     fun unmeasurableRectsAreSkipped() {
-        val geometry = LetterGeometry(publish = {})
+        val geometry = LetterGeometry(publish = {}, tapPositions = tapFieldPositions(listOf(listOf("a"), listOf("b"))))
         geometry.place("a", Rect(0f, 0f, 0f, 0f), "a")
         geometry.place("b", Rect(0f, 0f, 100f, 100f), "b")
-        assertEquals(setOf('b'), tapFieldRectsOf(geometry.tapFieldKeys(), pixelsPerDp = 1f).keys)
+        assertEquals(setOf(1), tapFieldRectsOf(geometry.tapFieldKeys(), pixelsPerDp = 1f).keys)
     }
 
     /**

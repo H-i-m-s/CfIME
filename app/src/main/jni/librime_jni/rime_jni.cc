@@ -1328,6 +1328,11 @@ public:
         rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
         if (!dictionary || !userDictionary || !dictionary->Load() || !userDictionary->Load() ||
             userDictionary->readonly()) return -1;
+        // A commit opens a user-dictionary transaction and its batch only lands on the
+        // next unhandled key; Unlearn() scans the database and cannot see a still-pending
+        // commit. Close it first so the decrement takes back the commit it is meant to
+        // undo instead of missing it (0 of 1) or losing to a later commit of the batch.
+        userDictionary->CommitPendingTransaction();
         int taken = 0;
         size_t start = 0;
         while (start < rows.size()) {
@@ -1342,6 +1347,9 @@ public:
             LOGE("unlearn %s: %d of %d", line.substr(0, tab).c_str(), got, n);
             taken += got;
         }
+        // Land the decrement now: Unlearn() writes directly when no transaction is open,
+        // but close any batch left open so the next candidate list already sees it gone.
+        userDictionary->CommitPendingTransaction();
         if (auto* context = session->context()) context->RefreshNonConfirmedComposition();
         return taken;
     }

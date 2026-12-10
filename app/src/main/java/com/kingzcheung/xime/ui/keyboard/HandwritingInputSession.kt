@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer.Segment
 import com.kingzcheung.xime.handwriting.PenEraser
 import com.kingzcheung.xime.handwriting.StrokePoint
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -74,9 +75,29 @@ internal class HandwritingInputSession(
         clearedInk = null
         if (strokes.isEmpty()) onNewCharacter()
         currentStroke = listOf(point)
-        phase = HandwritingPhase.WRITING
+        if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionBegin(strokes.size)
+        enterPhase(HandwritingPhase.WRITING, "begin")
         return token
     }
+
+    /** 相位只在类内改，改的时候顺手记一笔（诊断探针，不带任何文字）。 */
+    private fun enterPhase(next: HandwritingPhase, source: String) {
+        phase = next
+        if (KeyboardHandwritingTrace.ENABLED) {
+            KeyboardHandwritingTrace.phase(next.name.lowercase(), source, strokes.size, pendingKeys.size)
+        }
+    }
+
+    /**
+     * 诊断探针用的动作名：只留“space”“delete”这类已知功能动作名，
+     * 其余（单个字母、标点）一律记作 char——日志里不能出现用户输入的字。
+     */
+    private fun actionName(action: String): String =
+        if (action.length > 1 && action.all { it in 'a'..'z' || it == '_' }) action else "char"
+
+    /** 按键触发的相位与清空来源。探针关着时只返回常量，正式包里不拼字符串。 */
+    private fun keySource(action: String): String =
+        if (KeyboardHandwritingTrace.ENABLED) "key:" + actionName(action) else "key"
 
     fun move(token: Int, point: StrokePoint) = moveAll(token, listOf(point))
 
@@ -101,7 +122,7 @@ internal class HandwritingInputSession(
         clearedInk = null
         strokes = kept
         if (kept.isNotEmpty()) schedule(pauseMillis()) else {
-            phase = HandwritingPhase.IDLE
+            enterPhase(HandwritingPhase.IDLE, "erase")
             dropPreview()
         }
         return true
@@ -111,15 +132,23 @@ internal class HandwritingInputSession(
         if (token != revision) return
         if (!cancelled && currentStroke.isNotEmpty()) strokes = strokes + listOf(currentStroke)
         currentStroke = emptyList()
-        if (strokes.isNotEmpty()) schedule(pauseMillis()) else phase = HandwritingPhase.IDLE
+        if (strokes.isNotEmpty()) schedule(pauseMillis()) else enterPhase(HandwritingPhase.IDLE, "end")
     }
 
-    fun clear() {
+    /**
+     * 清空这一轮书写。
+     *
+     * [reason] 只给诊断探针用：记下是「换输入框」「开始组合」「切页」「按键」中的哪一种把它清掉的。
+     */
+    fun clear(reason: String = "other") {
+        val ink = strokes.size
+        val hadInk = ink > 0 || currentStroke.isNotEmpty()
         invalidate()
         clearedInk = null
         strokes = emptyList()
         currentStroke = emptyList()
-        phase = HandwritingPhase.IDLE
+        if (hadInk && KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionEnd(reason, ink)
+        enterPhase(HandwritingPhase.IDLE, reason)
         dropPreview()
     }
 
@@ -129,7 +158,7 @@ internal class HandwritingInputSession(
         strokes = strokes.dropLast(1)
         currentStroke = emptyList()
         if (strokes.isNotEmpty()) schedule(pauseMillis()) else {
-            phase = HandwritingPhase.IDLE
+            enterPhase(HandwritingPhase.IDLE, "drop_last_stroke")
             dropPreview()
             if (keepInk()) onKey("clear_composition")
         }
@@ -152,12 +181,12 @@ internal class HandwritingInputSession(
             action in setOf("delete", "clear_all", "clear_composition") && hasInk -> {
                 val wasKept = keepInk()
                 val ink = strokes + listOfNotNull(currentStroke.takeIf { it.isNotEmpty() })
-                clear()
+                clear(keySource(action))
                 clearedInk = ink
                 if (wasKept) onKey("clear_composition")
             }
             action in setOf("symbol", "number", "ime_switch") -> {
-                clear()
+                clear(keySource(action))
                 onKey(action)
             }
             hasInk -> {
@@ -173,7 +202,7 @@ internal class HandwritingInputSession(
             else -> {
                 invalidate()
                 clearedInk = null
-                phase = HandwritingPhase.IDLE
+                enterPhase(HandwritingPhase.IDLE, keySource(action))
                 onKey(action)
             }
         }
@@ -195,7 +224,7 @@ internal class HandwritingInputSession(
         val token = invalidate()
         if (after != null) pendingKeys += after
         val snapshot = strokes.map { it.toList() }
-        phase = HandwritingPhase.WAITING
+        enterPhase(HandwritingPhase.WAITING, if (after == null) "pause" else keySource(after))
         // 提前认的异常在这里吞掉：async 里的异常会连带取消整个键盘协程作用域
         val ahead = if (after == null && waitMs > 0 && recognizeEarly()) scope.async {
             val segments = try { recognize(snapshot) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
@@ -211,7 +240,7 @@ internal class HandwritingInputSession(
         job = scope.launch {
             delay(waitMs)
             if (token != revision) return@launch
-            phase = HandwritingPhase.RECOGNIZING
+            enterPhase(HandwritingPhase.RECOGNIZING, "pause")
             val segments = try {
                 ahead?.await() ?: recognize(snapshot)
             } catch (cancelled: CancellationException) {
@@ -223,19 +252,21 @@ internal class HandwritingInputSession(
             if (token != revision) return@launch
             if (segments.isNotEmpty()) {
                 if (!keepInk()) strokes = emptyList()
-                phase = HandwritingPhase.CANDIDATES
+                if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionEnd("recognized", segments.size)
+                enterPhase(HandwritingPhase.CANDIDATES, "recognized")
                 // 正式结果替换预览
                 previewing = false
                 onRecognition(segments)
             } else {
-                phase = HandwritingPhase.NO_RESULT
+                if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionEnd("no_result", 0)
+                enterPhase(HandwritingPhase.NO_RESULT, "recognized")
                 dropPreview()
             }
             if (pendingKeys.isNotEmpty() && token == revision) {
                 val keys = pendingKeys.toList()
                 pendingKeys.clear()
                 strokes = emptyList()
-                phase = HandwritingPhase.IDLE
+                enterPhase(HandwritingPhase.IDLE, "pending_keys")
                 for (key in keys) {
                     if (token != revision) break
                     onKey(key)

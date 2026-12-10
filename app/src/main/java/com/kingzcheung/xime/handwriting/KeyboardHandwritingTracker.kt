@@ -2,6 +2,7 @@ package com.kingzcheung.xime.handwriting
 
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -187,6 +188,7 @@ internal class KeyboardHandwritingTracker(
             strokeToKeys = true
             // 只改这一笔的归属，不结束已有会话：Writing 保持 Writing，Judging 退回 Idle。
             if (state == State.Judging) state = State.Idle
+            if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.suppressHit(suppressUntilMs - time)
             return Decision.Pass
         }
         val region = regionAt(x, y)
@@ -290,6 +292,9 @@ internal class KeyboardHandwritingTracker(
      */
     fun suppressAfterInput(nowMs: Long) {
         suppressUntilMs = nowMs + config.suppressAfterInputMs
+        if (KeyboardHandwritingTrace.ENABLED) {
+            KeyboardHandwritingTrace.suppressOpen(config.suppressAfterInputMs, state.name.lowercase())
+        }
     }
 
     /**

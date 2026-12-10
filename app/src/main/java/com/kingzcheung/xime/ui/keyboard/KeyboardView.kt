@@ -109,6 +109,7 @@ import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.handwriting.StrokePathCache
 import com.kingzcheung.xime.handwriting.StrokeStyleParams
+import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import com.kingzcheung.xime.keyboard.textMainType
 import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.keyboard.GestureAction
@@ -568,7 +569,10 @@ private fun KeyboardCandidateBar(
         strokeBarFilter, strokeAssociationFilter, radicalReadingExpandedBar, radicalReadingStrip, cs.isRadicalLookup,
         cs.auxCodeLabel,
     ) {
-        if (sentenceEdit != null) {
+        // 诊断探针要的那一项：这一次分派走了哪个分支。名字直接写在分支里，不另立一套判断。
+        var barBranch = "idle"
+        val barState = if (sentenceEdit != null) {
+            barBranch = "sentence_edit"
             val owner = sentenceEdit!!
             CandidateBarState.ChineseCandidates(
                 candidates = listOf(owner.sentence(sentenceReplacement(owner))) + sentenceWords.map { it.text },
@@ -576,6 +580,7 @@ private fun KeyboardCandidateBar(
                 hasMore = sentenceWords.isNotEmpty(),
             )
         } else if (showHandwritingCandidates) {
+            barBranch = "handwriting"
             // 键盘手写与拼音共用同一个候选框（用户 12-08）：候选用手写队列那一份，渲染、点选、长按、
             // 那格键全走拼音候选同一条路，不再另立一套纯联想态的规矩。
             // 「已经写出的字」只放在编码区显示，不进任何引擎判断；写字板（手写页）那边不写，
@@ -586,10 +591,13 @@ private fun KeyboardCandidateBar(
                 writtenText = if (isHandwritingPage) "" else handwritingCandidates.firstOrNull().orEmpty(),
             )
         } else if (isHandwritingPage) {
+            barBranch = "handwriting_page"
             CandidateBarState.Idle
         } else if (englishGlide != null) {
+            barBranch = "english_glide"
             CandidateBarState.AssociationOnly(candidates = englishGlide.candidates, highlightIndex = 0)
         } else if (liveGlide != null) {
+            barBranch = "chinese_glide"
             val texts = liveGlide.candidates.map { it.text }
             val comments = liveGlide.candidates.map { it.comment }
             val (shownTexts, shownComments) = when {
@@ -604,6 +612,7 @@ private fun KeyboardCandidateBar(
             )
         } else if (cs.englishFirstCompletionPending && cs.pendingEnglishText.isNotEmpty() &&
             (state.isAsciiMode || state.inputProfile.typesLettersDirectly)) {
+            barBranch = "english_completion_wait"
             CandidateBarState.Idle
         } else {
             // 计算器结果只看候选状态自己带的标记（GitHub #289），不受展开页数据影响。
@@ -625,7 +634,7 @@ private fun KeyboardCandidateBar(
                 glossChinese -> keptTexts to CandidateGlossary.annotate(keptTexts, keptComments)
                 else -> keptTexts to keptComments
             }
-            CandidateBarState.from(
+            val bar = CandidateBarState.from(
                 candidates = shownTexts,
                 candidateComments = shownComments,
                 inputText = cs.inputText,
@@ -660,7 +669,24 @@ private fun KeyboardCandidateBar(
                 // 拆字模式：编码栏里只有部件码、没有 uU 前缀，读音显示靠这个标记认出拆字输入。
                 radicalLookup = cs.isRadicalLookup,
             )
+            // 这一支内部还会分成拼音候选、纯联想、空闲三种，按真正构造出来的那个认。
+            barBranch = when (bar) {
+                is CandidateBarState.ChineseCandidates -> "pinyin"
+                is CandidateBarState.AssociationOnly -> "association"
+                else -> "idle"
+            }
+            bar
         }
+        if (KeyboardHandwritingTrace.ENABLED) {
+            KeyboardHandwritingTrace.barDispatch(
+                branch = barBranch,
+                showHandwriting = showHandwritingCandidates,
+                // 交给渲染的那份状态是不是手写来源（只有手写候选那一支会置这个标记）。
+                handwritingSource = barState is CandidateBarState.ChineseCandidates && barState.handwriting,
+                candidates = candidateBarCandidateCount(barState),
+            )
+        }
+        barState
     }
 
     val predictionPending = predictionTransition?.collectAsStateWithLifecycle()?.value == true
@@ -2285,8 +2311,21 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         val handwritingPending = remember(state.inputSessionId, state.inputProfile.language) { HandwritingCandidateQueue() }
         fun refreshHandwritingCandidates() {
             handwritingCandidates = handwritingPending.candidates
+            if (KeyboardHandwritingTrace.ENABLED) {
+                val counts = handwritingPending.counts()
+                KeyboardHandwritingTrace.queue(counts.preview, counts.confirmed, counts.pending)
+            }
         }
-        fun clearHandwriting() {
+
+        /**
+         * 清掉还没确认的手写候选。
+         *
+         * [reason] 只给诊断探针用（开始组合、换输入框、取消键、切面板…），不影响清的方式。
+         */
+        fun clearHandwriting(reason: String = "other") {
+            if (KeyboardHandwritingTrace.ENABLED) {
+                KeyboardHandwritingTrace.clear(reason, handwritingCandidates.size)
+            }
             handwritingPending.clear()
             handwritingCandidates = emptyList()
             handwritingClearSignal++
@@ -2298,7 +2337,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 callbacks.onCommitText?.invoke(it)
                 // 假名 / 字母边用边学：选中的字记成这次笔迹的新模板（英文新词前补的空格不算）
                 com.kingzcheung.xime.handwriting.HandwritingTemplates.learnSelection(handwritingContext, it.trim())
-                clearHandwriting()
+                clearHandwriting("select")
             }
         }
         fun confirmHandwriting() {
@@ -2307,7 +2346,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 // 空格确认的首选和点选一样学（只有整段是一个字时才学，无痕时不学）
                 com.kingzcheung.xime.handwriting.HandwritingTemplates.learnSelection(handwritingContext, it.trim())
             }
-            clearHandwriting()
+            clearHandwriting("confirm")
         }
         DisposableEffect(handwritingPending) {
             viewModel.confirmPendingHandwriting = { if (handwritingPending.size > 0) confirmHandwriting() }
@@ -2327,7 +2366,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         val isHandwritingPage = underlyingPage is KeyboardPage.Main && underlyingPage.type == MainType.HANDWRITING
         // Panel/input-session changes discard unconfirmed ink, never alter host text.
         LaunchedEffect(isHandwritingPage, state.inputSessionId, state.inputProfile.language) {
-            clearHandwriting()
+            clearHandwriting("input_session")
         }
         // 键盘手写：26 键（及其变体）在中文、英文下可以整块键盘写字，候选同样走这条队列。
         // 假名九键不出（KeyboardLayout 里也只给中文、英文两个分支接回调）。
@@ -2353,7 +2392,11 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         // 就会把下面的候选栏与键盘一起拖进重组。值放到快照流里读，只在真的变化时处理。
         LaunchedEffect(handwritingBlocked) {
             androidx.compose.runtime.snapshotFlow { handwritingBlocked.value }.collect { composing ->
-                if (composing) clearHandwriting()
+                if (KeyboardHandwritingTrace.ENABLED) {
+                    val candidate = candidateState.value
+                    KeyboardHandwritingTrace.composition(composing, candidate.inputText.length, candidate.preeditText.length)
+                }
+                if (composing) clearHandwriting("composition")
             }
         }
         // 手写页与键盘手写共用这一段「手写到底在不在管候选」，下面两条都由它派生。
@@ -2557,7 +2600,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     { closePreeditEditor() },
                     { initialLetters -> openPreeditEditor(initialLetters) },
                     { index -> selectHandwriting(index) },
-                    { clearHandwriting() },
+                    { clearHandwriting("cancel_key") },
                     onStrokeInk = ::updateCandidateStrokeInk,
                 )
             }
@@ -2906,12 +2949,22 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             val letterHandwriting = keyboardHandwritingActive.value &&
                                 (latestKeyboardState.value is KeyboardLayoutState.Chinese || latestKeyboardState.value is KeyboardLayoutState.English)
                             // 有没确认的手写时删除键归手写：一次摘掉一个已认出的字，摘空以后同一次按下不再删正文。
-                            if (letterHandwriting && key == "delete" && handwritingDelete.backspace()) return@press
+                            val swallowed = letterHandwriting && key == "delete" && handwritingDelete.backspace()
+                            if (KeyboardHandwritingTrace.ENABLED) {
+                                KeyboardHandwritingTrace.key(
+                                    category = handwritingKeyCategory(key),
+                                    handwriting = letterHandwriting,
+                                    pending = handwritingPending.size,
+                                    drawn = handwritingCandidatesState.value.size,
+                                    swallowed = swallowed,
+                                )
+                            }
+                            if (swallowed) return@press
                             // 键盘手写攒着候选时，其余按键先结清候选（与手写页同一套规则），免得候选栏遮住 Rime 候选、
                             // 或者空格、回车对候选无效。
                             if (letterHandwriting && handwritingPending.size > 0) {
                                 when (key) {
-                                    "clear_all", "clear_composition" -> clearHandwriting()
+                                    "clear_all", "clear_composition" -> clearHandwriting("clear_key")
                                     // 有候选时空格只确认，不再多打一个空格；英文照手写页补一个词间空格
                                     "space" -> {
                                         confirmHandwriting()
@@ -2972,7 +3025,16 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             // 键盘手写：字母键上写出来的字和手写页一样进这条候选队列（同一个 handwritingPending）。
                             // 拼音组合中不接：已经开始打拼音，手写结果不能盖掉拼音候选。
                             onKeyboardHandwriting = { segments ->
-                                if (!handwritingBlocked.value) {
+                                val composing = handwritingBlocked.value
+                                if (KeyboardHandwritingTrace.ENABLED) {
+                                    KeyboardHandwritingTrace.recognition(
+                                        preview = false,
+                                        segments = segments.size,
+                                        composing = composing,
+                                        codeLength = candidateState.value.inputText.length,
+                                    )
+                                }
+                                if (!composing) {
                                     handwritingPending.append(segments)
                                     refreshHandwritingCandidates()
                                 }
@@ -2980,7 +3042,16 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             // 边写边识别的预览：每笔抬手先认一遍，结果暂放到候选栏。
                             // 停顿到了走上面的 append，append 会把预览撤掉再追加（不会重复）。
                             onKeyboardHandwritingPreview = { segments ->
-                                if (!handwritingBlocked.value) {
+                                val composing = handwritingBlocked.value
+                                if (KeyboardHandwritingTrace.ENABLED) {
+                                    KeyboardHandwritingTrace.recognition(
+                                        preview = true,
+                                        segments = segments.size,
+                                        composing = composing,
+                                        codeLength = candidateState.value.inputText.length,
+                                    )
+                                }
+                                if (!composing) {
                                     handwritingPending.preview(segments)
                                     refreshHandwritingCandidates()
                                 }
@@ -2998,7 +3069,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         KeyboardBottomLiftStrip(
                             state = state, viewModel = viewModel, callbacks = callbacks, inputPreferences = inputPreferences,
                             palette = palette, page = page, keyboardState = keyboardState, handwritingPending = handwritingPending,
-                            clearHandwriting = { clearHandwriting() }, onHapticFeedback = onHapticFeedback,
+                            clearHandwriting = { clearHandwriting("bottom_lift") }, onHapticFeedback = onHapticFeedback,
                             heightDp = renderedBottomPaddingDp, cursorEnabled = bottomLiftCursorOn, actionsEnabled = bottomLiftActionsOn,
                             onOpenFavorites = { openClipboardOnFavorites() },
                             onButtonBounds = { isLeft, bounds ->
@@ -3060,7 +3131,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 { closePreeditEditor() },
                                 { initialLetters -> openPreeditEditor(initialLetters) },
                                 { index -> selectHandwriting(index) },
-                                { clearHandwriting() },
+                                { clearHandwriting("cancel_key") },
                             )
                         },
                         panelBackgroundColor = keyboardBgColor,
@@ -3077,16 +3148,16 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                     } else callbacks.onKeyPress("delete", false)
                                 }
                                 "clear_all", "clear_composition" -> {
-                                    if (handwritingPending.size > 0) clearHandwriting()
+                                    if (handwritingPending.size > 0) clearHandwriting("clear_key")
                                     else callbacks.onKeyPress(key, false)
                                 }
                                 // 板上没笔迹时的删除键撤回：放回上次清空的文字；还有没选的手写候选时不动，免得插到候选前面。
                                 "undo_clear" -> if (handwritingPending.size == 0) callbacks.onKeyPress("undo_clear", false)
-                                "symbol" -> { clearHandwriting(); viewModel.showOverlay(OverlayRoute.Symbol) }
-                                "number" -> { clearHandwriting(); viewModel.enterPanel(PanelType.NUMBER) }
+                                "symbol" -> { clearHandwriting("panel"); viewModel.showOverlay(OverlayRoute.Symbol) }
+                                "number" -> { clearHandwriting("panel"); viewModel.enterPanel(PanelType.NUMBER) }
                                 "ime_switch" -> {
                                     // 与其他键盘同一个语言键：按设置在语言间来回切（以前写死切到英文，切过去就回不来）
-                                    clearHandwriting()
+                                    clearHandwriting("ime_switch")
                                     callbacks.onKeyPress("ime_switch", false)
                                 }
                                 // 有候选时空格只确认候选，不再多打一个空格；没有候选才打空格。
@@ -3123,7 +3194,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     KeyboardBottomLiftStrip(
                         state = state, viewModel = viewModel, callbacks = callbacks, inputPreferences = inputPreferences,
                         palette = palette, page = page, keyboardState = keyboardState, handwritingPending = handwritingPending,
-                        clearHandwriting = { clearHandwriting() }, onHapticFeedback = onHapticFeedback,
+                        clearHandwriting = { clearHandwriting("bottom_lift") }, onHapticFeedback = onHapticFeedback,
                         heightDp = renderedBottomPaddingDp, cursorEnabled = bottomLiftCursorOn, actionsEnabled = bottomLiftActionsOn,
                         onOpenFavorites = { openClipboardOnFavorites() },
                         onButtonBounds = { isLeft, bounds ->
@@ -3247,7 +3318,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             KeyboardBottomLiftStrip(
                 state = state, viewModel = viewModel, callbacks = callbacks, inputPreferences = inputPreferences,
                 palette = palette, page = page, keyboardState = keyboardState, handwritingPending = handwritingPending,
-                clearHandwriting = { clearHandwriting() }, onHapticFeedback = onHapticFeedback,
+                clearHandwriting = { clearHandwriting("bottom_lift") }, onHapticFeedback = onHapticFeedback,
                 heightDp = renderedBottomPaddingDp, cursorEnabled = bottomLiftCursorOn, actionsEnabled = bottomLiftActionsOn,
                 onOpenFavorites = { openClipboardOnFavorites() },
                 onButtonBounds = { isLeft, bounds ->
@@ -3325,7 +3396,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         { closePreeditEditor() },
                         { initialLetters -> openPreeditEditor(initialLetters) },
                         { index -> selectHandwriting(index) },
-                        { clearHandwriting() },
+                        { clearHandwriting("cancel_key") },
                     )
                     if (!overlayVisibility.targetState) {
                         Box(Modifier.matchParentSize().clickable(
@@ -5315,4 +5386,28 @@ private data class SentenceEditState(
                 commit, callbacks, viewModel, context)
         }
     }
+}
+
+/**
+ * 诊断探针用的按键类别：日志里只记「字母、数字、标点、空格、回车、删除、功能键」，
+ * 键上的字本身不进日志（见 [KeyboardHandwritingTrace]）。
+ */
+private fun handwritingKeyCategory(key: String): String = when {
+    key == "space" -> "space"
+    key == "enter" -> "enter"
+    key == "delete" -> "delete"
+    key.isNotEmpty() && key.all { it.isLetter() } -> "letter"
+    key.length == 1 && key[0].isDigit() -> "digit"
+    key.length == 1 && !key[0].isISOControl() -> "punct"
+    else -> "func"
+}
+
+/** 诊断探针用：候选栏这一份状态里实际摆了几个候选。 */
+private fun candidateBarCandidateCount(bar: CandidateBarState): Int = when (bar) {
+    is CandidateBarState.ChineseCandidates -> bar.candidates.size
+    is CandidateBarState.AssociationOnly -> bar.candidates.size
+    is CandidateBarState.EnglishCandidates -> bar.candidates.size
+    is CandidateBarState.ClipboardDisplay -> bar.candidates.size
+    is CandidateBarState.Calculator -> bar.candidates.size
+    CandidateBarState.Idle -> 0
 }

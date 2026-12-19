@@ -1,7 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -429,29 +427,16 @@ fun SmartPredictionSettingsContent(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
-                        AssociationModeRow(
-                            title = "连续联想",
-                            subtitle = "选了联想词后接着出下一批，接不上时自动停",
-                            isSelected = !singleMode,
-                            onClick = {
-                                singleMode = false
-                                SettingsPreferences.setAssociationSingleMode(context, false)
+                        // 12-07：「连续联想」「单次联想」原来是两行单选，合成一行分段按钮，说明跟着选中的那个走。
+                        SettingsChoiceRow("联想方式",
+                            if (singleMode) "选一个联想词就停，下次打字再出" else "选了联想词后接着出下一批，接不上时自动停",
+                            searchKey = "连续联想") {
+                            SettingsSegmented(listOf(false, true), singleMode, { if (it) "单次联想" else "连续联想" },
+                                "association-mode", key = { if (it) "single" else "chain" }) {
+                                singleMode = it
+                                SettingsPreferences.setAssociationSingleMode(context, it)
                             }
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        AssociationModeRow(
-                            title = "单次联想",
-                            subtitle = "选一个联想词就停，下次打字再出",
-                            isSelected = singleMode,
-                            onClick = {
-                                singleMode = true
-                                SettingsPreferences.setAssociationSingleMode(context, true)
-                            }
-                        )
+                        }
                     })
                     // 「退格直接删字」「删字后给同音字」11-01 搬到 按键与手势 › 删除键，这里只指个路，不放第二个开关。
                     SettingsNote("退格直接删字、删字后给同音字在「按键与手势 › 删除键」。", jumps = listOf("按键与手势 › 删除键"))
@@ -523,6 +508,7 @@ fun SmartPredictionSettingsContent(
             item {
                 LearningDataControls(
                     unique = uiState.cacheSize, observations = uiState.observations,
+                    phrasePairs = uiState.phrasePairs,
                     profileSize = uiState.profileSize, busy = uiState.isSaving,
                     status = uiState.learningStatus,
                     selectionPairs = uiState.selectionPairs?.toString() ?: "—",
@@ -553,38 +539,6 @@ internal fun PredictionSwitches(chineseEnabled: Boolean, loading: Boolean, onChi
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         HorizontalDivider()
         EnglishSuggestionToggles()
-    }
-}
-
-@Composable
-private fun AssociationModeRow(
-    title: String,
-    subtitle: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier.settingsSearchAnchor(title)
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        RadioButton(selected = isSelected, onClick = onClick)
     }
 }
 
@@ -652,16 +606,19 @@ private fun phraseMatchLengthText(length: Int): String =
 @Composable
 internal fun LearningDataControls(
     unique: Int, observations: Long, profileSize: Int, busy: Boolean, status: String,
-    /** 已学搭配条数，读不到时是「—」：异步读，不堵设置页。 */
-    selectionPairs: String = "—",
     onSave: () -> Unit, onRefresh: () -> Unit, onExport: () -> Unit, onImport: () -> Unit,
     /** 进「不再推荐的搭配」：这些搭配写在与学习数据同一个目录里，所以入口放在这一节。 */
-    onOpenBlocked: () -> Unit,
+    onOpenBlocked: () -> Unit = {},
+    /** 已学搭配条数，读不到时是「—」：异步读，不堵设置页。 */
+    selectionPairs: String = "—",
+    /** 词组搭配种数（上游 1.16.13 新增）。 */
+    phrasePairs: Int = 0,
 ) {
     SettingsSection(title = "用户学习数据") {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("本机学习：$unique 种组合 · 累计 $observations 次")
-            Text("个人语料方案：$profileSize 条联想", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("词组搭配：$phrasePairs 种")
+            if (profileSize > 0) Text("个人语料方案：$profileSize 条联想", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("已学搭配 $selectionPairs 条", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("打字时自动学习，可导入导出。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

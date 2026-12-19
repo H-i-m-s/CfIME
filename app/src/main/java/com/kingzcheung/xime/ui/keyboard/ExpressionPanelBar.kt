@@ -234,7 +234,13 @@ private fun expressionSearchField(
     post { requestFocus() }
 }
 
-/** 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。 */
+/**
+ * 表情、颜文字共用的分类栏，放在面板上面，右侧功能键不参与分类滚动。
+ * 规矩（他 12-13）：从上面工具栏打开的面板（剪贴板、表情/颜文字）分类和操作栏在上面；
+ * 从下面键打开的面板（符号、数字）栏在下面。
+ *
+ * 顶部第二行：当前模式的分类条，由各页面自己画。模式页签不在这里，也没有中间那条竖线。
+ */
 @Composable
 internal fun ExpressionPanelBar(categories: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = PANEL_CATEGORY_ROW_HEIGHT_DP.dp).testTag("expression-controls")

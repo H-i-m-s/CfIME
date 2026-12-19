@@ -183,14 +183,37 @@ class FeedbackManagerTest {
         )
     }
 
-    @Test fun `samsung, huawei and honor skip the system key haptic`() {
+    @Test fun `enabled mode is marked as touch feedback except on samsung, vivo or with system haptics off`() {
+        // 11-16 魅族 21（Flyme 12.6）：「启用」不标用途时一下都不震。
+        org.junit.Assert.assertTrue(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true))
+        // 三星按实测调过，vivo / iQOO（OriginOS）「启用」不标用途改走裸脉冲；系统触感关着时触摸反馈会被拦，「启用」照旧强制震。
+        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = true, systemHapticEnabled = true))
+        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true,
+            vendor = com.kingzcheung.xime.platform.DeviceVendor.VIVO))
+        org.junit.Assert.assertTrue(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true,
+            vendor = com.kingzcheung.xime.platform.DeviceVendor.XIAOMI))
+        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = false))
+        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = false, samsungTuned = false, systemHapticEnabled = true))
+    }
+
+    @Test fun `samsung, huawei, honor and vivo skip the system key haptic`() {
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("samsung")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("HUAWEI")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("huawei")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("Xiaomi")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("HONOR")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("vivo")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("iQOO")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("Google")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of(null)))
+    }
+
+    @Test fun `only vivo and iqoo bypass primitive compositions to use short one-shot pulses`() {
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of("vivo")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of("iQOO")))
+        listOf("samsung", "Xiaomi", "OPPO", "HUAWEI", "HONOR", "Google", null).forEach { m ->
+            org.junit.Assert.assertFalse("$m", FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of(m)))
+        }
     }
 
     @Test fun `other vendors follow the system key haptic unless the user tuned it`() {
@@ -309,5 +332,27 @@ class FeedbackManagerTest {
         org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(stepped, keyUp = false, light = true))
         // 本机没有厂商通道。
         org.junit.Assert.assertFalse(FeedbackManager.vendorTakesOver(null, keyUp = false, light = false))
+    }
+
+    @Test fun `key up feedback honors its switch and bypasses silent system release shortcut`() {
+        val view = mock<View>()
+        val m = manager(HapticMode.Enabled)
+        // 默认关闭抬起振动时绝不触发。
+        m.hapticFeedback(view, keyUp = true)
+        verifyNoInteractions(view)
+        // 开启抬起振动后，非 JVM-vibrator 兜底路径仍可触发 KEYBOARD_RELEASE（实机 API 30+ 走原语/预设/短脉冲）。
+        FeedbackManager::class.java.getDeclaredField("hapticOnKeyUp").apply { isAccessible = true }.set(m, true)
+        m.hapticFeedback(view, keyUp = true)
+        verify(view).performHapticFeedback(eq(HapticFeedbackConstants.KEYBOARD_RELEASE), any())
+        // 源码门禁：keyUp 不走 prefersSystemHaptic 提前 return，避免 OEM 对 KEYBOARD_RELEASE 返回 true 却静音（#1151）。
+        val src = java.io.File("src/main/java/com/kingzcheung/xime/service/FeedbackManager.kt").readText()
+        org.junit.Assert.assertTrue(src.contains("if (!keyUp && prefersSystemHaptic("))
+    }
+
+    @Test fun `expanded pinyin rail does not double-vibrate on press and release`() {
+        // #1151：SizedExpandedLeftRail 的 T9CandidateItem 按下已调 onKeyPressDown，onRailPinyinSelect 不能再调 onHapticFeedback。
+        val kv = java.io.File("src/main/java/com/kingzcheung/xime/ui/keyboard/KeyboardView.kt").readText()
+        val railBlock = kv.substringAfter("onRailPinyinSelect = {").substringBefore("onDelete = {")
+        org.junit.Assert.assertFalse("onRailPinyinSelect/onCommitText 不应重复触发 onHapticFeedback", railBlock.contains("onHapticFeedback"))
     }
 }

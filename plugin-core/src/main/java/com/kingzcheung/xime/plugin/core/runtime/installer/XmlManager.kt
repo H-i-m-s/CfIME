@@ -169,7 +169,8 @@ class XmlManager(private val context: Application) {
                 )
             }
             cap.tool?.let {
-                root["tool"] = mapOf("display" to it.display?.name, "wholeField" to it.wholeField)
+                root["tool"] = mapOf("display" to it.display?.name, "wholeField" to it.wholeField,
+                    "panelCandidates" to it.panelCandidates)
             }
             cap.clipboardSync?.let {
                 root["clipboardSync"] = mapOf("protocols" to it.protocols, "foregroundPollIntervalMs" to it.foregroundPollIntervalMs, "maxTextBytes" to it.maxTextBytes)
@@ -200,6 +201,9 @@ class XmlManager(private val context: Application) {
             }
             if (cap.japanese) {
                 root["japanese"] = true
+            }
+            if (cap.transcribe) {
+                root["transcribe"] = true
             }
             return com.kingzcheung.xime.plugin.core.lua.sdk.SimpleJson.encode(root) ?: ""
         }
@@ -240,7 +244,8 @@ class XmlManager(private val context: Application) {
                                 else com.kingzcheung.xime.plugin.core.api.ToolResult.entries
                                     .firstOrNull { it.name.equals(s, ignoreCase = true) }
                             },
-                            wholeField = (m["wholeField"] as? Boolean) ?: false
+                            wholeField = (m["wholeField"] as? Boolean) ?: false,
+                            panelCandidates = (m["panelCandidates"] as? Boolean) ?: false
                         )
                     },
                     clipboardSync = (root["clipboardSync"] as? Map<*, *>)?.let { m ->
@@ -262,7 +267,8 @@ class XmlManager(private val context: Application) {
                     contacts = (root["contacts"] as? Boolean) ?: false,
                     caption = (root["caption"] as? Boolean) ?: false,
                     offlineTranslate = (root["offlineTranslate"] as? Boolean) ?: false,
-                    japanese = (root["japanese"] as? Boolean) ?: false
+                    japanese = (root["japanese"] as? Boolean) ?: false,
+                    transcribe = (root["transcribe"] as? Boolean) ?: false
                 )
             }.getOrNull()
         }

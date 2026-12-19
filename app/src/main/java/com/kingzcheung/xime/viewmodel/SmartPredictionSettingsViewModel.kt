@@ -19,6 +19,7 @@ data class SmartPredictionUiState(
     val isInitialized: Boolean = false,
     val cacheSize: Int = 0,
     val observations: Long = 0,
+    val phrasePairs: Int = 0,
     val profileSize: Int = 0,
     /** 已学到的搭配（配对文件里 `:sel` 组的行数）；null = 还没读到 / 读不了，界面显示「—」。 */
     val selectionPairs: Int? = null,
@@ -63,7 +64,7 @@ class SmartPredictionSettingsViewModel(application: Application) : AndroidViewMo
             }.getOrNull()
         }
         _uiState.update { it.copy(cacheSize = data.uniqueSequences, observations = data.observations,
-            profileSize = data.continuations.size, selectionPairs = selectionPairs) }
+            phrasePairs = data.phrases.size, profileSize = data.continuations.size, selectionPairs = selectionPairs) }
     }
 
     /** 操作自己要换成功提示时写这里（比如导入的是文字文件），null 用 learningOperation 的默认提示。 */

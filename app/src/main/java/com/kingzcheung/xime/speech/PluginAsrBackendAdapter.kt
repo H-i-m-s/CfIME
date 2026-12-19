@@ -7,7 +7,6 @@ import com.kingzcheung.xime.plugin.core.model.PluginCapabilities
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.stats.VoiceStatsRoute
 import com.kingzcheung.xime.util.FileLogger
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -51,8 +50,8 @@ class PluginAsrBackendAdapter(
     private var stateCallback: ((RecognitionState) -> Unit)? = null
     private var errorCallback: ((String) -> Unit)? = null
 
-    /** batch 插件这段的录音，留给失败时本地补识别；流式插件也留，中途断线时用同一份。 */
-    private val audio = ByteArrayOutputStream()
+    /** batch 插件这段的录音（上限 10 分钟，防 OOM），留给失败时本地补识别；流式插件也留，中途断线时用同一份。 */
+    private val audio = BoundedFallbackPcmBuffer()
     // 预热的线程要在 start() 之后读它，见 startLocalWarmup。
     @Volatile private var language = InputLanguage.CHINESE
     @Volatile private var stopping = false
@@ -164,7 +163,7 @@ class PluginAsrBackendAdapter(
 
     override fun processAudioChunk(buffer: ByteArray) {
         // 不论 batch 还是流式都留一份：流式中途断线时，这段录音要交给本地模型。
-        synchronized(audio) { audio.write(buffer) }
+        audio.append(buffer)
         if (!degraded) pluginBackend.processAudioChunk(buffer)
     }
 
@@ -181,7 +180,7 @@ class PluginAsrBackendAdapter(
         }
         val failure = stopFailure ?: midSession
         stopFailure = null
-        val pcm = synchronized(audio) { audio.toByteArray().also { audio.reset() } }
+        val pcm = audio.takeAndReset()
         if (failure == null) {
             // 插件 stop() 只发出结束信号，最终结果由服务端异步回调（正常 1~2 秒）。
             // 以前这里立刻返回，靠宿主 3.5 秒后释放后端兜底：回程慢一点结果就被丢掉，
@@ -271,7 +270,7 @@ class PluginAsrBackendAdapter(
                 FileLogger.w(TAG, "local fallback failed: local model not ready, language=${language.id}")
                 return false
             }
-            pcm.asList().chunked(3200).forEach { local.processAudioChunk(it.toByteArray()) }
+            feedPcmInChunks(pcm) { local.processAudioChunk(it) }
             local.stop()
             keepsPunctuation = false
             resultCallback?.invoke(text.orEmpty())
@@ -307,7 +306,7 @@ class PluginAsrBackendAdapter(
     override fun isAvailable(): Boolean = true
 
     private fun resetAudio() {
-        synchronized(audio) { audio.reset() }
+        audio.reset()
     }
 
     private fun AsrPluginState.toRecognitionState(): RecognitionState = when (this) {

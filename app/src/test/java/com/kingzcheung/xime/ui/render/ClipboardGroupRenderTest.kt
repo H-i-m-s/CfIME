@@ -184,18 +184,10 @@ class ClipboardGroupRenderTest {
     @Test fun systemCopyReachesHistoryAndOrdinaryBoardAfterLeavingAnEmptyFilter() {
         val context = rule.activity
         KeyboardThemes.initFromConfig(context)
+        // 前面的测试可能留下绑着旧连接、旧 Context 的单例，它收不到这次的系统复制：前后各丢一次。
+        com.kingzcheung.xime.clipboard.ClipboardTestReset.reset()
         val manager = ClipboardManager.getInstance(context)
-        try { systemCopyReachesBoard(manager) } finally { dropClipboardManager(manager) }
-    }
-
-    /**
-     * ClipboardManager 是进程单例，后台协程会盯着分组变化写库；Robolectric 每个测试换一套 SQLite 连接，
-     * 留着它会让后面改分组的测试在旧连接上写库（Illegal connection pointer）。测完停掉并丢弃单例。
-     */
-    private fun dropClipboardManager(manager: ClipboardManager) {
-        (ClipboardManager::class.java.getDeclaredField("scope").apply { isAccessible = true }.get(manager)
-            as kotlinx.coroutines.CoroutineScope).coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        ClipboardManager::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        try { systemCopyReachesBoard(manager) } finally { com.kingzcheung.xime.clipboard.ClipboardTestReset.reset() }
     }
 
     private fun systemCopyReachesBoard(manager: ClipboardManager) {
@@ -330,6 +322,39 @@ class ClipboardGroupRenderTest {
             rule.onNodeWithTag("clipboard-group-menu-dismiss").performClick()
             rule.waitForIdle()
         }
+    }
+
+    @Test fun phrasesButtonWithoutGroupsShowsCreateGroupNotice() {
+        var manageCalls = 0
+        val emptyGroups = mutableStateOf(ClipboardGroupState())
+        val phrasesMissing = mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme {
+                ClipboardBoardView(text, emptyList(), false, false, pins, false, null,
+                    onBack = {}, onQuickSend = {}, onSelectText = {}, onSelectImage = {},
+                    onSplit = { _, _ -> }, onAddQuick = {}, onPinsChange = {}, onRemove = {},
+                    onPhotoAccess = {}, onPick = {}, onSystemPaste = {}, onShare = { _, _ -> },
+                    onPullRemote = null, onAddPinned = {}, onEditText = { _, _, _ -> },
+                    groups = emptyGroups.value, phrasesMissingGroup = phrasesMissing.value,
+                    onManageGroups = { if (it == null) manageCalls++ },
+                    modifier = Modifier.width(360.dp).height(260.dp))
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("clipboard-phrases-no-group").assertIsDisplayed()
+        rule.onNodeWithTag("clipboard-phrases-create-group").performClick()
+        assertEquals(1, manageCalls)
+
+        // 普通剪贴板入口打开（phrasesMissingGroup = false）或已有分组时，不显示该提示。
+        rule.runOnIdle { phrasesMissing.value = false }
+        rule.waitForIdle()
+        rule.onNodeWithTag("clipboard-phrases-no-group").assertDoesNotExist()
+        rule.runOnIdle {
+            phrasesMissing.value = true
+            emptyGroups.value = groups
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("clipboard-phrases-no-group").assertDoesNotExist()
     }
 
     @androidx.compose.runtime.Composable

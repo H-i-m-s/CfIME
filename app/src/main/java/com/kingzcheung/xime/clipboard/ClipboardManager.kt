@@ -32,6 +32,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import android.content.ClipboardManager as AndroidClipboardManager
@@ -70,8 +72,10 @@ class ClipboardManager private constructor(private val context: Context) {
         internal const val RECEIVED_CLIP_LABEL = "cyime_received"
         /** 短信验证码只用一次：自动复制 10 分钟后从系统剪贴板删掉。 */
         internal const val SMS_CODE_LIFETIME_MS = 10 * 60_000L
-        /** 候选栏只在短信到达后的 3 分钟内提示验证码；之后仍可从系统剪贴板粘贴，直到 10 分钟清掉。 */
+        /** 默认（「退格不删建议条」关着）：候选栏提示验证码 3 分钟，和以前一样。 */
         internal const val SMS_CODE_SUGGESTION_MS = 3 * 60_000L
+        /** 打开「退格不删建议条」后：验证码建议条常驻 10 秒，切换应用、失焦都不打断（用户 12-09）。 */
+        internal const val SMS_CODE_STICKY_MS = 10_000L
         /** 别的设备发来的验证码：剪贴板描述里记着几点清掉（System.currentTimeMillis），见 VerificationCodeRelay。 */
         internal const val CODE_EXPIRES_EXTRA = "cyime.code_expires_at"
 
@@ -84,17 +88,18 @@ class ClipboardManager private constructor(private val context: Context) {
             "无痕模式开着：复制的内容不记进键盘剪贴板，粘贴照常能用。在键盘菜单点「无痕」可以关掉"
 
         /** The candidate-bar pill shows a code only shortly after the SMS arrived. */
-        internal fun smsCodeSuggested(timestamp: Long, now: Long): Boolean =
-            now - timestamp < SMS_CODE_SUGGESTION_MS
+        internal fun smsCodeSuggested(timestamp: Long, now: Long, windowMs: Long = SMS_CODE_SUGGESTION_MS): Boolean =
+            now - timestamp < windowMs
 
         /**
-         * 弹出键盘时只补读没读过的、还会显示出来的那一条：图片、链接等非纯文字、短信验证码，或 30 秒内复制的文字。
+         * 弹出键盘时只补读没读过的、还会显示出来的那一条：图片、链接等非纯文字、短信验证码，或 30 秒内复制的文字；
+         * 用户主动点开剪贴板面板（[boardOpened]）时放行补读当前未读过的系统剪贴板，避免超过 30 秒后系统长按能粘贴但面板里不保存。
          * [missed]：键盘一直在监听，复制时却没读到（有的系统在短信弹窗等界面盖住键盘时不给输入法读），
          * 这一条不管多久前复制的都补读一次。
          */
         internal fun shouldReadOnOpen(timestamp: Long, lastRead: Long, now: Long, smsCode: Boolean, plainText: Boolean,
-            missed: Boolean = false): Boolean =
-            timestamp != lastRead && (smsCode || missed || !plainText || now - timestamp < RECENT_CLIP_ON_OPEN_MS)
+            missed: Boolean = false, boardOpened: Boolean = false): Boolean =
+            timestamp != lastRead && (boardOpened || smsCode || missed || !plainText || now - timestamp < RECENT_CLIP_ON_OPEN_MS)
 
         /**
          * 一条复制里记进历史的文字：按顺序找第一项不空的文字、链接、intent，都没有再让系统转成文字。
@@ -149,6 +154,10 @@ class ClipboardManager private constructor(private val context: Context) {
             }
         }
     }
+
+    /** 验证码建议条提示多久：默认 3 分钟；打开「退格不删建议条」后只提示 10 秒。 */
+    private val codeSuggestionWindowMs: Long
+        get() = if (clipboardBarKeepsOnDelete(context)) SMS_CODE_STICKY_MS else SMS_CODE_SUGGESTION_MS
 
     private val androidClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
     private var lastSmsClipTimestamp = -1L
@@ -286,15 +295,20 @@ class ClipboardManager private constructor(private val context: Context) {
                             lastSmsClipTimestamp = timestamp
                             val handler = Handler(Looper.getMainLooper())
                             val now = System.currentTimeMillis()
-                            if (smsCodeSuggested(timestamp, now)) {
+                            // 短信接收已经直接交过同一条（见 SmsCodeInbox）：不再提示第二次，用户点掉了也不冒回来。
+                            if (smsCodeSuggested(timestamp, now, codeSuggestionWindowMs) && !isOfferedSmsCode(text, now)) {
+                                offeredSmsCode = SmsCodeInbox.Code(text, timestamp)
                                 _verificationCode.value = ClipboardItem(text = text, timestamp = timestamp)
                                 handler.postDelayed({ dismissVerificationCode(timestamp) },
-                                    minOf(timestamp + SMS_CODE_SUGGESTION_MS, expiresAt) - now)
+                                    minOf(timestamp + codeSuggestionWindowMs, expiresAt) - now)
                             }
                             handler.postDelayed({ expireSmsCode(timestamp) }, remaining)
                         }
                         return
                     }
+                    // 短信应用自己「自动复制验证码」、或点通知里的「复制验证码」，复制的正是刚到的验证码：
+                    // 不是新内容，候选栏里的验证码留着，也不进剪贴板历史（同自动复制的验证码，用完就丢）。
+                    if (isOfferedSmsCode(text, System.currentTimeMillis())) return
                     _verificationCode.value = null
                     // 通讯录插件开着时，复制的正好是联系人名字或号码：不记进键盘剪贴板。
                     if (!private && !com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text))
@@ -357,6 +371,26 @@ class ClipboardManager private constructor(private val context: Context) {
     val clipboardItems: StateFlow<List<ClipboardItem>> = _clipboardItems.asStateFlow()
     private val _verificationCode = MutableStateFlow<ClipboardItem?>(null)
     val verificationCode: StateFlow<ClipboardItem?> = _verificationCode.asStateFlow()
+    /** 已经给候选栏提示过的那条短信验证码：剪贴板里再读到同一条（我们自己写的、或短信应用自动复制的）不再提示第二次。 */
+    @Volatile private var offeredSmsCode: SmsCodeInbox.Code? = null
+
+    init {
+        // 短信验证码由短信接收直接交来，不等读剪贴板（见 SmsCodeInbox）。
+        scope.launch { SmsCodeInbox.latest.collect { code -> if (code != null) offerSmsCode(code) } }
+    }
+
+    private fun offerSmsCode(code: SmsCodeInbox.Code) {
+        val now = System.currentTimeMillis()
+        if (offeredSmsCode == code || !smsCodeSuggested(code.arrivedAt, now, codeSuggestionWindowMs)) return
+        offeredSmsCode = code
+        _verificationCode.value = ClipboardItem(text = code.text, timestamp = code.arrivedAt)
+        Handler(Looper.getMainLooper()).postDelayed({ dismissVerificationCode(code.arrivedAt) },
+            code.arrivedAt + codeSuggestionWindowMs - now)
+    }
+
+    /** 这段文字就是刚提示过的短信验证码（还在系统剪贴板保留期内）。 */
+    private fun isOfferedSmsCode(text: String, now: Long): Boolean =
+        offeredSmsCode?.let { it.text == text.trim() && now - it.arrivedAt < SMS_CODE_LIFETIME_MS } == true
 
     /** 监听或弹出键盘时已经读过的那一条（系统给每次复制记的时间），同一条不再读第二次。 */
     @Volatile private var lastReadClipTimestamp = -1L
@@ -403,7 +437,7 @@ class ClipboardManager private constructor(private val context: Context) {
             }
             if (shouldReadOnOpen(timestamp, lastReadClipTimestamp, System.currentTimeMillis(),
                     smsCode = description.label == VerificationCodeSmsReceiver.CLIP_LABEL, plainText = plainText,
-                    missed = timestamp >= listeningSince)
+                    missed = timestamp >= listeningSince, boardOpened = boardOpened)
             ) {
                 openTries++
                 readClipboard(retries = 0, live = false)
@@ -428,6 +462,10 @@ class ClipboardManager private constructor(private val context: Context) {
 
     internal fun rememberBoardPosition(position: ClipboardBoardPosition) {
         boardPosition = position
+    }
+
+    internal fun clearBoardPosition() {
+        boardPosition = null
     }
 
     /** 关闭时仍释放旧页，重新打开时只读到上次浏览过的范围。 */
@@ -990,6 +1028,39 @@ class ClipboardManager private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * 「清空这一类」（群友 12-13：只想删「电话」下面的，没办法）：没固定、没分组的历史里，归 [filter] 这一类的
+     * 文字记录的 id。和面板分类用同一个判断（[clipboardTextMatches]），没读进面板的页也算。图片不在库里，另删。
+     */
+    private suspend fun categoryRecordIds(filters: List<ClipboardFilter>): Map<ClipboardFilter, List<Long>> {
+        val wanted = filters.filter { it.clearable && it != ClipboardFilter.IMAGE }.distinct()
+        if (wanted.isEmpty()) return emptyMap()
+        clipboardPinsReady.await()
+        val grouped = groupedRecordIds(ClipboardGroupStore.getInstance(context).state.value).toSet()
+        val records = dao.unpinnedTexts().filter { it.id !in grouped }
+        // 几千条历史逐条跑正则，不放主线程。
+        return withContext(Dispatchers.Default) {
+            wanted.associateWith { filter -> records.filter { clipboardTextMatches(it.text, filter) }.map { it.id } }
+        }
+    }
+
+    /** 每一类在整个历史里有几条没固定、没分组的文字记录（确认框、设置页「按类型清空」用）；读不到算 0。 */
+    internal suspend fun countCategories(filters: List<ClipboardFilter>): Map<ClipboardFilter, Int> =
+        runCatching { categoryRecordIds(filters).mapValues { it.value.size } }.getOrDefault(emptyMap())
+
+    internal suspend fun countCategory(filter: ClipboardFilter): Int = countCategories(listOf(filter))[filter] ?: 0
+
+    /** 删掉 [filter] 这一类没固定、没分组的文字记录（确认过后才调）。固定的、分组里的都留着。 */
+    fun clearCategory(filter: ClipboardFilter) {
+        scope.launch {
+            // 等收藏日志放回去以后再删，不然会把刚放回来的又算进来。
+            keptReady.await()
+            runCatching {
+                categoryRecordIds(listOf(filter))[filter].orEmpty().chunked(500).forEach { dao.deleteClipboardByIds(it) }
+            }.onFailure { Log.e(TAG, "Could not clear a clipboard category", it) }
+        }
+    }
+
     fun addToQuickSend(id: Long) {
         setClipboardPinned(id, true)
     }
@@ -1093,7 +1164,7 @@ class ClipboardManager private constructor(private val context: Context) {
         val now = System.currentTimeMillis()
         val cutoff = now - seconds * 1000L
         // 候选栏只展示未消费的最近剪贴板项（用户点选上屏后标记 consumed 不再显示）
-        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now) }
+        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now, codeSuggestionWindowMs) }
         return recentBarItems(sms, _clipboardItems.value, cutoff, includeCopied)
     }
 

@@ -88,8 +88,8 @@ fun SettingsScreen(
         val current = navController.currentBackStackEntry
         if (target.target == SEARCH_TARGET_CUSTOM_LAYOUT) {
             context.startActivity(android.content.Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java))
-        } else if (target.target == SEARCH_TARGET_KEY_EDITOR) {
-            openKeyEditor(context)
+        } else if (isKeyEditorTarget(target.target)) {
+            openKeyEditorTarget(context, target.target)
         } else if (!settingsPageMatches(current?.destination?.route, { current?.arguments?.getString(it) }, target.target)) {
             runCatching { navController.navigate(target.target) }
         }
@@ -139,13 +139,20 @@ fun SettingsScreen(
                 onOpenDoublePinyin = { navController.navigate(SettingsRoutes.DoublePinyin) },
                 onOpenAuxCode = { navController.navigate(SettingsRoutes.AuxCode) },
                 onOpenChineseInput = { navController.navigate(SettingsRoutes.ChineseInput) },
-                onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) })
+                onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) },
+                onOpenJapaneseInput = { navController.navigate(SettingsRoutes.JapaneseInput) })
         }
         composable(SettingsRoutes.ChineseInput) {
             ChineseInputSettingsContent(onBack = { navController.popBackStack() },
                 onOpenTapFieldPanel = { navController.navigate(SettingsRoutes.TapFieldPanel) })
         }
         composable(SettingsRoutes.EnglishInput) { EnglishInputSettingsContent { navController.popBackStack() } }
+        composable(SettingsRoutes.JapaneseInput) {
+            JapaneseInputSettingsContent(
+                onBack = { navController.popBackStack() },
+                onOpenLookup = { navController.navigate(SettingsRoutes.Dictionary) },
+            )
+        }
         composable(SettingsRoutes.DoublePinyin) { DoublePinyinSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.AuxCode) { AuxCodeSettingsContent { navController.popBackStack() } }
         composable(SettingsRoutes.Schema) {

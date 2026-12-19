@@ -2,6 +2,7 @@ package com.kingzcheung.xime.rime
 
 import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
 import com.kingzcheung.xime.settings.EnglishWordMemory
+import com.kingzcheung.xime.settings.SentenceBlockList
 import com.kingzcheung.xime.util.FileLogger
 import android.util.Log
 import java.io.File
@@ -14,6 +15,8 @@ data class RimeCandidate(
     val learned: Boolean = false,
     /** 纠错候选逐音节的“实际敲的=正确拼音”，非纠错为空；见 [CorrectionMarks]。 */
     val correction: String = "",
+    /** 同类多余的扩展候选（如第 2 个起的时间/日期格式、希腊字母大写）：不占候选栏顶条，只在展开页显示。 */
+    val expandedOnly: Boolean = false,
 )
 
 /**
@@ -128,6 +131,8 @@ class RimeEngine {
 
     companion object {
         private const val TAG = "RimeEngine"
+        /** 九键先算的附带条件（字母键用邻键表，九键没有）。 */
+        private const val T9_SPECULATION_TAG = "t9"
         private var instance: RimeEngine? = null
         private var deploymentCallback: ((Boolean, String) -> Unit)? = null
 
@@ -282,38 +287,90 @@ class RimeEngine {
     internal fun refinedRevision(revision: Long): Long? =
         candidateRefinements.resolve(revision, candidateRevision.get())
 
-    /** 按下时先算的那一键，见 [KeySpeculation]。只在锁内用。 */
+    /**
+     * 按下时先算的那一键，见 [KeySpeculation]。只在锁内用。
+     * 先算前原生层存下按下前的整个组合（含候选菜单），撤回时原样放回（nativeRestoreKeySpeculation）：
+     * 停顿后补算过的候选也放回来，和界面上那份一样。以前按编码重设（nativeSetInput）会重新组词，
+     * 补算加进来的候选、换上的整句没了，界面还显示着它们，点下去选到的是另一个（12-08 改）。
+     */
     private val keySpeculation = KeySpeculation(object : KeySpeculation.Ops<RimeProcessResult> {
         override fun input(): String = nativeGetInput().orEmpty()
-        override fun process(keycode: Int): RimeProcessResult = nativeProcessKeyAndGetResult(keycode, 0)
+        override fun process(keycode: Int): RimeProcessResult {
+            nativeSaveKeySpeculation()
+            return nativeProcessKeyAndGetResult(keycode, 0)
+        }
         override fun processed(result: RimeProcessResult): Boolean = result.processed
         override fun committed(result: RimeProcessResult): String = result.committedText
         override fun restore(input: String): Boolean {
             if (!nativeHasSession()) return false
-            nativeSetInput(input)
+            // 存的状态对不上（换了会话/方案）时退回按编码重设。
+            if (!nativeRestoreKeySpeculation()) nativeSetInput(input)
             return nativeGetInput().orEmpty() == input
         }
         override fun revision(): Long = candidateRevision.get()
         override fun report(event: String) = FileLogger.w("KeySpeculation", event)
+        override fun forget() = nativeDropKeySpeculation()
     })
+
+    /**
+     * 九键按下先算（12-08）：数字键按下时先送进引擎（同抬手时的处理键 + flush），结果留给抬手时的
+     * [processQueuedT9KeyAndGetResult]。九键处理器的状态和组合一起存，撤回时一起放回。只在锁内用。
+     */
+    private val t9Speculation = KeySpeculation(object : KeySpeculation.Ops<RimeProcessResult> {
+        override fun input(): String = nativeGetInput().orEmpty()
+        override fun process(keycode: Int): RimeProcessResult =
+            if (nativeT9SpeculateDigit(keycode)) nativeGetProcessResult(true)
+            else RimeProcessResult(false, "", "", "", emptyArray(), false, false, false)
+        override fun processed(result: RimeProcessResult): Boolean = result.processed
+        override fun committed(result: RimeProcessResult): String = result.committedText
+        override fun restore(input: String): Boolean {
+            if (!nativeHasSession()) return false
+            if (!nativeRestoreKeySpeculation()) {
+                // 放不回去（会话、方案、处理器换了）：九键状态不能只靠编码恢复，清掉组合，别留半截。
+                nativeT9ClearComposition(1)
+                return false
+            }
+            return nativeGetInput().orEmpty() == input
+        }
+        override fun revision(): Long = candidateRevision.get()
+        override fun report(event: String) = FileLogger.w("KeySpeculation", "t9_$event")
+        override fun forget() = nativeDropKeySpeculation()
+    })
+
+    /** 有按下先算的键挂着（锁内读）。 */
+    private fun speculationPending() = keySpeculation.hasPending || t9Speculation.hasPending
+
+    /** 首键先算的附带条件：邻键表之外还要核对光标前的上文（抬手时重读一遍，对不上就不取用）。 */
+    private fun firstKeyTag(base: String, leftContext: String?) = base + "\u0001" + (leftContext ?: "\u0000")
 
     /** 最近一次写进引擎的邻键表（锁内读写）；先算时用的那张和抬手时的对不上就不取用。 */
     private var appliedNeighbors = ""
 
     /** 有先算的键挂着时撤掉（会话没了就直接丢）。进锁的操作默认都先调它，见 [locked]。 */
     private fun settleSpeculation() {
-        if (!keySpeculation.hasPending) return
-        if (nativeHasSession()) {
-            keySpeculation.revert(if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) "main" else "worker")
-        } else keySpeculation.drop()
+        for (speculation in arrayOf(keySpeculation, t9Speculation)) {
+            if (!speculation.hasPending) continue
+            if (nativeHasSession()) {
+                val thread = if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) "main" else "worker"
+                speculation.revert(if (latencyProbeOn()) thread + "@" + speculationSettler() else thread)
+            } else speculation.drop()
+        }
     }
+
+    /** 延迟探针开着（setprop log.tag.CyIMELatency DEBUG）时才找是谁撤掉了先算键，平时不取调用栈。 */
+    private fun latencyProbeOn(): Boolean = android.util.Log.isLoggable("CyIMELatency", android.util.Log.DEBUG)
+
+    /** 撤掉先算键的调用方：调用栈里第一个不在 RimeEngine/KeySpeculation 里的帧，记成「类名.方法:行号」。 */
+    private fun speculationSettler(): String = Throwable().stackTrace.firstOrNull {
+        !it.className.startsWith(RimeEngine::class.java.name) && !it.className.startsWith(KeySpeculation::class.java.name)
+    }?.let { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber } ?: "?"
 
     /**
      * 字母键按下时调用（按键队列线程）：方案对得上、编码没在改中间、没选过段、候选在第一页时，
      * 把这个键先送进引擎，结果留给抬手时的 [processQueuedKeyAndGetResult]。返回有没有先算。
      */
     @androidx.annotation.WorkerThread
-    internal fun speculateKey(keycode: Int, schemaId: String, neighbors: String): Boolean {
+    internal fun speculateKey(keycode: Int, schemaId: String, neighbors: String, leftContext: String? = null): Boolean {
         if (!isInitialized) return false
         return locked {
             if (!nativeHasSession() || nativeIsMaintaining() || nativeIsAsciiMode() ||
@@ -323,7 +380,36 @@ class RimeEngine {
             if (!nativeCanSpeculatePinyinKey(keycode) || nativePinyinSyllablesChosen() != 0) return@locked false
             nativeSetNeighborMap(neighbors)
             appliedNeighbors = neighbors
-            keySpeculation.begin(keycode, neighbors)
+            // 首键（12-08）：和抬手时 processQueuedLetterKeyAndGetResult 一样先把光标前的上文交给词组模型。
+            // 抬手时会再读一遍上文，和这里的对不上就撤掉重算，候选不会因为先算而变。
+            if (nativeGetInput().isNullOrEmpty()) {
+                t9LeftContext = leftContext
+                nativeSetT9LeftContext(leftContext)
+                keySpeculation.begin(keycode, firstKeyTag(neighbors, leftContext))
+            } else keySpeculation.begin(keycode, neighbors)
+        }
+    }
+
+    /**
+     * 九键数字键按下时调用（按键队列线程）：方案对得上、候选在第一页、没选过音节时，
+     * 把这个数字先送进引擎（处理键 + flush），结果留给抬手时的 [processQueuedT9KeyAndGetResult]。
+     * 开始新组合的数字同抬手时一样先换上文（[leftContext] 抬手时再读一遍核对）。返回有没有先算。
+     * 打到一半的数字串（九键缓冲区非空）照样先算（12-14）：原来照字母键要求 nativeT9GetRemainingDigits 为空，
+     * 而它返回的就是整个九键缓冲区，所以只有每个词的第一个数字能先算。选过音节、消费过数字、拂动固定过字母、
+     * 有待撤的右选这些不能先算的情况由原生 T9Processor::SaveSpeculation 自己挡。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun speculateT9Digit(keycode: Int, schemaId: String, leftContext: String?): Boolean {
+        if (!isInitialized || keycode !in '2'.code..'9'.code) return false
+        return locked {
+            if (!nativeHasSession() || nativeIsMaintaining() || nativeIsAsciiMode() ||
+                nativeGetCurrentSchema() != schemaId || reselectCaret >= 0 || nativeHasPrevPage()) return@locked false
+            if (!nativeCanSpeculatePinyinKey(keycode)) return@locked false
+            if (nativeGetInput().isNullOrEmpty()) {
+                t9LeftContext = leftContext
+                nativeSetT9LeftContext(leftContext)
+                t9Speculation.begin(keycode, firstKeyTag(T9_SPECULATION_TAG, leftContext))
+            } else t9Speculation.begin(keycode, T9_SPECULATION_TAG)
         }
     }
 
@@ -337,6 +423,8 @@ class RimeEngine {
 
     data class SentenceEditSnapshot(
         val input: String, val sentence: String, val boundaries: List<Int>, val revision: Long,
+        /** 整句每个字的读音（首选注释拆开）；拆不出一字一音时空。只拿来显示，不参与查词。 */
+        val readings: List<String> = emptyList(),
     )
 
     internal fun sentenceEditSnapshot(revision: Long): SentenceEditSnapshot? = locked {
@@ -344,7 +432,10 @@ class RimeEngine {
         val values = nativeSentenceEditSnapshot()
         if (values.size < 5) return@locked null
         val boundaries = values.drop(2).map { it.toIntOrNull() ?: return@locked null }
-        SentenceEditSnapshot(values[0], values[1], boundaries, revision)
+        val readings = nativeGetCandidatesWithComments()?.firstOrNull()?.takeIf { it.getOrNull(0) == values[1] }
+            ?.getOrNull(1).orEmpty().split(' ', '\'').filter { it.isNotEmpty() }
+            .takeIf { it.size == values[1].length && it.all { r -> r.all { c -> c in 'a'..'z' || c == 'ü' } } }.orEmpty()
+        SentenceEditSnapshot(values[0], values[1], boundaries, revision, readings)
     }
 
     data class SentenceEditCandidate(
@@ -360,6 +451,8 @@ class RimeEngine {
         val records = nativeSentenceEditCandidates(code, selectedIds, originalBegin, originalEnd)
         val options = parsePinyinSyllableOptions(records.filter { it.startsWith('\u001f') }
             .map { it.drop(1) }.toTypedArray(), code, 0)
+        // 自己点了拼音切分（ming'ti'an）就按点的来，不再卡原边界。
+        val cuts = if (selected.isEmpty()) sentenceEditCuts(snapshot, code, originalBegin, originalEnd) else null
         val words = records.filterNot { it.startsWith('\u001f') }.mapNotNull { record ->
             val split = record.indexOf('\t')
             val length = record.substring(0, split.takeIf { it >= 0 } ?: return@mapNotNull null).toIntOrNull()
@@ -367,9 +460,27 @@ class RimeEngine {
             val text = record.substring(split + 1)
             if (length !in 1..code.length || text.isEmpty()) null
             else if (selected.any { it.start < length && it.end > length }) null
+            // 还是原来那段编码时，只收在原来音节边界上结束的词：mingtian 里不出「命题」(ming'ti)，
+            // 不然选了以后剩下的 an 又成了「按」（12-06 平板 26 键）。
+            // 字数也要和原来那几个字一样：剩下的 tian 里不出「提案」(ti'an 两个字占一个字的音，12-06 平板)。
+            else if (cuts != null && cuts[sentenceEditKeys(code.take(length))] != text.codePointCount(0, text.length)) null
             else SentenceEditCandidate(text, code.take(length), selected.filter { it.end <= length })
         }.distinct()
         SentenceEditCandidates(words, options)
+    }
+
+    private fun sentenceEditKeys(value: String) = value.count { it != '\'' && !it.isWhitespace() }
+
+    /** 原句这段（从 [originalBegin] 个字到 [originalEnd]）每个字结束处的键数 → 到那里的字数；[code] 已不是这段原编码时 null（随便收）。 */
+    private fun sentenceEditCuts(snapshot: SentenceEditSnapshot, code: String, originalBegin: Int, originalEnd: Int): Map<Int, Int>? {
+        val bounds = snapshot.boundaries
+        if (originalBegin < 0 || originalBegin >= originalEnd || originalEnd > bounds.lastIndex ||
+            bounds[originalEnd] > snapshot.input.length) return null
+        val base = bounds[originalBegin]
+        val cuts = (originalBegin + 1..originalEnd).associate {
+            if (bounds[it] < base) return null else sentenceEditKeys(snapshot.input.substring(base, bounds[it])) to it - originalBegin
+        }
+        return cuts.takeIf { sentenceEditKeys(code) in it }
     }
 
     internal fun applySentenceEdit(snapshot: SentenceEditSnapshot, start: Int, end: Int,
@@ -409,7 +520,9 @@ class RimeEngine {
 
     internal fun learnEditedPairs(pairs: EditedPairs, schema: String) = locked {
         if (!learningOff && isInitialized && nativeHasSession() && !nativeIsMaintaining() && nativeGetCurrentSchema() == schema) {
-            if (nativeLearn(pairs.rows.joinToString("\n")) == pairs.rows.size) rejectedCommit.rememberPairs(pairs)
+            // Only words of the schema's own dictionary: a fragment (仔吗 from 靓仔吗) would become a user word that leads.
+            val words = pairs.words { nativeLookupText(it, true).isNotEmpty() } ?: return@locked
+            if (nativeLearn(words.rows.joinToString("\n")) == words.rows.size) rejectedCommit.rememberPairs(words)
         }
     }
 
@@ -565,6 +678,7 @@ class RimeEngine {
     /** 后台按键队列必须等待引擎锁，不能把短暂繁忙伪装成未处理并直接上屏字母。 */
     @androidx.annotation.WorkerThread
     fun processQueuedKeyAndGetResult(keycode: Int, mask: Int): RimeProcessResult = locked(keepSpeculation = true) {
+        if (!keySpeculation.hasPending) KeySpeculationMeter.noteNotPending(keySpeculation, keycode)
         if (keySpeculation.hasPending) {
             val ready = if (nativeHasSession()) keySpeculation.take(keycode, mask, appliedNeighbors)
                 else null.also { keySpeculation.drop() }
@@ -572,6 +686,8 @@ class RimeEngine {
             // 取用先算的结果才算这次修改：和照常处理一样先加版本号再读显示用的编码。
             if (ready != null) return@locked candidateRevision.incrementAndGet().let { withDisplayPreedit(ready) }
         }
+        // 九键先算的数字还挂着（换了键盘、实体键盘打进来）：先撤掉。
+        settleSpeculation()
         // 判断一段新组合的开始，与九键同一套（见 startsNewComposition）：这时光标前的文字才是这段输入的
         // 模型历史，同一段组合的后续按键不再读，也不重复下发。
         if (isInitialized && nativeHasSession() && !nativeIsMaintaining() && startsNewComposition(keycode)) {
@@ -586,7 +702,18 @@ class RimeEngine {
      * null = 不知道（密码框、读不到、上一轮还没打完）。只在引擎里确实没有组合时才换，打到一半不读、不换。
      */
     @androidx.annotation.WorkerThread
-    fun processQueuedLetterKeyAndGetResult(keycode: Int, mask: Int, leftContext: String?): RimeProcessResult = locked {
+    fun processQueuedLetterKeyAndGetResult(keycode: Int, mask: Int, leftContext: String?): RimeProcessResult = locked(keepSpeculation = true) {
+        // 首键先算（12-08）：同一个键、上文和按下时读到的一样，才直接交出先算的结果。界面还没显示上一键时
+        // 这里也会进来，那时引擎里已有编码、上文用不上，按普通字母核对。
+        if (!keySpeculation.hasPending) KeySpeculationMeter.noteNotPending(keySpeculation, keycode)
+        if (keySpeculation.hasPending) {
+            val tag = if (keySpeculation.pendingBefore.isNullOrEmpty()) firstKeyTag(appliedNeighbors, leftContext) else appliedNeighbors
+            val ready = if (nativeHasSession()) keySpeculation.take(keycode, mask, tag)
+                else null.also { keySpeculation.drop() }
+            KeySpeculationMeter.outcome.set(if (ready != null) "hit" else "miss")
+            if (ready != null) return@locked candidateRevision.incrementAndGet().let { withDisplayPreedit(ready) }
+        }
+        settleSpeculation()
         if (isInitialized && nativeHasSession() && nativeGetInput().isNullOrEmpty() &&
             nativeT9GetRemainingDigits().isNullOrEmpty()) {
             t9LeftContext = leftContext
@@ -644,7 +771,8 @@ class RimeEngine {
             rawCandidates.map { pair ->
                 RimeCandidate(
                     text = pair.getOrElse(0) { "" },
-                    comment = pair.getOrElse(1) { "" }
+                    comment = pair.getOrElse(1) { "" },
+                    expandedOnly = pair.getOrNull(2) == "1",
                 )
             }.toTypedArray()
         }
@@ -661,7 +789,8 @@ class RimeEngine {
             rawCandidates.map { pair ->
                 RimeCandidate(
                     text = pair.getOrElse(0) { "" },
-                    comment = pair.getOrElse(1) { "" }
+                    comment = pair.getOrElse(1) { "" },
+                    expandedOnly = pair.getOrNull(2) == "1",
                 )
             }.toTypedArray()
         }
@@ -762,8 +891,13 @@ class RimeEngine {
             return restorePreeditTailSeparators(preedit, input, caret, confirmed, saved.second)
         }
         val snapshot = nativePinyinEditSnapshot()
-        val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
-        val prefix = snapshot.getOrNull(3).orEmpty()
+        val confirmedAt = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
+        val confirmedText = snapshot.getOrNull(3).orEmpty()
+        // 长按改完局部后整句是一个已选的段，Rime 算整串都确认了：以前把整句当前缀再接大写原码（明天… + MUBG…），
+        // 回车也上屏这串（12-06 平板 14 键）。这时按没确认显示整句的读音。
+        val wholeEdited = input.isNotEmpty() && confirmedAt >= input.length && top != null && confirmedText == top.text
+        val (confirmed, prefix) = if (wholeEdited) 0 to ""
+            else resolveMergedPreeditPrefix(preedit, confirmedAt, confirmedText)
         // 14 键双拼的首选读音是全拼，换成这个方案的双拼键才能和合并编码一一对上。
         fun readingOf(comment: String) =
             if (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN) doublePinyinReading(comment, schema) else comment
@@ -998,6 +1132,17 @@ class RimeEngine {
     private external fun nativeDiscardClearUndo()
 
     /** Snapshot/apply run on the existing input FIFO, under one engine lock. */
+    /**
+     * Rime 自己的编码读音（不经 [displayPreedit]），去掉已选的字。字母键盘编辑条按它找自动分割：
+     * 14 键光标在编码中间时显示用的读音就是编辑缓冲本身，没有分割（12-07 平板 f6 zhedu| ma）；
+     * Rime 这里照样按音节用空格隔开（合并键是大写原码，比的时候按键组）。
+     */
+    internal fun rawPinyinEditReading(): String = locked {
+        if (!nativeHasSession()) "" else nativePinyinEditSnapshot().let {
+            it.getOrNull(4).orEmpty().removePrefix(it.getOrNull(3).orEmpty()).trim()
+        }
+    }
+
     internal fun readPinyinEditSnapshot(): Array<String> = locked {
         if (nativeHasSession()) nativePinyinEditSnapshot().also { snapshot ->
             if (snapshot.size > 4) snapshot[4] = displayPreedit(snapshot[0], snapshot[4],
@@ -1196,6 +1341,10 @@ class RimeEngine {
     private external fun nativeT9ReplaceEditableSuffix(input: String): Boolean
 
     private external fun nativeCanSpeculatePinyinKey(keycode: Int): Boolean
+    private external fun nativeSaveKeySpeculation(): Boolean
+    private external fun nativeRestoreKeySpeculation(): Boolean
+    private external fun nativeDropKeySpeculation()
+    private external fun nativeT9SpeculateDigit(keycode: Int): Boolean
     private external fun nativePinyinEditSnapshot(): Array<String>
     private external fun nativePinyinSyllableOptions(): Array<String>
     private external fun nativeSelectPinyinSyllable(expectedInput: String, expectedSchema: String,
@@ -1249,6 +1398,8 @@ class RimeEngine {
     private fun noteCommit(text: String) {
         if (text.isEmpty()) return
         rejectedCommit.committed(text, learned = !learningOff)
+        // 手选上屏了挪下去的整句：回到原位（12-12）。无痕模式不写盘。
+        if (!learningOff && userDataDir.isNotEmpty()) runCatching { SentenceBlockList.unblockCommitted(File(userDataDir), text) }
         if (typoTracking) synchronized(typoLock) {
             typoCommit = TypoKeys(text, typoInput, typoShown)
             typoInput = ""
@@ -1445,8 +1596,9 @@ class RimeEngine {
     @Volatile private var traditionalConfig: String? = null
     @Volatile private var simplifiedConfig: String? = null
 
-    private fun openccConfig(name: String): String? = listOf(userDataDir, sharedDataDir).filter { it.isNotEmpty() }
-        .map { File(it, "opencc/$name") }.firstOrNull { it.isFile }?.path
+    // 只用正在用的成品里的表，和引擎的 simplifier 一致。
+    private fun openccConfig(name: String): String? = sharedDataDir.takeIf { it.isNotEmpty() }
+        ?.let { File(it, "opencc/$name") }?.takeIf { it.isFile }?.path
 
     /**
      * 简体转台湾正体，给语音这类不经 Rime 候选的文字用：和方案 traditionalization 是同一份 opencc/cyime_s2tw.json，
@@ -1476,6 +1628,8 @@ class RimeEngine {
     @Volatile private var schemaListCache: Pair<Long, Array<String>>? = null
 
     fun getAvailableSchemas(): Array<String> {
+        // 引擎没 setup 时 librime 读方案列表空指针崩（模拟器 RimeEngineTest 12-14 抓到，整个进程闪退）。
+        if (!isInitialized) return emptyArray()
         if (nativeIsMaintaining()) {
             // 维护中列表随时会变：不用也不存，维护完重新读。
             schemaListCache = null
@@ -1509,7 +1663,7 @@ class RimeEngine {
 
     /**
      * 当前方案打字时按页读取的文件：主词库、个人词库包、音节表和词组模型。
-     * 只列出存在的文件；先找用户目录的部署结果，没有再找共享目录。
+     * 只列出存在的文件；编译结果只在正在用的成品（共享目录）里找，模型先找用户目录。
      */
     fun prefetchCandidates(schemaId: String): List<String> {
         if (!isInitialized || schemaId.isEmpty()) return emptyList()
@@ -1677,7 +1831,7 @@ class RimeEngine {
         if (!isInitialized) return false
         return tryMutating(false) {
             if (!nativeHasSession() && !createSession()) return@tryMutating false
-            nativeT9SelectCandidate(pinyin, text, textLength)
+            nativeT9SelectCandidate(pinyin, text?.let(::learnedText), textLength)
         }
     }
 
@@ -1686,7 +1840,8 @@ class RimeEngine {
         if (!isInitialized || text.isEmpty() || pinyin.isEmpty()) return false
         return tryMutating(false) {
             if (!nativeHasSession() && !createSession()) return@tryMutating false
-            if (memorize) nativeT9Memorize(text, pinyin) else nativeT9Forget(text, pinyin)
+            val learned = learnedText(text)
+            if (memorize) nativeT9Memorize(learned, pinyin) else nativeT9Forget(learned, pinyin)
         }
     }
 
@@ -1703,9 +1858,20 @@ class RimeEngine {
         // 以免锁忙或写入失败后误撤销同名旧词。
         rejectedCommit.clear()
         return tryMutating(false) {
-            nativeT9Memorize(text, "").also { if (it) noteCommit(text) }
+            // 繁体输出时按简体写进词库（#698）；记下的上屏仍是显示的字，退格时才对得上输入框。
+            nativeT9Memorize(learnedText(text), "").also { if (it) noteCommit(text) }
         }
     }
+
+    /**
+     * 开着「繁体输出」时为 true（#698）。方案词库是简体，繁体是 traditionalization 在显示时转的；
+     * 九键选词、学词若拿显示的繁体去对 Rime 的简体词条，对不上就会把繁体原样记进用户词库，切回简体后「這裡」照样冒出来。
+     * 先转回简体再交给九键：对得上词条（连读音一起记），简繁共用一条学习记录，繁体时照样经 traditionalization 显示成繁体。
+     */
+    @Volatile var learnAsSimplified: Boolean = false
+
+    /** 写进、减去用户词库的字：繁体输出时转回简体（见 [learnAsSimplified]），其他时候原样。 */
+    internal fun learnedText(text: String): String = resolveLearnedText(text, learnAsSimplified, ::toSimplified)
 
     /** 用户词典调频回滚（undo 联动）：撤销 right commit 段时调用，commits=-1。 */
     fun t9Forget(text: String, pinyin: String): Boolean = t9DictOp(text, pinyin, false)
@@ -1816,6 +1982,7 @@ class RimeEngine {
     private external fun nativeUnlearn(rows: String): Int
     private external fun nativeLearn(rows: String): Int
     private external fun nativeExportUserDict(file: String): Boolean
+    private external fun nativeExportUserDictForUndo(file: String): Boolean
     private external fun nativeRestoreUserDict(file: String): Int
     private external fun nativeT9SelectPinyinDirect(pinyin: String, digitLength: Int): Boolean
     private external fun nativeT9FixLetter(letter: String): Boolean
@@ -1971,7 +2138,21 @@ class RimeEngine {
     )
 
     @androidx.annotation.WorkerThread
-    internal fun processQueuedT9KeyAndGetResult(keycode: Int, leftContext: String? = null): T9KeyResult? = locked {
+    internal fun processQueuedT9KeyAndGetResult(keycode: Int, leftContext: String? = null): T9KeyResult? = locked(keepSpeculation = true) {
+        // 九键按下先算（12-08）：同一个数字、中间没人碰过引擎、开始新组合时上文没变，直接交出按下时算好的结果。
+        if (!t9Speculation.hasPending) KeySpeculationMeter.noteNotPending(t9Speculation, keycode)
+        if (t9Speculation.hasPending && keycode in '2'.code..'9'.code) {
+            val first = t9Speculation.pendingBefore.isNullOrEmpty()
+            val ready = if (nativeHasSession()) t9Speculation.take(keycode, 0,
+                    if (first) firstKeyTag(T9_SPECULATION_TAG, leftContext) else T9_SPECULATION_TAG)
+                else null.also { t9Speculation.drop() }
+            KeySpeculationMeter.outcome.set(if (ready != null) "hit" else "miss")
+            if (ready != null) {
+                candidateRevision.incrementAndGet()
+                return@locked T9KeyResult(withDisplayPreedit(ready), composingBefore = false, undoneSegments = 0)
+            }
+        }
+        settleSpeculation()
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
         // Only backspace needs the pre-key composition to decide whether the host may delete.
         val before = keycode == 0xff08 &&
@@ -2017,7 +2198,8 @@ class RimeEngine {
         val before = nativeGetInput().orEmpty()
         val caretKeys = nativePinyinEditSnapshot().getOrNull(1)?.toIntOrNull()
             ?.takeIf { it < before.length }?.let { codeKeysBefore(before, it) }
-        val full = nativeT9SelectCandidate(pinyin, text, length)
+        // 繁体输出时按简体对 Rime 的词条（见 learnAsSimplified），抓到的码和上屏后学词用的字对得上。
+        val full = nativeT9SelectCandidate(pinyin, text?.let(::learnedText), length)
         // A caret inside the code still bounds what is left of it, as in full pinyin.
         val remaining = nativeT9GetRemainingDigits().orEmpty()
         val consumed = codeKeysBefore(before, before.length) - codeKeysBefore(remaining, remaining.length)
@@ -2105,6 +2287,24 @@ class RimeEngine {
         val actual = if (global) nativeGetCandidateBatch(index, 1).firstOrNull()?.firstOrNull()
             else nativeGetCandidates()?.getOrNull(index)
         if (actual != expectedText) return@locked 0
+        forgetValidated(index, expectedText, global, forgetTypedEnglish, demoteDictionaryEnglish)
+    }
+
+    /** 忘掉或降权直接英文输入补全的个人记录（3=已忘掉个人记录，4=词库词后移，2=无个人记录）。 */
+    @androidx.annotation.WorkerThread
+    internal fun forgetEnglishCompletion(expectedText: String, demoteDictionary: Boolean = true): Int = locked {
+        if (expectedText.isEmpty() || userDataDir.isEmpty()) return@locked 0
+        val dir = File(userDataDir)
+        if (EnglishWordMemory.forget(dir, expectedText)) return@locked 3
+        if (demoteDictionary && EnglishWordMemory.demote(dir, expectedText)) return@locked 4
+        2
+    }
+
+    /** 已在锁里核对过原文和版本：真正忘掉。 */
+    private fun forgetValidated(index: Int, expectedText: String, global: Boolean,
+        forgetTypedEnglish: Boolean, demoteDictionaryEnglish: Boolean): Int {
+        // 引擎现拼的整句（两个词以上）：忘不掉什么，忘完还在就记进 cyime_sentence_block.txt，同一串编码不再排它第一（12-12）。
+        val sentenceCode = composedSentenceCode(expectedText)
         candidateRevision.incrementAndGet()
         // 回车记过的英文词由 Lua 从文件给出。忘掉后如果词库也有，照原规则一次就把它排到后面。
         val typed = forgetTypedEnglish && EnglishWordMemory.forget(File(userDataDir), expectedText)
@@ -2115,9 +2315,87 @@ class RimeEngine {
         if ((result == 2 || typed && result == 1) && demoteDictionaryEnglish &&
             EnglishWordMemory.demote(File(userDataDir), expectedText)) {
             nativeRefreshComposition()
-            return@locked 4
+            return 4
         }
-        result
+        if ((result == 1 || result == 2) && sentenceCode != null &&
+            SentenceBlockList.block(File(userDataDir), sentenceCode, expectedText)) {
+            nativeRefreshComposition()
+            return FORGET_SENTENCE_BLOCKED
+        }
+        return result
+    }
+
+    /** [text] 是引擎前几个候选里现拼的整句时，它盖住的那段编码（去掉分隔符）；不是整句或对不上时 null。须在锁内调用。 */
+    private fun composedSentenceCode(text: String): String? {
+        if (userDataDir.isEmpty() || nativeIsAsciiMode()) return null
+        val row = nativeInspectCandidates(SENTENCE_ROW_SEARCH).firstOrNull {
+            it.getOrNull(0) == text && splitSentenceWords(text, it.getOrNull(9).orEmpty()) != null
+        } ?: return null
+        return candidateRowCode(row)?.let(SentenceBlockList::normalizeCode)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 长按删除候选之前留的底，撤销时照它放回（12-07，他的目的：删错了能马上找回来）。
+     * 用户词库整份快照（[exportUserDict] 同一格式）、两份英文记忆文件原样、固定过的位置；
+     * 只在同一方案、同一串编码下能用（撤销只到下一次按键之前）。九键长句模型自己学的那一层不在里面。
+     */
+    internal class ForgetSnapshot(
+        val text: String, val schemaId: String, val input: String,
+        val userDict: File, val englishFiles: Map<String, ByteArray?>, val pinnedPlace: Int?,
+    )
+
+    /** [forgetCandidateUndoable] 的结果：[undo] 为 null 时不能撤销（快照没留成，或什么都没改）。 */
+    internal class ForgetOutcome(val result: Int, val undo: ForgetSnapshot?)
+
+    /**
+     * 同 [forgetCandidateAtRevision]，核对通过后、动手之前先把会改到的东西存进 [snapshotFile]。
+     * 快照存不下来时照样忘掉（和以前一样），只是不能撤销。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun forgetCandidateUndoable(
+        index: Int, revision: Long, expectedText: String, global: Boolean,
+        forgetTypedEnglish: Boolean, demoteDictionaryEnglish: Boolean, snapshotFile: File,
+    ): ForgetOutcome = locked {
+        if (index < 0 || expectedText.isEmpty() || !isCandidateRevisionCurrent(revision) ||
+            !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked ForgetOutcome(0, null)
+        val actual = if (global) nativeGetCandidateBatch(index, 1).firstOrNull()?.firstOrNull()
+            else nativeGetCandidates()?.getOrNull(index)
+        if (actual != expectedText) return@locked ForgetOutcome(0, null)
+        val snapshot = runCatching {
+            snapshotFile.parentFile?.mkdirs()
+            snapshotFile.delete()
+            if (!nativeExportUserDictForUndo(snapshotFile.path)) return@runCatching null
+            val dir = File(userDataDir)
+            val english = listOf(EnglishWordMemory.FILE_NAME, EnglishWordMemory.DEMOTED_FILE_NAME,
+                SentenceBlockList.FILE_NAME).associateWith { name ->
+                File(dir, name).takeIf { it.isFile }?.readBytes()
+            }
+            val pin = nativeCandidatePinInfo(expectedText)?.takeIf { it.getOrNull(0) == 1 }?.getOrElse(1) { 0 }
+            ForgetSnapshot(expectedText, nativeGetCurrentSchema().orEmpty(), nativeGetInput().orEmpty(),
+                snapshotFile, english, pin)
+        }.getOrNull()
+        val result = forgetValidated(index, expectedText, global, forgetTypedEnglish, demoteDictionaryEnglish)
+        ForgetOutcome(result, snapshot.takeIf { result in UNDOABLE_FORGET_RESULTS })
+    }
+
+    /**
+     * 撤销刚才的删除：用户词库回到快照、英文记忆文件放回、固定的放回原位，再重出候选。
+     * 方案或编码已经变了不做（返回 false）。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun undoForget(snapshot: ForgetSnapshot): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked false
+        if (nativeGetCurrentSchema().orEmpty() != snapshot.schemaId || nativeGetInput().orEmpty() != snapshot.input) return@locked false
+        candidateRevision.incrementAndGet()
+        if (nativeRestoreUserDict(snapshot.userDict.path) < 0) return@locked false
+        val dir = File(userDataDir)
+        snapshot.englishFiles.forEach { (name, bytes) ->
+            val file = File(dir, name)
+            runCatching { if (bytes == null) file.delete() else file.writeBytes(bytes) }
+        }
+        snapshot.pinnedPlace?.let { nativeSetCandidatePinnedAt(snapshot.text, it) }
+        nativeRefreshComposition()
+        true
     }
 
     /**
@@ -2386,16 +2664,50 @@ class RimeEngine {
         nativeRestoreHiddenCandidate(text)
     }
 
+    /**
+     * 查词页：[schema]（某个键盘的方案）打 [code] 时引擎给的前 [limit] 个候选，在临时会话里查，
+     * 不动正在打字的会话、不学习。每行同 [inspectCandidates]：字、注释、类型、分、位置、起、止、词频、编码、组成。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun lookupCandidates(schema: String, code: String, limit: Int = 60): List<Array<String>> = locked {
+        if (!isInitialized || nativeIsMaintaining() || schema.isBlank() || code.isBlank()) emptyList()
+        else nativeLookupCandidates(schema, code, limit.coerceIn(1, 200)).toList()
+    }
+
+    /** 查词页「添加」：在 [schema] 里打 [code]，把 [word] 选出来上屏一次，和打字时选过一次一样记进用户词库。 */
+    @androidx.annotation.WorkerThread
+    internal fun learnWord(schema: String, code: String, word: String): Boolean = locked {
+        if (!isInitialized || nativeIsMaintaining() || schema.isBlank() || code.isBlank() || word.isBlank()) return@locked false
+        candidateRevision.incrementAndGet()
+        nativeLearnWord(schema, code, word)
+    }
+
+    /** 查词页「删除」：放进「删掉的候选」名单，所有键盘都不再出这个词；设置页或查词页可以恢复。 */
+    @androidx.annotation.WorkerThread
+    internal fun hideCandidateText(text: String): Boolean = locked {
+        if (!isInitialized || nativeIsMaintaining() || text.isBlank()) return@locked false
+        candidateRevision.incrementAndGet()
+        nativeHideCandidateText(text)
+    }
+    private external fun nativeLookupCandidates(schema: String, code: String, limit: Int): Array<Array<String>>
+    private external fun nativeLearnWord(schema: String, code: String, word: String): Boolean
+    private external fun nativeHideCandidateText(text: String): Boolean
+
     internal fun t9ScoringStatus(): String = locked {
         if (isInitialized) nativeT9ScoringStatus() else "uninitialized"
     }
 
     /** 0: no model work, 1: pending, 2: ready. Inference never holds rimeLock. */
-    internal fun t9RefinementState(): Int = locked {
+    internal fun t9RefinementState(): Int = locked(keepSpeculation = true) {
+        // 按着的那一键已经先算了（12-08）：现在重排会把它撤掉，抬手又得重算。报「还在算」，过一会儿再来问。
+        if (speculationPending()) return@locked 1
+        settleSpeculation()
         if (!isInitialized || !nativeHasSession()) 0 else nativeT9RefinementState()
     }
 
-    internal fun refineQueuedT9Result(revision: Long): RimeProcessResult? = locked {
+    internal fun refineQueuedT9Result(revision: Long): RimeProcessResult? = locked(keepSpeculation = true) {
+        if (speculationPending()) return@locked null
+        settleSpeculation()
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
         val before = nativeGetProcessResult(true)
         if (!nativeRefineT9Sentences()) return@locked null
@@ -2410,7 +2722,10 @@ class RimeEngine {
     private external fun nativeRefineT9Sentences(): Boolean
     private external fun nativeRefineOmission(): Boolean
 
-    internal fun refineOmission(revision: Long): Boolean = locked {
+    internal fun refineOmission(revision: Long): Boolean = locked(keepSpeculation = true) {
+        // 停顿补算撞上刚按下、已先算的键（12-08）：不补了，否则先算的结果被撤掉、这一键抬手时还要等补算和重算。
+        if (speculationPending()) return@locked false
+        settleSpeculation()
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining())
             return@locked false
         if (!nativeRefineOmission()) return@locked false
@@ -2422,6 +2737,22 @@ class RimeEngine {
     internal fun readQueuedResult(): RimeProcessResult? = locked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) null
         else withDisplayPreedit(nativeGetProcessResult(true))
+    }
+
+    /**
+     * 只要编码（判断有没有在打、编码多长）时用这个，不用 [readQueuedComposition]（12-14）：
+     * 有按下先算的键挂着时，按「像没按过这一下」的约定直接给按下前的编码，不撤先算、不进原生重算。
+     * 以前抬手路上 AuxCodeController/ImeKeyRouter 每键读一次组合取编码长度，把先算撤掉（原生放回一遍），
+     * 抬手又照常重算一遍：26 键每键引擎算三遍（平板 1.16.12 实测 10.6 + 10.4 + 8.3 ms），先算从没取用过。
+     * 没有挂着的先算键时和 [readQueuedComposition]`?.input` 完全一样（含记录上屏文字）。
+     */
+    @androidx.annotation.WorkerThread
+    internal fun readQueuedInput(): String? {
+        locked(keepSpeculation = true) {
+            val before = keySpeculation.pendingBefore ?: t9Speculation.pendingBefore
+            if (before != null && isInitialized && nativeHasSession() && !nativeIsMaintaining()) return before
+        }
+        return readQueuedComposition()?.input
     }
 
     @androidx.annotation.WorkerThread
@@ -2442,7 +2773,9 @@ class RimeEngine {
         require(offset >= 0 && count in 1..64)
         if (revision == 0L || revision != candidateRevision.get() || !isInitialized ||
             !nativeHasSession() || nativeIsMaintaining()) return@locked null
-        nativeGetCandidateBatch(offset, count).map { pair -> RimeCandidate(pair[0], pair[1]) }
+        nativeGetCandidateBatch(offset, count).map { pair ->
+            RimeCandidate(pair[0], pair[1], expandedOnly = pair.getOrNull(2) == "1")
+        }
     }
 
     private external fun nativeGetCandidateBatch(offset: Int, count: Int): Array<Array<String>>
@@ -2508,7 +2841,7 @@ internal inline fun backspaceComposition(
     return reread(result)
 }
 
-/** 与 librime 的 DictionaryComponent 和 T9ResolveOnce 按同一顺序找资源，只预读数据目录内的文件。 */
+/** 编译结果只找正在用的成品，模型与 T9ResolveOnce 一样先找用户目录；只预读数据目录内的文件。 */
 internal class PrefetchResources(
     private val dictionary: String?,
     private val prism: String?,
@@ -2516,13 +2849,14 @@ internal class PrefetchResources(
     private val model: String?,
 ) {
     fun paths(userDir: String, sharedDir: String): List<String> {
-        val roots = listOf(userDir, sharedDir).filter { it.isNotEmpty() }.distinct().map { File(it).canonicalFile }
+        val shared = listOf(sharedDir).filter { it.isNotEmpty() }.map { File(it).canonicalFile }
+        val modelRoots = listOf(userDir, sharedDir).filter { it.isNotEmpty() }.distinct().map { File(it).canonicalFile }
         val files = linkedSetOf<String>()
         fun add(name: String?, suffix: String, deployed: Boolean) {
             if (name.isNullOrEmpty() || name.startsWith('/') || '\\' in name || ':' in name ||
                 '\u0000' in name || ".." in name.split('/')) return
-            for (root in roots) {
-                val dir = if (deployed) File(root, "build") else root
+            for (root in if (deployed) shared else modelRoots) {
+                val dir = if (deployed) RimePaths.build(root) else root
                 val file = File(dir, name + suffix)
                 if (!file.exists()) continue
                 if (file.isFile && file.canonicalFile.startsWith(dir)) files += file.path
@@ -2543,3 +2877,13 @@ internal class PrefetchResources(
 private const val SENTENCE_WORD_SEARCH = 200
 /** 长按拆词时在引擎前几个候选里找候选栏首选那句（见 [RimeEngine.firstSentenceWords]）。 */
 private const val SENTENCE_ROW_SEARCH = 10
+
+/** 忘掉后能撤销的结果：1 已忘掉仍有候选、3 已忘掉未再看到、4 英文词后移、5 整句不再首选（2 没有学习记录、0 失败什么都没改）。 */
+internal val UNDOABLE_FORGET_RESULTS = setOf(1, 3, 4, FORGET_SENTENCE_BLOCKED)
+
+/** 删的是现算整句：记进 cyime_sentence_block.txt，同一串编码不再排它第一（[SentenceBlockList]）。 */
+internal const val FORGET_SENTENCE_BLOCKED = 5
+
+/** 繁体输出时将九键学习/退格减学习的词条转回简体对齐底表词库（#698）；独立纯函数便于无 JNI 单元测试覆盖。 */
+internal inline fun resolveLearnedText(text: String, learnAsSimplified: Boolean, simplify: (String) -> String): String =
+    if (learnAsSimplified) simplify(text) else text

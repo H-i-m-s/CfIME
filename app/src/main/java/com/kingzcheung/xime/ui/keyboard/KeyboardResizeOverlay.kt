@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.twotone.Smartphone
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,6 +159,13 @@ internal fun KeyboardResizeOverlay(
     onRotationConfirm: ((Float) -> Unit)? = null,
     defaultBottomPaddingDp: Int = 0,
     onPreviewControlsPositioned: ((android.graphics.Rect) -> Unit)? = null,
+    /**
+     * 「单手」按钮（他 12-13）：给当前预览矩形和宿主宽（px），返回点一下后的矩形（已是单手回整宽，否则贴边停靠）；
+     * null 表示放不下。为空时不显示这个按钮。见 [oneHandedResizeToggleRect]。
+     */
+    oneHandedToggle: ((current: ResizeRect, hostWidthPx: Float) -> ResizeRect?)? = null,
+    /** 关单手要回到的样子是不是分体（开单手前是分体）：是就在回到原宽度后重新分开，和菜单、侧栏关单手一样（12-14）。 */
+    oneHandedReturnSplit: (() -> Boolean)? = null,
 ) {
     val hostView = LocalView.current
     // 按真实物理尺寸算的最低高度（11-22）：固定键盘的下限、悬浮键盘拖小的下限都和它取小。
@@ -177,14 +185,17 @@ internal fun KeyboardResizeOverlay(
     val currentBottomPaddingState = remember { mutableFloatStateOf(currentBottomPaddingDp.toFloat()) }
     val floatingModeState = remember(isFloatingMode) { mutableStateOf(isFloatingMode) }
     var floatingMode by floatingModeState
-    if (floatingMode && rememberFloatingGeometryLocked()) {
+    val floatingGeometryLocked = rememberFloatingGeometryLocked()
+    if (floatingMode && floatingGeometryLocked) {
         LaunchedEffect(Unit) { onCancel() }
         return
     }
     val splitModeState = remember(isSplitKeyboard) { mutableStateOf(isSplitKeyboard) }
     // 分体两半贴边：开启前的宽度留着，关闭分体时还原。
     val rectBeforeSplitState = remember(floatingMode, isLandscape) { mutableStateOf<ResizeRect?>(null) }
-    val opacityState = remember { mutableFloatStateOf(initialOpacity.coerceIn(0.3f, 1f)) }
+    // 固定、悬浮各有一份透明度：切换模式后宿主把 initialOpacity 换成目标模式的值（这次调过的优先，其次存着的），
+    // 滑条跟着换，不归零、不改写另一种模式（12-14）。
+    val opacityState = remember(isFloatingMode) { mutableFloatStateOf(initialOpacity.coerceIn(0.3f, 1f)) }
 
     if (LocalOnBackPressedDispatcherOwner.current != null) {
         // The IME consumes system Back as cancellation of the entire resize transaction.
@@ -233,6 +244,8 @@ internal fun KeyboardResizeOverlay(
         onRotationConfirm = onRotationConfirm,
         defaultBottomPaddingDp = defaultBottomPaddingDp,
         onPreviewControlsPositioned = onPreviewControlsPositioned,
+        oneHandedToggle = oneHandedToggle,
+        oneHandedReturnSplit = oneHandedReturnSplit,
     )
     BoxWithConstraints(
         modifier = modifier
@@ -283,6 +296,8 @@ private class ResizeOverlayScene(
     val onRotationConfirm: ((Float) -> Unit)?,
     val defaultBottomPaddingDp: Int,
     val onPreviewControlsPositioned: ((android.graphics.Rect) -> Unit)?,
+    val oneHandedToggle: ((current: ResizeRect, hostWidthPx: Float) -> ResizeRect?)?,
+    val oneHandedReturnSplit: (() -> Boolean)?,
 ) {
     var currentHeightDp by currentHeightDpState
     var currentWidthDp by currentWidthDpState
@@ -356,6 +371,13 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
         currentPreviewRectSink(target)
         rectBeforeSplit = null
     }
+    fun openSplit(current: ResizeRect) {
+        splitMode = true
+        onSplitKeyboardChange?.invoke(true)
+        val bounds = currentPreviewState.bounds ?: currentViewRect
+        rectBeforeSplit = current
+        currentPreviewRectSink(current.copy(left = bounds.left, right = bounds.right))
+    }
     fun finishJoin(motion: SplitJoin) {
         closeSplit(motion.to)
         // 再次点分体，恢复这次拖动之前的间距，自动宽度也仍是自动。
@@ -399,16 +421,18 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
     }
     val bottomHandleClearancePx = BOTTOM_HANDLE_GESTURE_CLEARANCE_DP * density.density
     // 左右边把手常贴着屏幕边，从边上往里拖会被系统当成返回手势，直接退出调节（11-05 平板）。
-    // 把两条边中间一段（系统每边最多认 200dp）从系统手势里排除；分体时外侧边不可拖，不排除。
+    // 把两条边中间一段（系统每边最多认 200dp）从系统手势里排除；分体时排除两半的外侧边（12-07 起外侧边可拖）。
     val edgeExclusionHitPx = RESIZE_EDGE_HIT_DP * density.density
     val edgeExclusionHalfPx = minOf(frame.height, RESIZE_EDGE_GESTURE_EXCLUSION_DP * density.density) / 2f
-    androidx.compose.runtime.DisposableEffect(hostView, frame, overlayOrigin, splitActive, editingOpacity) {
+    // 两半外侧边（12-07 群友：外侧留白去不掉）：可以对称往里拖、拖回贴边；没留白、不分体时就是框的左右边。
+    val splitOuterEdges = splitOuterEdgesPx(splitActive, previewState, frame, density.density, floatingMode)
+    androidx.compose.runtime.DisposableEffect(hostView, frame, overlayOrigin, splitActive, editingOpacity, splitOuterEdges) {
         if (AndroidPlatform.gestureExclusion) {
             val viewInWindow = IntArray(2).also { hostView.getLocationInWindow(it) }
             val dx = overlayOrigin.x - viewInWindow[0]
             val dy = overlayOrigin.y - viewInWindow[1]
-            hostView.systemGestureExclusionRects = if (splitActive || editingOpacity) emptyList() else
-                listOf(frame.left, frame.right).map { x ->
+            hostView.systemGestureExclusionRects = if (editingOpacity) emptyList() else
+                listOf(splitOuterEdges.first, splitOuterEdges.second).map { x ->
                     android.graphics.Rect((x - edgeExclusionHitPx + dx).roundToInt(),
                         (frame.centerY - edgeExclusionHalfPx + dy).roundToInt(),
                         (x + edgeExclusionHitPx + dx).roundToInt(),
@@ -432,14 +456,20 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
     fun splitGapFraction(rect: ResizeRect): Float = SplitKeyboardGeometry.resolvedGap(
         previewState.splitGapFraction, rect.width / density.density,
         SplitKeyboardGeometry.gutterDp(floatingMode), previewState.splitPitchDp)
-    // 中缝两条内侧竖边：优先用实际渲染出的中缝，测量前按居中对称估算。
+    // 中缝两条内侧竖边：优先用各行实际排出来的缝（调节界面开着、填满留空处时中缝不挖，但边照样量得到），
+    // 测量前按键盘本体同一套几何估算：折叠屏内屏两半各自居中在折痕两边那块屏（12-07 视频），平常居中对称。
     val splitGapPx = if (splitActive) splitGapFraction(frame) * frame.width else 0f
+    // 算法放在下面的 splitInnerEdgesPx：这个 lambda 在正式包里离 257 个寄存器只差几个（12-07 到了 261）。
     val splitGap = LocalSplitKeyboardGap.current
     // 旋转卡片的窗口包围盒并非卡片局部的中缝，把手和裁切统一使用未旋转的坐标。
-    val measuredHole = if (splitActive && !isFloatingRotated(rotation)) splitGap?.hole(0f) else null
-    val splitInnerLeft = measuredHole?.let { it.left - overlayOrigin.x } ?: (frame.centerX - splitGapPx / 2f)
-    val splitInnerRight = measuredHole?.let { it.right - overlayOrigin.x } ?: (frame.centerX + splitGapPx / 2f)
-    val currentSplitEdges by rememberUpdatedState(splitInnerLeft to splitInnerRight)
+    val splitInnerEdges = splitInnerEdgesPx(
+        if (splitActive && !isFloatingRotated(rotation)) splitGap else null, splitActive, frame,
+        splitGapFraction(frame), SplitKeyboardGeometry.gutterDp(floatingMode), density.density, overlayOrigin.x,
+        previewState.splitOuterDp)
+    val splitInnerLeft = splitInnerEdges.first
+    val splitInnerRight = splitInnerEdges.second
+    val currentSplitEdges by rememberUpdatedState(splitInnerEdges)
+    val currentSplitOuterEdges by rememberUpdatedState(splitOuterEdges)
     val currentSplitGapFraction by rememberUpdatedState<(ResizeRect) -> Float>(::splitGapFraction)
 
     // 调节界面的面板和按钮照键盘本体画（11-04「和键盘本体统一风格」）：面板是键盘底色，按钮是功能键
@@ -469,10 +499,6 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
         joinMotion.active?.let { it.contact { finishJoin(it) } }
         joinMotion.active = null
         floatingMode = enabled
-        if (!enabled) {
-            opacity = 1f // 透明度 0%，即完全不透明。
-            currentOnPreviewOpacity(opacity)
-        }
         currentOnFloatingModeChange?.invoke(enabled)
     }
     // 拖动切换模式：固定上拖或悬浮下拖贴底，渐变框变到目标位置，满了松手即切换。
@@ -676,12 +702,14 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                             bottomHandleY - thickness / 2f), Size(length, thickness), CornerRadius(thickness / 2f))
                     }
                     if (splitGapPx > 0f && (join == null || join.seamOpen)) {
-                        // 分体：外侧贴边不可拖，改为拖内侧两条竖边对称调整中缝。
+                        // 分体：拖内侧两条竖边对称调整中缝；拖外侧两条边对称调两边留白（贴边时就是框的左右边）。
                         listOf(join?.visibleLeft ?: splitInnerLeft, join?.visibleRight ?: splitInnerRight).forEach { x ->
                             drawLine(accentColor, Offset(x, cardTop), Offset(x, cardBottom), stroke)
                             drawRoundRect(accentColor, Offset(x - pillThickness / 2f, frame.centerY - sidePillLength / 2f),
                                 Size(pillThickness, sidePillLength), CornerRadius(pillThickness / 2f))
                         }
+                        if (join == null) drawSplitOuterEdges(splitOuterEdges, cardLeft, cardRight, cardTop, cardBottom,
+                            frame.centerY, accentColor, stroke, pillThickness, sidePillLength)
                     } else if (splitGapPx <= 0f) {
                         pill(cardLeft, frame.centerY, false, emphasis(ResizeHandle.LEFT))
                         pill(cardRight, frame.centerY, false, emphasis(ResizeHandle.RIGHT))
@@ -728,8 +756,9 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                                 dragEdge = ResizeHandle.BOTTOM
                         }
                     }
-                    // 分体：内侧竖边优先；外侧贴边，左右边与四角只保留高度方向。
+                    // 分体：内侧竖边优先，其次两半外侧边（对称调两边留白）；四角只保留高度方向。
                     var splitEdge = 0
+                    var outerEdge = 0
                     val splitStartGap = if (splitActive) currentSplitGapFraction(gestureRect) * gestureRect.width else 0f
                     if (splitActive) {
                         val (edgeLeft, edgeRight) = currentSplitEdges
@@ -738,6 +767,9 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                         if (down.position.y in gestureRect.top..gestureRect.bottom && minOf(toLeft, toRight) <= hit) {
                             splitEdge = if (toLeft <= toRight) -1 else 1
                         }
+                        if (splitEdge == 0) outerEdge = splitOuterEdgeAt(currentSplitOuterEdges, down.position, gestureRect,
+                            hit, dragEdge)
+                        if (outerEdge != 0) dragEdge = ResizeHandle.NONE
                         dragEdge = when (dragEdge) {
                             ResizeHandle.LEFT, ResizeHandle.RIGHT -> ResizeHandle.NONE
                             ResizeHandle.TOP_LEFT, ResizeHandle.TOP_RIGHT -> ResizeHandle.TOP
@@ -752,7 +784,7 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                     val fixedRange = session.fixedHeightRange ?:
                         keyboardHeightBounds(configuration.screenHeightDp, isLandscape, minHeightDp = heightFloorDp)
                     // 框外不是移动区域；框内空白和底部拖条仍可移动，控件自己消费触摸。
-                    if (dragEdge == ResizeHandle.NONE && splitEdge == 0 &&
+                    if (dragEdge == ResizeHandle.NONE && splitEdge == 0 && outerEdge == 0 &&
                         (down.position.x < gestureRect.left || down.position.x > gestureRect.right ||
                             down.position.y < gestureRect.top || down.position.y > gestureRect.bottom)) {
                         return@awaitEachGesture
@@ -814,6 +846,10 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                         }
                     }
                     var splitDrag = 0f
+                    // 外侧边：从现在的留白（折叠屏自动居中时取两边平均）开始，中缝 dp 宽不变（见 splitOuterDragStart）。
+                    val outerDrag = if (outerEdge == 0) null else splitOuterDragStart(splitWidthDp,
+                        currentSplitGapFraction(gestureRect), splitGutterDp, session.splitOuterDp)
+                    var outerDragPx = 0f
                     var pull = Offset.Zero
                     // Snap band grows with the keyboard: 6dp on phones, up to 16dp on tablets.
                     val snapBandDp = (gestureRect.width / density.density * 0.012f).coerceIn(6f, 16f)
@@ -821,16 +857,27 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                     fun applyDelta(amount: Offset) {
                         if (followed) return
                         didDrag = true
+                        if (outerDrag != null) {
+                            dragRect = gestureRect
+                            if (outerDragPx == 0f && outerDrag.gapFraction != null) session.onSplitGapChange(outerDrag.gapFraction)
+                            outerDragPx += amount.x
+                            val (outer, snap) = outerDrag.after(-outerEdge * outerDragPx / density.density,
+                                snapBandDp)
+                            snapFeedback(snap)
+                            session.onSplitOuterChange(outer)
+                            return
+                        }
                         if (splitEdge != 0) {
                             if (joinMotion.active != null) return
                             dragRect = gestureRect
                             splitDrag += amount.x
                             // 折叠屏两半居中时空余一半给外侧留白，边只走四分之一，倍数见 gapDragFactor。
-                            val dragFactor = SplitKeyboardGeometry.gapDragFactor(splitWidthDp)
+                            val dragFactor = SplitKeyboardGeometry.gapDragFactor(splitWidthDp, session.splitOuterDp)
                             val raw = (splitStartGap + dragFactor * splitEdge * splitDrag) / gestureRect.width
-                            // 在上下限和正方形吸附之前判断。只认向内拖动，抬手前就开始合拢。
+                            // 在上下限和正方形吸附之前判断。只认向内拖动且手指实际向内拖够一段行程，抬手前就开始合拢（防止窄缝长按微调一碰即跳到中间触发合并）。
                             if (onSplitKeyboardChange != null && splitEdge * amount.x < 0f &&
-                                raw <= SplitKeyboardGeometry.joinAt(splitStartGap / gestureRect.width) && splitEdge * splitDrag < 0f) {
+                                raw <= SplitKeyboardGeometry.joinAt(splitStartGap / gestureRect.width) &&
+                                -splitEdge * splitDrag >= SPLIT_JOIN_MIN_DRAG_DP.dp.toPx()) {
                                 val (left, right) = currentSplitEdges
                                 // 同一帧可能来了多次 move，沿用上次已经画出的缝，别拿旧边界去裁新按键。
                                 session.onSplitGapChange(currentPreviewState.splitGapFraction ?: -1f)
@@ -947,7 +994,7 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                     }
 
                     if (isFloatingRotated(rotationState?.floatValue ?: 0f)) gesturePivot = Offset(gestureRect.centerX, gestureRect.centerY)
-                    if (!gestureFloating && dragEdge == ResizeHandle.NONE && splitEdge == 0) {
+                    if (!gestureFloating && dragEdge == ResizeHandle.NONE && splitEdge == 0 && outerEdge == 0) {
                         morphTarget = currentModeSwitchTarget?.invoke(true, gestureViewRect.width, gestureViewRect.height)
                     }
                     var released = false
@@ -1014,8 +1061,10 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
     val labelHeight = with(density) { (18.sp * controlScale).toDp() }
     val sliderSlack = ((opacityHeight - maxOf(18.dp * controlScale, labelHeight)) / 2).coerceAtLeast(0.dp)
     val controlIconSize = 18.dp * controlScale
+    // 多一个「单手」按钮时按五个算，字放不下就只留图标。
+    val buttonCountScale = if (oneHandedToggle != null) 1.25f else 1f
     val showButtonLabels = panelWidth - panelInset * 2 >=
-        (140f + 120f * density.fontScale).dp * controlScale
+        (140f + 120f * density.fontScale).dp * controlScale * buttonCountScale
     // 按钮和键盘上的键同一个圆角；面板圆角 = 按键圆角 + 边距，和按钮同心；直角按键时面板也是直角。
     val panelRadius = if (keyRadius > 0.dp) keyRadius + panelInset else 0.dp
     val toolShape = RoundedCornerShape(panelRadius)
@@ -1043,166 +1092,74 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
             // 没走过的一段是主题强调色压在底板上的浅色（实心），任何主题下都带主题的颜色，不是灰线。
             val inactiveTrackColor = accentColor.copy(alpha = 0.30f).compositeOver(panelColor)
             val sliderBandTop = (panelInset - sliderSlack).coerceAtLeast(0.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(opacityHeight)
-                    .drawBehind {
-                        if (!adjustingOpacity) return@drawBehind
-                        // 和平时的底板同一圆角、同一边距，只是只包这一行。
-                        val dx = panelInset.toPx()
-                        val dy = sliderBandTop.toPx()
-                        val topLeft = Offset(-dx, -dy)
-                        val band = Size(size.width + 2f * dx, size.height + 2f * dy)
-                        val corner = CornerRadius(panelRadius.toPx())
-                        drawRoundRect(panelColor, topLeft, band, corner)
-                    }
-                    .testTag("keyboard-resize-opacity-panel"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val sliderColors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = accentColor,
-                    inactiveTrackColor = inactiveTrackColor,
-                )
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides opacityHeight) {
-                    Slider(
-                        value = 1f - opacity,
-                        onValueChange = {
-                            opacity = 1f - it
-                            currentOnPreviewOpacity(opacity)
-                        },
-                        valueRange = 0f..0.7f,
-                        interactionSource = opacityInteraction,
-                        colors = sliderColors,
-                        // 圆形滑块，自己画，按住、拖动都不变形。
-                        thumb = {
-                            Box(Modifier.size(thumbSize, opacityHeight), contentAlignment = Alignment.Center) {
-                                Box(Modifier.size(thumbSize).clip(CircleShape).background(accentColor)
-                                    .testTag("keyboard-opacity-thumb"))
-                            }
-                        },
-                        track = { sliderState ->
-                            Spacer(Modifier.fillMaxWidth().height(trackHeight).drawBehind {
-                                // Slider 在两端为滑块各留半个直径。把可见轨道补到整行宽，和首尾按钮平齐。
-                                val halfThumb = thumbSize.toPx() / 2f
-                                val left = -halfThumb
-                                val fullWidth = size.width + 2f * halfThumb
-                                val corner = CornerRadius(size.height / 2f)
-                                drawRoundRect(inactiveTrackColor, Offset(left, 0f), Size(fullWidth, size.height), corner)
-                                val progress = sliderState.coercedValueAsFraction
-                                val rtl = layoutDirection == LayoutDirection.Rtl
-                                val thumbX = size.width * (if (rtl) 1f - progress else progress)
-                                if (progress > 0f) {
-                                    val activeWidth = size.width * progress + halfThumb
-                                    drawRoundRect(accentColor, Offset(if (rtl) thumbX else left, 0f),
-                                        Size(activeWidth, size.height), corner)
-                                }
-                                drawCircle(panelColor, 12.dp.toPx() * controlScale, Offset(thumbX, size.height / 2f))
-                            })
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(opacityHeight)
-                            .semantics { contentDescription = "键盘透明度" }
-                            .testTag("keyboard-opacity-slider"),
-                    )
-                }
-                // 轨道两端各探出半个滑块，留够间距再放文字。
-                Spacer(Modifier.width(thumbSize * 0.5f + 6.dp * controlScale))
-                @Composable fun OpacityLabel(text: String, modifier: Modifier) = Text(
-                    text = text,
-                    modifier = modifier,
-                    color = panelText,
-                    fontSize = 13.sp * controlScale,
-                    lineHeight = 18.sp * controlScale,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    textAlign = TextAlign.End,
-                )
-                // 按最宽的「透明度 70%」占位，数字变化时滑条长度不跳。
-                Box(contentAlignment = Alignment.CenterEnd) {
-                    OpacityLabel("透明度 70%", Modifier.alpha(0f).clearAndSetSemantics { })
-                    OpacityLabel("透明度 ${((1f - opacity) * 100).roundToInt()}%",
-                        Modifier.testTag("keyboard-opacity-overlay-label"))
-                }
-            }
+            ResizeOpacityRow(
+                opacity = opacity,
+                onOpacityChange = {
+                    opacity = 1f - it
+                    currentOnPreviewOpacity(opacity)
+                },
+                adjustingOpacity = adjustingOpacity,
+                opacityHeight = opacityHeight,
+                panelInset = panelInset,
+                sliderBandTop = sliderBandTop,
+                panelRadius = panelRadius,
+                panelColor = panelColor,
+                accentColor = accentColor,
+                inactiveTrackColor = inactiveTrackColor,
+                thumbSize = thumbSize,
+                trackHeight = trackHeight,
+                controlScale = controlScale,
+                panelText = panelText,
+                opacityInteraction = opacityInteraction,
+            )
 
-            @Composable
-            fun EqualActionButton(
-                modifier: Modifier,
-                enabled: Boolean = true,
-                text: String? = null,
-                description: String,
-                // 非空即开关：文字始终是功能名，开启时用强调色实心填充，任何配色下都能一眼分辨。
-                selected: Boolean? = null,
-                emphasized: Boolean = false,
-                icon: @Composable () -> Unit,
-                onClick: () -> Unit,
-            ) {
-                // 和键盘上的键一个样：平时是功能键，开着的开关像亮起的 Shift，「确认」像回车键。
-                val container = when {
-                    selected == true -> toggleOnColor
-                    emphasized -> enterColor
-                    else -> functionColor
-                }
-                val preferredContent = if (selected == true) readableOn(container) else functionTextColor
-                val content = if (contrastRatio(container, preferredContent) >= 4.5f) preferredContent else readableOn(container)
-                androidx.compose.material3.Button(
-                    onClick = onClick,
-                    enabled = enabled,
-                    modifier = modifier.height(buttonHeight).semantics {
-                        contentDescription = description
-                        if (selected != null) this.selected = selected
-                    },
-                    shape = actionShape,
-                    border = null,
-                    elevation = null,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = container,
-                        contentColor = content,
-                        disabledContainerColor = lerp(panelColor, functionColor, 0.5f),
-                        disabledContentColor = functionTextColor.copy(alpha = 0.45f),
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp * controlScale, vertical = 0.dp),
-                ) {
-                    icon()
-                    if (text != null && showButtonLabels) {
-                        Spacer(Modifier.width(3.dp * controlScale))
-                        // 文字只占剩余宽度：放不下时被裁掉，而不是把整组图标和文字挤出中心。
-                        Text(text, modifier = Modifier.weight(1f, fill = false), fontSize = 13.sp * controlScale,
-                            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            ResizeActionButtonsRow(
+                editingOpacity = editingOpacity,
+                adjustingOpacity = adjustingOpacity,
+                rowGap = rowGap,
+                buttonHeight = buttonHeight,
+                actionShape = actionShape,
+                controlScale = controlScale,
+                controlIconSize = controlIconSize,
+                showButtonLabels = showButtonLabels,
+                toggleOnColor = toggleOnColor,
+                enterColor = enterColor,
+                functionColor = functionColor,
+                functionTextColor = functionTextColor,
+                panelColor = panelColor,
+                floatingMode = floatingMode,
+                floatingEnabled = onFloatingModeChange != null,
+                splitMode = splitMode,
+                splitSupported = onSplitKeyboardChange != null && splitKeyboardSupported,
+                oneHandedShown = oneHandedToggle != null,
+                oneHandedMode = !floatingMode && !splitMode &&
+                    isOneHandedResizeRect(frame, viewRect.width, density.density),
+                onToggleOneHanded = {
+                    if (!floatingMode) {
+                        val pending = joinMotion.active
+                        pending?.contact { finishJoin(pending) }
+                        joinMotion.active = null
+                        if (splitMode) closeSplit(joinedRect(currentPreviewRect ?: frame))
+                        val current = currentPreviewRect ?: frame
+                        val leaving = isOneHandedResizeRect(current, currentViewRect.width, density.density)
+                        oneHandedToggle?.invoke(current, currentViewRect.width)?.let { next ->
+                            currentOnPreviewRectChange(next)
+                            // 关单手回到开单手前的样子：那时是分体就重新分开（宽度先回原样，分体关掉时还回这个宽度）。
+                            if (leaving && splitKeyboardSupported && onSplitKeyboardChange != null &&
+                                oneHandedReturnSplit?.invoke() == true) openSplit(next)
+                        }
                     }
-                }
-            }
-
-            if (editingOpacity) Row(
-                modifier = Modifier.fillMaxWidth().alpha(if (adjustingOpacity) 0f else 1f)
-                    .testTag("keyboard-opacity-actions"),
-                horizontalArrangement = Arrangement.spacedBy(rowGap),
-            ) {
-                EqualActionButton(modifier = Modifier.weight(1f), description = "返回",
-                    icon = { Text("返回") }, onClick = { editingOpacity = false })
-                EqualActionButton(modifier = Modifier.weight(1f), description = "完成",
-                    icon = { Text("完成") }, onClick = ::confirmResize)
-            } else Row(
-                modifier = Modifier.fillMaxWidth().alpha(if (adjustingOpacity) 0f else 1f)
-                    .testTag("keyboard-resize-actions"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rowGap),
-            ) {
-                EqualActionButton(
-                    modifier = Modifier.weight(1f),
-                    text = "重置",
-                    description = "重置",
-                    icon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
-                ) {
+                },
+                onExitOpacityEdit = { editingOpacity = false },
+                onConfirm = ::confirmResize,
+                onReset = {
                     joinMotion.active = null
                     opacity = 1f
                     currentOnPreviewOpacity(opacity)
-                    if (splitActive) previewState.onSplitGapChange(-1f)
+                    if (splitActive) {
+                        previewState.onSplitGapChange(-1f)
+                        previewState.onSplitOuterChange(-1f)
+                    }
                     if (floatingMode) {
                         rotationState?.floatValue = 0f
                         val initial = currentInitialPreviewRect ?: frame
@@ -1235,63 +1192,21 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                         currentHeightDp = height.toFloat()
                     }
                     currentPreviewState.onDragEnd()
-                }
-
-                EqualActionButton(
-                    modifier = Modifier.weight(1f).testTag("keyboard-resize-floating-button"),
-                    enabled = onFloatingModeChange != null,
-                    text = "悬浮",
-                    description = "悬浮键盘",
-                    selected = floatingMode,
-                    icon = {
-                        Icon(
-                            Icons.Default.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(controlIconSize),
-                        )
-                    },
-                ) { switchFloating(!floatingMode) }
-
-                EqualActionButton(
-                    modifier = Modifier.weight(1f).testTag("keyboard-resize-split-button"),
-                    enabled = onSplitKeyboardChange != null && splitKeyboardSupported,
-                    text = "分体",
-                    description = "分体键盘",
-                    selected = splitMode,
-                    icon = {
-                        Icon(
-                            Icons.Default.VerticalSplit,
-                            contentDescription = null,
-                            modifier = Modifier.size(controlIconSize),
-                        )
-                    },
-                ) {
+                },
+                onToggleFloating = { switchFloating(!floatingMode) },
+                onToggleSplit = {
                     val pending = joinMotion.active
                     joinMotion.active = null
                     val current = currentPreviewRect ?: frame
                     if (!splitMode && splitKeyboardSupported) {
-                        splitMode = true
-                        onSplitKeyboardChange?.invoke(true)
-                        val bounds = previewState.bounds ?: viewRect
-                        rectBeforeSplit = current
-                        currentOnPreviewRectChange(current.copy(left = bounds.left, right = bounds.right))
+                        openSplit(current)
                     } else if (pending != null) {
                         pending.contact { finishJoin(pending) }
                     } else {
                         closeSplit(joinedRect(current))
                     }
-                }
-
-                EqualActionButton(
-                    modifier = Modifier.weight(1f),
-                    text = "确认",
-                    description = "确认",
-                    emphasized = true,
-                    icon = { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
-                    onClick = ::confirmResize,
-                )
-            }
-        }
+                },
+            )
     }
 
     // 悬浮模式的底部整条移动拖条：最高层级、独立于控件布局，按钮与 slider 不会吃掉它的触摸；
@@ -1355,7 +1270,7 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
             IntOffset(frame.left.roundToInt(), (frame.top + hintInset.toPx()).roundToInt())
         }.size(with(density) { frame.width.toDp() }, hintRowHeight)
             .testTag("keyboard-resize-split-hint"), contentAlignment = Alignment.Center) {
-            EdgeHint(Icons.Default.VerticalSplit, "拖内侧调间距，向内合拢",
+            EdgeHint(Icons.Default.VerticalSplit, "拖内侧调间距、向内合拢，拖外侧调两边",
                 Modifier.graphicsLayer { alpha = (1f - (join?.travel ?: 0f) * 2f).coerceAtLeast(0f) })
         }
     }
@@ -1498,6 +1413,238 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
     }
 }
 
+/** 调节框里的透明度一行（12-08 从 KeyboardResizeOverlay 的内容 lambda 拆出来）：那段 lambda 在正式包里到了 249 个寄存器，
+ *  R8 在里面把一个对象用 move/from16 搬，ART 校验拒绝整个类，一弹键盘就闪退。拆出来并在 proguard 里钉住，不让 R8 再内联回去。 */
+@Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+private fun ResizeOpacityRow(
+    opacity: Float, onOpacityChange: (Float) -> Unit, adjustingOpacity: Boolean, opacityHeight: Dp,
+    panelInset: Dp, sliderBandTop: Dp, panelRadius: Dp, panelColor: Color, accentColor: Color, inactiveTrackColor: Color,
+    thumbSize: Dp, trackHeight: Dp, controlScale: Float, panelText: Color, opacityInteraction: MutableInteractionSource,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(opacityHeight)
+            .drawBehind {
+                if (!adjustingOpacity) return@drawBehind
+                // 和平时的底板同一圆角、同一边距，只是只包这一行。
+                val dx = panelInset.toPx()
+                val dy = sliderBandTop.toPx()
+                val topLeft = Offset(-dx, -dy)
+                val band = Size(size.width + 2f * dx, size.height + 2f * dy)
+                val corner = CornerRadius(panelRadius.toPx())
+                drawRoundRect(panelColor, topLeft, band, corner)
+            }
+            .testTag("keyboard-resize-opacity-panel"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val sliderColors = SliderDefaults.colors(
+            thumbColor = accentColor,
+            activeTrackColor = accentColor,
+            inactiveTrackColor = inactiveTrackColor,
+        )
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides opacityHeight) {
+            Slider(
+                value = 1f - opacity,
+                onValueChange = { onOpacityChange(1f - it) },
+                valueRange = 0f..0.7f,
+                interactionSource = opacityInteraction,
+                colors = sliderColors,
+                // 圆形滑块，自己画，按住、拖动都不变形。
+                thumb = {
+                    Box(Modifier.size(thumbSize, opacityHeight), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(thumbSize).clip(CircleShape).background(accentColor)
+                            .testTag("keyboard-opacity-thumb"))
+                    }
+                },
+                track = { sliderState ->
+                    Spacer(Modifier.fillMaxWidth().height(trackHeight).drawBehind {
+                        // Slider 在两端为滑块各留半个直径。把可见轨道补到整行宽，和首尾按钮平齐。
+                        val halfThumb = thumbSize.toPx() / 2f
+                        val left = -halfThumb
+                        val fullWidth = size.width + 2f * halfThumb
+                        val corner = CornerRadius(size.height / 2f)
+                        drawRoundRect(inactiveTrackColor, Offset(left, 0f), Size(fullWidth, size.height), corner)
+                        val progress = sliderState.coercedValueAsFraction
+                        val rtl = layoutDirection == LayoutDirection.Rtl
+                        val thumbX = size.width * (if (rtl) 1f - progress else progress)
+                        if (progress > 0f) {
+                            val activeWidth = size.width * progress + halfThumb
+                            drawRoundRect(accentColor, Offset(if (rtl) thumbX else left, 0f),
+                                Size(activeWidth, size.height), corner)
+                        }
+                        drawCircle(panelColor, 12.dp.toPx() * controlScale, Offset(thumbX, size.height / 2f))
+                    })
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(opacityHeight)
+                    .semantics { contentDescription = "键盘透明度" }
+                    .testTag("keyboard-opacity-slider"),
+            )
+        }
+        // 轨道两端各探出半个滑块，留够间距再放文字。
+        Spacer(Modifier.width(thumbSize * 0.5f + 6.dp * controlScale))
+        @Composable fun OpacityLabel(text: String, modifier: Modifier) = Text(
+            text = text,
+            modifier = modifier,
+            color = panelText,
+            fontSize = 13.sp * controlScale,
+            lineHeight = 18.sp * controlScale,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.End,
+        )
+        // 按最宽的「透明度 70%」占位，数字变化时滑条长度不跳。
+        Box(contentAlignment = Alignment.CenterEnd) {
+            OpacityLabel("透明度 70%", Modifier.alpha(0f).clearAndSetSemantics { })
+            OpacityLabel("透明度 ${((1f - opacity) * 100).roundToInt()}%",
+                Modifier.testTag("keyboard-opacity-overlay-label"))
+        }
+    }
+}
+
+/** 调节框里的按钮一行（12-08 从 KeyboardResizeOverlay 的内容 lambda 拆出来，理由同 [ResizeOpacityRow]）。 */
+@Composable
+private fun ResizeActionButtonsRow(
+    editingOpacity: Boolean,
+    adjustingOpacity: Boolean,
+    rowGap: Dp,
+    buttonHeight: Dp,
+    actionShape: RoundedCornerShape,
+    controlScale: Float,
+    controlIconSize: Dp,
+    showButtonLabels: Boolean,
+    toggleOnColor: Color,
+    enterColor: Color,
+    functionColor: Color,
+    functionTextColor: Color,
+    panelColor: Color,
+    floatingMode: Boolean,
+    floatingEnabled: Boolean,
+    splitMode: Boolean,
+    splitSupported: Boolean,
+    oneHandedShown: Boolean,
+    oneHandedMode: Boolean,
+    onToggleOneHanded: () -> Unit,
+    onExitOpacityEdit: () -> Unit,
+    onConfirm: () -> Unit,
+    onReset: () -> Unit,
+    onToggleFloating: () -> Unit,
+    onToggleSplit: () -> Unit,
+) {
+    @Composable
+    fun EqualActionButton(
+        modifier: Modifier,
+        enabled: Boolean = true,
+        text: String? = null,
+        description: String,
+        // 非空即开关：文字始终是功能名，开启时用强调色实心填充，任何配色下都能一眼分辨。
+        selected: Boolean? = null,
+        emphasized: Boolean = false,
+        icon: @Composable () -> Unit,
+        onClick: () -> Unit,
+    ) {
+        // 和键盘上的键一个样：平时是功能键，开着的开关像亮起的 Shift，「确认」像回车键。
+        val container = when {
+            selected == true -> toggleOnColor
+            emphasized -> enterColor
+            else -> functionColor
+        }
+        val preferredContent = if (selected == true) readableOn(container) else functionTextColor
+        val content = if (contrastRatio(container, preferredContent) >= 4.5f) preferredContent else readableOn(container)
+        androidx.compose.material3.Button(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.height(buttonHeight).semantics {
+                contentDescription = description
+                if (selected != null) this.selected = selected
+            },
+            shape = actionShape,
+            border = null,
+            elevation = null,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = container,
+                contentColor = content,
+                disabledContainerColor = lerp(panelColor, functionColor, 0.5f),
+                disabledContentColor = functionTextColor.copy(alpha = 0.45f),
+            ),
+            contentPadding = PaddingValues(horizontal = 4.dp * controlScale, vertical = 0.dp),
+        ) {
+            icon()
+            if (text != null && showButtonLabels) {
+                Spacer(Modifier.width(3.dp * controlScale))
+                // 文字只占剩余宽度：放不下时被裁掉，而不是把整组图标和文字挤出中心。
+                Text(text, modifier = Modifier.weight(1f, fill = false), fontSize = 13.sp * controlScale,
+                    fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            }
+        }
+    }
+
+    if (editingOpacity) Row(
+        modifier = Modifier.fillMaxWidth().alpha(if (adjustingOpacity) 0f else 1f)
+            .testTag("keyboard-opacity-actions"),
+        horizontalArrangement = Arrangement.spacedBy(rowGap),
+    ) {
+        EqualActionButton(modifier = Modifier.weight(1f), description = "返回",
+            icon = { Text("返回") }, onClick = onExitOpacityEdit)
+        EqualActionButton(modifier = Modifier.weight(1f), description = "完成",
+            icon = { Text("完成") }, onClick = onConfirm)
+    } else Row(
+        modifier = Modifier.fillMaxWidth().alpha(if (adjustingOpacity) 0f else 1f)
+            .testTag("keyboard-resize-actions"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rowGap),
+    ) {
+        EqualActionButton(
+            modifier = Modifier.weight(1f),
+            text = "重置",
+            description = "重置",
+            icon = { Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
+            onClick = onReset,
+        )
+        EqualActionButton(
+            modifier = Modifier.weight(1f).testTag("keyboard-resize-floating-button"),
+            enabled = floatingEnabled,
+            text = "悬浮",
+            description = "悬浮键盘",
+            selected = floatingMode,
+            icon = { Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
+            onClick = onToggleFloating,
+        )
+        EqualActionButton(
+            modifier = Modifier.weight(1f).testTag("keyboard-resize-split-button"),
+            enabled = splitSupported,
+            text = "分体",
+            description = "分体键盘",
+            selected = splitMode,
+            icon = { Icon(Icons.Default.VerticalSplit, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
+            onClick = onToggleSplit,
+        )
+        // 单手（他 12-13 加回调节面板）：和菜单「单手模式」同一条停靠规则；悬浮时先在上面「悬浮」切回固定。
+        if (oneHandedShown) EqualActionButton(
+            modifier = Modifier.weight(1f).testTag("keyboard-resize-one-handed-button"),
+            enabled = !floatingMode,
+            text = "单手",
+            description = "单手模式",
+            selected = oneHandedMode,
+            icon = { Icon(Icons.TwoTone.Smartphone, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
+            onClick = onToggleOneHanded,
+        )
+        EqualActionButton(
+            modifier = Modifier.weight(1f),
+            text = "确认",
+            description = "确认",
+            emphasized = true,
+            icon = { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
+            onClick = onConfirm,
+        )
+    }
+}
+
 /** 绕 [pivot] 转 [degrees] 后矩形中心所在处（尺寸不变）；没有轴或没转时原样返回。 */
 private fun rotateRectCenter(rect: ResizeRect, pivot: Offset?, degrees: Float): ResizeRect {
     if (pivot == null || !isFloatingRotated(degrees)) return rect
@@ -1628,6 +1775,10 @@ internal data class KeyboardResizePreviewState(
     val splitPitchDp: Float? = null,
     val onSplitGapChange: (Float) -> Unit = {},
     val onSplitGapCommit: () -> Unit = {},
+    /** 分体外侧边（dp）：本次调节的预览值或已保存值；null 表示自动（平常贴边，折叠屏内屏居中在折痕两边）。 */
+    val splitOuterDp: Float? = null,
+    /** 拖外侧边的预览；负数表示「重置」回自动。和缝宽一起在 [onSplitGapCommit] 里保存。 */
+    val onSplitOuterChange: (Float) -> Unit = {},
     /** 悬浮键盘本次调节中的旋转角；只在悬浮调节时有。 */
     val rotation: MutableFloatState? = null,
     /** 存着的非分体位置（宿主 px）：本次调节开始时已是分体、关掉分体时退回这里；null 时不动。 */
@@ -1652,3 +1803,72 @@ private fun contrastRatio(a: Color, b: Color): Float {
 /** 黑、白里和底色反差更大的那个。 */
 private fun readableOn(background: Color): Color =
     if (contrastRatio(background, Color.Black) >= contrastRatio(background, Color.White)) Color.Black else Color.White
+/**
+ * 调节框里分体两半的两条内侧竖边（调节框坐标，px）：优先用各行实际排出来的缝（[measured]，窗口坐标），测量前按
+ * [splitInnerEdgesEstimate] 估算；不分体时两条边都在正中。
+ */
+private fun splitInnerEdgesPx(measured: SplitKeyboardGap?, splitActive: Boolean, frame: ResizeRect, gapFraction: Float,
+    gutterDp: Float, density: Float, originX: Float, outerDp: Float?): Pair<Float, Float> {
+    measured?.rowEdgesX()?.let { return (it.first - originX) to (it.second - originX) }
+    if (!splitActive) return frame.centerX to frame.centerX
+    val (left, right) = splitInnerEdgesEstimate(frame.width / density, gapFraction, gutterDp, outerDp = outerDp)
+    return (frame.left + left * density) to (frame.left + right * density)
+}
+
+/**
+ * 调节框里分体两半的两条外侧边（调节框坐标，px），和 KeyboardLayout 排键同一套 [SplitPlacement]；缝宽和框里
+ * splitGapFraction(rect) 同一个算法。不分体时就是框的左右边（系统返回手势排除区也用它）。
+ * 放在外面：调节框的内容 lambda 在正式包里离 257 个寄存器很近（12-07）。
+ */
+private fun splitOuterEdgesPx(splitActive: Boolean, state: KeyboardResizePreviewState, frame: ResizeRect, density: Float,
+    floating: Boolean): Pair<Float, Float> {
+    if (!splitActive) return frame.left to frame.right
+    val widthDp = frame.width / density
+    val gutterDp = SplitKeyboardGeometry.gutterDp(floating)
+    val gap = SplitKeyboardGeometry.resolvedGap(state.splitGapFraction, widthDp, gutterDp, state.splitPitchDp)
+    val (left, right) = SplitPlacement.resolve(widthDp, gap, gutterDp,
+        SplitKeyboardGeometry.foldPanels(widthDp), state.splitOuterDp).outerEdges(widthDp)
+    return (frame.left + left * density) to (frame.left + right * density)
+}
+
+/**
+ * 按下点落在哪条外侧边上：-1 左、1 右、0 都不是。离边 [hit] 以内、在框的上下范围里才算；
+ * 四角（[handle] 是角）照旧只调高度，不抢。
+ */
+internal fun splitOuterEdgeAt(edges: Pair<Float, Float>, position: Offset, rect: ResizeRect, hit: Float,
+    handle: ResizeHandle): Int {
+    if (handle != ResizeHandle.NONE && handle != ResizeHandle.LEFT && handle != ResizeHandle.RIGHT) return 0
+    if (position.y < rect.top || position.y > rect.bottom) return 0
+    val toLeft = kotlin.math.abs(position.x - edges.first)
+    val toRight = kotlin.math.abs(position.x - edges.second)
+    return when {
+        minOf(toLeft, toRight) > hit -> 0
+        toLeft <= toRight -> -1
+        else -> 1
+    }
+}
+
+/** 分体两半的外侧边：留白时画一条竖线加把手；贴边时把手贴着卡片边画在里面。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSplitOuterEdges(edges: Pair<Float, Float>,
+    cardLeft: Float, cardRight: Float, cardTop: Float, cardBottom: Float, centerY: Float, color: Color,
+    stroke: Float, pillThickness: Float, pillLength: Float) {
+    listOf(edges.first to 1f, edges.second to -1f).forEach { (x, inward) ->
+        val atEdge = if (inward > 0f) x <= cardLeft + 0.5f else x >= cardRight - 0.5f
+        if (!atEdge) drawLine(color, Offset(x, cardTop), Offset(x, cardBottom), stroke)
+        // 贴边时只露出卡片里面那一半（和平常左右边的把手一样）；留白时把手骑在线上。
+        val left = if (atEdge) (if (inward > 0f) cardLeft else cardRight - pillThickness) else x - pillThickness / 2f
+        drawRoundRect(color, Offset(left, centerY - pillLength / 2f), Size(pillThickness, pillLength),
+            CornerRadius(pillThickness / 2f))
+    }
+}
+
+/** 拖内侧边合拢前至少要拖够的行程（dp）：防止窄缝长按微调一碰即跳到中间触发合并（12-07）。 */
+internal const val SPLIT_JOIN_MIN_DRAG_DP = 36f
+
+/**
+ * 分体两半内侧边（从键盘左边量起，dp）的估算，和 KeyboardLayout 排键同一套算法：[gapFraction] 是保存的缝宽
+ * （两半之外的全部空余）；折叠屏内屏两半各自居中在折痕两边那块屏，外侧留白，内侧边跟着往里挪。
+ */
+internal fun splitInnerEdgesEstimate(widthDp: Float, gapFraction: Float, gutterDp: Float,
+    panels: Pair<Float, Float>? = SplitKeyboardGeometry.foldPanels(widthDp), outerDp: Float? = null): Pair<Float, Float> =
+    SplitPlacement.resolve(widthDp, gapFraction, gutterDp, panels, outerDp).innerEdges(widthDp, gutterDp)

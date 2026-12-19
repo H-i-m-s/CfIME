@@ -16,6 +16,7 @@ import com.kingzcheung.xime.plugin.SecureValueCipher
 import com.kingzcheung.xime.plugin.core.api.ClipboardProfile
 import com.kingzcheung.xime.settings.IncognitoState
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigInteger
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -71,6 +73,7 @@ object DeviceHost {
     private const val MAX_DEVICES = 8
     private const val MAX_BODY = 72 * 1024
     private const val MAX_TEXT = 65536
+    private const val REOPEN_DELAY_MS = 2_000L
 
     private lateinit var context: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,8 +90,8 @@ object DeviceHost {
 
     private class Offer(val pairingId: String, val secret: String, val deadline: Long) { var failures = 0 }
     private var pending: Offer? = null
-    private var server: ServerSocket? = null
-    private var acceptor: Job? = null
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var acceptor: Job? = null
     private var fingerprint = ""
     private var nsdListener: NsdManager.RegistrationListener? = null
     /** Clipboard sync is on: keep listening for pushes even when this device is not offering pairing. */
@@ -120,6 +123,9 @@ object DeviceHost {
     @Synchronized
     private fun refresh() {
         if (!_enabled.value && !receiving) { stop(); return }
+        // 端口看着开着、其实已经不收了（等连接的循环出错退出、套接字被关）：丢掉重开，
+        // 不然一直把旧端口报给对方，对方推来全被拒，界面还显示已连接。
+        if (server != null && !listening()) { FileLogger.w(TAG, "listener was down, reopening"); closeServer() }
         if (server == null) start()
         val socket = server ?: return
         // Only “允许其他设备连接本机” announces this device and offers a code.
@@ -129,9 +135,24 @@ object DeviceHost {
 
     /** Port and certificate pin other devices push to, or null when this device cannot listen. */
     fun receiver(): Pair<Int, String>? {
-        if (server == null) refresh()
+        if (!listening()) refresh()
         val socket = server ?: return null
         return socket.localPort to fingerprint.ifEmpty { return null }
+    }
+
+    /** The socket is open and its accept loop is running. */
+    private fun listening(): Boolean = server?.isClosed == false && acceptor?.isActive == true
+
+    /**
+     * Keyboard shown, screen on or network changed: make sure this device is really listening.
+     * True when the listener had to be reopened, so the caller checks in with the other devices
+     * again (the port may have changed, and their pushes failed meanwhile).
+     */
+    @Synchronized
+    fun ensureListening(): Boolean {
+        if (!::context.isInitialized || (!_enabled.value && !receiving) || listening()) return false
+        refresh()
+        return listening()
     }
 
     /** The id this device announces and pairs as. */
@@ -199,6 +220,7 @@ object DeviceHost {
             if (socket.localPort != port) prefs.edit().putInt("port", socket.localPort).apply()
             server = socket
             acceptor = scope.launch { accept(socket) }
+            FileLogger.w(TAG, "listening on port ${socket.localPort}")
             if (_enabled.value) {
                 register(socket.localPort)
                 _status.value = "已开启，同一 Wi-Fi 的其他设备可连接本机"
@@ -212,11 +234,50 @@ object DeviceHost {
 
     @Synchronized
     fun stop() {
+        closeServer()
+        closeOffer()
+        if (!_enabled.value) _status.value = ""
+    }
+
+    /** Drops the socket (and its announcement, which names the port) but keeps an open pairing window. */
+    @Synchronized
+    private fun closeServer() {
         acceptor?.cancel(); acceptor = null
         runCatching { server?.close() }; server = null
         unregister()
-        closeOffer()
-        if (!_enabled.value) _status.value = ""
+    }
+
+    /** [dead] no longer takes connections: open a new socket (after [wait] ms) and tell the peers. */
+    private fun reopen(dead: ServerSocket, wait: Long) {
+        scope.launch {
+            if (wait > 0) delay(wait)
+            val reopened = synchronized(this@DeviceHost) {
+                if (server !== dead) return@launch
+                closeServer()
+                refresh()
+                listening()
+            }
+            if (reopened) withContext(Dispatchers.Main) { WindowsDevices.listenerReopened() }
+        }
+    }
+
+    /**
+     * Screen on or network changed: knock on this device's own port over loopback. A refusal means
+     * the socket stopped listening without the accept loop noticing (12-08: phone up for 11 hours,
+     * port gone, every push from the computer and the tablet refused while it showed connected).
+     * Costs one local connection per screen-on.
+     */
+    fun probe() {
+        if (!::context.isInitialized || (!_enabled.value && !receiving)) return
+        val socket = server ?: return
+        scope.launch {
+            val alive = runCatching {
+                Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), socket.localPort), 500) }
+            }.isSuccess
+            if (alive) return@launch
+            FileLogger.w(TAG, "own port refused, reopening")
+            reopen(socket, 0)
+        }
     }
 
     private fun unregister() {
@@ -312,17 +373,27 @@ object DeviceHost {
     }
 
     private suspend fun accept(socket: ServerSocket) {
-        while (currentCoroutineContext().isActive) {
-            val client = try { socket.accept() as SSLSocket } catch (_: Exception) { break }
-            scope.launch {
-                client.use {
-                    runCatching {
-                        it.soTimeout = 5_000
-                        it.startHandshake()
-                        serve(it.inputStream, it.outputStream, it.inetAddress?.hostAddress.orEmpty())
+        val ended = acceptLoop(
+            accept = { socket.accept() as SSLSocket },
+            closed = { socket.isClosed },
+            onClient = { client ->
+                scope.launch {
+                    client.use {
+                        runCatching {
+                            it.soTimeout = 5_000
+                            it.startHandshake()
+                            serve(it.inputStream, it.outputStream, it.inetAddress?.hostAddress.orEmpty())
+                        }
                     }
                 }
-            }
+            },
+            onError = { e -> FileLogger.w(TAG, "accept failed (${e.javaClass.simpleName})") },
+        )
+        // stop() cancels this coroutine; anything else that ends the loop must not leave a dead
+        // socket behind that still looks open to refresh()/receiver().
+        if (ended && currentCoroutineContext().isActive) {
+            FileLogger.w(TAG, "listener stopped, reopening")
+            reopen(socket, REOPEN_DELAY_MS)
         }
     }
 
@@ -449,7 +520,7 @@ object DeviceHost {
         .put("data_name", JSONObject.NULL).put("source", "CyIME-Android").put("stamp", stamp)
 
     /** 电脑轮询时剪贴板没换（复制时间只看描述，不算读取）就给上次的结果，不再读内容（用户 11-01 嫌读剪贴板太多）。 */
-    private var lastServed: Pair<Long, ClipboardProfile?>? = null
+    @Volatile private var lastServed: Pair<Long, ClipboardProfile?>? = null
 
     /** The clipboard with its order number ([ClipboardClock]). */
     private fun readClipboard(): Pair<ClipboardProfile, Long>? {
@@ -458,24 +529,45 @@ object DeviceHost {
         return profile to ClipboardClock.noteLocal(profile.hash, copiedAt)
     }
 
-    /** Only plain, non-sensitive text is served; incognito and password-manager copies stay local. */
-    private fun readClipboardText(): ClipboardProfile? = runBlocking(Dispatchers.Main) {
-        if (IncognitoState.active || SettingsPreferences.isIncognito(context)) return@runBlocking null
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-        val stamp = try { manager.primaryClipDescription?.timestamp ?: 0L } catch (_: SecurityException) { return@runBlocking null }
-        lastServed?.takeIf { stamp != 0L && it.first == stamp }?.let { return@runBlocking it.second }
-        val clip = try { manager.primaryClip } catch (_: SecurityException) { null } ?: return@runBlocking null
-        val description = clip.description
-        val profile = run profile@{
-            if (description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
-                description?.label == VerificationCodeSmsReceiver.CLIP_LABEL) return@profile null
-            val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-            if (text.isNullOrBlank() || text.contains('\u0000')) return@profile null
-            if (com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text)) return@profile null
-            ClipboardProfile.fromText(text).takeIf { it.size <= MAX_TEXT }
+    /** 主线程上只读系统剪贴板本身（几次系统调用）；读到的原文。 */
+    private sealed class RawClip {
+        object Blocked : RawClip()
+        class Cached(val profile: ClipboardProfile?) : RawClip()
+        class Fresh(val stamp: Long, val text: String?) : RawClip()
+    }
+
+    /**
+     * Only plain, non-sensitive text is served; incognito and password-manager copies stay local.
+     * 电脑来取时（G9c）主线程只做系统剪贴板那几次读取；算哈希、查通讯录、量大小都在服务线程上做，
+     * 原来整段放在 runBlocking(Main) 里，复制了大段文字时每次被取都要在主线程上把全文编码两遍、算 SHA-256，键盘跟着卡。
+     * 超过 [MAX_TEXT] 的先按字数挡掉，不再先编码再比大小。
+     */
+    private fun readClipboardText(): ClipboardProfile? {
+        val raw = runBlocking(Dispatchers.Main) { readSystemClip() }
+        return when (raw) {
+            RawClip.Blocked -> null
+            is RawClip.Cached -> raw.profile
+            is RawClip.Fresh -> profileOf(raw.text).also { lastServed = raw.stamp to it }
         }
-        lastServed = (description?.timestamp ?: 0L) to profile
-        profile
+    }
+
+    private fun readSystemClip(): RawClip {
+        if (IncognitoState.active || SettingsPreferences.isIncognito(context)) return RawClip.Blocked
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
+        val stamp = try { manager.primaryClipDescription?.timestamp ?: 0L } catch (_: SecurityException) { return RawClip.Blocked }
+        lastServed?.takeIf { stamp != 0L && it.first == stamp }?.let { return RawClip.Cached(it.second) }
+        val clip = try { manager.primaryClip } catch (_: SecurityException) { null } ?: return RawClip.Blocked
+        val description = clip.description
+        val timestamp = description?.timestamp ?: 0L
+        if (description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
+            description?.label == VerificationCodeSmsReceiver.CLIP_LABEL) return RawClip.Fresh(timestamp, null)
+        return RawClip.Fresh(timestamp, clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+    }
+
+    private fun profileOf(text: String?): ClipboardProfile? {
+        if (text.isNullOrBlank() || text.length > MAX_TEXT || text.contains('\u0000')) return null
+        if (com.kingzcheung.xime.contacts.ContactSuggestions.isContactText(text)) return null
+        return ClipboardProfile.fromText(text).takeIf { it.size <= MAX_TEXT }
     }
 
     private fun authorize(header: String?): HostedDevice? {
@@ -509,4 +601,35 @@ object DeviceHost {
         return Response(201, JSONObject().put("v", 2).put("server_id", serverId()).put("server_name", deviceName())
             .put("device_id", device.deviceId).put("access_token", token))
     }
+}
+
+/**
+ * Accepts connections until the socket closes or [accept] keeps failing. A single failure
+ * (out of file handles, an aborted connection) waits a moment and goes on instead of ending the
+ * loop, which used to leave the device unreachable while it still looked connected.
+ * Returns true when the loop ended on its own (closed socket or [maxFailures] failures in a row),
+ * false when cancelled.
+ */
+internal suspend fun <T> acceptLoop(
+    accept: () -> T,
+    closed: () -> Boolean,
+    onClient: (T) -> Unit,
+    onError: (Exception) -> Unit = {},
+    maxFailures: Int = 5,
+    retryDelayMs: Long = 500,
+): Boolean {
+    var failures = 0
+    while (currentCoroutineContext().isActive) {
+        val client = try { accept() } catch (e: Exception) {
+            if (!currentCoroutineContext().isActive) return false
+            if (closed()) return true
+            onError(e)
+            if (++failures >= maxFailures) return true
+            delay(retryDelayMs * failures)
+            continue
+        }
+        failures = 0
+        onClient(client)
+    }
+    return false
 }

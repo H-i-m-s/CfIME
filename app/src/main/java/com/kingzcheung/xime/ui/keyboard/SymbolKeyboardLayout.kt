@@ -323,7 +323,8 @@ fun SymbolKeyboardLayout(
                     PanelEmptyHint("暂无最近使用", textColor, Modifier.fillMaxSize())
                 } else {
                     // 大分类有数百个符号：只组合可见行，打开或切换分类时不一次创建全部按键。
-                    val rows = remember(category.symbols, pageColumns) { category.symbols.chunked(pageColumns) }
+                    // 成对键和它的单个开头、结尾排在同一排，按实际列数分（他 12-07：7 列时 “” 和 “ ” 分开了）。
+                    val rows = remember(category.symbols, pageColumns) { packSymbolRows(category.symbols, pageColumns) }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -474,10 +475,16 @@ fun SymbolKeyboardLayout(
                     val target = if (start < current) start - margin else end - viewport + margin
                     tabScroll.animateScrollTo(target.coerceIn(0f, maxScroll).toInt())
                 }
-                Row(
+                // 分类多于一屏时，还有没露出来的那一头渐隐，提示还能左右滑（他 12-07：「中 英」后面还有东西看不出来）。
+                // 底色画在外面一层，渐隐只淡分类字，不把底色也淡掉。
+                Box(
                     Modifier.fillMaxSize().padding(tabInset)
                         .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
                         .background(categoryColor)
+                ) {
+                Row(
+                    Modifier.fillMaxSize()
+                        .horizontalEdgeFade(tabScroll)
                         .wheelPages(pagerState)
                         .horizontalScroll(tabScroll),
                     verticalAlignment = Alignment.CenterVertically,
@@ -503,6 +510,7 @@ fun SymbolKeyboardLayout(
                                 .testTag("symbol-category:${category.id}"),
                         )
                     }
+                }
                 }
             }
 
@@ -655,7 +663,10 @@ fun SymbolKeyboardLayout(
 /** 功能列比一个符号格窄一点（按一格的 0.85 算）。 */
 private const val SymbolFunctionColumnWeight = 0.85f
 
-/** 符号和表情页的删除键：按键音、长按连删、上滑清空、下滑撤回同其他键盘的删除键。 */
+/**
+ * 符号和表情页的删除键：按键音、长按连删、左右滑按距离删、上滑清空、下滑撤回同其他键盘的删除键。
+ * 颜文字页给了 [onDeleteWhole] 时，长按一次删掉整个颜文字、不连删（同 1.16.11）。
+ */
 @Composable
 internal fun PanelDeleteKey(
     onSelect: (String) -> Unit,

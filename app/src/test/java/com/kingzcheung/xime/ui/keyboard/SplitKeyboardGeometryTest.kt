@@ -26,12 +26,50 @@ class SplitKeyboardGeometryTest {
         }
     }
 
-    /** 屏幕太窄（手机竖屏）时分体自动用完整键盘；手机横屏、平板竖屏和横屏照旧分体（用户 11-05）。 */
+    /** 手机与直板平板竖屏分体均自动回退完整键盘；手机横屏、平板横屏及展开跨竖折痕的折叠屏照常分体（用户 12-07「竖屏禁用，除非折叠屏」与 12-10 平板竖屏纠偏）。 */
     @Test fun narrowScreensFallBackToTheFullKeyboard() {
         for (phonePortrait in listOf(320, 360, 393, 412, 480, 599))
-            assertEquals("width=$phonePortrait", false, SplitKeyboardGeometry.fitsScreen(phonePortrait))
-        for (wide in listOf(600, 640, 732, 853, 915, 1280))
-            assertEquals("width=$wide", true, SplitKeyboardGeometry.fitsScreen(wide))
+            assertEquals("width=$phonePortrait", false,
+                SplitKeyboardGeometry.fitsScreen(phonePortrait, 2 * phonePortrait, phonePortrait, null))
+        // 手机横屏：较短边是高。
+        for (wide in listOf(640, 732, 853, 915))
+            assertEquals("phone landscape width=$wide", true, SplitKeyboardGeometry.fitsScreen(wide, 393, 393, null))
+        // 直板平板：竖屏不分体（不显示分体边界），横屏照常分体。
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(800, 1280, 800, null))
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(934, 1493, 934, null))
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(600, 960, 600, null))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(1280, 800, 800, null))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(1493, 934, 934, null))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(960, 600, 600, null))
+    }
+
+    /** 他 12-07：手机竖屏禁用分体，哪怕「显示大小」调到最小、竖屏宽也过了 600dp。 */
+    @Test fun phonesHeldUprightNeverSplitEvenWhenTheScreenIsWide() {
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(610, 1300, 590, null))
+        // 同一台手机横过来照旧分体。
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(1300, 590, 590, null))
+    }
+
+    /** 折叠屏：只有输入法窗口跨在竖折痕两边才算展开；外屏、翻盖内屏竖着都是手机竖屏。 */
+    @Test fun foldablesSplitOnlyWhenTheWindowSpansAVerticalFold() {
+        // Pixel Fold 内屏竖着（约 701×841dp），折痕在中间：分体。
+        val innerFold = KeyboardFold(350f, 0f, 351f, 841f, 701f, 841f, vertical = true, halfOpened = false)
+        assertEquals(true, SplitKeyboardGeometry.spansVerticalFold(innerFold))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(701, 841, 701, innerFold))
+        // 三星内屏把「显示大小」调大、较短边掉到 600 以下：仍然按折痕分体。
+        val zoomed = KeyboardFold(290f, 0f, 290f, 700f, 580f, 700f, vertical = true, halfOpened = true)
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(580, 700, 580, zoomed))
+        // 合上用外屏（约 360×780dp）：系统不报折痕，按手机竖屏不分体。
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(360, 780, 360, null))
+        // 翻盖机（Flip）内屏竖着：折痕是横的，不算跨竖折痕，手机竖屏不分体。
+        val flip = KeyboardFold(0f, 370f, 412f, 371f, 412f, 740f, vertical = false, halfOpened = true)
+        assertEquals(false, SplitKeyboardGeometry.spansVerticalFold(flip))
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(412, 740, 412, flip))
+        // 折痕在窗口边上或偏到一边（三折叠只露一块、副屏）：不算跨折痕。
+        val edge = KeyboardFold(0f, 0f, 0f, 841f, 412f, 841f, vertical = true, halfOpened = false)
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(412, 841, 412, edge))
+        val offCenter = KeyboardFold(60f, 0f, 61f, 841f, 412f, 841f, vertical = true, halfOpened = false)
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(412, 841, 412, offCenter))
     }
 
     @Test fun customTenKeyRowsUseTheSameRule() {
@@ -264,5 +302,18 @@ class SplitKeyboardGeometryTest {
         assertEquals(SplitKeyboardGeometry.JOIN_GAP_FRACTION, SplitKeyboardGeometry.joinAt(0.11f), 1e-6f)
         val start = SplitKeyboardGeometry.MIN_GAP_FRACTION + 0.01f
         assertTrue(SplitKeyboardGeometry.joinAt(start) < start - 0.02f)
+    }
+
+    /** 状态栏显隐使输入法窗口上沿/左沿伸缩而键盘未重排时，已测得的中缝各行、栏顶和外侧边同步平移（#1154）。 */
+    @Test fun shiftWindowOriginMovesRowsBarAreaAndOuterTogether() {
+        val gap = SplitKeyboardGap()
+        val owner = Any()
+        gap.reportBarTop(1371f)
+        gap.reportAreaTop(1486f)
+        gap.reportRow(0, androidx.compose.ui.geometry.Rect(1400f, 1486f, 1992f, 1680f))
+        gap.updateOuter(owner, 60f to 3332f)
+        gap.shiftWindowOrigin(-24f, -105f)
+        assertEquals(androidx.compose.ui.geometry.Rect(1376f, 1266f, 1968f, 2253f), gap.hole(2253f))
+        assertEquals(36f to 3308f, gap.outerX)
     }
 }

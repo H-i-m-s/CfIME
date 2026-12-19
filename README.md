@@ -97,7 +97,7 @@ GitHub 上有很多 fork 在发自己改过的安装包，有的也叫 CyIME、�
 
 - 剪贴板历史、固定、搜索、自定义分组，导出 TXT／Markdown／JSON；短信验证码在候选栏提示。
 - 和 Windows 版 CyIME（还没公开）扫码配对后，两边剪贴板互相同步。
-- Android 换机用手机 ZIP。和其他平台交换数据时，在「备份与恢复」选择[跨端 JSON](docs/portable-backup.schema.json)，可以分别合并输入偏好、外观和个人数据。导出词库、短语、联想和选词记录前需开启「包含词库和学习记录」。
+- Android 换机用手机 ZIP（包含自定义按键、符号预设、自建布局及其他设置）；只导出或迁移上下角标、滑动动作、固定符号栏和符号预设时，在「备份与恢复」用「自定义按键备份」（`.cyime-keys.json`）；和其他平台交换数据时，选择[跨端 JSON](docs/portable-backup.schema.json)，可以分别合并输入偏好、外观和个人数据。导出词库、短语、联想和选词记录前需开启「包含词库和学习记录」。
 - 跨端 JSON 也可通过 WebDAV 手动上传和合并。文件未加密，不含账号、剪贴板和本机布局。导入新增的拼音词库后，到词库管理应用更改。
 
 **扩展与设置**
@@ -181,6 +181,7 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 | [rime-wubi](https://github.com/kingzcheung/rime-wubi)（fork 自 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)） | kingzcheung；KyleBing | 五笔 86 方案、手写的五笔反查 | Apache-2.0 |
 | [rime-wubi98](https://github.com/cz-archive/rime-wubi98) | cz-archive | 五笔 98（可下载） | GPL-3.0 |
 | [ChaiPUA 字体](https://github.com/tansongchen/input) | 谭淞宸（tansongchen） | 显示五笔字根等扩展区字符 | 未标明 |
+| [遍黑体 Plangothic](https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic-Project) | Plangothic Project | 补字字体（改名 CyIME Han Ext）：手机字体没有的扩展区字（𰻝 biang 等）在候选里正常显示 | SIL OFL 1.1 |
 | [rime-stroke](https://github.com/rime/rime-stroke) | 四季的風、雪齋、Kunki Chou、宋天 | 笔画方案 | LGPL-3.0 |
 | [Cangjie5](https://github.com/Jackchows/Cangjie5) | Jackchows；倉頡之友·馬來西亞 | 仓颉五代码表 | MIT |
 | [rime-cangjie](https://github.com/rime/rime-cangjie)、[rime-bopomofo](https://github.com/rime/rime-bopomofo) | Rime | 仓颉、注音方案的写法参照 | LGPL-3.0 |
@@ -203,8 +204,8 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 | --- | --- | --- | --- |
 | [LCCC](https://github.com/thu-coai/CDial-GPT) | 清华大学 CoAI 小组 | 整句模型、联想底表、26 键词频 | MIT |
 | [OpenSubtitles](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles) | opensubtitles.org；OPUS | 整句模型、联想底表的口语部分 | 未标明 |
-| [Natural Language Corpus Data](https://github.com/norvig/pytudes) | Peter Norvig | 英文滑行的词频和词对 | MIT |
-| [Cornell Movie-Dialogs Corpus](https://www.cs.cornell.edu/~cristian/Cornell_Movie-Dialogs_Corpus.html) | Cristian Danescu-Niculescu-Mizil、Lillian Lee | 英文滑行的口语词对 | 研究用公开数据 |
+| [Tatoeba](https://tatoeba.org/) | Tatoeba 贡献者 | 英文滑行和下一词的词频、词对（只存统计） | CC BY 2.0 FR |
+| [Taskmaster-1](https://github.com/google-research-datasets/Taskmaster) | Google | 英文滑行和下一词的口语词对（只存统计） | CC BY 4.0 |
 | [MathWriting](https://github.com/google-research/google-research/tree/master/mathwriting) | Google | 公式手写模型 | CC BY-NC-SA 4.0 |
 
 ### 语音

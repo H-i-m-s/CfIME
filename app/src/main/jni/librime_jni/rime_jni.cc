@@ -21,11 +21,11 @@
 #include "candidate_policy.h"
 #include "exact_letter_mask.h"
 #include "candidate_pins.h"
+#include "emoji_limit.h"
 #include "jni_text.h"
 #include "pinyin_syllable_selection.h"
 #include "t9_processor.h"
 #include "t9_patch_utils.h"
-#include "t9_digit_userdict.h"
 #include "t9_suppression.h"
 #include "t9_sentence_scorer.h"
 #include "t9_ngram_model.h"
@@ -101,6 +101,8 @@ struct ProcessResult {
     std::vector<bool> learned;
     // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：同类多余的扩展候选（如第 2 个起的时间/日期格式），仅在展开页显示。
+    std::vector<bool> expandedOnly;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -118,6 +120,8 @@ struct CompositionResult {
     std::vector<bool> learned;
     // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：同类多余的扩展候选（如第 2 个起的时间/日期格式），仅在展开页显示。
+    std::vector<bool> expandedOnly;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -153,7 +157,7 @@ public:
     }
 
     void startup(const char* user_data_dir, const char* shared_data_dir) {
-        if (!rime) {
+        if (!rime) {  // p0-ok: startup 本身负责 setup/initialize
             LOGE("Rime API not available");
             return;
         }
@@ -184,7 +188,7 @@ public:
         LOGI("Rime setup completed");
         
         rime->initialize(&traits);
-        cyime::InitializeCandidatePolicy(user_data_dir_);
+        cyime::InitializeCandidatePolicy(user_data_dir_, shared_data_dir_);
         LOGI("Rime initialize completed");
         initialized_ = true;
         
@@ -194,7 +198,7 @@ public:
     }
 
     Bool startMaintenance(bool full) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("startMaintenance: rime not available");
             return false;
         }
@@ -207,7 +211,7 @@ public:
     }
 
     bool createSession() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         session_id_ = rime->create_session();
         if (session_id_ != 0) {
             LOGI("Session created: %lu", (unsigned long)session_id_);
@@ -226,7 +230,7 @@ public:
     }
 
     bool isMaintaining() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         // librime API 使用 is_maintenance_mode
         return rime->is_maintenance_mode();
     }
@@ -361,6 +365,7 @@ public:
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            result.expandedOnly = expandedOnlyMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
         }
         result.hasNextPage = !context.menu.is_last_page;
         result.hasPrevPage = context.menu.page_no > 0;
@@ -540,6 +545,64 @@ public:
         ctx->set_composition(std::move(saved.composition));
         ctx->set_caret_pos(saved.caret);
         return !saved.t9 || saved.t9->RestoreClearUndo();
+    }
+
+    // 按下就开始算（KeySpeculation）撤回用：按下前的整个组合原样存着（含候选菜单，停顿后补算过的也在里面），
+    // 撤回时直接放回，不按编码重新组词，所以撤回后引擎里的候选和界面上那份完全一样；九键另存处理器自己的状态。
+    // set_input 会照常组一次词（撤回只在没成点按时发生，少见），随后放回原来的组合。光标在末尾才会先算，
+    // 不再 set_caret_pos（它会再组一次词，把放回的组合冲掉）。
+    bool saveKeySpeculation() {
+        spec_undo_.reset();
+        if (!rime || !session_id_) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return false;
+        auto ctx = session->context();
+        if (ctx->caret_pos() != ctx->input().size()) return false;
+        auto t9 = rime::T9ProcessorRequire();
+        if (t9 && !t9->SaveSpeculation()) return false;
+        namespace exact = cyime::exact_letter;
+        spec_undo_ = KeySpecUndo{session_id_, getCurrentSchema(), ctx->input(), ctx->composition(),
+                                 ctx->get_property(exact::kProperty), t9};
+        return true;
+    }
+
+    bool restoreKeySpeculation() {
+        if (!spec_undo_) return false;
+        auto saved = std::move(*spec_undo_);
+        spec_undo_.reset();
+        if (saved.session != session_id_ || saved.schema != getCurrentSchema()) return false;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->context()) return false;
+        if (saved.t9 && (rime::T9ProcessorRequire() != saved.t9 || !saved.t9->RestoreSpeculation())) return false;
+        auto ctx = session->context();
+        if (saved.input.empty()) {
+            ctx->Clear();
+        } else {
+            ctx->set_input(saved.input);
+            ctx->set_composition(std::move(saved.composition));
+        }
+        namespace exact = cyime::exact_letter;
+        if (ctx->get_property(exact::kProperty) != saved.exact) ctx->set_property(exact::kProperty, saved.exact);
+        return ctx->input() == saved.input;
+    }
+
+    void dropKeySpeculation() {
+        if (spec_undo_ && spec_undo_->t9 && rime::T9ProcessorRequire() == spec_undo_->t9)
+            spec_undo_->t9->DropSpeculation();
+        spec_undo_.reset();
+    }
+
+    // 九键数字键按下先算：存状态 → 照常处理这个键 → 立刻 flush（同抬手时 processQueuedT9Key 的两步）。
+    bool speculateT9Digit(int keycode) {
+        if (keycode < '2' || keycode > '9') return false;
+        auto t9 = rime::T9ProcessorRequire();
+        if (!t9 || !saveKeySpeculation()) return false;
+        if (!processKey(keycode, 0)) {
+            restoreKeySpeculation();
+            return false;
+        }
+        t9->FlushRimeInput();
+        return true;
     }
 
     void discardClearUndo() {
@@ -737,6 +800,40 @@ public:
         return result;
     }
 
+    // 改完的整句原来没有注释（读音）和编码分段：编码条只能照原样显示输入，14 键就是大写内部码 MUBG…，
+    // 回车也把这串上屏（12-06 平板）。按字典补回每个字的读音（和翻译器给整句的注释一样，空格分开），
+    // 编码按字的边界分开。补不出来就照旧留空。
+    void fillSentenceEditReading(const rime::an<rime::Session>& session, const rime::an<rime::Phrase>& original,
+                                 rime::DictEntry& entry, const std::string& input, const rime::Spans& spans) {
+        auto* component = rime::Dictionary::Require("dictionary");
+        if (!session || !session->schema() || !component || !original->language() || entry.code.empty()) return;
+        rime::the<rime::Dictionary> dict(component->Create(rime::Ticket(session->schema(), "translator")));
+        if (!dict || !dict->Load() || !dict->primary_table() || dict->name() != original->language()->name()) return;
+        std::string comment;
+        for (const auto id : entry.code) {
+            const auto syllable = dict->primary_table()->GetSyllableById(id);
+            if (syllable.empty()) return;
+            if (!comment.empty()) comment += ' ';
+            comment += syllable;
+        }
+        const auto& before = original->preedit();
+        const char delimiter = before.find('\'') != std::string::npos && before.find(' ') == std::string::npos ? '\'' : ' ';
+        std::string preedit;
+        size_t offset = 0;
+        for (size_t i = 0; i < entry.code.size(); ++i) {
+            const auto next = spans.NextStop(offset);
+            if (next <= offset || next > input.size()) return;
+            const auto part = input.substr(offset, next - offset);
+            if (!preedit.empty() && preedit.back() != '\'' && preedit.back() != ' ' &&
+                part.front() != '\'' && part.front() != ' ') preedit += delimiter;
+            preedit += part;
+            offset = next;
+        }
+        if (offset != input.size()) return;
+        entry.comment = std::move(comment);
+        entry.preedit = std::move(preedit);
+    }
+
     bool applySentenceEdit(const std::string& input, const std::string& sentence,
                            size_t begin, size_t end, const std::string& code,
                            const std::string& replacement, const std::vector<int>& lengths,
@@ -765,6 +862,7 @@ public:
             for (size_t i = 0; i <= begin; ++i) spans.AddVertex(std::stoul(snapshot[i + 2]));
             for (size_t i = end + 1; i + 2 < snapshot.size(); ++i)
                 spans.AddVertex(start + std::stoul(snapshot[i + 2]) - finish);
+            fillSentenceEditReading(source, original, entry, next, spans);
             auto phrase = rime::New<rime::Phrase>(original->language(), "cyime_sentence_edit", 0, next.size(),
                                                   rime::New<rime::DictEntry>(entry));
             phrase->set_syllabifier(rime::New<SentenceEditSyllabifier>(std::move(spans)));
@@ -874,6 +972,7 @@ public:
         }
         for (size_t i = end + 1; i + 2 < snapshot.size(); ++i)
             spans.AddVertex(start + code.size() + std::stoul(snapshot[i + 2]) - finish);
+        fillSentenceEditReading(source, original, entry, next, spans);
         auto phrase = rime::New<rime::Phrase>(language, "cyime_sentence_edit", 0, next.size(), rime::New<rime::DictEntry>(entry));
         phrase->set_syllabifier(rime::New<SentenceEditSyllabifier>(std::move(spans)));
         rime::Segment segment(0, next.size());
@@ -1064,6 +1163,7 @@ public:
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            result.expandedOnly = expandedOnlyMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.hasNextPage = !context.menu.is_last_page;
             result.hasPrevPage = context.menu.page_no > 0;
             rime->free_context(&context);
@@ -1136,7 +1236,9 @@ public:
         auto menu = session->context()->composition().back().menu;
         if (!menu) return marks;
         for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
-            auto genuine = rime::Candidate::GetGenuineCandidate(menu->GetCandidateAt(offset + i));
+            auto cand = menu->GetCandidateAt(offset + i);
+            if (!cand || (cand->type() == "simplified" && cyime::emoji_limit::IsEmoji(cand->text()))) continue;
+            auto genuine = rime::Candidate::GetGenuineCandidate(cand);
             const rime::DictEntry* entry = nullptr;
             if (auto sentence = rime::As<rime::Sentence>(genuine)) {
                 if (sentence->components().size() == 1) entry = &sentence->components().front();
@@ -1148,6 +1250,20 @@ public:
             // Only the user's own words: a learned word the schema's dictionary already has is an
             // ordinary word with a usage count, and marking those covered most common words (2026-10-30).
             marks[i] = entry && entry->commit_count > 0 && chars >= 2 && !inSystemDictionary(entry->text);
+        }
+        return marks;
+    }
+
+    // 同类多余的扩展候选（cyime_datetime_extra / cyime_greek_extra）：不占候选栏顶条，只在展开页显示。
+    std::vector<bool> expandedOnlyMarks(size_t offset, size_t count) {
+        std::vector<bool> marks(count, false);
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || session->context()->composition().empty()) return marks;
+        auto menu = session->context()->composition().back().menu;
+        if (!menu) return marks;
+        for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
+            auto cand = menu->GetCandidateAt(offset + i);
+            marks[i] = cand && cyime::emoji_limit::IsExpandedExtraType(cand->type());
         }
         return marks;
     }
@@ -1207,8 +1323,83 @@ public:
 
     // Diagnostic snapshot: preserve actual engine order, type and score, never infer from text.
     std::vector<std::vector<std::string>> inspectCandidates(size_t limit) {
+        return inspectSession(session_id_, limit);
+    }
+
+    // 查词页（他 11-30「查词页改版」、12-07「照做」）：在一个临时会话里按 [schema] 打 [code]，读前 [limit] 个候选，
+    // 列同 inspectCandidates。不提交、不学习（无痕），不碰正在打字的那个会话；九键临时会话顶掉的 T9Processor 指针用完放回。
+    std::vector<std::vector<std::string>> lookupCandidates(const std::string& schema, const std::string& code, size_t limit) {
         std::vector<std::vector<std::string>> rows;
-        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!rime || !initialized_ || schema.empty() || code.empty()) return rows;
+        rime::T9Processor* live_t9 = rime::T9ProcessorRequire();
+        const RimeSessionId id = rime->create_session();
+        if (!id) return rows;
+        if (rime->select_schema(id, schema.c_str())) {
+            copyLiveOptions(id);
+            rime->set_option(id, "ascii_mode", False);
+            rime->set_option(id, "_cyime_incognito", True);
+            rime->set_option(id, "_cyime_candidate_comments", True);
+            if (rime->simulate_key_sequence(id, code.c_str())) rows = inspectSession(id, limit);
+        }
+        rime->destroy_session(id);
+        rime::T9ProcessorReactivate(live_t9);
+        return rows;
+    }
+
+    // 查词页「添加」查不到的词：和打字时选过一次一样（他 11-30「不另开一套」）。临时会话里打 [code]，
+    // 从左到右每次选能接上 [word] 的最长候选，选完整个词上屏，引擎照常记进用户词库。上屏的正好是 [word] 才算成功。
+    bool learnWord(const std::string& schema, const std::string& code, const std::string& word) {
+        if (!rime || !initialized_ || schema.empty() || code.empty() || word.empty()) return false;
+        rime::T9Processor* live_t9 = rime::T9ProcessorRequire();
+        const RimeSessionId id = rime->create_session();
+        if (!id) return false;
+        bool learned = false;
+        if (rime->select_schema(id, schema.c_str())) {
+            copyLiveOptions(id);
+            rime->set_option(id, "ascii_mode", False);
+            rime->set_option(id, "_cyime_incognito", False);
+            if (rime->simulate_key_sequence(id, code.c_str())) {
+                std::string left = word;
+                for (int step = 0; !left.empty() && step < 32; ++step) {
+                    auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(id));
+                    auto* ctx = session ? session->context() : nullptr;
+                    if (!ctx || ctx->composition().empty() || !ctx->composition().back().menu) break;
+                    auto menu = ctx->composition().back().menu;
+                    menu->Prepare(300);
+                    int pick = -1;
+                    size_t best = 0;
+                    for (size_t i = 0; i < menu->candidate_count(); ++i) {
+                        auto c = menu->GetCandidateAt(i);
+                        if (!c) break;
+                        const auto& text = c->text();
+                        if (text.size() > best && left.compare(0, text.size(), text) == 0) { best = text.size(); pick = static_cast<int>(i); }
+                    }
+                    if (pick < 0 || !rime->select_candidate(id, static_cast<size_t>(pick))) break;
+                    left.erase(0, best);
+                }
+                RIME_STRUCT(RimeCommit, commit);
+                if (left.empty() && rime->get_commit(id, &commit)) {
+                    learned = commit.text && word == commit.text;
+                    rime->free_commit(&commit);
+                }
+            }
+        }
+        rime->destroy_session(id);
+        rime::T9ProcessorReactivate(live_t9);
+        return learned;
+    }
+
+    // 临时会话照正在打字那个会话的开关（简繁、候选注释等），查到的候选才和平时打字一样。
+    void copyLiveOptions(RimeSessionId id) {
+        auto live = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        auto temp = rime::Service::instance().GetSession(static_cast<rime::SessionId>(id));
+        if (!live || !live->context() || !temp || !temp->context()) return;
+        for (const auto& option : live->context()->options()) temp->context()->set_option(option.first, option.second);
+    }
+
+    std::vector<std::vector<std::string>> inspectSession(RimeSessionId id, size_t limit) {
+        std::vector<std::vector<std::string>> rows;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(id));
         if (!session || session->context()->composition().empty()) return rows;
         auto menu = session->context()->composition().back().menu;
         if (!menu) return rows;
@@ -1241,7 +1432,8 @@ public:
     // 跨页遍历整个候选列表（librime candidate_list 迭代器，与引擎分页无关），
     // 供候选展开页本地分页使用；maxCount 防御超大列表。
     bool getAllCandidates(std::vector<std::pair<std::string, std::string>>& candidates,
-                          size_t maxCount, int offset = 0) {
+                          size_t maxCount, int offset = 0,
+                          std::vector<bool>* expandedOnly = nullptr) {
         if (!rime || !session_id_) return false;
         RimeCandidateListIterator iterator;
         if (!rime->candidate_list_from_index(session_id_, &iterator, offset)) return false;
@@ -1254,6 +1446,10 @@ public:
             ));
         }
         rime->candidate_list_end(&iterator);
+        if (expandedOnly) {
+            const size_t start = offset > 0 ? static_cast<size_t>(offset) : 0;
+            *expandedOnly = expandedOnlyMarks(start, candidates.size());
+        }
         LOGD("getAllCandidates: collected=%zu (max=%zu)", candidates.size(), maxCount);
         return true;
     }
@@ -1388,7 +1584,10 @@ public:
     }
 
     // Developer tool: the current schema's user dictionary as a text snapshot at `file`.
-    bool exportUserDict(const std::string& file) {
+    // commitPending：先把翻译器还没写进去的上一次学习写进去（长按删除候选的撤销用，12-07）。不写的话快照里少了
+    // 它，删除时 forgetLearning 又会把它写进去，撤销按快照放回时就把这次学习抹掉了。别的导出照旧不碰，
+    // 免得提前写进去后，刚上屏马上按删除退回学习（Rime 自己的撤销）失效。
+    bool exportUserDict(const std::string& file, bool commitPending = false) {
         if (!rime || !session_id_) return false;
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->schema()) return false;
@@ -1398,6 +1597,7 @@ public:
         const rime::Ticket ticket(session->schema(), "translator");
         rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
         if (!userDictionary || !userDictionary->Load()) return false;
+        if (commitPending && !userDictionary->readonly()) userDictionary->CommitPendingTransaction();
         return userDictionary->Export(rime::path(file));
     }
 
@@ -1582,7 +1782,7 @@ public:
     }
 
     bool reloadSessionAfterMaintenance() {
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
         if (session_id_) rime->destroy_session(session_id_);
@@ -1754,7 +1954,7 @@ public:
     }
 
     void getAvailableSchemas(std::vector<std::pair<std::string, std::string>>& schemas) {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         
         RimeSchemaList schema_list = {0};
         if (rime->get_schema_list(&schema_list)) {
@@ -1774,7 +1974,7 @@ public:
     // 查找词汇的编码
     // 使用 reverse_lookup_dictionary API 反查字符编码
     bool lookupText(const char* text, std::string& outCode, bool primary_only) {
-        if (!rime || !text) return false;
+        if (!rime || !initialized_ || !text) return false;
         LOGD("lookupText: word='%s'", text);
         
         auto* component = rime::ReverseLookupDictionary::Require("reverse_lookup_dictionary");
@@ -1832,7 +2032,7 @@ public:
     }
     
     bool deploy() {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploy: rime not available");
             return false;
         }
@@ -1892,7 +2092,7 @@ public:
     // 编译会原地改写 build 里的文件（mapped_file.cc Resize），所以照旧先关会话、编完再开。任何一步失败返回 false，
     // 由调用方退回原来的维护部署。
     bool deploySchemaListChange(const std::vector<std::string>& added) {
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         rime::LoadModules(rime::kDeployerModules);
         std::vector<std::string> sources;
         for (const auto& id : added) {
@@ -1907,13 +2107,14 @@ public:
         }
         releaseSessionForMaintenance();
         // 方案列表按秒级修改时间判断要不要重编（11-15 首道双拼一直不在列表里）：删掉编出的列表，保证重编。
-        const std::string compiled_list = user_data_dir_ + "/build/default.yaml";
+        const std::string staging = rime::Service::instance().deployer().staging_dir.string();
+        const std::string compiled_list = staging + "/default.yaml";
         remove(compiled_list.c_str());
         bool ok = rime->deploy_config_file("default.yaml", "config_version");
         if (!ok) LOGE("deploySchemaListChange: default.yaml failed");
         for (size_t i = 0; i < sources.size() && ok; ++i) {
             // 改了补丁的方案也走这里（12-04）：librime 按秒级修改时间判断要不要重编方案，同一秒里改两次会漏，删掉编出的方案保证重编。
-            const std::string compiled = user_data_dir_ + "/build/" + added[i] + ".schema.yaml";
+            const std::string compiled = staging + "/" + added[i] + ".schema.yaml";
             remove(compiled.c_str());
             ok = rime->deploy_schema(sources[i].c_str());
             if (!ok) LOGE("deploySchemaListChange: %s failed", sources[i].c_str());
@@ -1923,7 +2124,7 @@ public:
     }
 
     bool deploySchema(const char* schemaId) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploySchema: rime not available");
             return false;
         }
@@ -1977,7 +2178,7 @@ public:
     }
 
     void updateLastBuildTime() {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         RimeConfig config;
         if (rime->config_open("user", &config)) {
             int now = (int)(time(nullptr));
@@ -1995,7 +2196,7 @@ public:
     //    Schema 无效。旧实现只有第 1 步，部署/会话重建后无人再调 setPageSize 时
     //    候选数漂移回方案自带值（内置/第三方方案多为 PC 默认 5，不适配手机）。
     void applyPageSizeOverride(const char* schema_id) {
-        if (!rime || page_size_override_ <= 0 || !schema_id) return;
+        if (!rime || !initialized_ || page_size_override_ <= 0 || !schema_id) return;
         // The caller may pass a pointer owned by the schema that ApplySchema replaces.
         const std::string target_schema_id(schema_id);
         schema_id = target_schema_id.c_str();
@@ -2034,7 +2235,7 @@ public:
     }
 
     void setPageSize(const char* schema_id, int page_size) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("setPageSize: rime not available");
             return;
         }
@@ -2197,6 +2398,15 @@ private:
         rime::T9Processor* t9;
     };
     std::optional<ClearUndo> clear_undo_;
+    struct KeySpecUndo {
+        RimeSessionId session;
+        std::string schema;
+        std::string input;
+        rime::Composition composition;
+        std::string exact;
+        rime::T9Processor* t9;
+    };
+    std::optional<KeySpecUndo> spec_undo_;
     RimeApi* rime;
     RimeSessionId session_id_ = 0;
     std::string schema_before_maintenance_;
@@ -2229,7 +2439,7 @@ static void ensureJniCache(JNIEnv* env) {
         jclass cls = env->FindClass("com/kingzcheung/xime/rime/RimeCandidate");
         gRimeCandidateClass = (jclass)env->NewGlobalRef(cls);
         gRimeCandidateCtor = env->GetMethodID(gRimeCandidateClass, "<init>",
-            "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V");
+            "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Z)V");
         env->DeleteLocalRef(cls);
     }
     if (!gRimeProcessResultClass) {
@@ -2393,17 +2603,6 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitialize(
     LOGI("Initializing Rime engine with user_dir=%s, shared_dir=%s", user_dir, shared_dir);
     Rime::Instance().startup(user_dir, shared_dir);
 
-    // 初始化 T9 数字序列用户词典持久化路径（全局唯一，不依赖 schema 部署）。
-    // SetFilePath 内部 loaded_ 标志防重复 Open。
-    {
-        static bool t9_db_initialized = false;
-        if (!t9_db_initialized) {
-            rime::T9DigitUserDict::SetFilePath(
-                std::string(user_dir) + "/t9_digit.userdb");
-            t9_db_initialized = true;
-        }
-    }
-
     env->ReleaseStringUTFChars(user_data_dir, user_dir);
     env->ReleaseStringUTFChars(shared_data_dir, shared_dir);
 }
@@ -2485,7 +2684,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeProcessKeyAndGetResult(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -2540,7 +2740,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetProcessResult(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -2660,6 +2861,26 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplySentenceEdit(JNIEnv* env, j
     if (rawCode) env->ReleaseStringUTFChars(code, rawCode);
     if (rawReplacement) env->ReleaseStringUTFChars(replacement, rawReplacement);
     return success ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSaveKeySpeculation(JNIEnv*, jobject) {
+    return Rime::Instance().saveKeySpeculation() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeRestoreKeySpeculation(JNIEnv*, jobject) {
+    return Rime::Instance().restoreKeySpeculation() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeDropKeySpeculation(JNIEnv*, jobject) {
+    Rime::Instance().dropKeySpeculation();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SpeculateDigit(JNIEnv*, jobject, jint keycode) {
+    return Rime::Instance().speculateT9Digit(keycode) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jobjectArray JNICALL
@@ -2821,7 +3042,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetComposition(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -2927,7 +3149,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAllCandidates(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount));
+    std::vector<bool> expandedOnly;
+    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), 0, &expandedOnly);
 
     jclass stringClass = env->FindClass("java/lang/String");
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
@@ -2935,15 +3158,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAllCandidates(
     jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
 
     for (size_t i = 0; i < candidates.size(); ++i) {
-        jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        jobjectArray triple = env->NewObjectArray(3, stringClass, nullptr);
         jstring text = CandidateString(env, candidates[i].first);
         jstring comment = CandidateString(env, candidates[i].second);
-        env->SetObjectArrayElement(pair, 0, text);
-        env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        jstring expanded = env->NewStringUTF(i < expandedOnly.size() && expandedOnly[i] ? "1" : "");
+        env->SetObjectArrayElement(triple, 0, text);
+        env->SetObjectArrayElement(triple, 1, comment);
+        env->SetObjectArrayElement(triple, 2, expanded);
+        env->SetObjectArrayElement(result, i, triple);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
-        env->DeleteLocalRef(pair);
+        env->DeleteLocalRef(expanded);
+        env->DeleteLocalRef(triple);
     }
 
     return result;
@@ -2957,7 +3183,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidateBatch(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset);
+    std::vector<bool> expandedOnly;
+    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset, &expandedOnly);
 
     jclass stringClass = env->FindClass("java/lang/String");
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
@@ -2965,15 +3192,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidateBatch(
     jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
 
     for (size_t i = 0; i < candidates.size(); ++i) {
-        jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        jobjectArray triple = env->NewObjectArray(3, stringClass, nullptr);
         jstring text = CandidateString(env, candidates[i].first);
         jstring comment = CandidateString(env, candidates[i].second);
-        env->SetObjectArrayElement(pair, 0, text);
-        env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        jstring expanded = env->NewStringUTF(i < expandedOnly.size() && expandedOnly[i] ? "1" : "");
+        env->SetObjectArrayElement(triple, 0, text);
+        env->SetObjectArrayElement(triple, 1, comment);
+        env->SetObjectArrayElement(triple, 2, expanded);
+        env->SetObjectArrayElement(result, i, triple);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
-        env->DeleteLocalRef(pair);
+        env->DeleteLocalRef(expanded);
+        env->DeleteLocalRef(triple);
     }
 
     return result;
@@ -2996,6 +3226,47 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInspectCandidates(JNIEnv* env, j
         env->DeleteLocalRef(row);
     }
     return result;
+}
+
+static jobjectArray StringRows(JNIEnv* env, const std::vector<std::vector<std::string>>& rows) {
+    auto strings = env->FindClass("java/lang/String");
+    auto arrays = env->FindClass("[Ljava/lang/String;");
+    auto result = env->NewObjectArray(rows.size(), arrays, nullptr);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto row = env->NewObjectArray(rows[i].size(), strings, nullptr);
+        for (size_t j = 0; j < rows[i].size(); ++j) {
+            auto value = CandidateString(env, rows[i][j]);
+            env->SetObjectArrayElement(row, j, value);
+            env->DeleteLocalRef(value);
+        }
+        env->SetObjectArrayElement(result, i, row);
+        env->DeleteLocalRef(row);
+    }
+    return result;
+}
+
+// 查词页：某个键盘（方案）打某串码时的候选，临时会话里查，不动正在打字的会话。
+JNIEXPORT jobjectArray JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeLookupCandidates(JNIEnv* env, jobject, jstring schema, jstring code, jint limit) {
+    if (!schema || !code) return StringRows(env, {});
+    const auto rows = Rime::Instance().lookupCandidates(CandidateUtf8(env, schema), CandidateUtf8(env, code),
+        static_cast<size_t>(std::max(1, std::min(200, (int)limit))));
+    return StringRows(env, rows);
+}
+
+// 查词页「添加」：在临时会话里把这个词按读音选出来上屏一次（= 打字时选过一次）。
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeLearnWord(JNIEnv* env, jobject, jstring schema, jstring code, jstring word) {
+    if (!schema || !code || !word) return JNI_FALSE;
+    return Rime::Instance().learnWord(CandidateUtf8(env, schema), CandidateUtf8(env, code), CandidateUtf8(env, word))
+        ? JNI_TRUE : JNI_FALSE;
+}
+
+// 查词页「删除」：放进「删掉的候选」名单（cyime-hidden-candidates.txt，所有键盘都不再出），设置页能恢复。
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeHideCandidateText(JNIEnv* env, jobject, jstring text) {
+    if (!text) return JNI_FALSE;
+    return cyime::HideCandidate(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
 }
 
 // 按候选列表全局索引选词（跨页，供展开页本地分页点选）
@@ -3266,13 +3537,13 @@ static void EnsureT9PackDictFile(const std::string& user_data_dir,
     LOGI("T9Patches: created pack dict file '%s'", path.c_str());
 }
 
-// 判断个人词库是否尚未编译（build/<pack_name>.table.bin 缺失）。
+// 判断个人词库是否尚未编译（编译目录里没有 <pack_name>.table.bin）。
 // 用于「补丁写入后词库未编译 → 需要部署」的幂等判定：
 // 编译完成后 table.bin 存在，后续不再触发部署。
-static bool T9PackTableBinMissing(const std::string& user_data_dir,
-                                  const std::string& pack_name) {
+static bool T9PackTableBinMissing(const std::string& pack_name) {
     if (pack_name.empty()) return false;
-    std::string path = user_data_dir + "/build/" + pack_name + ".table.bin";
+    const std::string path =
+        (rime::Service::instance().deployer().staging_dir / (pack_name + ".table.bin")).string();
     FILE* f = fopen(path.c_str(), "r");
     if (f) {
         fclose(f);
@@ -3473,7 +3744,7 @@ static jboolean DoEnsureT9SchemaPatches(
 
     // 无改动 → 仅判断词库是否仍需编译。
     if (patch_lines.empty() && !need_remove_derive && !has_user_translator_patch) {
-        const bool need_deploy = T9PackTableBinMissing(user_data_dir, actual_pack_name);
+        const bool need_deploy = T9PackTableBinMissing(actual_pack_name);
         return need_deploy ? JNI_TRUE : JNI_FALSE;
     }
 
@@ -3540,7 +3811,7 @@ static jboolean DoEnsureT9SchemaPatches(
 
     // 返回 true 表示词库/补丁尚未编译，调用方可据此触发部署。
     const bool need_deploy =
-        T9PackTableBinMissing(user_data_dir, actual_pack_name);
+        T9PackTableBinMissing(actual_pack_name);
     return need_deploy ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3767,8 +4038,6 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeDestroy(
     jobject thiz
 ) {
     LOGI("Destroying Rime engine");
-    // Compact T9 数字词典（flush WAL 为 .ldb），确保进程退出时数据持久化。
-    rime::T9DigitUserDict::CompactDb();
     Rime::Instance().destroy();
 }
 
@@ -4028,6 +4297,14 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDict(JNIEnv* env, jobj
     const std::string copy(text ? text : "");
     if (text) env->ReleaseStringUTFChars(file, text);
     return Rime::Instance().exportUserDict(copy) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeExportUserDictForUndo(JNIEnv* env, jobject, jstring file) {
+    const char* text = env->GetStringUTFChars(file, nullptr);
+    const std::string copy(text ? text : "");
+    if (text) env->ReleaseStringUTFChars(file, text);
+    return Rime::Instance().exportUserDict(copy, true) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL

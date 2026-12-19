@@ -105,10 +105,16 @@ data class CandidatePageState(
     val candidates: List<CandidateEntry> = emptyList(),
     val engineRevision: Long = 0L,
     val associationCandidates: List<String> = emptyList(),
-    val strokeInputActive: Boolean = false,
+    /**
+     * 笔画筛选：点候选区下面那一排「一 丨 丿 丶 乛」加一笔（12-06 他：展开页的列表本来就要上下滑，
+     * 在上面画笔画和滑动打架，根本用不了）。null 时不显示这一排（英文、手写候选、字表没读到）。
+     */
     val onStroke: ((Char) -> Unit)? = null,
-    val onStrokeDrawing: ((Boolean) -> Unit)? = null,
-    val onStrokeInk: ((androidx.compose.ui.geometry.Offset?) -> Unit)? = null,
+    /** 已经点了的笔画（h s p n z），这一排右边显示出来，点它清掉。 */
+    val strokeCode: String = "",
+    val onClearStrokes: (() -> Unit)? = null,
+    /** 候选栏上还有字（列表只放候选栏之后的）：列表空了不算「没有这样起笔的候选」。 */
+    val barHasCandidates: Boolean = false,
     val backgroundColor: Color,
     val textColor: Color,
     val keyBackgroundColor: Color = Color.Unspecified,
@@ -269,7 +275,7 @@ private fun CandidatePageContent(
     LaunchedEffect(railItems) { railListState.scrollToItem(0) }
     // 中间候选区滚动；翻页 = 滚动一屏
     val listState = remember { LazyListState() }
-    LaunchedEffect(state.engineRevision, state.singleCharFilter) {
+    LaunchedEffect(state.engineRevision, state.singleCharFilter, state.strokeCode) {
         if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)
             listState.scrollToItem(0)
     }
@@ -341,6 +347,7 @@ private fun CandidatePageContent(
                                 CandidateRailSymbolKey(
                                     text = item,
                                     onClick = {
+                                        onHapticFeedback?.invoke()
                                         if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                         else callbacks.onCommitText?.invoke(item)
                                     },
@@ -369,6 +376,7 @@ private fun CandidatePageContent(
                                     CandidateRailSymbolKey(
                                         text = item,
                                         onClick = {
+                                            onHapticFeedback?.invoke()
                                             if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                             else callbacks.onCommitText?.invoke(item)
                                         },
@@ -415,9 +423,8 @@ private fun CandidatePageContent(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 }
-                // ── 中间：候选行分组列表（LazyColumn 只渲染可见行），联想词在末尾
-                // 随内容一并滚动 ──
-                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().swipeToCollapse(callbacks.onCollapse)) {
+                // ── 中间：候选行分组列表（LazyColumn 只渲染可见行，仅纵向滚动，不挂左右横滑手势）──
+                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                     // 拆字读音（位置：候选旁边／只在展开页）不受候选注释设置管：拆字注音开着、
                     // 位置是这两种之一时照样显示，设成隐藏、自动都一样；没传 inputText 的调用方走原路。
                     val showComments = candidateCommentsVisible(maxWidth.value, LocalDensity.current.fontScale,
@@ -449,18 +456,25 @@ private fun CandidatePageContent(
                             requestMore()
                         }
                     }
+                    val hasStrokeRow = state.onStroke != null
+                    Column(Modifier.fillMaxSize()) {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize()
-                            .candidateStrokeGesture(state.strokeInputActive, { state.onStroke?.invoke(it) },
-                                { state.onStrokeDrawing?.invoke(it) }, { state.onStrokeInk?.invoke(it) })
+                        modifier = Modifier.fillMaxWidth()
+                            .weight(if (hasStrokeRow && (matchKeyboard || compactRail)) 3f else 1f)
                             .onSizeChanged { viewportHeightPx = it.height }
                             .gamepadScrollRegion(listState, horizontal = false)
                             .testTag("expanded-candidates"),
                         state = listState,
-                        userScrollEnabled = !state.strokeInputActive,
                         flingBehavior = rememberCandidateFlingBehavior(),
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
+                        if (candidateRows.isEmpty() && state.strokeCode.isNotEmpty() && !state.barHasCandidates) {
+                            item(contentType = "strokeEmpty") {
+                                Text("没有这样起笔的候选，按退格删掉一笔",
+                                    color = state.textColor.copy(alpha = 0.6f), fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("stroke-filter-empty"))
+                            }
+                        }
                         itemsIndexed(
                             candidateRows,
                             // Reflow changes row membership; do not reuse a cached row by its first word alone.
@@ -521,6 +535,20 @@ private fun CandidatePageContent(
                                 }
                             }
                         }
+                    }
+                    state.onStroke?.let { onStroke ->
+                        StrokeFilterRow(
+                            onStroke = onStroke,
+                            keyBg = keyBg,
+                            textColor = state.textColor,
+                            matchKeyboard = matchKeyboard,
+                            modifier = when {
+                                matchKeyboard -> Modifier.fillMaxWidth().weight(1f)
+                                compactRail -> Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp, bottom = 6.dp)
+                                else -> Modifier.fillMaxWidth().height(STROKE_FILTER_ROW_HEIGHT).padding(bottom = 6.dp)
+                            },
+                        )
+                    }
                     }
 
                 }
@@ -611,6 +639,57 @@ private fun CandidatePageContent(
     }
 }
 
+/** 展开页候选区底排五等分笔画键：高度与左右栏底键（单字 / 回车）同占 1/4 键区，已点笔画显示在顶部拼音栏并参与退格删除。 */
+@Composable
+private fun StrokeFilterRow(
+    onStroke: (Char) -> Unit,
+    keyBg: Color,
+    textColor: Color,
+    matchKeyboard: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (matchKeyboard) {
+        Row(
+            modifier.testTag("stroke-filter-row"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            STROKE_FILTER_KEYS.forEach { (stroke, glyph) ->
+                KeyButton(
+                    text = glyph,
+                    onClick = { onStroke(stroke) },
+                    backgroundColor = keyBg,
+                    textColor = textColor,
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("stroke-filter:$stroke")
+                        .semantics { contentDescription = "笔画 $glyph" },
+                    shadowEnabled = false,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier.testTag("stroke-filter-row"),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            STROKE_FILTER_KEYS.forEach { (stroke, glyph) ->
+                RailKey(
+                    onClick = { onStroke(stroke) },
+                    keyBg = keyBg,
+                    textColor = textColor,
+                    cornerRadius = 8.dp,
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("stroke-filter:$stroke")
+                        .semantics { contentDescription = "笔画 $glyph" },
+                ) {
+                    Text(glyph, color = textColor, fontSize = 16.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private val STROKE_FILTER_ROW_HEIGHT = 46.dp
+private val STROKE_FILTER_KEYS = listOf('h' to "一", 's' to "丨", 'p' to "丿", 'n' to "丶", 'z' to "乛")
+
 /**
  * 候选条目：候选词与拼音注释拼进同一文本（注释用次级色 + 注释字体），
  * 与候选栏共用用户字号；比一整行还长的候选折成多行，全文都能看到（用户 10-23）。
@@ -628,7 +707,8 @@ private fun CandidatePageItem(
 ) {
     val displayComment = if (showComment) entry.comment.replace("~", "") else ""
     val annotated = remember(entry.text, displayComment, textColor, textSizeSp) {
-        buildAnnotatedString {
+        // 手机字体缺字形的字（𰻝 这类扩展区字）换内置补字字体，见 ExtHanGlyphs。
+        ExtHanGlyphs.styled(buildAnnotatedString {
             withStyle(
                 SpanStyle(
                     color = textColor,
@@ -650,7 +730,7 @@ private fun CandidatePageItem(
                     append(displayComment)
                 }
             }
-        }
+        })
     }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -894,7 +974,6 @@ private fun CandidateRailSymbolKey(
         BoxWithConstraints(contentAlignment = Alignment.Center) {
             val meaning = if (approximate) Modifier.semantics { contentDescription = "相近读音 $text" } else Modifier
             val railWidth = maxWidth
-            val railHeight = maxHeight
             if (isSelected) {
                 Box(
                     modifier = meaning
@@ -903,12 +982,12 @@ private fun CandidateRailSymbolKey(
                         .padding(horizontal = 3.dp, vertical = 1.dp)
                 ) {
                     FittedRailText(text, pillColor, 13.sp, FontWeight.Medium, approximate,
-                        if (isPinyin) railWidth - 12.dp else null, fitTo = fitTo, slotHeight = railHeight)
+                        if (isPinyin) railWidth - 12.dp else null, fitTo = fitTo)
                 }
             } else {
                 FittedRailText(text, if (approximate) approximateRailColor(textColor) else textColor,
                     if (isPinyin) 13.sp else 16.sp, FontWeight.Normal, approximate,
-                    if (isPinyin) railWidth - 12.dp else null, meaning, fitTo = fitTo, slotHeight = railHeight)
+                    if (isPinyin) railWidth - 12.dp else null, meaning, fitTo = fitTo)
             }
         }
     }

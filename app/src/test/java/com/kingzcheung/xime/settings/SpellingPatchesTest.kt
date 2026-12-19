@@ -400,8 +400,8 @@ class SpellingPatchesTest {
 
     @Test fun auxCodeIdsAndTablesStayStable() {
         // 存的值是 id，改了旧设置就读不出来。
-        assertEquals(listOf("zrm", "flypy"), SpellingPatches.AuxCode.entries.map { it.id })
-        assertEquals(setOf("cyime_aux_zrm", "cyime_aux_flypy"), SpellingPatches.AuxCode.schemaIds)
+        assertEquals(listOf("zrm", "flypy", "shouyou", "shouyou_plus"), SpellingPatches.AuxCode.entries.map { it.id })
+        assertEquals(setOf("cyime_aux_zrm", "cyime_aux_flypy", "cyime_aux_shouyou", "cyime_aux_shouyou_plus"), SpellingPatches.AuxCode.schemaIds)
         assertNull(SpellingPatches.AuxCode.of(null))
         assertNull(SpellingPatches.AuxCode.of("off"))
         assertEquals("`", SpellingPatches.AUX_CODE_TRIGGER)
@@ -416,8 +416,19 @@ class SpellingPatchesTest {
         assertEquals(listOf("\"t9/correction_lead_bias\": 99.0"), SpellingPatches.leadLines({ ice }, TypoStrength.Lead.NEVER))
         assertEquals(listOf("\"t9/correction_lead_bias\": 1.5"), SpellingPatches.leadLines({ ice }, TypoStrength.Lead.STANDARD))
         assertEquals(listOf("\"t9/correction_lead_bias\": -2.3"), SpellingPatches.leadLines({ ice }, TypoStrength.Lead.EAGER))
-        // 14 键等不纠错的方案没有这个键，什么都不写。
+        // 不纠错的方案（没有 bias，也没有纠错门槛）什么都不写。
         assertTrue(SpellingPatches.leadLines({ schema }, TypoStrength.Lead.NEVER).isEmpty())
+        // 14 键：方案里只有 slip_correction_margin（在默认档上调的），写和默认档的差；默认档不写（12-14 审计：原来滑条管不到 14 键）。
+        val k14 = "t9:\n  slip_correction_margin: 7.0\n  slip_whole_words: true\n"
+        assertTrue(SpellingPatches.leadLines({ k14 }, TypoStrength.LEAD_DEFAULT).isEmpty())
+        assertEquals(listOf("\"t9/correction_lead_bias\": -0.8"), SpellingPatches.leadLines({ k14 }, TypoStrength.Lead.STANDARD))
+        assertEquals(listOf("\"t9/correction_lead_bias\": 2.3"), SpellingPatches.leadLines({ k14 }, TypoStrength.Lead.CAREFUL_MORE))
+        assertEquals(listOf("\"t9/correction_lead_bias\": 96.7"), SpellingPatches.leadLines({ k14 }, TypoStrength.Lead.NEVER))
+        assertEquals(listOf("\"t9/correction_lead_bias\": -4.6"), SpellingPatches.leadLines({ k14 }, TypoStrength.Lead.EAGER))
+        // 出厂 14 键方案真有这道门槛（防止以后改名后这条又悄悄失效）。
+        val shipped14 = listOf(java.io.File("src/main/assets/rime_chinese/pinyin_14jian.schema.yaml"),
+            java.io.File("app/src/main/assets/rime_chinese/pinyin_14jian.schema.yaml")).first { it.isFile }.readText()
+        assertFalse(SpellingPatches.leadLines({ shipped14 }, TypoStrength.Lead.STANDARD).isEmpty())
         val nine = "t9:\n  joint_decoder: true\n  digit_edit_margin: ${TypoStrength.DIGIT_DEFAULT.margin}\n"
         assertTrue(SpellingPatches.digitLines({ nine }, TypoStrength.DIGIT_DEFAULT).isEmpty())
         assertEquals(listOf("\"t9/digit_edit_margin\": 6.0"), SpellingPatches.digitLines({ nine }, TypoStrength.Digit.STRICT))
@@ -430,6 +441,24 @@ class SpellingPatchesTest {
         assertEquals(TypoStrength.LEAD_DEFAULT, TypoStrength.Lead.of("gone"))
         assertEquals(TypoStrength.LEAD_DEFAULT, TypoStrength.Lead.of(null))
         assertEquals(TypoStrength.DIGIT_DEFAULT, TypoStrength.Digit.of(null))
+    }
+
+    /**
+     * 14 键按权重让容错读音领先（12-08 DO 出 都）：开着模糊音时写成 0，照打的词照旧第一（n/l 开着 ne 不出 了）。
+     * 模糊音关着不读方案文件；方案里没有这个键（雾凇等）不写。出厂 14 键方案里有这个键。
+     */
+    @Test fun fuzzyPinyinTurnsTheFourteenKeyWeightLeadOff() {
+        val k14 = java.io.File("src/main/assets/rime_chinese/pinyin_14jian.schema.yaml").readText()
+        assertTrue(Regex("(?m)^  cyime_fuzzy_lead_margin: [1-9]").containsMatchIn(k14))
+        var read = 0
+        assertTrue(SpellingPatches.fuzzyLeadLines({ read++; k14 }, emptySet()).isEmpty())
+        assertEquals(0, read)
+        val nl = setOf(SpellingPatches.Fuzzy.NL)
+        assertEquals(listOf("\"translator/cyime_fuzzy_lead_margin\": 0"), SpellingPatches.fuzzyLeadLines({ k14 }, nl))
+        assertTrue(SpellingPatches.fuzzyLeadLines({ schema }, nl).isEmpty())
+        val custom = SpellingPatches.patch("", SpellingPatches.fuzzyLeadLines({ k14 }, nl))!!
+        val patch = (SchemaManager.yaml.parseToYamlNode(custom) as YamlMap).entries.entries.single { it.key.content == "patch" }.value as YamlMap
+        assertEquals("0", (patch.entries.entries.single { it.key.content == "translator/cyime_fuzzy_lead_margin" }.value as YamlScalar).content)
     }
 
     /** 默认档就是出厂方案里写的数：改了一边忘了另一边，默认档的人会拿到别的强度。 */

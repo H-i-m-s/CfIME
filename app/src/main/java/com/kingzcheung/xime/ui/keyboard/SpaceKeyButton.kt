@@ -194,7 +194,7 @@ fun SpaceKeyButton(
             voiceSpread.animateTo(1f, tween(VOICE_HOLD_SPREAD_MS, easing = FastOutSlowInEasing))
         } else voiceSpread.animateTo(0f, tween(VOICE_HOLD_FADE_MS))
     }
-    // 换语言后空格先写语言名再淡成图标（用户 11-09，像 iOS）；只在平时不写语言名时出现。
+    // 换语言/布局后空格先写名字再淡成图标（用户 11-09，像 iOS；他 12-13 默认这样）；只在平时不写名字时出现。
     val displayName = schemaName.replace("拼音九键", "拼音")
     LaunchedEffect(displayName) { SpaceLanguageFlash.observe(displayName, android.os.SystemClock.uptimeMillis()) }
     val languageFlash = SpaceLanguageFlash.current
@@ -233,11 +233,12 @@ fun SpaceKeyButton(
                         spaceStroke?.onInkPoint?.invoke(rootPoint)
                     }
                 }
-                // 空格也是键盘的一块，不长按直接横滑同样移光标（用户 11-22：长按空格给了语音，还想要空格滑动移光标）：
-                // 「键盘面板滑动光标」和「长按空格移光标」开着都接，光标手势整个关着才不接。
+                // 空格也是键盘的一块，不长按直接横滑同样移光标（用户 11-22：长按空格给了语音，还想要空格滑动移光标）。
+                // 12-13：空格是功能键，不归「键上滑动」管：横滑空格一律移光标（长按照「长按空格」的选择）。
+                // 以前长按空格不移光标时要靠「键盘面板滑动光标」开着才有，它现在是各键盘键上滑动的一项，不再顺带开。
                 // 起滑距离用空格自己的点按容差，不用面板上那 60dp——手机九键从空格中央拖到边缘常常不到 60dp。
                 // 以前空格自己接住触摸，在空格上横滑什么都不做（不出空格，也不移光标）。
-                val swipeCursorOn = settings.cursorGesture != CursorGestureMode.NONE
+                val swipeCursorOn = true
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -387,18 +388,14 @@ fun SpaceKeyButton(
                                 appendStrokePoint(change.position)
                             }
                             // 空格上滑：长按还没开始时，往上比往旁边多、超过点击容差就到位；滑回来或往旁边偏多了就不算。
-                            // 长按一开始（光标、语音、连续空格）就不再是上滑，照旧交给长按。
+                            // 长按一开始（光标、语音、连续空格）就不再是上滑，照旧交给长按。和别的数字键一致，滑到位不额外震动。
                             // 已经在画一笔时这一条整条让位：联想态下上滑 0 是接的，一笔向上画出头不能变成上滑 0；
                             // 进画笔态时进度和到位已清零，抬手那一下也走笔迹那一条。
                             if (swipeUp != null && !drawingStroke) {
                                 val up = if (swipeDownward) change.position.y - down.position.y else down.position.y - change.position.y
                                 val vertical = !held && !swipeCursor && up > offsetX
                                 swipeUpProgress = if (vertical) (up / tapTolerance).coerceIn(0f, 1f) else 0f
-                                val armed = vertical && up > tapTolerance
-                                if (armed != swipeUpArmed) {
-                                    swipeUpArmed = armed
-                                    if (armed) view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                                }
+                                swipeUpArmed = vertical && up > tapTolerance
                             }
                             // 拇指点空格常带几毫米横移：在约 4 mm 内仍算一次点击（三星、Gboard 偏移 3.6 mm 仍上屏），
                             // 超出才算滑动。系统 touchSlop 只有约 8 dp，曾让 2.4 mm 的偏移把空格吞掉（1.12.36 实测）。
@@ -586,7 +583,8 @@ fun SpaceKeyButton(
             }
         } else if (cursorActive) {
             SpaceCursorHint(textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
-        } else if (!settings.hideFunctionKeyHints && SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f) {
+        } else if (SpaceLanguageFlash.alwaysShowsName(settings.spaceNameFade) &&
+            SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text(displayName, color = textColor,
                     fontSize = labelSize.sp, lineHeight = (labelSize * 1.2f).sp, maxLines = 1, softWrap = false,
@@ -596,7 +594,8 @@ fun SpaceKeyButton(
             }
         } else Box(contentAlignment = Alignment.Center) {
             // 键太矮时方案名会被压成看不清的小点，这时只留空格图标。
-            // 「功能键不显示提示字」开着时空格只留图标（GitHub #11）；刚换语言时语言名占图标的位置，再淡回图标。
+            // 「空格上的布局名换布局后淡出」开着时空格只留图标（GitHub #11 #1115，他 12-13；12-17 起只归这一个开关管）；
+            // 刚换语言/布局时名字占图标的位置，再淡回图标。
             Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = textColor,
                 modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = 1f - flashAlpha.value })
             if (flashVisible) {

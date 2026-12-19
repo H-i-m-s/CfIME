@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.caption
 
+import com.kingzcheung.xime.speech.caption.CaptionCorrector
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -140,7 +141,11 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         if (source == CaptionSource.Playback && (status == Status.Listening || status == Status.Starting))
             fail("系统停掉了抓${deviceWord(app)}声音（比如锁屏或点了系统的停止），点「重新开始」再开")
     }
-    init { CaptionCapture.addLostListener(captureLost) }
+    init {
+        CaptionCapture.addLostListener(captureLost)
+        // Debug builds: a conversation pushed with adb is replayed instead of the microphone (repeatable checks).
+        if (com.kingzcheung.xime.BuildConfig.DEBUG) CaptionRecorder.testFeed = app.getExternalFilesDir(null)?.let { File(it, "caption-feed.wav") }
+    }
     fun turnReplyCard(flipped: Boolean) { replyFlipped = flipped; flipMemory.write(flipped) }
     private val transcript = CaptionTranscript()
     private val recorder = CaptionRecorder(
@@ -155,13 +160,19 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         },
         onFailure = { message -> main.post { fail(message) } },
         onChunkRead = { peak -> chunks++; if (peak > peakSinceLog) peakSinceLog = peak },
-        onSpectrum = { frames -> frames.forEachIndexed { k, bands -> main.postDelayed({ if (status == Status.Listening) spectrum = bands }, k * 33L) } })
+        onSpectrum = { frames -> frames.forEachIndexed { k, bands -> main.postDelayed({ if (status == Status.Listening) showSpectrum(bands) }, k * 33L) } })
 
     var status by mutableStateOf(Status.Idle); private set
     var message by mutableStateOf(""); private set
-    var amplitude by mutableStateOf(0f); private set
+    /** For the log only; nothing on screen follows it, so it is not observable state. */
+    var amplitude = 0f; private set
     /** Voice-range loudness in [CaptionSpectrum.BANDS] bands, newest ~33 ms frame. */
     var spectrum by mutableStateOf(FloatArray(CaptionSpectrum.BANDS)); private set
+    /** Silence after silence changes nothing on screen, so it does not wake whoever watches [spectrum]. */
+    private fun showSpectrum(bands: FloatArray) {
+        if (bands.all { it == 0f } && spectrum.all { it == 0f }) return
+        spectrum = bands
+    }
     var micMuted by mutableStateOf(false); private set
     /**
      * Android gave the microphone to another app (a screen recorder with sound, a voice message, a
@@ -201,17 +212,18 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     /**
      * Index into [FONT_SP]. 小 and 中 were added in front (user 2026-12-01: 「只有大 特大 没有小 中」), so
      * the size stored before ("font": 0 大, 1 特大, 2 巨大) moves up by two and nobody's size changes.
+     * Shared through [CaptionFontSize] so the background floating bar and call bar follow live.
      */
-    var fontLevel by mutableStateOf(
-        if (prefs.contains(KEY_FONT)) prefs.getInt(KEY_FONT, DEFAULT_FONT).coerceIn(0, FONT_SP.size - 1)
-        else (prefs.getInt("font", 1) + 2).coerceIn(0, FONT_SP.size - 1)); private set
+    val fontLevel: Int get() = CaptionFontSize.get(app)
     var darkTheme by mutableStateOf(prefs.getBoolean("dark", false)); private set
     /**
      * How the words are laid out, chosen by the reader (user 2026-11-30: not by turning the screen; the
-     * landscape lanes left a tablet almost empty). The old "timeline" flag never drove the page, so it is
-     * not read: everyone starts on 连续字幕.
+     * landscape lanes left a tablet almost empty). When 「区分说话人」 is off, only 连续字幕 applies so
+     * the page never shows fake 「说话的人」 bubbles while promising no speaker labels.
      */
-    var display by mutableStateOf(CaptionDisplay.fromKey(prefs.getString(KEY_DISPLAY, null))); private set
+    var display by mutableStateOf(
+        if (prefs.getBoolean(KEY_SEPARATE_SPEAKERS, false)) CaptionDisplay.fromKey(prefs.getString(KEY_DISPLAY, null))
+        else CaptionDisplay.CONTINUOUS); private set
     /**
      * 「几个人在说话」 (user 2026-12-01: 「区分说话人太碎了 远超实际说话人数」): 0 = find out (at most six),
      * else the speakers are grouped into exactly that many. Not remembered: the next conversation may
@@ -222,8 +234,33 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         people = count.coerceIn(0, PEOPLE_MAX)
         io.execute { client.setPeopleCount(people) }
     }
-    fun chooseDisplay(next: CaptionDisplay) { display = next; prefs.edit().putString(KEY_DISPLAY, next.key).apply() }
+    fun chooseDisplay(next: CaptionDisplay) {
+        display = next
+        prefs.edit().putString(KEY_DISPLAY, next.key).apply()
+        // 分人对话 / 时间轴 rely on speaker separation: switching to either enables it automatically.
+        if (next != CaptionDisplay.CONTINUOUS && !separateSpeakers) chooseSeparateSpeakers(true)
+    }
     var speakerModelReady by mutableStateOf(speakerModelFile() != null); private set
+    /**
+     * 「区分说话人」 (user 2026-12-07: 「能不能手动关掉区分说话人以提高质量」), off unless chosen. Off, the
+     * session runs without the speaker model: no names, no sentence cut between voices, and the second
+     * pass that corrects the words has the processor to itself (it gave up after 8 s and showed the
+     * rough draft while the speaker work ran beside it).
+     */
+    var separateSpeakers by mutableStateOf(prefs.getBoolean(KEY_SEPARATE_SPEAKERS, false)); private set
+    fun chooseSeparateSpeakers(on: Boolean) {
+        if (on == separateSpeakers) return
+        separateSpeakers = on
+        prefs.edit().putBoolean(KEY_SEPARATE_SPEAKERS, on).apply()
+        // Turning off speaker separation returns to 连续字幕 so 分人对话/时间轴 never run without speakers.
+        if (!on && display != CaptionDisplay.CONTINUOUS) {
+            display = CaptionDisplay.CONTINUOUS
+            prefs.edit().putString(KEY_DISPLAY, CaptionDisplay.CONTINUOUS.key).apply()
+        }
+        // Without the model the download restarts the session itself once it is there.
+        if (on && !speakerModelReady) { downloadSpeakerModel(); return }
+        if (status == Status.Listening || status == Status.Starting) { pause(); start() }
+    }
     var downloadState by mutableStateOf<ModelDownloadState>(ModelDownloadState.Idle); private set
     /** Wall-clock millis of session audio time zero; segment times are relative to it. */
     var sessionStartedAt by mutableStateOf(System.currentTimeMillis()); private set
@@ -282,18 +319,28 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         micMuted = false
         lastLoudAt = SystemClock.elapsedRealtime()
         val epoch = ++sessionEpoch
+        val withSpeakers = separateSpeakers
         io.execute {
             val result = runCatching {
                 val chosen = language
                 val mode = captionMode(chosen)
-                main.post {
-                    // Chinese: SenseVoice corrects; English: it is the model; Japanese never uses it.
-                    refinementReady = chosen == CaptionLanguage.JAPANESE || usesSenseVoice(mode)
-                    // Only Chinese has a streaming model to offer; the others re-read the sentence instead.
-                    streamingReady = chosen != CaptionLanguage.CHINESE || mode != SpeechModelCatalog.SENSEVOICE
+                val picked = chosenModel(chosen) == mode
+                // 手动还是自动都记下来（他要自己试，这是调度表的实测证据之一）。
+                runCatching {
+                    val manager = AsrModelManager(app)
+                    FileLogger.i(TAG, "route caption lang=${chosen.id} mode=$mode ${if (picked) "manual" else "auto"} " +
+                        "qwen=${manager.manualQwen(com.kingzcheung.xime.speech.SpeechScenario.CAPTION) ?: "auto"}")
                 }
-                val speakerPath = speakerModelFile()?.absolutePath.orEmpty()
+                main.post {
+                    // Chinese: SenseVoice corrects; English: it is the model; Japanese never uses it. A model
+                    // the reader picked is never second-guessed with a download offer.
+                    refinementReady = picked || chosen == CaptionLanguage.JAPANESE || usesSenseVoice(mode)
+                    // Only Chinese has a streaming model to offer; the others re-read the sentence instead.
+                    streamingReady = picked || chosen != CaptionLanguage.CHINESE || mode != SpeechModelCatalog.SENSEVOICE
+                }
+                val speakerPath = if (withSpeakers) speakerModelFile()?.absolutePath.orEmpty() else ""
                 check(client.bind()) { "无法连接语音服务" }
+                client.setCorrection(correctionDir(chosen)?.absolutePath.orEmpty())
                 check(client.start(mode, speakerPath, sessionListener(epoch), chosen.id)) {
                     if (client.isHeld()) HELD_FOR_DICTATION else "语音模型启动失败" }
                 client.setPeopleCount(people)
@@ -312,10 +359,30 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                     main.removeCallbacks(muteCheck); main.postDelayed(muteCheck, 5_000)
                     main.removeCallbacks(diagnostics); main.postDelayed(diagnostics, 5_000)
                     recordingCallback?.let { callback -> audioManager.registerAudioRecordingCallback(callback, main) }
-                    FileLogger.i(TAG, "session started speakerModel=${speakerModelReady} source=$source")
+                    // The service now drops every late result of the sessions before this one; a moment for the
+                    // ones already on their way, then their unfinished lines go.
+                    main.postDelayed({ dropUnfinished(before = epoch) }, ORPHAN_GRACE_MS)
+                    FileLogger.i(TAG, "session started speakers=${separateSpeakers && speakerModelReady} source=$source")
                 }.onFailure { if (it.message == HELD_FOR_DICTATION) hold() else fail(it.message ?: "字幕启动失败") }
             }
         }
+    }
+
+    /**
+     * Lines of an ended session that never got their final words. A restart (language, model, 区分说话人,
+     * 几个人, source, pause and go on, dictation in between) makes the service drop the old session's late
+     * results, so such a line would stay on the page for good as a grey, never-checked streaming guess,
+     * e.g. the Chinese session's last half-sentence above the Japanese captions (user 2026-12-14:
+     * 「新开的识别总是有奇怪的东西残留」). Finished lines and replies are never touched.
+     */
+    private fun dropUnfinished(before: Long) {
+        val orphans = segments.filter { !it.confirmed && it.id > 0 && it.id / SESSION_STRIDE < before }
+        if (orphans.isEmpty()) return
+        for (line in orphans) {
+            segments.remove(line); transcript.remove(line.id); stable.remove(line.id); firstPartialAt.remove(line.id)
+            deleted += line.id
+        }
+        FileLogger.i(TAG, "dropped ${orphans.size} unfinished line(s) of ended sessions")
     }
 
     private fun fail(message: String) {
@@ -409,6 +476,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
             // reads aloud is kept (someone may answer over it, e.g. 「对，三号窗口」); only if its final words
             // are the read-aloud words themselves is it dropped as the phone's own voice.
             if (transcript[id] == null && (ttsSpeaking || SystemClock.elapsedRealtime() - ttsEndedAt < TTS_ECHO_MS)) heardWhileSpeaking += id
+            if (event == CaptionCorrector.EVENT) { applyCorrection(id, text); return@post }
             if (transcript[id]?.confirmed == true) return@post
             // While the sentence is being said only words two readings agree on are shown, and only added
             // at the end; the final replaces it once (user 12-01: 「一句话被反复修改了11次」).
@@ -439,6 +507,17 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
             }
             trimHistory()
         }
+    }
+
+    /** 「二次校正」改了这句：只换一次字，读者已经手改过的句子不动。 */
+    private fun applyCorrection(id: Long, text: String) {
+        val line = transcript[id] ?: return
+        val ui = segments.firstOrNull { it.id == id } ?: return
+        if (!line.confirmed || ui.edited || !transcript.correct(id, text)) return
+        ui.text = displayText(line)
+        ui.translation = null
+        FileLogger.i(TAG, "seg=$id corrected len=${text.length}")
+        scheduleSave()
     }
 
     override fun onSpeaker(id: Long, speakerId: Int, confident: Boolean) {
@@ -510,7 +589,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     private fun trimHistory() {
         while (segments.size > MAX_LINES) {
             val old = segments.removeAt(0); transcript.remove(old.id); stable.remove(old.id); firstPartialAt.remove(old.id)
-            lineOf(old)?.let { archived.append(it).append('\n') }
+            addLine(archived, old)
         }
     }
 
@@ -554,7 +633,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     private fun newSessionName() = "字幕_" + java.text.SimpleDateFormat("yyyy-MM-dd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date()) + ".txt"
     private var sessionName = newSessionName()
     /** Lines that scrolled out of [segments] (kept to [MAX_LINES]), already written out. */
-    private val archived = StringBuilder()
+    private val archived = TranscriptBuilder()
     private var savedUri: android.net.Uri? = null
     /** Where the file is, once written ("下载/CfIME字幕/…"). */
     var savedWhere by mutableStateOf<String?>(null); private set
@@ -595,13 +674,29 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         return hits
     }
 
-    private fun lineOf(line: SegmentUi): String? {
-        if (line.text.isEmpty() || speakers.any { it.id == line.speakerId && it.ignored }) return null
-        return transcriptLine(speakers.firstOrNull { it.id == line.speakerId }?.name, line.wallMs, line.text)
+    /**
+     * Adds one sentence to [out]. Lines without a told-apart speaker (区分说话人 off: the one
+     * 「说话的人」, or not yet placed while it is off) are words only; see [TranscriptBuilder].
+     */
+    private fun addLine(out: TranscriptBuilder, line: SegmentUi) {
+        if (line.text.isEmpty() || speakers.any { it.id == line.speakerId && it.ignored }) return
+        val id = line.speakerId
+        val name = speakers.firstOrNull { it.id == id }?.name
+        when {
+            id == REPLY_SPEAKER -> out.addReply(name ?: "我（写）", line.text)
+            id == SINGLE_SPEAKER || (id == null && !separateSpeakers) -> out.add(null, line.wallMs, line.wallMs + line.durationMs, line.text)
+            // 区分说话人 on, voice not known yet: named like before.
+            else -> out.add(name ?: "说话的人", line.wallMs, line.wallMs + line.durationMs, line.text)
+        }
     }
 
-    /** The whole session as text: speaker, time and words per line, oldest first. */
-    fun transcriptText(): String = archived.toString() + segments.mapNotNull { lineOf(it)?.plus("\n") }.joinToString("")
+    private fun textOfLines(lines: List<SegmentUi>, start: TranscriptBuilder = TranscriptBuilder()): String {
+        for (line in lines) addLine(start, line)
+        return start.toString()
+    }
+
+    /** The whole session as text, oldest first: 「名字  时间  话」 per line, or only the words without 区分说话人. */
+    fun transcriptText(): String = textOfLines(segments, archived.copy())
 
     private fun scheduleSave() {
         if (!CaptionAutoSave.isOn(app)) return
@@ -649,7 +744,9 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     fun newSegment() {
         if (CaptionAutoSave.isOn(app)) saveTranscript()
         for (line in segments.filter { it.confirmed }) { segments.remove(line); transcript.remove(line.id) }
-        archived.setLength(0)
+        // Only the sentence of the running session is still being spoken; anything older is left over.
+        if (status == Status.Listening) dropUnfinished(before = sessionEpoch)
+        archived.clear()
         savedUri = null
         savedWhere = null
         sessionName = newSessionName()
@@ -784,7 +881,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     /** The words alone (one message), or one line per sentence with who and when (several messages). */
     fun textOf(ids: Collection<Long>, withNames: Boolean): String {
         val lines = linesOf(ids)
-        return if (withNames) lines.mapNotNull { lineOf(it) }.joinToString("\n") else lines.joinToString("") { it.text }
+        return if (withNames) textOfLines(lines).trimEnd('\n') else lines.joinToString("") { it.text }
     }
 
     fun copy(text: String): Boolean {
@@ -795,7 +892,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
 
     /** Everything one person said, with times (人物卡 「复制这个人说的全部」). */
-    fun textOfSpeaker(speakerId: Int): String = segments.filter { it.speakerId == speakerId }.mapNotNull { lineOf(it) }.joinToString("\n")
+    fun textOfSpeaker(speakerId: Int): String = textOfLines(segments.filter { it.speakerId == speakerId }).trimEnd('\n')
 
     /**
      * 「改字」: the words of a message become [text]. A message may hold several recognised sentences;
@@ -956,7 +1053,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
 
     fun cycleFont() = chooseFont((fontLevel + 1) % FONT_SP.size)
-    fun chooseFont(level: Int) { fontLevel = level.coerceIn(0, FONT_SP.size - 1); prefs.edit().putInt(KEY_FONT, fontLevel).apply() }
+    fun chooseFont(level: Int) { CaptionFontSize.set(app, level) }
     fun toggleTheme() { darkTheme = !darkTheme; prefs.edit().putBoolean("dark", darkTheme).apply() }
 
     /**
@@ -1000,8 +1097,86 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         }
     }
 
-    private fun captionMode(language: CaptionLanguage): String = when (language) {
-        CaptionLanguage.JAPANESE -> listOf(SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA).firstOrNull { ready(it) }
+    /** A recognizer the reader can pick for one caption language; [megabytes] is the download when it is not on the phone. */
+    class ModelChoice(val id: String, val label: String, val hint: String, val megabytes: Int)
+
+    /**
+     * What each language can be read with (user 2026-12-07: 「日语效果很差 无法选择模型」). English has
+     * only SenseVoice, so it offers no choice.
+     */
+    fun modelChoices(language: CaptionLanguage): List<ModelChoice> = when (language) {
+        CaptionLanguage.CHINESE -> listOf(
+            ModelChoice(SpeechModelCatalog.TWO_PASS, "边说边出字，停顿后纠错", "Paraformer 先出字，SenseVoice 再改错字、加标点", 454),
+            ModelChoice(SpeechModelCatalog.SENSEVOICE, "说完一句整句出字", "只用 SenseVoice：错字少，要等一句说完", 228),
+            ModelChoice(SpeechModelCatalog.PARAFORMER, "只边说边出字", "只用 Paraformer：最快，不改错字、没有标点", 226))
+        CaptionLanguage.JAPANESE -> listOf(
+            ModelChoice(SpeechModelCatalog.ZIPFORMER_JA, "ReazonSpeech 原版", "日语专用，最准，加载慢一点", 586),
+            ModelChoice(SpeechModelCatalog.ZIPFORMER_JA_INT8, "ReazonSpeech 轻量", "日语专用，压缩版，长句偶尔漏词", 153),
+            ModelChoice(SpeechModelCatalog.SENSEVOICE, "SenseVoice 日语", "多语言模型，说完一句整句出字，带标点", 228))
+        CaptionLanguage.ENGLISH -> emptyList()
+    }
+
+    fun modelReady(id: String) = if (id == SpeechModelCatalog.TWO_PASS) ready(SpeechModelCatalog.PARAFORMER) && ready(SpeechModelCatalog.SENSEVOICE) else ready(id)
+
+    /** The recognizer [language] would be read with now, or null when it has none on the phone. */
+    fun modelInUse(language: CaptionLanguage): String? = runCatching { captionMode(language) }.getOrNull()
+
+    /** 小字：表里的实测数（错字率、速度），给他比较（他 12-14 22:47：「我必须自己试过 测试过才知道」）。 */
+    fun modelNumbers(language: CaptionLanguage, id: String): String {
+        val manager = AsrModelManager(app)
+        return manager.planIdOfMode(id)?.let { manager.choiceNumbers(it, language.id) }.orEmpty()
+    }
+
+    /** 回到自动：按调度表和已下载的模型选。 */
+    fun chooseAuto(language: CaptionLanguage) {
+        chosenModels.remove(language)
+        prefs.edit().remove(KEY_MODEL_PREFIX + language.id).apply()
+        restartIfListening(language)
+    }
+
+    /** The reader's pick for [language], remembered per language; null = the automatic choice. */
+    fun chosenModel(language: CaptionLanguage): String? = chosenModels[language]?.takeIf { id -> modelChoices(language).any { it.id == id } }
+    private val chosenModels = mutableStateMapOf<CaptionLanguage, String>().apply {
+        CaptionLanguage.entries.forEach { language -> prefs.getString(KEY_MODEL_PREFIX + language.id, null)?.let { put(language, it) } }
+    }
+    private val modelDownloads = mutableStateMapOf<String, ModelDownloadState>()
+    fun modelDownload(id: String): ModelDownloadState = modelDownloads[id] ?: ModelDownloadState.Idle
+
+    /** Picks [id] for [language]; one not on the phone is downloaded first (each of its parts), then used. */
+    fun chooseModel(language: CaptionLanguage, id: String) {
+        chosenModels[language] = id
+        prefs.edit().putString(KEY_MODEL_PREFIX + language.id, id).apply()
+        val parts = if (id == SpeechModelCatalog.TWO_PASS) listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE) else listOf(id)
+        val missing = parts.filterNot(::ready)
+        if (missing.isEmpty()) { restartIfListening(language); return }
+        if (modelDownload(id) is ModelDownloadState.Downloading) return
+        modelDownloads[id] = ModelDownloadState.Downloading(0f, 0, -1)
+        scope.launch {
+            for (part in missing) {
+                var last: ModelDownloadState = ModelDownloadState.Idle
+                ModelManager.downloadModel(app, part) { state -> last = state; main.post { modelDownloads[id] = state } }
+                if (last !is ModelDownloadState.Complete) return@launch
+            }
+            main.post { modelDownloads[id] = ModelDownloadState.Complete; if (chosenModel(language) == id) restartIfListening(language) }
+        }
+    }
+
+    /**
+     * 字幕再用千问精修：不再是开关（speech-arch-1214，用户选场景、不选步骤），调度器按这台手机算不算得过来定
+     * （[AsrModelManager.captionRefinerDir]）；用的时候手机跟不上或发烫，[CaptionCorrector] 照旧只留原来的字。
+     */
+    private fun correctionDir(language: CaptionLanguage): java.io.File? = AsrModelManager(app).captionRefinerDir(language.id)
+
+    private fun restartIfListening(language: CaptionLanguage) {
+        if (language == this.language && (status == Status.Listening || status == Status.Starting)) { pause(); start() }
+    }
+
+    /**
+     * The recognizer a session in [language] uses: the reader's pick when it is on the phone, else the automatic one.
+     * 日语的自动选择查调度表（speech-arch-1214，和日语听写同一份短句实测），不再写死先用轻量版。
+     */
+    private fun captionMode(language: CaptionLanguage): String = chosenModel(language)?.takeIf { ready(it) } ?: when (language) {
+        CaptionLanguage.JAPANESE -> AsrModelManager(app).plannedMode(InputLanguage.JAPANESE)?.takeIf { ready(it) }
             ?: error("日语字幕要先下载日语语音模型（153 MB）")
         CaptionLanguage.ENGLISH -> SpeechModelCatalog.SENSEVOICE.takeIf { ready(it) }
             ?: error("英语字幕要先下载 SenseVoice（228 MB）")
@@ -1088,7 +1263,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
                     if (state is ModelDownloadState.Complete) {
                         speakerModelReady = speakerModelFile() != null
                         // The running session has no labeler yet; a restart attaches it.
-                        if (speakerModelReady && (status == Status.Listening || status == Status.Starting)) { pause(); start() }
+                        if (speakerModelReady && separateSpeakers && (status == Status.Listening || status == Status.Starting)) { pause(); start() }
                     }
                 }
             }
@@ -1114,6 +1289,8 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         const val SINGLE_SPEAKER = 0
         /** Above every id a session uses, including pieces split at a change of voice (SPLIT_BASE = 2^40). */
         const val SESSION_STRIDE = 1_000_000_000_000_000L
+        /** How long after a new session starts the old sessions' unfinished lines may still be finished. */
+        private const val ORPHAN_GRACE_MS = 1_500L
         const val MAX_LINES = 400
         private const val AUTO_SAVE_DELAY_MS = 3_000L
         /** 字幕保存目录名（上游 1.16.8 叫「CyIME字幕」，我们这边一直是 CfIME）。 */
@@ -1121,6 +1298,8 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         /** Phone's sound silent this long: the floating bar shrinks to a small pill. */
         private const val QUIET_MS = 4_000L
         private const val KEY_DISPLAY = "display"
+        private const val KEY_SEPARATE_SPEAKERS = "separate_speakers"
+        private const val KEY_MODEL_PREFIX = "model_"
         /** After 「朗读」 ends, the room echo and the last words still in the recognizer belong to the phone. */
         private const val TTS_ECHO_MS = 800L
         /** Choices of 「几个人在说话」 besides 「自动」. */
@@ -1158,4 +1337,39 @@ internal fun startUnlessStale(current: () -> Boolean, start: () -> Boolean, stop
     val started = start()
     if (started && !current()) { stop(); return false }
     return started
+}
+
+/**
+ * Shared observable caption font size (0..[CaptionController.FONT_SP].lastIndex), backed by
+ * `"caption_mode"` preferences. Both the caption page and the background floating/call bar observe
+ * it so changing size anywhere updates every caption surface live.
+ */
+internal object CaptionFontSize {
+    private const val PREFS = "caption_mode"
+    private const val KEY = "font_size"
+    private const val LEGACY_KEY = "font"
+    private var cached by androidx.compose.runtime.mutableIntStateOf(-1)
+
+    fun get(context: Context): Int {
+        if (cached < 0) cached = read(context)
+        return cached
+    }
+
+    fun set(context: Context, level: Int) {
+        val value = level.coerceIn(0, CaptionController.FONT_SP.size - 1)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, value).apply()
+        cached = value
+    }
+
+    fun sp(context: Context): Int = CaptionController.FONT_SP[get(context)]
+
+    /** Test hook: clear in-memory cache so fresh SharedPreferences values are read. */
+    internal fun resetCache() { cached = -1 }
+
+    private fun read(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = if (prefs.contains(KEY)) prefs.getInt(KEY, CaptionController.DEFAULT_FONT)
+        else prefs.getInt(LEGACY_KEY, 1) + 2
+        return raw.coerceIn(0, CaptionController.FONT_SP.size - 1)
+    }
 }

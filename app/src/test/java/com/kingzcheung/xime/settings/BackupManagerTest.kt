@@ -16,6 +16,7 @@ class BackupManagerTest {
 
     /** 恢复期间收到的 prefs 恢复调用（prefsName -> json 文本）。 */
     private val restoredPrefs = mutableMapOf<String, String>()
+    private val restoredReplaceKeys = mutableMapOf<String, Boolean>()
 
     private fun zipOf(entries: Map<String, ByteArray>): ByteArray {
         val bos = java.io.ByteArrayOutputStream()
@@ -36,8 +37,9 @@ class BackupManagerTest {
         BackupRestoreTransaction.restore(filesDir, object : BackupPreferenceStore {
             override fun validate(json: ByteArray) { BackupManager.parsePrefs(json) }
             override fun snapshot(name: String) = (restoredPrefs[name] ?: "{}").toByteArray()
-            override fun restore(name: String, json: ByteArray, replace: Boolean) {
+            override fun restore(name: String, json: ByteArray, replace: Boolean, replaceKeyPrefs: Boolean) {
                 restoredPrefs[name] = json.toString(Charsets.UTF_8)
+                restoredReplaceKeys[name] = replaceKeyPrefs
             }
         }, bytes)
 
@@ -230,7 +232,7 @@ class BackupManagerTest {
         val store = object : BackupPreferenceStore {
             override fun validate(json: ByteArray) { BackupManager.parsePrefs(json) }
             override fun snapshot(name: String) = settings.getValue(name).toByteArray()
-            override fun restore(name: String, json: ByteArray, replace: Boolean) {
+            override fun restore(name: String, json: ByteArray, replace: Boolean, replaceKeyPrefs: Boolean) {
                 settings[name] = json.decodeToString()
                 if (!replace && name == "plugin_cfg_demo") error("disk full")
             }
@@ -271,7 +273,7 @@ class BackupManagerTest {
             "rime/build/rime_ice.prism.bin", "rime/installation.yaml",
             "rime/rime_ice.userdb/CURRENT", "rime/rime_ice.userdb/LOCK", "rime/rime_ice.userdb/LOG",
             "rime/t9_digit.userdb/000001.log", "rime/rime_ice.userdb.txt",
-            "rime/custom_phrase.txt", "rime/cyime_pins.txt", "rime/user_rime_ice.dict.yaml", "rime/user_cyime_cells_0123456789abcdef.dict.yaml",
+            "rime/custom_phrase.txt", "rime/cyime_pins.txt", "rime/cyime_sentence_block.txt", "rime/user_rime_ice.dict.yaml", "rime/user_cyime_cells_0123456789abcdef.dict.yaml",
             "rime/azookey/memory/memory.louds", "rime/azookey/dictionary/mm.binary",
             "custom-keyboard-layouts.json", "user_ngram_cache.json", "user_ngram_cache.bin", "learning-profiles/abc.json",
             "plugins.xml", "models/x.bin", "logs/a.log",
@@ -297,7 +299,7 @@ class BackupManagerTest {
                 "${BackupManager.META_PREFIX}files/learning-profiles/abc.json",
                 "${BackupManager.META_PREFIX}files/user_ngram_cache.json",
                 "azookey/memory/memory.louds",
-                "custom_phrase.txt", "cyime_pins.txt", "rime_ice.userdb.txt", "rime_ice.userdb/CURRENT",
+                "custom_phrase.txt", "cyime_pins.txt", "cyime_sentence_block.txt", "rime_ice.userdb.txt", "rime_ice.userdb/CURRENT",
                 "t9_digit.userdb/000001.log", "user_rime_ice.dict.yaml"
             )).sorted(),
             personal
@@ -333,8 +335,8 @@ class BackupManagerTest {
         val kept = org.json.JSONObject(BackupManager.keepKeys(json, BackupManager.PARTIAL_PREFS.getValue("clipboard_board")))
         assertEquals(setOf("card_max_lines"), kept.keys().asSequence().toSet())
         assertEquals(8, kept.getJSONObject("card_max_lines").getInt("v"))
-        // 「显示几张图片」（11-17）也跟着备份走。
-        assertTrue("recent_image_count" in BackupManager.PARTIAL_PREFS.getValue("clipboard_board"))
+        // 卡片文字大小也跟着备份走；旧「1 行」留着，恢复后照样换成列表（12-07）。
+        assertTrue("card_text_percent" in BackupManager.PARTIAL_PREFS.getValue("clipboard_board"))
 
         val filesDir = tempDir.newFolder("files")
         val bytes = zipOfText(mapOf("${BackupManager.META_PREFIX}prefs/clipboard_board.json" to json))
@@ -366,6 +368,23 @@ class BackupManagerTest {
         assertTrue(BackupManager.isCyimeBackup(zipOfText(mapOf("${BackupManager.META_PREFIX}settings.json" to "{}"))))
         assertTrue(!BackupManager.isCyimeBackup(zipOfText(mapOf("default.yaml" to "config:"))))
         assertTrue(!BackupManager.isCyimeBackup("not a zip".toByteArray()))
+    }
+
+    @Test
+    fun `bottom calibration stays on the device it was measured on`() {
+        val stripped = org.json.JSONObject(BackupManager.stripDeviceState("""{
+            "keyboard_bottom_padding_dp":{"t":"i","v":4},
+            "keyboard_bottom_padding_dp@landscape":{"t":"i","v":11},
+            "keyboard_bottom_edge_lowering_dp@portrait":{"t":"i","v":3},
+            "keyboard_bottom_lowering_dp":{"t":"i","v":2},
+            "keyboard_bottom_lowering_limit_dp":{"t":"i","v":0},
+            "keyboard_bottom_diagnostic":{"t":"s","v":"x"},
+            "keyboard_bottom_position":{"t":"s","v":"FLUSH"},
+            "edge_to_edge_keyboard":{"t":"b","v":false},
+            "keyboard_bottom_row":{"t":"b","v":true},
+            "keyboard_height_dp_landscape":{"t":"i","v":376}
+        }"""))
+        assertEquals(setOf("keyboard_bottom_row", "keyboard_height_dp_landscape"), stripped.keys().asSequence().toSet())
     }
 
     @Test
@@ -433,6 +452,24 @@ class BackupManagerTest {
         assertTrue(File(filesDir, "rime").listFiles().isNullOrEmpty())
         // An old backup has none.
         assertEquals(null, BackupManager.clipboardEntry(zipOfText(mapOf(BackupManager.META_PREFIX + "settings.json" to "{}"))))
+    }
+
+    @Test
+    fun `typing stats entry is read back and skipped by the file restore`() {
+        val stats = "v=1\ntotal=1000,0,0\nid=abc\n"
+        val bytes = zipOfText(linkedMapOf(BackupManager.META_PREFIX + "settings.json" to "{}",
+            BackupManager.TYPING_STATS_ENTRY to stats))
+        assertEquals(stats, BackupManager.typingStatsEntry(bytes))
+        // 文件恢复不认它也不报错（旧版恢复新备份同样跳过）；统计由 importBackup 合并进内存里的那份。
+        val filesDir = tempDir.newFolder("files-typing-stats")
+        assertTrue(restore(filesDir, bytes).isSuccess)
+        assertTrue(!File(filesDir, "typing_stats.txt").exists())
+        assertTrue(File(filesDir, "rime").listFiles().isNullOrEmpty())
+        // 旧备份没有这一项。
+        assertEquals(null, BackupManager.typingStatsEntry(zipOfText(mapOf(BackupManager.META_PREFIX + "settings.json" to "{}"))))
+        // 以后的版本用新前缀写的也认。
+        assertEquals(stats, BackupManager.typingStatsEntry(zipOfText(linkedMapOf(
+            NewerBackupNames.META_PREFIX + "settings.json" to "{}", NewerBackupNames.META_PREFIX + "typing_stats.txt" to stats))))
     }
 
     // ---- 以后的版本做的备份（换了前缀和几个名字，见 NewerBackupNames） ----
@@ -537,5 +574,78 @@ class BackupManagerTest {
         // Both written: this version's key wins.
         assertEquals(listOf("https://b/"), mirrors("xime_index:\n  base_urls: [\"https://b/\"]\n$newerKey:\n  base_urls: [\"https://a/\"]\n"))
         assertEquals(null, mirrors("unrelated: 1\n"))
+    }
+
+    @Test
+    fun `manifest keySettingsSnapshot triggers replaceKeyPrefs only for main settings and legacy zip keeps merge`() {
+        val canonicalSettings = """{
+            "qwerty_symbols_zh_up.q":{"t":"s","v":"★"},
+            "qwerty_symbol_versions_legacy_saved":{"t":"b","v":true},
+            "qwerty_symbol_fixed_preset_adopted":{"t":"b","v":true},
+            "qwerty_symbol_variants_adopted":{"t":"b","v":true}
+        }""".trimIndent()
+        val filesNew = tempDir.newFolder("files-new-snap")
+        val newZip = zipOfText(linkedMapOf(
+            BackupManager.META_PREFIX + "manifest.json" to """{"format":2,"keySettingsSnapshot":1}""",
+            BackupManager.META_PREFIX + "settings.json" to canonicalSettings,
+            BackupManager.META_PREFIX + "prefs/caption_mode.json" to """{"font":{"t":"i","v":2}}""",
+        ))
+        assertTrue(restore(filesNew, newZip).isSuccess)
+        assertEquals(true, restoredReplaceKeys["kime_settings"])
+        assertEquals(false, restoredReplaceKeys["caption_mode"])
+
+        restoredPrefs.clear()
+        restoredReplaceKeys.clear()
+        val filesOld = tempDir.newFolder("files-old-merge")
+        val oldZip = zipOfText(linkedMapOf(
+            BackupManager.META_PREFIX + "manifest.json" to """{"format":2}""",
+            BackupManager.META_PREFIX + "settings.json" to """{"qwerty_symbols_zh_up.q":{"t":"s","v":"★"}}""",
+        ))
+        assertTrue(restore(filesOld, oldZip).isSuccess)
+        assertEquals(false, restoredReplaceKeys["kime_settings"])
+    }
+
+    @Test
+    fun `corrupt layout json or snapshot without migration state aborts before overwriting files`() {
+        val filesDir = tempDir.newFolder("files-corrupt-layout")
+        val original = File(filesDir, "rime/default.yaml").apply { parentFile.mkdirs(); writeText("original") }
+        val corruptLayoutZip = zipOfText(linkedMapOf(
+            "default.yaml" to "replacement",
+            BackupManager.META_PREFIX + "files/custom-keyboard-layouts.json" to """[{"id":"bad","name":"","rows":"a"}]""",
+        ))
+        assertTrue(restore(filesDir, corruptLayoutZip).isFailure)
+        assertEquals("original", original.readText())
+
+        val corruptDoublePinyinZip = zipOfText(linkedMapOf(
+            "default.yaml" to "replacement",
+            BackupManager.META_PREFIX + "files/${DoublePinyinSchemes.FILE}" to """[{"id":"bad","name":"坏","initials":{},"finals":{},"zero":{}}]""",
+        ))
+        assertTrue(restore(filesDir, corruptDoublePinyinZip).isFailure)
+        assertEquals("original", original.readText())
+
+        val nonCanonicalSnapshotZip = zipOfText(linkedMapOf(
+            "default.yaml" to "replacement",
+            BackupManager.META_PREFIX + "manifest.json" to """{"format":2,"keySettingsSnapshot":1}""",
+            BackupManager.META_PREFIX + "settings.json" to """{"qwerty_symbols_zh_up.q":{"t":"s","v":"★"}}""",
+        ))
+        assertTrue(restore(filesDir, nonCanonicalSnapshotZip).isFailure)
+        assertEquals("original", original.readText())
+        assertTrue(restoredPrefs.isEmpty())
+    }
+
+    @Test
+    fun `json key backup and portable backup selected in zip restore report clear guidance`() {
+        val keyJson = """{"format":"cyime-key-settings","version":1,"layouts":{},"settings":{}}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.isKeySettingsBackupJson(keyJson))
+        assertTrue(!BackupManager.isPortableBackupJson(keyJson))
+        assertTrue(BackupManager.unrecognizedBackupMessage(keyJson).contains("自定义按键备份"))
+
+        val portableJson = """{"schema":1,"phrases":[]}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.isPortableBackupJson(portableJson))
+        assertTrue(!BackupManager.isKeySettingsBackupJson(portableJson))
+        assertTrue(BackupManager.unrecognizedBackupMessage(portableJson).contains("跨端备份"))
+
+        val randomBytes = "plain text".toByteArray(Charsets.UTF_8)
+        assertEquals("所选文件不是 CyIME 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
     }
 }

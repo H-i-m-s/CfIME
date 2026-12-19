@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import com.kingzcheung.xime.ui.common.wheelPages
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +63,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     floatingBand: Dp = 0.dp,
     /** 停在哪个分类、每页滚到哪儿：面板为搜索让位时整块离开界面，这份记忆存在面板外面。 */
     memory: ExpressionPanelMemory = remember { ExpressionPanelMemory() },
+    onAddPersonalKaomoji: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
@@ -107,12 +109,13 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         onSelect(face)
     }
     Column(modifier.fillMaxSize()) {
+        // 分类栏在上面，同表情（他 12-13：从上面打开的面板，操作在上面）。
         val chooseCategory: (Int) -> Unit = { page ->
             onCategoryFeedback?.invoke()
             scope.launch { pager.animateScrollToPage(page) }
         }
         ExpressionPanelBar {
-            LazyRow(Modifier.weight(1f).testTag("kaomoji-categories"), state = tabs,
+            LazyRow(Modifier.weight(1f).wheelPages(pager).testTag("kaomoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 item {
                     ExpressionCategoryTab("我的", pager.currentPage == personalPage, textColor, accentColor,
@@ -134,7 +137,13 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("kaomoji-pages")) { page ->
         if (page == personalPage) {
-            PersonalKaomojiPage(textColor, accentColor, pick, onCategoryFeedback) {
+            PersonalKaomojiPage(
+                text = textColor,
+                accent = accentColor,
+                pick = pick,
+                feedback = onCategoryFeedback,
+                onOpenInput = onAddPersonalKaomoji,
+            ) {
                 recent = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)
             }
             return@HorizontalPager

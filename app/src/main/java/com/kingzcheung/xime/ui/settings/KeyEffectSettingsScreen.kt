@@ -213,74 +213,10 @@ fun KeyEffectSettingsContent(
                     }
 
                     if (uiState.hapticMode == "enabled") {
+                        val tune = uiState.hapticTune
                         // 厂商通道接管后，触感长短由厂商自己的波形决定；再叠上用户设的毫秒数，
                         // 等于让线性马达持续通电，声音会从「哒」变成「嗡」（用户实测反馈的就是这个）。
-                        // 所以时长滑条只在没有厂商通道时才给。
-                        if (uiState.hapticTune == null && !uiState.hapticPrimitives) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        Column(modifier = Modifier.settingsSearchAnchor("按键振动时长").padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "按键振动时长",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (uiState.pressDuration == 0) "系统默认" else "${uiState.pressDuration} ms",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Slider(
-                                value = uiState.pressDuration.toFloat(),
-                                onValueChange = { viewModel.setPressDuration(it.toInt()) },
-                                valueRange = 0f..100f,
-                                steps = 19
-                            )
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        Column(modifier = Modifier.settingsSearchAnchor("长按振动时长").padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "长按振动时长",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (uiState.longPressDuration == 0) "系统默认" else "${uiState.longPressDuration} ms",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Slider(
-                                value = uiState.longPressDuration.toFloat(),
-                                onValueChange = { viewModel.setLongPressDuration(it.toInt()) },
-                                valueRange = 0f..100f,
-                                steps = 19
-                            )
-                        }
-                        }
-
-                        val tune = uiState.hapticTune
+                        // 所以厂商通道走自己的档位/强度控件，没有厂商通道的用下面两条强度滑条。
                         // 厂商通道给的档位都是有限几档，滑到整数就落档；只有一档等于没得调，就不给控件了。
                         if (tune is HapticTune.Stepped && tune.levels >= 2) {
                             val levels = tune.levels
@@ -351,9 +287,7 @@ fun KeyEffectSettingsContent(
                                     steps = levels - 2
                                 )
                             }
-                        } else if (tune == HapticTune.Continuous ||
-                            // 没有厂商通道的本机还是照旧：有振幅能力或有基础马达就给 0..255 振幅滑条。
-                            (tune == null && (uiState.hasAmplitudeControl || uiState.hapticPrimitives))) {
+                        } else if (tune == HapticTune.Continuous) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 16.dp),
                                 thickness = 0.5.dp,
@@ -415,27 +349,67 @@ fun KeyEffectSettingsContent(
                                     steps = 50
                                 )
                             }
-                        }
-
-                        // 说明文字跟着上面实际给出了哪种控件走，没控件就不解释。
-                        val tuneNote: String? = when {
-                            // 档位对应的是厂商预设的几段触感波形，各家编号顺序不一样（OPPO 那四档就不是从弱到强），
-                            // 所以只说「对应波形」，不能写成越高越强。
-                            tune is HapticTune.Stepped ->
-                                if (tune.levels >= 2) "每档对应系统里的一段触感波形，编号不代表强弱" else null
-                            tune == HapticTune.Continuous -> "设为 0 时用默认强度"
-                            uiState.hasAmplitudeControl || uiState.hapticPrimitives ->
-                                if (uiState.hapticPrimitives) "设为 0 时用默认强度"
-                                else "设为 0 时用系统默认振动"
-                            else -> null
-                        }
-                        if (tuneNote != null) {
                             Text(
-                                text = tuneNote,
+                                text = "设为 0 时用默认强度",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                             )
+                        } else if (tune == null) {
+                            // 12-07：原来四条滑条（点按/长按 × 时长 ms/振幅 0–255），要懂马达参数才会调，多数机器上又只有一种起作用。
+                            // 合成两条强度滑条：每档同时定好时长和振幅，机器认哪个用哪个；拖到哪档就按那档振一下（见 VibrationStrength）。
+                            val view = androidx.compose.ui.platform.LocalView.current
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val feedback = androidx.compose.runtime.remember {
+                                com.kingzcheung.xime.service.FeedbackManager(context.applicationContext).also { it.initialize() }
+                            }
+                            androidx.compose.runtime.DisposableEffect(feedback) { onDispose { feedback.release() } }
+                            @Composable
+                            fun StrengthRow(title: String, detail: String, longPress: Boolean, duration: Int, amplitude: Int,
+                                tag: String, save: (Int, Int) -> Unit) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            val level = com.kingzcheung.xime.settings.VibrationStrength.levelOf(duration, amplitude, uiState.hapticPrimitives)
+                            SettingsChoiceRow(title, detail) {
+                                SettingsStepSlider(com.kingzcheung.xime.settings.VibrationStrength.LEVELS.toList(), level,
+                                    label = com.kingzcheung.xime.settings.VibrationStrength::label, default = 0, tag = tag,
+                                    onChange = { next ->
+                                        if (next != level) {
+                                            val (d, a) = com.kingzcheung.xime.settings.VibrationStrength.values(next,
+                                                uiState.hapticPrimitives, uiState.hasAmplitudeControl)
+                                            save(d, a)
+                                            // 每换一档振一下，手上感觉到就是键盘里的样子。
+                                            view.post { feedback.hapticFeedback(view, longPress = longPress) }
+                                        }
+                                    },
+                                    onCommit = {})
+                            }
+                        }
+                            StrengthRow("点按振动", "打字时每个键的振动", false, uiState.pressDuration, uiState.pressAmplitude,
+                                "vibration-press-strength") { d, a ->
+                                viewModel.setPressDuration(d); viewModel.setPressAmplitude(a)
+                            }
+                            StrengthRow("长按振动", "长按出符号、连删时的振动", true, uiState.longPressDuration, uiState.longPressAmplitude,
+                                "vibration-long-press-strength") { d, a ->
+                                viewModel.setLongPressDuration(d); viewModel.setLongPressAmplitude(a)
+                            }
+                            // 说明文字跟着上面实际给出了哪种控件走，没控件就不解释。
+                            val tuneNote: String? = when {
+                                uiState.hapticPrimitives -> "设为 0 时用默认强度"
+                                uiState.hasAmplitudeControl -> "设为 0 时用系统默认振动"
+                                else -> null
+                            }
+                            if (tuneNote != null) {
+                                Text(
+                                    text = tuneNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                )
+                            }
                         }
                     }
                 })
@@ -480,6 +454,8 @@ internal fun KeyVisualEffectSettings(
                 gapLight.enabled, onGapLightChange, PerformanceCosts.Item.KEY_GAP_LIGHT)
             if (gapLight.enabled) KeyGapLightDetailSettings(gapLight, onGapLightConfigChange)
             Spacer(Modifier.height(12.dp))
+            CandidateMotionToggle()
+            Spacer(Modifier.height(12.dp))
             Text("点按下方按键预览。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
@@ -508,6 +484,26 @@ internal fun KeyVisualEffectSettings(
             }
         }
     })
+}
+
+/** 候选出现动效（默认关）：开始打字、候选换一批时候选从下方滑上来淡入。所有布局和实体键盘候选条共用这一个开关。 */
+@Composable
+private fun CandidateMotionToggle() {
+    val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(androidx.compose.ui.platform.LocalContext.current)
+    var enabled by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.kingzcheung.xime.settings.KeyEffectPreferences.candidateMotionEnabled(prefs)) }
+    Row(Modifier.settingsSearchAnchor("候选出现动效", bleed = 16.dp).fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = enabled, role = Role.Switch, onValueChange = {
+            enabled = it
+            com.kingzcheung.xime.settings.KeyEffectPreferences.setCandidateMotionEnabled(prefs, it)
+        }),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("候选出现动效", style = MaterialTheme.typography.bodyLarge)
+            Text("开始打字、候选换一批时，候选从下方滑上来淡入。关着时直接出现，不晃。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = enabled, onCheckedChange = null)
+    }
 }
 
 @Composable

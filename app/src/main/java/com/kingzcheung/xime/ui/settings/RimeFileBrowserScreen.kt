@@ -357,6 +357,18 @@ private fun YamlEditor(file: File, onDeleted: () -> Unit, onBack: () -> Unit) {
         Thread { runCatching { KeysConfigHelper.loadConfig(appContext) } }.start()
     }
 
+    // A82：安装包自带的文件，说清改了以后什么时候会换成新版、长期改法写哪份补丁文件、怎么要回原版。
+    val bundledPatchFile = remember(file) {
+        val rimeDir = File(context.filesDir, "rime").canonicalFile
+        val relative = runCatching { file.canonicalFile.relativeTo(rimeDir).invariantSeparatorsPath }.getOrNull()
+        val manifest = runCatching {
+            context.assets.open("rime-bundled-manifest.tsv").bufferedReader().use { it.readText() }
+        }.getOrNull()
+        if (relative == null || relative.startsWith("..") || manifest == null ||
+            !com.kingzcheung.xime.settings.BundledRimeSync.isBundled(manifest, relative)) null
+        else com.kingzcheung.xime.settings.BundledRimeSync.customFileFor(relative).orEmpty()
+    }
+
     val initialContent = remember(file) {
         try {
             val text = file.readText(Charsets.UTF_8)
@@ -366,8 +378,13 @@ private fun YamlEditor(file: File, onDeleted: () -> Unit, onBack: () -> Unit) {
         }
     }
 
-    fun save() {
+    // 保存前检查 YAML（#844）：读不了（同一层两个 patch: 之类）时先说哪一行，用户点「仍然保存」才存。
+    var yamlProblem by remember { mutableStateOf<String?>(null) }
+    fun save(force: Boolean = false) {
         val content = editor?.text?.toString() ?: return
+        if (!force && file.name.endsWith(".yaml", ignoreCase = true)) {
+            com.kingzcheung.xime.settings.RimeYamlCheck.problem(content)?.let { yamlProblem = it; return }
+        }
         try {
             file.writeText(content, Charsets.UTF_8)
             isModified = false
@@ -376,6 +393,22 @@ private fun YamlEditor(file: File, onDeleted: () -> Unit, onBack: () -> Unit) {
         } catch (e: Exception) {
             com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "保存失败: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    yamlProblem?.let { problem ->
+        AlertDialog(
+            onDismissRequest = { yamlProblem = null },
+            title = { Text("这份配置读不了") },
+            text = { Text("$problem\n\n照这样保存，下次部署可能失败。") },
+            confirmButton = {
+                TextButton(onClick = { yamlProblem = null }) { Text("回去改") }
+            },
+            dismissButton = {
+                TextButton(onClick = { yamlProblem = null; save(force = true) }) {
+                    Text("仍然保存", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
     }
 
     if (showDeleteConfirm) {
@@ -482,35 +515,50 @@ private fun YamlEditor(file: File, onDeleted: () -> Unit, onBack: () -> Unit) {
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    CodeEditor(ctx).apply {
-                        editable = isEditing
-                        typefaceText = Typeface.MONOSPACE
-                        setText(initialContent)
-                        setTextSize(12f)
-                        tabWidth = 4
-                        isLineNumberEnabled = true
-                        isWordwrap = false
-                        isHighlightCurrentLine = false
-                        nonPrintablePaintingFlags = 0
-                        getComponent(Magnifier::class.java).setEnabled(false)
-
-                        if (textmateReady) {
-                            colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
-                            setEditorLanguage(TextMateLanguage.create("source.yaml", false))
-                        }
-
-                        subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
-                            textLength = text.toString().length
-                            isModified = text.toString() != initialContent
-                        }
-
-                        editor = this
+            Column(Modifier.fillMaxSize()) {
+                if (bundledPatchFile != null) {
+                    Column(
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text("安装包自带的文件：改了会一直保留，只有新版本改了这份文件时才换成新版，你改的那份先备份。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        if (bundledPatchFile.isNotEmpty()) Text("长期改法：写进 $bundledPatchFile（patch:），版本更新也不受影响。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text("要回原版：删掉这份文件，再点「重新部署(修复)」。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        CodeEditor(ctx).apply {
+                            editable = isEditing
+                            typefaceText = Typeface.MONOSPACE
+                            setText(initialContent)
+                            setTextSize(12f)
+                            tabWidth = 4
+                            isLineNumberEnabled = true
+                            isWordwrap = false
+                            isHighlightCurrentLine = false
+                            nonPrintablePaintingFlags = 0
+                            getComponent(Magnifier::class.java).setEnabled(false)
+
+                            if (textmateReady) {
+                                colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                                setEditorLanguage(TextMateLanguage.create("source.yaml", false))
+                            }
+
+                            subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
+                                textLength = text.toString().length
+                                isModified = text.toString() != initialContent
+                            }
+
+                            editor = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+            }
         }
     }
 }

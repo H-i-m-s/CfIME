@@ -29,30 +29,6 @@ internal data class ResizeRect(
 }
 
 
-/**
- * 进入调节时清理历史畸形尺寸。只在 session 初始化使用；拖动过程中仍严格遵守“哪条边被拖就只动哪条边”。
- * 保持原中心 X 与底边优先，必要时整体平移回 [bounds]。
- */
-internal fun ResizeRect.coerceFloatingResizeSeed(
-    bounds: ResizeRect,
-    minWidth: Float,
-    minHeight: Float,
-    maxHeight: Float,
-    maxAspect: Float,
-): ResizeRect {
-    val w = width.coerceIn(minWidth.coerceAtMost(bounds.width), bounds.width)
-    val aspectMaxHeight = w * maxAspect.coerceAtLeast(0.1f)
-    val h = height.coerceIn(
-        minHeight.coerceAtMost(bounds.height),
-        minOf(maxHeight, aspectMaxHeight, bounds.height).coerceAtLeast(minHeight.coerceAtMost(bounds.height)),
-    )
-    val preferredLeft = centerX - w / 2f
-    val preferredBottom = bottom
-    val left = preferredLeft.coerceIn(bounds.left, (bounds.right - w).coerceAtLeast(bounds.left))
-    val bottom = preferredBottom.coerceIn(bounds.top + h, bounds.bottom)
-    return ResizeRect(left, bottom - h, left + w, bottom)
-}
-
 internal fun ResizeRect.toRect(): Rect = Rect(Offset(left, top), Offset(right, bottom))
 
 internal fun Rect.toResizeRect(): ResizeRect = ResizeRect(left, top, right, bottom)
@@ -77,15 +53,32 @@ internal class FixedKeyboardMoveGesture(
     // Even a nearly full-width keyboard must still be movable all the way to either edge.
     private val snapDistance = snapDistancePx.coerceIn(0f, (bounds.width - raw.width).coerceAtLeast(0f) / 4f)
 
-    /** 上一次移动是否被居中吸住（用于吸附振动）。 */
+    /** 上一次移动是否被居中或左右贴边吸住（用于吸附振动）。 */
     var snapped = false
         private set
 
     fun move(dx: Float): ResizeRect {
         raw = raw.translated(dx, 0f).coerceInside(bounds)
         val toCenter = bounds.centerX - raw.centerX
-        snapped = kotlin.math.abs(toCenter) <= snapDistance && kotlin.math.abs(toCenter) > 0.01f
-        return if (kotlin.math.abs(toCenter) <= snapDistance) raw.translated(toCenter, 0f) else raw
+        if (kotlin.math.abs(toCenter) <= snapDistance) {
+            snapped = kotlin.math.abs(toCenter) > 0.01f
+            return raw.translated(toCenter, 0f)
+        }
+        val canDockEdge = bounds.width - raw.width >= ONE_HANDED_MIN_SIDE_RAIL_DP / 2f
+        if (canDockEdge) {
+            val toLeft = bounds.left - raw.left
+            if (kotlin.math.abs(toLeft) <= snapDistance) {
+                snapped = kotlin.math.abs(toLeft) > 0.01f
+                return raw.translated(toLeft, 0f)
+            }
+            val toRight = bounds.right - raw.right
+            if (kotlin.math.abs(toRight) <= snapDistance) {
+                snapped = kotlin.math.abs(toRight) > 0.01f
+                return raw.translated(toRight, 0f)
+            }
+        }
+        snapped = false
+        return raw
     }
 }
 

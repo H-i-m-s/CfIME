@@ -44,6 +44,9 @@ data class PluginCapabilities(
     /** 日语（manifest 声明 `japanese: true`）：日语方案、键盘和转换都在宿主里，插件装上并启用才打开日语、
      *  下载日语词库和转换引擎；停用就关掉日语，卸载时删掉下载的词库（学习记录留着）。 */
     val japanese: Boolean = false,
+    /** 录音转文字（manifest 声明 `transcribe: true`）：录音、音视频导入和离线识别都在宿主里，插件装上并启用才放出
+     *  键盘菜单「录音转文字」和可选桌面图标；脚本读不到任何录音或转写文字。 */
+    val transcribe: Boolean = false,
 ) {
     companion object {
         val EMPTY = PluginCapabilities()
@@ -111,6 +114,13 @@ data class PluginCapabilities(
          * 不退到剪贴板（AI 改写）。未声明 = 旧行为：选区 > 剪贴板（AI 回复）。
          */
         val wholeField: Boolean = false,
+        /**
+         * 面板候选（manifest `tool.panel_candidates: true`）：用户在这个插件的面板输入框里打字时，
+         * 宿主把候选变换只交给这个插件（请求 target = tool_panel），它给的候选点了直接上屏到应用并关面板。
+         * 键还是当前布局的键、编码还是引擎算（九键、14 键、双拼、合并键、自建布局都一样），插件只拿候选。
+         * 不需要同时声明 candidate_transform；不在面板里时不调用。
+         */
+        val panelCandidates: Boolean = false,
     )
 
     /** clipboard_sync 剪贴板同步能力声明。 */

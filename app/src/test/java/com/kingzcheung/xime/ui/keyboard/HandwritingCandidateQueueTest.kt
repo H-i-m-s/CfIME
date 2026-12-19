@@ -137,4 +137,26 @@ class HandwritingCandidateQueueTest {
         queue.append(listOf(segment("好")))
         assertEquals("好", queue.candidates.first())
     }
+    @Test fun joinedSegmentReplacesTheUnconfirmedTail() {
+        val queue = HandwritingCandidateQueue()
+        queue.append(listOf(segment("我")))
+        queue.append(listOf(segment("广", "厂")))
+        val tail = queue.tail()!!
+        val joined = Segment(0, 2, listOf(HandwritingCandidate("庐", .3f)), joins = tail, separate = listOf(HandwritingCandidate("尸", .7f)))
+        queue.preview(listOf(joined))
+        assertEquals("我庐", queue.candidates.first())
+        queue.append(listOf(joined))
+        assertEquals("我庐", queue.candidates.first())
+        assertEquals(2, queue.size)
+    }
+
+    @Test fun joinedSegmentFallsBackWhenTheTailIsGone() {
+        val queue = HandwritingCandidateQueue()
+        queue.append(listOf(segment("广")))
+        val tail = queue.tail()!!
+        queue.confirmAll()
+        queue.append(listOf(Segment(0, 2, listOf(HandwritingCandidate("庐", .3f)), joins = tail, separate = listOf(HandwritingCandidate("尸", .7f)))))
+        assertEquals("尸", queue.candidates.first())
+        assertEquals(1, queue.size)
+    }
 }

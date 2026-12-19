@@ -36,6 +36,20 @@ class OverlappedHandwritingRecognizer(
      * 按打分的尺度定：字母模板的余弦约 0.85，汉字模型里字母的概率低得多，约 0.1。
      */
     private val letterCost: Float = TEMPLATE_LETTER_COST,
+    /**
+     * 中文：整段笔迹宽是高的这么多倍以上时，当作从左往右并排写了几个字，按位置切（同日语），
+     * 只有整段像一个字的分数够高时才仍当一个字。0 = 不看（一直按叠写）。
+     * 12-07 评测（训练后才来的 324 人，留出一半人验证）：两字词首选 33.0→38.0%，常用字不变。
+     */
+    private val hanWideRatio: Float = 0f,
+    /**
+     * 日语并排连写模式：
+     * - 剪枝超宽/跨明显字间隙的无效子段，把 14 笔（如「あなたは」）的段评估从 105 次压到约 15～25 次，消除 2 秒卡顿；
+     * - 禁止顶部小浊点/半浊点（゛/゜）独立成字，彻底杜绝单字「だ」被劈成「アニい」；
+     * - 提高多段切分惩罚（0.14）并在明显水平间隙（≥0.14 行高）给换字加分，保护「な/た/は/だ」左右部件不被拆碎；
+     * - 多字平假名串里对形近汉字/片假名（二↔こ、ニ↔こ、リ↔り、入↔へ）做平假名连贯纠偏。
+     */
+    private val japaneseSideBySide: Boolean = false,
 ) {
     /**
      * 单个切分段（一个字）。
@@ -52,6 +66,12 @@ class OverlappedHandwritingRecognizer(
         val replacesPending: Boolean = false,
         /** 中文叠写仅末段携带，供用户用一个字替换本次识别的全部切分段。 */
         val wholeCandidates: List<HandwritingCandidate> = emptyList(),
+        /** 这一段的笔画（中文末段才带）：停顿后接着写同一个字时，和下一批笔画合起来重认（见 [HandwritingJoin]）。 */
+        val ink: List<List<Pair<Float, Float>>> = emptyList(),
+        /** 和候选队列里的这一段（上一批的最后一个字）合成了一个字：上屏前替换掉它。 */
+        val joins: Segment? = null,
+        /** 合并前这一段自己的候选：队列末尾已经不是 [joins]（已上屏、已删除）时退回用它。 */
+        val separate: List<HandwritingCandidate> = emptyList(),
     )
 
     /**
@@ -94,14 +114,30 @@ class OverlappedHandwritingRecognizer(
         }
         val n = bounded.size
         if (n == 0) return Result(emptyList(), 0f, 0f)
-        val layout = if (sideBySide || lettersApart) SideBySide(bounded) else null
+        val layout = when {
+            japaneseSideBySide -> SideBySide(bounded)
+            sideBySide || lettersApart -> SideBySide(bounded)
+            hanWideRatio > 0f && n >= 2 -> SideBySide(bounded).takeIf { it.aspect >= hanWideRatio }
+            else -> null
+        }
+        // 中文写得很宽：按并排切，但整段像一个字时仍当一个字（左右结构的字也会写得偏宽）
+        val hanWide = layout != null && !sideBySide && !lettersApart && !japaneseSideBySide
         val startedAt = System.nanoTime()
         val cachedBefore = segCache.size
+
+        // 日语单字快速通道：整段不宽且没有清晰字间隙时（含写完「た」短停再点「゛」成「だ」），整字置信度够高直接返回单字。
+        if (japaneseSideBySide && layout != null && layout.aspect < JA_SINGLE_MAX_ASPECT && !layout.hasJapaneseGap()) {
+            val merged = segmentCandidates(0, n, bounded, predictFn)
+            val mergedScore = merged.firstOrNull()?.score ?: 0f
+            if (mergedScore >= JA_SINGLE_MIN_SCORE) {
+                return Result(listOf(Segment(0, n, merged)), mergedScore, mergedScore)
+            }
+        }
 
         // 叠写（中文）先认整段：没有换字停顿、整段当一个字的分数够高时，下面的 DP 不管怎么切，
         // 最后都会被“一个字”先验改回这一整段（见 DP 之后的合并判断），结果完全一样。
         // 先认这一段就够了，不必把每个子段都送模型（n 笔要认 n(n+1)/2 次，10 笔 55 次）。
-        if (layout == null && !hasPauseBoundary(gaps)) {
+        if ((layout == null || hanWide) && !hasPauseBoundary(gaps)) {
             val merged = segmentCandidates(0, n, bounded, predictFn)
             val mergedScore = merged.firstOrNull()?.score ?: 0f
             if (mergedScore >= MERGED_CHAR_MIN_SCORE) {
@@ -126,19 +162,38 @@ class OverlappedHandwritingRecognizer(
                 for (j in minJ until i) {
                     val prev = best[k - 1][j]
                     if (prev == neg) continue
+                    if (japaneseSideBySide && layout != null) {
+                        val isWhole = j == 0 && i == n
+                        if (!isWhole && layout.isJapaneseSmallMark(j, i)) continue
+                        if (!isWhole && i - j > 1 && layout.widthRatio(j, i) > JA_MAX_CHAR_WIDTH_RATIO) continue
+                        if (i - j > 1 && layout.hasWideInternalGap(j, i, JA_INTERNAL_GAP_CUTOFF)) continue
+                    }
                     val candidates = letterDots(layout, j, i, segmentCandidates(j, i, bounded, predictFn))
                     if (candidates.isEmpty()) continue
                     // 时间偏置：j>0 时新段起笔与上一段收笔的间隔影响切分倾向
                     // 英文字母之间和字母内部的笔间隔一样短，连笔压制只会把 ti 合成 t：字母只认停顿加分
-                    val gapBias = if (j > 0 && j < gaps.size) gapBias(gaps[j]).let { if (lettersApart) it.coerceAtLeast(0f) else it } else 0f
+                    val gapBias = if (j > 0 && j < gaps.size) {
+                        gapBias(gaps[j]).let {
+                            when {
+                                lettersApart -> it.coerceAtLeast(0f)
+                                japaneseSideBySide -> it * 0.5f
+                                else -> it
+                            }
+                        }
+                    } else 0f
                     // 位置偏置：并排书写时，这一段整体在前面笔迹右边并留出空隙，倾向在此换字
-                    val spaceBias = if (j > 0 && layout?.isBoundary(j, i) == true) GAP_SPLIT_BONUS else 0f
+                    val spaceBias = when {
+                        j <= 0 || layout == null -> 0f
+                        japaneseSideBySide && layout.isJapaneseBoundary(j, i) -> JA_GAP_SPLIT_BONUS
+                        !japaneseSideBySide && layout.isBoundary(j, i) -> GAP_SPLIT_BONUS
+                        else -> 0f
+                    }
                     val spanPenalty = if (lettersApart) layout?.spanPenalty(j, i) ?: 0f else 0f
                     // 假名、汉字大致方正：比行高窄很多的一段多半是半个字（い 的一笔被认成 し）
                     val narrowPenalty = if (!lettersApart) layout?.narrowPenalty(j, i) ?: 0f else 0f
                     // 从左往右写时，下一个字不会退回去压在前面的字上（に 的右半被认成 ト、し）；停顿后叠写不算
                     val pausedHere = j < gaps.size && gaps[j] >= GAP_SPLIT_MS
-                    val overlapPenalty = if (j > 0 && !pausedHere) layout?.overlapPenalty(j, i) ?: 0f else 0f
+                    val overlapPenalty = if (j > 0 && (!pausedHere || japaneseSideBySide)) layout?.overlapPenalty(j, i) ?: 0f else 0f
                     val score = prev + candidates[0].score + gapBias + spaceBias - spanPenalty - narrowPenalty - overlapPenalty
                     if (best[k][i] == neg || score > best[k][i]) {
                         best[k][i] = score
@@ -156,7 +211,8 @@ class OverlappedHandwritingRecognizer(
             val total = best[k][n]
             if (total == neg) continue
             // 英文字母：比总分减去每个字母的成本。均分会让两个都认得好的字母（pp）合成一个勉强像的（P）
-            val norm = if (lettersApart) total - letterCost * k else total / k - SEGMENT_PENALTY * (k - 1)
+            val segPenalty = if (japaneseSideBySide) JA_SEGMENT_PENALTY else SEGMENT_PENALTY
+            val norm = if (lettersApart) total - letterCost * k else total / k - segPenalty * (k - 1)
             if (norm > bestNorm) {
                 bestNorm = norm
                 bestK = k
@@ -204,6 +260,10 @@ class OverlappedHandwritingRecognizer(
             }
             // 例如「炤」的两个部件都能独立成字。复用已按语言和字表过滤的整字结果，保留原切分首选。
             if (n <= maxStrokesPerSegment) wholeCandidates = merged
+        } else if (bestK >= 2 && !sideBySide && !lettersApart && n <= maxStrokesPerSegment) {
+            // 中文有换字停顿、或按并排切开时：整段当一个字的结果也放进备选（不改首选；候选栏排在连写前三名之后）。
+            // 12-07 评测：常用字前五 84.9→87.2%，生僻字前五 75.9→81.6%，首选和两字词不变。
+            wholeCandidates = segmentCandidates(0, n, bounded, predictFn)
         }
 
         val segments = mutableListOf<Segment>()
@@ -228,6 +288,9 @@ class OverlappedHandwritingRecognizer(
                 } ?: continue
                 segments[s] = segments[s].copy(candidates = byCase(segments[s].candidates, upper = want))
             }
+        }
+        if (japaneseSideBySide && segments.size >= 2) {
+            refineJapaneseKanaCoherence(segments)
         }
         val total = best[bestK][n]
         android.util.Log.i(
@@ -256,22 +319,6 @@ class OverlappedHandwritingRecognizer(
     /** 笔画缓冲被裁剪或清空时调用，使段缓存失效。 */
     fun reset() {
         segCache.clear()
-    }
-
-    /**
-     * 窗口滑窗：头部裁剪 k 笔后调用。段缓存 key 平移（(j,i)→(j-k,i-k)），
-     * 被裁笔画之外的段全部复用，无需重新推理。
-     */
-    fun onStrokesTrimmed(k: Int) {
-        if (k <= 0) return
-        val shifted = HashMap<Long, List<HandwritingCandidate>>()
-        for ((key, candidates) in segCache) {
-            val j = (key / 1000L).toInt()
-            val i = (key % 1000L).toInt()
-            if (i > k) shifted[(j - k).toLong() * 1000L + (i - k)] = candidates
-        }
-        segCache.clear()
-        segCache.putAll(shifted)
     }
 
     private fun segmentCandidates(
@@ -339,6 +386,13 @@ class OverlappedHandwritingRecognizer(
         }
 
         private val lineHeight = gapNeeded / SIDE_GAP_RATIO
+
+        /** 整段笔迹的宽高比（中文按这个判断是不是并排写了几个字）。 */
+        val aspect: Float = run {
+            val left = minX.minOrNull() ?: 0f
+            val right = maxX.maxOrNull() ?: 0f
+            if (right < left) 0f else (right - left) / lineHeight
+        }
         private val letterGap = lineHeight * LETTER_GAP_RATIO
 
         /** 这一段没往右推进，或最左边退回到前面笔迹最右边以内超过 [OVERLAP_FREE_RATIO] 行高时，退得越多罚得越多（最多 [OVERLAP_PENALTY]）。 */
@@ -410,11 +464,59 @@ class OverlappedHandwritingRecognizer(
             return left - prefixMaxX[j] >= gapNeeded
         }
 
+        /** 日语并排换字间隙：自然手写字间距约 0.14～0.30 行高，远小于中文叠写阈值 0.40。 */
+        fun isJapaneseBoundary(j: Int, i: Int): Boolean {
+            var left = Float.MAX_VALUE
+            for (s in j until i) left = minOf(left, minX[s])
+            return left - prefixMaxX[j] >= lineHeight * JA_SIDE_GAP_RATIO
+        }
+
+        fun hasJapaneseGap(): Boolean = (1 until minX.size).any { isJapaneseBoundary(it, minX.size) }
+
+        fun widthRatio(j: Int, i: Int): Float {
+            var left = Float.MAX_VALUE
+            var right = -Float.MAX_VALUE
+            for (s in j until i) { left = minOf(left, minX[s]); right = maxOf(right, maxX[s]) }
+            return if (right < left) 0f else (right - left) / lineHeight
+        }
+
+        /** 段内是否跨越明显空白字间隙（跨了则一定是两个字，不再白做推理）。 */
+        fun hasWideInternalGap(j: Int, i: Int, ratio: Float): Boolean {
+            if (i - j < 2) return false
+            val needed = lineHeight * ratio
+            var runMax = maxX[j]
+            for (s in j + 1 until i) {
+                var remMin = Float.MAX_VALUE
+                for (t in s until i) remMin = minOf(remMin, minX[t])
+                if (remMin - runMax >= needed) return true
+                runMax = maxOf(runMax, maxX[s])
+            }
+            return false
+        }
+
+        /** 顶部小浊点/半浊点（゛/゜，1～2 笔且矮小靠上）：绝不能拆成独立字符（防「だ → アニい」）。 */
+        fun isJapaneseSmallMark(j: Int, i: Int): Boolean {
+            if (i - j !in 1..2) return false
+            var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE
+            var top = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
+            for (s in j until i) {
+                left = minOf(left, minX[s]); right = maxOf(right, maxX[s])
+                top = minOf(top, minY[s]); bottom = maxOf(bottom, maxY[s])
+            }
+            val w = right - left
+            val h = bottom - top
+            val cy = (top + bottom) / 2f - lineTop
+            return h < JA_SMALL_MARK_H_RATIO * lineHeight && w < JA_SMALL_MARK_W_RATIO * lineHeight && cy < 0.68f * lineHeight
+        }
+
         /** 整段笔迹里有没有一处是并排换字（从那一笔起到最后都在前面笔迹右边）。 */
         fun hasBoundary(): Boolean = (1 until minX.size).any { isBoundary(it, minX.size) }
     }
 
     companion object {
+        /** 中文：笔迹宽是高的这么多倍以上才按并排写看（12-07 评测选的，1.4 时两字词只到 34.5%）。 */
+        const val HAN_WIDE_RATIO = 1.2f
+
         /** 并排书写时，字与字之间的空隙至少为整行高度的这个比例才算换字。 */
         const val SIDE_GAP_RATIO = 0.4f
 
@@ -512,5 +614,44 @@ class OverlappedHandwritingRecognizer(
 
         /** 相对停顿检测的绝对下限（ms）：中位数极低（极快连写）时防止阈值过低。 */
         private const val GAP_PAUSE_MIN_MS = 250L
+
+        private const val JA_SINGLE_MAX_ASPECT = 1.48f
+        private const val JA_SINGLE_MIN_SCORE = 0.55f
+        private const val JA_MAX_CHAR_WIDTH_RATIO = 1.85f
+        private const val JA_INTERNAL_GAP_CUTOFF = 0.30f
+        private const val JA_SIDE_GAP_RATIO = 0.14f
+        private const val JA_GAP_SPLIT_BONUS = 0.16f
+        private const val JA_SEGMENT_PENALTY = 0.14f
+        private const val JA_SMALL_MARK_H_RATIO = 0.46f
+        private const val JA_SMALL_MARK_W_RATIO = 0.52f
+
+        private val JA_LOOKALIKE_HIRAGANA = mapOf(
+            "二" to "こ", "ニ" to "こ", "工" to "こ",
+            "リ" to "り", "入" to "へ", "ヘ" to "へ",
+            "力" to "か", "カ" to "か", "ハ" to "は", "八" to "は",
+        )
+
+        private fun isHiragana(s: String): Boolean =
+            s.length == 1 && s[0] in '\u3041'..'\u3096'
+
+        /** 多字日语平假名连写里，把被形近汉字/片假名误占首位的「こ/り/へ/か/は」纠回平假名（如「二れは → これは」）。 */
+        internal fun refineJapaneseKanaCoherence(segments: MutableList<Segment>) {
+            val hiraganaCount = segments.count { seg -> seg.candidates.firstOrNull()?.char?.let(::isHiragana) == true }
+            if (hiraganaCount == 0) return
+            for (idx in segments.indices) {
+                val seg = segments[idx]
+                val top = seg.candidates.firstOrNull() ?: continue
+                val preferred = JA_LOOKALIKE_HIRAGANA[top.char] ?: continue
+                val hitIdx = seg.candidates.indexOfFirst { it.char == preferred }
+                if (hitIdx in 1..3) {
+                    val alt = seg.candidates[hitIdx]
+                    if (alt.score >= top.score * 0.35f || top.score - alt.score <= 0.30f) {
+                        val reordered = listOf(alt.copy(score = top.score)) +
+                            seg.candidates.filterIndexed { i, _ -> i != hitIdx }
+                        segments[idx] = seg.copy(candidates = reordered)
+                    }
+                }
+            }
+        }
     }
 }

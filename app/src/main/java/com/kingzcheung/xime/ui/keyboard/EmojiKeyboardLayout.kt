@@ -47,6 +47,7 @@ import com.kingzcheung.xime.expression.ExpressionSearch
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.plugin.core.api.PluginResultItem
 import com.kingzcheung.xime.ui.common.CompactMenuStyle
+import com.kingzcheung.xime.ui.common.wheelPages
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -80,6 +81,8 @@ fun EmojiKeyboardLayout(
     memory: ExpressionPanelMemory = remember { ExpressionPanelMemory() },
     /** 放大镜：进搜索区（搜索区画在键盘主体上方，面板这时收起来，见 ExpressionSearchArea）。 */
     onSearchToggle: (() -> Unit)? = null,
+    /** 打开「添加颜文字」键盘输入框；null 时在面板内展开单行输入框（预览与测试用）。 */
+    onAddPersonalKaomoji: (() -> Unit)? = null,
 ) {
     // 复位（收起键盘、换输入框）之后重新读一遍：面板可能还没离开界面，remember 不会自己重来。
     val revision = memory.revision
@@ -142,7 +145,8 @@ fun EmojiKeyboardLayout(
                             floatingBand, memory, onEmojiSelect, onImageEmojiSelect, onHapticFeedback)
                         activeTabId == EXPRESSION_TAB_KAOMOJI -> KaomojiKeyboard(onEmojiSelect, textColor = textColor,
                             accentColor = accentColor, onCategoryFeedback = onHapticFeedback, memory = memory,
-                            picked = pickedKaomoji, floatingBand = floatingBand)
+                            picked = pickedKaomoji, floatingBand = floatingBand,
+                            onAddPersonalKaomoji = onAddPersonalKaomoji)
                         else -> EmojiContent(onEmojiSelect, onImageEmojiSelect, backgroundColor, textColor,
                             accentColor, onHapticFeedback, floatingBand, memory) { widthDp, heightDp ->
                             // 只收正数：量到 0 的那一帧不覆盖已有的精确值，免得浮键在精确与估算之间来回跳。
@@ -242,7 +246,7 @@ private fun EmojiContent(
     }
     Column(Modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
         ExpressionPanelBar {
-            LazyRow(Modifier.weight(1f).testTag("emoji-categories"), state = tabs,
+            LazyRow(Modifier.weight(1f).wheelPages(pager).testTag("emoji-categories"), state = tabs,
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 itemsIndexed(categories) { index, category ->
                     val samePlugin = category.isPlugin && categories.count { it.isPlugin && it.pluginId == category.pluginId } > 1

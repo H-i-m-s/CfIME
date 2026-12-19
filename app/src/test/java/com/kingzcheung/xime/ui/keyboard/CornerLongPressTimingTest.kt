@@ -87,11 +87,16 @@ class CornerLongPressTimingTest {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardInputPreferences provides preferences) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(400.dp, 260.dp)) {
-                        KeyboardLayout({ typed += it }, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
+                        KeyboardLayout({ typed += it }, vm, KeyboardCallbacks(
+                            core = CoreCallbacks(onKeyPress = { _, _ -> }),
                             glide = GlideCallbacks(
                                 onGlideWord = if (glide) ({ words, _ -> typed += "glide:${words.first().word}" }) else null,
                                 onGlideCode = if (glide) ({ code, _, _ -> typed += "glide:$code" }) else null,
-                            )),
+                            ),
+                            t9 = T9Callbacks(), candidate = CandidateCallbacks(onCandidateSelect = {}),
+                            preedit = PreeditCallbacks(), clipboard = ClipboardCallbacks(),
+                            toolPanel = ToolPanelCallbacks(), inputMode = InputModeCallbacks(),
+                            floating = FloatingCallbacks(), system = SystemCallbacks()),
                             KeyboardUiState(currentSchemaId = schema), ascii, Modifier.requiredSize(400.dp, 260.dp))
                     }
                 }
@@ -213,7 +218,8 @@ class CornerLongPressTimingTest {
         rule.mainClock.advanceTimeBy((delaySeconds * 1000).toLong() + 100)
         assertEquals("$id 到点只弹出两格，不出字", before, typed.size)
         popup().assertExists("$id 长按到点应弹出上下两个角标")
-        if (slide) key.performTouchInput { moveTo(center + Offset(toward * width * 0.75f, 0f)) }
+        val cellStepPx = with(rule.density) { 34.dp.toPx() }
+        if (slide) key.performTouchInput { moveTo(center + Offset(toward * cellStepPx, 0f)) }
         rule.mainClock.advanceTimeBy(50)
         key.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(100)
@@ -272,8 +278,12 @@ class CornerLongPressTimingTest {
         val controller = mock<T9InputController> {
             on { leftPanelState } doReturn T9InputController.LeftPanelState.IDLE
         }
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-            onCommitText = { committed += it }, inputAdmissionTicket = { 1L })
+        val callbacks = KeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> }, onCommitText = { committed += it }, inputAdmissionTicket = { 1L }),
+            glide = GlideCallbacks(), t9 = T9Callbacks(),
+            candidate = CandidateCallbacks(onCandidateSelect = {}), preedit = PreeditCallbacks(),
+            clipboard = ClipboardCallbacks(), toolPanel = ToolPanelCallbacks(),
+            inputMode = InputModeCallbacks(), floating = FloatingCallbacks(), system = SystemCallbacks())
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides ninePrefs) {
                 Column(Modifier.width(380.dp)) {
@@ -327,23 +337,91 @@ class CornerLongPressTimingTest {
         checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = false)))
     }
 
-    @Test fun nineKeyDigitsBehaveTheSameWithNineKeyGlideOn() {
-        for (flick in listOf(true, false)) {
-            committed.clear()
-            checkNine(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = delaySeconds, t9FlickLetters = flick), glide = GlidePrefs(t9GlideTyping = true)))
+    /**
+     * 九键开启滑行后（12-10 用户纠偏）：长按 2～9 键不再提前直接上屏数字，而是弹出「大写 数字 小写」一排，
+     * 默认选中中间的数字、松手才触发；左移松手出大写字母，右移松手把小写字母送入拼音。
+     */
+    private fun checkNineGlideMenu(prefs: KeyboardInputPreferences) {
+        showNine(prefs)
+        for ((digit, letters, leftUpper) in listOf(
+            Triple("2", "ABC", "C"),
+            Triple("5", "JKL", "L"),
+            Triple("7", "PQRS", "S"),
+            Triple("9", "WXYZ", "Z"),
+        )) {
+            val before = committed.size
+            val key = rule.onAllNodesWithText(letters, ignoreCase = true, useUnmergedTree = true).onFirst()
+            rule.mainClock.autoAdvance = false
+            key.performTouchInput { down(center) }
+            rule.mainClock.advanceTimeBy((delaySeconds * 1000).toLong() + 100)
+            assertEquals("九键滑行 $digit 按住到点不应直接上屏", before, committed.size)
+            popup().assertExists("九键滑行 $digit 应弹出大写/数字/小写气泡")
+            key.performTouchInput { up() }
+            rule.mainClock.advanceTimeBy(100)
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            assertEquals("九键滑行 $digit 不挪手松开上屏数字", listOf(digit), committed.drop(before))
+            popup().assertDoesNotExist()
+
+            // 左移一格松开：上屏紧挨数字左侧的大写字母（按实际缩格后的 cellWidth 挪一格）。
+            val beforeUpper = committed.size
+            val keyBounds = key.fetchSemanticsNode().boundsInRoot
+            val rootWidth = rule.onRoot().fetchSemanticsNode().size.width.toFloat()
+            val items = letters.map { it.uppercaseChar().toString() } + digit + letters.map { it.lowercaseChar().toString() }
+            val cellStepPx = KeyboardKeyMetrics.longPressTextMenuCells(
+                keyBounds.left, keyBounds.width, items, letters.length,
+                rootWidth, with(rule.density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() }, rule.density.density
+            ).cellWidth
+            rule.mainClock.autoAdvance = false
+            key.performTouchInput { down(center) }
+            rule.mainClock.advanceTimeBy((delaySeconds * 1000).toLong() + 100)
+            key.performTouchInput { moveTo(center + Offset(-cellStepPx, 0f)) }
+            rule.mainClock.advanceTimeBy(50)
+            key.performTouchInput { up() }
+            rule.mainClock.advanceTimeBy(100)
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            assertEquals("九键滑行 $digit 左移一格松开出大写字母", listOf(leftUpper), committed.drop(beforeUpper))
         }
     }
 
-    /**
-     * 用户 11-11「开着滑行长按失效…只有九键不会跳转」：存的是「滑动输入」时开九键滑行，2～9 键的滑动给了滑行，
-     * 以前上滑出数字滑不出来、长按也不出；现在和 26 键滑行一样按长按输入，到点出数字。
-     */
-    @Test fun nineKeyGlideTurnsSavedSwipeIntoLongPressDigits() {
-        val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.SWIPE_UP, symbolLongPressSeconds = delaySeconds, t9FlickLetters = false), glide = GlidePrefs(t9GlideTyping = true))
-        showNine(prefs)
-        for ((digit, letters) in listOf("2" to "ABC", "5" to "JKL", "7" to "PQRS", "9" to "WXYZ")) {
-            val key = rule.onAllNodesWithText(letters, ignoreCase = true, useUnmergedTree = true).onFirst()
-            holdAndCheck("九键滑行 $digit", key, digit, prefs.showPressBubble) { committed.toList() }
+    @Test fun nineKeyDigitsBehaveTheSameWithNineKeyGlideOn() {
+        for (flick in listOf(true, false)) {
+            committed.clear()
+            checkNineGlideMenu(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS,
+                symbolLongPressSeconds = delaySeconds, t9FlickLetters = flick), glide = GlidePrefs(t9GlideTyping = true)))
         }
+    }
+
+    @Test fun nineKeyGlideTurnsSavedSwipeIntoLongPressDigits() {
+        val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.SWIPE_UP,
+            symbolLongPressSeconds = delaySeconds, t9FlickLetters = false), glide = GlidePrefs(t9GlideTyping = true))
+        checkNineGlideMenu(prefs)
+    }
+
+    /** 九键角标「仅长按」（老用户选过「关」或只开光标、笔画）时，1 键必须与 2～9 一致支持长按出 1，不能只留 1 键下滑。 */
+    @Test fun nineKeyOneMatchesTwoThroughNineWhenCornersMoveToLongPressOrBubbleMenu() {
+        val nonCorner = KeyboardInputPreferences(gesture = InputGesturePrefs(
+            symbolInputMode = SymbolInputMode.SWIPE_UP,
+            symbolLongPressSeconds = delaySeconds,
+            keySlides = KeySlides(t9 = setOf(KeySlide.CORNER, KeySlide.CURSOR)),
+        )).withLegacyFromSlides().withCornerMode(SlideKeyboard.T9, CornerMode.LONG_ONLY).forSlideKeyboard(SlideKeyboard.T9)
+        checkNine(nonCorner)
+
+        // 「滑动＋字母气泡」下 2～9 键长按气泡松手出数字，1 键长按松手也必须出 1。
+        committed.clear()
+        val bubble = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.SWIPE_UP))
+            .withCornerMode(SlideKeyboard.T9, CornerMode.SWIPE_BUBBLE).forSlideKeyboard(SlideKeyboard.T9)
+        showNine(bubble)
+        val oneKey = rule.onAllNodesWithText("分词", ignoreCase = true, useUnmergedTree = true).onFirst()
+        rule.mainClock.autoAdvance = false
+        oneKey.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(T9_DIGIT_LONG_PRESS_MS + 100)
+        popup().assertExists("滑动+字母气泡模式下长按 1 键应弹出数字气泡")
+        oneKey.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals(listOf("1"), committed)
     }
 }

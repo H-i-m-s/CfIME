@@ -81,12 +81,29 @@ object DoublePinyinSchemes {
         else if (isOnLayout(id)) find(baseId(id))
         else DoublePinyinScheme.ALL_BUILTINS.firstOrNull { it.id == id } ?: cached.firstOrNull { it.id == id }
 
+    /** 该双拼方案编码本身使用分号键（内置微软双拼、将韵母绑到 ; 的自建双拼，以及导入的 Rime 微软/搜狗/紫光双拼）。 */
+    fun usesSemicolon(schemaId: String): Boolean =
+        find(schemaId)?.usesSemicolon == true ||
+            baseId(schemaId) in setOf("double_pinyin_mspy", "double_pinyin_sogou", "double_pinyin_ziguang")
+
+    internal fun parseJson(text: String): List<DoublePinyinScheme> {
+        val array = JSONArray(text)
+        return (0 until array.length()).map { decode(array.getJSONObject(it)) }
+            .filter { it.valid() && isCustom(it.id) }.distinctBy { it.id }
+    }
+
+    internal fun validateArchiveJson(text: String) {
+        val array = JSONArray(text)
+        val decoded = (0 until array.length()).map { decode(array.getJSONObject(it)) }
+        require(decoded.all { it.valid() && isCustom(it.id) } && decoded.map { it.id }.distinct().size == decoded.size) {
+            "自定义双拼方案文件无效"
+        }
+    }
+
     @Synchronized fun load(context: Context): List<DoublePinyinScheme> {
         val file = File(context.filesDir, FILE)
         if (!file.isFile) return emptyList<DoublePinyinScheme>().also { cached = it }
-        val array = JSONArray(file.readText())
-        return (0 until array.length()).map { decode(array.getJSONObject(it)) }
-            .filter { it.valid() && isCustom(it.id) }.distinctBy { it.id }.also { cached = it }
+        return parseJson(file.readText()).also { cached = it }
     }
 
     /** 内置方案（小鹤、首道、自然码等，乱序十七排在内置最后）在前，可以复制成自己的方案（自带键盘的乱序十七除外）。 */
@@ -134,6 +151,7 @@ object DoublePinyinSchemes {
         if (scheme.ownLayout != null) {
             if (base.readText().contains(DoublePinyinScheme.pauseId(BASE)))
                 writeIfChanged(File(rimeDir, "${DoublePinyinScheme.pauseId(scheme.id)}.schema.yaml"), scheme.pauseSchema())
+            writeRadicalSchema(rimeDir, scheme, base.readText())
             writeIfChanged(File(rimeDir, "${scheme.id}.schema.yaml"), scheme.schema(base.readText()))
             val flypyTable = File(rimeDir, "en_dicts/cn_en_flypy.txt")
             if (flypyTable.isFile) writeIfChanged(File(rimeDir, "en_dicts/${DoublePinyinScheme.cnEnName(scheme.id)}.txt"),
@@ -146,6 +164,7 @@ object DoublePinyinSchemes {
             // 停顿纠错索引先写：方案文件里把它列为依赖，部署时得已经在。小鹤方案还没带这项（旧安装包的文件）时不写。
             if (base.readText().contains(DoublePinyinScheme.pauseId(BASE)))
                 writeIfChanged(File(rimeDir, "${DoublePinyinScheme.pauseId(scheme.id)}.schema.yaml"), scheme.pauseSchema())
+            writeRadicalSchema(rimeDir, scheme, base.readText())
             writeIfChanged(File(rimeDir, "${scheme.id}.schema.yaml"), scheme.schema(base.readText()))
             val base14 = File(rimeDir, "${DoublePinyinScheme.k14Id(BASE)}.schema.yaml")
             // 14 键、九键没有分号键：ing 在分号上的方案（微软双拼）把分号并到 L 键（DoublePinyinScheme.k14Schema、t9Schema）。
@@ -178,6 +197,12 @@ object DoublePinyinSchemes {
      * 每个有合并键的自建布局各写一个本方案的版本，不再有合并键或已删除的布局的旧版本删掉。
      * 合并键布局不一定有分号键：ing 在分号上的方案（微软双拼）和 14 键一样把分号并到 L 键（DoublePinyinScheme.layoutSchema）。
      */
+    /** uU 拆字索引同停顿纠错索引：方案文件把它列为依赖，先写；小鹤方案还没带这项（旧安装包的文件）时不写。 */
+    private fun writeRadicalSchema(rimeDir: File, scheme: DoublePinyinScheme, base: String) {
+        if (base.contains(DoublePinyinScheme.radicalId(BASE)))
+            writeIfChanged(File(rimeDir, "${DoublePinyinScheme.radicalId(scheme.id)}.schema.yaml"), scheme.radicalSchema())
+    }
+
     private fun writeLayoutVariants(rimeDir: File, scheme: DoublePinyinScheme, flypyBase: String, layouts: List<CustomKeyboardLayout>) {
         val wanted = layouts.filter { it.mergedGroups.isNotEmpty() }
         val base26 by lazy { if (scheme.id == BASE) flypyBase else scheme.schema(flypyBase) }
@@ -251,10 +276,33 @@ object DoublePinyinSchemes {
     private fun writeImportedLayoutVariants(context: Context, rimeDir: File, layouts: List<CustomKeyboardLayout>) {
         // 没有合并键布局时不用读各方案文件，只清旧版本。
         val sources = if (layouts.any { it.mergedGroups.isNotEmpty() }) importedLayoutSources(context, rimeDir) else emptyList()
-        syncImportedLayoutFiles(rimeDir, layouts, sources)
+        syncImportedLayoutFiles(rimeDir, layouts, sources, importedExactSwipe(context))
     }
 
-    internal fun syncImportedLayoutFiles(rimeDir: File, layouts: List<CustomKeyboardLayout>, sources: List<ImportedLayoutSource>) {
+    /**
+     * 导入方案在合并键布局上要不要「滑动精确选字母」（布局管理里的开关，默认关）。开着时拼写规则按位数翻倍，
+     * 万象 Pro 这类带辅助码的方案每次部署要多等几分钟（见 DoublePinyinScheme.importedLayoutSchema）。
+     */
+    const val IMPORTED_EXACT_SWIPE = "imported_layout_exact_swipe"
+    fun importedExactSwipe(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(IMPORTED_EXACT_SWIPE, false)
+
+    /**
+     * 开关关着、当前方案是导入方案的布局版本时，右滑送来的后一个字母换成键上第一个字母：
+     * 这时索引里只有合并后的拼写，原字母查不到任何东西。其余情况原样返回。
+     */
+    fun tapOnlyKey(context: Context, schemaId: String, key: String): String {
+        if (key.length != 1 || key[0] !in 'a'..'z' || schemaId !in importedOnLayout || importedExactSwipe(context)) return key
+        val groups = CustomKeyboardLayouts.forSchema(schemaId)?.mergedGroups ?: return key
+        return tapOnlyLetter(groups, key)
+    }
+
+    /** 纯函数，可单测。 */
+    internal fun tapOnlyLetter(groups: List<String>, key: String): String =
+        groups.firstOrNull { it.length > 1 && key in it.drop(1).map(Char::toString) }?.take(1) ?: key
+
+    internal fun syncImportedLayoutFiles(rimeDir: File, layouts: List<CustomKeyboardLayout>, sources: List<ImportedLayoutSource>,
+        exactSwipe: Boolean = true) {
         val wanted = layouts.filter { it.mergedGroups.isNotEmpty() }
         val keep = mutableMapOf<String, InputScheme>()
         for (schema in sources) for (layout in wanted) {
@@ -264,7 +312,7 @@ object DoublePinyinSchemes {
                 if (file.exists() && !ownsLayoutFile(file, id)) continue
                 keep[id] = schema.scheme
                 writeIfChanged(file, DoublePinyinScheme.importedLayoutSchema(schema.id, schema.name, id, layout.name,
-                    layout.mergedGroups, schema.semicolon, schema.reservedKeys, schema.scheme))
+                    layout.mergedGroups, schema.semicolon, schema.reservedKeys, schema.scheme, exactSwipe))
             } catch (e: Exception) { Log.w(TAG, "Cannot generate $id", e) }
         }
         for (file in rimeDir.listFiles().orEmpty()) {
@@ -283,7 +331,7 @@ object DoublePinyinSchemes {
      * 旧版（1.15.94、1.15.95）每个双拼方案生成过一份「双拼纠错索引」（cyime_edit_*），现在换成了停顿纠错索引
      * （cyime_pause_*），旧文件没人删，被当成没写语言的导入方案列进「语言与方案」。只删名字对得上的那几份和它们的编译产物。
      */
-    internal fun retireOldCorrectionIndexes(rimeDir: File) {
+    internal fun retireOldCorrectionIndexes(rimeDir: File, build: File) {
         val stale = rimeDir.listFiles { f -> f.name.startsWith(OLD_CORRECTION_PREFIX) && f.name.endsWith(".schema.yaml") }
             .orEmpty().filter { file ->
                 runCatching { file.readText() }.getOrDefault("")
@@ -292,7 +340,7 @@ object DoublePinyinSchemes {
         for (file in stale) {
             val id = file.name.removeSuffix(".schema.yaml")
             if (!file.delete()) { Log.w(TAG, "Cannot remove old ${file.name}"); continue }
-            File(rimeDir, "build").listFiles { f -> f.name.startsWith("$id.") }.orEmpty().forEach { it.delete() }
+            build.listFiles { f -> f.name.startsWith("$id.") }.orEmpty().forEach { it.delete() }
         }
     }
 
@@ -320,7 +368,7 @@ object DoublePinyinSchemes {
 
     /** 初始化时调用：小鹤双拼方案随版本更新后，其他内置、自定义方案和各九键、14 键、布局版本跟着更新。 */
     @Synchronized fun install(context: Context, rimeDir: File) {
-        retireOldCorrectionIndexes(rimeDir)
+        retireOldCorrectionIndexes(rimeDir, com.kingzcheung.xime.rime.RimePaths.candidateBuild(context))
         runCatching { forgetOldCorrectionIndexes(context, rimeDir) }
             .onFailure { Log.w(TAG, "Cannot drop old correction indexes from the schema list", it) }
         val layouts = mergedLayouts(context)
@@ -420,6 +468,7 @@ object DoublePinyinSchemes {
             File(rimeDir, "${DoublePinyinScheme.t9Id(id)}.schema.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.k14Id(id)}.schema.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.pauseId(id)}.schema.yaml").delete()
+            File(rimeDir, "${DoublePinyinScheme.radicalId(id)}.schema.yaml").delete()
             File(rimeDir, "en_dicts/${DoublePinyinScheme.cnEnName(id)}.txt").delete()
             File(rimeDir, "${DoublePinyinScheme.cnEnDictName(id)}.dict.yaml").delete()
             File(rimeDir, "${DoublePinyinScheme.cnEnDictName(id)}.schema.yaml").delete()

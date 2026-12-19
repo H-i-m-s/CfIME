@@ -77,7 +77,8 @@ class KeyEffectSettingsViewModel(application: Application) : AndroidViewModel(ap
             context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
         }
         val hasAmp = vibrator.hasAmplitudeControl()
-        val primitives = AndroidPlatform.hapticQuery &&
+        val primitives = !com.kingzcheung.xime.service.FeedbackManager.bypassesHapticPrimitives(AndroidPlatform.vendor) &&
+            AndroidPlatform.hapticQuery &&
             vibrator.areAllPrimitivesSupported(android.os.VibrationEffect.Composition.PRIMITIVE_CLICK,
                 android.os.VibrationEffect.Composition.PRIMITIVE_TICK)
         val tune = VendorHaptics.profile(AndroidPlatform.vendor, context).tune

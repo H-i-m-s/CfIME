@@ -47,6 +47,15 @@ internal fun normalizeSymbolKeyHoldSeconds(value: Float): Float =
 internal fun normalizeSymbolLongPressSeconds(value: Float): Float =
     ((value.takeIf { it.isFinite() } ?: 0.5f).coerceIn(0.1f, 1f) * 20).roundToInt() / 20f
 
+/** 字母键（26/14/17/18 键、自定义）按住弹出长按列表（大小写、声调、邻键字母）的时长，原来定死在手势里。 */
+internal const val LETTER_BUBBLE_LONG_PRESS_MS = 400L
+
+/** 九键（含拂动时）长按出数字的时长，原来定死在键上。 */
+internal const val T9_DIGIT_LONG_PRESS_MS = 300L
+
+/** 「长按时长」滑条换算后最短多少（滑条最短 0.1 秒时字母列表算出来 80 毫秒，太快容易误弹）。 */
+internal const val MIN_SCALED_LONG_PRESS_MS = 150L
+
 /** 九键「下一项」拖到候选算拖动选词的距离：键盘区宽或高的 20%–80%，每档 10%，默认 50%（用户 10-25 定的一半）。 */
 /** 角标不透明度：10%~100%，按 5% 一档；读坏了当 100%（原样）。 */
 internal fun normalizeCornerHintOpacity(value: Float): Float =
@@ -130,9 +139,18 @@ data class InputGesturePrefs(
     val cursorStepHaptic: Boolean = true,
     /** 移动光标时每走一字播放按键音；新加，默认关。 */
     val cursorStepSound: Boolean = false,
+    /**
+     * 存着的那份里只用来换算旧版本（[migrateCornerModes]）；键盘上用的那份由 [forSlideKeyboard] 按这个键盘的 [CornerMode] 写好
+     * （「滑动＋长按」= LONG_PRESS）。要改角标方式走 [withCornerMode]，不要直接 copy 这一项。
+     */
     val symbolInputMode: SymbolInputMode = SymbolInputMode.SWIPE_UP,
     /** 「长按输入」角标的触发时长，见 [normalizeSymbolLongPressSeconds]；只在角标为长按输入（含被 26 键滑行锁成长按）时起作用。 */
     val symbolLongPressSeconds: Float = 0.5f,
+    /**
+     * 「长按时长」滑条拖过以后（12-07，他的目的：长按快慢一处调好）：字母键长按列表、九键数字也跟着这根滑条按比例变，
+     * 见 [scaledLongPressMs]。没拖过时它们照旧 0.4 / 0.3 秒，升级不改手感。
+     */
+    val longPressScalesAll: Boolean = false,
     /** 按住符号键当 Ctrl；不拖动且在这个时限内松手才打开符号面板，超过时限松手什么都不做；默认 1 秒（2026-10-24 用户要求）。 */
     val symbolKeyHoldSeconds: Float = 1f,
     /** 长按语言键弹出列表，与空格长按分开设置；默认 0.15 秒（2026-10-13 用户要求）。 */
@@ -178,6 +196,22 @@ data class InputGesturePrefs(
     val flickDirectionDisc: Boolean = true,
     /** 九键拂动选字母（左上右下），数字改为长按。 */
     val t9FlickLetters: Boolean = false,
+    /** 键盘滑动五选一（12-08）：只留着读旧备份；12-13 起键上滑动按键盘选，见 [keySlides]。 */
+    val keySlideMode: KeySlideMode? = null,
+    /**
+     * 键上滑动每类键盘各选一种（12-13，见 [KeySlides]）。滑行、拂动、左右选字母、笔画辅助、键盘手写、
+     * 键盘滑动光标这几个旧开关是它的「任一键盘开着」的写出形式；键盘上用的是 [forSlideKeyboard] 换算出的那一份。
+     */
+    val keySlides: KeySlides = KeySlides(),
+    /** 只在键盘上用的换算结果里为真（[forSlideKeyboard]）：存盘时不拿它的滑动开关，免得把别的键盘的选择改掉。 */
+    val slideView: Boolean = false,
+    /** 键盘滑动 › 笔画辅助（12-08，默认关）：打拼音时在键盘上划横竖撇点折实时筛候选字，角标改为长按。 */
+    val strokeAssistSlide: Boolean = false,
+    /**
+     * 角标方式和键盘上换算出的几项收成一个参数（[CornerSettings]，12-18）：每个键盘的角标方式（[CornerModes]）
+     * 和只在键盘上用的换算结果都在这里，不另占分组字段。
+     */
+    val cornerSettings: CornerSettings = CornerSettings(),
     /** 固定键盘底部留白（调节键盘里往上拖出的那一条）上左右滑动移动光标；默认关（用户 10-31 要求新增）。 */
     val bottomLiftCursor: Boolean = false,
     /** 底部留白上按住 1 秒进入选字；关掉只留横滑移光标。默认开。 */
@@ -192,7 +226,7 @@ data class DeleteKeyPrefs(
     val swipeDistanceDelete: Boolean = true,
     /** 按住删除键连删的快慢，振动间隔跟着换档；默认「标准」即原来的手感（11-03 别人提的需求）。 */
     val deleteRepeatSpeed: com.kingzcheung.xime.keyboard.DeleteRepeatSpeed = com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.DEFAULT,
-    /** 删除键单独反向：在「反转上下滑方向」给的方向上再把删除键的清空、撤回对调，角标不动，默认关（11-05 别人提的需求）。实际方向看 [deleteSwipeReversed]。 */
+    /** 删除键反向：上滑清空、下滑撤回，默认关（下滑清空、上滑撤回）。12-18 起只看它，不再跟角标方向合起来算（旧值换算见 migrateCornerModes）。 */
     val reverseDeleteSwipe: Boolean = false,
     /** 删除键上下滑清空、撤回要滑多远，按原来距离的百分比，见 [normalizeClearSwipePercent]；默认 100% 不变（11-05 别人提的需求）。 */
     val clearSwipePercent: Float = 100f,
@@ -210,15 +244,26 @@ data class AppearancePrefs(
      * 调低更淡。开不开玻璃都起作用（GitHub #7 #60）。
      */
     val cornerHintOpacity: Float = 1f,
-    /** 功能键不显示提示字：空格不写方案名，删除键不写上滑的「清空」，重输键不写「重输」；只改显示，滑动照旧（GitHub #11 #60，默认关）。 */
+    /**
+     * 功能键不显示提示字：删除键不写上滑的「清空」，重输键不写「重输」，按住空格移光标时不写「移动光标」；只改显示，滑动照旧（GitHub #11 #60，默认关）。
+     * 空格上的布局名不归它管，归 [spaceNameFade]（12-17：两个开关同管一处时，这个开着那个就怎么拨都没反应）。
+     */
     val hideFunctionKeyHints: Boolean = false,
+    /**
+     * 空格上的布局名（「中文26键」等）换布局后淡出（他 12-13，群友嫌这几个字多余）：换布局时写 1 秒多再淡成空格图标，
+     * 平时空格只留图标。所有布局都走同一个空格键（SpaceKeyButton），功能登记在 LayoutFeature.SPACE_NAME_FADE。
+     * 默认开；关掉就和以前一样一直写布局名，不管「功能键不显示提示字」开没开。
+     */
+    val spaceNameFade: Boolean = true,
     /** 字母键帽一律显示大写（只改显示，输入照旧跟 Shift）；默认关，保持小写。 */
     val uppercaseKeyLabels: Boolean = false,
     /** 像搜狗：中文时字母键显示大写，英文时照 Shift 显示（平时小写），只改显示（默认关）。 */
     val chineseUppercaseKeyLabels: Boolean = false,
+    /** 候选出现动效（默认关），见 [KeyEffectPreferences.candidateMotionEnabled]。 */
+    val candidateMotionEnabled: Boolean = false,
     val showPressBubble: Boolean = false,
     val showPreeditPreview: Boolean = true,
-    /** 盲打：不显示键面字（只显示角标）。上游 1.16 的键面显示设置。 */
+    /** 盲打：只隐藏打字键的键面，原有大小写、角标和手势设置仍保留。 */
     val blindTyping: Boolean = false,
     val keyGlowEnabled: Boolean = false,
     val keyAnimationEnabled: Boolean = false,
@@ -274,6 +319,8 @@ data class LayoutPrefs(
     val wideKeys: Boolean = false,
     /** 合并键均匀排布：14 键和自建合并键布局里合并键只比单字母键宽三分之一（默认关，见 [letterKeySpan]）。 */
     val evenMergedKeys: Boolean = false,
+    /** 注音键盘对齐排列（默认关 = 大千交错排法，见 [com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY]）。 */
+    val zhuyinAligned: Boolean = false,
     /** 数字行：26 键、14 键字母上方加一排数字（默认关，键和顺序见 [numberRowKeys]）。 */
     val numberRow: Boolean = false,
     /** 数字行和字母一样高（#444，默认关，见 [numberRowHeightWeight]）。 */
@@ -283,9 +330,19 @@ data class LayoutPrefs(
     /** 分体中缝比例（竖屏/横屏），null 为自动。 */
     val splitGapPortrait: Float? = null,
     val splitGapLandscape: Float? = null,
+    /** 分体外侧边离键盘边多远（dp，竖屏/横屏），null 为自动（平常贴边，折叠屏居中在折痕两边），见 [SplitPlacement]。 */
+    val splitOuterPortrait: Float? = null,
+    val splitOuterLandscape: Float? = null,
     /** 26 键三行错位；自定义时取 [qwertyStaggerCustom]（0 手机常见，负数向右更多，1 实体键盘）。 */
     val qwertyStagger: QwertyStaggerMode = QwertyStaggerMode.AUTO,
     val qwertyStaggerCustom: Float = 0.5f,
+    /** 26 键中排 L 右侧显示独立分号键（第一排与第二排均为 10 键，自动锁定对齐排列）。 */
+    val qwertySemicolonKey: Boolean = false,
+    /**
+     * 英文键盘长按字母弹出哪些分类（他 12-14，[com.kingzcheung.xime.settings.EnglishLongPress]）。
+     * 默认只有西欧字母，和原来的表一样；设置在「按键与手势 › 英文长按弹出」。
+     */
+    val englishLongPress: Set<com.kingzcheung.xime.settings.EnglishLongPressGroup> = com.kingzcheung.xime.settings.EnglishLongPress.DEFAULT,
     /** 空格左侧逗号键、右侧句号键。 */
     val qwertyCommaKey: Boolean = true,
     val qwertyPeriodKey: Boolean = true,
@@ -320,6 +377,12 @@ data class HandwritingPrefs(
     val handwritingPauseSeconds: Float = 0.5f,
     /** 手写边写边识别：每写完一笔就在后台先认，停顿一到直接出候选（默认关，见 HandwritingInputSession）。 */
     val handwritingRecognizeWhileWriting: Boolean = false,
+    /** 拔出 S Pen、用笔点输入框自动进手写板，插回笔、用手指点输入框回到原来的键盘（12-13，默认开），见 service/StylusInput。 */
+    val penAutoHandwriting: Boolean = true,
+    /** 输入框上直接用笔写（系统手写接口，Android 14 起；12-13，默认开），见 service/StylusInput。 */
+    val stylusFieldHandwriting: Boolean = true,
+    /** 键盘上用笔写字 + 键盘防手掌误触（12-13，默认开），见 [penKeyboardInk]。 */
+    val penKeyboardInk: Boolean = true,
     /** 手写笔迹随时间变淡（默认关）：停笔后所有笔迹一起变淡，落笔时冻结，见 HandwritingKeyboardLayout。 */
     val handwritingInkFade: Boolean = false,
     /** 手写笔迹的样式：钢笔（默认，与原来一致）或毛笔，见 [com.kingzcheung.xime.handwriting.StrokeStyle]。 */
@@ -399,8 +462,9 @@ data class LanguageOutputPrefs(
     val emailSuffixes: Boolean = true,
     /** 网址、邮箱框一进去就是英文（默认开，原有行为）；关掉后沿用当前语言，密码框照旧锁英文。见 service/EditorSessionInputPolicy.kt。 */
     val addressFieldsEnglish: Boolean = true,
-    /** 中文候选在词后面多出对应表情（开心 😄），默认开（用户 12-04「表情联想问的人太多了」）；
-     *  Rime 选项 emoji，表情表 opencc/emoji.json（雾凇）。 */
+    /** 中文候选里给对应表情（开心 😄），默认开（用户 12-04「表情联想问的人太多了」）；
+     *  Rime 选项 emoji，表情表 opencc/emoji.json（雾凇）。整个候选最多一个表情、最早排第三，肤色长按选（用户 12-07，
+     *  引擎 librime_jni/emoji_limit.h，长按卡片 KeyboardView emojiTones）。 */
     val candidateEmoji: Boolean = true,
     /** 打符号名出符号（加号 +、摄氏度 ℃、度 °、平方 ²、西塔 θ），默认开（B 站 11-18：用户以为这些打不出来）；
      *  Rime 选项 cyime_symbol_names，符号表 assets/rime_chinese/opencc/cyime_symbols.txt。只在候选整词等于符号名时追加，不挪原词。 */
@@ -412,9 +476,9 @@ data class LanguageOutputPrefs(
     val greekLetters: Boolean = false,
     val cylmLongAlternative: Boolean = false,
     val englishSentenceCaps: Boolean = false,
-    /** 英文直接输入打的不是词时给只差一处的常用词（teh → the），默认关；见 [ENGLISH_TYPO_CORRECTION_KEY]。 */
-    val englishTypoCorrection: Boolean = false,
-    /** 英文直接输入单独打的 i 给 I：候选第一个是 I，按空格时改成 I，默认关；见 [ENGLISH_CAPITAL_I_KEY]。 */
+    /** 英文直接输入打的不是词时给只差一处的常用词（teh → the、fime → fine）和拆开的连写词（thankyou → thank you），默认开；见 association/TypoCorrection.kt。 */
+    val englishTypoCorrection: Boolean = ENGLISH_TYPO_CORRECTION_DEFAULT,
+    /** 英文直接输入单独打的 i 给 I：候选第一个是 I，按空格时改成 I，默认关。 */
     val englishCapitalI: Boolean = false,
     /**
      * 九键打字时纠错（11-30 他要做成开关、标出慢多少，默认关）：不等停顿，打字途中就查按到上下左右的键、多按一下，
@@ -438,12 +502,28 @@ data class LanguageOutputPrefs(
      * 放在这里是为了设置互锁（InputGestureLocks：打字时和「Shift 键分词」都要占 Shift 键）。
      */
     val doublePinyinAuxCode: Boolean = false,
-    /** 统一辅助码总开关（语言与方案 › 辅助码，默认关）：打拼音时「辅」补声调、笔画；选了形码表时也算开着。 */
+    /** 统一辅助码总开关（语言与方案 › 辅助码，默认关）：打拼音时补声调、笔画或选了形码表时为真。 */
     val auxCodeEnabled: Boolean = false,
+    /** 笔画筛选开关（语言与方案 › 辅助码 › 笔画辅助，默认关）：只读。 */
+    val auxCodeStroke: Boolean = false,
+    /** 声调筛选开关（语言与方案 › 辅助码 › 声调辅助，默认关）：只读。 */
+    val auxCodeTone: Boolean = false,
+    /** 数字键直接打声调开关（语言与方案 › 辅助码 › 声调辅助，默认关）：只读。 */
+    val auxCodeToneDigits: Boolean = false,
+    /** 双拼直接辅助开关（语言与方案 › 辅助码 › 字形辅助，默认关）：只读。 */
+    val auxCodeDirect: Boolean = false,
+    /** 全拼直接辅助开关（语言与方案 › 辅助码 › 字形辅助，默认关，12-13）：只读。 */
+    val auxCodeFullPinyinDirect: Boolean = false,
+    /** 分号键引导辅助码开关（语言与方案 › 辅助码 › 引导入口，默认关）：只读。 */
+    val auxCodeSemicolon: Boolean = false,
+    /** 大写字母输入形码开关（语言与方案 › 辅助码 › 字形辅助，默认关）：只读。 */
+    val auxCodeUppercase: Boolean = false,
+    /** 候选栏显式显示「辅」键开关（语言与方案 › 辅助码 › 引导入口，默认关）：只读。 */
+    val auxCodeShowChip: Boolean = false,
 )
 
 /**
- * 键盘偏好的一份快照。133 个设置项按用途收进七个分组对象，这里只持有这七个组；
+ * 键盘偏好的一份快照。设置项按用途收进七个分组对象，这里只持有这七个组；
  * 每个分组字段在下面都有一个同名只读属性转发过去，读的地方与拆分前完全一样。
  *
  * 分组是为了把编译器为这个类生成的「带默认值复制」方法拆小：字段每多一个，那个方法的寄存器就多一个，
@@ -592,13 +672,44 @@ data class KeyboardInputPreferences(
     val auxCodeEnabled: Boolean get() = language.auxCodeEnabled
     val englishTypoCorrection: Boolean get() = language.englishTypoCorrection
     val englishCapitalI: Boolean get() = language.englishCapitalI
+    val spaceNameFade: Boolean get() = appearance.spaceNameFade
+    val candidateMotionEnabled: Boolean get() = appearance.candidateMotionEnabled
+    val penAutoHandwriting: Boolean get() = handwriting.penAutoHandwriting
+    val stylusFieldHandwriting: Boolean get() = handwriting.stylusFieldHandwriting
+    val penKeyboardInk: Boolean get() = handwriting.penKeyboardInk
+    val zhuyinAligned: Boolean get() = layout.zhuyinAligned
+    val splitOuterPortrait: Float? get() = layout.splitOuterPortrait
+    val splitOuterLandscape: Float? get() = layout.splitOuterLandscape
+    val qwertySemicolonKey: Boolean get() = layout.qwertySemicolonKey
+    val englishLongPress: Set<com.kingzcheung.xime.settings.EnglishLongPressGroup> get() = layout.englishLongPress
+    val keySlideMode: KeySlideMode? get() = gesture.keySlideMode
+    val keySlides: KeySlides get() = gesture.keySlides
+    val slideView: Boolean get() = gesture.slideView
+    val strokeAssistSlide: Boolean get() = gesture.strokeAssistSlide
+    val longPressScalesAll: Boolean get() = gesture.longPressScalesAll
+    val cornerSettings: CornerSettings get() = gesture.cornerSettings
+    val auxCodeStroke: Boolean get() = language.auxCodeStroke
+    val auxCodeTone: Boolean get() = language.auxCodeTone
+    val auxCodeToneDigits: Boolean get() = language.auxCodeToneDigits
+    val auxCodeDirect: Boolean get() = language.auxCodeDirect
+    val auxCodeFullPinyinDirect: Boolean get() = language.auxCodeFullPinyinDirect
+    val auxCodeSemicolon: Boolean get() = language.auxCodeSemicolon
+    val auxCodeUppercase: Boolean get() = language.auxCodeUppercase
+    val auxCodeShowChip: Boolean get() = language.auxCodeShowChip
 
     internal val showCodeInCandidateBar: Boolean get() = showPreeditPreview &&
         com.kingzcheung.xime.service.TerminalEditor.inputTextLocation { inputTextLocation } == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
     /** 拼音贴在键盘边框上（圆角小签、贴边方块、顶上一行三种），不是浮着的气泡。 */
     internal val preeditOnTopLine: Boolean get() = showCodeInCandidateBar && preeditStyle != SettingsPreferences.PREEDIT_STYLE_BUBBLE
-    /** 删除键实际是否「上滑清空、下滑撤回」：跟「反转上下滑方向」走，「删除键单独反向」打开再对调一次。 */
-    val deleteSwipeReversed: Boolean get() = reverseSymbolSwipe != reverseDeleteSwipe
+    /** 删除键实际是否「上滑清空、下滑撤回」：12-18 起只看「删除键单独反向」，不再跟角标方向合起来算。 */
+    val deleteSwipeReversed: Boolean get() = reverseDeleteSwipe
+    /** 每个键盘的角标方式（[CornerSettings.modes]）。 */
+    val cornerModes: CornerModes get() = cornerSettings.modes
+    val longOnlyBubble: Boolean get() = cornerSettings.longOnlyBubble
+    val otherPagesCorners: Boolean get() = cornerSettings.otherPagesCorners
+    val cornersOnLongPress: Boolean get() = cornerSettings.cornersOnLongPress
+    val vacantSlideTaps: Boolean get() = cornerSettings.vacantSlideTaps
+    val slideStored: StoredCornerFields? get() = cornerSettings.slideStored
     /**
      * 底排是否真的排成紧凑一行：它是「底部留白快捷按钮」下的子开关，母开关关着时子开关存着也不生效
      * （与 [bottomLiftCompactBottomRow] 的关系同快捷按钮自己那几项）。
@@ -609,12 +720,16 @@ data class KeyboardInputPreferences(
     val deleteSwipeDownKey: String get() = deleteSwipeKey(deleteSwipeReversed, up = false)
     /** 删除键上下滑清空、撤回的触发距离（dp）。 */
     val clearSwipeDistanceDp: Float get() = CLEAR_SWIPE_BASE_DP * normalizeClearSwipePercent(clearSwipePercent) / 100f
-    val effectiveSpaceHold: SpaceHoldAction get() = if (cursorGesture == CursorGestureMode.SPACE) SpaceHoldAction.CURSOR
-        else spaceHold.takeUnless { it == SpaceHoldAction.CURSOR } ?: SpaceHoldAction.REPEAT
+    val effectiveSpaceHold: SpaceHoldAction get() = when (cursorGesture) {
+        CursorGestureMode.SPACE -> SpaceHoldAction.CURSOR
+        // 各键盘「键上滑动」开「移动光标」（cursorGesture=KEYBOARD）与「长按空格」互不排斥，直接照 spaceHold 执行。
+        CursorGestureMode.KEYBOARD -> spaceHold
+        CursorGestureMode.NONE -> spaceHold.takeUnless { it == SpaceHoldAction.CURSOR } ?: SpaceHoldAction.REPEAT
+    }
     /** 长按空格不再移动光标时，滑动移动光标改成哪种：键盘滑动；滑行输入锁着键盘滑动就关掉。 */
     val cursorGestureAfterLeavingSpace: CursorGestureMode get() =
-        if (InputGestureLocks.lockFor(this, InputGestureLock.Option.CURSOR_GESTURE, CursorGestureMode.KEYBOARD) == null)
-            CursorGestureMode.KEYBOARD else CursorGestureMode.NONE
+        // 12-13 起「整个键盘滑动移光标」是各键盘「键上滑动」里的一项（[KeySlide.CURSOR]），不再跟着长按空格自动打开。
+        if (cursorGesture == CursorGestureMode.KEYBOARD) CursorGestureMode.KEYBOARD else CursorGestureMode.NONE
     /** 设置页选长按空格连续空格/语音：长按空格正在移动光标时一并把移动光标改成 [cursorGestureAfterLeavingSpace]，选了立刻生效。 */
     fun withSpaceHold(action: SpaceHoldAction): KeyboardInputPreferences = copy(
         gesture = gesture.copy(spaceHold = action,
@@ -659,14 +774,45 @@ data class KeyboardInputPreferences(
     val symbolKeyHoldMs: Long get() = (normalizeSymbolKeyHoldSeconds(symbolKeyHoldSeconds) * 1000).roundToInt().toLong()
     val symbolLongPressMs: Long get() = (normalizeSymbolLongPressSeconds(symbolLongPressSeconds) * 1000).roundToInt().toLong()
     /**
-     * 滑行在按住多久后不再接管：长按到点就已经输入角标，之后再拖动不能又滑出一个词。
-     * 角标为长按输入（自己选的，或开着 26 键滑行被锁成长按）时取 [symbolLongPressMs] 和原来 300 毫秒里短的那个；其余不变。
+     * 原来定死的长按时长（字母键长按列表 [LETTER_BUBBLE_LONG_PRESS_MS]、九键数字 [T9_DIGIT_LONG_PRESS_MS]）按「长按时长」滑条换算：
+     * 滑条在默认 0.5 秒时原样，拖到 0.25 秒时都减半；滑条没拖过（[longPressScalesAll] 关）时一律原样。
+     * 删除键连删、空格长按、候选和工具栏长按不走这里（各有自己的设置或跟系统）。
      */
-    val glideHoldMs: Long get() = if (CornerInputChoice.of(this) == CornerInputChoice.LONG_PRESS)
-        minOf(com.kingzcheung.xime.glide.GlideTracker.HOLD_MS, symbolLongPressMs) else com.kingzcheung.xime.glide.GlideTracker.HOLD_MS
+    fun scaledLongPressMs(baseMs: Long): Long = if (!longPressScalesAll) baseMs
+        else (baseMs * symbolLongPressMs / DEFAULT_SYMBOL_LONG_PRESS_MS).coerceAtLeast(MIN_SCALED_LONG_PRESS_MS)
+    /**
+     * 滑行在按住多久后不再接管：长按到点弹出菜单或输入角标后，再左右拖动是选菜单格，不能又被当成滑行划出一串键。
+     * 取 [GlideTracker.HOLD_MS]、角标长按时长与气泡长按时长里最短的那个。
+     */
+    val glideHoldMs: Long get() {
+        val cornerOnHold = symbolInputMode == SymbolInputMode.LONG_PRESS ||
+            glideTyping || chineseGlideTyping || t9GlideTyping
+        val bubble = scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS)
+        return if (cornerOnHold) minOf(com.kingzcheung.xime.glide.GlideTracker.HOLD_MS, symbolLongPressMs, bubble)
+        else minOf(com.kingzcheung.xime.glide.GlideTracker.HOLD_MS, bubble)
+    }
+
+    /** 当前兼容推导的滑动分类（仅保留供旧按键备份导入兼容）。 */
+    val activeKeySlideMode: KeySlideMode get() = KeySlideMode.resolved(this)
+    // 键上滑动按键盘选（[keySlides]）：键盘上读的是 [forSlideKeyboard] 换算出的那一份，那里只会开一组不冲突的，
+    // 所以下面这些不再互相让：开着就是在起作用。能同时开的几样按方向、按打没打拼音分开（见 [SlideKeyboard.compatible]）：
+    // 打拼音时笔画在外层 Initial 先接手（keyboardStrokeAssistGesture），角标上滑、光标横扫这一笔让给它。
+    // 设置页读存着的那份时，意思是「至少一类键盘选了它」。
+    // 键盘上用的那份里，这个键盘没勾角标时要么 cornersOnLongPress（长按弹两格），要么三选一是「长按」（symbolInputMode=LONG_PRESS，
+    // 长按出上角标、下滑出下角标，forSlideKeyboard）；存着的那份里 LONG_PRESS 时四个键盘都不勾角标（12-18）。
+    val cornerSwipeActive: Boolean get() =
+        cornerSymbolInput && symbolInputMode != SymbolInputMode.LONG_PRESS && !cornersOnLongPress
+    val t9FlickLettersActive: Boolean get() = t9FlickLetters && !t9GlideTyping
+    val fourteenLetterSwipeActive: Boolean get() = fourteenLetterSwipe
+    val englishGlideActive: Boolean get() = glideTyping
+    val chineseGlideActive: Boolean get() = chineseGlideTyping
+    val t9GlideActive: Boolean get() = t9GlideTyping
+    val strokeAssistSlideActive: Boolean get() = strokeAssistSlide
     companion object {
         /** 中英混输开关；输入法每次按字母键读它（ImeKeyRouter），改了下一键就生效。 */
         const val MIXED_INPUT_KEY = "mixed_input"
+        /** 「长按时长」滑条拖过（[longPressScalesAll]）。 */
+        const val LONG_PRESS_SCALES_ALL_KEY = "long_press_scales_all"
         /** 点一下 Shift 就锁定大写（[shiftTapLocks]），默认关。 */
         const val SHIFT_TAP_LOCKS_KEY = "shift_tap_locks"
         /** 生僻字开关；同繁体输出，输入法按字母、数字键前读它（ImeKeyRouter）。 */
@@ -713,6 +859,14 @@ data class KeyboardInputPreferences(
         const val CHINESE_GLIDE_SENTENCE_RERANK_KEY = "chinese_glide_sentence_rerank"
         /** 新键（11-14），没存过就是开：老用户升级后行为不变。 */
         const val CORNER_SYMBOL_INPUT_KEY = "corner_symbol_input"
+        /** [otherPagesCorners]（12-18 起，换算前的值在 [CORNER_SYMBOL_INPUT_KEY]）。 */
+        const val OTHER_PAGES_CORNERS_KEY = "other_pages_corners"
+        /** [longOnlyBubble]。 */
+        const val LONG_ONLY_BUBBLE_KEY = "corner_long_only_bubble"
+        /** 键盘滑动五选一模式，见 [KeySlideMode]。 */
+        const val KEY_SLIDE_MODE_KEY = "key_slide_mode"
+        /** 键盘滑动 › 笔画辅助，见 [strokeAssistSlide]。 */
+        const val STROKE_ASSIST_SLIDE_KEY = "stroke_assist_slide"
         /** 双拼键位提示开关；设置在「双拼方案」页。 */
         const val DOUBLE_PINYIN_KEY_HINTS_KEY = "double_pinyin_key_hints"
         /** 双拼键位提示和角标一起显示；设置在「双拼方案」页。新键，读不到就是关。 */
@@ -725,6 +879,23 @@ data class KeyboardInputPreferences(
         const val ENGLISH_AUTO_SPACE_KEY = "english_auto_space"
         /** 英文标点后自动加空格开关；输入法打标点时读它，改了下一个标点就生效。新键，读不到就是关。 */
         const val ENGLISH_PUNCTUATION_SPACE_KEY = "english_punctuation_space"
+        /** 英文拼错时给正确的词；补全时读它，改了下一个字母就生效。读不到就是开（12-14 起，见 [ENGLISH_TYPO_CORRECTION_DEFAULT]）。 */
+        const val ENGLISH_TYPO_CORRECTION_KEY = "english_typo_correction"
+        /**
+         * 「拼错时给正确的词」默认开（12-14）：改正词只放进候选栏原词后面、点了才换，空格和上屏都不变，
+         * 和 Gboard 一样打 fime 就看得到 fine。所有读这个开关的地方都用这个默认值。
+         */
+        const val ENGLISH_TYPO_CORRECTION_DEFAULT = true
+
+        /**
+         * 「拼错时给正确的词」现在开没开。没拨过时默认开，但旧版「智能联想」总开关关着的用户照旧是关的
+         * （用户 11-23：关了智能联想，英文什么候选都不给；同英文下一词 EnglishNextWords.isEnabled）。
+         */
+        fun englishTypoCorrectionOn(prefs: SharedPreferences): Boolean =
+            if (prefs.contains(ENGLISH_TYPO_CORRECTION_KEY)) prefs.getBoolean(ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_TYPO_CORRECTION_DEFAULT)
+            else ENGLISH_TYPO_CORRECTION_DEFAULT && prefs.getBoolean(com.kingzcheung.xime.settings.SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, true)
+        /** 英文单独的 i 改成 I；补全和按空格时读它。新键，读不到就是关。 */
+        const val ENGLISH_CAPITAL_I_KEY = "english_capital_i"
         /**
          * 打 @ 时给邮箱后缀开关；输入法打 @ 和后面的字时读它。读不到就是开。
          * 1.15.50/51 默认关，存这一页任何开关都会把旧键 email_suffix_candidates 一起写成关；换新键，旧值不再算数。
@@ -792,6 +963,10 @@ data class KeyboardInputPreferences(
         const val HANDWRITING_INK_COLOR_KEY = "handwriting_ink_color"
         /** 笔迹粗细倍率，见 [normalizeHandwritingInkWidth]。新键，读不到就是 1。 */
         const val HANDWRITING_INK_WIDTH_KEY = "handwriting_ink_width"
+        /** 用笔（12-13）：新键，读不到就是开。 */
+        const val PEN_AUTO_HANDWRITING_KEY = "pen_auto_handwriting"
+        const val STYLUS_FIELD_HANDWRITING_KEY = "stylus_field_handwriting"
+        const val PEN_KEYBOARD_INK_KEY = "pen_keyboard_ink"
         const val LANGUAGE_KEY_IME_PICKER_KEY = "language_key_ime_picker"
         /** 九键去掉 0 键合并大回车，见 [t9MergeZeroIntoEnter]。新键（11-15），读不到就是关。 */
         const val T9_MERGE_ZERO_ENTER_KEY = "t9_merge_zero_enter"
@@ -810,32 +985,45 @@ data class KeyboardInputPreferences(
         const val BLIND_TYPING_KEY = "blind_typing"
         /** 九键打字时纠错，见 [t9TypingCorrection]。新键（11-30），读不到就是关；也是性能表里的 id。 */
         const val T9_TYPING_CORRECTION_KEY = "t9_typing_correction"
-        /** 英文拼错时给正确的词；补全时读它，改了下一个字母就生效。新键，读不到就是关。 */
-        const val ENGLISH_TYPO_CORRECTION_KEY = "english_typo_correction"
-        /** 英文单独的 i 改成 I；补全和按空格时读它。新键，读不到就是关。 */
-        const val ENGLISH_CAPITAL_I_KEY = "english_capital_i"
+        /** 空格上的布局名换布局后淡出，见 [spaceNameFade]。新键（12-13），读不到就是开。 */
+        const val SPACE_NAME_FADE_KEY = "space_name_fade"
+        /** 26 键分号键开关，见 [qwertySemicolonKey]。新键，读不到就是关。 */
+        const val QWERTY_SEMICOLON_KEY = "qwerty_semicolon_key"
         internal val watchedKeys: Set<String> by lazy {
-            setOf(CORNER_SYMBOL_INPUT_KEY, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
+            setOf(CORNER_SYMBOL_INPUT_KEY, KeyEffectPreferences.HIGHLIGHT, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, KeyEffectPreferences.CANDIDATE_MOTION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
                 SettingsPreferences.KEY_SHOW_PREEDIT_PREVIEW, SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND, SettingsPreferences.KEY_SENTENCE_DRAG_EDIT, SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, SettingsPreferences.KEY_PREEDIT_STYLE, SettingsPreferences.KEY_PREEDIT_ALIGN, SettingsPreferences.KEY_INPUT_TEXT_LOCATION,
                 SettingsPreferences.KEY_PREEDIT_BUBBLE_OPACITY, SettingsPreferences.KEY_PREEDIT_TONES,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
-                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, CHINESE_GLIDE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
-                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, BLIND_TYPING_KEY, com.kingzcheung.xime.settings.KeyEffectPreferences.HIGHLIGHT, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, com.kingzcheung.xime.service.AuxCodeController.ENABLED_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
+                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
+                *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
+                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, JAPANESE_LONG_VOWEL_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
-                "glide_typing", "glide_typing_v2", KEYBOARD_HANDWRITING_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, "letter_long_press_menu", "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, "symbol_key_hold_seconds", "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY, T9_SPACE_UP_ZERO_KEY, SPACE_STROKE_FILTER_KEY,
-                SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_stagger_mode", "qwerty_stagger_custom", "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", "bottom_punctuation_swipe_up_v3", SWAP_MODE_KEYS_KEY, com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
+                "glide_typing", "glide_typing_v2", "letter_long_press_menu", "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, "symbol_key_hold_seconds", "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY, T9_SPACE_UP_ZERO_KEY, SPACE_STROKE_FILTER_KEY,
+                SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_stagger_mode", "qwerty_stagger_custom", QWERTY_SEMICOLON_KEY, com.kingzcheung.xime.settings.EnglishLongPress.PREF_KEY, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", "bottom_punctuation_swipe_up_v3", SWAP_MODE_KEYS_KEY, com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
                 DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
                 com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.ENABLED_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.STROKE_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.TONE_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.TONE_DIGITS_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.AUTO_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.FULL_PINYIN_AUTO_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.SEMICOLON_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.UPPERCASE_KEY,
+                com.kingzcheung.xime.service.AuxCodeController.CHIP_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
                 BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, BOTTOM_LIFT_ACTIONS_KEY,
                 BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY,
                 BOTTOM_LIFT_SIDE_PADDING_KEY, BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY,
-                VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY, HANDWRITING_INK_FADE_KEY,
-                HANDWRITING_INK_STYLE_KEY, HANDWRITING_INK_COLOR_KEY, HANDWRITING_INK_WIDTH_KEY,
-                "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter") + FrostedGlassPreferences.keys +
+                VOICE_SWIPE_CANCEL_KEY, EDGE_GESTURE_EXCLUSION_KEY, HANDWRITING_RECOGNIZE_EARLY_KEY,
+                PEN_AUTO_HANDWRITING_KEY, STYLUS_FIELD_HANDWRITING_KEY, PEN_KEYBOARD_INK_KEY,
+                HANDWRITING_INK_FADE_KEY, HANDWRITING_INK_STYLE_KEY, HANDWRITING_INK_COLOR_KEY, HANDWRITING_INK_WIDTH_KEY,
+                "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter",
+                // [read] 按主题调玻璃按键的可读性（legibleForTheme）：换主题后要重读，不然玻璃键面还按旧主题算（12-13 设置生效排查）。
+                "keyboard_theme") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
         }
 
@@ -852,6 +1040,93 @@ data class KeyboardInputPreferences(
             val numberRow = SettingsPreferences.isNumberRowEnabled(context)
             // 数字行或上下角标提示的开关一变，26 键的角标换成那一套（见 CornerVariant）；键盘随后按新设置重画。
             com.kingzcheung.xime.settings.KeysConfigHelper.refreshCornerVariant(context)
+            return readFlags(context, prefs, isDark, pause, languageHold, hold, numberRow).withStoredKeySlides(prefs)
+                .withStoredCornerModes(prefs)
+                .copy(reverseSymbolSwipe = readReverseSymbolSwipe(context, prefs))
+        }
+
+        /**
+         * 键上滑动按键盘的选择（[KeySlides]）：只存 key_slide_* 一份。没存过（1.16.11 及以前升上来）按旧开关换算；
+         * 存过但没有 [KeySlides.SETS_KEY] 的是 1.16.12 的单选，按 [KeySlides.upgradeSingle] 换一次（12-17）；
+         * 存储里如果还有旧开关（恢复的旧备份、旧版本写的——save() 只删不写），按「新打开的说了算」并进来一次。
+         */
+        private fun KeyboardInputPreferences.withStoredKeySlides(prefs: android.content.SharedPreferences): KeyboardInputPreferences {
+            val flags = legacySlideFlags
+            val sets = prefs.getBoolean(KeySlides.SETS_KEY, false)
+            // 旧的总开关关着：升级时不补角标（12-18 起换算成四个键盘「输入角标」都关，见 migrateCornerModes）。
+            val cornerOn = cornerSymbolInput
+            val stored = SlideKeyboard.entries.associateWith { kb ->
+                val raw = prefs.getString(kb.prefKey, null)
+                if (sets) decodeSlideSet(raw)
+                else KeySlide.fromName(raw)?.let { KeySlides.upgradeSingle(kb, it, cornerOn) } ?: decodeSlideSet(raw)
+            }
+            val slides = if (stored.values.all { it == null }) KeySlides.migrate(flags, cornerOn) else {
+                val migrated = KeySlides.migrate(flags, cornerOn)
+                val base = SlideKeyboard.entries.fold(migrated) { acc, kb -> stored[kb]?.let { acc.set(kb, it) } ?: acc }
+                KeySlides.reconcile(base, storedLegacyFlags(prefs, base.legacy()), cornerOn)
+            }
+            return copy(keySlides = slides).withLegacyFromSlides()
+        }
+
+        /**
+         * 每个键盘的角标方式（12-18）：存过（[CornerModes.MIGRATED_KEY]）就照存的读；没存过是旧版本，按 [migrateCornerModes] 换算一次，
+         * 下次存盘写上记号以后不再换算。
+         */
+        private fun KeyboardInputPreferences.withStoredCornerModes(prefs: android.content.SharedPreferences): KeyboardInputPreferences {
+            if (!prefs.getBoolean(CornerModes.MIGRATED_KEY, false))
+                return migrateCornerModes(setsStored = prefs.getBoolean(KeySlides.SETS_KEY, false))
+            val modes = SlideKeyboard.entries.fold(CornerModes()) { acc, kb ->
+                CornerMode.fromName(prefs.getString(CornerModes.prefKey(kb), null))?.let { acc.set(kb, it) } ?: acc
+            }
+            return copy(cornerSettings = cornerSettings.copy(modes = modes, otherPagesCorners = prefs.getBoolean(OTHER_PAGES_CORNERS_KEY, true),
+                longOnlyBubble = prefs.getBoolean(LONG_ONLY_BUBBLE_KEY, false)), cornerSymbolInput = true)
+        }
+
+        /**
+         * 角标滑动方向：存过就照存的；没存过时新装的默认同向（上滑出上角标，他 12-18），升级上来的照原来的默认反向，
+         * 定了马上写下来，免得以后更新时被当成老用户换回去。
+         */
+        private fun readReverseSymbolSwipe(context: Context, prefs: android.content.SharedPreferences): Boolean {
+            if (prefs.contains("reverse_symbol_swipe")) return prefs.getBoolean("reverse_symbol_swipe", false)
+            val fresh = runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                info.firstInstallTime == info.lastUpdateTime
+            }.getOrDefault(false) && !prefs.contains(KeySlides.SETS_KEY) && !prefs.contains(CORNER_SYMBOL_INPUT_KEY)
+            prefs.edit().putBoolean("reverse_symbol_swipe", fresh).apply()
+            return fresh
+        }
+
+        /** 旧开关（只删不写的那几个）。 */
+        internal val LEGACY_SLIDE_KEYS = listOf("glide_typing_v2", "glide_typing", CHINESE_GLIDE_KEY, "t9_glide_typing",
+            "t9_flick_letters", "fourteen_letter_swipe", STROKE_ASSIST_SLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEY_SLIDE_MODE_KEY)
+
+        /**
+         * 存储里还留着的旧开关：有的按它，没有的按 [written]（现在的选择写出来的样子），不拿默认值冒充「改过」。
+         * 整个键盘移光标记在 cursor_gesture_mode=KEYBOARD：save() 不再写 KEYBOARD，所以读到它、或者旧开关还在
+         * （同一批外来的设置）时才按它算，否则按 [written]。
+         */
+        internal fun storedLegacyFlags(prefs: android.content.SharedPreferences, written: LegacySlideFlags): LegacySlideFlags {
+            fun flag(key: String, now: Boolean) = if (prefs.contains(key)) prefs.getBoolean(key, now) else now
+            val outside = LEGACY_SLIDE_KEYS.any { prefs.contains(it) }
+            val cursorMode = prefs.getString("cursor_gesture_mode", null)
+            return LegacySlideFlags(
+                englishGlide = flag("glide_typing_v2", written.englishGlide),
+                chineseGlide = flag(CHINESE_GLIDE_KEY, written.chineseGlide),
+                t9Glide = flag("t9_glide_typing", written.t9Glide),
+                t9Flick = flag("t9_flick_letters", written.t9Flick),
+                mergedLetters = flag("fourteen_letter_swipe", written.mergedLetters),
+                stroke = flag(STROKE_ASSIST_SLIDE_KEY, written.stroke),
+                handwriting = flag(KEYBOARD_HANDWRITING_KEY, written.handwriting),
+                cursor = when {
+                    cursorMode == CursorGestureMode.KEYBOARD.name -> true
+                    outside && cursorMode != null -> false
+                    else -> written.cursor
+                },
+            )
+        }
+
+        private fun readFlags(context: Context, prefs: android.content.SharedPreferences, isDark: Boolean, pause: Float,
+                              languageHold: Float, hold: SpaceHoldAction, numberRow: Boolean): KeyboardInputPreferences {
             return KeyboardInputPreferences(
                 gesture = InputGesturePrefs(
                     syllableSplitKey = prefs.getBoolean("syllable_split_key", false),
@@ -890,6 +1165,9 @@ data class KeyboardInputPreferences(
                     t9FlickLetters = prefs.getBoolean("t9_flick_letters", false),
                     t9SpaceSwipeUpZero = prefs.getBoolean(T9_SPACE_UP_ZERO_KEY, false),
                     spaceStrokeFilter = prefs.getBoolean(SPACE_STROKE_FILTER_KEY, false),
+                    longPressScalesAll = prefs.getBoolean(LONG_PRESS_SCALES_ALL_KEY, false),
+                    keySlideMode = null,
+                    strokeAssistSlide = prefs.getBoolean(STROKE_ASSIST_SLIDE_KEY, false),
                 ),
                 deleteKey = DeleteKeyPrefs(
                     clearAllWhileComposing = prefs.getBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, false),
@@ -903,6 +1181,7 @@ data class KeyboardInputPreferences(
                 appearance = AppearancePrefs(
                     keyGlowEnabled = KeyEffectPreferences.glowEnabled(prefs),
                     keyAnimationEnabled = KeyEffectPreferences.animationEnabled(prefs),
+                    candidateMotionEnabled = KeyEffectPreferences.candidateMotionEnabled(prefs),
                     gapLight = com.kingzcheung.xime.settings.KeyGapLightPreferences.read(prefs),
                     // 过透时自动加深到在白底和黑底上都看得清键面文字。
                     frostedGlass = FrostedGlassPreferences.read(context, isDark)
@@ -921,11 +1200,13 @@ data class KeyboardInputPreferences(
                     blindTyping = prefs.getBoolean(BLIND_TYPING_KEY, false),
                     keyHighlightEnabled = com.kingzcheung.xime.settings.KeyEffectPreferences.highlightEnabled(prefs),
                     letterLongPressMenu = prefs.getBoolean("letter_long_press_menu", false),
-                    cornerSymbolInput = prefs.getBoolean(CORNER_SYMBOL_INPUT_KEY, true),
+                    cornerSymbolInput = prefs.getBoolean(CORNER_SYMBOL_INPUT_KEY, true) ||
+                        KeySlideMode.fromName(prefs.getString(KEY_SLIDE_MODE_KEY, null)).let { it != null && it != KeySlideMode.NONE },
                     keyTextScale = prefs.getFloat("key_text_scale", DEFAULT_KEY_TEXT_SCALE)
                         .takeIf { it.isFinite() }?.coerceIn(0.8f, 1.6f) ?: DEFAULT_KEY_TEXT_SCALE,
                     cornerHintOpacity = normalizeCornerHintOpacity(prefs.getFloat(CORNER_HINT_OPACITY_KEY, 1f)),
                     hideFunctionKeyHints = prefs.getBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, false),
+                    spaceNameFade = prefs.getBoolean(SPACE_NAME_FADE_KEY, true),
                     uppercaseKeyLabels = prefs.getBoolean(UPPERCASE_KEY_LABELS_KEY, false),
                     chineseUppercaseKeyLabels = prefs.getBoolean(CHINESE_UPPERCASE_KEY_LABELS_KEY, false),
                 ),
@@ -938,14 +1219,20 @@ data class KeyboardInputPreferences(
                     fillBlankAreas = SettingsPreferences.isKeyboardBlankFilled(context),
                     wideKeys = SettingsPreferences.isWideKeysEnabled(context),
                     evenMergedKeys = SettingsPreferences.isEvenMergedKeysEnabled(context),
+                    zhuyinAligned = prefs.getBoolean(com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, false),
                     numberRow = numberRow,
                     numberRowFullHeight = SettingsPreferences.isNumberRowFullHeight(context),
                     numberPadTop789 = SettingsPreferences.isNumberPadTop789(context),
                     splitGapPortrait = SettingsPreferences.getSplitGapFraction(context, false),
                     splitGapLandscape = SettingsPreferences.getSplitGapFraction(context, true),
+                    splitOuterPortrait = SettingsPreferences.getSplitOuterDp(context, false),
+                    splitOuterLandscape = SettingsPreferences.getSplitOuterDp(context, true),
                     qwertyStagger = QwertyStaggerMode.entries.firstOrNull { it.name == prefs.getString("qwerty_stagger_mode", null) }
                         ?: QwertyStaggerMode.AUTO,
                     qwertyStaggerCustom = prefs.getFloat("qwerty_stagger_custom", 0.5f).takeIf { it.isFinite() }?.coerceIn(QWERTY_STAGGER_MIN, QWERTY_STAGGER_MAX) ?: 0.5f,
+                    qwertySemicolonKey = prefs.getBoolean(QWERTY_SEMICOLON_KEY, false),
+                    englishLongPress = com.kingzcheung.xime.settings.EnglishLongPress.decode(
+                        prefs.getString(com.kingzcheung.xime.settings.EnglishLongPress.PREF_KEY, null)),
                     // 11-09 起默认开。旧键 v2 会被 save() 连同其他设置写成旧默认 false，分不出是不是用户自己关的，只认新键。
                     bottomPunctuationSwipeUp = prefs.getBoolean("bottom_punctuation_swipe_up_v3", true),
                     swapModeKeys = prefs.getBoolean(SWAP_MODE_KEYS_KEY, false),
@@ -974,6 +1261,9 @@ data class KeyboardInputPreferences(
                     strokeInput = prefs.getBoolean(STROKE_INPUT_KEY, false),
                     handwritingPauseSeconds = normalizeHandwritingPause(pause),
                     handwritingRecognizeWhileWriting = prefs.getBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, false),
+                    penAutoHandwriting = prefs.getBoolean(PEN_AUTO_HANDWRITING_KEY, true),
+                    stylusFieldHandwriting = prefs.getBoolean(STYLUS_FIELD_HANDWRITING_KEY, true),
+                    penKeyboardInk = prefs.getBoolean(PEN_KEYBOARD_INK_KEY, true),
                     handwritingInkFade = prefs.getBoolean(HANDWRITING_INK_FADE_KEY, false),
                     // 枚举名不认识（改过名的旧版本、手改的偏好）就回到钢笔，与没存过一样。
                     handwritingInkStyle = StrokeStyle.entries.firstOrNull { it.name == prefs.getString(HANDWRITING_INK_STYLE_KEY, null) }
@@ -1017,7 +1307,15 @@ data class KeyboardInputPreferences(
                     englishPunctuationSpace = prefs.getBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, false),
                     t9TypingCorrection = prefs.getBoolean(T9_TYPING_CORRECTION_KEY, false),
                     auxCodeEnabled = com.kingzcheung.xime.service.AuxCodeController.enabled(prefs),
-                    englishTypoCorrection = prefs.getBoolean(ENGLISH_TYPO_CORRECTION_KEY, false),
+                    auxCodeStroke = com.kingzcheung.xime.service.AuxCodeController.strokeEnabled(prefs),
+                    auxCodeTone = com.kingzcheung.xime.service.AuxCodeController.toneEnabled(prefs),
+                    auxCodeToneDigits = prefs.getBoolean(com.kingzcheung.xime.service.AuxCodeController.TONE_DIGITS_KEY, false),
+                    auxCodeDirect = com.kingzcheung.xime.service.AuxCodeController.directEnabled(prefs),
+                    auxCodeFullPinyinDirect = prefs.getBoolean(com.kingzcheung.xime.service.AuxCodeController.FULL_PINYIN_AUTO_KEY, false),
+                    auxCodeSemicolon = com.kingzcheung.xime.service.AuxCodeController.semicolonEnabled(prefs),
+                    auxCodeUppercase = prefs.getBoolean(com.kingzcheung.xime.service.AuxCodeController.UPPERCASE_KEY, false),
+                    auxCodeShowChip = prefs.getBoolean(com.kingzcheung.xime.service.AuxCodeController.CHIP_KEY, false),
+                    englishTypoCorrection = englishTypoCorrectionOn(prefs),
                     englishCapitalI = prefs.getBoolean(ENGLISH_CAPITAL_I_KEY, false),
                     emailSuffixes = prefs.getBoolean(EMAIL_SUFFIXES_KEY, true),
                     addressFieldsEnglish = prefs.getBoolean(ADDRESS_FIELDS_ENGLISH_KEY, true),
@@ -1031,32 +1329,31 @@ data class KeyboardInputPreferences(
         }
     }
 
-    /**
-     * 只写键盘手写、笔画输入和三个滑行开关的键，不拿整份偏好覆盖别的设置刚写入的值（工具栏、菜单的开关用）。
-     * 值必须来自 [withKeyboardHandwriting] 那一组，自己拼一份 copy 再调这里等于绕过了互斥。
-     */
-    fun saveHandwritingAndGlide(context: Context) {
-        SettingsPreferences.getPrefsPublic(context).edit()
-            .putBoolean(KEYBOARD_HANDWRITING_KEY, keyboardHandwriting)
-            .putBoolean(STROKE_INPUT_KEY, strokeInput)
-            .putBoolean("glide_typing_v2", glideTyping)
-            .putBoolean("glide_typing", glideTyping)
-            .putBoolean(CHINESE_GLIDE_KEY, chineseGlideTyping)
-            .putBoolean("t9_glide_typing", t9GlideTyping)
-            .apply()
-    }
-
     fun save(context: Context) {
-        // 手写、笔画输入和滑行在偏好里互斥（见 [withKeyboardHandwriting]、[withStrokeInput]）：多个都在时按键盘上那条
-        // !keyboardHandwriting 判据让手写优先，其次让给滑行，笔画输入最后；旧版本、备份恢复带进来的状态写回时
-        // 收敛成一个能对上的状态，键盘上不至于同时开着一半。
-        val glideEnglish = glideTyping && !keyboardHandwriting
-        val glideChinese = chineseGlideTyping && !keyboardHandwriting
-        val strokeInputOn = strokeInput && !keyboardHandwriting && !glideTyping &&
-            !chineseGlideTyping && !t9GlideTyping
-        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        // 键盘上用的换算结果（[forSlideKeyboard]）只代表当前那一个键盘：滑动开关不拿它的，按存着的选择写。
+        // 设置页、新手页、工具栏只改了旧开关的：按「新打开的说了算」换算进 [keySlides]，旧开关再按选择写齐。
+        val stored = slideStored
+        val base = if (slideView) copy(
+            gesture = gesture.copy(
+                slideView = false,
+                cornerSettings = cornerSettings.copy(cornersOnLongPress = false, vacantSlideTaps = false, slideStored = null),
+                symbolInputMode = stored?.symbolInputMode ?: symbolInputMode,
+            ),
+            appearance = appearance.copy(
+                cornerSymbolInput = stored?.cornerSymbolInput ?: cornerSymbolInput,
+                letterLongPressMenu = stored?.letterLongPressMenu ?: letterLongPressMenu,
+            ),
+        ).withLegacyFromSlides() else this
+        val settled = base.copy(gesture = base.gesture.copy(keySlides = KeySlides.reconcile(base.keySlides, base.legacySlideFlags, true)))
+            .withLegacyFromSlides()
+        if (settled != this) return settled.save(context)
+        SettingsPreferences.getPrefsPublic(context).edit()
+            .also { editor -> SlideKeyboard.entries.forEach { editor.putString(it.prefKey, keySlides[it].encode()) } }
+            .putBoolean(KeySlides.SETS_KEY, true)
             .putString("space_hold_action", spaceHold.name)
-            .putString("cursor_gesture_mode", cursorGesture.name)
+            // 「移动光标」是哪个键盘的键上滑动记在 key_slide_*；这里只存长按空格那一层（SPACE / NONE）
+            .putString("cursor_gesture_mode", (if (cursorGesture == CursorGestureMode.KEYBOARD)
+                (if (spaceHold == SpaceHoldAction.CURSOR) CursorGestureMode.SPACE else CursorGestureMode.NONE) else cursorGesture).name)
             .putFloat("cursor_hold_seconds", normalizeCursorHoldSeconds(cursorHoldSeconds))
             .putFloat("language_key_hold_seconds_v2", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
             .putFloat("language_key_hold_seconds", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
@@ -1064,6 +1361,7 @@ data class KeyboardInputPreferences(
             .putFloat("symbol_key_hold_seconds", normalizeSymbolKeyHoldSeconds(symbolKeyHoldSeconds))
             .putFloat("t9_candidate_drag_percent", normalizeCandidateDragPercent(candidateDragPercent))
             .putBoolean("neighbor_correction", neighborCorrection)
+            .putBoolean(com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, zhuyinAligned)
             .putBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, doublePinyinCorrection)
             .putBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, doublePinyinKeyHints)
             .putBoolean(DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, doublePinyinKeyHintsWithCorners)
@@ -1089,11 +1387,11 @@ data class KeyboardInputPreferences(
             .putBoolean(CHEMICAL_FORMULAS_KEY, chemicalFormulas)
             .putBoolean(GREEK_LETTERS_KEY, greekLetters)
             .putBoolean(CYLM_LONG_ALTERNATIVE_KEY, cylmLongAlternative)
-            .putBoolean("fourteen_letter_swipe", fourteenLetterSwipe)
             .putFloat("fourteen_letter_swipe_dp", normalizeLetterSwipeDistance(fourteenLetterSwipeDp))
             .putFloat(SYMBOL_SWIPE_DP_KEY, normalizeSymbolSwipeDistance(symbolSwipeDp))
             .putString("symbol_input_mode", symbolInputMode.name)
             .putFloat("symbol_long_press_seconds_v2", normalizeSymbolLongPressSeconds(symbolLongPressSeconds))
+            .putBoolean(LONG_PRESS_SCALES_ALL_KEY, longPressScalesAll)
             .putBoolean("reverse_symbol_swipe", reverseSymbolSwipe)
             .putBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, clearAllWhileComposing)
             .putBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, clearBeforeCursorOnly)
@@ -1104,21 +1402,21 @@ data class KeyboardInputPreferences(
             .putBoolean("kana_direction_hints", kanaDirectionHints)
             .putBoolean("flick_direction_disc_v2", flickDirectionDisc)
             .putBoolean("flick_direction_disc", flickDirectionDisc)
-            .putBoolean("glide_typing_v2", glideEnglish)
             .putBoolean("letter_long_press_menu", letterLongPressMenu)
-            .putBoolean(CORNER_SYMBOL_INPUT_KEY, cornerSymbolInput)
-            .putBoolean("glide_typing", glideEnglish)
-            .putBoolean(KEYBOARD_HANDWRITING_KEY, keyboardHandwriting)
-            .putBoolean(STROKE_INPUT_KEY, strokeInputOn)
+            .putBoolean(CORNER_SYMBOL_INPUT_KEY, true)
+            .putBoolean(OTHER_PAGES_CORNERS_KEY, otherPagesCorners)
+            .putBoolean(LONG_ONLY_BUBBLE_KEY, longOnlyBubble)
+            .also { editor -> SlideKeyboard.entries.forEach { editor.putString(CornerModes.prefKey(it), cornerModes[it].name) } }
+            .putBoolean(CornerModes.MIGRATED_KEY, true)
+            // 键上滑动只存一份：上面每类键盘一个 key_slide_*（12-14 查重复：以前 8 个旧开关跟着再存一份，每次读写来回换算）。
+            // 旧开关只删不写，读到它们说明是恢复的旧备份、旧版本写的，read() 换算进来一次。
+            .apply { LEGACY_SLIDE_KEYS.forEach { remove(it) } }
             .putBoolean(PERSONAL_CHINESE_GLIDE_LEARNING_KEY, personalChineseGlideLearning)
             .putBoolean(CHINESE_GLIDE_SENTENCE_RERANK_KEY, chineseGlideSentenceRerank)
-            .putBoolean(CHINESE_GLIDE_KEY, glideChinese)
             .putBoolean(DELETE_CHINESE_GLIDE_CHARACTER_KEY, deleteChineseGlideCharacter)
             .putString(com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY,
                 com.kingzcheung.xime.glide.ExternalGlideEncodings.format(externalGlideEncodings))
             .putBoolean(GLIDE_PREVIEW_KEY, glidePreview)
-            .putBoolean("t9_flick_letters", t9FlickLetters)
-            .putBoolean("t9_glide_typing", t9GlideTyping)
             .putBoolean(T9_MERGE_ZERO_ENTER_KEY, t9MergeZeroIntoEnter)
             .putBoolean(STROKE_MERGE_ZERO_ENTER_KEY, strokeMergeZeroIntoEnter)
             .putBoolean(T9_SPACE_UP_ZERO_KEY, t9SpaceSwipeUpZero)
@@ -1139,18 +1437,26 @@ data class KeyboardInputPreferences(
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
             .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))
             .putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, hideFunctionKeyHints)
+            .putBoolean(SPACE_NAME_FADE_KEY, spaceNameFade)
             .putBoolean(UPPERCASE_KEY_LABELS_KEY, uppercaseKeyLabels)
             .putBoolean(CHINESE_UPPERCASE_KEY_LABELS_KEY, chineseUppercaseKeyLabels)
             .putFloat("handwriting_pause_seconds_v2", normalizeHandwritingPause(handwritingPauseSeconds))
             .putFloat("handwriting_pause_seconds", normalizeHandwritingPause(handwritingPauseSeconds))
             .putBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, handwritingRecognizeWhileWriting)
+            .putBoolean(PEN_AUTO_HANDWRITING_KEY, penAutoHandwriting)
+            .putBoolean(STYLUS_FIELD_HANDWRITING_KEY, stylusFieldHandwriting)
+            .putBoolean(PEN_KEYBOARD_INK_KEY, penKeyboardInk)
             .putBoolean(HANDWRITING_INK_FADE_KEY, handwritingInkFade)
             .putString(HANDWRITING_INK_STYLE_KEY, handwritingInkStyle.name)
             .putFloat(HANDWRITING_INK_WIDTH_KEY, normalizeHandwritingInkWidth(handwritingInkWidth))
+            .remove("handwriting_external_engine")
             .putString("handwriting_formula_delimiter", formulaDelimiter.name)
             .putString("fixed_symbols", fixedSymbols)
             .putString("qwerty_stagger_mode", qwertyStagger.name)
             .putFloat("qwerty_stagger_custom", qwertyStaggerCustom.coerceIn(QWERTY_STAGGER_MIN, QWERTY_STAGGER_MAX))
+            .putBoolean(QWERTY_SEMICOLON_KEY, qwertySemicolonKey)
+            .putString(com.kingzcheung.xime.settings.EnglishLongPress.PREF_KEY,
+                com.kingzcheung.xime.settings.EnglishLongPress.encode(englishLongPress))
             .putBoolean("bottom_punctuation_swipe_up_v3", bottomPunctuationSwipeUp)
             .putBoolean(SWAP_MODE_KEYS_KEY, swapModeKeys)
             .putBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, englishSentenceCaps)
@@ -1177,6 +1483,81 @@ data class KeyboardInputPreferences(
     fun symbols(): List<String>? = fixedSymbols.lines().map { it.trim() }
         .filter { it.isNotEmpty() }.distinct().takeIf { it.isNotEmpty() }
 }
+
+/**
+ * 兼容上游单项复制的写法：主类已按用途拆成七个分组（见 [KeyboardInputPreferences]），
+ * 分组内用分组自己的 copy；这里把上游各处按单个设置项 copy 的调用转发到所在分组。
+ */
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
+fun KeyboardInputPreferences.copy(
+    keySlides: KeySlides = this.keySlides,
+    cornerSymbolInput: Boolean = this.cornerSymbolInput,
+    cornerSettings: CornerSettings = this.cornerSettings,
+    reverseDeleteSwipe: Boolean = this.reverseDeleteSwipe,
+    spaceHold: SpaceHoldAction = this.spaceHold,
+    glideTyping: Boolean = this.glideTyping,
+    chineseGlideTyping: Boolean = this.chineseGlideTyping,
+    t9GlideTyping: Boolean = this.t9GlideTyping,
+    t9FlickLetters: Boolean = this.t9FlickLetters,
+    fourteenLetterSwipe: Boolean = this.fourteenLetterSwipe,
+    strokeAssistSlide: Boolean = this.strokeAssistSlide,
+    keyboardHandwriting: Boolean = this.keyboardHandwriting,
+    cursorGesture: CursorGestureMode = this.cursorGesture,
+    keySlideMode: KeySlideMode? = this.keySlideMode,
+    symbolInputMode: SymbolInputMode = this.symbolInputMode,
+    letterLongPressMenu: Boolean = this.letterLongPressMenu,
+    reverseSymbolSwipe: Boolean = this.reverseSymbolSwipe,
+    symbolLongPressSeconds: Float = this.symbolLongPressSeconds,
+    longPressScalesAll: Boolean = this.longPressScalesAll,
+    symbolSwipeDp: Float = this.symbolSwipeDp,
+    fourteenLetterSwipeDp: Float = this.fourteenLetterSwipeDp,
+    slideView: Boolean = this.slideView,
+    keyTextScale: Float = this.keyTextScale,
+    englishLongPress: Set<com.kingzcheung.xime.settings.EnglishLongPressGroup> = this.englishLongPress,
+    clearBeforeCursorOnly: Boolean = this.clearBeforeCursorOnly,
+    doublePinyinKeyHints: Boolean = this.doublePinyinKeyHints,
+): KeyboardInputPreferences = copy(
+    gesture = gesture.copy(
+        keySlides = keySlides,
+        cornerSettings = cornerSettings,
+        spaceHold = spaceHold,
+        t9FlickLetters = t9FlickLetters,
+        fourteenLetterSwipe = fourteenLetterSwipe,
+        strokeAssistSlide = strokeAssistSlide,
+        cursorGesture = cursorGesture,
+        keySlideMode = keySlideMode,
+        symbolInputMode = symbolInputMode,
+        reverseSymbolSwipe = reverseSymbolSwipe,
+        symbolLongPressSeconds = symbolLongPressSeconds,
+        longPressScalesAll = longPressScalesAll,
+        symbolSwipeDp = symbolSwipeDp,
+        fourteenLetterSwipeDp = fourteenLetterSwipeDp,
+        slideView = slideView,
+    ),
+    deleteKey = deleteKey.copy(
+        reverseDeleteSwipe = reverseDeleteSwipe,
+        clearBeforeCursorOnly = clearBeforeCursorOnly,
+    ),
+    appearance = appearance.copy(
+        cornerSymbolInput = cornerSymbolInput,
+        letterLongPressMenu = letterLongPressMenu,
+        keyTextScale = keyTextScale,
+    ),
+    layout = layout.copy(
+        englishLongPress = englishLongPress,
+    ),
+    handwriting = handwriting.copy(
+        keyboardHandwriting = keyboardHandwriting,
+    ),
+    glide = glide.copy(
+        glideTyping = glideTyping,
+        chineseGlideTyping = chineseGlideTyping,
+        t9GlideTyping = t9GlideTyping,
+    ),
+    language = language.copy(
+        doublePinyinKeyHints = doublePinyinKeyHints,
+    ),
+)
 
 data class KeyboardInputActions(
     val englishLetters: Boolean = false,

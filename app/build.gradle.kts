@@ -42,10 +42,27 @@ composeCompiler {
     }
 }
 
+// 安装包里只带每个插件目录里写的当前版本（G9b）；旧版本还在 store/plugins/packages 里给商店下载，不进 APK。
 val preparePluginMarket by tasks.registering(Sync::class) {
-    from(rootProject.file("store/plugins")) { into("plugin-market") }
+    val store = rootProject.file("store/plugins")
+    val index = store.resolve("index.yaml")
+    inputs.file(index)
+    from(store) {
+        into("plugin-market")
+        val current = currentPluginPackages(index.readText())
+        include("index.yaml")
+        include(current.map { "packages/$it" })
+    }
     into(layout.buildDirectory.dir("generated/plugin-market-assets"))
 }
+
+/** index.yaml 里每个插件 currentVersion 对应的包文件名（packages/ 下）。 */
+fun currentPluginPackages(index: String): List<String> =
+    index.split(Regex("""(?m)^- id: """)).drop(1).mapNotNull { block ->
+        val current = Regex("""(?m)^\s*currentVersion:\s*'?([^'\s]+)'?""").find(block)?.groupValues?.get(1) ?: return@mapNotNull null
+        Regex("""packages/([^/\s]+\.xipk)""").findAll(block).map { it.groupValues[1] }
+            .firstOrNull { it.endsWith("-$current.xipk") }
+    }
 tasks.named("preBuild").configure { dependsOn(preparePluginMarket) }
 
 // 关于 › 更新内容：发 Release 用的 docs/<x.y.z>.md 一起打进安装包，看说明不联网。
@@ -179,6 +196,10 @@ android {
         unitTests.isReturnDefaultValues = true
         // Robolectric 渲染测试（如候选栏两端按钮对比图）需要真实资源与 assets。
         unitTests.isIncludeAndroidResources = true
+        // 每个测试进程最多跑 80 个测试类就重启，压住跨类累积的内存（堆上限见文件末尾 $maxHeapSize = "4g"）。
+        unitTests.all {
+            it.forkEvery = 80L
+        }
     }
 
     defaultConfig {
@@ -307,12 +328,24 @@ android {
 
     // 打包配置
     packaging {
+        dex {
+            // minSdk 28 默认将 classes*.dex 不压缩存入 APK（约 16.3 MiB），开启压缩后轻量版与完整版均立减约 10–11 MB。
+            useLegacyPackaging = true
+        }
         jniLibs {
             useLegacyPackaging = true
             // tasks-native.gradle.kts extracts this same 1.28.0 runtime for C++ consumers.
             // The Java OCR binding contributes an identical copy plus onnxruntime4j_jni.
             pickFirsts.add("**/libonnxruntime.so")
             pickFirsts.add("**/libc++_shared.so")
+        }
+        resources {
+            // 剔除未使用的 Apache Commons Beider-Morse 语音规则表与协程调试元数据。
+            excludes += setOf(
+                "org/apache/commons/codec/language/bm/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
         }
     }
     // 九键长句重排已停用（t9_pinyin.schema.yaml），两种包都不再带这个模型；源文件只留给电脑回放对照。
@@ -536,7 +569,7 @@ dependencies {
 
 // 单元测试 JVM 堆：app 的测试有 4800+ 项、230 多个类跑 Robolectric 渲染，默认堆在 CI 上会
 // OutOfMemoryError（11-23 第一次云端构建：instrument 报 can't create byte array，随后渲染测试 OOM）。
-// 用 Gradle 原生写法，不依赖 AGP 的 unitTests.all DSL。
+// 堆与并行度用 Gradle 原生写法，不走 AGP 的 unitTests.all DSL（那里只设 forkEvery，见上面 testOptions）。
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     maxHeapSize = "4g"
     // 单进程跑 4969 项只用得上一个核（实测全量 5.5 分钟里 5 分钟在这段），所以要并行 fork。

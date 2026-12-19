@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.FormulaDelimiter
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.KeySlide
+import com.kingzcheung.xime.ui.keyboard.KeySlides
+import com.kingzcheung.xime.ui.keyboard.withLegacyFromSlides
 import com.kingzcheung.xime.ui.keyboard.QwertyStaggerMode
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
@@ -91,17 +94,23 @@ class SettingsRoundTripTest {
                     cursorHoldSeconds = 0.5f, languageMenuHoldSeconds = 0.3f, symbolKeyHoldSeconds = 1.5f, candidateDragPercent = 30f,
                     fourteenLetterSwipe = false, fourteenLetterSwipeDp = 30f, symbolInputMode = SymbolInputMode.LONG_PRESS,
                     symbolLongPressSeconds = 0.45f, reverseSymbolSwipe = true, kanaDirectionHints = true, flickDirectionDisc = false,
-                    t9FlickLetters = true, cursorStepDp = 14f, cursorSwipeLines = 1.75f, shiftTapLocks = true),
+                    t9FlickLetters = true, cursorStepDp = 14f, cursorSwipeLines = 1.75f, shiftTapLocks = true,
+                    // 键上滑动：每个键盘一组不冲突的滑动，旧开关（滑行、拂动、键盘光标…）由 keySlides 换算，不能各自乱开。
+                    keySlides = KeySlides(chineseLetters = setOf(KeySlide.CORNER, KeySlide.CURSOR, KeySlide.STROKE),
+                        merged = setOf(KeySlide.STROKE, KeySlide.HANDWRITING),
+                        t9 = setOf(KeySlide.KEY_LETTERS), otherLetters = setOf(KeySlide.GLIDE))),
                 deleteKey = next.deleteKey.copy(clearAllWhileComposing = true, clearBeforeCursorOnly = true),
                 appearance = next.appearance.copy(letterLongPressMenu = true, keyTextScale = 1.3f),
                 layout = next.layout.copy(fixedSymbols = "，\n。", qwertyStagger = QwertyStaggerMode.PHYSICAL,
-                    qwertyStaggerCustom = 0.25f, qwertyCommaKey = false, qwertyPeriodKey = false),
+                    qwertyStaggerCustom = 0.25f, qwertyCommaKey = false, qwertyPeriodKey = false,
+                    // 英文长按弹出哪些分类（12-14）。
+                    englishLongPress = setOf(EnglishLongPressGroup.DIGITS, EnglishLongPressGroup.PINYIN_TONES)),
                 handwriting = next.handwriting.copy(handwritingPauseSeconds = 0.8f,
                     formulaDelimiter = FormulaDelimiter.entries.last { it != FormulaDelimiter.DOLLAR }),
                 glide = next.glide.copy(glideTyping = true),
                 language = next.language.copy(neighborCorrection = false),
             )
-        }
+        }.withLegacyFromSlides()
         changed.save(context)
         val read = KeyboardInputPreferences.read(context)
         // 玻璃、炫光、分体等由各自的设置函数保存，不经 save()；只比 save() 负责的字段。
@@ -110,6 +119,21 @@ class SettingsRoundTripTest {
                 keyAnimationEnabled = changed.keyAnimationEnabled, showPressBubble = changed.showPressBubble),
             layout = read.layout.copy(splitKeyboardEnabled = changed.splitKeyboardEnabled, splitGapPortrait = changed.splitGapPortrait,
                 splitGapLandscape = changed.splitGapLandscape, sideSymbols = changed.sideSymbols)))
+    }
+
+    /** 分体外侧边（12-07）：0 是「贴边」也要记住，不能当成没调过；横竖屏各一份；清掉回到自动。 */
+    @Test fun splitOuterEdgeKeepsZeroAndStaysPerOrientation() {
+        for (landscape in listOf(false, true)) assertEquals(null, S.getSplitOuterDp(context, landscape))
+        S.setSplitOuterDp(context, true, 0f)
+        S.setSplitOuterDp(context, false, 37.5f)
+        assertEquals(0f, S.getSplitOuterDp(context, true))
+        assertEquals(37.5f, S.getSplitOuterDp(context, false))
+        assertEquals(0f, KeyboardInputPreferences.read(context).splitOuterLandscape)
+        S.setSplitOuterDp(context, true, -1f)
+        assertEquals(null, S.getSplitOuterDp(context, true))
+        assertEquals(37.5f, S.getSplitOuterDp(context, false))
+        S.setSplitOuterDp(context, false, null)
+        assertEquals(null, S.getSplitOuterDp(context, false))
     }
 
     /**

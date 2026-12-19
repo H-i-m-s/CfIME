@@ -142,6 +142,13 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     config->GetDouble("t9/model_sentences_rime_weight", &t9_model_sentences_rime_weight_);
     config->GetDouble("t9/model_sentences_fuzzy_penalty", &t9_model_sentences_fuzzy_penalty_);
     config->GetDouble("t9/final_g_word_margin", &t9_final_g_word_margin_);
+    config->GetString("t9/sentence_model", &t9_sentence_model_);
+    config->GetDouble("t9/sentence_weight", &t9_sentence_weight_);
+    config->GetDouble("t9/sentence_margin", &t9_sentence_margin_);
+    config->GetInt("t9/sentence_min_syllables", &t9_sentence_min_syllables_);
+    config->GetInt("t9/sentence_max_candidates", &t9_sentence_max_candidates_);
+    config->GetBool("t9/sentence_reorder_all", &t9_sentence_reorder_all_);
+    config->GetBool("t9/sentence_use_context", &t9_sentence_use_context_);
     int keys_per_syllable = 0;
     config->GetInt("t9/rescore_keys_per_syllable", &keys_per_syllable);
     t9_rescore_keys_per_syllable_ = static_cast<size_t>(std::max(0, keys_per_syllable));
@@ -152,7 +159,7 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     // 默默地 for momodi because 的 is also read di (目的).
     string readings;
     if (config->GetString("t9/reading_table", &readings) && !readings.empty()) {
-      t9_readings_ = T9LoadReadings(T9ResolveOnce("t9_readings", ".txt", readings));
+      t9_readings_ = T9LoadReadings(T9DeployedPath(readings + ".txt"));
     }
   }
   // t9/model_sentences: the joint decoder runs beside the sentence rescoring and needs its settings too. A translation
@@ -184,6 +191,11 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     config->GetDouble("t9/tail_completion_weight", &t9_tail_completion_weight_);
     config->GetString("t9/sentence_model", &t9_sentence_model_);
     config->GetDouble("t9/sentence_weight", &t9_sentence_weight_);
+    config->GetDouble("t9/sentence_margin", &t9_sentence_margin_);
+    config->GetInt("t9/sentence_min_syllables", &t9_sentence_min_syllables_);
+    config->GetInt("t9/sentence_max_candidates", &t9_sentence_max_candidates_);
+    config->GetBool("t9/sentence_reorder_all", &t9_sentence_reorder_all_);
+    config->GetBool("t9/sentence_use_context", &t9_sentence_use_context_);
     string ngram_model;
     if (!model_sentences && config->GetString("t9/ngram_model", &ngram_model) && !ngram_model.empty()) {
       // Not .bin: Rime cleanup moves *.bin in the user directory to trash.
@@ -191,10 +203,14 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     }
     config->GetDouble("t9/ngram_user_weight", &t9_ngram_user_weight_);
     config->GetDouble("t9/ngram_user_input_weight", &t9_ngram_user_input_weight_);
+    config->GetDouble("t9/learned_evidence_prior", &t9_learned_evidence_prior_);
+    config->GetDouble("t9/learned_evidence_share", &t9_learned_evidence_share_);
+    config->GetDouble("t9/learned_code_prior", &t9_learned_code_prior_);
     config->GetDouble("t9/ngram_dictionary_prior", &t9_ngram_dictionary_prior_);
     config->GetDouble("t9/whole_word_weight_margin", &t9_whole_word_weight_margin_);
     config->GetBool("t9/ngram_sentence_start", &t9_ngram_sentence_start_);
     config->GetDouble("t9/ngram_eos_weight", &t9_ngram_eos_weight_);
+    config->GetDouble("t9/pause_eos_weight", &t9_pause_eos_weight_);
     config->GetDouble("t9/particle_eos_weight", &t9_particle_eos_weight_);
     config->GetBool("t9/particle_bigram_after_start", &t9_particle_bigram_after_start_);
     config->GetDouble("t9/particle_alternative_margin", &t9_particle_alternative_margin_);
@@ -242,6 +258,10 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     }
     if (!model_sentences) T9SetGrammarStatus(t9_gram_db_ != nullptr || t9_ngram_ != nullptr);
   }
+}
+
+string T9ScriptOptions::T9DeployedPath(const string& file) {
+  return (Service::instance().deployer().shared_data_dir / file).string();
 }
 
 string T9ScriptOptions::T9ResolveOnce(const char* type_name, const char* suffix, const string& name) {

@@ -136,6 +136,34 @@ internal class LiveToolBar(private val service: XimeInputMethodService) {
         isOpen() && focused() && liveBarCaretMovedByUser(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
             candidatesStart, candidatesEnd, written.isNotEmpty(), SystemClock.uptimeMillis() - lastWriteAt)
 
+    /**
+     * 应用把输入框清空了（多半是没按回车、直接点了应用的发送，#851）：译文已经跟着发出去了。
+     * 这句已经译完的，栏清空接着打下一句，在途和迟到的结果都作废；没译完、或发出后栏里又改了字的，
+     * 分不清是不是发送，栏里的字留着不动。栏照旧开着、拿着输入。
+     */
+    fun hostCleared() {
+        if (!isOpen()) return
+        val text = ToolPanelEditTextHolder.editText?.text?.toString() ?: source
+        if (!liveBarSentByHost(written, text, doneFor, runJob?.isActive == true)) return
+        cancel()
+        setLoading(false)
+        // 应用已经把那段字清掉了：不再 finishComposingText，也不往回写。
+        written = ""
+        doneFor = null
+        source = ""
+        ToolPanelEditTextHolder.editText?.setText("")
+    }
+
+    /**
+     * 应用重设了同一个输入框（TextView.setText 会重启输入；聊天软件点发送清空多半这样，12-13 群友：每发一条栏就关了）：
+     * 栏照旧开着、拿着输入。框空了按发送处理（[hostCleared]）；重启带出来的光标回执不当作用户点了输入框。
+     */
+    fun hostRestarted(empty: Boolean) {
+        if (!isOpen()) return
+        lastWriteAt = SystemClock.uptimeMillis()
+        if (empty) hostCleared()
+    }
+
     /** 关栏：写进去的留下，没出来的不再写。 */
     fun close() {
         cancel()
@@ -349,6 +377,13 @@ internal fun liveBarCaretMovedByUser(oldSelStart: Int, oldSelEnd: Int, newSelSta
     if (wroteComposing && candidatesStart >= 0 && newSelStart == newSelEnd && newSelEnd == candidatesEnd) return false
     return true
 }
+
+/**
+ * 应用清空了输入框时，翻译栏这句算不算已经发出（[LiveToolBar.hostCleared]）：写进去过译文、
+ * 栏里的字正是译完的那句、没有还在生成的请求。别的情况（没写过、还在译、发出后又改了字）都不算。
+ */
+internal fun liveBarSentByHost(written: String, barText: String, doneFor: String?, running: Boolean): Boolean =
+    written.isNotEmpty() && barText.isNotBlank() && doneFor == barText && !running
 
 /** 插件面板里选择项选了一个值时交给插件的动作：`select:<设置名>:<值>`。 */
 internal fun toolPanelSelectAction(key: String, option: String): String = "select:$key:$option"

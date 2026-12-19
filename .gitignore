@@ -30,6 +30,7 @@ app/src/main/jni/boost*
 app/src/main/jni/onnxruntime/
 app/src/main/jniLibs/
 app/src/main/jni/librime-t9/build_test/
+app/src/main/jni/librime-t9/build_test_android_*/
 app/release
 # Large archives
 *.tar.xz
@@ -112,3 +113,6 @@ hs_err_pid*.log
 
 # Hana 的工作目录（worktree 与本地测量数据，不进版本库）
 /.hana/
+
+# 真机录按键延迟的驱动、按键流和本机路径，只在本机（scripts/p0_gate.py 默认从这里找）
+/tools/latency/

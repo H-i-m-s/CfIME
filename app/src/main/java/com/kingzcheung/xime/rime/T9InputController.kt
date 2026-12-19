@@ -42,6 +42,8 @@ class T9InputController(
     inputCommands: InputCommandQueue? = null,
     /** 组合为空时光标前的已上屏文字（九键词组模型的上文）；null 表示未知。 */
     private val leftContext: () -> String? = { null },
+    /** 退格先退当前音节末尾的辅助码（声调、笔画或引导态），返回 true 表示已消耗本次删除。 */
+    private val onConsumeAuxDelete: (() -> Boolean)? = null,
     private val onUnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? = null,
     private val candidateTransform: ((RimeProcessResult) -> List<com.kingzcheung.xime.service.T9CandidateInjection>?)? = null,
 ) {
@@ -107,8 +109,8 @@ class T9InputController(
         val glideCode: String? = null,
         val aliases: List<String> = emptyList(),
     ) {
-        // 显示串只给左栏。送引擎的始终是本方案真实拼写和原始键数。
-        val label: String = if (aliases.isEmpty()) pinyin else aliases.joinToString("/", prefix = "$pinyin/")
+        // 左栏只显示主拼法，不把近音拼成 xin/xing 堆在一格里（12-10）；aliases 仅用于高亮匹配模糊音候选。
+        val label: String = pinyin
         fun matches(reading: String) = reading == pinyin || reading in aliases
     }
 
@@ -132,6 +134,14 @@ class T9InputController(
 
     /** UI 更新投递目标（后台任务通过 post 派发，不阻塞任务完成）。 */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * 按键结果交回主线程只走这个：异步消息，不被同步屏障挡住（12-15 平板 20261624）。松手时只改绘制层的 invalidate 会
+     * 立刻放同步屏障、一直挡到下一帧 doFrame；普通 post 的结果就要等那一帧画完才上屏，九键每键多等约 4 毫秒
+     * （handoff 中位 0.4 → 4.0）。26 键的结果走协程 Dispatchers.Main，本来就是异步消息，所以不受影响。
+     * 只给这一条用，别的 post 顺序照旧。
+     */
+    private val resultHandler = Handler.createAsync(Looper.getMainLooper())
 
     /**
      * UI 刷新代际号：每次发起刷新自增。异步 post 到达 Main 时若代际已过期则丢弃，
@@ -293,7 +303,7 @@ class T9InputController(
         val composition = finalResult.toComposition().also { it.traceEventId = traceId }
         val gen = uiGeneration.incrementAndGet()
         KeyLatencyProbe.posted(finalResult.inputText.length)
-        mainHandler.post {
+        resultHandler.post {
             if (!accepts(admission, epoch) || gen != uiGeneration.get()) {
                 InputLatencyTrace.finish(traceId, "superseded")
                 return@post
@@ -608,8 +618,15 @@ class T9InputController(
         }
     }
 
-    /** 单次退格：processKey → flush → 撤销计数 → 取全量结果 → Main 刷新 + 回调。 */
+    /** 单次退格：先退当前音节末尾的辅助码 → processKey → flush → 撤销计数 → 取全量结果 → Main 刷新 + 回调。 */
     private suspend fun processDelete(callback: (DeleteResult) -> Unit, admission: Long, epoch: Long, hold: com.kingzcheung.xime.keyboard.RepeatInput?) {
+        if (onConsumeAuxDelete?.invoke() == true) {
+            hold?.allowsDeletion(imeContent = true)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (accepts(admission, epoch)) callback(DeleteResult.DELETED)
+            }
+            return
+        }
         val transaction = rimeEngine.processQueuedT9KeyAndGetResult(0xff08) ?: return
         val undoneCount = transaction.undoneSegments
         val data = fetchAll(transaction.state) ?: return

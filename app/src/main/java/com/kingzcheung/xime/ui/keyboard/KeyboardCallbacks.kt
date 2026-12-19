@@ -8,7 +8,7 @@ import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
 /**
  * 键盘的全部回调。
  *
- * 158 个回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
+ * 176 个回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
  * 调用方照旧写 `callbacks.onXxx`，不必知道分组怎么分。
  *
  * 不可变的回调在构造时从分组里取过来存成字段（分组里的都是 val，取值一次与每次转发等价），
@@ -44,6 +44,7 @@ class KeyboardCallbacks(
     val glidePreviewer: (() -> ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> GlideEnglishPreview)?)? = glide.glidePreviewer
     val onGlideEnglishPreview: ((GlideEnglishPreview, Long) -> Unit)? = glide.onGlideEnglishPreview
     val onGlidePreviewCode: ((String, Long, Int) -> Unit)? = glide.onGlidePreviewCode
+    val onGlidePreviewText: ((String, Long) -> Unit)? = glide.onGlidePreviewText
     val onGlidePreviewEnd: (() -> Unit)? = glide.onGlidePreviewEnd
     val onGlidePreviewHold: (() -> Long?)? = glide.onGlidePreviewHold
     val onEnglishGlidePreviewHold: (() -> Long?)? = glide.onEnglishGlidePreviewHold
@@ -75,9 +76,18 @@ class KeyboardCallbacks(
     var onDismissPreeditEditor: (() -> Unit)?
         get() = preedit.onDismissPreeditEditor
         set(value) { preedit.onDismissPreeditEditor = value }
+    var onExitPreeditEditor: (() -> Unit)?
+        get() = preedit.onExitPreeditEditor
+        set(value) { preedit.onExitPreeditEditor = value }
     var onPreeditKeyInput: ((String) -> Boolean)?
         get() = preedit.onPreeditKeyInput
         set(value) { preedit.onPreeditKeyInput = value }
+    var onConsumeStrokeDelete: (() -> Boolean)?
+        get() = preedit.onConsumeStrokeDelete
+        set(value) { preedit.onConsumeStrokeDelete = value }
+    var onStrokeFilterSpace: (() -> Boolean)?
+        get() = preedit.onStrokeFilterSpace
+        set(value) { preedit.onStrokeFilterSpace = value }
     var onSentenceGlideCode: ((String) -> Boolean)?
         get() = preedit.onSentenceGlideCode
         set(value) { preedit.onSentenceGlideCode = value }
@@ -91,6 +101,7 @@ class KeyboardCallbacks(
     val onCandidateDelete: ((Int) -> Unit)? = candidate.onCandidateDelete
     val onGlobalCandidateSelect: ((Int) -> Unit)? = candidate.onGlobalCandidateSelect
     val onGlobalCandidateDelete: ((Int) -> Unit)? = candidate.onGlobalCandidateDelete
+    val onEmojiCandidateTone: ((index: Int, global: Boolean, base: String, toned: String) -> Unit)? = candidate.onEmojiCandidateTone
     val candidatePinState: (String) -> Boolean? = candidate.candidatePinState
     val onCandidatePin: ((String, Boolean) -> Unit)? = candidate.onCandidatePin
     val candidatePinPlaces: (String) -> IntArray? = candidate.candidatePinPlaces
@@ -137,6 +148,9 @@ class KeyboardCallbacks(
     val onToggleSchemaSwitch: ((SchemaSwitchUiState) -> Unit)? = system.onToggleSchemaSwitch
     val onHideKeyboard: (() -> Unit)? = system.onHideKeyboard
     val onSwitchKeyboard: (() -> Unit)? = system.onSwitchKeyboard
+    val onBasicText: ((String) -> Unit)? = system.onBasicText
+    val onBasicKeyCode: ((Int) -> Unit)? = system.onBasicKeyCode
+    val onRetryEngine: (() -> Unit)? = system.onRetryEngine
     val onToolbarEditingAction: ((String) -> Unit)? = toolPanel.onToolbarEditingAction
     val onCommitImage: ((String) -> Unit)? = core.onCommitImage
     val onVoiceModeChange: ((Boolean) -> Unit)? = inputMode.onVoiceModeChange
@@ -165,6 +179,8 @@ class KeyboardCallbacks(
     val onClipboardSearchImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = clipboard.onClipboardSearchImageSelect
     val onClipboardTranslate: ((String) -> Unit)? = clipboard.onClipboardTranslate
     val clipboardTranslateAvailable: () -> Boolean = clipboard.clipboardTranslateAvailable
+    val onClipboardTranslateCopy: ((String) -> Unit)? = clipboard.onClipboardTranslateCopy
+    val onOpenTranslateSettings: (() -> Unit)? = clipboard.onOpenTranslateSettings
     val onKeyboardModeChange: ((Boolean) -> Unit)? = core.onKeyboardModeChange
     val onDismissDeploying: (() -> Unit)? = system.onDismissDeploying
     val onFloatingModeChange: ((Boolean) -> Unit)? = floating.onFloatingModeChange
@@ -172,6 +188,9 @@ class KeyboardCallbacks(
     val onFloatingKeyboardDragEnd: (() -> Unit)? = floating.onFloatingKeyboardDragEnd
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = floating.onFloatingKeyboardRotate
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = floating.onFloatingKeyboardResize
+    val onOneHandedToggle: (() -> Unit)? = floating.onOneHandedToggle
+    val onOneHandedSwitchSide: (() -> Unit)? = floating.onOneHandedSwitchSide
+    val onOneHandedExpand: (() -> Unit)? = floating.onOneHandedExpand
     val onT9ReplaceFullPinyin: ((String) -> Unit)? = t9.onT9ReplaceFullPinyin
     val onT9RightCommitUndone: ((Int) -> Unit)? = t9.onT9RightCommitUndone
     var onT9RightCandidateWillBeSelected: (suspend (String?, String?, Int, Long) -> Boolean?)?
@@ -209,15 +228,20 @@ class KeyboardCallbacks(
     val onDeleteKaomoji: ((String?) -> String?)? = toolPanel.onDeleteKaomoji
     val startDeleteDrag: (() -> DeleteDragSession)? = core.startDeleteDrag
     val isDeleteDragging: () -> Boolean = core.isDeleteDragging
+    val startDeleteHold: (() -> DeleteHoldSession)? = core.startDeleteHold
+    val onUndoForget: (() -> Unit)? = core.onUndoForget
+    val onDismissForgetUndo: (() -> Unit)? = core.onDismissForgetUndo
     val onTypoReport: (() -> Unit)? = system.onTypoReport
     val onFeedbackLog: (() -> Unit)? = system.onFeedbackLog
     val onCancelSchemePreparing: (() -> Unit)? = system.onCancelSchemePreparing
     val glideLeftContext: () -> String? = glide.glideLeftContext
     val onCalibratedGlide: ((String, List<String>, Long?, com.kingzcheung.xime.glide.GlideEndpoints?) -> Unit)? = glide.onCalibratedGlide
     val onT9CommitIdleOne: (suspend () -> Boolean)? = t9.onT9CommitIdleOne
+    val onT9ConsumeAuxDelete: (() -> Boolean)? = t9.onT9ConsumeAuxDelete
     val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = candidate.updatedTapIndex
     val onEmojiSearchOpen: (() -> Unit)? = toolPanel.onEmojiSearchOpen
     val onEmojiSearchSelect: ((String) -> Unit)? = toolPanel.onEmojiSearchSelect
+    val onAddPersonalKaomoji: (() -> Unit)? = toolPanel.onAddPersonalKaomoji
 
     /** 只有按键与候选栏两条的最小集合（键盘预览用）。 */
     constructor(
@@ -237,7 +261,7 @@ class KeyboardCallbacks(
     )
 }
 
-/** 按键与输入提交（22 个）。 */
+/** 按键与输入提交（25 个）。 */
 data class CoreCallbacks(
     val onKeyPress: (String, Boolean) -> Unit,
     val onLetterNeighbors: ((String, String) -> Unit)? = null,
@@ -272,10 +296,16 @@ data class CoreCallbacks(
     /** Create a gesture-local editor; its argument is the net number of characters to remove
      *  before the caret, or minus the number to remove after it (right swipe = forward delete). */
     val startDeleteDrag: (() -> DeleteDragSession)? = null,
-    val isDeleteDragging: () -> Boolean = { false }
+    val isDeleteDragging: () -> Boolean = { false },
+    /** 删除键按住连删开始：返回的会话在松手时结束，这次删掉的字能下滑撤回。 */
+    val startDeleteHold: (() -> DeleteHoldSession)? = null,
+    /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
+    val onUndoForget: (() -> Unit)? = null,
+    /** 左右滑走「已忘记…」那一行：只收起提示（和 3 秒到时、按键收起同一条路），词库结果不动。 */
+    val onDismissForgetUndo: (() -> Unit)? = null
 )
 
-/** 滑行（九键、中文 26 键、拆字、英文）（14 个）。 */
+/** 滑行（九键、中文 26 键、拆字、英文）（15 个）。 */
 data class GlideCallbacks(
     /**
      * 英文滑行：识别出的候选（去撇号的小写写法和轨迹代价）与按 Shift 改大小写的规则；
@@ -297,6 +327,7 @@ data class GlideCallbacks(
     val glidePreviewer: (() -> ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> GlideEnglishPreview)?)? = null,
     val onGlideEnglishPreview: ((GlideEnglishPreview, Long) -> Unit)? = null,
     val onGlidePreviewCode: ((String, Long, Int) -> Unit)? = null,
+    val onGlidePreviewText: ((String, Long) -> Unit)? = null,
     val onGlidePreviewEnd: (() -> Unit)? = null,
     val onGlidePreviewHold: (() -> Long?)? = null,
     val onEnglishGlidePreviewHold: (() -> Long?)? = null,
@@ -306,7 +337,7 @@ data class GlideCallbacks(
     val onCalibratedGlide: ((String, List<String>, Long?, com.kingzcheung.xime.glide.GlideEndpoints?) -> Unit)? = null
 )
 
-/** 九键（14 个）。 */
+/** 九键（15 个）。 */
 data class T9Callbacks(
     /** 九键组句和中文滑行选编码的上文：组合为空时光标前的已上屏文字；null 表示未知或正在组合。 */
     val t9LeftContext: () -> String? = { null },
@@ -361,10 +392,12 @@ data class T9Callbacks(
      *  返回带引擎锚点的插件候选注入列表（text 追加项），null/空 = 不干预。 */
     val onTCandidateTransform: ((RimeProcessResult) -> List<com.kingzcheung.xime.service.T9CandidateInjection>?)? = null,
     /** 在原按键队列里提交空闲状态的 1，返回 false 时仍按分词键处理。 */
-    val onT9CommitIdleOne: (suspend () -> Boolean)? = null
+    val onT9CommitIdleOne: (suspend () -> Boolean)? = null,
+    /** 九键退格前先退当前末尾的辅助码（声调、笔画或引导态），返回 true 表示本次退格已消费。 */
+    val onT9ConsumeAuxDelete: (() -> Boolean)? = null
 )
 
-/** 候选栏（25 个）。 */
+/** 候选栏（28 个）。 */
 data class CandidateCallbacks(
     val onCandidateSelect: (Int) -> Unit,
     val onNextCandidate: (com.kingzcheung.xime.service.CandidateState) -> Unit = {},
@@ -382,6 +415,11 @@ data class CandidateCallbacks(
     val onGlobalCandidateSelect: ((Int) -> Unit)? = null,
     /** 候选展开页长按删除自造词：globalIndex 为跨页全量候选列表中的索引。 */
     val onGlobalCandidateDelete: ((Int) -> Unit)? = null,
+    /**
+     * 长按候选里的表情选了一个肤色：照常选这个候选（index；global 为真时是展开列表的全局索引），上屏时表情换成 toned
+     * （原表情 base）。null＝不出肤色。
+     */
+    val onEmojiCandidateTone: ((index: Int, global: Boolean, base: String, toned: String) -> Unit)? = null,
     /** 长按卡片的「固定」：这个词在当前编码下是否已固定；null＝不能固定（不显示按钮）。 */
     val candidatePinState: (String) -> Boolean? = { null },
     /** 固定（true）或取消固定（false）当前编码下的这个词。 */
@@ -425,7 +463,7 @@ data class CandidateCallbacks(
     val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = { _, _, _ -> null }
 )
 
-/** 组合区与整句编辑（14 个）。 */
+/** 组合区与整句编辑（17 个）。 */
 data class PreeditCallbacks(
     val onOpenPreeditEditor: ((Int?, (com.kingzcheung.xime.rime.PinyinEditSession?) -> Unit) -> Unit)? = null,
     val onOpenSentenceEdit: ((Int, Int, Long, (com.kingzcheung.xime.service.SentenceEditSession?) -> Unit) -> Unit)? = null,
@@ -437,7 +475,16 @@ data class PreeditCallbacks(
     var onT9RefreshAfterPreeditEdit: (() -> Unit)? = null,
     /** Installed by the visible editor; the IME service consumes Back before hiding. */
     var onDismissPreeditEditor: (() -> Unit)? = null,
+    /**
+     * 用户自己关掉拼音编辑条（点 ×、返回键）：先把引擎光标放回编码末尾再关。只关不放回时，
+     * 光标留在编码中间看不见，之后退格删的是光标前的字母、删到开头就没反应（12-06 平板 ni|hao）。
+     * 选候选、九键左栏、下一项、滑行等照旧用 [onDismissPreeditEditor]，光标位置有意义。
+     */
+    var onExitPreeditEditor: (() -> Unit)? = null,
     var onPreeditKeyInput: ((String) -> Boolean)? = null,
+    var onConsumeStrokeDelete: (() -> Boolean)? = null,
+    /** 笔画筛选开着时空格上屏筛出来的首选（#991）；返回 true 表示已处理。 */
+    var onStrokeFilterSpace: (() -> Boolean)? = null,
     var onSentenceGlideCode: ((String) -> Boolean)? = null,
     var onSentenceHorizontalDelete: (() -> Unit)? = null,
     /** Touch cursor gestures can enter preedit editing; physical arrows never call this. */
@@ -445,7 +492,7 @@ data class PreeditCallbacks(
     val onLivePreeditEdit: ((com.kingzcheung.xime.rime.PinyinEditSession, String?, Int?, String?, (com.kingzcheung.xime.rime.PinyinEditSession?) -> Unit) -> Unit)? = null
 )
 
-/** 剪贴板（含搜索与翻译）（18 个）。 */
+/** 剪贴板（含搜索与翻译）（20 个）。 */
 data class ClipboardCallbacks(
     val onClipboard: (() -> Unit)? = null,
     val onDismissClipboardPreview: (() -> Unit)? = null,
@@ -465,9 +512,13 @@ data class ClipboardCallbacks(
     val onClipboardSearchSubmit: (() -> Unit)? = null,
     val onClipboardSearchSelect: ((String) -> Unit)? = null,
     val onClipboardSearchImageSelect: ((com.kingzcheung.xime.clipboard.ClipboardImage) -> Unit)? = null,
-    /** 剪贴板长按「翻译」：用 AI 改写翻这条记录；[clipboardTranslateAvailable] 为 false 时菜单里没有这一项。 */
+    /** 剪贴板长按「翻译」：打开输入法自带的独立翻译面板；[clipboardTranslateAvailable] 为 false 时菜单里没有这一项。 */
     val onClipboardTranslate: ((String) -> Unit)? = null,
-    val clipboardTranslateAvailable: () -> Boolean = { false },
+    val clipboardTranslateAvailable: () -> Boolean = { true },
+    /** 剪贴板翻译面板「复制」：把译文写入系统剪贴板并提示。 */
+    val onClipboardTranslateCopy: ((String) -> Unit)? = null,
+    /** 剪贴板翻译面板「配置在线接口 / 接口设置」：跳转到翻译接口设置页。 */
+    val onOpenTranslateSettings: (() -> Unit)? = null,
     /**
      * 从剪贴板面板主动拉取远端剪贴板内容（仅剪贴板同步已启用时非空）。
      * 由剪贴板面板导航头的「拉取」按钮触发。
@@ -475,7 +526,7 @@ data class ClipboardCallbacks(
     val onClipboardPullRemote: (() -> Unit)? = null
 )
 
-/** 工具面板、工具栏、快捷发送、表情搜索（21 个）。 */
+/** 工具面板、工具栏、快捷发送、表情搜索（22 个）。 */
 data class ToolPanelCallbacks(
     /**
      * 插件工具栏按钮点击（manifest 声明的 action，如 open_panel）触发。
@@ -523,7 +574,9 @@ data class ToolPanelCallbacks(
     val onDeleteKaomoji: ((String?) -> String?)? = null,
     /** 表情搜索：同一个搜索框（打开、关闭、回车同剪贴板搜索），[onEmojiSearchSelect] 上屏点中的表情。 */
     val onEmojiSearchOpen: (() -> Unit)? = null,
-    val onEmojiSearchSelect: ((String) -> Unit)? = null
+    val onEmojiSearchSelect: ((String) -> Unit)? = null,
+    /** 打开「添加颜文字」键盘输入框，保存或取消后回到「颜文字 › 我的」。 */
+    val onAddPersonalKaomoji: (() -> Unit)? = null
 )
 
 /** 语音、手写、拆字、日文假名（8 个）。 */
@@ -540,7 +593,7 @@ data class InputModeCallbacks(
     val onJapaneseKanaAction: ((JapaneseKanaAction) -> Unit)? = null
 )
 
-/** 悬浮键盘（6 个）。 */
+/** 悬浮键盘（9 个）。 */
 data class FloatingCallbacks(
     val onKeyboardResize: (() -> Unit)? = null,
     val onFloatingModeChange: ((Boolean) -> Unit)? = null,
@@ -549,10 +602,13 @@ data class FloatingCallbacks(
     /** 调节界面确认：保存新的悬浮旋转角（度）。位置随调节结果一起保存。 */
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = null,
     /** 普通悬浮态拖四角角标松手：保存新的悬浮宽高与位置（不经过调节界面）。 */
-    val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = null
+    val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = null,
+    val onOneHandedToggle: (() -> Unit)? = null,
+    val onOneHandedSwitchSide: (() -> Unit)? = null,
+    val onOneHandedExpand: (() -> Unit)? = null
 )
 
-/** 设置、方案切换、诊断上报（14 个）。 */
+/** 设置、方案切换、诊断上报（17 个）。 */
 data class SystemCallbacks(
     val onToggleDarkMode: (() -> Unit)? = null,
     val onDismissInlineSuggestions: (() -> Unit)? = null,
@@ -566,6 +622,10 @@ data class SystemCallbacks(
     val onHideKeyboard: (() -> Unit)? = null,
     val onSwitchKeyboard: (() -> Unit)? = null,
     val onDismissDeploying: (() -> Unit)? = null,
+    /** 引擎起不来时的基础键盘：文字直接上屏、删除回车发系统按键、「重试」马上再准备一次（12-13 P0 排查 R02）。 */
+    val onBasicText: ((String) -> Unit)? = null,
+    val onBasicKeyCode: ((Int) -> Unit)? = null,
+    val onRetryEngine: (() -> Unit)? = null,
     // ---- 上游 1.16.8 新增的回调：原本接在平构造函数末尾，分组后按界面区域归到各组 ----
 
     /** 菜单「打错了」：记下正在打的键和候选，打开「打错的句子」页。 */

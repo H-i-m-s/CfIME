@@ -122,7 +122,8 @@ class NeighborAndMixedInputTest {
             e.setOption("cyime_mixed_input", true)
             for ((keys, expected) in listOf("woDebug" to "我Debug", "wodeGitHub" to "我的GitHub",
                         "wodeGit" to "我的Git", "wodeQZXV" to "我的QZXV", "women" to "我们",
-                        "danshi" to "但是")) checkFirst(keys, expected)
+                        "danshi" to "但是", "shenmejingranyouzhezhongbug" to "什么竟然有这种bug",
+                        "zhegebug" to "这个bug", "shenmejingranyouzhezhongbuguo" to "什么竟然有这种不过")) checkFirst(keys, expected)
             checkFirst("zhege'feature'mingtian'review'yixia", "这个feature明天review一下")
             checkFirst("wo'Debu", "我Debug", rank = 2)
             checkFirst("xi'an", "西安")
@@ -136,6 +137,11 @@ class NeighborAndMixedInputTest {
             checkFirst("vege'feature'mktm'review'yixx", "这个feature明天review一下")
             checkFirst("wo'Debu", "我Debug", rank = 2)
             checkFirst("jb'tm", "今天")
+            // S9b（CJIME 修过的撞车，12-14 云端引擎实测我们本来就不撞）：双拼里读得通的英文字母串照读中文，
+            // 小写的人名/单词不抢整句（name 是 那么，levi 在 不了了之 里是 了之）。
+            checkFirst("name", "那么")
+            checkFirst("namewomfzz", "那么我们走")
+            checkFirst("bulelevi", "不了了之")
         } finally {
             e.clearQueuedComposition()
             e.switchSchema("rime_ice")

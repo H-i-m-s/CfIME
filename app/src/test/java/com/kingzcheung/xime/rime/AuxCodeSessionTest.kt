@@ -28,6 +28,52 @@ class AuxCodeSessionTest {
         assertEquals(23, s.conditions().single().offset)
     }
 
+    /** 12-13（GitHub 991）：键盘上划的笔画、展开页笔画行走同一条条件，不打开补码态，后面的字母照常是拼音，退格一笔一笔退。 */
+    @Test fun swipedStrokesJoinTheSameConditionWithoutOpeningAux() {
+        val s = AuxCodeSession()
+        assertTrue(s.addStrokeAtEnd("zai", 'H'))
+        assertTrue(s.addStrokeAtEnd("zai", 'S'))
+        assertFalse(s.isOpen)
+        assertEquals(listOf(AuxCodeSession.Condition(3, "HS")), s.conditions())
+        assertEquals("辅 一丨", s.label())
+        assertFalse(s.addStrokeAtEnd("zai", 'x'))
+        assertFalse(s.addStrokeAtEnd("", 'H'))
+        // 接着打下一个字：条件留在「在」上。
+        assertTrue(s.addStrokeAtEnd("zaitao", 'P'))
+        assertEquals(listOf(AuxCodeSession.Condition(3, "HS"), AuxCodeSession.Condition(6, "P")), s.conditions())
+        assertTrue(s.backspace("zaitao"))
+        assertEquals(listOf(AuxCodeSession.Condition(3, "HS")), s.conditions())
+        // 「辅」开着时划的笔画加进开着的那条。
+        val open = AuxCodeSession()
+        assertTrue(open.toggle("zai"))
+        assertTrue(open.addStrokeAtEnd("zai", 'N'))
+        assertTrue(open.isOpen)
+        assertEquals(listOf(AuxCodeSession.Condition(3, "N")), open.conditions())
+    }
+
+    @Test fun padStaysOpenAcrossDeletingPinyin() {
+        // 12-13 走查 N3：小键盘删空码后不收，删拼音后在新的结尾重开（控制器按 openCodesEmpty 决定，prune+toggle 挪位置）。
+        val s = AuxCodeSession()
+        assertTrue(s.toggle("shi"))
+        assertTrue(s.openCodesEmpty())
+        assertTrue(s.add('P'))
+        assertFalse(s.openCodesEmpty())
+        assertTrue(s.backspace("shi"))
+        assertTrue(s.isOpen)
+        assertTrue(s.openCodesEmpty())
+        assertEquals("辅 _", s.label())
+        // 控制器把这一下交给拼音：删成 sh，条件位置够不着，收起；再在新结尾开。
+        assertTrue(s.prune("sh"))
+        assertFalse(s.isOpen)
+        assertFalse(s.openCodesEmpty())
+        assertTrue(s.toggle("sh"))
+        assertEquals(2, s.openOffset)
+        // 上屏后（输入为空）全部清掉，标签为空。
+        assertTrue(s.prune(""))
+        assertTrue(s.isEmpty)
+        assertEquals("", s.label())
+    }
+
     @Test fun backspacePastTheConditionDropsIt() {
         val s = AuxCodeSession()
         s.toggle(upToZai); s.add('4'); s.close()
@@ -66,6 +112,34 @@ class AuxCodeSessionTest {
         s.toggle(upToZai); s.add('4'); s.close()
         assertTrue(s.backspace(upToZai))
         assertTrue(s.isEmpty)
+        // 数字键直接打声调（如 ma3 / ma8）：退格第一下只删声调、不删字母，第二下才返回 false 让引擎删字母。
+        assertTrue(s.addToneAtEnd("ma", '3'))
+        assertEquals("辅 ˇ", s.label())
+        assertTrue(s.backspace("ma"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("ma"))
+        // 大写字母直接打形码（如 xiaoLD）：两码形码按退格逐码回删，两下后才返回 false 删字母。
+        assertTrue(s.addShapeAtEnd("xiao", 'l'))
+        assertTrue(s.addShapeAtEnd("xiao", 'd'))
+        assertEquals("辅 ld", s.label())
+        assertTrue(s.backspace("xiao"))
+        assertEquals("辅 l", s.label())
+        assertTrue(s.backspace("xiao"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("xiao"))
+        // 分号引导输满两码自动收起（如 he;dn）：第一下退格删 n 并重开补码（可立即改输 k），第二下删 d，第三下退出引导态。
+        assertTrue(s.toggle("he"))
+        assertTrue(s.add('d')); assertTrue(s.add('n')); s.autoClose()
+        assertFalse(s.isOpen)
+        assertEquals("辅 dn", s.label())
+        assertTrue(s.backspace("he"))
+        assertTrue("自动收起后退格重开补码，可直接改第二码", s.isOpen)
+        assertEquals("辅 d_", s.label())
+        assertTrue(s.backspace("he"))
+        assertEquals("辅 _", s.label())
+        assertTrue(s.backspace("he"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("he"))
     }
 
     @Test fun toneReplacesToneAndTwoConditionsCoexist() {

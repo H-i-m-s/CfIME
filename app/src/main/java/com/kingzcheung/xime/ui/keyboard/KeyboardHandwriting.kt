@@ -1,32 +1,71 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import com.kingzcheung.xime.handwriting.HandwritingEngine
+import com.kingzcheung.xime.handwriting.HandwritingStrokeFx
 import com.kingzcheung.xime.handwriting.INK_FADE_FLOOR
 import com.kingzcheung.xime.handwriting.INK_FADE_MS
 import com.kingzcheung.xime.handwriting.INK_FADE_STEP
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker
 import com.kingzcheung.xime.handwriting.KeyboardHandwritingTracker.Decision
+import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
 import com.kingzcheung.xime.handwriting.StrokePathCache
 import com.kingzcheung.xime.handwriting.StrokePoint
 import com.kingzcheung.xime.handwriting.StrokeStyleParams
 import com.kingzcheung.xime.handwriting.inkFadeAlpha
 import com.kingzcheung.xime.handwriting.renderStrokes
 import com.kingzcheung.xime.perf.KeyboardHandwritingTrace
+import com.kingzcheung.xime.settings.InputLanguage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
+
+/**
+ * 键盘上手写的一轮：笔画、识别、候选去向。
+ *
+ * 键上的手写（中文 26 键、九键等）走 [keyboardHandwriting] 判手势、[KeyboardHandwritingOverlay] 画笔迹、
+ * [KeyboardHandwritingRecognizer] 认字，不经这一类；留着它给「键盘上用笔写字」（见 `penKeyboardInk`）的外层：
+ * 外层只取这一轮的会话 [session]、能不能起笔 [canStart] 与墨色。
+ */
+internal class KeyboardInk(
+    val session: HandwritingInputSession,
+    /** 现在能不能起第一笔（没在打拼音）；起笔以后的笔画不再问它。 */
+    val canStart: () -> Boolean,
+    val inkColor: Color,
+    /** 手指在字母键上写（键上滑动选了「手写」，KeyboardLayout 接）。 */
+    val fingers: Boolean = true,
+    /** 笔在任何键盘上写（「键盘上用笔写字」，KeyboardView 键区外层接，见 penKeyboardInk）；开着时笔迹由外层画，笔不归手指那条路。 */
+    val pen: Boolean = false,
+    /** S Pen 笔迹色（与手写板统一，不再退回手指白/粉墨色）。 */
+    val penColor: Color = inkColor,
+)
+
+/** 「键盘上用笔写字」的外层（见 penKeyboardInk）读当前这一轮键盘手写；没开键盘手写时为 null。 */
+internal val LocalKeyboardInk = staticCompositionLocalOf<KeyboardInk?> { null }
 
 /**
  * 键盘上的手写触摸：在 Initial 阶段观察字母区的触摸（先于按键），判定没说要接管时一律放行。
@@ -264,5 +303,199 @@ internal fun KeyboardHandwritingOverlay(
             style = inkStyle,
             params = inkParams,
         )
+    }
+}
+
+/** 键盘上手写的笔迹，画在键帽上面；不接触摸。 */
+@Composable
+internal fun KeyboardInkOverlay(ink: KeyboardInk, modifier: Modifier = Modifier) {
+    val session = ink.session
+    Canvas(modifier) {
+        if (!session.hasInk) return@Canvas
+        renderStrokes(session.strokes, session.currentStroke, ink.inkColor, transparentPaper = true, penColor = ink.penColor)
+    }
+}
+
+/**
+ * 建一轮键盘上手写（给 [KeyboardInk] 的调用方，如「键盘上用笔写字」）：按当前语言（中/英/日）统一调度识别，
+ * 停顿时间和「边写边识别」跟手写板同一组设置；结果和按键交给 [onRecognition]、[onKey]（同手写板的写法）。
+ */
+@Composable
+internal fun rememberKeyboardInk(
+    sessionKey: Any,
+    canStart: () -> Boolean,
+    inkColor: Color,
+    onNewCharacter: () -> Unit,
+    onRecognition: (List<OverlappedHandwritingRecognizer.Segment>) -> Unit,
+    onPreview: (List<OverlappedHandwritingRecognizer.Segment>) -> Unit,
+    onKey: (String) -> Unit,
+    /** 候选队列末尾还没上屏的那个字（停顿后接着写同一个字，见 HandwritingJoin）。 */
+    pendingTail: () -> OverlappedHandwritingRecognizer.Segment? = { null },
+    fingers: Boolean = true,
+    pen: Boolean = false,
+    penColor: Color = inkColor,
+    language: InputLanguage = InputLanguage.CHINESE,
+): KeyboardInk {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val prefs = LocalKeyboardInputPreferences.current
+    val pauseMs by rememberUpdatedState((prefs.handwritingPauseSeconds * 1000).toLong())
+    val early by rememberUpdatedState(prefs.handwritingRecognizeWhileWriting)
+    val newCharacter by rememberUpdatedState(onNewCharacter)
+    val result by rememberUpdatedState(onRecognition)
+    val preview by rememberUpdatedState(onPreview)
+    val key by rememberUpdatedState(onKey)
+    val start by rememberUpdatedState(canStart)
+    val tail by rememberUpdatedState(pendingTail)
+    val activeLang by rememberUpdatedState(language)
+    val mutex = remember { Mutex() }
+    val session = remember(scope, sessionKey, language) {
+        HandwritingInputSession(scope, { pauseMs },
+            recognize = { strokes ->
+                recognizeForLanguage(context, activeLang, strokes, pauseMs, mutex, if (activeLang == InputLanguage.CHINESE) tail() else null)
+            },
+            onNewCharacter = {
+                // 落笔就先把模型加载上（键盘收起后会卸载），同手写板（11-23）。
+                scope.launch(Dispatchers.IO) {
+                    HandwritingEngine.warmUp(context, activeLang)
+                    if (activeLang == InputLanguage.JAPANESE && com.kingzcheung.xime.handwriting.CyInkJaRecognizer.isAvailable(context)) {
+                        com.kingzcheung.xime.handwriting.CyInkJaRecognizer.ensureLoaded(context)
+                    }
+                    if (activeLang == InputLanguage.ENGLISH && com.kingzcheung.xime.handwriting.FormulaRecognizer.isAvailable(context)) {
+                        com.kingzcheung.xime.handwriting.FormulaRecognizer.ensureLoaded(context)
+                    }
+                }
+                newCharacter()
+            },
+            onRecognition = { result(it) }, onKey = { key(it) },
+            recognizeEarly = { early && activeLang != InputLanguage.ENGLISH }, onPreview = { preview(it) },
+            guard = HandwritingTouchGuard { android.os.SystemClock.uptimeMillis() })
+    }
+    androidx.compose.runtime.DisposableEffect(session) { onDispose { session.clear() } }
+    return remember(session, inkColor, penColor, fingers, pen) { KeyboardInk(session, { start() }, inkColor, fingers, pen, penColor) }
+}
+
+/** 按当前输入语言（中文/英文/日语）统一识别：S Pen 笔写、输入框直接用笔写共用同一管线。 */
+internal suspend fun recognizeForLanguage(
+    context: Context,
+    language: InputLanguage,
+    strokes: List<List<StrokePoint>>,
+    pauseMs: Long,
+    mutex: Mutex,
+    previous: OverlappedHandwritingRecognizer.Segment? = null,
+): List<OverlappedHandwritingRecognizer.Segment> = when (language) {
+    InputLanguage.ENGLISH -> recognizeEnglishInk(context, strokes, pauseMs, mutex)
+    InputLanguage.JAPANESE -> recognizeJapaneseInk(context, strokes, pauseMs, mutex)
+    else -> recognizeChinese(context, strokes, pauseMs, mutex, previous)
+}
+
+internal suspend fun recognizeEnglishInk(
+    context: Context,
+    strokes: List<List<StrokePoint>>,
+    pauseMs: Long,
+    mutex: Mutex,
+): List<OverlappedHandwritingRecognizer.Segment> {
+    val gaps = HandwritingStrokeFx.windowGaps(strokes).map { it * OverlappedHandwritingRecognizer.GAP_SPLIT_MS / pauseMs.coerceAtLeast(1L) }
+    return mutex.withLock {
+        withContext(Dispatchers.Default) {
+            val points = strokes.map { stroke -> stroke.map { it.x to it.y } }
+            if (com.kingzcheung.xime.handwriting.EnglishWordRecognizer.isAvailable(context)) {
+                val chunk = com.kingzcheung.xime.handwriting.EnglishWordSpacing().next(points)
+                val words = com.kingzcheung.xime.handwriting.EnglishWordRecognizer.recognizeWords(context, points, chunk.words)
+                if (words.isNotEmpty()) {
+                    return@withContext listOf(
+                        OverlappedHandwritingRecognizer.Segment(
+                            0, strokes.size,
+                            words.map { (w, s) -> com.kingzcheung.xime.handwriting.HandwritingCandidate(w, s) },
+                        ),
+                    )
+                }
+            }
+            HandwritingEngine.initialize(context, InputLanguage.ENGLISH)
+            OverlappedHandwritingRecognizer(
+                maxSegments = 12, maxStrokesPerSegment = 4, sideBySide = true, lettersApart = true,
+                letterCost = OverlappedHandwritingRecognizer.MODEL_LETTER_COST,
+            ).recognize(points, gaps) { seg, topK ->
+                ensureActive()
+                HandwritingEngine.predict(seg, topK, InputLanguage.ENGLISH)
+            }.segments
+        }
+    }
+}
+
+internal suspend fun recognizeJapaneseInk(
+    context: Context,
+    strokes: List<List<StrokePoint>>,
+    pauseMs: Long,
+    mutex: Mutex,
+): List<OverlappedHandwritingRecognizer.Segment> {
+    val gaps = HandwritingStrokeFx.windowGaps(strokes).map { it * OverlappedHandwritingRecognizer.GAP_SPLIT_MS / pauseMs.coerceAtLeast(1L) }
+    return mutex.withLock {
+        withContext(Dispatchers.Default) {
+            val points = strokes.map { stroke -> stroke.map { it.x to it.y } }
+            OverlappedHandwritingRecognizer(maxSegments = 12, japaneseSideBySide = true).recognize(points, gaps) { seg, k ->
+                ensureActive()
+                com.kingzcheung.xime.handwriting.HandwritingTemplates.recognize(
+                    context, com.kingzcheung.xime.handwriting.HandwritingTemplates.Script.KANA, seg, k, remember = false,
+                ).map { (text, score) ->
+                    com.kingzcheung.xime.handwriting.HandwritingCandidate(text, (2f * score - 1f).coerceAtLeast(0.0001f))
+                }
+            }.segments
+        }
+    }
+}
+
+/** 中文叠写识别（输入框上用笔写；含 CyInk-Zh 与中英混写兜底）。 */
+internal suspend fun recognizeChinese(
+    context: Context, strokes: List<List<StrokePoint>>, pauseMs: Long, mutex: Mutex,
+    previous: OverlappedHandwritingRecognizer.Segment? = null,
+): List<OverlappedHandwritingRecognizer.Segment> {
+    val gaps = HandwritingStrokeFx.windowGaps(strokes).map { it * OverlappedHandwritingRecognizer.GAP_SPLIT_MS / pauseMs.coerceAtLeast(1L) }
+    return mutex.withLock {
+        withContext(Dispatchers.Default) {
+            HandwritingEngine.initialize(context, InputLanguage.CHINESE)
+            val points = strokes.map { stroke -> stroke.map { it.x to it.y } }
+            val useCyInkZh = com.kingzcheung.xime.handwriting.CyInkZhRecognizer.isAvailable(context)
+            if (useCyInkZh) {
+                val rawSegments = com.kingzcheung.xime.handwriting.CyInkZhRecognizer.recognizeUnified(
+                    context = context,
+                    strokes = points,
+                    topK = 10,
+                    filter = { cands ->
+                        com.kingzcheung.xime.settings.CharacterSwitchLists.withoutHidden(context, cands) { it.char }
+                    },
+                    checkActive = { ensureActive() },
+                )
+                val segments = com.kingzcheung.xime.handwriting.EnglishWordRecognizer.maybeRescueMixedChinese(context, points, rawSegments)
+                val firstText = segments.firstOrNull()?.candidates?.firstOrNull()?.char.orEmpty()
+                val isSingleHan = firstText.length == 1 && com.kingzcheung.xime.handwriting.HandwritingCandidatePolicy.isHanCharacter(firstText)
+                val joinTail = if (isSingleHan) previous else null
+                return@withContext com.kingzcheung.xime.handwriting.HandwritingJoin.join(
+                    joinTail, points,
+                    com.kingzcheung.xime.handwriting.HandwritingParts.suggest(context, segments),
+                    OverlappedHandwritingRecognizer.DEFAULT_MAX_STROKES_PER_SEGMENT,
+                ) { ink ->
+                    ensureActive()
+                    com.kingzcheung.xime.settings.CharacterSwitchLists.withoutHidden(
+                        context,
+                        com.kingzcheung.xime.handwriting.CyInkZhRecognizer.recognizeSingle(context, ink, 8),
+                    ) { it.char }
+                }
+            }
+            fun predict(seg: List<List<Pair<Float, Float>>>, topK: Int): List<com.kingzcheung.xime.handwriting.HandwritingCandidate> {
+                ensureActive()
+                return com.kingzcheung.xime.settings.CharacterSwitchLists.withoutHidden(context,
+                    HandwritingEngine.predict(seg, topK, InputLanguage.CHINESE)) { it.char }
+            }
+            val rawSegments = OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
+                .recognize(points, gaps, predictFn = { seg, topK -> predict(seg, topK) }).segments
+            val segments = com.kingzcheung.xime.handwriting.EnglishWordRecognizer.maybeRescueMixedChinese(context, points, rawSegments)
+            val firstText = segments.firstOrNull()?.candidates?.firstOrNull()?.char.orEmpty()
+            val isSingleHan = firstText.length == 1 && com.kingzcheung.xime.handwriting.HandwritingCandidatePolicy.isHanCharacter(firstText)
+            com.kingzcheung.xime.handwriting.HandwritingJoin.join(
+                if (isSingleHan) previous else null, points, segments,
+                OverlappedHandwritingRecognizer.DEFAULT_MAX_STROKES_PER_SEGMENT,
+            ) { predict(it, 8) }
+        }
     }
 }

@@ -54,6 +54,7 @@ internal class ImeGlassBlurWindow(
     private var disposed = false
     private var blurRadiusPx = 0
     private var cornerRadiusPx = 0f
+    private var cornerRadiiPx: FloatArray? = null
     private var region: Rect? = null
     private var regionMeasuredAt: IntOffset? = null
     private var dialog: Dialog? = null
@@ -63,6 +64,7 @@ internal class ImeGlassBlurWindow(
     private var appliedRegion: Rect? = null
     private var appliedBlurRadius = -1
     private var appliedCornerRadius = -1f
+    private var appliedCornerRadii: FloatArray? = null
     private var appliedSamsungBlur = false
     private var opacity = 1f
     private var appliedOpacity = -1f
@@ -73,6 +75,8 @@ internal class ImeGlassBlurWindow(
     private var registeringAvailability = false
     private var availabilityRegistrationFailed = false
     private var blurAvailable = false
+    /** 键盘收着：窗口留着、内容设成 GONE（系统收回它的画面缓冲），下次弹出直接用，不再整个重建。 */
+    private var parked = false
 
     private val parentAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = refresh()
@@ -98,15 +102,23 @@ internal class ImeGlassBlurWindow(
         refresh()
     }
 
-    /** Radius values are physical pixels; the window API supports a uniform corner radius. */
-    fun configure(enabled: Boolean, blurRadiusPx: Int, cornerRadiusPx: Float = 0f) {
+    /**
+     * Radius values are physical pixels. When [cornerRadiiPx] (8 floats: `[tl,tl, tr,tr, br,br, bl,bl]`)
+     * is supplied, the outline clips each corner independently (e.g. square bottom corners flush with CandidateBar).
+     */
+    fun configure(enabled: Boolean, blurRadiusPx: Int, cornerRadiusPx: Float = 0f, cornerRadiiPx: FloatArray? = null) {
         val radius = blurRadiusPx.coerceAtLeast(0)
         val corner = cornerRadiusPx.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
-        if (this.enabled == enabled && this.blurRadiusPx == radius && this.cornerRadiusPx == corner) return
+        val radii = cornerRadiiPx?.takeIf { it.size == 8 }?.let { src ->
+            FloatArray(8) { i -> src[i].takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f }
+        }
+        if (this.enabled == enabled && this.blurRadiusPx == radius && this.cornerRadiusPx == corner &&
+            this.cornerRadiiPx.contentEquals(radii)) return
         if (this.enabled != enabled) failedToken = null
         this.enabled = enabled
         this.blurRadiusPx = radius
         this.cornerRadiusPx = corner
+        this.cornerRadiiPx = radii
         refresh()
     }
 
@@ -126,10 +138,17 @@ internal class ImeGlassBlurWindow(
 
     /** Call after a parent-window replacement or show; repeated unchanged calls do no relayout. */
     fun refresh() {
-        if (disposed || !AndroidPlatform.windowBlur || !enabled || !visible || blurRadiusPx == 0) {
+        if (disposed || !AndroidPlatform.windowBlur || !enabled || blurRadiusPx == 0) {
             stopObservingAvailability()
             observeParent(null)
             removeWindow()
+            return
+        }
+        if (!visible) {
+            // 12-13 平板实测：每次收起都拆掉、弹出再新建这块窗口（Dialog、DecorView、画面队列全来一遍），
+            // 30 分钟切 120 次应用，每次切换 CyIME 约 145 ms CPU，另外每次多出约 1.6 MB 大对象垃圾。
+            // 只藏不拆：同一个输入法窗口下次弹出接着用；输入法窗口换了、被拆了（下面的 detach 监听）才真拆。
+            park()
             return
         }
         observeAvailability()
@@ -159,7 +178,12 @@ internal class ImeGlassBlurWindow(
                 dialog = it
                 boundToken = token
             }
-            updateWindow(current.window ?: return, bounds)
+            val window = current.window ?: return
+            updateWindow(window, bounds)
+            if (parked) {
+                window.decorView.visibility = View.VISIBLE
+                parked = false
+            }
             if (!current.isShowing) {
                 current.show()
                 FileLogger.i(TAG, "Keyboard blur child shown: role=$role, parentBounds=${bounds.toShortString()}, radius=$blurRadiusPx")
@@ -169,6 +193,20 @@ internal class ImeGlassBlurWindow(
             removeWindow()
             FileLogger.w(TAG, "Keyboard blur unavailable; retaining live transparency", error)
         }
+    }
+
+    /** 收起时把窗口藏起来（不拆）。没有窗口、或它属于已经没了的输入法窗口时照旧拆掉。 */
+    private fun park() {
+        val current = dialog ?: return
+        val parent = parentDecor()
+        if (parent == null || !parent.isAttachedToWindow || parent.windowToken != boundToken) {
+            removeWindow()
+            return
+        }
+        if (parked) return
+        observeParent(parent)
+        current.window?.decorView?.visibility = View.GONE
+        parked = true
     }
 
     fun dispose() {
@@ -296,21 +334,35 @@ internal class ImeGlassBlurWindow(
             window.attributes = window.attributes.apply { alpha = opacity }
             appliedOpacity = opacity
         }
-        val corner = cornerRadiusPx.coerceAtMost(minOf(bounds.width(), bounds.height()) / 2f)
-        val cornerChanged = appliedCornerRadius != corner
-        if (cornerChanged) {
-            background?.cornerRadius = corner
-            window.decorView.invalidateOutline()
-            appliedCornerRadius = corner
-        }
+        val maxCorner = minOf(bounds.width(), bounds.height()) / 2f
+        val corner = cornerRadiusPx.coerceAtMost(maxCorner)
+        val clampedRadii = cornerRadiiPx?.let { src -> FloatArray(8) { i -> src[i].coerceAtMost(maxCorner) } }
         val useSamsung = !blurAvailable && SamsungWindowBlur.usableFor(context)
+        val effectiveCorner = if (useSamsung) corner else aospBlurCornerRadius(corner, clampedRadii)
+        val effectiveRadii = if (useSamsung) clampedRadii else null
+        val cornerChanged = appliedCornerRadius != effectiveCorner || !appliedCornerRadii.contentEquals(effectiveRadii)
+        if (cornerChanged) {
+            if (effectiveRadii != null) {
+                background?.cornerRadii = effectiveRadii
+            } else {
+                // Standard Android Window.setBackgroundBlurRadius reads Outline.getRadius() from
+                // DecorView's background drawable. GradientDrawable.cornerRadii puts Outline into
+                // MODE_PATH (getRadius() == -1), causing DecorView to drop blur corners to 0 (sharp
+                // rectangle). Assigning uniform cornerRadius clears mRadiusArray and keeps MODE_ROUND_RECT.
+                background?.cornerRadius = effectiveCorner
+            }
+            window.decorView.invalidateOutline()
+            window.decorView.invalidate()
+            appliedCornerRadius = effectiveCorner
+            appliedCornerRadii = effectiveRadii
+        }
         if (appliedBlurRadius != blurRadiusPx || appliedSamsungBlur != useSamsung ||
             (useSamsung && cornerChanged)) {
             // DecorView itself listens for cross-window blur availability changes and switches
             // to radius zero when the device disables blur, preserving the transparent fallback.
             if (useSamsung) {
                 window.setBackgroundBlurRadius(0)
-                check(SamsungWindowBlur.apply(window.decorView, blurRadiusPx, corner)) { "One UI window blur rejected" }
+                check(SamsungWindowBlur.apply(window.decorView, blurRadiusPx, corner, clampedRadii)) { "One UI window blur rejected" }
             } else {
                 if (appliedSamsungBlur) SamsungWindowBlur.clear(window.decorView)
                 window.setBackgroundBlurRadius(blurRadiusPx)
@@ -328,7 +380,9 @@ internal class ImeGlassBlurWindow(
         appliedRegion = null
         appliedBlurRadius = -1
         appliedCornerRadius = -1f
+        appliedCornerRadii = null
         appliedOpacity = -1f
+        parked = false
         if (previous != null) {
             if (appliedSamsungBlur) previous.window?.decorView?.let(SamsungWindowBlur::clear)
             try {
@@ -353,3 +407,60 @@ internal class ImeGlassBlurWindow(
 /** How far the measuring view moved inside the IME window since the region was measured. */
 internal fun blurAnchorShift(measuredAt: IntOffset?, now: IntOffset?): IntOffset =
     if (measuredAt == null || now == null) IntOffset.Zero else now - measuredAt
+
+/**
+ * Uniform corner radius for Android's standard `Window.setBackgroundBlurRadius`, which only reads
+ * `Outline.MODE_ROUND_RECT` (`GradientDrawable.cornerRadius`). Using the maximum requested corner
+ * radius ensures blur never leaks past any rounded keyboard corner as a sharp rectangle (#1053).
+ */
+internal fun aospBlurCornerRadius(cornerRadiusPx: Float, cornerRadiiPx: FloatArray?): Float {
+    if (cornerRadiiPx == null || cornerRadiiPx.size < 8) {
+        return cornerRadiusPx.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+    }
+    var maxRadius = 0f
+    for (i in 0 until 8) {
+        val v = cornerRadiiPx[i]
+        if (v.isFinite() && v > maxRadius) maxRadius = v
+    }
+    return maxRadius
+}
+
+/**
+ * When a fixed keyboard has square bottom corners and sits flush above an equal-width navigation
+ * strip, merging both into one blur rect removes the separate bottom blur layer and boundary seam.
+ */
+internal fun mergeFlushNavigationBlur(
+    card: Rect,
+    cardOrigin: IntOffset?,
+    nav: Rect?,
+    navOrigin: IntOffset?,
+): Rect? {
+    if (nav == null || nav.isEmpty || card.isEmpty) return null
+    val merged = mergeFlushNavigationBlur(
+        androidx.compose.ui.unit.IntRect(card.left, card.top, card.right, card.bottom),
+        cardOrigin,
+        androidx.compose.ui.unit.IntRect(nav.left, nav.top, nav.right, nav.bottom),
+        navOrigin,
+    ) ?: return null
+    return Rect(merged.left, merged.top, merged.right, merged.bottom)
+}
+
+internal fun mergeFlushNavigationBlur(
+    card: androidx.compose.ui.unit.IntRect,
+    cardOrigin: IntOffset?,
+    nav: androidx.compose.ui.unit.IntRect?,
+    navOrigin: IntOffset?,
+): androidx.compose.ui.unit.IntRect? {
+    if (nav == null || nav.isEmpty || card.isEmpty) return null
+    val shift = blurAnchorShift(navOrigin, cardOrigin)
+    val navLeft = nav.left + shift.x
+    val navTop = nav.top + shift.y
+    val navRight = nav.right + shift.x
+    val navBottom = nav.bottom + shift.y
+    if (kotlin.math.abs(navLeft - card.left) > 2 ||
+        kotlin.math.abs(navRight - card.right) > 2 ||
+        kotlin.math.abs(navTop - card.bottom) > 2 ||
+        navBottom <= card.bottom
+    ) return null
+    return androidx.compose.ui.unit.IntRect(card.left, card.top, card.right, navBottom)
+}

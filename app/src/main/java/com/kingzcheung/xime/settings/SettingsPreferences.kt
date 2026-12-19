@@ -70,7 +70,7 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_PAIRED_SYMBOLS, enabled).apply()
     }
 
-    /** 数字后输入「。」「，」「、」先上半角 . ,，后续非数字再改回全角；默认开，关掉时原样上屏且按一次退格仍可转半角。 */
+    /** 数字后输入「。」「，」「：」（日语含「、」）先上半角 . , :，后续非数字再改回全角；默认开，关掉时原样上屏且按一次退格仍可转半角。 */
     const val KEY_DIGIT_SMART_PUNCTUATION = "digit_smart_punctuation"
     fun isDigitSmartPunctuationEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_DIGIT_SMART_PUNCTUATION, true)
@@ -161,12 +161,13 @@ object SettingsPreferences {
     const val KEY_STT_ENABLED = "stt_enabled"
     const val KEY_STT_ONLINE_PLUGIN_ID = "stt_online_plugin_id"
     const val KEY_STT_USE_LOCAL = "stt_use_local"
+    const val KEY_STT_ONLINE_CORRECTION = "stt_online_correction"
+    const val KEY_STT_ONLINE_CORRECTION_TIMEOUT_MS = "stt_online_correction_timeout_ms"
     const val KEY_STT_KEEP_ENGINE_ALIVE = "stt_keep_engine_alive"
     const val KEY_STT_REFINER_IDLE_MINUTES = "stt_refiner_idle_minutes"
     const val KEY_STT_ENGINE_IDLE_MINUTES = "stt_engine_idle_minutes"
     const val KEY_STT_DEBUG_RECORD = "stt_debug_record"
     const val KEY_STT_WHOLE_SENTENCE = "stt_whole_sentence"
-    const val KEY_STT_WHOLE_FINALIZER = "stt_whole_finalizer"
     const val KEY_STT_AUTO_PUNCTUATION = "stt_auto_punctuation"
     const val KEY_STT_PUNCTUATION_COMMA = "stt_punctuation_comma"
     const val KEY_STT_PUNCTUATION_PERIOD = "stt_punctuation_period"
@@ -205,6 +206,19 @@ object SettingsPreferences {
     fun setAutoNumberKeyboardEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_AUTO_NUMBER_KEYBOARD, enabled).apply()
     }
+
+    const val KEY_KEYBOARD_PAGE_MEMORY = "keyboard_page_memory"
+
+    /**
+     * 「记住上次停在的数字/符号页」（群友 12-13）：收起时停在数字键盘或符号页，下次在同一个应用里打开还在那页。
+     * 默认关：#334 有人要的正相反（手动切的数字页收起就复位），关着时照 #334。
+     */
+    fun isKeyboardPageMemoryEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_KEYBOARD_PAGE_MEMORY, false)
+
+    fun setKeyboardPageMemoryEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_KEYBOARD_PAGE_MEMORY, enabled).apply()
+    }
     
     const val KEY_SPLIT_KEYBOARD = "split_keyboard_enabled"
 
@@ -215,9 +229,17 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_KEYBOARD, enabled).apply()
     }
 
-    /** 这块屏幕上分体键盘是否真的分开：「分体键盘」开着，且屏幕够宽；屏幕太窄时用完整键盘，存着的开关不改。 */
-    fun isSplitKeyboardShown(context: Context, screenWidthDp: Int = context.resources.configuration.screenWidthDp): Boolean =
-        isSplitKeyboardEnabled(context) && com.kingzcheung.xime.ui.keyboard.SplitKeyboardGeometry.fitsScreen(screenWidthDp)
+    /**
+     * 这块屏幕上分体键盘是否真的分开：「分体键盘」开着，且不是竖屏（折叠屏展开跨竖折痕除外）、屏幕够宽；
+     * 不分时用完整键盘，存着的开关不改。规则见 SplitKeyboardGeometry.fitsScreen。
+     */
+    fun isSplitKeyboardShown(
+        context: Context,
+        screenWidthDp: Int = context.resources.configuration.screenWidthDp,
+        screenHeightDp: Int = context.resources.configuration.screenHeightDp,
+        smallestWidthDp: Int = context.resources.configuration.smallestScreenWidthDp,
+    ): Boolean = isSplitKeyboardEnabled(context) && com.kingzcheung.xime.ui.keyboard.SplitKeyboardGeometry.fitsScreen(
+        screenWidthDp, screenHeightDp, smallestWidthDp, com.kingzcheung.xime.ui.keyboard.KeyboardFoldState.fold)
 
     const val KEY_SPLIT_RIGHT_G = "split_keyboard_right_g"
 
@@ -325,6 +347,24 @@ object SettingsPreferences {
         }.apply()
     }
 
+    const val KEY_SPLIT_OUTER_PORTRAIT = "split_outer_dp_portrait"
+    const val KEY_SPLIT_OUTER_LANDSCAPE = "split_outer_dp_landscape"
+
+    /**
+     * 分体两半外侧边离键盘边多远（dp，两边一样，横竖屏各一份；12-07 群友：外侧留白怎么调都去不掉）。
+     * 没调过返回 null：平常贴边，折叠屏内屏两半居中在折痕两边。调成 0 也要记住（就是贴边），所以 0 不当作没调过。
+     */
+    fun getSplitOuterDp(context: Context, landscape: Boolean): Float? =
+        getPrefs(context).getFloat(if (landscape) KEY_SPLIT_OUTER_LANDSCAPE else KEY_SPLIT_OUTER_PORTRAIT, -1f)
+            .takeIf { it.isFinite() && it >= 0f }
+
+    fun setSplitOuterDp(context: Context, landscape: Boolean, dp: Float?) {
+        val key = if (landscape) KEY_SPLIT_OUTER_LANDSCAPE else KEY_SPLIT_OUTER_PORTRAIT
+        getPrefs(context).edit().apply {
+            if (dp == null || !dp.isFinite() || dp < 0f) remove(key) else putFloat(key, dp)
+        }.apply()
+    }
+
     
     private const val KEY_KEYBOARD_HEIGHT_DP = "keyboard_height_dp"
     private const val KEY_KEYBOARD_HEIGHT_DP_LANDSCAPE = "keyboard_height_dp_landscape"
@@ -386,6 +426,12 @@ object SettingsPreferences {
         com.kingzcheung.xime.keyboard.ToolbarButton.LAYOUT_GESTURES.forEach {
             insertMenuItemOnce(context, toolbar, it.id, "quick_actions_${it.id}_inserted")
         }
+        // 深色模式（12-08）：已保存过的菜单也放进去一次，紧跟玻璃；之后拿掉就不再放回。
+        insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.DAY_NIGHT.id,
+            "quick_actions_day_night_inserted", com.kingzcheung.xime.keyboard.ToolbarButton.GLASS.id)
+        // 单手模式（12-12 加回）：12-11 版拿掉过这一项，已保存过的菜单再放回一次，紧跟悬浮；之后拿掉就不再放回。
+        insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.ONE_HANDED.id,
+            "quick_actions_one_handed_restored_1212", com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING.id)
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
@@ -415,22 +461,27 @@ object SettingsPreferences {
     }
 
     /**
-     * 打开：底部还是空的就先放几个（[QuickActionLayout.seedBottom]，已在工具栏上的不抢）。
-     * 关掉：那几个按钮放回菜单「排列」前面，底部清空，不会有按钮从此找不到。
+     * 打开：先恢复上次记住的底部按钮（自动与当前工具栏/菜单去重）；从未排过且为空时再放默认几个（[QuickActionLayout.seedBottom]，
+     * 已在工具栏上的不抢）。
+     * 关掉：那几个按钮放回菜单「排列」前面，同时原样保留 [KEY_BOTTOM_ROW_BUTTONS]，再次打开时可还原。
      */
     fun setBottomRowEnabled(context: Context, enabled: Boolean) {
-        val layout = com.kingzcheung.xime.keyboard.QuickActionLayout(getToolbarButtons(context), getMenuButtons(context),
-            savedBottomButtons(context))
-        val next = if (enabled) {
-            if (layout.bottom.isNotEmpty()) layout
-            else com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(layout.toolbar, layout.menu,
-                com.kingzcheung.xime.keyboard.QuickActionLayout.seedBottom(layout.toolbar))
-        } else com.kingzcheung.xime.keyboard.QuickActionLayout.withoutBottom(layout)
-        getPrefs(context).edit()
-            .putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
-            .putString(KEY_BOTTOM_ROW_BUTTONS, next.bottom.joinToString(","))
-            .putBoolean(KEY_BOTTOM_ROW_ENABLED, enabled)
-            .apply()
+        val toolbar = getToolbarButtons(context)
+        val menu = getMenuButtons(context)
+        val savedBottom = savedBottomButtons(context)
+        val layout = com.kingzcheung.xime.keyboard.QuickActionLayout(toolbar, menu, savedBottom)
+        val editor = getPrefs(context).edit().putBoolean(KEY_BOTTOM_ROW_ENABLED, enabled)
+        if (enabled) {
+            val targetBottom = if (savedBottom.isNotEmpty()) savedBottom
+                else com.kingzcheung.xime.keyboard.QuickActionLayout.seedBottom(toolbar)
+            val next = com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu, targetBottom)
+            editor.putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
+            editor.putString(KEY_BOTTOM_ROW_BUTTONS, next.bottom.joinToString(","))
+        } else {
+            val next = com.kingzcheung.xime.keyboard.QuickActionLayout.withoutBottom(layout)
+            editor.putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
+        }
+        editor.apply()
     }
 
     /**
@@ -516,8 +567,7 @@ object SettingsPreferences {
         }
         editor.apply()
         if (caption) com.kingzcheung.xime.ui.caption.CaptionPlugin.sync(context)
-        // 日语插件：卸载就关掉日语、删掉下载的日语词库和引擎（学习记录留着）。
-        if (pluginId == JapanesePlugin.ID) JapanesePlugin.onUninstalled(context)
+        if (pluginId == com.kingzcheung.xime.transcribe.TranscribePlugin.ID) com.kingzcheung.xime.transcribe.TranscribePlugin.onUninstalled(context)
     }
 
     /** 插件按钮现在在哪：设置里「用法」那一行照这个写。 */
@@ -529,11 +579,13 @@ object SettingsPreferences {
     }
 
     fun setQuickActions(context: Context, layout: com.kingzcheung.xime.keyboard.QuickActionLayout) {
-        getPrefs(context).edit()
+        val editor = getPrefs(context).edit()
             .putString(KEY_TOOLBAR_BUTTONS, com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(layout.toolbar).joinToString(","))
             .putString(KEY_MENU_BUTTONS, layout.menu.joinToString(","))
-            .putString(KEY_BOTTOM_ROW_BUTTONS, layout.bottom.joinToString(","))
-            .apply()
+        if (isBottomRowEnabled(context)) {
+            editor.putString(KEY_BOTTOM_ROW_BUTTONS, layout.bottom.joinToString(","))
+        }
+        editor.apply()
     }
 
     const val KEY_INCOGNITO = "incognito_mode"
@@ -969,6 +1021,9 @@ object SettingsPreferences {
     }
 
     private fun getPrefs(context: Context): SharedPreferences {
+        if (!com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(context) && !context.isDeviceProtectedStorage) {
+            return com.kingzcheung.xime.platform.DirectBoot.lockedEmptyPreferences
+        }
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
     
@@ -1176,7 +1231,7 @@ object SettingsPreferences {
     }
 
     fun getVibrationPressDuration(context: Context): Int {
-        return getPrefs(context).getInt(KEY_VIBRATION_PRESS_DURATION, 0)
+        return VibrationStrength.safeDuration(getPrefs(context).getInt(KEY_VIBRATION_PRESS_DURATION, 0))
     }
 
     fun setVibrationPressDuration(context: Context, duration: Int) {
@@ -1184,7 +1239,7 @@ object SettingsPreferences {
     }
 
     fun getVibrationLongPressDuration(context: Context): Int {
-        return getPrefs(context).getInt(KEY_VIBRATION_LONG_PRESS_DURATION, 0)
+        return VibrationStrength.safeDuration(getPrefs(context).getInt(KEY_VIBRATION_LONG_PRESS_DURATION, 0))
     }
 
     fun setVibrationLongPressDuration(context: Context, duration: Int) {
@@ -1192,7 +1247,7 @@ object SettingsPreferences {
     }
 
     fun getVibrationPressAmplitude(context: Context): Int {
-        return getPrefs(context).getInt(KEY_VIBRATION_PRESS_AMPLITUDE, 0)
+        return VibrationStrength.safeAmplitude(getPrefs(context).getInt(KEY_VIBRATION_PRESS_AMPLITUDE, 0))
     }
 
     fun setVibrationPressAmplitude(context: Context, amplitude: Int) {
@@ -1200,7 +1255,7 @@ object SettingsPreferences {
     }
 
     fun getVibrationLongPressAmplitude(context: Context): Int {
-        return getPrefs(context).getInt(KEY_VIBRATION_LONG_PRESS_AMPLITUDE, 0)
+        return VibrationStrength.safeAmplitude(getPrefs(context).getInt(KEY_VIBRATION_LONG_PRESS_AMPLITUDE, 0))
     }
 
     fun setVibrationLongPressAmplitude(context: Context, amplitude: Int) {
@@ -1289,12 +1344,19 @@ object SettingsPreferences {
         return com.kingzcheung.xime.plugin.core.config.PluginEnablementStore.isEnabled(context, pluginId, installed?.enabled ?: true)
     }
 
+    fun isTranscribeActive(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_TRANSCRIBE_ACTIVE, false)
+
+    fun setTranscribeActive(context: Context, active: Boolean) =
+        getPrefs(context).edit().putBoolean(KEY_TRANSCRIBE_ACTIVE, active).apply()
+
+    private const val KEY_TRANSCRIBE_ACTIVE = "transcribe_plugin_active"
+
     fun setPluginEnabled(context: Context, pluginId: String, enabled: Boolean) {
         com.kingzcheung.xime.plugin.core.config.PluginEnablementStore.setEnabled(context, pluginId, enabled)
         // 字幕插件：开关一拨，键盘菜单、下拉快捷开关、桌面图标、设置里的字幕跟着出现或收起。
         if (pluginId == com.kingzcheung.xime.ui.caption.CaptionPlugin.ID) com.kingzcheung.xime.ui.caption.CaptionPlugin.sync(context)
-        // 日语插件：开关一拨，日语跟着打开（缺的词库开始下载）或从语言切换里拿掉。
-        if (pluginId == JapanesePlugin.ID) JapanesePlugin.sync(context)
+        if (pluginId == com.kingzcheung.xime.transcribe.TranscribePlugin.ID) com.kingzcheung.xime.transcribe.TranscribePlugin.sync(context)
         // 通讯录插件：关掉立刻丢掉内存里的通讯录，打开（已授权）就后台读入。
         if (com.kingzcheung.xime.contacts.ContactSuggestions.isContactsPlugin(pluginId)) {
             val app = context.applicationContext
@@ -1465,6 +1527,29 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_STT_USE_LOCAL, useLocal).apply()
     }
 
+    /** 混合语音（#919）：本地识别定稿后是否调用在线模型做受限文本校正。默认关闭。 */
+    fun isSttOnlineCorrection(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_STT_ONLINE_CORRECTION, false)
+
+    fun setSttOnlineCorrection(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_STT_ONLINE_CORRECTION, enabled).apply()
+    }
+
+    /** 在线文本校正等待预算（毫秒）：默认 600ms，可选 200 / 600 / 1000ms。 */
+    fun getSttOnlineCorrectionTimeoutMs(context: Context): Int {
+        val raw = getPrefs(context).getInt(
+            KEY_STT_ONLINE_CORRECTION_TIMEOUT_MS,
+            com.kingzcheung.xime.speech.VoiceTextCorrectionApi.DEFAULT_TIMEOUT_MS,
+        )
+        return if (raw <= 0) com.kingzcheung.xime.speech.VoiceTextCorrectionApi.DEFAULT_TIMEOUT_MS
+        else com.kingzcheung.xime.speech.VoiceTextCorrectionApi.clampTimeoutMs(raw)
+    }
+
+    fun setSttOnlineCorrectionTimeoutMs(context: Context, timeoutMs: Int) {
+        val clamped = com.kingzcheung.xime.speech.VoiceTextCorrectionApi.clampTimeoutMs(timeoutMs)
+        getPrefs(context).edit().putInt(KEY_STT_ONLINE_CORRECTION_TIMEOUT_MS, clamped).apply()
+    }
+
     /**
      * 语音结束后是否保持识别引擎常驻（不随会话结束销毁）。
      * 开启后闲置一段时间再使用无需重新加载引擎，"开始聆听"响应快。
@@ -1518,22 +1603,26 @@ object SettingsPreferences {
      * 整句定稿：在真停顿或结束时校正一整句，结束时整段重识别。默认开：平板实测说完 30 秒的话
      * 约 1.2–1.4 秒出定稿（2026-10-30，SenseVoice / X-ASR，sherpa-onnx 1.13.8 两线程）。
      */
+    /** 整句定稿：调度器把 X-ASR 排为最后一步时必须开（X-ASR 只在这条路上用）；否则照旧（默认开，带模型标点）。 */
     fun isSttWholeSentence(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, true)
+        // 先看开关：说话中每出一次预览都会问到这里，查调度表要逐个看模型文件在不在，只在关掉时才查。
+        if (getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, true)) return true
+        return getSttWholeFinalizer(context) == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
     }
+
+    /** 同上，定稿模型已经查过时用它（[getSttWholeFinalizer] 要查调度表、看模型文件，一次开始说话只查一遍）。 */
+    fun isSttWholeSentence(context: Context, finalizer: String): Boolean =
+        getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, true) || finalizer == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
 
     fun setSttWholeSentence(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_WHOLE_SENTENCE, enabled).apply()
     }
 
-    /** 整句定稿用哪个模型：SenseVoice 或 X-ASR（X-ASR 下载了才有得选）；没选过时见 [SpeechModelSelection.DEFAULT_WHOLE_FINALIZER]。 */
+    /** 整句定稿用哪个模型：调度器按已下载的模型和实测定（[com.kingzcheung.xime.speech.AsrModelManager.plannedFinalizer]），不再手选。 */
     fun getSttWholeFinalizer(context: Context): String =
-        com.kingzcheung.xime.speech.SpeechModelSelection.wholeFinalizer(getPrefs(context).getString(KEY_STT_WHOLE_FINALIZER, null))
+        runCatching { com.kingzcheung.xime.speech.AsrModelManager(context).plannedFinalizer() }
+            .getOrDefault(com.kingzcheung.xime.speech.SpeechModelSelection.DEFAULT_WHOLE_FINALIZER)
 
-    fun setSttWholeFinalizer(context: Context, model: String) {
-        getPrefs(context).edit().putString(KEY_STT_WHOLE_FINALIZER,
-            com.kingzcheung.xime.speech.SpeechModelSelection.wholeFinalizer(model)).apply()
-    }
 
     /**
      * 语音自动加标点：保留识别结果自带的标点（本地整句定稿的模型标点，以及内置在线接口返回的原文标点）。
@@ -1698,6 +1787,14 @@ object SettingsPreferences {
         getPrefs(context).edit().putString("plugin_net_pending_$pluginId", "").apply()
     }
     
+    /**
+     * 字母键上除了字母还有没有别的字（上角标、下角标、双拼键位提示）。都关着时键帽只放一个字母，
+     * 没调过高度的键盘按 [com.kingzcheung.xime.ui.keyboard.KeyboardRowFit] 把行高收起来（他 12-07）。
+     */
+    fun keyHintsShown(context: Context): Boolean =
+        isSwipeUpHintsEnabled(context) || isSwipeDownHintsEnabled(context) ||
+            getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, false)
+
     fun isSwipeUpHintsEnabled(context: Context): Boolean {
         return getPrefs(context).getBoolean(KEY_SWIPE_UP_HINTS_ENABLED, true)
     }
@@ -1773,7 +1870,9 @@ object SettingsPreferences {
 
     fun getDefaultKeyboardHeightDp(context: Context, isLandscape: Boolean = false): Int {
         val config = context.resources.configuration
-        if (!isLandscape) return maxOf(config.screenWidthDp, config.screenHeightDp) * DEFAULT_KEYBOARD_HEIGHT_PERCENT / 100
+        if (!isLandscape) return com.kingzcheung.xime.ui.keyboard.KeyboardRowFit.defaultPortraitHeight(
+            maxOf(config.screenWidthDp, config.screenHeightDp) * DEFAULT_KEYBOARD_HEIGHT_PERCENT / 100,
+            keyHintsShown(context))
         // 横屏以竖屏高度（长边）为基数：横屏短边随宽高比/系统栏波动大，
         // 长边是设备稳定值，且与悬浮模式 fallback（portraitScreenHeightDp × 百分比）语义一致
         val portraitHeightDp = maxOf(config.screenWidthDp, config.screenHeightDp)
@@ -1999,17 +2098,53 @@ object SettingsPreferences {
     private const val KEY_FLOATING_WIDTH_DP = "floating_width_dp"
     private const val KEY_FLOATING_WIDTH_DP_LANDSCAPE = "floating_width_dp_landscape"
     private const val KEY_KEYBOARD_OPACITY = "keyboard_opacity"
+    private const val KEY_FLOATING_KEYBOARD_OPACITY = "floating_keyboard_opacity"
 
-    fun getKeyboardOpacity(context: Context): Float {
-        val landscape = context.resources.configuration.screenWidthDp > context.resources.configuration.screenHeightDp
+    /** 每个方向、每种模式（固定/悬浮）各存一份透明度的键；固定沿用老键名 keyboard_opacity。 */
+    fun keyboardOpacityKey(floating: Boolean, isLandscape: Boolean): String =
+        (if (floating) KEY_FLOATING_KEYBOARD_OPACITY else KEY_KEYBOARD_OPACITY) + if (isLandscape) "_landscape" else ""
+
+    /**
+     * 键盘透明度：固定、悬浮各记各的，切换模式只换成那种模式自己存的值，谁都不改写（12-14：设成多少就一直是多少）。
+     * 以前两种模式共用一份，切回固定时把它写回 100%（连悬浮的设定也丢了）；老数据只有一份时，
+     * 它属于当时存着的模式，另一种按以前切过去的效果算 100%，第一次读写时分开存，之后互不影响。
+     */
+    fun getKeyboardOpacity(context: Context, floating: Boolean, isLandscape: Boolean): Float {
         // 横屏新装和竖屏一样固定、不透明（用户 10-31）。早先版本第一次横屏时写入了半透明悬浮（landscape_layout_v2），
         // 写过的人保留原值；没写过的按这里的默认。
-        return getPrefs(context).getFloat(if (landscape) "keyboard_opacity_landscape" else KEY_KEYBOARD_OPACITY, 1f).coerceIn(0.3f, 1f)
+        val prefs = getPrefs(context)
+        splitLegacyKeyboardOpacity(prefs, isLandscape)
+        return prefs.getFloat(keyboardOpacityKey(floating, isLandscape), 1f).coerceIn(0.3f, 1f)
+    }
+
+    fun setKeyboardOpacity(context: Context, floating: Boolean, isLandscape: Boolean, opacity: Float) {
+        val prefs = getPrefs(context)
+        splitLegacyKeyboardOpacity(prefs, isLandscape)
+        prefs.edit().putFloat(keyboardOpacityKey(floating, isLandscape), opacity.coerceIn(0.3f, 1f)).apply()
+    }
+
+    /** 当前方向、当前存着的模式的透明度（测试和旧调用方用）；键盘里一律按显示的模式传 floating。 */
+    fun getKeyboardOpacity(context: Context): Float {
+        val landscape = context.resources.configuration.screenWidthDp > context.resources.configuration.screenHeightDp
+        return getKeyboardOpacity(context, isFloatingMode(context, landscape), landscape)
     }
 
     fun setKeyboardOpacity(context: Context, opacity: Float) {
         val landscape = context.resources.configuration.screenWidthDp > context.resources.configuration.screenHeightDp
-        getPrefs(context).edit().putFloat(if (landscape) "keyboard_opacity_landscape" else KEY_KEYBOARD_OPACITY, opacity.coerceIn(0.3f, 1f)).apply()
+        setKeyboardOpacity(context, isFloatingMode(context, landscape), landscape, opacity)
+    }
+
+    /** 老版本只有一份透明度：归给当时存着的模式，另一种模式 100%（和以前切过去看到的一样）。只做一次。 */
+    private fun splitLegacyKeyboardOpacity(prefs: SharedPreferences, isLandscape: Boolean) {
+        val floatingKey = keyboardOpacityKey(true, isLandscape)
+        if (prefs.contains(floatingKey)) return
+        val fixedKey = keyboardOpacityKey(false, isLandscape)
+        val legacy = prefs.getFloat(fixedKey, 1f)
+        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, false)
+        prefs.edit()
+            .putFloat(floatingKey, if (floatingStored) legacy else 1f)
+            .putFloat(fixedKey, if (floatingStored) 1f else legacy)
+            .apply()
     }
 
     fun isFloatingMode(context: Context, isLandscape: Boolean = false): Boolean {
@@ -2117,6 +2252,84 @@ object SettingsPreferences {
         return if (sameScreen) sharedValue else ownValue ?: 0
     }
 
+    private const val KEY_ONE_HANDED_SIDE = "one_handed_side"
+
+    fun getOneHandedSide(context: Context): com.kingzcheung.xime.ui.keyboard.OneHandedSide {
+        return if (getPrefs(context).getString(KEY_ONE_HANDED_SIDE, "right") == "left") {
+            com.kingzcheung.xime.ui.keyboard.OneHandedSide.LEFT
+        } else {
+            com.kingzcheung.xime.ui.keyboard.OneHandedSide.RIGHT
+        }
+    }
+
+    fun setOneHandedSide(context: Context, side: com.kingzcheung.xime.ui.keyboard.OneHandedSide) {
+        getPrefs(context).edit().putString(
+            KEY_ONE_HANDED_SIDE,
+            if (side == com.kingzcheung.xime.ui.keyboard.OneHandedSide.LEFT) "left" else "right",
+        ).apply()
+    }
+
+    /**
+     * 开单手前键盘的样子（见 OneHandedReturn）：横竖屏分开、每块屏（最短边）各一份，和固定键盘宽度一样分法，
+     * 折叠屏外屏记的不带到内屏（12-14）。1.16.12 以前只按横竖屏存的那份（没有分体、悬浮）在这块屏没有自己的记录时照旧用。
+     */
+    internal fun saveOneHandedReturn(context: Context, landscape: Boolean, value: com.kingzcheung.xime.ui.keyboard.OneHandedReturn) {
+        val key = oneHandedReturnKey(context, landscape)
+        getPrefs(context).edit()
+            .putBoolean("${key}_saved", true)
+            .putInt("${key}_width_dp", value.widthDp)
+            .putInt("${key}_offset_x", value.offsetXDp)
+            .putBoolean("${key}_split", value.split)
+            .putBoolean("${key}_floating", value.floating)
+            .apply()
+    }
+
+    internal fun getOneHandedReturn(context: Context, landscape: Boolean): com.kingzcheung.xime.ui.keyboard.OneHandedReturn? {
+        val prefs = getPrefs(context)
+        val key = oneHandedReturnKey(context, landscape)
+        if (prefs.getBoolean("${key}_saved", false)) {
+            return com.kingzcheung.xime.ui.keyboard.OneHandedReturn(
+                prefs.getInt("${key}_width_dp", 0), prefs.getInt("${key}_offset_x", 0),
+                split = prefs.getBoolean("${key}_split", false), floating = prefs.getBoolean("${key}_floating", false),
+            )
+        }
+        val suffix = if (landscape) "_landscape" else ""
+        if (!prefs.getBoolean("pre_one_handed_saved$suffix", false)) return null
+        return com.kingzcheung.xime.ui.keyboard.OneHandedReturn(
+            prefs.getInt("pre_one_handed_width_dp$suffix", 0), prefs.getInt("pre_one_handed_offset_x$suffix", 0))
+    }
+
+    /** 关单手时取出并删掉（下次开单手重新记）。 */
+    internal fun takeOneHandedReturn(context: Context, landscape: Boolean): com.kingzcheung.xime.ui.keyboard.OneHandedReturn? =
+        getOneHandedReturn(context, landscape).also { clearOneHandedReturn(context, landscape) }
+
+    fun clearOneHandedReturn(context: Context, landscape: Boolean) {
+        val key = oneHandedReturnKey(context, landscape)
+        val suffix = if (landscape) "_landscape" else ""
+        getPrefs(context).edit()
+            .remove("${key}_saved").remove("${key}_width_dp").remove("${key}_offset_x")
+            .remove("${key}_split").remove("${key}_floating")
+            .remove("pre_one_handed_saved$suffix")
+            .remove("pre_one_handed_width_dp$suffix")
+            .remove("pre_one_handed_offset_x$suffix")
+            .apply()
+    }
+
+    private fun oneHandedReturnKey(context: Context, landscape: Boolean): String =
+        "one_handed_return" + (if (landscape) "_landscape" else "") + "_sw" + fixedGeometryScreen(context)
+
+    /**
+     * 上次调好的单手宽度（dp，横竖屏分开记；0 = 没调过）。点菜单「单手模式」打开时回到这个宽度，
+     * 不再每次回到默认宽度（用户 12-12）。调节键盘确认成单手、点侧栏「恢复全宽」或菜单关掉单手时都记一次。
+     */
+    fun getLastOneHandedWidthDp(context: Context, landscape: Boolean): Int =
+        getPrefs(context).getInt("last_one_handed_width_dp" + if (landscape) "_landscape" else "", 0)
+
+    fun setLastOneHandedWidthDp(context: Context, landscape: Boolean, widthDp: Int) {
+        if (widthDp <= 0) return
+        getPrefs(context).edit().putInt("last_one_handed_width_dp" + if (landscape) "_landscape" else "", widthDp).apply()
+    }
+
     fun getPageSize(context: Context): Int {
         return getPrefs(context).getInt(KEY_PAGE_SIZE, DEFAULT_PAGE_SIZE)
     }
@@ -2191,6 +2404,61 @@ object SettingsPreferences {
 
     fun setClipboardSyncKeepPulling(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CLIPBOARD_SYNC_KEEP_PULLING, enabled).apply()
+    }
+
+    /** 日语假名输入直出（默认关）：开启后假名键与 26 键罗马音直接输出平/片假名，不经过汉字转换（类似 MOJi 查词输入）。 */
+    const val KEY_JAPANESE_DIRECT_KANA = "japanese_direct_kana"
+    /** 假名输入直出时默认输出片假名（默认关，输出平假名）。 */
+    const val KEY_JAPANESE_DIRECT_KANA_KATAKANA = "japanese_direct_kana_katakana"
+    /** 日语手写 2D 笔顺容错识别（默认开）：融合 2D 字形匹配，覆盖 3,400+ 常用/人名用汉字与假名，写错笔顺或拆笔也能认出。 */
+    const val KEY_JAPANESE_HW_VISUAL_ASSIST = "japanese_hw_visual_assist"
+    /** 日语手写单字查字模式（默认关）：停顿不自动清空画板，边写边出候选，点候选上屏后清空（类似 MOJi 手写）。 */
+    const val KEY_JAPANESE_HW_KEEP_INK = "japanese_hw_keep_ink"
+    /** 日语手写候选上方显示汉字假名读音（默认开）。 */
+    const val KEY_JAPANESE_HW_READINGS = "japanese_hw_readings"
+    /** 日语打字候选旁显示读音与简明词典注释（默认开，遵循候选注释的显示/隐藏模式）。 */
+    const val KEY_JAPANESE_CANDIDATE_READINGS = "japanese_candidate_readings"
+
+    fun isJapaneseDirectKanaEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA, false)
+
+    fun setJapaneseDirectKanaEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA, enabled).apply()
+    }
+
+    fun isJapaneseDirectKanaKatakana(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, false)
+
+    fun setJapaneseDirectKanaKatakana(context: Context, katakana: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, katakana).apply()
+    }
+
+    fun isJapaneseHandwritingVisualAssistEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, true)
+
+    fun setJapaneseHandwritingVisualAssistEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, enabled).apply()
+    }
+
+    fun isJapaneseHandwritingKeepInkEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_KEEP_INK, false)
+
+    fun setJapaneseHandwritingKeepInkEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_KEEP_INK, enabled).apply()
+    }
+
+    fun isJapaneseHandwritingReadingsEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_READINGS, true)
+
+    fun setJapaneseHandwritingReadingsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_READINGS, enabled).apply()
+    }
+
+    fun isJapaneseCandidateReadingsEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_CANDIDATE_READINGS, true)
+
+    fun setJapaneseCandidateReadingsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_CANDIDATE_READINGS, enabled).apply()
     }
 }
 

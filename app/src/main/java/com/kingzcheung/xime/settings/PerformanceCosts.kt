@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.math.roundToInt
+import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
 
 /**
  * 耗性能的开关各自的实测代价，以及当前开着的这些加起来的总代价（用户 11-02：每个开关独立标一个代价，最后写总代价）。
@@ -262,8 +263,8 @@ object PerformanceCosts {
                 SpellingPatches.setTypo(context, typo, on); SpellingPatches.apply(context)
             }
             Item.MIXED_INPUT -> input.copy(language = input.language.copy(mixedInput = on)).save(context)
-            // 走设置页同一组互斥函数（withChineseGlideTyping）：开中文滑行时顺带关掉键盘手写。
-            Item.CHINESE_GLIDE -> input.withChineseGlideTyping(on).save(context)
+            // 走设置页同一套键上滑动开关（toggleKeySlide）：改的是这个键盘的滑行并同步旧开关，冲突的跟着关。
+            Item.CHINESE_GLIDE -> input.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on).save(context)
             Item.TRADITIONAL -> input.copy(language = input.language.copy(traditionalOutput = on)).save(context)
             Item.RARE_CHARACTERS -> input.copy(language = input.language.copy(rareCharacters = on)).save(context)
             Item.JAPANESE_KANJI -> input.copy(language = input.language.copy(japaneseKanji = on)).save(context)
@@ -285,9 +286,9 @@ object PerformanceCosts {
             Item.LANGUAGE_KEY_IME_PICKER -> input.copy(gesture = input.gesture.copy(languageKeyImePicker = on)).save(context)
             Item.RECENT_SCREENSHOTS -> com.kingzcheung.xime.clipboard.ClipboardImages.getInstance(context).enableRecentScreenshots(on)
             Item.HIDE_FUNCTION_KEY_HINTS -> input.copy(appearance = input.appearance.copy(hideFunctionKeyHints = on)).save(context)
-            Item.GLIDE_TYPING -> input.withGlideTyping(on).save(context)
+            Item.GLIDE_TYPING -> input.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.OTHER_LETTERS, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on).save(context)
             Item.GLIDE_PREVIEW -> input.copy(glide = input.glide.copy(glidePreview = on)).save(context)
-            Item.T9_GLIDE -> input.withT9GlideTyping(on).save(context)
+            Item.T9_GLIDE -> input.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on).save(context)
             Item.T9_TYPING_CORRECTION -> input.copy(language = input.language.copy(t9TypingCorrection = on)).save(context)
             // 和主题页一样：开液态玻璃时玻璃没开就一起开；关只关液态这一层，玻璃留给 GLASS 那一项管。
             Item.LIQUID_GLASS -> {
@@ -745,6 +746,8 @@ object PerformanceCosts {
         Item.GLIDE_PREVIEW.id to { s: PerformanceSettings -> s.glidePreview },
         Item.HANDWRITING_LIVE.id to { s: PerformanceSettings -> s.handwritingLive },
         Item.KEY_GAP_LIGHT.id to { s: PerformanceSettings -> s.keyGapLight },
+        Item.GLASS.id to { s: PerformanceSettings -> s.glass },
+        Item.BACKGROUND_MOTION.id to { s: PerformanceSettings -> s.backgroundMotion },
     )
 
     /**
@@ -753,7 +756,7 @@ object PerformanceCosts {
      */
     fun projected(on: Set<String>, settings: PerformanceSettings): Set<String> {
         val tiered = (on - tierItems.keys) + tierItems.filter { (id, value) ->
-            value(settings) && (id != Item.LIQUID_GLASS.id || Item.GLASS.id in on)
+            value(settings) && (id != Item.LIQUID_GLASS.id || settings.glass)
         }.keys
         val next = if (Item.LIQUID_GLASS.id in tiered) tiered else tiered - liquidStrengthIds
         return if (Item.KEY_GAP_LIGHT.id in next) next else next - KeyGapLightPreferences.eventKeys

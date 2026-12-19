@@ -90,6 +90,11 @@ internal data class KeyGestureActions(
     /** 文字长按菜单原样排、不按左右半边翻转（九键「J K L 5 j k l」数字居中），默认项是 [longPressCenterItems] 第一项。 */
     val longPressFixedOrder: Boolean = false,
     /**
+     * 统一长按胶囊（数字键、底排标点条、常用符号页，[longPressMenuFirst] 的那些）：菜单弹出后手指往下滑出这个键，
+     * 高亮去掉，松手什么都不输入（他 12-14 数字行设计「松手才输入……下滑离开选择区取消」）。滑回键上照常选。
+     */
+    val longPressCancelBelow: Boolean = false,
+    /**
      * 文字长按菜单怎么排、每格多宽（[KeyboardKeyMetrics.longPressMenuOrder]、[KeyboardKeyMetrics.longPressTextMenuCells]），
      * 和气泡画的同一份。参数：原始项、离手指从近到远的项、是否原样排。给了就按「默认项正对按键、手指挪一格换一格」选；
      * 图标菜单和没给时照旧（[longPressMenuCells]）。
@@ -99,6 +104,8 @@ internal data class KeyGestureActions(
     val onLongPressSelect: ((String) -> Unit)? = null,
     val onLongPressFeedback: () -> Unit = {},
     val longPressTimeoutMillis: Long? = null,
+    /** 有长按列表、没给 [longPressTimeoutMillis] 时按多久弹出；字母键按「长按时长」滑条换算后传进来（12-07）。 */
+    val bubbleTimeoutMillis: Long = LETTER_BUBBLE_LONG_PRESS_MS,
     /**
      * [onLongPress] 到点立刻输入的那个字（「长按输入」的角标、九键数字）：同一刻气泡换成它，按住一直显示，松手消失。
      * 不受按压气泡开关限制，和长按菜单一样是选择反馈。
@@ -122,9 +129,12 @@ internal data class KeyGestureActions(
     /**
      * 滑到哪个键按哪个键（用户 11-14）：手指滑出这个键以后，每次移动把位置（这个键里的坐标）交给它，
      * 松手调 [slideRelease] 按手指下的键。null 时照旧：滑出键外松手不出字。
-     * 只给没有任何方向手势的键（滑行和「上下滑输入符号」都关着时的字母键等），见 SwipeableKeyButton。
+     * 12-18 起四类键盘上「无」的方向不吞按键：从没有动作的那一边滑出去才算（上边看 [onUp]、下边看 [onDown]），
+     * 左右两边看 [slideSides]；有动作的方向照旧出它的东西。见 SwipeableKeyButton 的 slideTaps。
      */
     val slideOver: ((Offset) -> Unit)? = null,
+    /** 从左右两边滑出去也算滑到别的键（[slideOver]）；开着左右滑移动光标、或这个方向有动作时为假。 */
+    val slideSides: Boolean = true,
     val slideRelease: (() -> Unit)? = null,
     val slideCancel: () -> Unit = {},
     /**
@@ -177,7 +187,7 @@ internal fun letterSwipeCornerLabels(key: String): Pair<String?, String?> {
  */
 internal fun KeyGestureActions.longPressDelayMillis(systemTimeoutMillis: Long): Long? =
     if (longPressItems.isEmpty() && onLongPress == null) null
-    else longPressTimeoutMillis ?: if (longPressItems.isNotEmpty()) 400L else systemTimeoutMillis
+    else longPressTimeoutMillis ?: if (longPressItems.isNotEmpty()) bubbleTimeoutMillis else systemTimeoutMillis
 
 /**
  * 长按气泡出来后往上推的**基础**距离：三个气泡主体高（[com.kingzcheung.xime.keyboard.KeyboardDimensions.BubbleHeightDown]），
@@ -250,6 +260,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var flickClaimed = false
         // 滑到哪个键按哪个键：手指已经滑出过这个键（[KeyGestureActions.slideOver]）。
         var slid = false
+        // 已经往有动作的方向滑过了阈值（出角标、选字母）：之后手指滑出键也照那个方向算，不改成按别的键。
+        var actionSwipe = false
         var selectedIndex = 0
         var items = actions.longPressItems
         // 气泡出来后往上推到位、已经叫过编辑面板：这一次手势不再上屏任何东西。
@@ -374,7 +386,11 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 // 滑到哪个键按哪个键：一出这个键就交给键盘找手指下的键，之后回到本键也由它按（松手按本键）。
                 if (actions.slideOver != null && !longPressed && !reserveDragForGlide) {
                     val p = change.position
-                    if (slid || p.x < 0f || p.y < 0f || p.x > size.width || p.y > size.height) {
+                    // 从没有动作的那一边出去才算（上边看 onUp、下边看 onDown，「无」被挡住的方向也算，12-18 不吞）；
+                    // 左右两边看 slideSides，正在上下滑时不算。已经往有动作的方向滑过阈值的不改。
+                    // 正在横着滑（合并键左右选字母）时斜着擦出上下边也不算，照旧选字母。
+                    if (slid || !actionSwipe && (verticalDrag != false && (p.y < 0f && actions.onUp == null || p.y > size.height && actions.onDown == null) ||
+                        actions.slideSides && verticalDrag != true && (p.x < 0f || p.x > size.width))) {
                         slid = true
                         actions.slideOver.invoke(p)
                     }
@@ -408,17 +424,35 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 val blockedUp = verticalDrag == true && actions.blockUpSwipe && dy < -swipeThreshold
                 val blockedDown = verticalDrag == true && actions.blockDownSwipe && dy > swipeThreshold
                 // Free flicks are decided where the finger lifts, so leaving the centre is not sticky.
-                val outsideCentre = !reserveDragForGlide && actions.freeDirection && !atKeyCentre && maxOf(abs(dx), abs(dy)) > swipeThreshold
+                // 14 键/合并键左右滑（默认 24dp）与上下滑角标（默认 50dp）距离独立：按当前扇区轴各自的阈值判定，避免快打两指交叠漏判或阈值不相等时误吞。
+                val activeFreeThreshold = if (verticalDrag == false) horizontalThreshold else swipeThreshold
+                val activeFreeDistance = if (verticalDrag == false) abs(dx) else abs(dy)
+                val outsideCentre = !reserveDragForGlide && actions.freeDirection && !atKeyCentre &&
+                    verticalDrag != null && activeFreeDistance > activeFreeThreshold
+                if (up || downSwipe || left || right) actionSwipe = true
                 crossedSwipeThreshold = if (actions.freeDirection) outsideCentre
                     else crossedSwipeThreshold || up || downSwipe || left || right || blockedUp || blockedDown
                 press.swipeScope = if (letter && !slid && !longPressed && !crossedSwipeThreshold && verticalDrag != null)
                     gestureScope else null
                 // 已经滑出符号，先交付等待的字母，符号仍在松手时输入。
                 if (crossedSwipeThreshold || slid) press.releaseFollowing()
-                if (longPressed && items.isNotEmpty()) {
+                if (longPressed && items.isNotEmpty() && actions.longPressCancelBelow &&
+                    change.position.y > size.height + viewConfiguration.touchSlop) {
+                    // 下滑离开选择区松手取消（上游 12-18「统一长按胶囊」）：高亮去掉，松手什么都不输入。
+                    if (selectedIndex >= 0 || downAction) {
+                        selectedIndex = -1
+                        downAction = false
+                        actions.onPreview(SwipeState(isPressed = true, isLongPress = true,
+                            longPressItems = items, selectedLongPressIndex = -1,
+                            longPressDrawableIds = actions.longPressDrawableIds,
+                            longPressItemKinds = actions.longPressItemKinds,
+                            longPressGridShape = actions.longPressGridShape,
+                            longPressCellWidth = actions.longPressCellWidth))
+                    }
+                } else if (longPressed && items.isNotEmpty()) {
                     // 气泡已经出来了：往上推到位就是去编辑（不是选候选），推不到位照旧按位移选。
-                    // 上游 1.16.8 这边换成了「锚在键上、按格宽步进」的菜单（menuAnchor / menuCellWidth +
-                    // KeyboardKeyMetrics.longPressMenuStep），也不再分 editOpened / downAction 这两条；
+                    // 上游是「锚在键上、按格宽步进」的菜单（menuAnchor / menuCellWidth +
+                    // KeyboardKeyMetrics.longPressMenuStep），不再分 editOpened / downAction 这两条；
                     // 我们这边是格子形状（longPressMenuGrid）+ 上推去编辑 + 下拉动作，两套排法不兼容，按我们的。
                     if (editOpened) {
                         // 已经叫过面板：这一根手指剩下的事都不算（不换选中、不上屏）。
@@ -577,6 +611,8 @@ internal data class LongPressTextMenu(val items: List<String>, val anchor: Int, 
 
 /** 旧算法：整条按键宽均分，从第一项起（两项的上下角标还用它，手感不变）。 */
 internal fun longPressIndexByKeyWidth(dx: Float, keyWidth: Float, count: Int): Int {
+    // 没有或只有一项、键宽量不出（0 或 NaN）：只能是第一项；不除零，不 coerceIn(0, -1)。
+    if (count <= 1 || !(keyWidth > 0f) || dx.isNaN()) return 0
     val itemWidth = (keyWidth / count).coerceAtLeast(1f)
     return ((dx / itemWidth) + if (count > 1) 0.5f else 0f).toInt().coerceIn(0, count - 1)
 }

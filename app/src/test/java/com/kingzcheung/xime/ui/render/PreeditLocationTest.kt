@@ -71,11 +71,25 @@ class PreeditLocationTest {
         doCallRealMethod().whenever(service).keepInlineEditCaret(any())
         var hardware by mutableStateOf(false)
         var edits = 0
+        val liveKeys = mutableListOf<String>()
         val edit = PinyinEditSession(1, "t9_pinyin", snapshot.inputText, "", "", "hou'yuan", 3, true)
         val vm = spy(KeyboardViewModel(app))
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> },
-            onCandidateSelect = { connection.commitText(snapshot.candidates[it], 1) },
-            onOpenPreeditEditor = { _, reply -> edits++; reply(edit) })  // 上游口径：包在 preeditEdit = PreeditEditCallbacks(...) 里，且回调只收 reply
+        // 合并后键盘回调按界面区域分在十个分组里（KeyboardCallbacks 只收分组），组合区与整句编辑的回调在 PreeditCallbacks。
+        val callbacks = KeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> }),
+            glide = GlideCallbacks(),
+            t9 = T9Callbacks(),
+            candidate = CandidateCallbacks(onCandidateSelect = { connection.commitText(snapshot.candidates[it], 1) }),
+            preedit = PreeditCallbacks(
+                onOpenPreeditEditor = { _, reply -> edits++; reply(edit) },
+                onLivePreeditEdit = { _, key, _, _, _ -> liveKeys += key.orEmpty() },
+            ),
+            clipboard = ClipboardCallbacks(),
+            toolPanel = ToolPanelCallbacks(),
+            inputMode = InputModeCallbacks(),
+            floating = FloatingCallbacks(),
+            system = SystemCallbacks(),
+        )
         val t9 = mock<T9InputController> {
             on { leftPanelState } doReturn T9InputController.LeftPanelState.INPUT
             on { firstOptions } doReturn listOf("gou", "hou", "g", "h").map { T9InputController.SyllableOption(it, it.length) }
@@ -158,6 +172,8 @@ class PreeditLocationTest {
         }
         shot("candidate-tab-edit")
         rule.onNodeWithTag("preedit-editor-close", true).performClick()
+        // 点 × 先把引擎光标放回编码末尾再关（12-06 平板 ni|hao：只关不放回，之后退格删的是光标前的字母）。
+        rule.runOnIdle { assertEquals("preedit_cursor:end", liveKeys.lastOrNull()) }
         rule.runOnIdle { edits = 0 }
         rule.runOnIdle { SettingsPreferences.setPreeditStyle(app, SettingsPreferences.PREEDIT_STYLE_BUBBLE) }
         rule.onNodeWithTag("candidate-preedit", true).assertExists()

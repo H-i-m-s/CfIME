@@ -42,6 +42,8 @@ class SyllableGlide(
     private val keyboard: GlideKeyboard,
     syllables: List<String>,
     private val params: SyllableGlideParams = SyllableGlideParams(),
+    /** 同键连按（如九键 shi=744、双拼 zhe+dui=943384）每次附加的几何代价；26 键默认 [KEY_COST] + [REPEAT_COST]，九键大键同键连按无额外位移应大幅降低。 */
+    private val repeatStepCost: Float = KEY_COST + REPEAT_COST,
 ) {
     private val charArr: CharArray
     private val syllableCostArr: FloatArray
@@ -167,7 +169,7 @@ class SyllableGlide(
         val maxQueueSize = maxOf(limit * 140, n * 24, 960).coerceAtMost(6000)
         var expansions = 0
         val maxExpansions = maxOf(limit * 180, n * 32, 1200).coerceAtMost(8000)
-        val repeatEdge = params.keyCost + params.repeatCost
+        val repeatEdge = repeatStepCost
 
         while (pq.isNotEmpty() && results.size < limit && expansions < maxExpansions) {
             if ((expansions and 63) == 0 && System.nanoTime() >= deadlineNs) break
@@ -284,7 +286,7 @@ class SyllableGlide(
         val n: Int get() = px.size
         val last: Int get() = px.size - 1
         val keyCount: Int get() = this@SyllableGlide.keyCount
-        val repeatEdgeCost: Float get() = params.keyCost + params.repeatCost
+        val repeatEdgeCost: Float get() = repeatStepCost
 
         private val spanCache = arrayOfNulls<List<SyllableSpan>>(px.size * keys.size)
         private val minRemBoundaryCache = FloatArray(px.size * keys.size) { Float.NaN }
@@ -590,7 +592,7 @@ class SyllableGlide(
             }
         }
 
-        val repeatEdge = params.keyCost + params.repeatCost
+        val repeatEdge = repeatStepCost
         for (i in last downTo 0) {
             if ((i and 15) == 0 && System.nanoTime() >= deadlineNs) return null
             val nearI = nearKeys[i]
@@ -689,7 +691,7 @@ class SyllableGlide(
 
     /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
     private fun intraRepeatEdgeCost(pauseVal: Float): Float {
-        val base = params.keyCost + params.repeatCost
+        val base = repeatStepCost
         return if (isFixedTwoKey && pauseVal > 0f) (base - SAME_KEY_DWELL_DISCOUNT * pauseVal).coerceAtLeast(params.keyCost)
         else base
     }

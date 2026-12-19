@@ -61,6 +61,11 @@ class LuaScriptRuntime(
     companion object {
         private const val TAG = "LuaRuntime"
 
+        /** `require(名字)` 能拿到的宿主内置 Lua 模块（资源路径）。插件 libs/ 里同名的文件不会盖掉它们。 */
+        internal val BUILTIN_LUA_MODULES = mapOf(
+            "cyime_ai" to "/com/kingzcheung/xime/plugin/core/builtin/cyime_ai.lua",
+        )
+
         /** 插件业务调用（load/call/onLoad/onUnload）超时：覆盖同步 HTTP 最长 30s 与用户自定义
          *  timeout，超时后插件被标记中毒（不再执行任何 Lua 代码，直到宿主重载插件）。 */
         private const val CALL_TIMEOUT_MS = 180_000L
@@ -383,6 +388,8 @@ class LuaScriptRuntime(
         reqTable.set("input_text", LuaValue.valueOf(request.inputText))
         reqTable.set("preedit", LuaValue.valueOf(request.preedit))
         reqTable.set("ascii_mode", LuaValue.valueOf(request.asciiMode))
+        reqTable.set("target", LuaValue.valueOf(request.target))
+        request.panelPluginId?.let { reqTable.set("panel_plugin_id", LuaValue.valueOf(it)) }
         val cands = LuaValue.tableOf()
         request.candidates.forEachIndexed { i, c ->
             val t = LuaValue.tableOf()
@@ -526,6 +533,21 @@ class LuaScriptRuntime(
             synchronized(luaLock) {
                 synchronized(loadedModules) {
                     loadedModules[name]?.let { return@luaFunction it }
+                    if (name == "chaizi_data") {
+                        val module = BuiltinChaiziModule.createLuaTable()
+                        loadedModules[name] = module
+                        return@luaFunction module
+                    }
+                    // 宿主内置 Lua 模块（翻译、AI 改写、AI 回复共用的 AI 接口，见 builtin/cyime_ai.lua）：
+                    // 在调用它的插件的沙箱里跑，用的是那个插件自己的 host。
+                    BUILTIN_LUA_MODULES[name]?.let { path ->
+                        val source = LuaScriptRuntime::class.java.getResourceAsStream(path)
+                            ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                            ?: throw LuaError("module '$name' missing from host")
+                        val module = g.load(source, "@$name").call().takeIf { it.istable() } ?: LuaValue.TRUE
+                        loadedModules[name] = module
+                        return@luaFunction module
+                    }
                     val moduleFile = File(libsDir, "$name.lua")
                     if (!moduleFile.exists()) {
                         throw LuaError("module '$name' not found in libs/")

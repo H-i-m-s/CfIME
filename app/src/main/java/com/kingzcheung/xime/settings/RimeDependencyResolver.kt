@@ -100,6 +100,19 @@ object RimeDependencyResolver {
         return values.filter { it.isNotBlank() }
     }
 
+    /**
+     * 装好方案后提示还缺哪些文件（每行前带换行，空列表返回空串）。缺的只是语法模型（万象的 wanxiang-lts-zh-hans.gram）时
+     * 方案照样能用，单列一句说清楚、怎么补：以前和「已安装」写在一起，看着像装坏了（#843）。
+     */
+    fun missingFilesNote(missing: List<String>): String {
+        val (grammars, others) = missing.partition { it.endsWith(".gram", ignoreCase = true) }
+        return buildString {
+            if (others.isNotEmpty()) append("\n请补齐方案引用的文件：" + others.joinToString("、"))
+            if (grammars.isNotEmpty()) append("\n还缺语法模型 " + grammars.joinToString("、") +
+                "：方案已经能用，只是长句差一些。单独导入这个文件就补上，不用重装方案。")
+        }
+    }
+
     /** 把 [SchemaRefs] 推成期望存在的文件名集合。纯函数。 */
     fun expectedFiles(refs: SchemaRefs): Set<String> {
         val s = linkedSetOf<String>()
@@ -111,8 +124,8 @@ object RimeDependencyResolver {
         return s
     }
 
-    /** 本地导入只检查方案直接声明的文件，允许用户随后补齐，不联网也不读取整份词库。 */
-    internal fun missingImportFiles(dir: File, schemaId: String): List<String> {
+    /** [build] 是正在用的编译结果：词典源文件不在、编好的索引在也算有。本地导入只检查方案直接声明的文件，允许用户随后补齐，不联网也不读取整份词库。 */
+    internal fun missingImportFiles(dir: File, build: File, schemaId: String): List<String> {
         val file = File(dir, "$schemaId.schema.yaml")
         val refs = try {
             scanSchemaRefs(file.readText(), null)
@@ -124,8 +137,8 @@ object RimeDependencyResolver {
         return files.filterNot { name ->
             val compiled = if (name.endsWith(".dict.yaml"))
                 name.removeSuffix(".dict.yaml") + ".table.bin" else name
-            listOf(name, compiled, "build/$compiled").any { path ->
-                runCatching { SchemaManifestManager.safeTarget(dir, path).isFile }.getOrDefault(false)
+            listOf(dir to name, dir to compiled, build to compiled).any { (root, path) ->
+                runCatching { SchemaManifestManager.safeTarget(root, path).isFile }.getOrDefault(false)
             }
         }
     }

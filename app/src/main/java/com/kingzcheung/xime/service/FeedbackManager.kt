@@ -97,9 +97,13 @@ class FeedbackManager(private val context: Context) {
     /** 句柄只建一次：建不出来就整轮走原链路，别让每一下按键都重跑一遍反射和构造。 */
     private var vendorHandleTried = false
 
-    private val samsungTuned = isSamsungTuned(AndroidPlatform.vendor)
+    private val vendor = AndroidPlatform.vendor
 
-    private val bypassSystemKeyHaptic = bypassesSystemKeyHaptic(AndroidPlatform.vendor)
+    private val samsungTuned = isSamsungTuned(vendor)
+
+    private val bypassSystemKeyHaptic = bypassesSystemKeyHaptic(vendor)
+
+    private val bypassPrimitives = bypassesHapticPrimitives(vendor)
 
     private val feedbackScope = CoroutineScope(Dispatchers.Default)
 
@@ -181,11 +185,20 @@ class FeedbackManager(private val context: Context) {
 
         /**
          * 不交给系统按键触感（KEYBOARD_TAP）的机型：三星按实测自己震；华为（鸿蒙 4.x）有用户反馈 10-30 改走系统触感后
-         * 打字不震（未真机确认），退回改动前的自己震（原语 / 预设 / 短脉冲）。荣耀（MagicOS，和华为同一套系统底子）
-         * 11-11 有用户反馈 Magic7 Pro 没有震动（未真机确认），同样自己震。
+         * 打字不震（未真机确认），退回改动前的自己震（原语 / 预设 / 短脉冲）；荣耀（MagicOS，和华为同一套系统底子）
+         * 11-11 有用户反馈 Magic7 Pro 没有震动（未真机确认），同样自己震；vivo / iQOO（OriginOS，12-10 用户反馈
+         * iQOO Neo9S Pro+ 启用及调强度无振动，未真机确认）同样不走系统触感。
          */
         fun bypassesSystemKeyHaptic(vendor: DeviceVendor): Boolean =
-            isSamsungTuned(vendor) || vendor == DeviceVendor.HUAWEI || vendor == DeviceVendor.HONOR
+            isSamsungTuned(vendor) || vendor == DeviceVendor.HUAWEI || vendor == DeviceVendor.HONOR ||
+                vendor == DeviceVendor.VIVO
+
+        /**
+         * vivo / iQOO（OriginOS）跳过 PRIMITIVE_CLICK/TICK 组合原语与 EFFECT_CLICK/TICK 预设，统一走 createOneShot 短脉冲
+         * （线性马达默认 15 ms / 轻 10 ms / 长按 30 ms；自定义档位同时带时长和振幅）。
+         * OriginOS 下原语组合没有框架自动回退，部分机型会静默无振动（12-10 iQOO Neo9S Pro+ 反馈，未真机确认）。
+         */
+        fun bypassesHapticPrimitives(vendor: DeviceVendor): Boolean = vendor == DeviceVendor.VIVO
 
         /**
          * 非三星机型在没自定义时长、振幅时直接用系统按键触感（View.performHapticFeedback）：
@@ -216,12 +229,34 @@ class FeedbackManager(private val context: Context) {
          * 「启用」改用物理模拟：同样是反馈类，不会被当成媒体振动而静音（魅族 21 上有人因为不标而不震），
          * 但它不吃触摸强度那根滑杆。两边都生效叠在一起，设置里调一半到手只剩三成，那是双重衰减。
          * 系统触感关着时不标，保留「启用」强制震的能力；三星按实测调过，不改。
+         * vivo / iQOO（OriginOS）「启用」也不标，避免按系统开关或白名单拦截；「跟随系统」照旧标触摸反馈。
          */
-        fun hapticUsageFor(mode: HapticMode, samsungTuned: Boolean, systemHapticEnabled: Boolean): Int = when {
+        fun hapticUsageFor(
+            mode: HapticMode,
+            samsungTuned: Boolean,
+            systemHapticEnabled: Boolean,
+            vendor: DeviceVendor = DeviceVendor.OTHER,
+        ): Int = when {
             mode == HapticMode.FollowingSystem -> HAPTIC_USAGE_TOUCH
-            mode == HapticMode.Enabled && !samsungTuned && systemHapticEnabled -> HAPTIC_USAGE_PHYSICAL_EMULATION
+            mode == HapticMode.Enabled && !samsungTuned && vendor != DeviceVendor.VIVO && systemHapticEnabled ->
+                HAPTIC_USAGE_PHYSICAL_EMULATION
             else -> -1
         }
+
+        /**
+         * 「启用」模式的振动标成触摸反馈（USAGE_TOUCH）。不标时系统按「未知用途」处理，原生 Android 把它归到
+         * 媒体振动的强度；媒体振动关着或很弱的机型就一下都不震（用户反馈 11-16：魅族 21，Flyme 12.6，
+         * 「启用」并调振幅 80 后完全不震，「跟随系统」能震。原因未真机确认）。
+         * vivo / iQOO 在「启用」模式不标 USAGE_TOUCH，避免 OriginOS 按系统开关或白名单拦截；「跟随系统」仍经
+         * vibrateTouch 标 USAGE_TOUCH。系统触感关着时触摸反馈会被系统拦掉，这时照旧不标，「启用」仍能强制震。
+         * 三星按实测调过，不改。
+         */
+        fun enabledUsesTouchUsage(
+            enabled: Boolean,
+            samsungTuned: Boolean,
+            systemHapticEnabled: Boolean,
+            vendor: DeviceVendor = DeviceVendor.OTHER,
+        ): Boolean = enabled && !samsungTuned && vendor != DeviceVendor.VIVO && systemHapticEnabled
 
         /** 声音线程卡住后才轮到的按键音不再补放：迟到一大截的一串声音比没有更乱。 */
         const val STALE_SOUND_MS = 150L
@@ -325,6 +360,14 @@ class FeedbackManager(private val context: Context) {
         soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
         initSoundPool()
         loadSettings()
+        com.kingzcheung.xime.util.FileLogger.i("FeedbackManager") {
+            val click = if (AndroidPlatform.hapticQuery) vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) else null
+            val tick = if (AndroidPlatform.hapticQuery) vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) else null
+            val effectTick = if (AndroidPlatform.hapticQuery) vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK) else null
+            "vendor=${vendor.name.lowercase()} hasVibrator=${vibrator.hasVibrator()} amp=$hasAmplitudeControl " +
+                "click=$click tick=$tick effectTick=$effectTick bypassSystem=$bypassSystemKeyHaptic " +
+                "bypassPrimitives=$bypassPrimitives mode=${hapticMode.value} sysHaptic=${systemHapticEnabled()}"
+        }
         registerPrefsListener()
     }
 
@@ -540,7 +583,9 @@ class FeedbackManager(private val context: Context) {
                 // 不清 vendorHandleCache，免得一次偶发失败把整条通道永久废掉。
             }
         }
-        if (prefersSystemHaptic(bypassSystemKeyHaptic, custom, duration, amplitude, primitivesSupported, systemEnabled)) {
+        // 部分机型（如红魔 / 努比亚、部分澎湃 / ColorOS 机型，#1151）对系统 KEYBOARD_RELEASE 返回 true 却不触发马达，
+        // 导致「按键抬起振动」开启无效；抬起反馈改由下方原语 TICK / 预设 TICK / 短脉冲直接驱动，无马达时再兜底系统触感。
+        if (!keyUp && prefersSystemHaptic(bypassSystemKeyHaptic, custom, duration, amplitude, primitivesSupported, systemEnabled)) {
             if (view.performHapticFeedback(hfc, systemHapticFlags())) return
             // 系统没接（返回 false：厂商没映射这种触感、视图已脱离窗口等）时往下自己震，不让这一下没反馈。
         }
@@ -555,7 +600,7 @@ class FeedbackManager(private val context: Context) {
         // 普通转子马达（如 Tab S8）：系统 KEYBOARD_TAP 只给 20 ms，马达还没转起来就停了，几乎感觉不到；
         // 改用与三星系统界面相同量级的短震（按键 45 ms、光标/抬起 30 ms、长按 70 ms）。
         // 其他厂商能调振幅的马达（自定义了振幅，或系统触感关着时的「启用」）只给十几毫秒，避免线性马达嗡嗡响。
-        if (duration == 0L && AndroidPlatform.hapticQuery && vibrator.hasVibrator()) {
+        if (duration == 0L && (AndroidPlatform.hapticQuery || bypassPrimitives) && vibrator.hasVibrator()) {
             val amp = if (hasAmplitudeControl && amplitude != 0) amplitude else VibrationEffect.DEFAULT_AMPLITUDE
             vibrateTouch(VibrationEffect.createOneShot(fallbackPulseMs(samsungTuned, hasAmplitudeControl, longPress, light), amp))
             return
@@ -599,7 +644,7 @@ class FeedbackManager(private val context: Context) {
     }
 
     private val primitivesSupported: Boolean by lazy {
-        AndroidPlatform.hapticQuery &&
+        !bypassPrimitives && AndroidPlatform.hapticQuery &&
             vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_TICK)
     }
 
@@ -642,18 +687,18 @@ class FeedbackManager(private val context: Context) {
     }
 
 
-    /** 设备支持组合原语（线性马达）时按原语震动；振幅 0 用 [defaultScale]。不支持时返回 false 交给原路径。 */
+    /** 设备支持组合原语（线性马达）时按原语震动；振幅 0 用 [defaultScale]。不支持或厂商跳过时返回 false 交给脉冲路径。 */
     private fun vibratePrimitive(primitive: Int, amplitude: Int, defaultScale: Float = 1f): Boolean {
-        if (!AndroidPlatform.hapticQuery) return false
+        if (bypassPrimitives || !AndroidPlatform.hapticQuery) return false
         if (!vibrator.areAllPrimitivesSupported(primitive)) return false
         val scale = if (amplitude != 0) (amplitude / 255f).coerceIn(0.05f, 1f) else defaultScale
         vibrateTouch(VibrationEffect.startComposition().addPrimitive(primitive, scale).compose())
         return true
     }
 
-    /** 不支持原语但马达确认支持预设效果（tick/click）时使用；状态未知时不用，交回系统触感。 */
+    /** 不支持原语但马达确认支持预设效果（tick/click）时使用；状态未知或厂商跳过时不用。 */
     private fun vibratePredefined(effect: Int): Boolean {
-        if (!AndroidPlatform.hapticQuery) return false
+        if (bypassPrimitives || !AndroidPlatform.hapticQuery) return false
         if (vibrator.areAllEffectsSupported(effect) != Vibrator.VIBRATION_EFFECT_SUPPORT_YES) return false
         vibrateTouch(VibrationEffect.createPredefined(effect))
         return true
@@ -661,10 +706,11 @@ class FeedbackManager(private val context: Context) {
 
     /**
      * 给这次振动标用途。跟随系统标触摸反馈，跟随系统那根强度滑杆；「启用」标物理模拟，
-     * 用户在自己设置里调的强度不再被系统缩一次。不标用途时交给系统默认处理。
+     * 用户在自己设置里调的强度不再被系统缩一次；vivo / iQOO 上「启用」不标，同 [enabledUsesTouchUsage]。
+     * 不标用途时交给系统默认处理。
      */
     private fun vibrateTouch(effect: VibrationEffect) {
-        val usage = hapticUsageFor(hapticMode, samsungTuned, systemHapticEnabled())
+        val usage = hapticUsageFor(hapticMode, samsungTuned, systemHapticEnabled(), vendor)
         if (usage >= 0 && AndroidPlatform.touchVibrationUsage) {
             vibrator.vibrate(effect, VibrationAttributes.createForUsage(usage))
         } else {

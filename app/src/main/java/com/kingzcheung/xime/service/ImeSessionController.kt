@@ -47,6 +47,11 @@ internal fun pauseInputLetters(input: String, merged14: Boolean): Boolean =
 /** 方案里也有、但由设置页开关决定的 Rime 开关：不从 user.yaml 恢复，见 [ImeSessionController.applyCandidateOptions]。 */
 private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
 
+/** 词库是简体、「繁体输出」靠 traditionalization 显示繁体的方案；学词要按简体对词条（#698）。 */
+internal val SIMPLIFIED_DICTIONARY_SCHEMES = setOf(
+    InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN, InputScheme.STROKE,
+)
+
 /**
  * 输入会话组合/UI 更新与方案开关。
  *
@@ -76,20 +81,16 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         omissionPause.onComposition(state.inputText.length, android.os.SystemClock.uptimeMillis())
         val ui = service.uiState.value
         val profile = ui.inputProfile
-        // 双拼 26 键（11-16）停一下后也补：少打一个键、同一个键多按一下、两个键打反。
+        // 哪些布局停一下后补：26 键全拼/双拼（11-16）、14 键全拼（11-20，输入是大写代表字母 QETUOADGJZCB，l、m 单独）、
+        // 乱序十七这类每键一个字母的合并键盘。由 LayoutFeatures 按布局能力定，没做的（合并键双拼、自建合并键等）在那里登记。
         val doublePinyin = profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN
-        // 每个键只出一个字母的合并键盘（乱序十七的 17 键）：编码和 26 键双拼一样是一个个字母，停一下后照样补。
-        fun singleLetterKeys(layout: com.kingzcheung.xime.settings.InputLayout) =
-            layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED &&
-                com.kingzcheung.xime.settings.KeysConfigHelper.isSingleLetterSection(layout.id)
-        // 14 键全拼（11-20）停一下后也补，三种同双拼；输入是合并键的大写代表字母（QETUOADGJZCB），l、m 单独。
+        val traits = com.kingzcheung.xime.settings.LayoutTraits.of(profile.layout)
         val merged14 = profile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN &&
-            profile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.MERGED
+            traits.tap == com.kingzcheung.xime.settings.TapCode.MERGED_CAPITAL
         if (ascii || !service.isChineseMode || !state.isComposing || state.hasPrevPage ||
             profile.language != InputLanguage.CHINESE ||
-            (profile.scheme != com.kingzcheung.xime.settings.InputScheme.PINYIN && !doublePinyin) ||
-            (profile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC && !merged14 &&
-                !(doublePinyin && singleLetterKeys(profile.layout))) ||
+            !com.kingzcheung.xime.settings.LayoutFeatures.supports(
+                com.kingzcheung.xime.settings.LayoutFeature.PAUSE_CORRECTION, profile, traits) ||
             profile.mode != com.kingzcheung.xime.settings.InputMode.KEYBOARD ||
             state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, merged14)) return
         // 停顿后只补漏键和打反两种读法（双拼、14 键还有多键）：都关了就不再算一遍（引擎也不查，这里省掉这次调用）。
@@ -124,6 +125,53 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         }
     }
 
+    private var wordsFixJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * 英文单词方案（Rime cyime_english）：补全按前一个词排、打的不是词时首选后面给改正词，规矩见 [EnglishWordsCandidates]，
+     * 纠错和前后词表与直接上屏的英文同一份（AssociationService）。在后台算，算完候选栏还是这一帧才换。
+     */
+    private fun scheduleWordsFixes(input: String, asciiMode: Boolean, hasPrevPage: Boolean) {
+        wordsFixJob?.cancel()
+        val ui = service.uiState.value
+        if (asciiMode || hasPrevPage || ui.currentSchemaId != com.kingzcheung.xime.settings.InputModes.ENGLISH_WORDS ||
+            ui.inputTarget.isInternal) return
+        val shown = service.candidateState.value
+        val words = shown.candidates
+        val plan = EnglishWordsCandidates.plan(input, words, shown.learnedCandidates)?.takeIf { it.needsWork } ?: return
+        val session = ui.inputSessionId
+        wordsFixJob = service.serviceScope.launch(Dispatchers.Default) {
+            var previousRead = false
+            var previous: String? = null
+            suspend fun previousWord(): String? {
+                if (!previousRead) {
+                    previous = withContext(Dispatchers.Main) {
+                        val before = service.currentInputConnection
+                            ?.getTextBeforeCursor(EnglishPreviousWord.SPAN + input.length, 0)?.toString().orEmpty()
+                        // 组字区在输入框里时光标前带着正在打的字母。
+                        EnglishPreviousWord.before(before, input) ?: EnglishPreviousWord.before(before, "")
+                    }
+                    previousRead = true
+                }
+                return previous
+            }
+            val fixes = if (plan.typedIsWord) emptyList() else com.kingzcheung.xime.association.AssociationService.englishWordFixes(
+                service, input, com.kingzcheung.xime.association.TypoCorrection.LIMIT) { previousWord() }
+            val costs = if (plan.movable.size < 2) null else com.kingzcheung.xime.association.AssociationService.englishContextCosts(
+                service, previousWord(), plan.movable.map { words[it] })
+            val order = EnglishWordsCandidates.order(words.size, plan.movable, costs)
+            withContext(Dispatchers.Main) {
+                val now = service.candidateState.value
+                if (service.uiState.value.inputSessionId != session || now.engineRevision != shown.engineRevision ||
+                    now.inputText != input || now.candidates != words) return@withContext
+                val rows = EnglishWordsCandidates.apply(words, now.candidateComments, now.candidateActions, order, fixes)
+                    ?: return@withContext
+                service.candidateState.value = now.copy(
+                    candidates = rows.texts, candidateComments = rows.comments, candidateActions = rows.actions)
+            }
+        }
+    }
+
     internal fun applyComposition(
         composition: com.kingzcheung.xime.rime.RimeComposition,
         pluginActions: List<CandidateAction> = emptyList(),
@@ -141,14 +189,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
 
         val pendingEnglish = service.candidateState.value.pendingEnglishText
 
-        val (filteredTexts, filteredComments) = if (isAsciiMode) {
-            val filtered = candidatesWithComments.filterNot { candidate ->
-                candidate.text.any { it.code in 0x4E00..0x9FFF }
-            }
-            filtered.map { it.text } to filtered.map { it.comment }
-        } else {
-            candidatesWithComments.map { it.text } to candidatesWithComments.map { it.comment }
-        }
+        val bar = filterBarCandidates(candidatesWithComments.toList(), pluginActions, isAsciiMode)
+        val filteredTexts = bar.texts
+        val filteredComments = bar.comments
 
         val isT9Schema = isT9Schema(service.uiState.value.currentSchemaId)
         // T9 候选词过滤：根据左侧选择历史过滤不匹配的候选词
@@ -193,20 +236,27 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             val mergedCands = ArrayList<String>(baseCands.size + t9PluginInjections.size)
             val mergedComments = ArrayList<String>(mergedCands.size)
             val mergedActions = ArrayList<CandidateAction>(mergedCands.size)
+            byAnchor[null]?.filter { it.panelCommit }?.forEach { inj ->
+                mergedCands.add(inj.snapshot.text)
+                mergedComments.add(inj.snapshot.comment)
+                mergedActions.add(CandidateAction.plugin(inj.snapshot.text, true))
+            }
+            val t9KeepBarActions = service.t9PartialSegments.isEmpty() &&
+                t9FilteredTexts.size == bar.texts.size && baseCands.size == bar.actions.size
             for ((idx, cand) in baseCands.withIndex()) {
                 byAnchor[idx]?.forEach { inj ->
                     mergedCands.add(inj.snapshot.text)
                     mergedComments.add(inj.snapshot.comment)
-                    mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
+                    mergedActions.add(CandidateAction.plugin(inj.snapshot.text, inj.panelCommit))
                 }
                 mergedCands.add(cand)
                 mergedComments.add(baseComments.getOrElse(idx) { "" })
-                mergedActions.add(CandidateAction.engine(idx))
+                mergedActions.add(if (t9KeepBarActions) bar.actions[idx] else CandidateAction.engine(idx))
             }
-            byAnchor[null]?.forEach { inj ->
+            byAnchor[null]?.filterNot { it.panelCommit }?.forEach { inj ->
                 mergedCands.add(inj.snapshot.text)
                 mergedComments.add(inj.snapshot.comment)
-                mergedActions.add(CandidateAction.plugin(inj.snapshot.text))
+                mergedActions.add(CandidateAction.plugin(inj.snapshot.text, inj.panelCommit))
             }
             // 九键滑行的备选（#214）：插在首选之后；已经分段上屏了一部分时不给（这一笔已不是整个组合）。
             if (service.t9PartialSegments.isEmpty() && mergedCands.isNotEmpty()) {
@@ -245,7 +295,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isComposing = inputText.isNotEmpty()
         }
 
-        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode)
+        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode, inputText)
         // 用户开始实际输入时，清除候选栏中残留的 inline suggestions
         if (displayText.isNotEmpty() || displayCandidates.isNotEmpty()) {
             service.dismissInlineSuggestions()
@@ -270,12 +320,14 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isShowingRecentClipboard = false,
             hasNextPage = hasNextPage,
             hasPrevPage = hasPrevPage,
-            // 候选词变换映射（全键盘 pluginActions / T9 平行 actions；防御空）
-            candidateActions = if (isT9Schema) t9CandidateActions else pluginActions
+            hasExpandedExtras = bar.hasExpandedExtras,
+            // 候选词变换映射（全键盘 pluginActions / T9 平行 actions；过滤仅展开项后保留真实引擎序号）
+            candidateActions = if (isT9Schema) t9CandidateActions else bar.actions
         )
         if (isAsciiMode != service.uiState.value.isAsciiMode) {
             FileLogger.i(XimeInputMethodService.TAG, "applyComposition: ascii ${service.uiState.value.isAsciiMode}->$isAsciiMode")
         }
+        scheduleWordsFixes(inputText, isAsciiMode, hasPrevPage)
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()
@@ -362,14 +414,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
 
         val pendingEnglish = service.candidateState.value.pendingEnglishText
 
-        val (filteredTexts, filteredComments) = if (isAsciiMode) {
-            val filtered = candidatesWithComments.filterNot { candidate ->
-                candidate.text.any { it.code in 0x4E00..0x9FFF }
-            }
-            filtered.map { it.text } to filtered.map { it.comment }
-        } else {
-            candidatesWithComments.map { it.text } to candidatesWithComments.map { it.comment }
-        }
+        val bar = filterBarCandidates(candidatesWithComments.toList(), pluginActions, isAsciiMode)
+        val filteredTexts = bar.texts
+        val filteredComments = bar.comments
 
         // 非 T9 方案（如双拼）使用原始输入文本显示，
         // 避免显示 rime speller 展开后的编码（如双拼 i → ch）
@@ -410,7 +457,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isComposing = result.inputText.isNotEmpty()
         }
 
-        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode)
+        displayText = com.kingzcheung.xime.rime.editablePreeditText(displayText, service.uiState.value.currentSchemaId, isAsciiMode, result.inputText)
         // 用户开始实际输入时，清除候选栏中残留的 inline suggestions
         if (displayText.isNotEmpty() || displayCandidates.isNotEmpty()) {
             service.dismissInlineSuggestions()
@@ -433,8 +480,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isShowingRecentClipboard = false,
             hasNextPage = result.hasNextPage,
             hasPrevPage = result.hasPrevPage,
-            // 候选词变换映射（T9 不接入变换，防御清空；ascii 时调用方不产生 actions）
-            candidateActions = if (isT9Schema) emptyList() else pluginActions
+            hasExpandedExtras = bar.hasExpandedExtras,
+            // 候选词变换映射（过滤仅展开项后保留真实引擎序号；T9 无分段且未裁切时同样保留）
+            candidateActions = if (isT9Schema) {
+                if (service.t9PartialSegments.isEmpty() && t9FilteredTexts.size == bar.texts.size &&
+                    displayCandidates.size == bar.actions.size) bar.actions else emptyList()
+            } else bar.actions
         )
         // 拆字模式：候选不是引擎给的，这一帧的 ascii 还是用户进模式前的引擎状态（拆字的按键一个都没进引擎）。
         // 照它回写会马上把键盘打回英文键帽（仍是 26 键）。只在这一处跳过，不在别处改对 ascii 的判断，
@@ -442,6 +493,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (!service.keyRouter.radicalLookup.isActive) {
             service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
         }
+        scheduleWordsFixes(result.inputText, isAsciiMode, result.hasPrevPage)
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()
@@ -570,7 +622,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         }
     }
 
-    /** 菜单栏方案开关点击：切换引擎选项并刷新状态。 */
+    /** 菜单栏 / 方案选单开关点击：切换引擎选项、同步对应设置项并刷新状态。 */
     internal fun toggleSchemaSwitch(sw: com.kingzcheung.xime.viewmodel.SchemaSwitchUiState) {
         if (sw.name == "full_shape" || sw.name == "ascii_punct") { togglePunctuationWidth(); return }
         service.serviceScope.launch(service.keyProcessingDispatcher) {
@@ -580,16 +632,38 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 val newValue = !service.rimeEngine.getOption(sw.name)
                 service.rimeEngine.setOption(sw.name, newValue)
                 persistSchemaOption(sw.name, newValue)
+                syncSettingPreferenceForSwitch(sw.name, newValue)
+                applyCandidateOptions(persist = false)
                 service.updateUI()
             } else if (sw.options.isNotEmpty()) {
                 val nextIndex = (sw.currentIndex + 1) % sw.options.size
                 sw.options.forEachIndexed { i, opt ->
-                    service.rimeEngine.setOption(opt, i == nextIndex)
-                    persistSchemaOption(opt, i == nextIndex)
+                    val enabled = i == nextIndex
+                    service.rimeEngine.setOption(opt, enabled)
+                    persistSchemaOption(opt, enabled)
+                    syncSettingPreferenceForSwitch(opt, enabled)
                 }
+                applyCandidateOptions(persist = false)
                 service.updateUI()
             }
             refreshSchemaSwitches()
+        }
+    }
+
+    /**
+     * 方案选单切换与设置页联动的开关（繁体输出、候选表情等）时，同步写回设置页偏好，
+     * 避免下一次按键时 [applyCandidateOptions] 用设置页旧值把刚刚在选单里切好的状态覆盖回去。
+     */
+    private fun syncSettingPreferenceForSwitch(optionName: String, value: Boolean) {
+        val prefs = SettingsPreferences.getPrefsPublic(service)
+        val scheme = service.uiState.value.inputProfile.scheme
+        when {
+            optionName == "traditionalization" ->
+                prefs.edit().putBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, value).apply()
+            optionName == "simplification" && scheme == InputScheme.CANGJIE ->
+                prefs.edit().putBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, !value).apply()
+            optionName == "emoji" ->
+                prefs.edit().putBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, value).apply()
         }
     }
 
@@ -638,6 +712,11 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (!RimeEngine.isInitialized()) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+        // 繁体输出时学词、减学习按简体对词条（#698）。只对词库是简体、靠 traditionalization 显示繁体的中文方案：
+        // 仓颉、注音码表本身是繁体，日语等其他语言和自定义编码的词库不一定是简体，都不转。
+        service.rimeEngine.learnAsSimplified = traditional &&
+            service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            scheme in SIMPLIFIED_DICTIONARY_SCHEMES
         // 日语长音键：默认 L 键就是 ー；选了单独的 ー 键时 L 是字母 l。翻译器读选项，显示与退格读同一个值。
         val lLetter = !com.kingzcheung.xime.ui.keyboard.JapaneseLongVowelKey.fromName(
             prefs.getString(KeyboardInputPreferences.JAPANESE_LONG_VOWEL_KEY, null)).lIsLongVowel
@@ -739,8 +818,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 service.rimeEngine.setOption(def.name, value)
             } else if (def.options.isNotEmpty()) {
                 val activeIndex = def.options.indexOfFirst { service.rimeEngine.getUserConfigBool("var/option/$it") }
-                if (activeIndex >= 0) {
-                    def.options.forEachIndexed { i, opt -> service.rimeEngine.setOption(opt, i == activeIndex) }
+                val targetIndex = when {
+                    activeIndex >= 0 -> activeIndex
+                    useDeclaredDefault && def.reset != null && def.reset in def.options.indices -> def.reset
+                    else -> -1
+                }
+                if (targetIndex >= 0) {
+                    def.options.forEachIndexed { i, opt -> service.rimeEngine.setOption(opt, i == targetIndex) }
                 }
             }
         }
@@ -802,4 +886,37 @@ internal class T9DigitPreeditLog(private val now: () -> Long = { android.os.Syst
         com.kingzcheung.xime.util.FileLogger.w("T9Display", "digit preedit: input_len=$inputLength " +
             "digits_left=$digits candidates=$candidates top_spelling_letters=$topSpellingLetters borrowed=$borrowed")
     }
+}
+
+internal data class FilteredBarCandidates(
+    val texts: List<String>,
+    val comments: List<String>,
+    val actions: List<CandidateAction>,
+    val hasExpandedExtras: Boolean,
+)
+
+/** 候选栏顶条过滤：剔除标记为仅展开页显示的同类多余候选（如第 2 个起的时间/日期格式）与西文模式汉字，同时保留真实引擎序号映射。 */
+internal fun filterBarCandidates(
+    candidates: List<com.kingzcheung.xime.rime.RimeCandidate>,
+    pluginActions: List<CandidateAction>,
+    isAsciiMode: Boolean,
+): FilteredBarCandidates {
+    val hasExpandedExtras = candidates.any { it.expandedOnly }
+    val keptIndices = ArrayList<Int>(candidates.size)
+    for (i in candidates.indices) {
+        val candidate = candidates[i]
+        if (candidate.expandedOnly) continue
+        if (isAsciiMode && candidate.text.any { it.code in 0x4E00..0x9FFF }) continue
+        keptIndices.add(i)
+    }
+    val texts = keptIndices.map { candidates[it].text }
+    val comments = keptIndices.map { candidates[it].comment }
+    val actions = when {
+        pluginActions.isNotEmpty() -> keptIndices.map { idx ->
+            pluginActions.getOrElse(idx) { CandidateAction.engine(idx) }
+        }
+        hasExpandedExtras -> keptIndices.map { idx -> CandidateAction.engine(idx) }
+        else -> emptyList()
+    }
+    return FilteredBarCandidates(texts, comments, actions, hasExpandedExtras)
 }

@@ -67,22 +67,20 @@ class EmojiPanelNavigationTest {
         rule.onNodeWithTag("emoji-category:1").assertIsSelected()
     }
 
-    // 以下两条是上游 1.16.8 新增的用例，原样保留。
-    // 注意：searchButtonOpensSearchAndIsOnlyOnTheEmojiSide 吃上游的表情面板搜索入口（EmojiKeyboardLayout 的
-    // onOpenSearch 参数与 "emoji-search" 标签）。我们这边的面板只有 onSearchToggle，合并后的主源码若没带上
-    // 上游这一部分，这条会编译不过，需要主代理定是补上搜索入口还是调整这条用例。
-    @Test fun searchButtonOpensSearchAndIsOnlyOnTheEmojiSide() {
-        var opened = 0
+    // 搜索入口：合并后的面板只有本地这一份（EmojiKeyboardLayout 的 onSearchToggle，标签 expression-search），
+    // 上游的 onOpenSearch 参数与 "emoji-search" 标签没有并进来。放大镜画在两页共用的一级行右端，所以切到颜文字页也还在。
+    @Test fun searchIconTogglesSearchFromTheSharedModeRow() {
+        var toggled = 0
         categories.value = com.kingzcheung.xime.data.EmojiData.categories
         rule.setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) { MaterialTheme {
             EmojiKeyboardLayout(onEmojiSelect = {}, onBack = {}, backgroundColor = Color(0xFF211E29),
                 textColor = Color.White, accentColor = Color(0xFFCEB7F7), modifier = Modifier.size(400.dp, 184.dp),
-                onOpenSearch = { opened++ })
+                onSearchToggle = { toggled++ })
         } } }
-        rule.onNodeWithTag("emoji-search").assertIsDisplayed().performClick()
-        org.junit.Assert.assertEquals(1, opened)
+        rule.onNodeWithTag("expression-search").assertIsDisplayed().performClick()
+        org.junit.Assert.assertEquals(1, toggled)
         rule.onNodeWithTag("expression-kaomoji").performClick()
-        rule.onNodeWithTag("emoji-search").assertDoesNotExist()
+        rule.onNodeWithTag("expression-search").assertIsDisplayed()
     }
 
     @Test fun reopensOnTheLastBrowsedCategory() {
@@ -125,7 +123,6 @@ class EmojiPanelNavigationTest {
         val categories = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot
         val pages = rule.onNodeWithTag("emoji-pages").fetchSemanticsNode().boundsInRoot
         // 顶部拆成两行：模式页签一行，分类条一行，内容区接在分类条底下。
-        // （上游口径：分类条在底部、正文键在右侧，量的是 selector 与 pages 的相对位置；这里按我们的两行布局。）
         org.junit.Assert.assertTrue(modes.top >= panel.top)
         org.junit.Assert.assertTrue(categories.top >= modes.bottom)
         org.junit.Assert.assertTrue(pages.top >= categories.bottom)
@@ -175,7 +172,8 @@ class EmojiPanelNavigationTest {
         rule.onNodeWithText("结果11").assertIsDisplayed()
     }
 
-    // 以下三条为本分支用例（上游把这一组改写成单一的 minimumPanelKeepsBottomCategoriesAndRightActionsInBothModes）。
+    // 以下三条为本分支用例（上游把它们改写成单一的 minimumPanelKeepsTopCategoriesAndRightActionsInBothModes，
+    // 那一份吃的是「分类条在顶部、删除/回车在右侧另占一列」的上游面板布局，合并后的面板仍是本地的两行 + 浮键布局）。
     @Test fun theModeRowHoldsOnlyEmojiAndKaomojiAndSwitchesPages() {
         show(com.kingzcheung.xime.data.EmojiData.categories)
         val modes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
@@ -253,8 +251,8 @@ class EmojiPanelNavigationTest {
         org.junit.Assert.assertTrue("Content keeps the larger share", pages.height >= 87f)
         org.junit.Assert.assertTrue("Content is taller than both control rows together",
             pages.height >= modes.height + bar.height)
-        // 上游口径不同：分类条在底部（pages.bottom == bar.top）、删除/换行在网格右侧，且要求内容至少 120f；
-        // 下面切到颜文字页后的那一段两边一致。
+        // 上游那一份（minimumPanelKeepsTopCategoriesAndRightActionsInBothModes）量的是「分类条在底部、删除/换行在网格右侧另占一列」
+        // 的面板布局，合并后的面板没有那一列；下面切到颜文字页后的那一段两边一致。
         rule.onNodeWithTag("expression-kaomoji").performClick()
         val kaomojiModes = rule.onNodeWithTag("expression-modes").fetchSemanticsNode().boundsInRoot
         val kaomojiBar = rule.onNodeWithTag("expression-controls").fetchSemanticsNode().boundsInRoot

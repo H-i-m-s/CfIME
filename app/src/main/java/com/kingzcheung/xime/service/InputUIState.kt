@@ -48,6 +48,8 @@ data class InputUIState(
     val voicePluginName: String = "",
     /** 语音出错或改用本地时在键盘上显示的一行提示（有的手机会拦下 Toast）；几秒后自动清掉。 */
     val voiceNotice: String? = null,
+    /** 长按删除候选后键盘顶上「已忘记…  撤销」那一行的文字；null 不显示（12-07，见 CandidateForgetUndo）。 */
+    val forgetUndoMessage: String? = null,
     /** 点了还在部署的方案：它的名字，键盘上方显示「正在准备…」，好了自动换上（用户 11-23）。 */
     val schemePreparing: String? = null,
     val voiceRecognitionState: RecognitionState = RecognitionState.IDLE,
@@ -58,6 +60,8 @@ data class InputUIState(
     val stretchFactor: Float = 1f,
     val isDeploying: Boolean = false,
     val deploymentMessage: String = "",
+    /** 引擎准备连着失败或卡住：键盘区换成不经过引擎的基础键盘（[EngineStartupRecovery]）。 */
+    val engineUnavailable: Boolean = false,
     val isAddressField: Boolean = false,
     val inputSessionId: Long = 0,
     val t9ResetSignal: Long = 0,
@@ -128,6 +132,9 @@ data class InputUIState(
         val entry = schemas.firstOrNull { it.schemaId == currentSchemaId }
         return com.kingzcheung.xime.settings.InputProfiles.current(currentSchemaId, isAsciiMode, entry?.language, entry?.scheme)
     }
+
+    val kaomojiDraft: Boolean
+        get() = showQuickSendForm && quickSendEditingItemCode == KAOMOJI_DRAFT_SENTINEL
 
     /** 直接英文仍挂在母语方案上，单词模式则需沿用切换前的布局。 */
     internal fun nativeKeyboardLayout(): LayoutKind? {

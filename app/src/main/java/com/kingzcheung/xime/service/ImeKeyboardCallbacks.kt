@@ -17,6 +17,7 @@ import com.kingzcheung.xime.ui.keyboard.CandidateCallbacks
 import com.kingzcheung.xime.ui.keyboard.ClipboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.CoreCallbacks
 import com.kingzcheung.xime.ui.keyboard.DeleteDragSession
+import com.kingzcheung.xime.ui.keyboard.DeleteHoldSession
 import com.kingzcheung.xime.ui.keyboard.FloatingCallbacks
 import com.kingzcheung.xime.ui.keyboard.GlideCallbacks
 import com.kingzcheung.xime.ui.keyboard.InputModeCallbacks
@@ -91,8 +92,11 @@ private fun rememberCoreCallbacks(
                 if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(key) != true) {
                     val numberPanel = service.keyboardViewModel.keyboardState.value is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
                     val separator = key == "'" && service.candidateState.value.isComposing && !service.uiState.value.isAsciiMode
-                    // 微软双拼的 ing 在分号上：分号键交给按键队列，打字中送进 Rime 组码，没在打字时照旧按标点上屏（见 ImeKeyRouter）。
-                    val semicolonCode = key == ";" && service.keyRouter.semicolonIsCode()
+                    // 微软双拼的 ing 在分号上，或开启了「分号键引导辅助码」：分号键交给按键队列按实时组合态判断；空闲时照旧按全角/半角标点上屏。
+                    val semicolonCode = key == ";" && (service.keyRouter.semicolonIsCode() || service.keyRouter.auxCode.semicolonTriggerArmed())
+                    val semicolonIdlePunctuation = key == ";" && !numberPanel && !service.uiState.value.isAsciiMode &&
+                        service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+                        !semicolonCode && service.keyRouter.schemeCodeKey(key) == null
                     // 第三方方案字母表里的符号（声笔的 ; ' , . /）是编码键：交给按键队列送进 Rime（#87）。
                     val schemeCode = if (numberPanel) null else service.keyRouter.schemeCodeKey(key)
                     // 日语 26 键的长音键（键面 ー）送 -：和字母一样进罗马字转换（ko-hi- → コーヒー），不当标点直接上屏。
@@ -107,13 +111,18 @@ private fun rememberCoreCallbacks(
                     } else if (choonpu || zhuyinKey) {
                         service.keyRouter.handleKeyPress(key, false)
                         com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
+                    } else if (semicolonIdlePunctuation) {
+                        service.textCommit.commitLiteralText(service.keyRouter.semicolonPunctuation(), preserveWidth = true)
                     } else if (!numberPanel && !separator && !semicolonCode && isLiteralPunctuation(key)) {
                         service.textCommit.commitLiteralText(key)
                     } else {
                         val mergedKey = com.kingzcheung.xime.rime.MergedLetterInput.isGroup(key,
                             !service.uiState.value.isAsciiMode &&
                             service.uiState.value.inputProfile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14)
-                        service.keyRouter.handleKeyPress(if (mergedKey) key.take(1) else key, isShifted,
+                        // 导入方案的布局版本没开「滑动精确选字母」时索引里只有合并后的拼写：右滑送来的后一个字母换成键上第一个。
+                        val typed = if (mergedKey) key.take(1) else if (isShifted || service.uiState.value.isAsciiMode) key else
+                            com.kingzcheung.xime.settings.DoublePinyinSchemes.tapOnlyKey(service, service.uiState.value.currentSchemaId, key)
+                        service.keyRouter.handleKeyPress(typed, isShifted,
                             mergedKey = mergedKey,
                             customSwipe = swipe?.takeIf { it.matches(key, isShifted, service.uiState.value) })
                         com.kingzcheung.xime.perf.PerfProbe.mark(com.kingzcheung.xime.perf.PerfProbe.ACTION_END)
@@ -145,9 +154,13 @@ private fun rememberCoreCallbacks(
             // 雾凇 26 键打着 Unicode 码（U26）时角标、长按的数字也接进编码（U2603 → ☃）。
             onCommitText = { text ->
                 if (service.inputReadiness.ticket() != null) {
-                    val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
+                    val numberShown = numberPanelShown(service)
+                    val schemeCode = if (numberShown) null else service.keyRouter.schemeCodeKey(text)
+                    val auxText = if (numberShown || service.keyRouter.unicodeCodeDigit(text) || service.keyRouter.continuesPhraseCode(text)) null
+                        else service.keyRouter.auxCode.acceptsCommittedText(text)
                     if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
-                    else if (!numberPanelShown(service) && service.keyRouter.unicodeCodeDigit(text)) service.keyRouter.handleKeyPress(text, false)
+                    else if (!numberShown && service.keyRouter.unicodeCodeDigit(text)) service.keyRouter.handleKeyPress(text, false)
+                    else if (auxText != null) service.keyRouter.handleKeyPress(auxText, auxText.singleOrNull()?.isUpperCase() == true)
                     // uU 入口：长按字母键在气泡里选「U」，引擎里正好挂着一个 u 时转进拆字，不再直接上屏。
                     // 内置换算对字母给 null，所以这一条接在它后面、实际上屏之前。没命中就照旧上屏。
                     else if (!service.keyRouter.enterRadicalLookupOnLongPressU(text) {
@@ -211,8 +224,12 @@ private fun rememberCoreCallbacks(
             },
             onCommitExactText = { text ->
                 if (service.inputReadiness.ticket() != null) {
-                    val schemeCode = if (numberPanelShown(service)) null else service.keyRouter.schemeCodeKey(text)
+                    val numberShown = numberPanelShown(service)
+                    val schemeCode = if (numberShown) null else service.keyRouter.schemeCodeKey(text)
+                    val auxText = if (numberShown || service.keyRouter.unicodeCodeDigit(text) || service.keyRouter.continuesPhraseCode(text)) null
+                        else service.keyRouter.auxCode.acceptsCommittedText(text)
                     if (schemeCode != null) service.keyRouter.handleKeyPress(schemeCode, false)
+                    else if (auxText != null) service.keyRouter.handleKeyPress(auxText, auxText.singleOrNull()?.isUpperCase() == true)
                     // 同一个 uU 入口：标点、侧栏符号那些原样上屏的回调也会送字进来，U 一样接。
                     else if (!service.keyRouter.enterRadicalLookupOnLongPressU(text) {
                             service.textCommit.commitLiteralText(text, preserveWidth = true)
@@ -235,6 +252,16 @@ private fun rememberCoreCallbacks(
                 }
                 DeleteDragSession(move) { service.finishDeleteDrag(generation) }
             },
+            startDeleteHold = start@{
+                if (!com.kingzcheung.xime.settings.LayoutFeatures.supports(
+                        com.kingzcheung.xime.settings.LayoutFeature.HELD_DELETE_UNDO, service.uiState.value.inputProfile))
+                    return@start DeleteHoldSession {}
+                val held = ImeHeldBackspace(service, state.inputSessionId)
+                held.start()
+                DeleteHoldSession(held::finish)
+            },
+            onUndoForget = { service.keyRouter.undoForgetCandidate() },
+            onDismissForgetUndo = { service.keyRouter.dismissForgetUndo() },
             isDeleteDragging = { service.deleteDragActive.value },
         )
     }
@@ -259,10 +286,27 @@ private fun rememberGlideCallbacks(
             glidePreviewer = service.keyRouter::glidePreviewer,
             onGlideEnglishPreview = service::showGlideEnglishPreview,
             onGlidePreviewCode = service::showGlidePreviewCode,
+            onGlidePreviewText = service::showGlidePreviewText,
             onGlidePreviewEnd = service::endGlidePreview,
             onGlidePreviewHold = service::holdGlidePreview,
             onEnglishGlidePreviewHold = service::holdEnglishGlidePreview,
             onGlidePreviewFinish = service::finishGlidePreview,
+            glideLeftContext = glide@{
+                // 连着划几个词时前面几个还在组合里：光标前的组合文字（输入框里显示的编码）去掉，换成组合排第一的那句。
+                if (service.isSecretEditor()) return@glide null
+                val before = runCatching {
+                    service.currentInputConnection?.getTextBeforeCursor(24, android.view.inputmethod.InputConnection.GET_TEXT_WITH_STYLES)
+                }.getOrNull() ?: return@glide null
+                val composingStart = (before as? android.text.Spanned)?.let { text ->
+                    text.getSpans(0, text.length, Any::class.java)
+                        .filter { text.getSpanFlags(it) and android.text.Spanned.SPAN_COMPOSING != 0 }
+                        .minOfOrNull { text.getSpanStart(it) }
+                }?.takeIf { it >= 0 } ?: before.length
+                val committed = before.subSequence(0, composingStart).toString()
+                val state = service.candidateState.value
+                if (state.inputText.isEmpty() && service.t9PartialSegments.isEmpty()) committed
+                else committed + service.t9PartialSegments.joinToString("") { it.text } + state.candidates.firstOrNull().orEmpty()
+            },
         )
     }
 }
@@ -282,6 +326,7 @@ private fun rememberT9Callbacks(
                 if (service.t9PartialSegments.isNotEmpty() || service.candidateState.value.inputText.isEmpty()) ""
                 else T9GlideAlternatives.digitsOf(service.sessionController.engineInput).orEmpty()
             },
+            onT9ConsumeAuxDelete = service.keyRouter::consumeAuxDelete,
             onT9UnconsumedDelete = service.keyRouter::processDeleteKey,
             onT9ReplaceFullPinyin = { pinyin ->
                 service.serviceScope.launch(service.keyProcessingDispatcher) {
@@ -372,6 +417,9 @@ private fun rememberCandidateCallbacks(
             onGlobalCandidateDelete = { globalIndex ->
                 service.keyRouter.deleteCandidateGlobal(globalIndex)
             },
+            onEmojiCandidateTone = { index, global, base, toned ->
+                service.keyRouter.selectEmojiCandidateTone(index, global, base, toned)
+            },
             candidatePinState = { text -> service.rimeEngine.candidatePinState(text) },
             onCandidatePin = { text, pinned -> service.keyRouter.pinCandidate(text, pinned) },
             candidatePinPlaces = { text ->
@@ -410,6 +458,8 @@ private fun rememberCandidateCallbacks(
                     associationCandidates = emptyList(),
                     pendingEnglishText = ""
                 )
+                // 点了叉：刚才让开的建议条放回来（#929）。
+                service.restoreParkedClipboardStrip()
             },
             // 长按联想词「不再推荐」：能屏蔽时才返回弹窗要写的上文（判断与弹窗文案取同一处）。
             associationBlockContext = { word -> service.keyRouter.blockableAssociationContext(word) },
@@ -529,7 +579,9 @@ private fun rememberClipboardCallbacks(
                 service.keyboardCallbacks?.onClipboardImageSelect?.invoke(image)
             },
             onClipboardTranslate = { text -> service.translateClipboardText(text) },
-            clipboardTranslateAvailable = { service.clipboardTranslatePluginId() != null },
+            clipboardTranslateAvailable = { true },
+            onClipboardTranslateCopy = { text -> service.copyTranslatedText(text) },
+            onOpenTranslateSettings = { service.openTranslateSettings() },
             onClipboardPullRemote = { service.clipboardSyncBridge?.pullOnce() },
         )
     }
@@ -557,6 +609,8 @@ private fun rememberToolPanelCallbacks(
                 } else {
                     service.uiState.value = ui.copy(toolPanelInputFocused = ui.toolPanelFocusAfter(focused))
                 }
+                // 开着语音点进面板的框（刚打开的翻译栏自己拿到焦点也算）：之后说的话写进这个框。
+                service.voiceFollowFocus()
             },
             onToolPanelTextChange = { text -> service.liveToolBar.onTextChanged(text) },
             onToolbarEditingAction = { action -> service.schemaController.handleToolbarEditingAction(action) },
@@ -577,10 +631,16 @@ private fun rememberToolPanelCallbacks(
                 service.openQuickSend()
             },
             onReviewOcrText = { text -> service.openQuickSend(text = text, ocr = true) },
+            onAddPersonalKaomoji = {
+                com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiMode(service, true)
+                com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiPage(service, "personal")
+                service.openQuickSend(kaomoji = true)
+            },
             onHideQuickSendForm = {
-                android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
+                val reopenEmoji = service.uiState.value.kaomojiDraft
+                android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked (kaomoji=$reopenEmoji)")
                 service.closeQuickSend()
-                service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0))
+                service.keyboardViewModel.showOverlay(if (reopenEmoji) OverlayRoute.Emoji else OverlayRoute.Clipboard(0))
             },
             // 同 onShowQuickSendForm：编辑入口在剪贴板面板内，先退出 Overlay 防表单被盖
             onQuickSendEditItem = { id, text, code -> service.openQuickSend(itemId = id, text = text, code = code) },
@@ -593,6 +653,12 @@ private fun rememberToolPanelCallbacks(
             },
             onExpressionSearchPick = service::commitExpressionSearchPick,
             onDeleteKaomoji = service::deleteKaomojiBeforeCursor,
+            // 本地表情搜索不另开剪贴板搜索：开关在 ViewModel 上（KeyboardViewModel.toggleEmojiSearch），
+            // 已开着时不再切一下变成关。
+            onEmojiSearchOpen = {
+                if (!service.keyboardViewModel.emojiSearchVisible.value) service.keyboardViewModel.toggleEmojiSearch()
+            },
+            onEmojiSearchSelect = { emoji -> service.selectEmojiSearchResult(emoji) },
         )
     }
 }
@@ -713,7 +779,8 @@ private fun rememberFloatingCallbacks(
                 val currentWidth = currentSize.width
                 // 分体时显示的是贴边占满的宽度，不是存着的非分体宽度：进调节时不拿它当起点，
                 // 否则确认（或在调节里关掉分体）会把窄键盘存成整屏宽（11-05 平板）。
-                val splitShown = service.splitKeyboardActive(s)
+                val splitShown = service.splitFullWidthActive(s)
+                service.resizeOpacityDrafts.clear()
                 service.uiState.value = service.uiState.value.copy(
                     showKeyboardResize = true,
                     resizePreviewHeightDp = currentHeight,
@@ -726,6 +793,9 @@ private fun rememberFloatingCallbacks(
                 )
             },
             onFloatingModeChange = { enabled -> service.schemaController.toggleFloatingMode(enabled, floatingMinY, persist = !service.uiState.value.showKeyboardResize) },
+            onOneHandedToggle = { service.toggleOneHandedMode() },
+            onOneHandedSwitchSide = { service.switchOneHandedSide() },
+            onOneHandedExpand = { service.expandOneHandedToFullWidth() },
             onFloatingKeyboardDrag = { dx, dy ->
                 val s = service.uiState.value
                 val density = service.resources.displayMetrics.density
@@ -812,18 +882,24 @@ private fun rememberSystemCallbacks(
             onReloadConfig = { service.schemaController.reloadConfig() },
             onSettings = { service.schemaController.openSettings() },
             onSettingsPage = { service.schemaController.openSettings(it) },
+            onTypoReport = { service.openTypoReport() },
+            onFeedbackLog = { service.onFeedbackLogButton() },
             onSwitchSchema = { schemaId -> if (service.inputReadiness.ticket() != null) service.schemaController.switchSchema(schemaId) },
             onSwitchSchemaForLayout = { schemaId ->
                 if (service.inputReadiness.ticket() != null) service.schemaController.switchSchema(schemaId, stayInHandwriting = false)
             },
             onToggleSchemaSwitch = { sw -> service.sessionController.toggleSchemaSwitch(sw) },
             onHideKeyboard = { service.hideKeyboard() },
+            onCancelSchemePreparing = { service.schemaController.cancelPendingSwitch() },
             onSwitchKeyboard = {
                 val imm = service.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
                 @Suppress("DEPRECATION")
                 imm.showInputMethodPicker()
             },
             onDismissDeploying = { service.hideKeyboard() },
+            onBasicText = { text -> service.basicFallbackText(text) },
+            onBasicKeyCode = { code -> service.basicFallbackKey(code) },
+            onRetryEngine = { service.retryEngineNow() },
         )
     }
 }

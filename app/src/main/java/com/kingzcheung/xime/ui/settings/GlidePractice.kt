@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import androidx.compose.material.icons.twotone.Gesture
 import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,7 +9,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.twotone.Upload
-import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
@@ -49,6 +49,7 @@ import java.io.IOException
 import java.util.zip.GZIPOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
 
 private val practiceClient by lazy { OkHttpClient() }
 
@@ -98,11 +99,12 @@ internal enum class GlideContributeMode(val title: String, val layout: String, v
         Nine -> prefs.t9GlideTyping
     }
 
-    /** 在这里开滑行同样走偏好层那组互斥函数（开滑行顺带关掉键盘手写；九键不互斥）。 */
+    /** 在这里开滑行就是这个键盘「键上滑动」选不选滑行（同一类键盘里冲突的那项跟着让位），别的键盘不动。 */
     fun with(prefs: KeyboardInputPreferences, on: Boolean): KeyboardInputPreferences = when (this) {
-        English -> prefs.withGlideTyping(on)
-        Chinese -> prefs.withChineseGlideTyping(on)
-        Nine -> prefs.withT9GlideTyping(on)
+        // 12-13：就是这个键盘「键上滑动」选不选滑行，只改这一个键盘。
+        English -> prefs.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.OTHER_LETTERS, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on)
+        Chinese -> prefs.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on)
+        Nine -> prefs.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, on)
     }
 
     /**

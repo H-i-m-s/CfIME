@@ -72,6 +72,11 @@ data class SetupFacts(
     val usesCaption: Boolean = false,
     /** 已经在手机上的模型：id → 实际占用字节。 */
     val installed: Map<String, Long> = emptyMap(),
+    /**
+     * 轻量版必定要有一档整句模型（[SentenceModelGuarantee.required]，12-14 他）：不管现在用什么布局、打法都留一档，
+     * 推荐配置不再把整句模型列进「可以删掉」。完整版安装包自带，为 false，照用不用拼音判断。
+     */
+    val sentenceModelRequired: Boolean = false,
     /** 安装包里带着、不联网就能取回的模型 id（完整版）。 */
     val inPackage: Set<String> = emptySet(),
     /** 各模型下载（或从安装包取出）后的大小。 */
@@ -227,10 +232,10 @@ object SetupGuidePlanner {
 
     /** 白话名字。 */
     fun title(id: String): String = when (id) {
-        SpeechModelCatalog.SENSEVOICE -> "语音识别：整句识别"
-        SpeechModelCatalog.PARAFORMER -> "语音识别：实时识别"
-        SpeechModelCatalog.XASR -> "整句精修(中文)"
-        SpeechModelCatalog.ZIPFORMER -> "旧版中文实时识别"
+        SpeechModelCatalog.SENSEVOICE -> "语音识别：停顿后出字"
+        SpeechModelCatalog.PARAFORMER -> "语音识别：边说边出字"
+        SpeechModelCatalog.XASR -> "整句定稿(中文)"
+        SpeechModelCatalog.ZIPFORMER -> "旧版中文边说边出字"
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "日语专用语音模型"
         BuiltinModelCatalog.SPEAKER_MODEL -> "字幕：说话人识别"
         CandidateModelCatalog.NGRAM -> "整句模型（完整版）"
@@ -325,6 +330,10 @@ object SetupGuidePlanner {
         TypingWay.KEEP -> null
     }
 
+    /** 要留一档整句模型：轻量版一律要（[SetupFacts.sentenceModelRequired]），完整版看用不用（[usesSentenceModel]）。 */
+    fun keepsSentenceModel(facts: SetupFacts, answers: SetupAnswers): Boolean =
+        facts.sentenceModelRequired || usesSentenceModel(facts, answers)
+
     /** 要用整句模型：用九键，或用拼音打中文（[usesPinyin]）。 */
     fun usesSentenceModel(facts: SetupFacts, answers: SetupAnswers): Boolean =
         answers.t9 || answers.typing == TypingWay.FULL_PINYIN && keyboardOf(facts, answers) == KeyboardWay.T9 ||
@@ -334,7 +343,7 @@ object SetupGuidePlanner {
      * 12-02 他：手机上、安装包里都没有整句模型，又要用它时，问新下哪一档：小模型（强烈推荐，默认）还是完整模型。
      * 选了「能省就省」直接用小模型，不问。
      */
-    fun asksSentenceModel(facts: SetupFacts, answers: SetupAnswers): Boolean = usesSentenceModel(facts, answers) &&
+    fun asksSentenceModel(facts: SetupFacts, answers: SetupAnswers): Boolean = keepsSentenceModel(facts, answers) &&
         !answers.memorySaver && CandidateModelCatalog.NGRAM_TIERS.none { it in facts.installed || it in facts.inPackage }
 
     /**
@@ -368,7 +377,7 @@ object SetupGuidePlanner {
         // 已经在用五笔（86、98 或五笔拼音）就不动；从别的方式改成五笔才装、才打开选的那份（默认 86）。
         val useWubi = typing == TypingWay.WUBI && facts.typing != TypingWay.WUBI
         val downloadWubi = useWubi && !(if (wubiId == WUBI98) facts.wubi98Installed else facts.wubiInstalled)
-        if (downloadWubi) lines += "下载${name}方案(约 ${if (wubiId == WUBI98) 1 else 2} MB，要联网)，装好后在在方案栏中启用。"
+        if (downloadWubi) lines += "下载${name}方案(约 ${if (wubiId == WUBI98) 1 else 2} MB，要联网)，装好后在方案栏中启用。"
         // 五笔只有 26 键：在 26 键上才替人切过去，九键、14 键、手写不动。全拼、双拼按回答的键盘切。
         val switchTo = if (!changed) null
             else if (typing == TypingWay.WUBI) wubiId.takeIf { facts.keyboard == KeyboardWay.QWERTY }
@@ -441,14 +450,14 @@ object SetupGuidePlanner {
         var xasr = answers.voice != VoiceUse.NEVER && !saver &&
             SpeechModelCatalog.XASR in facts.installed && !veryTight
         if (answers.voice == VoiceUse.OFTEN && !streaming) notes += when {
-            light -> "这台${facts.device}${memoryText(facts.memoryBytes)}。同时运行两个语音模型可能影响响应速度，建议使用整句识别。"
-            saver && !tight -> "已选择优先节省内存，使用整句识别可节省 226 MB。"
-            else -> "${facts.device}剩余空间不到 3 GB，使用整句识别可节省 226 MB。"
+            light -> "这台${facts.device}${memoryText(facts.memoryBytes)}。同时运行两个语音模型可能卡顿，建议先用「停顿后出字」。"
+            saver && !tight -> "已选择优先节省内存，先用「停顿后出字」可少占 226 MB。"
+            else -> "${facts.device}剩余空间不到 3 GB，先用「停顿后出字」可少占 226 MB。"
         }
 
-        // 整句模型：完整、精简 105 MB、小 17 MB。已经有哪一档就留哪一档。
+        // 整句模型：完整 198 MB、精简 49 MB、小 24 MB。已经有哪一档就留哪一档。
         // 全拼选了九键就是用九键，“用九键打字吗”那题不再问。用拼音打中文就要它：26 键全拼、双拼的整句也用。
-        val usesModel = usesSentenceModel(facts, answers)
+        val usesModel = keepsSentenceModel(facts, answers)
         // 有内存焦虑用小模型；手机上只有更大的一档、又没联网下不了小模型时先留着，不让打字没模型可用。
         val liteReachable = available(CandidateModelCatalog.NGRAM_LITE) || facts.online
         var t9Model = if (!usesModel) null else when {
@@ -511,8 +520,18 @@ object SetupGuidePlanner {
         }
 
         val download = keep.filter { it.source == SetupSource.DOWNLOAD }.sumOf { it.bytes }
+        // 轻量版手机上一档整句模型都没有时，小模型不等 Wi-Fi（[SentenceModelGuarantee]）：用移动数据时单独说它现在就下；
+        // 选了完整或精简的，先下小模型顶上，选的那档连上 Wi-Fi 再下、下好替换。
+        val sentenceItem = keep.firstOrNull { it.id == t9Model && it.source == SetupSource.DOWNLOAD }
+        val liteNow = if (sentenceItem == null || !facts.sentenceModelRequired || !facts.metered ||
+            CandidateModelCatalog.NGRAM_TIERS.any { it in facts.installed }) 0L
+            else facts.sizes[CandidateModelCatalog.NGRAM_LITE] ?: 0L
+        val laterBytes = download - if (sentenceItem?.id == CandidateModelCatalog.NGRAM_LITE) liteNow else 0L
         if (download > 0) when {
             !facts.online -> notes += "当前无网络连接。联网后将自动下载 ${mbText(download)}。"
+            liteNow > 0 -> notes += "当前使用移动数据：整句小模型现在就下载（${mbText(liteNow)}）" +
+                (if (laterBytes > 0) "，其余 ${mbText(laterBytes)} 连接 Wi-Fi 后自动下载" else "") +
+                (if (sentenceItem?.id != CandidateModelCatalog.NGRAM_LITE) "，下好的${title(sentenceItem!!.id)}会替换小模型。" else "。")
             facts.metered -> notes += "当前使用移动数据。连接 Wi-Fi 后将自动下载 ${mbText(download)}。"
         }
         if (facts.inPackage.isNotEmpty() && remove.isNotEmpty()) {
@@ -537,16 +556,16 @@ object SetupGuidePlanner {
         SpeechModelCatalog.SENSEVOICE -> when {
             answers.voice == VoiceUse.NEVER -> "用于识别字幕中的语音。"
             streaming -> "停顿后重新识别整句，修正文字并添加标点。"
-            else -> "整句识别并自动添加标点，支持中文、英语、日语和粤语。"
+            else -> "停顿后整句出字并自动加标点，支持中文、英语、日语和粤语。"
         }
-        SpeechModelCatalog.PARAFORMER -> if (answers.voice == VoiceUse.OFTEN) "实时显示语音识别结果。"
+        SpeechModelCatalog.PARAFORMER -> if (answers.voice == VoiceUse.OFTEN) "说话时文字跟着出来。"
             else "实时生成字幕。"
-        SpeechModelCatalog.XASR -> "已下载并保留。可在语音设置的「说完后」中选择此模型进行整句识别。"
+        SpeechModelCatalog.XASR -> "已下载并保留。可在语音设置的「说完后」中选它整句定稿。"
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "保留当前使用的日语识别模型。"
         BuiltinModelCatalog.SPEAKER_MODEL -> "用于区分字幕中的说话人。"
         CandidateModelCatalog.NGRAM -> "根据常用表达调整整句候选顺序，支持九键、14 键、26 键和双拼。"
-        CandidateModelCatalog.NGRAM_SMALL -> "支持九键、14 键、26 键和双拼，占用空间约为完整版的一半。"
-        CandidateModelCatalog.NGRAM_LITE -> "支持九键、14 键、26 键和双拼，占用 17 MB。"
+        CandidateModelCatalog.NGRAM_SMALL -> "支持九键、14 键、26 键和双拼，占用约 49 MB。"
+        CandidateModelCatalog.NGRAM_LITE -> "支持九键、14 键、26 键和双拼，占用 24 MB。"
         HANDWRITING -> "手写输入所需，占用 7 MB。"
         else -> ""
     }
@@ -555,11 +574,11 @@ object SetupGuidePlanner {
     private fun saverReason(id: String, answers: SetupAnswers, voiceNeeded: Boolean, t9Model: String?): String? {
         if (!answers.memorySaver) return null
         return when (id) {
-            SpeechModelCatalog.PARAFORMER -> "优先节省内存：使用整句识别。可在语音设置中重新下载实时识别模型。".takeIf { voiceNeeded }
-            SpeechModelCatalog.XASR -> "优先节省内存：移除整句精修模型（136 MB）。可在语音设置中重新下载。"
+            SpeechModelCatalog.PARAFORMER -> "优先节省内存：先用「停顿后出字」。以后可在语音设置中再下载边说边出字的模型。".takeIf { voiceNeeded }
+            SpeechModelCatalog.XASR -> "优先节省内存：移除整句定稿模型（136 MB）。可在语音设置中重新下载。"
                 .takeIf { answers.voice != VoiceUse.NEVER }
             CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL ->
-                "优先节省内存：改用轻量版整句模型（17 MB）。".takeIf { t9Model == CandidateModelCatalog.NGRAM_LITE }
+                "优先节省内存：改用轻量版整句模型（24 MB）。".takeIf { t9Model == CandidateModelCatalog.NGRAM_LITE }
             else -> null
         }
     }
@@ -568,17 +587,17 @@ object SetupGuidePlanner {
         t9Model: String?): String = when (id) {
         SpeechModelCatalog.SENSEVOICE -> "语音输入和字幕均未启用。"
         SpeechModelCatalog.PARAFORMER -> if (answers.voice == VoiceUse.NEVER && !answers.caption) "语音输入和字幕均未启用。"
-            else "整句识别无需此模型。"
+            else "「停顿后出字」用不到此模型。"
         SpeechModelCatalog.XASR -> when {
             answers.voice == VoiceUse.NEVER && !answers.caption -> "语音输入和字幕均未启用。"
             answers.voice == VoiceUse.NEVER -> "字幕功能无需此模型。"
-            else -> "剩余空间不足。移除此模型可释放 136 MB，不影响整句识别。"
+            else -> "剩余空间不足。移除此模型可释放 136 MB，整句定稿照常可用。"
         }
         SpeechModelCatalog.ZIPFORMER -> if (answers.voice == VoiceUse.NEVER && !answers.caption) "语音输入和字幕均未启用。"
-            else "已有实时识别模型。"
+            else "和「边说边出字」模型作用重复。"
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> when {
             answers.voice == VoiceUse.NEVER && !answers.caption -> "语音输入和字幕均未启用。"
-            facts.japanese -> "日语使用整句识别模型。"
+            facts.japanese -> "日语用「停顿后出字」的模型就能识别。"
             else -> "未使用日语识别。"
         }
         BuiltinModelCatalog.SPEAKER_MODEL -> "未启用字幕。"
@@ -593,6 +612,7 @@ object SetupGuidePlanner {
         SpeechModelCatalog.SENSEVOICE -> "SenseVoice"
         SpeechModelCatalog.PARAFORMER -> "Paraformer"
         SpeechModelCatalog.XASR -> "X-ASR"
+        SpeechModelCatalog.QWEN3_ASR_06B -> "Qwen3-ASR 0.6B"
         SpeechModelCatalog.ZIPFORMER -> "Zipformer · 中文"
         SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "Zipformer · 日语轻量"
         SpeechModelCatalog.ZIPFORMER_JA -> "Zipformer · 日语原版"
@@ -609,7 +629,7 @@ object SetupGuidePlanner {
 
     /** 模型属于哪一类，完成页说「语音、手写模型正在下载」用。 */
     fun kind(id: String): String = when (id) {
-        SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.XASR, SpeechModelCatalog.ZIPFORMER,
+        SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.XASR, SpeechModelCatalog.QWEN3_ASR_06B, SpeechModelCatalog.ZIPFORMER,
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "语音"
         BuiltinModelCatalog.SPEAKER_MODEL -> "字幕"
         CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.NGRAM_LITE, CandidateModelCatalog.GRAMMAR -> "整句"

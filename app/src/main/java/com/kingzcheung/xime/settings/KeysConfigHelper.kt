@@ -96,18 +96,6 @@ data class KeyGestureConfig(
     val longPress: LongPressConfig? = null,
 )
 
-data class KeyboardConfig(
-    val keys: Map<String, KeyGestureConfig> = emptyMap(),
-)
-
-/**
- * 键盘行布局配置，从 xime.yaml keyboard.<section>.layout 加载。
- * rows[i] 为第 i 行的按键 ID 列表。
- */
-data class KeyboardLayoutConfig(
-    val rows: List<List<String>> = emptyList(),
-)
-
 /**
  * 键盘阴影配置，从 xime.yaml keyboard.shadow 加载。
  */
@@ -169,25 +157,6 @@ data class KeyboardColorsConfig(
         const val FALLBACK_BG_LIGHT: Long = 0xE3E4E8
         const val FALLBACK_BG_DARK: Long = 0x202020
     }
-}
-
-/**
- * 从 YAML node 解析 KeyboardConfig。
- *
- * 支持两种格式：
- * - 字符串 `"q"` → 等价于 GestureDef(label="q", action="commit", value="q")
- * - 对象 `{ label: "复制", action: "copy" }` → 完整定义
- */
-private fun parseKeyboardConfig(raw: com.charleskorn.kaml.YamlMap?): KeyboardConfig? {
-    if (raw == null) return null
-    val keysNode = raw["keys"] as? com.charleskorn.kaml.YamlMap ?: return KeyboardConfig()
-    val keys = mutableMapOf<String, KeyGestureConfig>()
-    for ((keyNode, valueNode) in keysNode.entries) {
-        val key = (keyNode as? com.charleskorn.kaml.YamlScalar)?.content ?: continue
-        val gestureMap = valueNode as? com.charleskorn.kaml.YamlMap ?: continue
-        keys[key] = parseKeyGestureConfig(gestureMap)
-    }
-    return KeyboardConfig(keys)
 }
 
 private fun parseKeyGestureConfig(map: com.charleskorn.kaml.YamlMap): KeyGestureConfig {
@@ -668,7 +637,6 @@ object KeysConfigHelper {
 
     // 字体配置缓存
     private var keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig()
-    fun getKeyboardFontConfig(): KeyboardFontConfig = keyboardFontConfig
     
     // 按键布局模式缓存（中文 qwerty / 英文 qwerty_en）
     private var _buttonLayoutZh: ButtonLayout = ButtonLayout.STANDARD
@@ -755,17 +723,30 @@ object KeysConfigHelper {
     fun ownSectionForSchema(schemaId: String): String? = _schemaSectionBindings[schemaId]
 
     /**
-     * 判断自定义键盘 section 是否为「单字母按键」布局（无双字母合并键，如乱序十七 `qwerty_lxsq17`）。
-     * 单字母布局每个键只发送单个确定字符，可直接支持局部修改而不受 14/17/18 合并键限制。
+     * 布局里有没有一个键上不止一个字母（14/17/18 键的 we、自建十八键的 we）。乱序十七每键一个字母，没有。
+     * 只给 [LayoutTraits.of] 用：功能开不开按 [LayoutFeatures] 定，别处不直接问这个。
      */
-    internal fun isSingleLetterSection(layoutId: String): Boolean {
-        if (layoutId in setOf("qwerty_14", "qwerty_17", "qwerty_18")) return false
+    internal fun hasMergedKeys(layoutId: String): Boolean {
+        CustomKeyboardLayouts.find(layoutId)?.let { return it.mergedGroups.isNotEmpty() }
+        return _mergedRows[layoutId].orEmpty().flatten().any { it.length > 1 }
+    }
+
+    /**
+     * 合并键布局里每个键点按都只送一个小写字母：自建布局（we 键送 w，长按/左滑再出 e）、乱序十七、内置 17/18 键。
+     * 编码就是这些字母，首选上拖选改局部时按的键原样接到编码后面，和 26 键一样能改（12-07 群友：自建十八键不能局部修改）。
+     * 14 键送大写代表字母，另外处理；键送大写、数字、符号的导入布局不算，仍用长按首选里的拆词重选。
+     */
+    internal fun tapsSingleLetters(layoutId: String): Boolean {
+        if (layoutId == "qwerty_14") return false
+        CustomKeyboardLayouts.find(layoutId)?.let { layout ->
+            return layout.valid() && layout.typingRows().flatten().all { it == ";" || it.isNotEmpty() && it.all { c -> c in 'a'..'z' } }
+        }
         val rows = _mergedRows[layoutId] ?: return false
         if (rows.isEmpty()) return false
         val configs = _mergedGestureConfigs[layoutId].orEmpty()
         return rows.flatten().all { cell ->
             val value = configs[cell]?.tap?.value?.takeIf { it.isNotEmpty() } ?: cell
-            cell.length == 1 && value.length == 1
+            value.length == 1 && value[0] in 'a'..'z'
         }
     }
 
@@ -802,6 +783,8 @@ object KeysConfigHelper {
     internal fun clearSchemaBindingsForTest() {
         _schemaSectionBindings = emptyMap()
         hasLoadedLayoutBindings = false
+        semicolonOnShift = false
+        qwertySemicolonKey = false
     }
 
     /**
@@ -815,26 +798,30 @@ object KeysConfigHelper {
         if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
         _appliedLayoutSchemaId = schemaId
         _activeMergedSection = section
-        // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
-        val custom = CustomKeyboardLayouts.forSchema(schemaId)
         _zhRows = getKeyRows(schemaId, false)
-        if (custom != null) {
-            _keyGestureConfig.value = withLongPressBubbles(custom.gestures(_keyGestureConfigZhBase), longPressBubbleZh,
-                longPressBubbleDroppedZh)
-        } else if (section != null) {
-            // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
-            val arranged = letterLayout(schemaId, false)
-            val gestures = _mergedGestureConfigs[section] ?: emptyMap()
-            _keyGestureConfig.value = withLongPressBubbles(arranged?.gestures(gestures) ?: gestures, longPressBubbleZh,
-                longPressBubbleDroppedZh)
-        } else {
-            // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
-            val arranged = letterLayout(schemaId, false)
-            _keyGestureConfig.value = withLongPressBubbles(
-                arranged?.gestures(_keyGestureConfigZhBase) ?: _keyGestureConfigZhBase, longPressBubbleZh,
-                longPressBubbleDroppedZh)
-        }
+        _keyGestureConfig.value = gesturesForSchema(schemaId, section)
     }
+
+    /** [schemaId] 的键盘上每个键的手势表（[section] 是它的键盘段，没有时按标准 26 键）。 */
+    private fun gesturesForSchema(schemaId: String, section: String? = mergedSectionForSchema(schemaId)): Map<String, KeyGestureConfig> {
+        // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
+        val gestures = CustomKeyboardLayouts.forSchema(schemaId)?.gestures(_keyGestureConfigZhBase) ?: run {
+            // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
+            // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
+            val base = if (section != null) _mergedGestureConfigs[section] ?: emptyMap() else _keyGestureConfigZhBase
+            letterLayout(schemaId, false)?.gestures(base) ?: base
+        }
+        // 用户在气泡里改过的长按候选取盖在算好的手势上（包括合并键合成的长按）。
+        return withLongPressBubbles(gestures, longPressBubbleZh, longPressBubbleDroppedZh)
+    }
+
+    /**
+     * 设置页举例用：[schemaId] 的键盘上 [key] 的手势，不切换正在用的键盘。和 [getKeyGesture] 同一套规则，
+     * 所以在 26 键上打字时看 14 键的设置，画的也是 14 键自己的角标（12-18）。
+     */
+    internal fun previewKeyGesture(schemaId: String, key: String, isAsciiMode: Boolean): KeyGestureConfig? =
+        if (isAsciiMode || InputProfiles.current(schemaId).language == InputLanguage.ENGLISH) getKeyGesture(key, true)
+        else keyGestureOn(schemaId, key, false, gesturesForSchema(schemaId), getKeyRows(schemaId, false))
 
     /**
      * 用户在气泡最右那格「编辑」里改过的长按候选取盖到这一套手势上：这一键的候选项换成列表里的文本，
@@ -918,15 +905,45 @@ object KeysConfigHelper {
      * 开着时不补第二排的分号键，L 留在最右边，分号由打字中的 Shift 键送出（KeyboardLayout）。
      */
     @Volatile private var semicolonOnShift = false
+    @Volatile private var qwertySemicolonKey = false
 
-    /** 当前中文方案把分号当编码键（微软双拼的 ing）；键面据此把分号写成实际上屏的标点。 */
+    /** 当前中文 26 键中排带分号键（微软双拼未移到 Shift，或用户开启了「中排显示分号键」）；键面据此把分号写成实际上屏的全角/半角标点。 */
     fun semicolonIsCode(isAsciiMode: Boolean): Boolean =
-        !isAsciiMode && DoublePinyinSchemes.find(_activeSchemaId)?.usesSemicolon == true
+        !isAsciiMode && hasMiddleRowSemicolon(_activeSchemaId, semicolonOnShift, qwertySemicolonKey)
+
+    /** 当前 26 键方案是否在中排显示分号键（微软双拼等需分号打 ing 的方案默认开启，移到 Shift 时关闭；其他方案跟独立开关）。 */
+    fun hasMiddleRowSemicolon(schemaId: String, semicolonOnShiftSetting: Boolean, qwertySemicolonSetting: Boolean): Boolean =
+        if (DoublePinyinSchemes.usesSemicolon(schemaId)) !semicolonOnShiftSetting
+        else qwertySemicolonSetting
+
+    /**
+     * 英文键盘长按字母弹出哪些分类（[EnglishLongPress]，他 12-14 要按分类自己选）。只由输入法自己的键盘交进来
+     * （KeyboardView，同分号键开关），启动时 [loadXimeConfig] 先从设置读一次。
+     */
+    @Volatile private var englishLongPressGroups: Set<EnglishLongPressGroup> = EnglishLongPress.DEFAULT
+    /** 英文键长按列表按分类排好的结果；分类或配置变了清掉。值是（排之前的列表, 排好的列表）。 */
+    private val englishLongPressCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<LongPressConfig?, LongPressConfig?>>()
+
+    /** 分类变了就让键盘重画；没变什么都不做。 */
+    fun setEnglishLongPress(groups: Set<EnglishLongPressGroup>) {
+        if (englishLongPressGroups == groups) return
+        englishLongPressGroups = groups
+        englishLongPressCache.clear()
+        invalidateGestureCache()
+        _configVersion.value++
+    }
 
     /** 开关变了就重排当前键盘；没变什么都不做。 */
     fun setSemicolonOnShift(on: Boolean) {
         if (semicolonOnShift == on) return
         semicolonOnShift = on
+        applyLetterLayouts()
+    }
+
+    fun setQwertySemicolonKey(on: Boolean) {
+        if (qwertySemicolonKey == on) return
+        qwertySemicolonKey = on
         applyLetterLayouts()
     }
 
@@ -956,7 +973,8 @@ object KeysConfigHelper {
 
     private fun applyEnglishLetterLayout() {
         val english = LetterLayouts.chosen(InputLanguage.ENGLISH)
-        _enRows = english?.typingRows() ?: _enRowsBase
+        val base = english?.typingRows() ?: _enRowsBase
+        _enRows = if (qwertySemicolonKey) withSemicolonKey(base) else base
         _keyGestureConfigEn.value = withLongPressBubbles(
             english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase, longPressBubbleEn, longPressBubbleDroppedEn)
     }
@@ -982,8 +1000,7 @@ object KeysConfigHelper {
         val section = mergedSectionForSchema(schemaId)
         if (section != null) return arranged ?: _mergedRows[section] ?: DEFAULT_ZH_ROWS
         val rows = arranged ?: _zhRowsBase
-        return if (!semicolonOnShift && DoublePinyinSchemes.find(schemaId)?.usesSemicolon == true)
-            withSemicolonKey(rows) else rows
+        return if (hasMiddleRowSemicolon(schemaId, semicolonOnShift, qwertySemicolonKey)) withSemicolonKey(rows) else rows
     }
 
     /** Read a thumbnail without changing the active keyboard or its gesture state. */
@@ -1070,8 +1087,14 @@ object KeysConfigHelper {
         try {
             val customLayouts = CustomKeyboardLayouts.load(context)
             LetterLayouts.load(context)
-            semicolonOnShift = SettingsPreferences.getPrefsPublic(context).getBoolean(
+            val currentPrefs = SettingsPreferences.getPrefsPublic(context)
+            semicolonOnShift = currentPrefs.getBoolean(
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
+            qwertySemicolonKey = currentPrefs.getBoolean(
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.QWERTY_SEMICOLON_KEY, false)
+            englishLongPressGroups = EnglishLongPress.decode(currentPrefs.getString(EnglishLongPress.PREF_KEY, null))
+            englishLongPressCache.clear()
+            invalidateGestureCache()
             val symbolCustomText = readCustomText(context)
             symbolCustomZh = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
             symbolCustomEn = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty_en") } ?: emptyMap()
@@ -2064,9 +2087,9 @@ object KeysConfigHelper {
      * 字母语言键盘上的键（俄语 й、韩语 ㅂ、西班牙语 ñ、法语 AZERTY 的 a）：角标跟着位置走，取 26 键同一行同一格那个字母的角标；
      * 那一格超出 26 键的不带角标（ñ、х），a–z 超出时保留自己的（AZERTY 第二排末尾的 m）。QWERTY 排法的字母就在自己那一格，和以前一样。
      */
-    private fun cornerCellOwner(key: String, letters: LetterLanguage?, isAsciiMode: Boolean): String? {
+    private fun cornerCellOwner(key: String, letters: LetterLanguage?, isAsciiMode: Boolean, rows: List<List<String>>): String? {
         if (letters == null || isAsciiMode) return null
-        _zhRows.forEachIndexed { row, keys ->
+        rows.forEachIndexed { row, keys ->
             val column = keys.indexOf(key)
             if (column >= 0) return QwertySwipeSymbols.rows.getOrNull(row)?.getOrNull(column)?.toString() ?: key
         }
@@ -2114,7 +2137,10 @@ object KeysConfigHelper {
             swipeDown = if (digit(config.swipeDown)) empty else config.swipeDown)
     }
 
-    /** 根据输入模式获取某个按键的手势配置。 */
+    /**
+     * 根据输入模式获取某个按键的手势配置。英文键盘的字母键长按列表按「英文长按弹出」勾的分类排（[EnglishLongPress]）；
+     * 勾的是默认（只有西欧字母）时原样，和 xime.yaml 的表一样。
+     */
     fun getKeyGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
         val zh = _keyGestureConfig.value
         val en = _keyGestureConfigEn.value
@@ -2136,17 +2162,53 @@ object KeysConfigHelper {
     }
 
     private fun computeGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+        val gesture = keyGestureBeforeEnglishLongPress(key, isAsciiMode)
+        val groups = englishLongPressGroups
+        if (groups == EnglishLongPress.DEFAULT || gesture == null) return gesture
         val normalized = key.lowercase()
+        if (normalized.isEmpty() || !normalized.all { it in 'a'..'z' }) return gesture
+        val cacheKey = "$_activeSchemaId|$isAsciiMode|$normalized|${_configVersion.value}"
+        englishLongPressCache[cacheKey]?.let { (before, after) ->
+            if (before == gesture.longPress) return if (after === before) gesture else gesture.copy(longPress = after)
+        }
         val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
+        val after = when {
+            // 只管英文键盘；中文 26 键、西班牙/德/法等语言键盘的长按各有定论（12-01），不套。
+            !(isAsciiMode || profile.language == InputLanguage.ENGLISH) -> gesture.longPress
+            !LayoutFeatures.supports(LayoutFeature.ENGLISH_LONG_PRESS_CHOICES, profile) -> gesture.longPress
+            // xime.custom.yaml 里给这个键自己写了 long_press：照自己写的。
+            normalized.any { symbolCustomEn[it.toString()]?.longPress != null } -> gesture.longPress
+            else -> {
+                // 数字跟着位置走，和角标同一格：换了排列（AZERTY、自建）时取这个键占的 26 键那一格。
+                val arranged = letterLayout(_activeSchemaId, isAsciiMode)
+                EnglishLongPress.apply(gesture.longPress, normalized, groups) { c ->
+                    arranged?.positionLetter(c.toString())?.singleOrNull() ?: c
+                }
+            }
+        }
+        // 键 id 里带着配置版本，旧版本的项用不上了：攒多了整个清掉（一套键盘几十个键）。
+        if (englishLongPressCache.size > 512) englishLongPressCache.clear()
+        englishLongPressCache[cacheKey] = gesture.longPress to after
+        return if (after === gesture.longPress) gesture else gesture.copy(longPress = after)
+    }
+
+    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? =
+        keyGestureOn(_activeSchemaId, key, isAsciiMode, _keyGestureConfig.value, _zhRows)
+
+    /** [schemaId] 的键盘上 [key] 的手势；[zhGestures]、[zhRows] 是那个键盘非英文直输时的手势表和行。 */
+    private fun keyGestureOn(schemaId: String, key: String, isAsciiMode: Boolean,
+                             zhGestures: Map<String, KeyGestureConfig>, zhRows: List<List<String>>): KeyGestureConfig? {
+        val normalized = key.lowercase()
+        val profile = InputProfiles.current(schemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。
         val englishKeyboard = isAsciiMode || profile.language == InputLanguage.ENGLISH
-        val config = if (englishKeyboard) _keyGestureConfigEn.value else _keyGestureConfig.value
+        val config = if (englishKeyboard) _keyGestureConfigEn.value else zhGestures
         val letters = LetterLanguage.of(profile.language)
         if (profile.language !in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH) && letters == null)
             return config[normalized]?.let { withoutNumberRowDigits(normalized, it) }
         // 西班牙、德、法、俄、韩语键盘用英文键盘的角标（同一位置同一个半角符号）。
         val english = englishKeyboard || letters != null
-        val custom = letterLayout(_activeSchemaId, isAsciiMode)
+        val custom = letterLayout(schemaId, isAsciiMode)
         // 所有字母布局的角标都由下面两条规则出，不再各布局各配一套（用户 10-30：模式太多难免疏忽，统一）。
         return when (profile.layout.kind) {
             // 单字母键：角标跟着位置走。换了字母排列或用自建布局，同一格还是 26 键那一格的上下角标，符号设置页改的也是这一格。
@@ -2154,7 +2216,7 @@ object KeysConfigHelper {
                 // 排列里的分号键本身就是符号，不带角标；它占的那一格给了被挤开的字母（见 positionLetter）。
                 if (custom != null && normalized == ";" && custom.hasSemicolon())
                     return config[normalized]?.copy(swipeUp = null, swipeDown = null)
-                val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode) ?: normalized
+                val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode, zhRows) ?: normalized
                 val variant = cornerVariant
                 QwertySwipeSymbols.apply(owner, config[normalized],
                     (if (english) symbolOverridesEn else symbolOverridesZh)[variant].orEmpty(),
@@ -2167,7 +2229,7 @@ object KeysConfigHelper {
                 if (profile.language != InputLanguage.CHINESE) return config[normalized]
                 val fourteen = profile.layout == InputLayout.MERGED14
                 val keys = if (fourteen) FourteenKeySymbols.keys
-                    else _zhRows.flatten().filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } }
+                    else zhRows.flatten().filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } }
                 val owner = MergedKeySymbols.ownerOf(keys, normalized)
                 if (owner !in keys) return config[normalized]
                 // 自建布局的手势表按旧的位置填过 swipe，不算用户写的；内置 14/17/18 键只认 xime.custom.yaml 写的。
@@ -2195,18 +2257,6 @@ object KeysConfigHelper {
             // 合并键 ID（如 "qw"）无手势配置时回退为代表字母（组内第一个字母）
             ?: key.takeIf { it.length > 1 }?.first()?.toString()
             ?: key
-    }
-
-    /** 获取某个按键指定手势的显示标签。 */
-    fun getGestureLabel(key: String, gesture: String, isAsciiMode: Boolean = false): String? {
-        val kc = getKeyGesture(key, isAsciiMode) ?: return null
-        return when (gesture) {
-            "tap" -> kc.tap?.label
-            "swipe_up" -> kc.swipeUp?.label
-            "swipe_down" -> kc.swipeDown?.label
-            "long_press" -> kc.longPress?.values?.firstOrNull()?.label
-            else -> null
-        }
     }
 
     // ── 旧公开 API（兼容） ──
@@ -2258,11 +2308,6 @@ object KeysConfigHelper {
     /** 获取下滑动作类型 */
     fun getSwipeDownAction(key: String, isAsciiMode: Boolean = false): GestureAction? {
         return getKeyGesture(key, isAsciiMode)?.swipeDown?.action
-    }
-
-    /** 获取下滑显示位置：key（按键上）或 bubble（气泡） */
-    fun getSwipeDownDisplay(key: String, isAsciiMode: Boolean = false): DisplayMode {
-        return getKeyGesture(key, isAsciiMode)?.swipeDown?.display ?: DisplayMode.BOTH
     }
 
     /** 获取上滑显示位置：key（按键上）或 bubble（气泡） */

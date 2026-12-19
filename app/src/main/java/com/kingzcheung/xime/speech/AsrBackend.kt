@@ -32,7 +32,7 @@ interface AsrBackend {
     fun start(): Boolean
     /** Legacy online plugins have no language contract; preserve Chinese and reject unverified routing. */
     fun start(language: InputLanguage): Boolean {
-        require(language == InputLanguage.CHINESE) { "当前语音后端尚未声明${language.displayName}支持，请使用本地多语言模型" }
+        require(language == InputLanguage.CHINESE) { "当前语音服务不支持${language.displayName}，请改用本机多语言模型" }
         return start()
     }
     /** Only true if the current recognizer and its configured pipeline support this language. */
@@ -42,6 +42,8 @@ interface AsrBackend {
     val resultKeepsPunctuation: Boolean get() = false
     /** 这次识别实际走的来源（本地/云端/插件），只给本机统计用；null 表示不区分来源。 */
     val statsRoute: VoiceStatsRoute? get() = null
+    /** 是否为本机离线识别后端（不上传任何音频）。仅本地后端在停止录音产出的定稿允许进入混合模式的在线文本校正。 */
+    val isLocalBackend: Boolean get() = false
     fun processAudioChunk(buffer: ByteArray)
     fun stop()
     fun cancel()

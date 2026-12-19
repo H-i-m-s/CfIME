@@ -17,6 +17,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.ceil
 
 internal val LocalT9GlideKeys = staticCompositionLocalOf<MutableMap<Char, Rect>?> { null }
+/** 九键邻键表（「九键打字时纠错」开着时才有），见 [com.kingzcheung.xime.keyboard.NineKeyNeighbors]。 */
+internal val LocalT9KeyNeighbors = staticCompositionLocalOf<com.kingzcheung.xime.keyboard.NineKeyNeighbors?> { null }
 
 /**
  * Decides when a touch becomes a glide (it reached another digit key).
@@ -99,12 +101,20 @@ internal class DigitStroke(
 internal fun Modifier.t9GlideTyping(
     keys: Map<Char, Rect>?, trail: GlideTrail, rootOrigin: () -> Offset,
     admission: () -> Long?, onStroke: (xs: FloatArray, ys: FloatArray) -> Unit,
+    onProgress: ((points: () -> GlideTrace) -> Unit)? = null,
+    onEnd: (() -> Unit)? = null,
+    onTimedStroke: ((GlideTrace) -> Unit)? = null,
 ): Modifier {
     val origin = rememberUpdatedState(rootOrigin)
     val ticket = rememberUpdatedState(admission)
     val submit = rememberUpdatedState(onStroke)
+    val timedSubmit = rememberUpdatedState(onTimedStroke)
+    val progress = rememberUpdatedState(onProgress)
+    val finish = rememberUpdatedState(onEnd)
     // 「长按输入」时数字按满设定时长就已上屏，之后再拖动不能又滑出一串键。
     val holdMs = rememberUpdatedState(LocalKeyboardInputPreferences.current.glideHoldMs)
+    // 「键盘上用笔写字」开着：笔不滑行，只有手指滑行（见 penKeyboardInk）。
+    val penWrites = rememberUpdatedState(LocalPenWritesOnKeyboard.current)
     if (keys == null) return this
     return pointerInput(keys, trail) {
         awaitEachGesture {
@@ -115,6 +125,7 @@ internal fun Modifier.t9GlideTyping(
                 val down: PointerInputChange = next ?: break
                 next = null
                 if (!currentEvent.allowsGlide(down)) break
+                if (penWrites.value && down.type.isPen()) break
                 val startSlop = glideStartSlop(down)
                 val offset = origin.value()
                 val first = keys.entries.firstOrNull { it.value.contains(down.position + offset) }
@@ -129,6 +140,7 @@ internal fun Modifier.t9GlideTyping(
                 val times = arrayListOf(down.uptimeMillis)
                 var moved = false
                 var claimed = false
+                var submitted = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -175,21 +187,34 @@ internal fun Modifier.t9GlideTyping(
                         if (!change.pressed) {
                             // Root coordinates, same as the key rectangles.
                             if (claimed) {
+                                submitted = true
                                 // 出了数字区的点拉回边上再认：抬手时甩出键区、贴着左栏划，起止点照样对得上键。
                                 val inside = path.map { stroke.clamp(it + offset) }
                                 val xs = FloatArray(inside.size) { inside[it].x }
                                 val ys = FloatArray(inside.size) { inside[it].y }
+                                val ts = times.toLongArray()
                                 // 「贡献滑行轨迹」页开着时才有人收，平时直接返回。
                                 if (com.kingzcheung.xime.glide.GlideSampleRecorder.listener != null)
                                     com.kingzcheung.xime.glide.GlideSampleRecorder.record("t9", keys.mapValues { (_, r) ->
-                                        com.kingzcheung.xime.keyboard.LetterKeyRect(r.left, r.top, r.width, r.height) }, xs, ys, times.toLongArray())
-                                submit.value(xs, ys)
+                                        com.kingzcheung.xime.keyboard.LetterKeyRect(r.left, r.top, r.width, r.height) }, xs, ys, ts)
+                                val timed = timedSubmit.value
+                                if (timed != null) timed(GlideTrace(xs, ys, ts)) else submit.value(xs, ys)
                             } else next = awaitNextDown(event)
                             break
                         }
-                        if (claimed) trail.points = path.toList()
+                        if (claimed) {
+                            if (trail.points.isEmpty()) trail.startGesture()
+                            trail.points = path.toList()
+                            progress.value?.invoke {
+                                val inside = path.map { stroke.clamp(it + offset) }
+                                GlideTrace(FloatArray(inside.size) { inside[it].x }, FloatArray(inside.size) { inside[it].y }, times.toLongArray())
+                            }
+                        }
                     }
-                } finally { trail.points = emptyList() }
+                } finally {
+                    if (claimed && !submitted) finish.value?.invoke()
+                    trail.points = emptyList()
+                }
             }
         }
     }

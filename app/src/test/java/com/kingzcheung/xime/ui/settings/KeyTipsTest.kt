@@ -1,10 +1,10 @@
 package com.kingzcheung.xime.ui.settings
 
-import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.DeleteKeyPrefs
 import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
+import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +24,8 @@ class KeyTipsTest {
         assertTrue(t.contains("按住 !@# 拖到数字键上松手|1 关闭、2 刷新、3 重做、4 全选、5 剪切、6 查找、7 撤销、8 复制、9 粘贴"))
         assertTrue(t.contains("1.0 秒内"))
         assertTrue(t.contains("下拉字母键|输入键上方的角标；上拉输入下方的角标。"))
+        assertTrue(t.contains("长按数字键|原地松手输入上标"))
+        assertTrue(t.contains("长按逗号 / 句号键|弹出常用标点快捷条"))
         assertTrue(t.contains("删除键下拉|"))
         // Z X C V 角标 11-02 并进「按键符号」，不在 Ctrl 技巧里出现。
         assertFalse(t.contains("Z X C V"))
@@ -32,14 +34,15 @@ class KeyTipsTest {
     @Test fun directionsFollowReverseLongPressAndHoldSettings() {
         val reversed = text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true, symbolKeyHoldSeconds = 1.5f)))
         assertTrue(reversed.contains("上拉字母键|输入键上方的角标；下拉输入下方的角标。"))
-        assertTrue(reversed.contains("删除键上拉|"))
+        // 12-18 起删除键只看「删除键单独反向」，和角标方向无关。
+        assertTrue(reversed.contains("删除键下拉|"))
         assertTrue(reversed.contains("1.5 秒内"))
         // 删除键单独反向：只对调删除键，角标方向不变。
         val deleteOnly = text(KeyboardInputPreferences(deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)))
         assertTrue(deleteOnly.contains("删除键上拉|"))
         assertTrue(deleteOnly.contains("下拉字母键|"))
         val both = text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)))
-        assertTrue(both.contains("删除键下拉|"))
+        assertTrue(both.contains("删除键上拉|"))
         assertTrue(both.contains("上拉字母键|"))
         val longPress = text(KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS)))
         assertTrue(longPress.contains("长按字母键|"))
@@ -55,6 +58,9 @@ class KeyTipsTest {
         assertFalse(merged.contains("下一项」|"))
         assertTrue(merged.contains("回车下拉|打 0"))
         assertTrue(text(KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), layout = LayoutPrefs(t9MergeZeroIntoEnter = true))).contains("回车上拉|打 0"))
-        assertFalse(text(KeyboardInputPreferences(appearance = AppearancePrefs(cornerSymbolInput = false), layout = LayoutPrefs(t9MergeZeroIntoEnter = true))).contains("打 0"))
+        // 12-18 起九键角标看「输入角标」这一项（keySlides），旧的 cornerSymbolInput 总开关不再参与。
+        val noT9Corner = KeyboardInputPreferences(layout = LayoutPrefs(t9MergeZeroIntoEnter = true)).let {
+            it.copy(keySlides = it.keySlides.set(SlideKeyboard.T9, emptySet())) }
+        assertFalse(text(noT9Corner).contains("打 0"))
     }
 }

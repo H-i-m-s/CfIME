@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -75,11 +76,12 @@ class SpaceSwipeCursorTest {
         assertEquals("横滑不该开语音", 0, voiceStarts)
     }
 
-    @Test fun `swipe on space does nothing when keyboard swipe is off`() {
+    /** 12-13：空格是功能键，不归各键盘「键上滑动」管；没有键盘选「移动光标」时横滑空格照样移光标。 */
+    @Test fun `swipe on space moves the cursor even when no keyboard chose cursor`() {
         setKey(CursorGestureMode.NONE)
         rule.mainClock.autoAdvance = false
         swipeRight()
-        assertEquals(0, moved)
+        assertTrue("没移光标：$moved", moved > 0)
         assertEquals(0, spaces)
         assertEquals(0, voiceStarts)
     }
@@ -137,5 +139,146 @@ class SpaceSwipeCursorTest {
         rule.waitForIdle()
         assertEquals(0, moved)
         assertFalse(spaces > 0)
+    }
+
+    @Test fun `swiping space up to type zero does not fire extra haptic feedback`() {
+        var zeros = 0
+        lateinit var hostView: android.view.View
+        rule.setContent {
+            hostView = androidx.compose.ui.platform.LocalView.current
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE),
+                LocalKeyboardInputActions provides KeyboardInputActions(),
+            ) {
+                Box(Modifier.size(240.dp, 64.dp)) {
+                    SpaceKeyButton(
+                        onClick = { spaces++ },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        modifier = Modifier.testTag("space"),
+                        onSwipeUp = { zeros++ },
+                        swipeUpLabel = "0",
+                        cornerLabel = "0",
+                    )
+                }
+            }
+        }
+        val shadow = org.robolectric.Shadows.shadowOf(hostView)
+        val before = shadow.lastHapticFeedbackPerformed()
+        rule.onNodeWithTag("space").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -48.dp.toPx()), 40)
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(1, zeros)
+        assertEquals(0, spaces)
+        assertEquals("上滑输入 0 不应额外触发触感反馈", before, shadow.lastHapticFeedbackPerformed())
+    }
+
+    /** #933：键盘面板滑动光标起滑后垂直滑出当前字母行（甚至切过上/下排并回拉），仍持续移光标且不误出字或符号。 */
+    @Test fun `keyboard panel cursor swipe keeps moving across vertical key rows without misfiring keys`() {
+        AppFonts.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
+        val prefs = KeyboardInputPreferences(cursorGesture = CursorGestureMode.KEYBOARD)
+        val pressed = mutableListOf<String>()
+        val stepsList = mutableListOf<Int>()
+        val suppress = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides prefs,
+                LocalKeyboardInputActions provides KeyboardInputActions(
+                    onCursorMove = { stepsList += it },
+                    onCommitText = { pressed += it },
+                ),
+                LocalSuppressCursorMove provides suppress,
+            ) {
+                Box(
+                    Modifier.size(320.dp, 220.dp)
+                        .testTag("panel")
+                        .then(keyboardSwipeCursor({ stepsList += it }, prefs, suppress))
+                ) {
+                    SwipeableKeyButton(
+                        text = "g",
+                        onClick = { pressed += "g" },
+                        onSwipe = { pressed += "up" },
+                        onSwipeDown = { pressed += "down" },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        modifier = Modifier.offset(y = 80.dp).size(60.dp).testTag("key-g"),
+                        swipeText = "!",
+                        swipeDownText = ".",
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("panel").performTouchInput {
+            down(Offset(30.dp.toPx(), 110.dp.toPx()))
+            // 先横向越过 60dp 激活键盘面板滑动光标。
+            repeat(9) { moveBy(Offset(10.dp.toPx(), 0f)) }
+        }
+        rule.waitForIdle()
+        val stepsAfterStart = stepsList.sum()
+        assertTrue("横向滑过 60dp 后应已激活光标移动: $stepsList", stepsAfterStart > 0)
+
+        // 接着大幅向上跨出原字母行并继续右滑（dy 远超 dx/4，仍在 220dp 面板内）。
+        rule.onNodeWithTag("panel").performTouchInput {
+            repeat(6) { moveBy(Offset(12.dp.toPx(), -14.dp.toPx())) }
+        }
+        rule.waitForIdle()
+        val afterUpDrift = stepsList.sum()
+        assertTrue("跨到上排后应继续向右移光标: start=$stepsAfterStart all=$stepsList", afterUpDrift > stepsAfterStart)
+
+        // 再向下跨排并左滑回移，最后抬手。
+        rule.onNodeWithTag("panel").performTouchInput {
+            repeat(6) { moveBy(Offset(-15.dp.toPx(), 20.dp.toPx())) }
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue("跨到下排并左滑后应向左回移光标: afterUp=$afterUpDrift all=$stepsList", stepsList.sum() < afterUpDrift)
+        assertEquals("跨行滑光标不应触发任何字母或角标上屏", emptyList<String>(), pressed)
+    }
+
+    /** 开着「键盘面板滑动光标」（或当前键盘键上滑动含「移动光标」）且长按空格设为「移动光标」时，长按空格必须进光标模式而非连出空格。 */
+    @Test fun `holding space moves cursor instead of repeating spaces when keyboard swipe cursor is also on`() {
+        var cursorMode = false
+        val prefs = CursorChoices.withSpaceHold(
+            CursorChoices.withKeyboardSwipe(KeyboardInputPreferences(), true),
+            SpaceHoldAction.CURSOR,
+        ).forSlideKeyboard(SlideKeyboard.MERGED)
+        assertEquals(CursorGestureMode.KEYBOARD, prefs.cursorGesture)
+        assertEquals(SpaceHoldAction.CURSOR, prefs.effectiveSpaceHold)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides prefs,
+                LocalKeyboardInputActions provides KeyboardInputActions(
+                    onCursorMove = { moved += it },
+                    onCursorModeChange = { cursorMode = it },
+                ),
+            ) {
+                Box(Modifier.size(320.dp, 64.dp)) {
+                    SpaceKeyButton(
+                        onClick = { spaces++ },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        modifier = Modifier.testTag("space"),
+                    )
+                }
+            }
+        }
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("space").performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(600L)
+        assertTrue("长按空格应进入移动光标模式", cursorMode)
+        assertEquals("长按空格不应变成连续空格", 0, spaces)
+
+        rule.onNodeWithTag("space").performTouchInput {
+            repeat(6) { moveBy(Offset(14.dp.toPx(), 0f)) }
+            up()
+        }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertTrue("按住拖动应移动光标: $moved", moved > 0)
+        assertEquals("松手后仍不应输出连续空格", 0, spaces)
     }
 }

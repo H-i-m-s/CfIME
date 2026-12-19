@@ -17,6 +17,8 @@ internal object DeletionRecovery {
     /** 连着删超过这么多个字就不再给（按住退格删一大段时不是“删错一个字”）。 */
     const val MAX_RUN = 32
     const val HOMOPHONE_LIMIT = 12
+    const val VISIBLE_MS = 2500L
+    const val CONTEXT_WINDOW = 25
 
     /**
      * 这一下退格删掉 [deleted] 之后要放回的那一段：接着上一次（[previousRun]，上一次删的还在候选栏上时）往前接。
@@ -31,6 +33,28 @@ internal object DeletionRecovery {
     /** 放回删掉的那一段排第一，后面是刚删的那个字的同音字。 */
     fun words(run: String, homophones: List<String>): List<String> =
         (listOf(run) + homophones).filter { it.isNotEmpty() }.distinct()
+
+    fun eligible(deleted: String, remaining: String): Boolean =
+        remaining.isNotBlank() && deleted.codePointCount(0, deleted.length) == 1 &&
+            Character.UnicodeScript.of(deleted.codePointAt(0)) == Character.UnicodeScript.HAN
+
+    /**
+     * 同一输入框因退格删字重设文字而触发 onStartInput(restarting=true)（如 QQ 部分输入框每改一次字就重启连接）时，
+     * 只要重启后仍是非秘密框、折叠选区且光标前文字仍等于刚删完的 [committedBeforeDelete]，就保留刚弹出的同音字。
+     */
+    fun keepAcrossSameFieldRestart(
+        sameField: Boolean,
+        secretOrTerminal: Boolean,
+        selStart: Int,
+        selEnd: Int,
+        previousRecovery: List<String>,
+        committedBeforeDelete: String,
+        liveTextBeforeCursor: String?,
+        maxContextLength: Int = CONTEXT_WINDOW,
+    ): Boolean = sameField && !secretOrTerminal && selStart == selEnd &&
+        previousRecovery.isNotEmpty() && committedBeforeDelete.isNotBlank() &&
+        !liveTextBeforeCursor.isNullOrEmpty() &&
+        liveTextBeforeCursor.takeLast(maxContextLength) == committedBeforeDelete.takeLast(maxContextLength)
 }
 
 /**
@@ -102,6 +126,12 @@ internal object DeletionHomophones {
 
     fun homophones(context: Context, text: String): List<String> {
         index?.let { return it.homophones(text) }
+        warmUp(context)
+        return emptyList()
+    }
+
+    fun warmUp(context: Context) {
+        if (index != null) return
         if (loading.compareAndSet(false, true)) {
             val assets = context.applicationContext.assets
             thread(name = "deletion-homophones", isDaemon = true) {
@@ -117,6 +147,5 @@ internal object DeletionHomophones {
                 }
             }
         }
-        return emptyList()
     }
 }

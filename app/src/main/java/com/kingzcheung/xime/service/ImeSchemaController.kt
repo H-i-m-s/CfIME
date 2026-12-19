@@ -69,6 +69,28 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     /** 进英文之前的语言：在英文单词方案上按语言键回到这里（[com.kingzcheung.xime.settings.EnglishSchemes.nativeLanguage]）。 */
     private var nativeBeforeEnglish: InputLanguage? = null
 
+    /**
+     * 换语言前结束这一轮输入，语言键和长按语言列表共用：逐字上屏的英文、字母语言只清掉候选栏里的这个词；
+     * 打着拼音时字母原样上屏，不上屏首选（Gboard 规则，用户 2026-10-24）。输入框没收下时返回 false，不换语言。
+     */
+    private suspend fun finishInputBeforeLanguageChange(): Boolean {
+        val candState = service.candidateState.value
+        if (candState.pendingEnglishText.isNotEmpty()) {
+            // 英文直接上屏模式：编码字符已逐字落盘，切模式只需结束本轮输入（清状态），
+            // 不可再 commitText 否则会重复输出整个词。
+            withContext(Dispatchers.Main) {
+                service.candidateState.value = service.candidateState.value.copy(
+                    pendingEnglishText = "",
+                    associationCandidates = emptyList()
+                )
+            }
+        } else if (candState.isComposing || service.rimeEngine.getInput().isNotEmpty() ||
+            service.t9PartialSegments.isNotEmpty()) {
+            if (!service.textCommit.commitCompositionAndLiteral(asTyped = true)) return false
+        }
+        return true
+    }
+
     /** [englishProfile]：这一次切到英文用的方案（菜单点了「直接输入」），null 按「语言与方案」里选的。 */
     internal suspend fun switchInputMethod(targetLanguage: InputLanguage? = null,
         useLanguageKeyPreference: Boolean = false,
@@ -119,20 +141,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         val candState = service.candidateState.value
         val pendingEnglish = candState.pendingEnglishText
         FileLogger.i(XimeInputMethodService.TAG, "switchInputMethod: start, pendingEnglishLen=${pendingEnglish.length}, isComposing=${candState.isComposing}, candidates=${candState.candidates.size}")
-        if (pendingEnglish.isNotEmpty()) {
-            // 英文直接上屏模式：编码字符已逐字落盘，切模式只需结束本轮输入（清状态），
-            // 不可再 commitText 否则会重复输出整个词。
-            withContext(Dispatchers.Main) {
-                service.candidateState.value = service.candidateState.value.copy(
-                    pendingEnglishText = "",
-                    associationCandidates = emptyList()
-                )
-            }
-        } else if (candState.isComposing || service.rimeEngine.getInput().isNotEmpty() ||
-            service.t9PartialSegments.isNotEmpty()) {
-            // 打拼音时切语言：字母原样上屏，不上屏首选（Gboard 规则，用户 2026-10-24）。
-            if (!service.textCommit.commitCompositionAndLiteral(asTyped = true)) return false
-        }
+        if (!finishInputBeforeLanguageChange()) return false
         if (changesSchema) {
             // Selecting a first T9/native candidate may only consume a prefix. Preserve the
             // complete remaining preview before replacing its engine, using the normal checked
@@ -147,7 +156,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
         // All engine changes remain in the key-processing FIFO, including native-language pairs.
         if (fromLanguage != InputLanguage.ENGLISH && !service.editorInputPolicy.scoped) {
-            InputModes.rememberMode(service, currentSchema, nativeLanguage)
+            InputModes.rememberMode(service, service.hardwareLetterSchema.chosenFor(currentSchema), nativeLanguage)
         }
         if (fromLanguage != InputLanguage.ENGLISH && target == InputLanguage.ENGLISH) nativeBeforeEnglish = fromLanguage
         if (changesSchema) {
@@ -205,8 +214,10 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                 service.t9PartialSegments.clear()
                 service.sessionController.updateSchemaName()
             }
-            if (!service.editorInputPolicy.scoped) SettingsPreferences.setCurrentSchema(service, finalSchema,
-                com.kingzcheung.xime.settings.InputModes.languageOf(finalSchema, service.uiState.value.schemas))
+            // 实体键盘临时换上的 26 键方案不写进设置，写回他选的布局（他 12-17）。
+            val savedSchema = service.hardwareLetterSchema.chosenFor(finalSchema)
+            if (!service.editorInputPolicy.scoped) SettingsPreferences.setCurrentSchema(service, savedSchema,
+                com.kingzcheung.xime.settings.InputModes.languageOf(savedSchema, service.uiState.value.schemas))
             service.updateUI()
             // 主线程直接权威下发键盘布局切换（与 rime 状态一致），
             // 不依赖 Compose LaunchedEffect 侦测 uiState 后再异步 dispatch（部分机型调度延迟导致 UI 不更新）。
@@ -371,6 +382,35 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             val profile = com.kingzcheung.xime.settings.InputProfiles.current(profileId)
             if (profile.scheme != com.kingzcheung.xime.settings.InputScheme.KANA ||
                 profile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.KANA_KEYPAD) return@postRimeJob
+            // 假名输入直出模式（类似 MOJi 查词/纯假名输入）：跳过 Rime 汉字转换，单键立即上屏平/片假名。
+            if (SettingsPreferences.isJapaneseDirectKanaEnabled(service)) {
+                if (service.rimeEngine.getInput().isNotEmpty()) {
+                    service.rimeEngine.clearComposition()
+                }
+                japaneseKanaComposer.reset()
+                when (action) {
+                    is JapaneseKanaAction.Input -> {
+                        val kana = com.kingzcheung.xime.rime.JapaneseDirectKana.romajiToKana(
+                            action.romaji,
+                            katakana = SettingsPreferences.isJapaneseDirectKanaKatakana(service),
+                        ) ?: return@postRimeJob
+                        withContext(Dispatchers.Main) {
+                            if (service.currentInputConnection !== original || service.uiState.value.inputSessionId != inputSession) return@withContext
+                            service.commitText(kana)
+                        }
+                    }
+                    JapaneseKanaAction.Modify -> {
+                        withContext(Dispatchers.Main) {
+                            if (service.currentInputConnection !== original || service.uiState.value.inputSessionId != inputSession) return@withContext
+                            val last = runCatching { original.getTextBeforeCursor(1, 0) }.getOrNull()?.firstOrNull() ?: return@withContext
+                            val next = com.kingzcheung.xime.rime.JapaneseDirectKana.cycleKanaModifier(last) ?: return@withContext
+                            original.deleteSurroundingText(1, 0)
+                            service.commitText(next.toString())
+                        }
+                    }
+                }
+                return@postRimeJob
+            }
             if (japaneseKanaSession != inputSession) {
                 japaneseKanaComposer.reset()
                 japaneseKanaSession = inputSession
@@ -494,7 +534,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
      */
     internal fun moveEditorCursorVertical(steps: Int, selecting: Boolean = false, onStep: () -> Unit = {}) =
         editCursor(preeditKey = { "preedit_cursor:${if (steps < 0) "start" else "end"}" }) { connection ->
-            if (service.isTerminalEditor()) {
+            if (terminalTakesKeys(connection)) {
                 // 终端里上下键就是翻命令历史，原样发出去。
                 TerminalEditor.sendKeys(connection, if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN, abs(steps), onStep)
                 return@editCursor
@@ -514,6 +554,16 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
     }
 
+    /**
+     * 拖动、空格上下滑移光标时按终端发原始方向键：真终端才这样。声明 TYPE_NULL、读得出文字的文本框
+     * （[TerminalEditor.readableTextBox]）按普通输入框移，到头就停，不往文末再发右键把键盘收起（#403）。
+     */
+    private fun terminalTakesKeys(ic: InputConnection): Boolean {
+        if (!service.isTerminalEditor()) return false
+        val inputType = service.currentInputEditorInfo?.inputType ?: return true
+        return !TerminalEditor.readableTextBox(inputType, ic)
+    }
+
     /** Main thread, called inside the existing key FIFO; never enqueue a second cursor job. */
     internal fun moveHardwareCursor(event: KeyEvent) {
         selectAllGuard.cancel()
@@ -527,7 +577,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         if (!target.isInternal && service.isTerminalEditor()) return TerminalEditor.forward(ic, event)
         editorCursor.movePhysical(ic, event.keyCode, event.isShiftPressed,
             byWord = event.isCtrlPressed, toBoundary = event.isAltPressed || event.isMetaPressed,
-            lines = internalEditor?.takeIf { target.isInternal }?.let(::InternalEditorLines))
+            lines = internalEditor?.takeIf { target.isInternal }?.let(::InternalEditorLines),
+            multiLine = !target.isInternal && editorIsMultiLine())
     }
 
     /**
@@ -540,7 +591,7 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         pendingCursorSteps.add(steps, selecting, session)
         editCursor(preeditKey = { pendingCursorSteps.drainNet(session)?.let { "preedit_cursor:$it" } }) { ic ->
             for (run in pendingCursorSteps.drain(session)) {
-                if (service.isTerminalEditor()) TerminalEditor.sendKeys(ic,
+                if (terminalTakesKeys(ic)) TerminalEditor.sendKeys(ic,
                     if (run.steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT, abs(run.steps), onStep)
                 else editorCursor.moveWithFeedback(ic, run.steps, run.selecting, onStep)
             }
@@ -646,7 +697,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
                 action == "paste" || action == "paste_plain" -> editCursor { service.pasteIntoTerminal() }
                 // 复制交给宿主：有自己选区的终端会处理，不处理也不出错。撤销（Ctrl+Z 会挂起前台程序）、
                 // 剪切、全选和选择模式在终端里没有意义，不发任何东西。
-                action == "copy" -> editCursor { it.performContextMenuAction(android.R.id.copy) }
+                // 类型声明错、其实是文本框的（谷歌通讯录 0x2060，缺文本类别）读得出光标：没选字就不发，免得把剪贴板清空（#654）。
+                action == "copy" -> editCursor { if (!it.hasEmptySelection()) it.performContextMenuAction(android.R.id.copy) }
             }
             return
         }
@@ -680,11 +732,11 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }
     }
 
-    /** 见 [TerminalEditor.selectsLikeTextBox]。全选、开始选择时记一行（只记应用包名、输入类型和走了哪条路），真机核对用。 */
+    /** 见 [TerminalEditor.editsLikeTextBox]。全选、开始选择时记一行（只记应用包名、输入类型和走了哪条路），真机核对用。 */
     private fun selectsInTerminalTypedTextBox(action: String): Boolean {
         val connection = service.currentInputConnection ?: return false
         val info = service.currentInputEditorInfo ?: return false
-        val textBox = TerminalEditor.selectsLikeTextBox(action, info.inputType, connection)
+        val textBox = TerminalEditor.editsLikeTextBox(action, info.inputType, connection)
         // 真机核对用：选择、全选在这类框里走了哪条路（读不出文字的照旧按终端，什么都不发）。
         if (action == "select_all" || action == "select_begin")
             FileLogger.w(XimeInputMethodService.TAG, "Terminal-type editor ${info.packageName} " +
@@ -744,6 +796,34 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         model.enterTemporaryHandwriting()
     }
 
+    /** 手写板此刻开着（临时手写或手写方案页），给拔笔自动手写判断（[PenAutoHandwriting]）。 */
+    internal fun handwritingShowing(): Boolean = handwritingOpen()
+
+    /**
+     * 拔笔、用笔点输入框自动进手写（[PenAutoHandwriting]）：和工具栏「手写」同一个临时手写（记住原来的键盘），
+     * 但不弹提示、不跳下载页——自动的事做不了就安静地不做（模型没装、这种语言不能手写、密码框）。
+     */
+    internal fun enterHandwritingForPen(): Boolean {
+        if (service.editorInputPolicy.locksNativeInput || handwritingOpen()) return false
+        val language = service.uiState.value.inputProfile.language
+        val templateHandwriting = com.kingzcheung.xime.handwriting.HandwritingTemplates.Script.forLanguage(language)
+            ?.available(service) == true
+        val recognitionLanguage = com.kingzcheung.xime.handwriting.HandwritingLanguages.recognitionLanguageForKeyboard(language)
+        if (!templateHandwriting && (recognitionLanguage == null ||
+                !com.kingzcheung.xime.handwriting.HandwritingEngine.hasModel(service, recognitionLanguage))) {
+            FileLogger.w(XimeInputMethodService.TAG, "pen auto handwriting skipped: no handwriting for $language")
+            return false
+        }
+        service.editorInputPolicy.choose(false)
+        service.keyboardViewModel.enterTemporaryHandwriting()
+        return service.keyboardViewModel.hasTemporaryHandwriting
+    }
+
+    /** 插回笔、用手指点输入框：退出自动开的临时手写，回到进之前的键盘（小鹤、九键、14 键、自建照原样）。 */
+    internal fun leaveHandwritingForPen() {
+        if (service.keyboardViewModel.exitTemporaryHandwriting()) com.kingzcheung.xime.handwriting.HandwritingEngine.release()
+    }
+
     /**
      * [stayInHandwriting]：手写开着时换方案，新语言能手写就留在手写（换语言的老规矩）；
      * 从布局选择里点了布局时为 false，回到所选键盘（平板复现：手写时点 26 键仍停在手写）。
@@ -752,6 +832,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
     internal fun switchSchema(schemaId: String, stayInHandwriting: Boolean = true, quiet: Boolean = false,
                               fromPending: Boolean = false) {
         if (service.editorInputPolicy.locksNativeInput) return
+        // 切方案/语言前先定格正在组合的韩语音节，避免组合区遗留到新语言里。
+        service.keyRouter.finishHangulComposition(finishSpan = true)
         // 等着换的方案还没好，用户又点了别的：不等了，「正在准备」跟着去掉。
         if (!fromPending && pendingSchema != null && pendingSchema != schemaId) clearPending()
         if (schemaId == com.kingzcheung.xime.settings.InputModes.ENGLISH) {
@@ -814,6 +896,10 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             try {
                 val targetLanguage = InputModes.languageOf(schemaId, service.uiState.value.schemas)
                 if (targetLanguage !in LanguagePreferences.enabled(service)) return@postRimeJob
+                // 长按语言列表换语言：和语言键一样先结束没打完的拼音，不留在新键盘的候选栏里（12-07 平板：
+                // 中文打着 bu ga 选德语，德语键盘上方还挂着「不尴 不大」；越南语的 qweas 带回了中文 14 键）。
+                // 同一语言里换布局不动。
+                if (targetLanguage != currentLanguage() && !finishInputBeforeLanguageChange()) return@postRimeJob
                 val englishSource = if (targetLanguage == InputLanguage.ENGLISH)
                     service.uiState.value.nativeKeyboardLayout() else null
                 applyPageSizeSetting(schemaId)

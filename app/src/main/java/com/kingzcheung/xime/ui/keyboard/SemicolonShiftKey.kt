@@ -18,23 +18,48 @@ internal fun awaitsDoublePinyinFinal(input: String): Boolean =
     input.count { it != '\'' && it != ' ' } % 2 == 1
 
 /**
- * 双拼辅助码开着时 Shift 键什么时候变成「辅」：正在打拼音、还没点过「辅」（编码里没有引导符 `），
- * 也不是在等韵母（那一下留给 ing，只有微软双拼开了「ing 放在 Shift 键上」才会有）。
+ * 候选栏右侧是否显示「辅」按钮（音码方案 × 辅助码方案 × 触发方式解耦）：
+ * - 开启形码表（小鹤形码 / 自然码辅助码）、双拼直接辅助、`;` 分号引导、大写字母触发或数字直接打声调，均**不会**强制显示「辅」；
+ * - 仅当用户显式开启「候选栏显示『辅』键」（[chipTriggerEnabled]），且当前至少有一项可通过「辅」输入的辅助码（[strokeToneEnabled] 或 [shapeAuxActive]）时，
+ *   在中文拼音组词中显示「辅」；
+ * - 补码会话开着（[auxCodeOpen]）时也只在开了这个开关时显示，以便收起；用 `;` 引导、大写字母、数字声调打开的补码不出「辅」键，
+ *   组字区的「辅 …」标签照常显示补了什么（12-13 他：「没开双拼、开了小鹤形码，怎么还显示『辅』」——分号引导在选了形码表后默认开，
+ *   组词中按 ; 或从角标打 ；会打开补码，以前这里先看 [auxCodeOpen] 就强制出了「辅」键）。
  */
-internal fun auxCodeKeyShown(input: String, ingShown: Boolean): Boolean =
-    input.isNotEmpty() && !ingShown
+internal fun auxCodeChipShown(
+    layoutSupports: Boolean,
+    isAsciiMode: Boolean,
+    isComposing: Boolean,
+    inputText: String,
+    auxCodeOpen: Boolean,
+    chipTriggerEnabled: Boolean,
+    strokeToneEnabled: Boolean,
+    shapeAuxActive: Boolean,
+): Boolean {
+    if (!layoutSupports || isAsciiMode || !chipTriggerEnabled) return false
+    if (auxCodeOpen) return true
+    if (!strokeToneEnabled && !shapeAuxActive) return false
+    return isComposing && inputText.isNotEmpty()
+}
+
+/** 展开候选页底部「笔画筛选」行仅在开启了「笔画与声调辅助」或「键盘滑动 › 笔画辅助」时显示，关闭后不出现。 */
+internal fun expandedStrokeFilterShown(
+    isAsciiMode: Boolean,
+    showHandwritingCandidates: Boolean,
+    hasStrokeTable: Boolean,
+    isChinese: Boolean,
+    strokeToneEnabled: Boolean,
+    strokeAssistSlideEnabled: Boolean,
+): Boolean = !isAsciiMode && !showHandwritingCandidates && hasStrokeTable &&
+    isChinese && (strokeToneEnabled || strokeAssistSlideEnabled)
 
 /**
- * 左下角那一格：[ingActive] 为真时是 ing 键（点按送分号，微软双拼的 ing）；[auxActive] 为真时是「辅」
- * （点按送辅码引导符 `，接着打形码筛候选，见 SpellingPatches.AuxCode）；否则是平常的 [shift]。
+ * 左下角那一格：[ingActive] 为真时是 ing 键（点按送分号，微软双拼的 ing）；否则是平常的 [shift]。
  * 状态在这里读，打字时只重组这一格，不重组整个键盘。
  */
 @Composable
 internal fun SemicolonShiftKey(
     ingActive: State<Boolean>?,
-    auxActive: State<Boolean>? = null,
-    /** 「辅」开着（正在补码）：键用强调色，再点收起。 */
-    auxOpen: State<Boolean>? = null,
     onKeyPress: (String) -> Unit,
     onKeyPressDown: ((String) -> Unit)?,
     backgroundColor: Color,
@@ -54,20 +79,6 @@ internal fun SemicolonShiftKey(
             backgroundColor = backgroundColor,
             textColor = textColor,
             modifier = modifier.fillMaxHeight().testTag("shift-key-ing"),
-            shadowEnabled = shadowEnabled,
-            shadowElevation = shadowElevation,
-            shadowShapeRadius = shadowShapeRadius,
-        )
-    } else if (auxActive?.value == true) {
-        val trigger = com.kingzcheung.xime.service.AuxCodeController.KEY
-        val opened = auxOpen?.value == true
-        SwipeableKeyButton(
-            text = if (opened) "辅✓" else "辅",
-            onClick = { onKeyPress(trigger) },
-            onPress = { onKeyPressDown?.invoke(trigger) },
-            backgroundColor = if (opened) textColor.copy(alpha = 0.22f).compositeOver(backgroundColor) else backgroundColor,
-            textColor = textColor,
-            modifier = modifier.fillMaxHeight().testTag(if (opened) "shift-key-aux-open" else "shift-key-aux"),
             shadowEnabled = shadowEnabled,
             shadowElevation = shadowElevation,
             shadowShapeRadius = shadowShapeRadius,

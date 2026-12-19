@@ -30,20 +30,23 @@ import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.InputGestureLock
 import com.kingzcheung.xime.ui.keyboard.InputGestureLocks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.keyboardHandwritingActive
 import com.kingzcheung.xime.settings.SettingsPreferences
 import androidx.compose.ui.text.font.FontWeight
 
 // Groups of [InputExperienceSettings]; the 布局与显示 sub-pages each show some of them.
 /**
  * [SYMBOLS]：角标怎么输入（上下滑输入符号、三选一、长按时长、反转方向）；[CORNER_HINTS]：键上画不画上下角标。
- * 12-04 两样都搬进「自定义按键」页（用户：自定义按键相关的设置都放到一起），分成「怎么输入」「键上显示」两组。
+ * 12-04 两样都放进「自定义按键」页（用户：自定义按键相关的设置都放到一起），分成「怎么输入」「键上显示」两组。
+ * 12-14 用户：只想换触发方式、不改键的人在「自定义按键」里找不到 → 原来的「按键与手势 › 角标与长按」放回 [SYMBOLS]，
+ * 「主题与外观 › 角标与气泡」放回显示和不透明度。两处是同一个组件、读写同一份 KeyboardInputPreferences，不另存。
  * [SPECULATION]：预输入（按下先算、抬手取用），不属于哪一组手势，在「按键与手势」里单成「共通输入」一节。
  */
 internal enum class InputExperiencePart { SYMBOLS, CORNER_HINTS, DELETE, FLICK_DISC, KANA, CURSOR, EDGE, TIMING, HANDWRITING, KEY_TEXT, SPECULATION }
 
 /** 「时长与距离」里的几项（设置搜索点中其中一项时自动展开，见 [InputExperienceSettings] 的 collapsedSummary）。 */
-internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离", "上下滑输入符号的距离",
-    "长按语言键弹出列表", "长按语言键切换输入法", "符号键变 Ctrl 的时长", "时长与距离")
+internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离",
+    "长按语言键", "符号键变 Ctrl 的时长", "时长与距离")
 
 @Composable
 internal fun InputExperienceSettings(
@@ -53,6 +56,8 @@ internal fun InputExperienceSettings(
     collapsedSummary: String? = null,
     /** 角标三选一卡片里画哪个键和它的两个角标；自定义按键页传这一套里 A 键的真实符号，和上面的键盘图对得上。 */
     cornerSample: Triple<String, String, String>? = null,
+    /** 组尾附加的一行（在内容的 16dp 边距外，整行可点），比如指去别的页。 */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val saved = rememberKeyboardInputPreferences()
@@ -98,93 +103,11 @@ internal fun InputExperienceSettings(
             }
             if (InputExperiencePart.SYMBOLS in parts) {
             divider()
-            // 字母键上滑动做什么，三选一（用户 12-04「不能什么都加，加了就相互干涉」）：角标上下滑、滑行、键盘上手写
-            // 只能有一个拿字母键的拖动。存的还是原来的开关，见 LetterDragChoice。
-            LetterDragChoiceCards(settings) { settings = it; it.save(context) }
-            HorizontalDivider()
-            // 分两组（用户 11-14）：上面管手势（滑不滑得出、长按做什么、方向），下面管键上画不画。
-            // 「上下滑输入符号」关着时下面这些手势选项都没用，收起来：这时只剩三个开关。
-            Row(Modifier.settingsSearchAnchor("上下滑输入符号", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("上下滑输入符号", style = MaterialTheme.typography.titleSmall)
-                    Text(if (settings.cornerSymbolInput) "上下滑动按键输入角标里的符号和数字"
-                        else "关着时不输入角标，键上也不显示",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = settings.cornerSymbolInput, colors = settingsSwitchColors(), modifier = Modifier.testTag("corner-symbol-input"),
-                    onCheckedChange = { settings = settings.copy(appearance = settings.appearance.copy(cornerSymbolInput = it)); settings.save(context) })
-            }
-            if (settings.cornerSymbolInput) {
-            HorizontalDivider()
-            // 原「角标输入方式」两张卡和「长按弹出字母气泡」开关合成三选一（11-01）：两者互锁，管的都是长按字母键做什么。
-            Column(Modifier.settingsSearchAnchor("按键角标的符号和数字", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("按键角标的符号和数字", style = MaterialTheme.typography.titleSmall)
-                val corner = com.kingzcheung.xime.ui.keyboard.CornerInputChoice.of(settings)
-                val letterGlideOn = settings.glideTyping || settings.chineseGlideTyping
-                // 九键滑行会把角标的滑动输入锁成「长按输入」：两张「滑动」卡置灰，下面写明是哪个滑行锁的。
-                // 26 键滑行已不锁：单列竖向短时拂动能上下滑出符号（CJIME 方案）。
-                val glideLock = com.kingzcheung.xime.ui.keyboard.InputGestureLocks.glideCornerLock(settings)
-                // 只开着九键滑行：锁的是九键 2～9 键，字母键照常（长按卡照画下滑那一行，说明写九键的）。
-                val t9OnlyLock = glideLock?.by == com.kingzcheung.xime.ui.keyboard.InputGestureLocks.T9_GLIDE_LOCK
-                // 图例跟上面两个角标提示开关走（用户 11-08）：关掉的角标不画、不列。
-                val hints = com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled()
-                Row(Modifier.fillMaxWidth().choiceCardRowHeight(176.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.entries.forEach { choice ->
-                        IllustratedChoiceCard(choice.label, corner == choice,
-                            onClick = { settings = choice.applyTo(settings); settings.save(context) },
-                            enabled = glideLock == null || choice == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS,
-                            modifier = Modifier.weight(1f).then(if (choice == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE)
-                                Modifier.settingsSearchAnchor("长按弹出字母气泡") else Modifier),
-                            tag = "corner-input:${choice.name}", titleMaxLines = 2, illustrationPadding = 2.dp) {
-                            // 被滑行锁成长按时字母键下滑用来滑词：长按卡不画「下滑出下角标」那一行，下角标改在长按弹出的两格里选（用户 11-11）。
-                            // 被滑行锁成长按时字母键下滑用来滑词：长按卡不画「下滑出下角标」那一行，下角标改在长按弹出的两格里选（用户 11-11）。
-                            val lowerReachable = (glideLock == null && !letterGlideOn) || t9OnlyLock || choice != com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS
-                            if (cornerSample != null) CornerInputIllustration(choice, settings.reverseSymbolSwipe, hints.up,
-                                hints.down && lowerReachable, cornerSample)
-                            else CornerInputIllustration(choice, settings.reverseSymbolSwipe, hints.up, hints.down && lowerReachable)
-                        }
-                    }
-                }
-                // 说明跟选中的方式和角标提示开关走（用户 11-08）：方向已画在卡片里，这里只补卡片表达不了的。
-                val hiddenNote = if (hints.up && hints.down) "" else "隐藏角标后仍可输入对应符号。"
-                Text(when (corner) {
-                    // 空格两边的标点键长按也输入角标（用户 11-09），写出来，和执行一致（用户 11-14）。
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE ->
-                        if (letterGlideOn) "快速上下滑动输入角标，不影响滑词。" else "滑动输入角标，松手上屏。"
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE ->
-                        (if (letterGlideOn) "快速上下滑动输入角标；" else "") + "长按字母弹出大小写和声调，九键弹出大写、数字、小写。"
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS -> (if (letterGlideOn || (glideLock != null && !t9OnlyLock))
-                        "长按弹出上下角标，松手出上方的，右移一格出下方的。"
-                        else "长按输入上方角标。") +
-                            "九键长按出数字。"
-                } + hiddenNote, style = MaterialTheme.typography.bodySmall)
-                glideLock?.let { SettingsLockNote(if (t9OnlyLock) "${it.message}：九键改为长按输入数字和角标"
-                    else "${it.message}：角标改为长按输入") }
-                // 只在「长按输入」（含被滑行锁成长按）时有用，这时才显示（用户 11-08：关闭角标滑动后要能调长按时间）。
-                if (corner == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS) {
-                    // 搜索「长按时间」等落到上面「按键角标的符号和数字」（SettingsSearch 的关键词），不单设锚点：没选长按时这里不显示。
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("长按多久输入角标：${symbolLongPressLabel(settings.symbolLongPressSeconds)} 秒")
-                        Text("所有键盘共用", style = MaterialTheme.typography.bodySmall)
-                        Slider(value = settings.symbolLongPressSeconds, modifier = Modifier.testTag("symbol-long-press-slider"),
-                            onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(symbolLongPressSeconds = normalizeSymbolLongPressSeconds(it))) },
-                            onValueChangeFinished = { settings.save(context) }, valueRange = 0.1f..1f, steps = 17)
-                    }
-                }
-            }
-            Row(Modifier.settingsSearchAnchor("反转上下滑方向", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("反转上下滑方向", style = MaterialTheme.typography.titleSmall)
-                    // 卡片图例已画出每个方向出什么，这里只写打开后的变化（11-01 统一用「上滑／下滑」，不再混用「上拉／下拉」）。
-                    Text("上滑出上角标，下滑出下角标，删除键也反过来", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = settings.reverseSymbolSwipe,
-                    modifier = Modifier.testTag("reverse-symbol-swipe"), onCheckedChange = {
-                        settings = settings.copy(gesture = settings.gesture.copy(reverseSymbolSwipe = it)); settings.save(context)
-                    })
-            }
-            }
+            // 12-18：「自定义按键 › 怎么输入」只放所有键盘共用的角标滑动方向；每个键盘怎么出角标在「按键与手势」里选。
+            SharedGestureSettings(settings, onChange = { settings = it }, onCommit = { settings.save(context) },
+                cornerSample = cornerSample, withSliders = false)
+            Text("每个键盘的角标输入方式（滑动、长按……）在「$KEY_SLIDE_JUMP」那一页选。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (InputExperiencePart.CORNER_HINTS in parts) {
             divider()
@@ -220,11 +143,11 @@ internal fun InputExperienceSettings(
                 Text("按住删除键时连续删除的快慢", style = MaterialTheme.typography.bodySmall)
             }
             divider()
-            // 删除键单独反向（11-05 别人的评论）：在「反转上下滑方向」之上再对调删除键的清空和撤回，角标不动；默认关，原来的方向不变。
+            // 删除键单独反向（11-05 别人的评论）：12-18 起删除键的方向只看它，不跟角标滑动方向走；默认关是下滑清空、上滑撤回。
             Row(Modifier.settingsSearchAnchor("删除键单独反向", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("删除键单独反向", style = MaterialTheme.typography.titleSmall)
-                    Text("只反转删除键的上下滑，角标方向不变", style = MaterialTheme.typography.bodySmall)
+                    Text("开：上滑清空、下滑撤回；关：下滑清空、上滑撤回。和角标方向无关", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = settings.reverseDeleteSwipe, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("reverse-delete-swipe"), onCheckedChange = {
@@ -439,12 +362,12 @@ internal fun InputExperienceSettings(
             run {
                 val on = com.kingzcheung.xime.ui.keyboard.CursorChoices.keyboardSwipe(settings)
                 val lock = com.kingzcheung.xime.ui.keyboard.CursorChoices.keyboardSwipeLock(settings)
-                Column(Modifier.settingsSearchAnchor("键盘面板滑动光标", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                Column(Modifier.settingsSearchAnchor("左右滑移动光标", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("键盘面板滑动光标", style = MaterialTheme.typography.titleSmall)
-                            Text("在键盘上（含空格）左右滑动移动光标，按住 Shift 滑动是选中文字", style = MaterialTheme.typography.bodySmall)
+                            Text("左右滑移动光标", style = MaterialTheme.typography.titleSmall)
+                            Text("所有键盘一起开：在键盘上左右横扫移光标，按住 Shift 滑是选中，上下滑角标照旧；和它冲突的滑行输入、左右滑选字母、拂动选字母、键上手写会关掉，关这个开关不会自动开回来。只想某个键盘移光标，在「按键与手势 › 键上手势」单独开", style = MaterialTheme.typography.bodySmall)
                             if (lock != null) SettingsLockNote(lock)
                         }
                         Switch(checked = on, enabled = lock == null, colors = settingsSwitchColors(),
@@ -532,33 +455,23 @@ internal fun InputExperienceSettings(
                         onValueChangeFinished = { settings.save(context) }, valueRange = 6f..24f, steps = 17)
                 }
             }
-            // 长按语言键切换输入法（GitHub #60 #68，默认关）：打开后长按弹系统的输入法选择框，语言靠点按语言键轮换。
-            Row(Modifier.settingsSearchAnchor("长按语言键切换输入法", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("长按语言键切换输入法", style = MaterialTheme.typography.titleSmall)
-                    Text("长按语言键弹出系统的输入法列表", style = MaterialTheme.typography.bodySmall)
-                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LANGUAGE_KEY_IME_PICKER)
+            // 长按语言键（12-07 合并）：原来是「长按语言键切换输入法」开关 + 「长按语言键弹出列表」时长滑条两行，
+            // 管的是同一个动作（长按语言键弹出什么、按多久弹），合成一行：上面选弹什么，下面调按多久。
+            // 弹系统输入法列表（GitHub #60 #68，默认关）时，语言靠点按语言键轮换。
+            Column(Modifier.settingsSearchAnchor("长按语言键", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("长按语言键", style = MaterialTheme.typography.titleSmall)
+                Text(if (settings.languageKeyImePicker) "弹出系统的输入法列表，换到别的输入法；语言靠点按语言键轮换"
+                    else "弹出语言列表，选要打的语言", style = MaterialTheme.typography.bodySmall)
+                SettingsSegmented(listOf(false, true), settings.languageKeyImePicker,
+                    { if (it) "输入法列表" else "语言列表" }, "language-key-ime-picker", key = { if (it) "on" else "off" }) {
+                    settings = settings.copy(gesture = settings.gesture.copy(languageKeyImePicker = it)); settings.save(context)
                 }
-                Switch(checked = settings.languageKeyImePicker, colors = settingsSwitchColors(),
-                    modifier = Modifier.testTag("language-key-ime-picker"), onCheckedChange = {
-                        settings = settings.copy(gesture = settings.gesture.copy(languageKeyImePicker = it)); settings.save(context)
-                    })
-            }
-            Column(Modifier.settingsSearchAnchor("长按语言键弹出列表", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 开着「长按语言键切换输入法」时长按弹的是系统输入法框，不是列表；时长照样管它，标题跟着说实话。
-                Text("${if (settings.languageKeyImePicker) "长按语言键弹出输入法列表" else "长按语言键弹出列表"}：${"%.2f".format(settings.languageMenuHoldSeconds)} 秒")
+                if (settings.languageKeyImePicker) PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LANGUAGE_KEY_IME_PICKER)
+                Text("按住 ${"%.2f".format(settings.languageMenuHoldSeconds)} 秒弹出", style = MaterialTheme.typography.bodySmall)
                 Slider(value = settings.languageMenuHoldSeconds, modifier = Modifier.testTag("language-menu-hold-slider"),
                     onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(it))) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.05f..1f, steps = 18)
-            }
-            // #426：打拼音时手指一偏就滑出符号，可以调远一点。
-            Column(Modifier.settingsSearchAnchor("上下滑输入符号的距离", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("上下滑输入符号的距离：${settings.symbolSwipeDp.toInt()} dp")
-                Text("越大越不容易误触；快速轻推另按半颗键高判定，比这个短", style = MaterialTheme.typography.bodySmall)
-                Text("开键盘手写时字母键不按这项：上下角标靠快速轻推，长按出气泡；14 键双字母键照旧用拂动距离", style = MaterialTheme.typography.bodySmall)
-                Slider(value = settings.symbolSwipeDp, modifier = Modifier.testTag("symbol-swipe-distance-slider"),
-                    onValueChange = { settings = settings.copy(gesture = settings.gesture.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it))) },
-                    onValueChangeFinished = { settings.save(context) }, valueRange = 30f..90f, steps = 14)
             }
             Column(Modifier.settingsSearchAnchor("符号键变 Ctrl 的时长", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("符号键变 Ctrl 的时长：${"%.1f".format(settings.symbolKeyHoldSeconds)} 秒")
@@ -598,6 +511,23 @@ internal fun InputExperienceSettings(
                     modifier = Modifier.testTag("handwriting-ink-fade"), onCheckedChange = {
                         settings = settings.copy(handwriting = settings.handwriting.copy(handwritingInkFade = it)); settings.save(context)
                     })
+            }
+            // 用笔（12-13 他：「S Pen 拔出来没有自动切换手写，也没有能直接在输入框写字」）：三项默认都开，关掉就是以前的样子。
+            PenSwitchRow("拔出笔自动手写",
+                "拔出 S Pen、或用笔点输入框时打开手写板；插回笔、或用手指点输入框时回到原来的键盘（小鹤、九键、14 键、自建布局照原样）。" +
+                    "号码、密码框不切",
+                settings.penAutoHandwriting, "pen-auto-handwriting") {
+                settings = settings.copy(handwriting = settings.handwriting.copy(penAutoHandwriting = it)); settings.save(context)
+            }
+            PenSwitchRow("输入框上直接用笔写",
+                "不弹键盘，用笔在输入框上写字，停笔后直接上屏；支持横划或涂抹删字、竖线分词合词、∨ 插入空格或补字、⌒ 合词、圈选。" + stylusFieldStatus(context),
+                settings.stylusFieldHandwriting, "stylus-field-handwriting") {
+                settings = settings.copy(handwriting = settings.handwriting.copy(stylusFieldHandwriting = it)); settings.save(context)
+            }
+            PenSwitchRow("键盘上用笔写字",
+                "任何中文键盘上，笔划过就是写字，笔点键照常打字；手指照常打字和滑动，笔不会滑行。笔在屏幕上时手掌碰到键不算",
+                settings.penKeyboardInk, "pen-keyboard-ink") {
+                settings = settings.copy(handwriting = settings.handwriting.copy(penKeyboardInk = it)); settings.save(context)
             }
             Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("手写公式两边的标记", style = MaterialTheme.typography.titleSmall)
@@ -661,54 +591,55 @@ internal fun InputExperienceSettings(
             }
             }
         }
+        // 组尾附一行（如「按键与手势 › 角标与长按」末尾指去「自定义按键」改每个键）；收起时不画。
+        if (expanded && trailing != null) {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            trailing()
+        }
     })
 }
+
+/**
+ * 「长按时长」下面那行：现在各种长按实际按多久（所有键盘共用）。角标不是「长按输入」时不写角标；
+ * 删除键连删、空格、候选和工具栏的长按不归这根滑条管，写明免得以为坏了。
+ */
+internal fun longPressDurationNote(settings: com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences, cornerLongPress: Boolean): String {
+    val letters = millisLabel(settings.scaledLongPressMs(com.kingzcheung.xime.ui.keyboard.LETTER_BUBBLE_LONG_PRESS_MS))
+    val digits = millisLabel(settings.scaledLongPressMs(com.kingzcheung.xime.ui.keyboard.T9_DIGIT_LONG_PRESS_MS))
+    // 每种情况一整句字面量：界面英文表按整句匹配（en.tsv）。
+    return if (cornerLongPress) {
+        val corners = symbolLongPressLabel(settings.symbolLongPressSeconds)
+        "长按输入角标 $corners 秒，字母键长按列表 $letters 秒，九键长按数字 $digits 秒。所有键盘共用；删除键连删、空格、候选和工具栏的长按另算"
+    } else "字母键长按列表 $letters 秒，九键长按数字 $digits 秒。所有键盘共用；删除键连删、空格、候选和工具栏的长按另算"
+}
+
+private fun millisLabel(ms: Long): String =
+    String.format(java.util.Locale.ROOT, "%.2f", ms / 1000f).trimEnd('0').trimEnd('.')
 
 /** 0.3、0.25、1：去掉多余的 0。 */
 internal fun symbolLongPressLabel(seconds: Float): String =
     String.format(java.util.Locale.ROOT, "%.2f", normalizeSymbolLongPressSeconds(seconds)).trimEnd('0').trimEnd('.')
 
-/**
- * 「字母键上滑动」三张卡（12-04）：角标符号 / 滑行输入 / 键盘上手写。卡上只写字，不画手势图（他两次否决操作图例）。
- * 被「键盘面板滑动光标」锁住的那张置灰，下面写明谁锁的（[InputGestureLocks]，点名字跳过去）。
- */
+/** 用笔的三个开关一行一个（同「手写边写边识别」的排法）。 */
 @Composable
-internal fun LetterDragChoiceCards(settings: KeyboardInputPreferences, onChange: (KeyboardInputPreferences) -> Unit) {
-    val current = com.kingzcheung.xime.ui.keyboard.LetterDragChoice.of(settings)
-    Column(Modifier.settingsSearchAnchor("字母键上滑动", bleed = 16.dp, bleedVertical = 6.dp).testTag("letter-drag-choice"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("字母键上滑动", style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.entries.forEach { choice ->
-                val lock = com.kingzcheung.xime.ui.keyboard.LetterDragChoice.lockFor(settings, choice)
-                IllustratedChoiceCard(choice.label, current == choice,
-                    onClick = { onChange(choice.applyTo(settings)) },
-                    enabled = lock == null || current == choice,
-                    modifier = Modifier.weight(1f).height(96.dp).then(
-                        if (choice == com.kingzcheung.xime.ui.keyboard.LetterDragChoice.HANDWRITING)
-                            Modifier.settingsSearchAnchor("键盘上手写") else Modifier),
-                    tag = "letter-drag:${choice.name}", titleMaxLines = 2) {
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text(when (choice) {
-                            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.SYMBOLS -> "↑ ！\n↓ 1"
-                            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.GLIDE -> "s→h→i"
-                            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.HANDWRITING -> "写"
-                        }, fontSize = if (choice == com.kingzcheung.xime.ui.keyboard.LetterDragChoice.HANDWRITING) 24.sp else 14.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
-            }
+private fun PenSwitchRow(title: String, summary: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.settingsSearchAnchor(title, bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(summary, style = MaterialTheme.typography.bodySmall)
         }
-        // 滑行、手写都不再锁角标（11-24 / 11-25）：字母键的上下滑照旧出角标，这两句里原来那句「角标改为长按输入」
-        // 早就不成立了（和上面「按键角标的符号和数字」里“快速上下滑动输入角标，不影响滑词”自相矛盾）。
-        Text(when (current) {
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.SYMBOLS -> "上下滑输入角标，方式见下面「按键角标的符号和数字」。"
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.GLIDE -> "划过字母输入整个词，开关在「键盘布局 › 滑行输入」；角标照旧快速上下滑动输入。"
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.HANDWRITING ->
-                "中文 26 键上一笔划过一个半键宽就开始手写，停一下出字；点按照常打字母。"
-        }, style = MaterialTheme.typography.bodySmall)
-        com.kingzcheung.xime.ui.keyboard.LetterDragChoice.entries.firstNotNullOfOrNull {
-            com.kingzcheung.xime.ui.keyboard.LetterDragChoice.lockFor(settings, it)
-        }?.let { SettingsLockNote("滑行和键盘上手写${it.message}") }
+        Switch(checked = checked, colors = settingsSwitchColors(), modifier = Modifier.testTag(tag), onCheckedChange = onChange)
     }
+}
+
+/**
+ * 「输入框上直接用笔写」能不能用：系统要 Android 14 起，且系统设置里「在文本框中书写」开着（stylus_handwriting_enabled，
+ * 系统设置项，输入法只能读）。读不到这项按开算（系统默认开）。
+ */
+private fun stylusFieldStatus(context: android.content.Context): String {
+    if (!com.kingzcheung.xime.platform.AndroidPlatform.editorToolType) return "（需要 Android 14 及以上，这台手机用不了）"
+    val on = runCatching {
+        android.provider.Settings.Secure.getInt(context.contentResolver, "stylus_handwriting_enabled", 1)
+    }.getOrDefault(1) != 0
+    return if (on) "" else "（系统设置里「在文本框中书写」现在是关的，要在系统里打开）"
 }

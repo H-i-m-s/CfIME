@@ -84,10 +84,11 @@ object TxtCellDictionary {
             val latin = englishWord(trimmed)
             if (latin != null) { english += latin; return@lines }
             val row = columns?.let { rimeRow(raw, it) }
-            // Rime 行只看词和拼音两列，权重、stem 等列不混进拼音。
+            // Rime 行只看词和拼音两列，权重、stem 等列不混进拼音；显式写了编码和权重的 Rime 单字保留自身权重（不拿默认 100 顶生僻字）。
             val line = row?.line ?: trimmed
             val weight = row?.weight ?: DEFAULT_WEIGHT
-            val entry = parseLine(line)?.copy(weight = weight)
+            val explicitRimeSingle = columns != null && columns.code >= 0 && row?.weight != null
+            val entry = parseLine(line, minChars = if (explicitRimeSingle) 1 else 2)?.copy(weight = weight)
             if (entry == null) {
                 val strokeWord = strokeWord(line)
                 if (strokeWord != null) {
@@ -175,10 +176,10 @@ object TxtCellDictionary {
     /** Columns that are no pinyin: Gboard's language (`zh-CN`), Rime user dictionary stats (`c=3 d=0.9 t=12`). */
     private val notPinyin = Regex("[a-z]{2,3}[-_][A-Za-z]{2,4}|[a-z]=.*")
 
-    internal fun parseLine(line: String): DictEntry? {
+    internal fun parseLine(line: String, minChars: Int = 2): DictEntry? {
         // Baidu mobile writes `你好(ni|hao) 20000`.
         val fields = line.split('\t', ' ', ',', '，', '(', ')', '|').filter { it.isNotEmpty() && !notPinyin.matches(it) }
-        val text = fields.firstOrNull { it.isDictionaryHanWord() } ?: return null
+        val text = fields.firstOrNull { it.isDictionaryHanWord(min = minChars) } ?: return null
         val pinyin = toneless(fields.filter { it != text && it.any(Char::isLetter) }
             .joinToString(" ").lowercase()).replace('ü', 'v').replace("u:", "v")
         if (pinyin.isEmpty() || !letters.matches(pinyin)) return null
@@ -346,8 +347,8 @@ object TxtCellDictionary {
         }
     }
 
-    private val SYLLABLES = ("a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can " +
-        "cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui " +
+    private val SYLLABLES = ("a ai an ang ao ba bai ban bang bao bei ben beng bi bian biang biao bie bin bing bo bu ca cai can " +
+        "cang cao ce cei cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui " +
         "chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de dei den deng di dia dian diao die ding diu " +
         "dong dou du duan dui dun duo e ei en eng er fa fan fang fei fen feng fiao fo fou fu ga gai gan gang gao ge gei " +
         "gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng hong hou hu hua huai " +

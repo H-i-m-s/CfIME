@@ -39,6 +39,8 @@ internal class HandwritingInputSession(
     private val recognizeEarly: () -> Boolean = { false },
     /** 边写边识别的预览：写的过程中把当前笔迹的识别结果给候选栏；空列表表示撤掉预览。停顿到了仍走 [onRecognition]。 */
     private val onPreview: (List<Segment>) -> Unit = {},
+    /** 写字时碰到候选栏、旁边的键不算按（见 [HandwritingTouchGuard]）；不给就不拦（单元测试）。 */
+    val guard: HandwritingTouchGuard? = null,
 ) {
     var strokes: List<List<StrokePoint>> by mutableStateOf(emptyList())
         private set
@@ -75,6 +77,7 @@ internal class HandwritingInputSession(
         clearedInk = null
         if (strokes.isEmpty()) onNewCharacter()
         currentStroke = listOf(point)
+        guard?.strokeStarted()
         if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionBegin(strokes.size)
         enterPhase(HandwritingPhase.WRITING, "begin")
         return token
@@ -121,6 +124,7 @@ internal class HandwritingInputSession(
         invalidate()
         clearedInk = null
         strokes = kept
+        guard?.inkChanged(hasInk)
         if (kept.isNotEmpty()) schedule(pauseMillis()) else {
             enterPhase(HandwritingPhase.IDLE, "erase")
             dropPreview()
@@ -132,6 +136,7 @@ internal class HandwritingInputSession(
         if (token != revision) return
         if (!cancelled && currentStroke.isNotEmpty()) strokes = strokes + listOf(currentStroke)
         currentStroke = emptyList()
+        guard?.strokeEnded(hasInk)
         if (strokes.isNotEmpty()) schedule(pauseMillis()) else enterPhase(HandwritingPhase.IDLE, "end")
     }
 
@@ -147,6 +152,7 @@ internal class HandwritingInputSession(
         clearedInk = null
         strokes = emptyList()
         currentStroke = emptyList()
+        guard?.inkChanged(false)
         if (hadInk && KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionEnd(reason, ink)
         enterPhase(HandwritingPhase.IDLE, reason)
         dropPreview()
@@ -157,6 +163,7 @@ internal class HandwritingInputSession(
         invalidate()
         strokes = strokes.dropLast(1)
         currentStroke = emptyList()
+        guard?.inkChanged(hasInk)
         if (strokes.isNotEmpty()) schedule(pauseMillis()) else {
             enterPhase(HandwritingPhase.IDLE, "drop_last_stroke")
             dropPreview()
@@ -164,7 +171,14 @@ internal class HandwritingInputSession(
         }
     }
 
+    /**
+     * 这一下按键是写字时碰到的（刚抬笔、手指还在画板上），不算（见 [HandwritingTouchGuard]）。
+     * 只在板上有笔迹时拦：板上空着时按键照常。
+     */
+    fun ignoresKey(action: String): Boolean = hasInk && guard?.blocksKey(action) == true
+
     fun press(action: String) {
+        if (ignoresKey(action)) return
         when {
             action == "delete" && keepInk() && strokes.isNotEmpty() -> dropLastStroke()
             // 删除键的撤回手势（11-05 别人的评论「手写时无法撤销」）：板上有笔迹撤最后一笔；
@@ -252,6 +266,7 @@ internal class HandwritingInputSession(
             if (token != revision) return@launch
             if (segments.isNotEmpty()) {
                 if (!keepInk()) strokes = emptyList()
+                guard?.inkChanged(hasInk)
                 if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.sessionEnd("recognized", segments.size)
                 enterPhase(HandwritingPhase.CANDIDATES, "recognized")
                 // 正式结果替换预览
@@ -266,6 +281,7 @@ internal class HandwritingInputSession(
                 val keys = pendingKeys.toList()
                 pendingKeys.clear()
                 strokes = emptyList()
+                guard?.inkChanged(false)
                 enterPhase(HandwritingPhase.IDLE, "pending_keys")
                 for (key in keys) {
                     if (token != revision) break

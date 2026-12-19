@@ -33,8 +33,6 @@ class LayoutGestureMenuItemsTest {
         assertTrue(ToolbarButton.GLIDE.gestureOn(english))
         assertEquals(false, ToolbarButton.GLIDE.gestureOn(english, chinese = true))
         assertTrue(ToolbarButton.GLIDE.gestureOn(english.copy(glide = english.glide.copy(glideTyping = false, chineseGlideTyping = true)), chinese = true))
-        assertEquals(listOf(KeyboardInputPreferences.CHINESE_GLIDE_KEY), ToolbarButton.GLIDE.gestureKeys(chinese = true))
-        assertEquals(listOf("glide_typing_v2", "glide_typing"), ToolbarButton.GLIDE.gestureKeys())
     }
 
     /** 用户 11-09：开了九键滑行，九键菜单里找不到地方关。九键上「滑行输入」开关的是「九键滑行」，不碰 26 键的两个。 */
@@ -42,14 +40,16 @@ class LayoutGestureMenuItemsTest {
         val nine = prefs.copy(glide = prefs.glide.copy(glideTyping = false, chineseGlideTyping = false, t9GlideTyping = true))
         assertTrue(ToolbarButton.GLIDE.gestureOn(nine, nine = true))
         assertEquals(false, ToolbarButton.GLIDE.gestureOn(nine.copy(glide = nine.glide.copy(t9GlideTyping = false, glideTyping = true)), nine = true))
-        assertEquals(listOf("t9_glide_typing"), ToolbarButton.GLIDE.gestureKeys(nine = true))
-        assertEquals(listOf("t9_glide_typing"), ToolbarButton.GLIDE.gestureKeys(chinese = true, nine = true))
     }
 
     @Test fun nineKeyGlideOwnsDirectionalDragsAndRestoresPreviousFlickSetting() {
         val glide = prefs.copy(gesture = prefs.gesture.copy(cursorGesture = CursorGestureMode.NONE), glide = prefs.glide.copy(t9GlideTyping = true))
         assertEquals(false, ToolbarButton.T9_FLICK.gestureOn(glide))
-        assertEquals("九键滑行", InputGestureLocks.lockFor(glide, InputGestureLock.Option.T9_FLICK_LETTERS, true)?.by)
+        assertEquals(SlideKeyboard.T9 to KeySlide.KEY_LETTERS, ToolbarButton.T9_FLICK.keySlideTarget())
+        assertEquals(SlideKeyboard.CHINESE_LETTERS to KeySlide.GLIDE, ToolbarButton.GLIDE.keySlideTarget(chinese = true))
+        assertEquals(SlideKeyboard.T9 to KeySlide.GLIDE, ToolbarButton.GLIDE.keySlideTarget(chinese = true, nine = true))
+        assertEquals(SlideKeyboard.OTHER_LETTERS to KeySlide.GLIDE, ToolbarButton.GLIDE.keySlideTarget())
+        assertTrue(ToolbarButton.GLIDE.gestureKeys().isEmpty())
         assertTrue(ToolbarButton.T9_FLICK.gestureOn(glide.copy(glide = glide.glide.copy(t9GlideTyping = false))))
     }
 

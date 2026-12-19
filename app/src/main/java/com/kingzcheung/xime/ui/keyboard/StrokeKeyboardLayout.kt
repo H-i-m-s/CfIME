@@ -105,6 +105,8 @@ fun StrokeKeyboardLayout(
     inputProfile: InputProfile? = null,
     /** 回车键的动作名（[EnterKeyAction.label]）；键面照旧写「确定」，只用来判断长按回车换行（#418）。 */
     enterKeyText: String = "确定",
+    /** 空格上写的布局名（和九键、26 键同一个，换布局时闪一下、关了淡出就一直写）；不传时空格只有图标。 */
+    schemaName: String = "",
 ) {
     KeyboardKeySpacingScope(modifier, columns = 5f * 3f / 3.4f,
         policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
@@ -131,6 +133,7 @@ fun StrokeKeyboardLayout(
         callbacks = callbacks,
         inputProfile = inputProfile,
         enterKeyText = enterKeyText,
+        schemaName = schemaName,
     )
     }
 }
@@ -160,6 +163,7 @@ onKeyPressDown: ((String) -> Unit)?,
     callbacks: KeyboardCallbacks? = null,
     inputProfile: InputProfile? = null,
     enterKeyText: String = "确定",
+    schemaName: String = "",
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = !isFloatingMode && configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -238,6 +242,7 @@ onKeyPressDown: ((String) -> Unit)?,
                         callbacks = callbacks,
                         inputProfile = inputProfile,
                         enterKeyText = enterKeyText,
+                        schemaName = schemaName,
                     )
                 }
             }
@@ -271,6 +276,7 @@ onKeyPressDown: ((String) -> Unit)?,
                         callbacks = callbacks,
                         inputProfile = inputProfile,
                         enterKeyText = enterKeyText,
+                        schemaName = schemaName,
                     )
                 }
             }
@@ -374,6 +380,7 @@ private fun StrokeKeyboardContent(
     callbacks: KeyboardCallbacks? = null,
     inputProfile: InputProfile? = null,
     enterKeyText: String = "确定",
+    schemaName: String = "",
 ) {
     val strokeFontSize = if (compactMode) 13.sp else 16.sp
     val symbolFontSize = if (compactMode) 11.sp else 13.sp
@@ -395,8 +402,9 @@ private fun StrokeKeyboardContent(
     val inputActions = LocalKeyboardInputActions.current
     val commitSymbol = (if (customSymbols != null) inputActions.onCommitExactText else null)
         ?: inputActions.onCommitText ?: onKeyPress
+    val fullWidth = LocalKeyboardPunctuation.current?.full ?: true
     val strokeSideSymbols = customSymbols
-        ?: remember(configVersion) { KeysConfigHelper.getStrokeSideSymbols() }
+        ?: remember(configVersion, fullWidth) { SideSymbolTarget.STROKE.defaults(fullWidth) }
 
     // 符号面板统一阴影（与九键左栏候选面板同款样式）
     val density = LocalDensity.current
@@ -582,6 +590,7 @@ private fun StrokeKeyboardContent(
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 )
                 StrokeSpaceButton(
+                    schemaName = schemaName,
                     onKeyPress = onKeyPress,
                     onKeyPressDown = onKeyPressDown,
                     backgroundColor = keyBackgroundColor,
@@ -852,6 +861,7 @@ private fun StrokeDigitKey(
 
 @Composable
 private fun StrokeSpaceButton(
+    schemaName: String,
     onKeyPress: (String) -> Unit,
     onKeyPressDown: ((String) -> Unit)?,
     backgroundColor: Color,
@@ -863,7 +873,7 @@ private fun StrokeSpaceButton(
 ) {
 
     SpaceKeyButton(onClick = { onKeyPress("space") }, backgroundColor = backgroundColor,
-        textColor = textColor, schemaName = "空格", modifier = modifier,
+        textColor = textColor, schemaName = schemaName, modifier = modifier,
         onPress = { onKeyPressDown?.invoke("space") }, shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
 }

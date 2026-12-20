@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.CornerVariant
@@ -34,6 +34,8 @@ import java.io.File
 @Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h1400dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SymbolEditorVariantsRenderTest {
+    // 用 v2 规则（StandardTestDispatcher）：v1 默认 Unconfined，符号编辑器在 IO 线程读完配置后会在 IO 线程上恢复，
+    // 后续写入的 Compose 状态偶发不触发重组，等加载完成会一直等到超时（12-20 全量与渲染包都复现过）。
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun shot(name: String) {
@@ -52,9 +54,8 @@ class SymbolEditorVariantsRenderTest {
 
     // 30 秒而不是 10 秒：全量开四个测试 JVM 并行后，Robolectric NATIVE 渲染要四家抢 CPU，
     // 10 秒会假超时（11-25 全量里这条与 SpeechModelPicker 交替报超时，单独跑都过）。
-    // 12-20 全量六路并行时 30 秒也假超时过一次，放宽到 60 秒；单跑十几秒就过。
     // 只放宽等待时间，不放松任何断言。
-    private fun waitForVariant(variant: CornerVariant) = rule.waitUntil(60_000) {
+    private fun waitForVariant(variant: CornerVariant) = rule.waitUntil(30_000) {
         rule.onAllNodesWithText(variant.label, substring = true).fetchSemanticsNodes().isNotEmpty() &&
             rule.onAllNodesWithTag("symbol-row-input").fetchSemanticsNodes().isNotEmpty() &&
             runCatching { rule.onNodeWithTag("symbol-row-input").assertIsEnabled() }.isSuccess

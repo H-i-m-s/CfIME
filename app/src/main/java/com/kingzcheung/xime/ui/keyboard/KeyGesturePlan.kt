@@ -200,11 +200,15 @@ private fun KeyboardInputPreferences.planLeftToRight(
         val longPress = when {
             // 长按本来就打字的键：角标排在字母后面，默认还是字母。
             (t9Glide || key.letterLongPress) && bubble.isNotEmpty() -> {
-                val items = (bubble + menuCorners).distinct()
+                val items = if (keyboard == SlideKeyboard.T9) bubble else (bubble + menuCorners).distinct()
                 KeyOutcome.Popup(items, bubbleDefault ?: items.first())
             }
             menuCorners.isNotEmpty() -> {
-                val items = (menuCorners + bubble).distinct()
+                val base = (menuCorners + bubble).distinct()
+                // 九键网格：角标项放到按下点所在列（键中心所在列），其余项填满其余格。
+                val items = if (keyboard == SlideKeyboard.T9 && base.size > 1)
+                    arrangeLongPressMenu(base, menuCorners, 1)
+                else base
                 if (items.size == 1) KeyOutcome.Commit(items.single()) else KeyOutcome.Popup(items, menuCorners.first())
             }
             bubble.isNotEmpty() -> KeyOutcome.Popup(bubble, bubbleDefault ?: bubble.first())
@@ -263,7 +267,7 @@ fun keyGestureSample(keyboard: SlideKeyboard, schemaId: String = keyboard.defaul
         val gesture = runCatching { KeysConfigHelper.getT9KeyGesture("2") }.getOrNull()
         val upper = gesture?.swipeUp?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action ?: GestureAction.COMMIT) } ?: "2"
         val lower = gesture?.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) }
-        return KeyGestureSample("ABC", "2", upper, lower, t9LongPressMenu(listOf("a", "b", "c"), "2"), bubbleDefault = "2",
+        return KeyGestureSample("ABC", "2", upper, lower, listOf("A", "B", "C"), bubbleDefault = "B",
             flick = listOf("A", "B", "C", null))
     }
     val ascii = schemaId == InputModes.ENGLISH

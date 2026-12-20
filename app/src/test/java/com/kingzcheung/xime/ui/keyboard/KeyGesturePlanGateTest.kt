@@ -84,7 +84,9 @@ class KeyGesturePlanGateTest {
                             core = CoreCallbacks(onKeyPress = { _, _ -> }, onCommitText = { typed += it }),
                             candidate = CandidateCallbacks(onCandidateSelect = {}),
                             glide = GlideCallbacks(onGlideWord = { _, _ -> }, onGlideCode = { _, _, _ -> })),
-                            KeyboardUiState(currentSchemaId = schema), ascii, Modifier.requiredSize(400.dp, 260.dp))
+                            KeyboardUiState(currentSchemaId = schema), ascii, Modifier.requiredSize(400.dp, 260.dp),
+                            onKeyboardHandwriting = if (ink != null) { { _ -> } } else null,
+                            onKeyboardHandwritingPreview = if (ink != null) { { _ -> } } else null)
                     }
                 }
             }
@@ -130,6 +132,17 @@ class KeyGesturePlanGateTest {
             else -> KeyOutcome.None
         }
         val longPress = when {
+            // 九键气泡走网格：默认选中按下点所在的中间列，不是文字菜单的第一个或锚点。
+            actions.longPressItems.size > 1 && actions.longPressGridShape != null -> {
+                val base = actions.longPressItems
+                val (columns, rows) = actions.longPressGridShape!!
+                val initial = KeyboardKeyMetrics.nearestFilledIndex(base, (rows - 1) * columns + columns / 2, columns)
+                val items = if (actions.longPressCenterItems.isNotEmpty())
+                    arrangeLongPressMenu(base, actions.longPressCenterItems, initial) else base
+                val index = if (actions.longPressCenterItems.isNotEmpty())
+                    items.indexOf(actions.longPressCenterItems.first()).coerceAtLeast(0) else initial
+                KeyOutcome.Popup(items, items[index])
+            }
             // 两格以上照键盘弹出时那样排（KeyButton 的 longPressTextMenu：默认项对着手指，其余往键盘中间展开）。
             actions.longPressItems.size > 1 -> actions.longPressTextMenu!!
                 .invoke(actions.longPressItems, actions.longPressCenterItems, actions.longPressFixedOrder)

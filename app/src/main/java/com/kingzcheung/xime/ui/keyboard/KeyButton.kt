@@ -564,6 +564,17 @@ fun SwipeableKeyButton(
             shape = longPressGridShape, cellWidthPx = longPressCellWidth)
         grid.copy(left = grid.left - keyLeft)
     }
+    // 文字长按菜单：排法、默认项、格宽和气泡（measureSwipeBubble）按同一个键、同一个键盘宽算。
+    val longPressTextMenu: (List<String>, List<String>, Boolean) -> LongPressTextMenu = { items, nearFirst, fixed ->
+        val key = liveBounds.current(buttonBounds, "key $text")
+        val keyboard = menuKeyboard?.invoke()
+        val keyLeft = if (keyboard != null) key.left - keyboard.left else 0f
+        val (ordered, anchor) = KeyboardKeyMetrics.longPressMenuOrder(items, nearFirst, fixed,
+            keyLeft + key.width / 2f, keyboard?.width)
+        val cells = KeyboardKeyMetrics.longPressTextMenuCells(keyLeft, key.width, ordered, anchor, keyboard?.width,
+            with(density) { KeyboardKeyMetrics.LongPressMenuMargin.toPx() }, density.density)
+        LongPressTextMenu(ordered, anchor, cells.cellWidth)
+    }
     // 「编辑」只在长按气泡本身有候选时接：气泡出来了往上推才用得上（见 [KeyGestureActions.onLongPressEdit]）。
     val longPressEdit = onLongPressEdit?.takeIf { !longPressItems.isNullOrEmpty() }
     // 「往上推多高算编辑」的基础距离（三个气泡高）；气泡本身的高度也一并给出去，行数多时手势那边按行数把它推远。
@@ -619,6 +630,7 @@ fun SwipeableKeyButton(
         reserveHorizontalSwipe = true,
         freeDirection = true,
         keyWidth = buttonBounds.width,
+        longPressTextMenu = longPressTextMenu,
         longPressItems = when {
             flickBubbleMenu -> longPressItems.orEmpty()
             flickLongPressNow -> emptyList()
@@ -701,6 +713,7 @@ fun SwipeableKeyButton(
         longPressBubbleHeightPx = longPressBubbleHeightPx,
         keyWidth = buttonBounds.width,
         longPressMenuGrid = longPressMenuGrid,
+        longPressTextMenu = longPressTextMenu,
         onLongPressSelect = onLongPressSelect,
         longPressItemKinds = longPressItemKinds.orEmpty(),
         longPressGridShape = longPressGridShape,

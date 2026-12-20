@@ -20,7 +20,17 @@ object SettingsRoutes {
     const val ModelMarketDetail = "model_market_detail/{modelId}"
     const val PluginDetail = "plugin_detail/{pluginId}"
     const val Theme = "theme"
+    /**
+     * 「完整主题与外观设置」：主题配色、毛玻璃、背景图片与动态背景仍在旧的整页里。
+     * 分区屏幕的「外观 › 主题材质」暂时链到这里，第 5 单把外观面板搬进分区后删除。
+     */
+    fun themeDetailed(): String = "$Theme?detailed=true"
+    const val KeyboardVisualStudio = "keyboard_visual_studio"
+    const val Zone = "zone/{zone}"
     const val KeyEffect = "key_effect"
+
+    fun zone(zone: String, tab: String? = null): String =
+        if (tab.isNullOrBlank()) "zone/$zone" else "zone/$zone?tab=$tab"
     const val Performance = "performance"
     const val LayoutDisplay = "layout_display"
     const val Dictionary = "dictionary"
@@ -56,6 +66,8 @@ object SettingsRoutes {
     /** 「面板高度」：手写、剪贴板、表情等页面各自比主体键盘高多少。 */
     const val PanelHeight = "panel_height"
     const val ToolbarArrange = "toolbar_arrange"
+    /** 「按键技巧」页（原来挂在布局页 layout_display?page=key_tips）。 */
+    const val KeyTips = "key_tips"
     const val TypingStats = "typing_stats"
     /** 按键落点校准的学习情况：这套键盘的样本数、每颗键学到的落点、柔和度，以及清除。 */
     const val TapFieldPanel = "tap_field_panel"

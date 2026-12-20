@@ -113,9 +113,9 @@ fun SettingsScreen(
                     onNavigateToLanguages = { navController.navigate("languages") },
                     onNavigateToSchema = { navController.navigate(SettingsRoutes.Schema) },
                     onNavigateToMarket = { navController.navigate(SettingsRoutes.Market) },
-                    onNavigateToTheme = { navController.navigate(SettingsRoutes.Theme) },
-                    onNavigateToKeyEffect = { navController.navigate(SettingsRoutes.KeyEffect) },
-                    onNavigateToLayoutDisplay = { navController.navigate(SettingsRoutes.LayoutDisplay) },
+                    onNavigateToTheme = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin")) },
+                    onNavigateToKeyEffect = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")) },
+                    onNavigateToLayoutDisplay = { navController.navigate(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys")) },
                     onNavigateToDictionary = { navController.navigate(SettingsRoutes.Dictionary) },
                     onNavigateToPlugins = { navController.navigate(SettingsRoutes.Plugins) },
                     onNavigateToModelLocal = { navController.navigate(SettingsRoutes.ModelLocal) },
@@ -245,10 +245,71 @@ fun SettingsScreen(
                 onOpenSettings = { id -> navController.navigate("${SettingsRoutes.PluginSettings}/$id") },
             )
         }
-        composable(SettingsRoutes.Theme) {
-            ThemeSettingsContent(
+        // 「主题」旧路由落在外观分区；带 detailed=true 时仍是原来的完整主题页（外观分区里「完整主题与外观设置」进这里，第 5 单面板迁入后删除）。
+        composable(
+            route = "${SettingsRoutes.Theme}?detailed={detailed}",
+            arguments = listOf(navArgument("detailed") { type = NavType.BoolType; defaultValue = false }),
+        ) { entry ->
+            if (entry.arguments?.getBoolean("detailed") == true) {
+                ThemeSettingsContent(
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                )
+            } else {
+                SpatialZoneSettingsScreen(
+                    zone = SettingsZone.KEYBOARD,
+                    initialTabKey = "skin",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+            }
+        }
+        // 分区屏：zone/<key> 可选 ?tab=<主标签>[:<子标签>]
+        composable(
+            route = "${SettingsRoutes.Zone}?tab={tab}",
+            arguments = listOf(
+                navArgument("zone") { type = NavType.StringType },
+                navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.fromKey(entry.arguments?.getString("zone")),
+                initialTabKey = entry.arguments?.getString("tab"),
                 onBack = { navController.popBackStack() },
-                onThemeChanged = onThemeChanged
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+            )
+        }
+        // 视觉工坊旧别名：落到主键盘区外观标签
+        composable(SettingsRoutes.KeyboardVisualStudio) {
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "skin",
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
+            )
+        }
+        composable(
+            route = "${SettingsRoutes.KeyboardVisualStudio}?tab={tab}",
+            arguments = listOf(navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { entry ->
+            val rawTab = entry.arguments?.getString("tab")
+            val (mappedZone, mappedTab) = when (rawTab) {
+                "candidate" -> SettingsZone.CANDIDATE to "display"
+                "preedit" -> SettingsZone.PREEDIT to "display"
+                "bottom_lift" -> SettingsZone.BOTTOM_LIFT to "lift"
+                "size" -> SettingsZone.KEYBOARD to "size"
+                "keys" -> SettingsZone.KEYBOARD to "keys"
+                else -> SettingsZone.KEYBOARD to "skin"
+            }
+            SpatialZoneSettingsScreen(
+                zone = mappedZone,
+                initialTabKey = mappedTab,
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
             )
         }
         composable(SettingsRoutes.Plugins) {
@@ -281,18 +342,54 @@ fun SettingsScreen(
             PerformanceSettingsContent(onBack = { navController.popBackStack() },
                 onOpenSetupGuide = { navController.navigate(SettingsRoutes.SetupGuide) })
         }
+        // 「按键效果」旧路由落在主键盘区的「音震光效」标签
         composable(SettingsRoutes.KeyEffect) {
-            KeyEffectSettingsContent(
-                onBack = { navController.popBackStack() }
+            SpatialZoneSettingsScreen(
+                zone = SettingsZone.KEYBOARD,
+                initialTabKey = "sound",
+                onBack = { navController.popBackStack() },
+                onThemeChanged = onThemeChanged,
+                onNavigate = { route -> navController.navigate(route) },
             )
         }
+        // 「布局与显示」旧路由改指分区标签：每个子页对应一个分区/标签
         composable("${SettingsRoutes.LayoutDisplay}?page={page}",
             arguments = listOf(navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
-            LayoutDisplaySettingsContent(
-                onBack = { navController.popBackStack() },
-                onOpenLayout = { navController.navigate(it) },
-                initialPage = entry.arguments?.getString("page"),
-            )
+            when (entry.arguments?.getString("page")) {
+                "key_tips" -> KeyTipsScreen(onBack = { navController.popBackStack() })
+                "candidates" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.CANDIDATE,
+                    initialTabKey = "display",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                "bottom_gap" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.BOTTOM_LIFT,
+                    initialTabKey = "lift",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                "gestures" -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.KEYBOARD,
+                    initialTabKey = "function",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+                else -> SpatialZoneSettingsScreen(
+                    zone = SettingsZone.KEYBOARD,
+                    initialTabKey = "keys",
+                    onBack = { navController.popBackStack() },
+                    onThemeChanged = onThemeChanged,
+                    onNavigate = { route -> navController.navigate(route) },
+                )
+            }
+        }
+        // 「按键技巧」独立路由
+        composable(SettingsRoutes.KeyTips) {
+            KeyTipsScreen(onBack = { navController.popBackStack() })
         }
         LayoutInputCategory.entries.forEach { category ->
             composable(category.route) {

@@ -2510,6 +2510,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 // 设置页里的键盘预览没有服务回调，直接改同一项设置。
                 ToolbarButton.DAY_NIGHT -> callbacks.onToggleDarkMode
                     ?: ({ SettingsPreferences.setDarkMode(quickContext, if (state.isDarkTheme) 0 else 1) })
+                ToolbarButton.SKIN -> ({ viewModel.toggleOverlay(OverlayRoute.SkinPicker) })
                 ToolbarButton.INCOGNITO -> ({
                     if (quickToggles.incognito) SettingsPreferences.setIncognito(quickContext, false)
                     else if (SettingsPreferences.shouldSkipIncognitoConfirm(quickContext)) SettingsPreferences.setIncognito(quickContext, true)
@@ -2582,6 +2583,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 inputPreferences.splitKeyboardEnabled && splitsFullWidth(state.currentSchemaId, state.isAsciiMode, state.isFloatingMode))
             ToolbarButton.GLASS -> inputPreferences.frostedGlass.enabled
             ToolbarButton.DAY_NIGHT -> state.isDarkTheme
+            ToolbarButton.SKIN -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.SkinPicker
             ToolbarButton.INCOGNITO -> quickToggles.incognito
             in ToolbarButton.LAYOUT_GESTURE_GROUP -> item.button.gestureOn(inputPreferences, chineseGlideMenu, nineGlideMenu)
             ToolbarButton.FULL_SHAPE -> widthSwitch?.let { it.states.getOrNull(it.currentIndex) == "全角" } == true
@@ -4084,6 +4086,26 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     schemaSwitches = state.schemaSwitches,
                     onToggleSchemaSwitch = callbacks.onToggleSchemaSwitch,
                     modifier = panelMaterial.fillMaxSize().padding(bottom = renderedBottomPaddingDp.dp)
+                )
+                is OverlayRoute.SkinPicker -> com.kingzcheung.xime.ui.menubar.SkinPickerView(
+                    backgroundColor = keyboardBgColor,
+                    accentColor = accentColor,
+                    keyTextColor = keyTextColor,
+                    keyBgColor = keyBgColor,
+                    onApplied = { viewModel.closeOverlay() },
+                    onOpenSettings = {
+                        viewModel.closeOverlay()
+                        val entry = com.kingzcheung.xime.ui.settings.SettingsSearchIndex
+                            .firstOrNull { it.title == "本地皮肤保存位" }
+                        if (entry != null) {
+                            com.kingzcheung.xime.ui.settings.SettingsSearchFocus.open(entry)
+                            callbacks.onSettingsPage?.invoke(entry.target)
+                        } else {
+                            callbacks.onSettings?.invoke()
+                        }
+                    },
+                    onHapticFeedback = onHapticFeedback,
+                    modifier = panelMaterial.fillMaxSize(),
                 )
                 is OverlayRoute.Clipboard -> ClipboardView(
                     clipboardItems = state.clipboardItems,

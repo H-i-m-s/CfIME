@@ -73,8 +73,8 @@ object BackupManager {
 
     private const val MAX_ARCHIVE_BYTES = 256L * 1024 * 1024
 
-    /** 随备份往返回收的 filesDir 子目录：视觉工坊的皮肤图片（studio_skins）与自定义字体（studio_fonts）均在此列。 */
-    private val BACKUP_SUBDIRS = setOf("learning-profiles", "handwriting_templates", "handwriting_training", "studio_skins", "studio_fonts")
+    /** 随备份往返回收的 filesDir 子目录：视觉工坊的皮肤图片（studio_skins）、自定义字体（studio_fonts）与本地皮肤保存位（studio_saved_skins）均在此列。 */
+    private val BACKUP_SUBDIRS = setOf("learning-profiles", "handwriting_templates", "handwriting_training", "studio_skins", "studio_fonts", "studio_saved_skins")
 
     private val HANDWRITING_FILES = setOf(
         "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
@@ -100,6 +100,8 @@ object BackupManager {
         relative == DoublePinyinSchemes.FILE -> true
         relative.startsWith("studio_skins/") && relative.count { it == '/' } == 1 -> true
         relative.startsWith("studio_fonts/") && relative.count { it == '/' } == 1 -> true
+        // 本地皮肤保存位：slot_<id>.zip 与同名 .meta.json（只收目录下一层）
+        relative.startsWith("studio_saved_skins/") && relative.count { it == '/' } == 1 -> true
         relative == "user_ngram_cache.json" -> personal
         relative.startsWith("learning-profiles/") && relative.endsWith(".json") &&
             relative.count { it == '/' } == 1 -> personal
@@ -481,6 +483,9 @@ object BackupManager {
         // 视觉工坊：皮肤图片内存缓存清空（磁盘已由备份覆盖），自定义字体按恢复后的皮肤配置重新解析。
         runCatching { StudioSkinImageManager.clearMemoryCache() }
             .onFailure { Log.w(TAG, "clear studio skin image cache failed", it) }
+        // 备份可能换掉了 studio_saved_skins/ 下的槽位文件，丢掉槽位摘要缓存（皮肤选择面板首帧读它）。
+        runCatching { StudioSkinPackageManager.invalidateSavedSlotsCache() }
+            .onFailure { Log.w(TAG, "invalidate saved skin slots cache failed", it) }
         runCatching {
             val typo = KeyCustomStyleStore.load(context).activeTypography()
             com.kingzcheung.xime.ui.keyboard.AppFonts.setStudioFontOverride(

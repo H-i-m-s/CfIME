@@ -25,6 +25,8 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.SOUND to "按键效果",
     ToolbarButton.GLASS to "玻璃效果",
     ToolbarButton.DAY_NIGHT to "显示模式",
+    // 本地皮肤保存位（SavedSkinSlotsCard）在「外观 › 贴图配置」里。
+    ToolbarButton.SKIN to "本地皮肤保存位",
     ToolbarButton.INCOGNITO to "无痕模式",
     ToolbarButton.TRADITIONAL to "繁体输出",
     ToolbarButton.KEYBOARD_HANDWRITING to "键盘手写",

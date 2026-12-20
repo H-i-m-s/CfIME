@@ -45,4 +45,6 @@ sealed interface OverlayRoute {
     data object Emoji : OverlayRoute
     data object Edit : OverlayRoute
     data object ToolPanel : OverlayRoute
+    /** 本地皮肤保存位快速切换面板（工具栏 / 菜单的「皮肤」按钮打开）。 */
+    data object SkinPicker : OverlayRoute
 }

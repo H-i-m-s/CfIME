@@ -719,6 +719,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("语言与辅助码", look, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function"), "辅助码 日语输入 语言与方案", anchor = null),
         SettingsSearchEntry("自由调色板", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:color"), "调色板 自定义颜色 取色器 配色", anchor = null),
         SettingsSearchEntry("贴图与配置包", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:image"), "贴图 整图 单键贴图 皮肤包 导入 导出", anchor = null),
+        // 「皮肤」工具栏按钮的菜单长按与皮肤选择面板的「管理皮肤」都跳到这一条（锚点在 SavedSkinSlotsCard 上）。
+        SettingsSearchEntry("本地皮肤保存位", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:image"), "皮肤包 保存位 槽位 皮肤预览 切换皮肤 收藏皮肤 导出 导入"),
         SettingsSearchEntry("字体与排版", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "字体 排版 自定义字体 键帽文字", anchor = null),
     )
     entries.filter {

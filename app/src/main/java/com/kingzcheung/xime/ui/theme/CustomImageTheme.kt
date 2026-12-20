@@ -329,4 +329,131 @@ object CustomImageTheme {
         themesDir(context).listFiles()?.filter { it.name.startsWith(FILE_PREFIX) }?.forEach { it.delete() }
         return base
     }
+
+    /** 从皮肤包/本地保存槽位还原背景图配置（只有主图，深浅共用），并写入主题目录。在 IO 线程调用。 */
+    internal fun restoreFromPackage(
+        context: Context,
+        mainImageFile: File?,
+        placementEncoded: String?,
+        veilLight: Float?,
+        veilDark: Float?,
+        baseThemeId: String?,
+    ): Boolean {
+        if (mainImageFile == null || !mainImageFile.isFile) return false
+        val dir = themesDir(context).apply { mkdirs() }
+        val mainExt = mainImageFile.extension.lowercase()
+            .takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+        val mainName = "${FILE_PREFIX}${System.currentTimeMillis()}.$mainExt"
+        mainImageFile.copyTo(File(dir, mainName), overwrite = true)
+
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val resolvedBase = baseThemeId?.takeIf { it.isNotBlank() && it != ID }
+            ?: prefs.getString(KEY_BASE, null)
+            ?: SoftBlueTheme.ID
+        val editor = prefs.edit()
+            .putString(KEY_SRC, "themes/$mainName")
+            .putString(KEY_BASE, resolvedBase)
+            .putString(KEY_PLACEMENT, ThemeImagePlacement.decode(placementEncoded).encode())
+        veilLight?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_LIGHT, it.coerceIn(0f, MAX_VEIL)) }
+        veilDark?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_DARK, it.coerceIn(0f, MAX_VEIL)) }
+        check(editor.commit()) { "无法保存背景图设置" }
+
+        dir.listFiles()?.forEach { f ->
+            if (!f.name.startsWith(FILE_PREFIX) || f.name.startsWith(SLIDE_PREFIX)) return@forEach
+            if (f.name == mainName) return@forEach
+            f.delete()
+        }
+        return true
+    }
+
+    /** 皮肤包导入事务前像：备份背景图偏好与非轮播背景文件（记录精确字节长度），供失败时无损回滚。 */
+    internal data class RollbackSnapshot(
+        val src: String?,
+        val base: String?,
+        val placement: String?,
+        val hasVeilLight: Boolean,
+        val veilLight: Float,
+        val hasVeilDark: Boolean,
+        val veilDark: Float,
+        val backupDir: File,
+        val backedUpFiles: Map<String, Long>,
+    ) {
+        fun cleanup() {
+            runCatching { backupDir.deleteRecursively() }
+        }
+    }
+
+    /** 严格备份所有非轮播自定义背景图；任一文件复制或字节校验失败立即抛错并清理临时目录，绝不进入破坏性写入。 */
+    internal fun captureRollbackSnapshot(context: Context): RollbackSnapshot {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val backupDir = File(context.cacheDir, "custom_bg_rollback_${System.nanoTime()}").apply { mkdirs() }
+        val backedUp = linkedMapOf<String, Long>()
+        try {
+            themesDir(context).listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX)) {
+                    val expectedLen = f.length()
+                    val dest = File(backupDir, f.name)
+                    f.copyTo(dest, overwrite = true)
+                    if (!dest.isFile || dest.length() != expectedLen) {
+                        throw java.io.IOException("自定义背景图备份不完整：${f.name}")
+                    }
+                    backedUp[f.name] = expectedLen
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { backupDir.deleteRecursively() }
+            throw t
+        }
+        return RollbackSnapshot(
+            src = prefs.getString(KEY_SRC, null),
+            base = prefs.getString(KEY_BASE, null),
+            placement = prefs.getString(KEY_PLACEMENT, null),
+            hasVeilLight = prefs.contains(KEY_VEIL_LIGHT),
+            veilLight = prefs.getFloat(KEY_VEIL_LIGHT, 0f),
+            hasVeilDark = prefs.contains(KEY_VEIL_DARK),
+            veilDark = prefs.getFloat(KEY_VEIL_DARK, 0f),
+            backupDir = backupDir,
+            backedUpFiles = backedUp,
+        )
+    }
+
+    /** 先校验备份完整性并全部写回验证，再清理本次导入多出的新背景图，绝不先删原图造成永久丢失。 */
+    internal fun restoreRollbackSnapshot(context: Context, snapshot: RollbackSnapshot) {
+        val dir = themesDir(context).apply { mkdirs() }
+        // 1. 先核实备份目录内所有原图完好
+        for ((name, expectedLen) in snapshot.backedUpFiles) {
+            val src = File(snapshot.backupDir, name)
+            check(src.isFile && src.length() == expectedLen) { "背景图备份缺失或损坏：$name" }
+        }
+        // 2. 先恢复全部原图到目标目录并逐个核对长度（不先删除原图）
+        for ((name, expectedLen) in snapshot.backedUpFiles) {
+            val src = File(snapshot.backupDir, name)
+            val dest = File(dir, name)
+            if (!dest.isFile || dest.length() != expectedLen) {
+                val tmp = File(dir, "$name.restore.tmp")
+                src.copyTo(tmp, overwrite = true)
+                check(tmp.isFile && tmp.length() == expectedLen) { "背景图恢复写入不完整：$name" }
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                check(dest.isFile && dest.length() == expectedLen) { "背景图恢复校验失败：$name" }
+            }
+        }
+        // 3. 原图全部核对完好后，再恢复偏好并删除不属于原集合的新背景图
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        if (snapshot.src != null) editor.putString(KEY_SRC, snapshot.src) else editor.remove(KEY_SRC)
+        if (snapshot.base != null) editor.putString(KEY_BASE, snapshot.base) else editor.remove(KEY_BASE)
+        if (snapshot.placement != null) editor.putString(KEY_PLACEMENT, snapshot.placement) else editor.remove(KEY_PLACEMENT)
+        if (snapshot.hasVeilLight) editor.putFloat(KEY_VEIL_LIGHT, snapshot.veilLight) else editor.remove(KEY_VEIL_LIGHT)
+        if (snapshot.hasVeilDark) editor.putFloat(KEY_VEIL_DARK, snapshot.veilDark) else editor.remove(KEY_VEIL_DARK)
+        check(editor.commit()) { "无法回滚背景图偏好" }
+
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith(FILE_PREFIX) && !f.name.startsWith(SLIDE_PREFIX) &&
+                f.name !in snapshot.backedUpFiles) {
+                runCatching { f.delete() }
+            }
+        }
+    }
 }

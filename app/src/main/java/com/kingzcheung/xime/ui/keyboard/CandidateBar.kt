@@ -920,6 +920,7 @@ fun CandidateBar(
                     is CandidateBarState.Idle -> {
                         val panelHasToolbarBack = page is KeyboardPage.Overlay &&
                             (page.route is OverlayRoute.Menu || page.route is OverlayRoute.SchemaList || page.route is OverlayRoute.Edit ||
+                                page.route is OverlayRoute.SkinPicker ||
                                 page.route is OverlayRoute.Emoji || page.route is OverlayRoute.Clipboard)
                         if ((page is KeyboardPage.Main && page.type == MainType.HANDWRITING || panelHasToolbarBack) && callbacks.onBack != null) {
                             KeyboardBackButton(callbacks.onBack, iconButtonContainer, protectedVisuals.textColor,

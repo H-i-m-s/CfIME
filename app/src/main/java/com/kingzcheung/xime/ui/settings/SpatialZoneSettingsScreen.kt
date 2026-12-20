@@ -1,9 +1,12 @@
 package com.kingzcheung.xime.ui.settings
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,14 +28,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.twotone.TouchApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
@@ -86,6 +94,10 @@ import com.kingzcheung.xime.settings.LetterLayouts
 import com.kingzcheung.xime.settings.OrientationLayouts
 import com.kingzcheung.xime.settings.RadicalReadingPlace
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.SkinExportOptions
+import com.kingzcheung.xime.settings.SkinImportOptions
+import com.kingzcheung.xime.settings.SkinImportPreview
+import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.AppFonts
@@ -98,7 +110,9 @@ import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette
 import com.kingzcheung.xime.viewmodel.KeyEffectSettingsViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -602,6 +616,122 @@ internal fun SpatialZoneSettingsScreen(
         }
     }
 
+    // 皮肤包导出/导入（Cj SpatialZoneSettingsScreen.kt:617-730）：外观标签的「贴图配置」与模板面板的回调都到这里
+    var exportDialogOpen by remember { mutableStateOf(false) }
+    var pendingExportOptions by remember { mutableStateOf(SkinExportOptions()) }
+    var importPreview by remember { mutableStateOf<SkinImportPreview?>(null) }
+    var skinIoBusy by remember { mutableStateOf(false) }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        skinIoBusy = true
+        scrollScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                StudioSkinPackageManager.exportToUri(context, uri, customStyle, pendingExportOptions)
+            }
+            skinIoBusy = false
+            res.onSuccess { stats ->
+                val parts = buildList {
+                    if (stats.imageCount > 0) add("${stats.imageCount} 张贴图")
+                    if (stats.fontCount > 0) add("${stats.fontCount} 个字体")
+                    if (stats.layoutCount > 0) add("${stats.layoutCount} 个自定义布局")
+                }
+                val detail = if (parts.isEmpty()) "" else "（含 ${parts.joinToString("，")}）"
+                android.widget.Toast.makeText(context, "已导出配置包$detail", android.widget.Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                android.widget.Toast.makeText(context, err.message ?: "导出配置包失败", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        skinIoBusy = true
+        scrollScope.launch {
+            val res = withContext(Dispatchers.IO) { StudioSkinPackageManager.inspectUri(context, uri) }
+            skinIoBusy = false
+            res.onSuccess { preview ->
+                StudioSkinPackageManager.discardPreview(importPreview)
+                importPreview = preview
+            }.onFailure { err ->
+                android.widget.Toast.makeText(context, err.message ?: "解析配置包失败", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun launchImportPicker() {
+        importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+    }
+
+    if (exportDialogOpen) {
+        ZonePackageExportDialog(
+            context = context,
+            customStyle = customStyle,
+            prefRev = prefRev,
+            busy = skinIoBusy,
+            onDismiss = { exportDialogOpen = false },
+            onShare = { opts ->
+                exportDialogOpen = false
+                skinIoBusy = true
+                scrollScope.launch {
+                    val res = withContext(Dispatchers.IO) { StudioSkinPackageManager.exportForShare(context, customStyle, opts) }
+                    skinIoBusy = false
+                    res.onSuccess { (shareUri, _) ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "分享自定义配置包")) }
+                    }.onFailure { err ->
+                        android.widget.Toast.makeText(context, err.message ?: "生成分享包失败", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onSaveFile = { opts ->
+                pendingExportOptions = opts
+                exportDialogOpen = false
+                exportZipLauncher.launch(StudioSkinPackageManager.suggestedFileName(opts.skinName))
+            },
+        )
+    }
+
+    val activeImport = importPreview
+    if (activeImport != null) {
+        ZonePackageImportDialog(
+            preview = activeImport,
+            busy = skinIoBusy,
+            onDismiss = {
+                StudioSkinPackageManager.discardPreview(activeImport)
+                importPreview = null
+            },
+            onConfirm = { opts ->
+                skinIoBusy = true
+                scrollScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        StudioSkinPackageManager.applyImportedPackageDetailed(context, activeImport, opts)
+                    }
+                    skinIoBusy = false
+                    importPreview = null
+                    res.onSuccess { applied ->
+                        prefRev++
+                        onThemeChanged()
+                        val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
+                            "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
+                        } else ""
+                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint", android.widget.Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        android.widget.Toast.makeText(context, err.message ?: "套用配置包失败", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+
     val currentTabKey = zoneTabs.getOrNull(activeTabIdx)?.first ?: zoneTabs.first().first
     val hideTopPreview = zone == SettingsZone.KEYBOARD && currentTabKey == "keys"
     val previewExample = when (zone) {
@@ -763,6 +893,8 @@ internal fun SpatialZoneSettingsScreen(
                             inputSettings = inputSettings,
                             customStyle = customStyle,
                             onThemeChanged = onThemeChanged,
+                            onExportSkin = { exportDialogOpen = true },
+                            onImportSkin = { launchImportPicker() },
                             onNavigate = onNavigate,
                             onResetScroll = resetScrollToTop,
                             jumpToken = jumpToken,
@@ -1514,6 +1646,8 @@ private fun KeyboardZoneBody(
     inputSettings: KeyboardInputPreferences,
     customStyle: KeyCustomStyleConfig,
     onThemeChanged: () -> Unit,
+    onExportSkin: () -> Unit,
+    onImportSkin: () -> Unit,
     onNavigate: (String) -> Unit,
     onResetScroll: () -> Unit,
     jumpToken: Int,
@@ -1579,12 +1713,14 @@ private fun KeyboardZoneBody(
                     scope = "键盘背景图与动态背景、整图覆盖、单键贴图与装饰贴纸",
                     searchKeys = listOf("背景图片"),
                 ) {
-                    StudioSkinImagesPanel(context, isDark, customStyle, onAppliedSlot = onThemeChanged)
-                    StudioComingSoonCard(
-                        title = "主题皮肤保存位与配置包",
-                        detail = "本地皮肤保存位、皮肤包导入导出与预览卡在第 6 单接入。",
+                    StudioSkinImagesPanel(
+                        context = context,
+                        isDark = isDark,
+                        customStyle = customStyle,
+                        onExportSkin = onExportSkin,
+                        onImportSkin = onImportSkin,
+                        onAppliedSlot = onThemeChanged,
                     )
-                    // TODO(迁移第6单): ZonePackageExportDialog / ZonePackageImportDialog、StudioSkinPreviewAndSlots、SavedSkinSlotsCard
                 }
                 3 -> StudioPanelCard(
                     title = "字体库、键帽文字与角标",
@@ -2563,4 +2699,190 @@ private fun StudioOutlineKeyboardPreview(
             }
         }
     }
+}
+
+/* ========================================================================== */
+/* 可复用配置包导出/导入弹窗（支持皮肤 + 自定义布局自由勾选，Cj :2813-3020）     */
+/* ========================================================================== */
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ZonePackageExportDialog(
+    context: Context,
+    customStyle: KeyCustomStyleConfig,
+    prefRev: Int,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onShare: (SkinExportOptions) -> Unit,
+    onSaveFile: (SkinExportOptions) -> Unit,
+) {
+    val exportStats = remember(customStyle) { StudioSkinPackageManager.computeExportStats(context, customStyle) }
+    val savedCustomLayouts = remember(prefRev) {
+        runCatching { CustomKeyboardLayouts.load(context) }.getOrDefault(emptyList())
+    }
+    var skinName by remember { mutableStateOf("我的自定义配置") }
+    var includeStyle by remember { mutableStateOf(true) }
+    var includeAppearance by remember { mutableStateOf(true) }
+    var includeGeometry by remember { mutableStateOf(true) }
+    var includeFonts by remember { mutableStateOf(exportStats.fontCount > 0) }
+    var includeCustomLayouts by remember { mutableStateOf(savedCustomLayouts.isNotEmpty()) }
+    var selectedLayoutIds by remember(savedCustomLayouts) { mutableStateOf(savedCustomLayouts.map { it.id }.toSet()) }
+    val effectiveLayoutIds = if (includeCustomLayouts) selectedLayoutIds else emptySet()
+    val hasAnySelection = includeStyle || includeAppearance || includeGeometry ||
+        (includeFonts && exportStats.fontCount > 0) ||
+        effectiveLayoutIds.isNotEmpty()
+    fun buildOpts() = SkinExportOptions(
+        skinName = skinName.trim().ifEmpty { "自定义配置包" },
+        includeStyle = includeStyle,
+        includeAppearance = includeAppearance,
+        includeGeometry = includeGeometry,
+        includeFonts = includeFonts && exportStats.fontCount > 0,
+        customLayoutIds = effectiveLayoutIds,
+        customGeometryOnly = !includeStyle && !includeAppearance && effectiveLayoutIds.isNotEmpty(),
+    )
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("导出皮肤与布局配置包 (.zip)") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = skinName,
+                    onValueChange = { skinName = it.take(36) },
+                    label = { Text("配置包名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                StudioSwitchRow("包含配色、贴图与编码区样式", "当前引用 ${exportStats.imageCount} 张贴图（${exportStats.formattedImageSize()}）", includeStyle) { includeStyle = it }
+                StudioSwitchRow("附带基础主题、玻璃、字号与留白预设", "含键盘背景图、底部留白与快捷按钮配置", includeAppearance) { includeAppearance = it }
+                if (includeAppearance && (exportStats.skippedGifBackground || exportStats.skippedSlideCount > 0)) {
+                    val skippedDesc = buildList {
+                        if (exportStats.skippedGifBackground) add("GIF 动图背景")
+                        if (exportStats.skippedSlideCount > 0) add("${exportStats.skippedSlideCount} 张轮播图片")
+                    }.joinToString("与")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    ) {
+                        Text(
+                            text = "提示：当前背景包含$skippedDesc。为控制分享包体积，超过 16 MB 的动图和轮播列表不会打入压缩包；16 MB 以内的动图背景可正常导出。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                StudioSwitchRow("包含单键宽窄与行高几何", "含自定义布局独立功能键尺寸", includeGeometry) { includeGeometry = it }
+                if (exportStats.fontCount > 0) {
+                    StudioSwitchRow("包含自定义字体（${exportStats.fontCount} 个，${exportStats.formattedFontSize()}）", "群内轻分享可关闭", includeFonts) { includeFonts = it }
+                }
+                if (savedCustomLayouts.isNotEmpty()) {
+                    StudioSwitchRow("包含自定义布局（已选 ${effectiveLayoutIds.size}/${savedCustomLayouts.size}）", "连同键位、键宽与自定义符号一起打包", includeCustomLayouts) { includeCustomLayouts = it }
+                    if (includeCustomLayouts) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            savedCustomLayouts.forEach { layout ->
+                                val checked = layout.id in selectedLayoutIds
+                                SettingsChoiceChip(
+                                    selected = checked,
+                                    onClick = { selectedLayoutIds = if (checked) selectedLayoutIds - layout.id else selectedLayoutIds + layout.id },
+                                    label = { Text(layout.name) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(enabled = !busy && hasAnySelection, onClick = { onShare(buildOpts()) }) { Text("直接分享") }
+                Button(enabled = !busy && hasAnySelection, onClick = { onSaveFile(buildOpts()) }) { Text("保存到文件") }
+            }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ZonePackageImportDialog(
+    preview: SkinImportPreview,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (SkinImportOptions) -> Unit,
+) {
+    var applyStyle by remember(preview) { mutableStateOf(preview.hasStyle) }
+    var applyAppearance by remember(preview) { mutableStateOf(preview.appearance != null) }
+    var applyBottomLift by remember(preview) { mutableStateOf(false) }
+    var applyGeometry by remember(preview) { mutableStateOf(preview.hasGeometry) }
+    var applyFonts by remember(preview) {
+        mutableStateOf(preview.fontFiles.isNotEmpty() || preview.hasTypography || preview.hasStyle || preview.appearance != null)
+    }
+    var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
+    var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
+    val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
+    val hasSelection = (applyStyle && preview.hasStyle) ||
+        (applyAppearance && preview.appearance != null) ||
+        (applyBottomLift && preview.appearance?.hasBottomLiftSettings == true) ||
+        (applyGeometry && preview.hasGeometry) ||
+        (applyFonts && (preview.fontFiles.isNotEmpty() || preview.hasTypography)) ||
+        effectiveIndices.isNotEmpty()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("导入配置包「${preview.skinName}」") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (preview.hasStyle || preview.appearance != null) {
+                    SkinPackageVisualPreviewCard(preview = preview)
+                }
+                if (preview.hasStyle) {
+                    StudioSwitchRow("套用配色、贴图、贴纸与编码区样式", "关闭则保留当前配色与贴图", applyStyle) { applyStyle = it }
+                }
+                if (preview.appearance != null) StudioSwitchRow("套用基础主题、视觉样式与玻璃/圆角预设", "关闭则保留当前主题与视觉样式", applyAppearance) { applyAppearance = it }
+                if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度与左右快捷按钮", applyBottomLift) { applyBottomLift = it }
+                if (preview.hasGeometry) StudioSwitchRow("套用单键宽窄与行高几何", "关闭则保留当前键宽", applyGeometry) { applyGeometry = it }
+                if (preview.fontFiles.isNotEmpty()) {
+                    StudioSwitchRow("导入并套用包内字体（${preview.fontFiles.size} 个）", "关闭则保留当前字体", applyFonts) { applyFonts = it }
+                } else if (preview.hasTypography) {
+                    StudioSwitchRow("套用包内字重与字体排版设置", "关闭则保留当前字体排版", applyFonts) { applyFonts = it }
+                } else if (preview.hasStyle || preview.appearance != null) {
+                    StudioSwitchRow("同步清除原皮肤字体（恢复默认）", "此皮肤包不含自定义字体，开启后不沿用上一套皮肤的字体", applyFonts) { applyFonts = it }
+                }
+                if (preview.hasCustomLayouts) {
+                    StudioSwitchRow("导入自定义布局（已选 ${effectiveIndices.size}/${preview.customLayouts.size}）", "自动避开重名，不会覆盖现有布局", applyCustomLayouts) { applyCustomLayouts = it }
+                    if (applyCustomLayouts) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            preview.customLayouts.forEachIndexed { idx, item ->
+                                val checked = idx in selectedLayoutIndices
+                                SettingsChoiceChip(
+                                    selected = checked,
+                                    onClick = { selectedLayoutIndices = if (checked) selectedLayoutIndices - idx else selectedLayoutIndices + idx },
+                                    label = { Text(item.layout.name) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && hasSelection,
+                onClick = {
+                    onConfirm(
+                        SkinImportOptions(
+                            applyStyle = applyStyle,
+                            applyAppearance = applyAppearance,
+                            applyBottomLift = applyBottomLift,
+                            applyGeometry = applyGeometry,
+                            applyFonts = applyFonts,
+                            applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
+                            selectedLayoutIndices = effectiveIndices,
+                        ),
+                    )
+                },
+            ) { Text(if (busy) "导入中…" else "确认导入") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
+    )
 }

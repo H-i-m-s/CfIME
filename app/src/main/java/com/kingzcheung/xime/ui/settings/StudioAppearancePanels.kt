@@ -71,7 +71,7 @@ import kotlin.math.roundToInt
  * 摘自 Cj StudioAppearancePanels.kt（全文件）。
  * 与 Cj 的差异：
  * - 字体面板去掉 Cf 没有的 Emoji 大小与 hideCornerDisablesSwipe，与 Cf 已有的 KeyboardAppearanceSettings 重样的行不再重复摆；
- * - 贴图面板不接第 6 单的 SavedSkinSlotsCard / onExportSkin / onImportSkin；
+ * - 贴图面板接回第 6 单的 SavedSkinSlotsCard（皮肤包导出/导入与本地保存位，onExportSkin / onImportSkin）；
  * - 自定义背景卡片去掉 Cf 没有的深色独立背景图；
  * - 编码区样式：Cf 的 bubble 对应 Cj floating，line 对应 Cj 的 inline line，block / strip 共用 Cj 的 docked 配置。
  * 公共件（SettingsChoiceChip / StudioPanelCard / StudioSliderRow 等）直接用同包 StudioComponents.kt 的版本，不重复定义。
@@ -919,6 +919,8 @@ internal fun StudioSkinImagesPanel(
     context: Context,
     isDark: Boolean,
     customStyle: KeyCustomStyleConfig,
+    onExportSkin: (() -> Unit)? = null,
+    onImportSkin: (() -> Unit)? = null,
     onAppliedSlot: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -1123,7 +1125,17 @@ internal fun StudioSkinImagesPanel(
         )
     }
 
-    // 主题皮肤保存位、皮肤包导入导出（SavedSkinSlotsCard / onExportSkin / onImportSkin）依赖完整皮肤包管理，属第 6 单。
+    if (onExportSkin != null || onImportSkin != null) {
+        SavedSkinSlotsCard(
+            context = context,
+            isDark = isDark,
+            customStyle = customStyle,
+            onExportSkin = onExportSkin,
+            onImportSkin = onImportSkin,
+            onAppliedSlot = onAppliedSlot,
+        )
+    }
+
     StudioCustomBackgroundAndMotionCard(
         context = context,
         onThemeChanged = onAppliedSlot,
@@ -2840,7 +2852,8 @@ private fun StudioCustomBackgroundAndMotionCard(
 /**
  * 「主题材质」页签：深浅色模式、深浅共用一套皮肤、配色主题、视觉样式、按键形状与圆角、透明键帽、玻璃 / 液态玻璃与玻璃参数。
  * 摘自 Cj KeyboardVisualStudioScreen.kt:532-835。
- * Cj 签名里的 onExportSkin / onImportSkin 在函数体内未使用（皮肤包导出导入属第 6 单），未用的 scheme、inputSettings 也不带。
+ * Cj 签名里的 onExportSkin / onImportSkin 在 Cj 函数体内也没有用到（皮肤包导出导入入口只在贴图面板的 SavedSkinSlotsCard 上），
+ * 不恢复这两个空参数；未用的 scheme、inputSettings 也不带。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

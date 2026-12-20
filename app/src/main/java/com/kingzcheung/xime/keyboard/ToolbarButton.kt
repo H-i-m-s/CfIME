@@ -62,6 +62,8 @@ enum class ToolbarButton(
     FLOATING("floating", "悬浮", Icons.TwoTone.PictureInPictureAlt),
     ONE_HANDED("one_handed", "单手模式", Icons.TwoTone.Smartphone),
     GLASS("glass", "玻璃", Icons.TwoTone.BlurOn),
+    // 皮肤：打开本地皮肤保存位快速切换面板（OverlayRoute.SkinPicker）。
+    SKIN("skin", "皮肤", SkinShirtIcon),
     INCOGNITO("incognito", "无痕", Icons.TwoTone.VisibilityOff),
     // 图标随状态切换（半角月牙 / 全角满圆），见 WidthShapeIcons.kt。
     // 名称用于自定义列表；键盘上按当前状态显示“全角”或“半角”（见 [stateLabel]）。
@@ -104,7 +106,8 @@ enum class ToolbarButton(
 
         /** 菜单默认一页 8 项（另加末尾的“排列”）：只放打字时会临时调整的入口，其余可在“排列”中加入。 */
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
-        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, OCR, SOUND, GLASS, INCOGNITO, FULL_SHAPE, ARRANGE)
+        // 皮肤紧随玻璃之后；[QuickActionLayout.defaultMenu] 会在玻璃与皮肤之间插进「深色模式」，与新装默认顺序一致。
+        val DEFAULT_MENU = listOf(SETTINGS, FLOAT, OCR, SOUND, GLASS, SKIN, INCOGNITO, FULL_SHAPE, ARRANGE)
         /** 布局手势开关：默认排在菜单的“排列”之前（见 QuickActionLayout.defaultMenu），每个布局只显示适用的一两个。 */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, KANA_HINTS, FLICK_DISC)
         /**

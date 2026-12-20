@@ -84,22 +84,30 @@ fun EmojiKeyboardLayout(
     /** 打开「添加颜文字」键盘输入框；null 时在面板内展开单行输入框（预览与测试用）。 */
     onAddPersonalKaomoji: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val legacyMemory = com.kingzcheung.xime.data.ExpressionPanelMemory
     // 复位（收起键盘、换输入框）之后重新读一遍：面板可能还没离开界面，remember 不会自己重来。
     val revision = memory.revision
-    // 面板停在哪个页签：内置两页按标识记，插件页签也记标识。
-    var tabId by remember(revision) { mutableStateOf(memory.tabId) }
+    // 面板停在哪个页签：内置两页按标识记，插件页签也记标识；没记过的内置表情页接着读旧的「上次模式」。
+    var tabId by remember(revision) {
+        val remembered = memory.tabId
+        val legacyKaomoji = remembered == EXPRESSION_TAB_EMOJI && legacyMemory.kaomojiMode(context)
+        mutableStateOf(if (legacyKaomoji) EXPRESSION_TAB_KAOMOJI else remembered)
+    }
     // 一级行：内置两页在前，插件声明的页签按它们的顺序接在后面。
     val pluginTabs by ExtensionManager.pluginTabsFlow.collectAsStateWithLifecycle()
     val modeEntries = remember(pluginTabs) { expressionModeEntries(pluginTabs) }
     // 记住的页签可能已经不在了（插件卸了）：退回内置表情页。
     val activeTabId = tabId.takeIf { id -> modeEntries.any { it.id == id } } ?: EXPRESSION_TAB_EMOJI
     // 页签随时记回去（退回内置表情页的那个也算）：进搜索时面板要离开界面，回来还停在原来那一页。
-    SideEffect { memory.tabId = activeTabId }
+    SideEffect {
+        memory.tabId = activeTabId
+        legacyMemory.setKaomojiMode(context, activeTabId == EXPRESSION_TAB_KAOMOJI)
+    }
     val pluginTab = pluginTabs.firstOrNull { it.id == activeTabId }
     // 浮键跟表情格一样大：网格区域的宽高由表情页量到后报上来（切页不变），浮键和末尾留白都照它算。
     var gridWidthDp by remember { mutableStateOf(0f) }
     var gridHeightDp by remember { mutableStateOf(0f) }
-    val context = LocalContext.current
     // 搜索索引跟着面板预读：面板一出现就后台读表，进搜索时结果通常立刻就有。
     // 搜索区自己守着它（ExpressionSearchArea），离开一分钟后丢掉。
     DisposableEffect(Unit) {

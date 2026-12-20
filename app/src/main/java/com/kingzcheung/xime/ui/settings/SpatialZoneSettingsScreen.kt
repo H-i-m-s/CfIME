@@ -896,6 +896,16 @@ internal fun SpatialZoneSettingsScreen(
                             onExportSkin = { exportDialogOpen = true },
                             onImportSkin = { launchImportPicker() },
                             onNavigate = onNavigate,
+                            onOpenSingleKeySound = {
+                                zoneJump(
+                                    SettingsSearchEntry(
+                                        "单键音效",
+                                        "",
+                                        SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"),
+                                        anchor = "单键音效",
+                                    ),
+                                )
+                            },
                             onResetScroll = resetScrollToTop,
                             jumpToken = jumpToken,
                         )
@@ -1649,6 +1659,7 @@ private fun KeyboardZoneBody(
     onExportSkin: () -> Unit,
     onImportSkin: () -> Unit,
     onNavigate: (String) -> Unit,
+    onOpenSingleKeySound: () -> Unit,
     onResetScroll: () -> Unit,
     jumpToken: Int,
 ) {
@@ -1888,6 +1899,7 @@ private fun KeyboardZoneBody(
             tick = tick,
             inputSettings = inputSettings,
             initialSubKey = subTabKey,
+            onOpenSingleKeySound = onOpenSingleKeySound,
             onResetScroll = onResetScroll,
         )
     }
@@ -2041,6 +2053,7 @@ private fun SoundHapticVisualTabBody(
     tick: Int,
     inputSettings: KeyboardInputPreferences,
     initialSubKey: String? = null,
+    onOpenSingleKeySound: () -> Unit = {},
     onResetScroll: () -> Unit = {},
 ) {
     val defaultSub = when (initialSubKey) {
@@ -2059,7 +2072,7 @@ private fun SoundHapticVisualTabBody(
     when (sub) {
         0 -> StudioPanelCard(
             title = "按键音效",
-            scope = "按键音开关与音量；自定义音效方案包与单键音效随后续单接入",
+            scope = "按键音开关与音量；内置音色、自定义音色与自定义音效方案包、单键独立音效",
             searchKeys = listOf("按键音效"),
         ) {
             StudioSwitchRow(
@@ -2077,11 +2090,8 @@ private fun SoundHapticVisualTabBody(
                     steps = 19,
                     searchAliases = listOf("音量大小"),
                 ) { vm.setSoundVolume(it.roundToInt()) }
-                StudioComingSoonCard(
-                    title = "自定义音效方案包与单键音效",
-                    detail = "音色自定义、方案包导入导出与单键音效分别在第 1、7 单接入。",
-                )
-                // TODO(迁移第1单/第7单): CustomKeySoundSettingsPanel、KeySoundStyleSetting（音色多选）、onOpenSingleKeySound 入口
+                KeySoundStyleSetting(embedded = true, onOpenSingleKeySound = onOpenSingleKeySound)
+                KeySoundCapturableSetting(embedded = true)
             }
         }
         1 -> StudioPanelCard(
@@ -2725,11 +2735,13 @@ internal fun ZonePackageExportDialog(
     var includeAppearance by remember { mutableStateOf(true) }
     var includeGeometry by remember { mutableStateOf(true) }
     var includeFonts by remember { mutableStateOf(exportStats.fontCount > 0) }
+    var includeKeySounds by remember { mutableStateOf(false) }
     var includeCustomLayouts by remember { mutableStateOf(savedCustomLayouts.isNotEmpty()) }
     var selectedLayoutIds by remember(savedCustomLayouts) { mutableStateOf(savedCustomLayouts.map { it.id }.toSet()) }
     val effectiveLayoutIds = if (includeCustomLayouts) selectedLayoutIds else emptySet()
     val hasAnySelection = includeStyle || includeAppearance || includeGeometry ||
         (includeFonts && exportStats.fontCount > 0) ||
+        (includeKeySounds && exportStats.keySoundCount > 0) ||
         effectiveLayoutIds.isNotEmpty()
     fun buildOpts() = SkinExportOptions(
         skinName = skinName.trim().ifEmpty { "自定义配置包" },
@@ -2737,6 +2749,7 @@ internal fun ZonePackageExportDialog(
         includeAppearance = includeAppearance,
         includeGeometry = includeGeometry,
         includeFonts = includeFonts && exportStats.fontCount > 0,
+        includeKeySounds = includeKeySounds && exportStats.keySoundCount > 0,
         customLayoutIds = effectiveLayoutIds,
         customGeometryOnly = !includeStyle && !includeAppearance && effectiveLayoutIds.isNotEmpty(),
     )
@@ -2775,6 +2788,14 @@ internal fun ZonePackageExportDialog(
                 StudioSwitchRow("包含单键宽窄与行高几何", "含自定义布局独立功能键尺寸", includeGeometry) { includeGeometry = it }
                 if (exportStats.fontCount > 0) {
                     StudioSwitchRow("包含自定义字体（${exportStats.fontCount} 个，${exportStats.formattedFontSize()}）", "群内轻分享可关闭", includeFonts) { includeFonts = it }
+                }
+                if (exportStats.keySoundCount > 0) {
+                    val packSuffix = exportStats.keySoundPackName?.let { "$it，" }.orEmpty()
+                    StudioSwitchRow(
+                        "包含自定义按键音效（${packSuffix}${exportStats.keySoundCount} 项，${exportStats.formattedKeySoundSize()}）",
+                        "含默认按键音与单键自定义音效，群内轻分享可关闭",
+                        includeKeySounds,
+                    ) { includeKeySounds = it }
                 }
                 if (savedCustomLayouts.isNotEmpty()) {
                     StudioSwitchRow("包含自定义布局（已选 ${effectiveLayoutIds.size}/${savedCustomLayouts.size}）", "连同键位、键宽与自定义符号一起打包", includeCustomLayouts) { includeCustomLayouts = it }
@@ -2818,6 +2839,7 @@ internal fun ZonePackageImportDialog(
     var applyFonts by remember(preview) {
         mutableStateOf(preview.fontFiles.isNotEmpty() || preview.hasTypography || preview.hasStyle || preview.appearance != null)
     }
+    var applyKeySounds by remember(preview) { mutableStateOf(preview.hasKeySounds) }
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
@@ -2826,6 +2848,7 @@ internal fun ZonePackageImportDialog(
         (applyBottomLift && preview.appearance?.hasBottomLiftSettings == true) ||
         (applyGeometry && preview.hasGeometry) ||
         (applyFonts && (preview.fontFiles.isNotEmpty() || preview.hasTypography)) ||
+        (applyKeySounds && preview.hasKeySounds) ||
         effectiveIndices.isNotEmpty()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -2847,6 +2870,14 @@ internal fun ZonePackageImportDialog(
                     StudioSwitchRow("套用包内字重与字体排版设置", "关闭则保留当前字体排版", applyFonts) { applyFonts = it }
                 } else if (preview.hasStyle || preview.appearance != null) {
                     StudioSwitchRow("同步清除原皮肤字体（恢复默认）", "此皮肤包不含自定义字体，开启后不沿用上一套皮肤的字体", applyFonts) { applyFonts = it }
+                }
+                if (preview.hasKeySounds) {
+                    val packLabel = preview.keySoundPackName?.let { "（$it）" }.orEmpty()
+                    StudioSwitchRow(
+                        "导入并启用包内按键音效$packLabel",
+                        "保存为独立音效方案并立即启用，不覆盖现有方案",
+                        applyKeySounds,
+                    ) { applyKeySounds = it }
                 }
                 if (preview.hasCustomLayouts) {
                     StudioSwitchRow("导入自定义布局（已选 ${effectiveIndices.size}/${preview.customLayouts.size}）", "自动避开重名，不会覆盖现有布局", applyCustomLayouts) { applyCustomLayouts = it }
@@ -2876,6 +2907,7 @@ internal fun ZonePackageImportDialog(
                             applyBottomLift = applyBottomLift,
                             applyGeometry = applyGeometry,
                             applyFonts = applyFonts,
+                            applyKeySounds = applyKeySounds && preview.hasKeySounds,
                             applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
                             selectedLayoutIndices = effectiveIndices,
                         ),

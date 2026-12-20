@@ -270,6 +270,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("数字行和字母一样高", layouts, layoutIndex, "数字行 高度 一样高 矮 太矮 太小 数字键太小 键盘总高", section = "数字键盘"),
         page("键盘尺寸与位置", layouts, SettingsRoutes.KeyboardResize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
         page("锁定悬浮键盘位置和大小", layouts, SettingsRoutes.KeyboardResize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
+        SettingsSearchEntry("单键音效", layouts, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "单键音效 自定义音效 独立音效 音效格式刷 格式刷 单个按键 声音 音频 钢琴音", anchor = "单键音效"),
     ) +
     listOf(
         // 面板高度（12-02）：`page` 的 anchor 是 null，整页打开；关键词把用户说过的几种叫法都包上路。

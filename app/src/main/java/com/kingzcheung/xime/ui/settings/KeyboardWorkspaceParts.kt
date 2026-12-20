@@ -61,6 +61,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.settings.CustomKeySoundEntry
+import com.kingzcheung.xime.settings.CustomKeySoundManager
+import com.kingzcheung.xime.settings.CustomKeySoundSlot
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeySkinOverride
@@ -85,8 +88,6 @@ import kotlin.math.roundToInt
  * 摘自 Cj KeyboardVisualStudioScreen.kt（每个函数注释里标 Cj 行号）。公共件（StudioPanelCard / StudioSwitchRow /
  * StudioSliderRow / StudioJumpLinkRow / SettingsChoiceChip / ScrollableRowWithHint）用同包 StudioComponents.kt。
  * 与 Cj 的差异：
- * - 单键音效（PerKeySoundPanel / KeySoundBrush / SoundFormatPainterBanner / applyOrToggleSoundBrush / 音效格式刷）
- *   依赖 CustomKeySoundManager，属第 7 单，本文件不搬；
  * - 数字行预览去掉 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig / ShortcutActionIcons），按固定键列表渲染；
  * - 底排预览与已隐藏底排键条不读 Cj 的底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation），直接用默认标点；
  * - Cf 没有 languageKeyOnLeft，语言键固定画在空格之后、回车之前（与 Cf 真实底排一致）；
@@ -946,7 +947,10 @@ internal fun Modifier.registerBrushKey(keyId: String?): Modifier {
 @Composable
 internal fun isBrushPaintedKey(keyId: String?): Boolean {
     if (keyId.isNullOrBlank()) return false
-    return keyId in LocalBrushPaintedKeys.current
+    val painted = LocalBrushPaintedKeys.current
+    if (keyId in painted) return true
+    val norm = CustomKeySoundManager.normalizeSoundKeyId(keyId)
+    return norm in painted
 }
 
 /**
@@ -984,7 +988,8 @@ private fun BrushDragSelectBox(
                                 val hit = registry.findKeyAtRoot(rootPos) ?: return
                                 if (hit in visitedInDrag) return
                                 val mode = dragPaintMode ?: run {
-                                    val already = hit in latestPainted
+                                    val norm = CustomKeySoundManager.normalizeSoundKeyId(hit)
+                                    val already = hit in latestPainted || norm in latestPainted
                                     (!already).also { dragPaintMode = it }
                                 }
                                 visitedInDrag.add(hit)
@@ -1021,24 +1026,108 @@ private fun BrushDragSelectBox(
 }
 
 /**
- * 预览键盘格式刷容器（Cj :7510-7534；去掉音效格式刷，只留皮肤格式刷）。
- * 音效格式刷（KeySoundBrush / applyOrToggleSoundBrush / SoundFormatPainterBanner）属第 7 单。
+ * 预览键盘格式刷容器（Cj :7510-7534）：皮肤格式刷与音效格式刷共用一套划选交互，任一开启都进入划选态。
  */
 @Composable
 internal fun StudioBrushKeyboardHost(
     unifiedHost: UnifiedKeyOverlayHost,
     skinBrush: KeySkinBrush?,
+    soundBrush: KeySoundBrush?,
     onApplyKey: (keyId: String, paint: Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val paintedKeys = remember(skinBrush) { skinBrush?.paintedOriginals?.keys ?: emptySet() }
+    val active = skinBrush != null || soundBrush != null
+    val paintedKeys = remember(skinBrush, soundBrush) {
+        when {
+            skinBrush != null -> skinBrush.paintedOriginals.keys
+            soundBrush != null -> soundBrush.paintedOriginals.keys
+            else -> emptySet()
+        }
+    }
     CompositionLocalProvider(LocalUnifiedKeyOverlayHost provides unifiedHost) {
         BrushDragSelectBox(
-            active = skinBrush != null,
+            active = active,
             paintedKeys = paintedKeys,
             onApplyKey = onApplyKey,
             content = content,
         )
+    }
+}
+
+/** 音效格式刷的源：来自哪个键的哪一条单键音效，以及本次会话已刷按键的原音效（null 表示原本无单键音效）。（Cj :7548-7556） */
+internal data class KeySoundBrush(
+    val sourceKeyId: String,
+    val sourceLabel: String,
+    val entry: CustomKeySoundEntry,
+    val paintedOriginals: Map<String, CustomKeySoundEntry?> = emptyMap(),
+) {
+    val paintedCount: Int get() = paintedOriginals.size
+}
+
+/** 将音效格式刷应用或取消到 [targetStyleId]（点击二次取消，划选批量刷上/取消）。（Cj :7608-7646） */
+internal fun applyOrToggleSoundBrush(
+    context: Context,
+    targetStyleId: String,
+    brush: KeySoundBrush,
+    forcePaint: Boolean? = null,
+): KeySoundBrush {
+    val normTarget = CustomKeySoundManager.normalizeSoundKeyId(targetStyleId)
+    if (normTarget.isBlank() || normTarget == brush.sourceKeyId) return brush
+    val alreadyPainted = normTarget in brush.paintedOriginals
+    val shouldPaint = forcePaint ?: !alreadyPainted
+    if (shouldPaint == alreadyPainted) return brush
+
+    return if (shouldPaint) {
+        val original = CustomKeySoundManager.listKeySounds(context)[normTarget]
+        val assigned = CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(normTarget), brush.entry)
+        if (assigned > 0) {
+            brush.copy(paintedOriginals = brush.paintedOriginals + (normTarget to original))
+        } else {
+            brush
+        }
+    } else {
+        val original = brush.paintedOriginals[normTarget]
+        if (original != null) {
+            CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(normTarget), original)
+        } else {
+            CustomKeySoundManager.clearKeySound(context, normTarget)
+        }
+        brush.copy(paintedOriginals = brush.paintedOriginals - normTarget)
+    }
+}
+
+@Composable
+internal fun SoundFormatPainterBanner(
+    brush: KeySoundBrush,
+    onExit: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    "音效格式刷已开启：来自${brush.sourceLabel}（${brush.entry.displayName}）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "点按或滑动连刷多个按键，再点已刷按键可取消（已刷 ${brush.paintedCount} 键）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                )
+            }
+            TextButton(onClick = onExit) { Text("退出") }
+        }
     }
 }
 
@@ -1773,6 +1862,270 @@ internal fun PerKeySkinPanel(
     }
 }
 
+/** 把全局音色切到「自定义音效」；已处于自定义时返回 false。（Cj :8449-8456） */
+private fun ensureCustomSoundStyleEnabled(context: Context): Boolean {
+    val prefs = SettingsPreferences.getPrefsPublic(context)
+    val key = com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE
+    val current = com.kingzcheung.xime.service.FeedbackManager.resolveKeySoundStyle(prefs.getString(key, null), hardware = false)
+    if (current == CustomKeySoundManager.STYLE_CUSTOM) return false
+    prefs.edit().putString(key, CustomKeySoundManager.STYLE_CUSTOM).apply()
+    return true
+}
+
+/** 单键音效面板：当前键的单键独立音效（导入/更换/试听、复用方案内已有音频、音效格式刷、清除）。（Cj :8458-8713） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PerKeySoundPanel(
+    context: Context,
+    keyId: String,
+    label: String,
+    activeBrush: KeySoundBrush? = null,
+    onToggleBrush: ((KeySoundBrush?) -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val normKeyId = remember(keyId) { CustomKeySoundManager.normalizeSoundKeyId(keyId) }
+    var soundRev by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
+            if (k == CustomKeySoundManager.KEY_CUSTOM_SOUND_REVISION ||
+                k == com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE
+            ) {
+                soundRev++
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    val activePack = remember(soundRev) { CustomKeySoundManager.activePack(context) }
+    val allKeySounds = activePack?.keySounds.orEmpty()
+    val legacySlotEntry = remember(soundRev, normKeyId) {
+        CustomKeySoundSlot.fromKey(normKeyId)
+            ?.takeIf { it != CustomKeySoundSlot.STANDARD }
+            ?.let { slot -> activePack?.slots?.get(slot) }
+            ?.let { info ->
+                CustomKeySoundEntry(
+                    fileName = info.fileName,
+                    displayName = info.displayName,
+                    sizeBytes = info.sizeBytes,
+                    durationMs = info.durationMs,
+                )
+            }
+    }
+    val currentEntry = allKeySounds[normKeyId] ?: legacySlotEntry
+    val isCustomStyleActive = remember(soundRev) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        com.kingzcheung.xime.service.FeedbackManager.resolveKeySoundStyle(
+            prefs.getString(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE, null),
+            hardware = false,
+        ) == CustomKeySoundManager.STYLE_CUSTOM
+    }
+    val uniquePackAudios = remember(soundRev) {
+        CustomKeySoundManager.listUniqueAudioEntriesInActivePack(context)
+    }
+    var busy by remember { mutableStateOf(false) }
+
+    val audioPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                CustomKeySoundManager.importKeySoundFromUri(context, normKeyId, uri)
+            }
+            withContext(Dispatchers.Main) {
+                busy = false
+                res.onSuccess { entry ->
+                    val switched = ensureCustomSoundStyleEnabled(context)
+                    soundRev++
+                    val suffix = if (switched) "（已自动切换至自定义音效）" else ""
+                    android.widget.Toast.makeText(context, "已为「$label」设置单键音效：${entry.displayName}$suffix", android.widget.Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(context, err.message ?: "导入单键音效失败", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    Text(
+        text = buildString {
+            append("当前编辑「$label」独立按键音")
+            if (activePack != null) append("（所属方案：${activePack.name}）")
+            append("。单键音效仅在全局音色为「自定义音效」时生效，切回内置音色时自动暂停；未设置的按键沿用默认通用按键音。")
+            if (normKeyId == "enter") append("剪贴板点击上屏也会同步使用此处设置的回车音效。")
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.settingsSearchAnchor("单键音效", bleed = 6.dp, bleedVertical = 4.dp),
+    )
+    if (!isCustomStyleActive) {
+        Text(
+            text = "当前全局音色为内置音色，单键音效暂未启用；导入或选择音频时将自动切至「自定义音效」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (currentEntry != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = currentEntry?.displayName ?: "未单独设置（跟随全局按键音色）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (currentEntry != null) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (currentEntry != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (currentEntry != null) {
+                    val kb = ((currentEntry.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)
+                    val dur = currentEntry.durationMs?.let { " / ${it}ms" }.orEmpty()
+                    Text(
+                        text = "${kb}KB$dur",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "支持 WAV / OGG / MP3 / M4A，单文件 ≤ 1 MB，时长 ≤ 3 秒",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (currentEntry != null) {
+                    TextButton(
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        onClick = {
+                            previewCustomSoundFile(
+                                context,
+                                CustomKeySoundManager.resolveAudioFile(context, currentEntry.fileName),
+                            )
+                        },
+                    ) { Text("试听", fontSize = 12.sp) }
+                }
+                OutlinedButton(
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    onClick = {
+                        audioPicker.launch(CustomKeySoundManager.SUPPORTED_MIME_TYPES)
+                    },
+                ) { Text(if (currentEntry != null) "更换音频" else "导入音频", fontSize = 12.sp) }
+            }
+        }
+    }
+
+    if (uniquePackAudios.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "快速复用当前方案已有音频（零额外内存）",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                uniquePackAudios.forEach { audio ->
+                    val isSelected = currentEntry?.fileName == audio.fileName
+                    SettingsChoiceChip(
+                        selected = isSelected,
+                        onClick = {
+                            CustomKeySoundManager.assignExistingAudioToKeys(context, listOf(normKeyId), audio)
+                            ensureCustomSoundStyleEnabled(context)
+                            soundRev++
+                            previewCustomSoundFile(
+                                context,
+                                CustomKeySoundManager.resolveAudioFile(context, audio.fileName),
+                            )
+                        },
+                        label = {
+                            Text(
+                                audio.displayName.substringBeforeLast('.').take(16),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (onToggleBrush != null) {
+            val isBrushingThis = activeBrush != null && activeBrush.sourceKeyId == normKeyId
+            if (isBrushingThis) {
+                Button(onClick = { onToggleBrush(null) }) {
+                    Text("退出音效格式刷（已刷 ${activeBrush!!.paintedCount} 键）")
+                }
+            } else {
+                Button(
+                    enabled = currentEntry != null,
+                    onClick = {
+                        if (currentEntry != null) {
+                            ensureCustomSoundStyleEnabled(context)
+                            onToggleBrush(KeySoundBrush(normKeyId, label, currentEntry))
+                        }
+                    },
+                ) { Text("格式刷（点选/滑选复制音效）") }
+            }
+        }
+        if (currentEntry != null) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    CustomKeySoundManager.clearKeySound(context, normKeyId)
+                    soundRev++
+                },
+            ) { Text("清除此键音效") }
+        }
+    }
+
+    var confirmClearAllSounds by remember { mutableStateOf(false) }
+    if (confirmClearAllSounds) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllSounds = false },
+            title = { Text("清空当前方案全部单键音效？") },
+            text = { Text("将清除所有单键独立音效设置，保留方案本身与默认通用按键音。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAllSounds = false
+                    CustomKeySoundManager.clearAllKeySounds(context)
+                    onToggleBrush?.invoke(null)
+                    soundRev++
+                }) { Text("清空全部") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAllSounds = false }) { Text("取消") } },
+        )
+    }
+    if (allKeySounds.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { confirmClearAllSounds = true }) {
+                Text("清空全部单键音效（${allKeySounds.size} 键）", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
 /** 空格键面板（Cj :5865-5898，Cf 版只留「去功能标签」入口）。 */
 @Composable
 internal fun SpaceKeyPanel(context: Context, inputSettings: KeyboardInputPreferences) {
@@ -1788,7 +2141,7 @@ internal fun SpaceKeyPanel(context: Context, inputSettings: KeyboardInputPrefere
         subtitle = "当前：$holdSummary；前往本页「功能」标签调整",
         onClick = { jump?.invoke(keyboardFunctionTabEntry("长按空格")) },
     )
-    // TODO(迁移第7单): Cj 在此接 KeyCtrlActionPicker("space")（Ctrl 快捷动作绑定），依赖 ctrlBindings 数据层，本单不接。
+    // Cj 在此的 KeyCtrlActionPicker("space")（Ctrl 快捷动作绑定）依赖 ctrlBindings 数据层，Cf 没有，不搬。
 }
 /** 删除键面板（Cj :5900-6017，Cf 版只留行为摘要入口）。 */
 @Composable
@@ -1805,9 +2158,9 @@ internal fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: Keyboard
         subtitle = "当前：$summary；前往本页「功能」标签调整",
         onClick = { jump?.invoke(keyboardFunctionTabEntry("删除键左右滑动连删")) },
     )
-    // TODO(迁移第6A后续): Cj 的删除键上下滑动作可选表（DeleteSwipeAction / deleteSwipeTop / deleteSwipeBottom /
+    // Cj 的删除键上下滑动作可选表（DeleteSwipeAction / deleteSwipeTop / deleteSwipeBottom /
     // effectiveDeleteSwipeTop / effectiveDeleteSwipeBottom）Cf 偏好层没有，清空与撤回只由「反转上下滑方向」对调；
-    // Cj 的 KeyCtrlActionPicker("delete") 属第 7 单，不接。
+    // Cj 的 KeyCtrlActionPicker("delete") 依赖 ctrlBindings 数据层，Cf 没有，不搬。
 }
 /** Shift 键面板（Cj :6019-6040）。 */
 @Composable
@@ -1840,8 +2193,8 @@ internal fun SymbolKeyPanel(
         label = keyLabel,
         customStyle = customStyle,
     )
-    // TODO(迁移第7单): Cj 的「按住此键当 Ctrl 快捷键」（symbolKeyCtrlEnabled / numberKeyCtrlEnabled / symbolKeyHoldSeconds）
-    // 依赖 Ctrl 快捷动作数据层，Cf 没有，本单不接。
+    // Cj 的「按住此键当 Ctrl 快捷键」（symbolKeyCtrlEnabled / numberKeyCtrlEnabled / symbolKeyHoldSeconds）
+    // 依赖 Ctrl 快捷动作数据层，Cf 没有，不搬。
     if (!isSymbolKey) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         // Cj 这里读 numberKeyboardSwapSymbolReturn；Cf 同一件事的偏好是 swapModeKeys（数字键盘左下角 !@# 与返回互换）。
@@ -1887,7 +2240,7 @@ internal fun EnterKeyPanel(context: Context, tick: Int) {
         subtitle = if (enterSends) "当前：点按直接发送，长按换行；前往本页「功能」标签调整" else "当前：默认换行；前往本页「功能」标签调整",
         onClick = { jump?.invoke(keyboardFunctionTabEntry("回车直接发送消息")) },
     )
-    // TODO(迁移第7单): Cj 的 KeyCtrlActionPicker("enter") 属第 7 单，不接。
+    // Cj 的 KeyCtrlActionPicker("enter") 依赖 ctrlBindings 数据层，Cf 没有，不搬。
 }
 /**
  * 数字行预览（Cj :6668-6745 的 Cf 版）：Cf 的数字行键内容由旧按键编辑器（SideSymbolTarget.NUMBER_ROW）维护，

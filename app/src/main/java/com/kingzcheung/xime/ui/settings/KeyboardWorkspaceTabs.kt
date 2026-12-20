@@ -90,9 +90,8 @@ import kotlin.math.roundToInt
 /**
  * 皮肤编辑器「布局工作区」页签：整盘尺寸与边框（[FrameAndSizePanel]）与各键盘形态的页签
  * （26 键 / 九键 / 14 键 / 自定义布局 / 数字 / 符号 / 笔画）。摘自 Cj KeyboardVisualStudioScreen.kt。
- * 共享件（预览键帽、功能键面板、单键几何与皮肤、皮肤格式刷）在同包 KeyboardWorkspaceParts.kt。
- * 与 Cj 的差异（逐条在对应位置有 TODO 注释）：
- * - 单键音效子标签与音效格式刷属第 7 单：各页签不再有 keySubTab == 3，单键音效芯片去掉，TODO(迁移第7单)；
+ * 共享件（预览键帽、功能键面板、单键几何与皮肤、皮肤与音效格式刷、单键音效面板）在同包 KeyboardWorkspaceParts.kt。
+ * 与 Cj 的差异：
  * - 只有 Cf 数据层支持的页签接入：方案自带扩展布局页签（Cj SectionLayoutStudioTab）依赖 Cf 没有的
  *   KeysConfigHelper.ExtraSectionLayout / SectionLayoutSymbols 等，本单不搬，分区屏里保留占位说明；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
@@ -275,7 +274,9 @@ internal fun QwertyStudioTab(
             "单键皮肤" in keys -> {
                 keySubTab = 2
             }
-            // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+            "单键音效" in keys -> {
+                keySubTab = 3
+            }
         }
     }
     var syncRev by remember { mutableIntStateOf(0) }
@@ -369,20 +370,24 @@ internal fun QwertyStudioTab(
     val reverseSwipe = inputSettings.reverseSymbolSwipe
     val activeFn = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn }
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKey(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelect(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKey(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKey(targetStyleId, null) else onSelect()
     }
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
     var selectedNumRowIndex by rememberSaveable { mutableIntStateOf(0) }
     var selectedNumRowId by rememberSaveable { mutableStateOf("numrow_1") }
     var selectedNumRowLabel by rememberSaveable { mutableStateOf("1") }
@@ -403,7 +408,7 @@ internal fun QwertyStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(qwertyUnifiedHost, skinBrush, { id, paint -> applyBrushKey(id, paint) }) {
+    StudioBrushKeyboardHost(qwertyUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(qwertyUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -675,6 +680,7 @@ internal fun QwertyStudioTab(
                     SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                     SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                     SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = keySubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
                 }
             }
             if (activeStyleKeyId != null && keySubTab == 1) {
@@ -691,9 +697,13 @@ internal fun QwertyStudioTab(
                     hideFunctionKeyHints = inputSettings.hideFunctionKeyHints,
                 ) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
             } else if (activeStyleKeyId != null && keySubTab == 3) {
-                // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                PerKeySoundPanel(context, activeStyleKeyId, activeFnTitle, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
                 KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
@@ -747,15 +757,20 @@ internal fun QwertyStudioTab(
                 SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = keySubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
             }
             if (keySubTab == 1) {
                 PerKeyGeometryPanel(context, key, "按键「${key.uppercase()}」", customStyle)
             } else if (keySubTab == 2) {
                 PerKeySkinPanel(context, key, "按键「${key.uppercase()}」", customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
             } else if (keySubTab == 3) {
-                // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                PerKeySoundPanel(context, key, "按键「${key.uppercase()}」", soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
             } else {
                 var showHiddenCorners by rememberSaveable { mutableStateOf(false) }
                 val hasHiddenCorner = !hintsUp || !hintsDown
@@ -892,7 +907,7 @@ private fun QwertyLetterSwipeActionSection(
 ) {
     val upperDir = LetterSwipeBindings.upperDirection(reverseSwipe)
     val lowerDir = LetterSwipeBindings.lowerDirection(reverseSwipe)
-    // TODO(迁移第7单): Cj 的「Ctrl 触发」（CtrlShortcuts 动作表 + ctrlBindings / t9CtrlShortcuts）Cf 没有，此分支不搬。
+    // Cj 在此的「Ctrl 触发」（CtrlShortcuts 动作表 + ctrlBindings / t9CtrlShortcuts）Cf 没有对应数据层，不搬。
     val ctrlKeyId: String? = null
     val triggerModes = allowedDirections
     val defaultDir = if (upperDir in allowedDirections) upperDir else allowedDirections.first()
@@ -1062,7 +1077,12 @@ internal fun T9StudioTab(
             "隐藏「语言键」" in keys -> {
                 selectedFn = KeyFunctionTarget.LANGUAGE.name; selectedT9StyleId = "language"; t9SubTab = 0
             }
-            // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+            "单键音效" in keys -> {
+                if (selectedT9StyleId == null && selectedFn == KeyFunctionTarget.SIDE_T9.name) {
+                    selectedT9StyleId = "t9_$selectedT9Digit"
+                }
+                t9SubTab = 3
+            }
             "拖到候选选词的距离" in keys || "滑动触发距离" in keys -> {
                 selectedFn = KeyFunctionTarget.T9_GRID.name
                 selectedT9StyleId = null
@@ -1074,17 +1094,20 @@ internal fun T9StudioTab(
     val active = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn } ?: KeyFunctionTarget.SIDE_T9
 
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKeyT9(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, t9CustomStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, t9CustomStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelectT9(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKeyT9(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKeyT9(targetStyleId, null) else onSelect()
     }
 
     val t9FlickEffective = KeySlide.KEY_LETTERS in inputSettings.keySlides[SlideKeyboard.T9]
@@ -1131,6 +1154,7 @@ internal fun T9StudioTab(
     )
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
     // 九键交互示意图（与真实 T9KeyboardLayout 共用 NineGridFrame 权重与合并回车骨架）
     val t9UnifiedHost = remember { UnifiedKeyOverlayHost() }
@@ -1145,7 +1169,7 @@ internal fun T9StudioTab(
     }
     val t9RowH = 54
     val t9Gap = 4
-    StudioBrushKeyboardHost(t9UnifiedHost, skinBrush, { id, paint -> applyBrushKeyT9(id, paint) }) {
+    StudioBrushKeyboardHost(t9UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyT9(id, paint) }) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1410,6 +1434,9 @@ internal fun T9StudioTab(
                     onClick = { t9SubTab = 2 },
                     label = { Text(if (isT9SideRail) "侧栏皮肤" else "单键皮肤") },
                 )
+                if (!isT9SideRail) {
+                    SettingsChoiceChip(selected = t9SubTab == 3, onClick = { t9SubTab = 3 }, label = { Text("单键音效") })
+                }
             }
         }
         if (activeStyleId != null && !isT9SideRail && t9SubTab == 1) {
@@ -1426,9 +1453,13 @@ internal fun T9StudioTab(
         } else if (activeStyleId != null && t9SubTab == 2) {
             PerKeySkinPanel(context, activeStyleId, activeStyleLabel, t9CustomStyle, isDark, skinBrush) {
                 skinBrush = it
+                if (it != null) soundBrush = null
             }
         } else if (activeStyleId != null && !isT9SideRail && t9SubTab == 3) {
-            // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+            PerKeySoundPanel(context, activeStyleId, activeStyleLabel, soundBrush) {
+                soundBrush = it
+                if (it != null) skinBrush = null
+            }
         } else when (active) {
             KeyFunctionTarget.SIDE_T9 -> SideSymbolEditor(SideSymbolTarget.T9)
             KeyFunctionTarget.T9_GRID -> {
@@ -1545,7 +1576,12 @@ internal fun FourteenStudioTab(
     var selectedKey by rememberSaveable { mutableStateOf<String?>("qw") }
     var selectedFn by rememberSaveable { mutableStateOf<String?>(null) }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
-    // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("单键音效" in keys) {
+            keySubTab = 3
+        }
+    }
     var statusMsg by remember { mutableStateOf("") }
     val fourteenSwipeOn = KeySlide.KEY_LETTERS in inputSettings.keySlides[SlideKeyboard.MERGED]
 
@@ -1590,20 +1626,24 @@ internal fun FourteenStudioTab(
 
     val activeFn = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn }
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKey14(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelect14(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKey14(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKey14(targetStyleId, null) else onSelect()
     }
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
     var selectedNumRowIndex14 by rememberSaveable { mutableIntStateOf(0) }
     var selectedNumRowId14 by rememberSaveable { mutableStateOf("numrow_1") }
     var selectedNumRowLabel14 by rememberSaveable { mutableStateOf("1") }
@@ -1623,7 +1663,7 @@ internal fun FourteenStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(k14UnifiedHost, skinBrush, { id, paint -> applyBrushKey14(id, paint) }) {
+    StudioBrushKeyboardHost(k14UnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKey14(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(k14UnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1837,6 +1877,7 @@ internal fun FourteenStudioTab(
                     SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                     SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                     SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = keySubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
                 }
             }
             if (activeStyleKeyId != null && keySubTab == 1) {
@@ -1844,9 +1885,13 @@ internal fun FourteenStudioTab(
             } else if (activeStyleKeyId != null && keySubTab == 2) {
                 PerKeySkinPanel(context, activeStyleKeyId, activeFnTitle14, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
             } else if (activeStyleKeyId != null && keySubTab == 3) {
-                // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                PerKeySoundPanel(context, activeStyleKeyId, activeFnTitle14, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
                 KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
@@ -1880,11 +1925,12 @@ internal fun FourteenStudioTab(
         var upText by remember(key, values) { mutableStateOf(values["up.$key"].orEmpty()) }
         var downText by remember(key, values) { mutableStateOf(values["down.$key"].orEmpty()) }
 
-        StudioPanelCard(title = "14 键「${key.uppercase()}」", scope = "角标符号、尺寸圆角与单键皮肤") {
+        StudioPanelCard(title = "14 键「${key.uppercase()}」", scope = "角标符号、尺寸圆角、单键皮肤与单键音效") {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = keySubTab == 0, onClick = { keySubTab = 0 }, label = { Text("按键功能") })
                 SettingsChoiceChip(selected = keySubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = keySubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = keySubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
             }
             when (keySubTab) {
                 1 -> PerKeyGeometryPanel(context, key, "14 键「${key.uppercase()}」", customStyle)
@@ -1898,8 +1944,12 @@ internal fun FourteenStudioTab(
                     bulkLetterKeyIds = FourteenKeySymbols.keys,
                 ) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                3 -> Unit // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                3 -> PerKeySoundPanel(context, key, "14 键「${key.uppercase()}」", soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
                 else -> {
                     key("fourteen-key-$key") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1939,12 +1989,24 @@ internal fun CustomLayoutStudioTab(
     var layouts by remember { mutableStateOf(CustomKeyboardLayouts.load(context)) }
     var activeId by rememberSaveable { mutableStateOf(layouts.firstOrNull()?.id) }
     var draft by remember { mutableStateOf(layouts.firstOrNull { it.id == activeId } ?: layouts.firstOrNull()) }
-    // 0: 排布与键宽 1: 符号与滑动动作 2: 尺寸与圆角 3: 单键皮肤
+    // 0: 排布与键宽 1: 符号与滑动动作 2: 尺寸与圆角 3: 单键皮肤 4: 单键音效
     var editTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFn by rememberSaveable { mutableStateOf<String?>(null) }
     var fnSubTab by rememberSaveable { mutableIntStateOf(0) }
-    // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("单键音效" in keys) {
+            if (selectedFn != null) {
+                fnSubTab = 3
+            } else {
+                if (selectedKey == null) {
+                    selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+                }
+                editTab = 4
+            }
+        }
+    }
     var swapSourceKey by rememberSaveable { mutableStateOf<String?>(null) }
     var symbolValues by remember(activeId, editTab) {
         val layout = draft
@@ -1957,17 +2019,20 @@ internal fun CustomLayoutStudioTab(
     var msg by remember { mutableStateOf("") }
 
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKeyCustom(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelectCustom(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKeyCustom(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKeyCustom(targetStyleId, null) else onSelect()
     }
 
     val fourteenSwipeOn = KeySlide.KEY_LETTERS in inputSettings.keySlides[SlideKeyboard.MERGED]
@@ -2044,6 +2109,7 @@ internal fun CustomLayoutStudioTab(
 
     val activeFn = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn }
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
     swapSourceKey?.let { src ->
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -2090,7 +2156,7 @@ internal fun CustomLayoutStudioTab(
             inputSettings = inputSettings,
         )
     }
-    StudioBrushKeyboardHost(customUnifiedHost, skinBrush, { id, paint -> applyBrushKeyCustom(id, paint) }) {
+    StudioBrushKeyboardHost(customUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyCustom(id, paint) }) {
     Column(
         modifier = Modifier.registerUnifiedKeyOverlayHost(customUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2330,6 +2396,7 @@ internal fun CustomLayoutStudioTab(
                     SettingsChoiceChip(selected = fnSubTab == 0, onClick = { fnSubTab = 0 }, label = { Text("按键功能") })
                     SettingsChoiceChip(selected = fnSubTab == 1, onClick = { fnSubTab = 1 }, label = { Text("尺寸圆角") })
                     SettingsChoiceChip(selected = fnSubTab == 2, onClick = { fnSubTab = 2 }, label = { Text("单键皮肤") })
+                    SettingsChoiceChip(selected = fnSubTab == 3, onClick = { fnSubTab = 3 }, label = { Text("单键音效") })
                 }
             }
             if (activeFnStyleId != null && fnSubTab == 1) {
@@ -2337,9 +2404,13 @@ internal fun CustomLayoutStudioTab(
             } else if (activeFnStyleId != null && fnSubTab == 2) {
                 PerKeySkinPanel(context, activeFnStyleId, activeFnTitleCustom, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-            } else if (activeStyleKeyId != null && fnSubTab == 3) {
-                // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+            } else if (activeFnStyleId != null && fnSubTab == 3) {
+                PerKeySoundPanel(context, activeFnStyleId, activeFnTitleCustom, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
             } else when (activeFn) {
                 KeyFunctionTarget.SHIFT -> ShiftKeyPanel(context, inputSettings)
                 KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
@@ -2372,13 +2443,14 @@ internal fun CustomLayoutStudioTab(
         val sel = selectedKey?.takeIf { k -> current.rows.any { k in it } }
         StudioPanelCard(
             title = if (sel != null) "自定义布局「${current.name}」- 按键「${sel.uppercase()}」" else "自定义布局「${current.name}」",
-            scope = "排布键宽、合键符号、单键尺寸圆角与单键皮肤",
+            scope = "排布键宽、合键符号、单键尺寸圆角、单键皮肤与单键音效",
         ) {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = editTab == 0, onClick = { editTab = 0 }, label = { Text("排布与键宽") })
                 SettingsChoiceChip(selected = editTab == 1, onClick = { editTab = 1 }, label = { Text("符号") })
                 SettingsChoiceChip(selected = editTab == 2, onClick = { editTab = 2 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = editTab == 3, onClick = { editTab = 3 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = editTab == 4, onClick = { editTab = 4 }, label = { Text("单键音效") })
             }
             when (editTab) {
                 0 -> {
@@ -2563,6 +2635,7 @@ internal fun CustomLayoutStudioTab(
                             bulkLetterKeyIds = CustomLayoutSymbols.keys(current),
                         ) {
                             skinBrush = it
+                            if (it != null) soundBrush = null
                         }
                     } else {
                         Text("先点上方示意图中的任意按键，即可编辑独立背景色、文字色、贴图与格式刷。",
@@ -2570,10 +2643,15 @@ internal fun CustomLayoutStudioTab(
                     }
                 }
                 else -> {
-                    // TODO(迁移第7单): 单键音效（PerKeySoundPanel）在第 7 单接入。
-                    Text(
-                        "单键音效在后续的单键音效面板里设置。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (sel != null) {
+                        PerKeySoundPanel(context, sel, "按键「${sel.uppercase()}」", soundBrush) {
+                            soundBrush = it
+                            if (it != null) skinBrush = null
+                        }
+                    } else {
+                        Text("先点上方示意图中的任意按键，即可设置此键的独立音频与音效格式刷。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -2592,8 +2670,8 @@ internal fun NumberKeyboardStudioSection(
     val customStyle = rememberKeyCustomStyleConfig().withGeometryScope(KeyCustomStyleConfig.SCOPE_NUMBER)
     var selectedTarget by rememberSaveable { mutableStateOf("side_number") }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
-    // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
         when {
@@ -2601,7 +2679,11 @@ internal fun NumberKeyboardStudioSection(
                 selectedTarget = "back"
                 keySubTab = 0
             }
-            // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+            "单键音效" in keys -> {
+                // 数字键盘实际敲击传的是键面字符（“5”），这里选中央的数字 5 作为默认目标。
+                if (selectedTarget == "side_number") selectedTarget = "5"
+                keySubTab = 3
+            }
         }
     }
     LaunchedEffect(isDark) {
@@ -2609,12 +2691,14 @@ internal fun NumberKeyboardStudioSection(
     }
     fun applyBrushKeyNumber(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelectNumber(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKeyNumber(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKeyNumber(targetStyleId, null) else onSelect()
     }
 
     var autoNumberKeyboard by remember(tick) {
@@ -2633,12 +2717,13 @@ internal fun NumberKeyboardStudioSection(
     }
 
     Text(
-        "点左栏改算术符号，点任意数字键或功能键可调节尺寸圆角与单键皮肤（支持格式刷复制）。",
+        "点左栏改算术符号，点任意数字键或功能键可调节尺寸圆角、单键皮肤与单键音效（均支持格式刷复制）。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
     // 与实盘 NumberKeyboardLayout 共用 NineGridFrame 比例（左 0.8 / 中 3.4 / 右 0.8；底排 0.85 / 0.85 / 1.7 / 0.8 / 0.8；四排等高）。
     val numRowH = 52
@@ -2647,7 +2732,7 @@ internal fun NumberKeyboardStudioSection(
     val numZeroWeight = NineGridFrame.MAIN - 2f * numModeWeight
     val numDotWeight = NineGridFrame.ACTION
     val numberUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
+    StudioBrushKeyboardHost(numberUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyNumber(id, paint) }) {
     Column(
         modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(numberUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2783,7 +2868,7 @@ internal fun NumberKeyboardStudioSection(
         val effectiveSubTab = if (!hasFunctionTab && keySubTab == 0) 2 else keySubTab
         StudioPanelCard(
             title = targetTitle,
-            scope = if (hasFunctionTab) "数字键盘功能与单键外观" else "数字单键尺寸圆角与皮肤",
+            scope = if (hasFunctionTab) "数字键盘功能与单键外观" else "数字单键尺寸圆角、皮肤与音效",
         ) {
             ScrollableRowWithHint {
                 if (hasFunctionTab) {
@@ -2791,6 +2876,7 @@ internal fun NumberKeyboardStudioSection(
                 }
                 SettingsChoiceChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = effectiveSubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
             }
             when (effectiveSubTab) {
                 1 -> PerKeyGeometryPanel(
@@ -2803,8 +2889,12 @@ internal fun NumberKeyboardStudioSection(
                 )
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                3 -> Unit // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                3 -> PerKeySoundPanel(context, selectedTarget, targetTitle, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
                 else -> when (selectedTarget) {
                     "delete" -> DeleteKeyPanel(context, tick, inputSettings)
                     "space" -> SpaceKeyPanel(context, inputSettings)
@@ -2835,28 +2925,37 @@ internal fun SymbolKeyboardStudioSection(
     val customStyle = rememberKeyCustomStyleConfig().withGeometryScope(KeyCustomStyleConfig.SCOPE_SYMBOL)
     var selectedTarget by rememberSaveable { mutableStateOf("back") }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
-    // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("单键音效" in keys) {
+            keySubTab = 2
+        }
+    }
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKeySymbol(targetStyleId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetStyleId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetStyleId, aBrush, forcePaint)
         }
     }
     fun paintOrSelectSymbol(targetStyleId: String, onSelect: () -> Unit) {
-        if (skinBrush != null) applyBrushKeySymbol(targetStyleId, null) else onSelect()
+        if (skinBrush != null || soundBrush != null) applyBrushKeySymbol(targetStyleId, null) else onSelect()
     }
 
     Text(
-        "符号键盘按键与底栏：点任意按键或分类栏可独立调节宽度、内缩、圆角与单键皮肤（支持格式刷复制），点符号格可编辑常用符号与外观。",
+        "符号键盘按键与底栏：点任意按键或分类栏可独立调节宽度、内缩、圆角、单键皮肤与单键音效（支持格式刷复制），点符号格可编辑常用符号与外观。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
     val previewSymbols = remember(inputSettings) {
         SideSymbolTarget.COMMON.resolve(inputSettings.symbolsFor(SideSymbolTarget.COMMON)).take(12)
@@ -2867,7 +2966,7 @@ internal fun SymbolKeyboardStudioSection(
     val rightWeight = if (rightScales.isEmpty()) 1f else rightScales.average().toFloat()
 
     val symbolUnifiedHost = remember { UnifiedKeyOverlayHost() }
-    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
+    StudioBrushKeyboardHost(symbolUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeySymbol(id, paint) }) {
     Column(
         modifier = Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(symbolUnifiedHost),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2965,12 +3064,18 @@ internal fun SymbolKeyboardStudioSection(
     }
     if (selectedTarget == "_symbol_cell") {
         var cellSubTab by rememberSaveable { mutableIntStateOf(0) }
-        // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
-        StudioPanelCard(title = "符号格与常用符号", scope = "编辑常用符号内容、圆角内缩与单键皮肤", searchKeys = listOf("符号键盘底栏", "符号键盘尺寸")) {
+        LaunchedEffect(SettingsSearchFocus.request) {
+            val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+            if ("单键音效" in keys) {
+                cellSubTab = 3
+            }
+        }
+        StudioPanelCard(title = "符号格与常用符号", scope = "编辑常用符号内容、圆角内缩、单键皮肤与单键音效", searchKeys = listOf("符号键盘底栏", "符号键盘尺寸")) {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = cellSubTab == 0, onClick = { cellSubTab = 0 }, label = { Text("常用符号") })
                 SettingsChoiceChip(selected = cellSubTab == 1, onClick = { cellSubTab = 1 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = cellSubTab == 2, onClick = { cellSubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = cellSubTab == 3, onClick = { cellSubTab = 3 }, label = { Text("单键音效") })
             }
             when (cellSubTab) {
                 1 -> PerKeyGeometryPanel(
@@ -2983,28 +3088,37 @@ internal fun SymbolKeyboardStudioSection(
                 )
                 2 -> PerKeySkinPanel(context, "_symbol_cell", targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                3 -> Unit // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                3 -> PerKeySoundPanel(context, "_symbol_cell", targetTitle, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
                 else -> SideSymbolEditor(SideSymbolTarget.COMMON)
             }
         }
     } else {
-        val effectiveSubTab = keySubTab.coerceIn(0, 1)
+        val effectiveSubTab = keySubTab.coerceIn(0, 2)
         StudioPanelCard(
             title = targetTitle,
-            scope = "符号键盘独立宽度、内缩圆角与单键皮肤",
+            scope = "符号键盘独立宽度、内缩圆角、单键皮肤与单键音效",
             searchKeys = listOf("符号键盘底栏", "符号键盘尺寸", "符号分类栏"),
         ) {
             ScrollableRowWithHint {
                 SettingsChoiceChip(selected = effectiveSubTab == 0, onClick = { keySubTab = 0 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键音效") })
             }
             when (effectiveSubTab) {
                 0 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
                 1 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                else -> Unit // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                else -> PerKeySoundPanel(context, selectedTarget, targetTitle, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
             }
         }
     }
@@ -3022,7 +3136,13 @@ internal fun StrokeKeyboardStudioSection(
     // 选中的目标："side" | "stroke_h".."period" | "0" | "reset" | "delete" | "symbol" | "number" | "space" | "language" | "enter"
     var selectedTarget by rememberSaveable { mutableStateOf("stroke_h") }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
-    // TODO(迁移第7单): 「单键音效」搜索锚点在第 7 单接入单键音效子标签后恢复。
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("单键音效" in keys) {
+            if (selectedTarget == "side") selectedTarget = "stroke_h"
+            keySubTab = 3
+        }
+    }
 
     val strokeGrid = remember {
         listOf(
@@ -3061,19 +3181,23 @@ internal fun StrokeKeyboardStudioSection(
     )
 
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
+    var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
     LaunchedEffect(isDark) {
         if (skinBrush != null && skinBrush?.isDark != isDark) skinBrush = null
     }
     fun applyBrushKeyStroke(targetId: String, forcePaint: Boolean? = null) {
         val sBrush = skinBrush
-        if (sBrush != null) {
-            skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetId, sBrush, forcePaint)
+        val aBrush = soundBrush
+        when {
+            sBrush != null -> skinBrush = applyOrToggleSkinBrush(context, customStyle.geometryScope, targetId, sBrush, forcePaint)
+            aBrush != null -> soundBrush = applyOrToggleSoundBrush(context, targetId, aBrush, forcePaint)
         }
     }
     fun paintOrSelectStroke(targetId: String) {
-        if (skinBrush != null) applyBrushKeyStroke(targetId, null) else selectedTarget = targetId
+        if (skinBrush != null || soundBrush != null) applyBrushKeyStroke(targetId, null) else selectedTarget = targetId
     }
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
+    soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
 
     // 笔画键盘交互示意图（与真实 StrokeKeyboardLayout 共用 NineGridFrame 权重与合并回车骨架）
     val strokeUnifiedHost = remember { UnifiedKeyOverlayHost() }
@@ -3088,7 +3212,7 @@ internal fun StrokeKeyboardStudioSection(
     }
     val strokeRowH = 54
     val strokeGap = 4
-    StudioBrushKeyboardHost(strokeUnifiedHost, skinBrush, { id, paint -> applyBrushKeyStroke(id, paint) }) {
+    StudioBrushKeyboardHost(strokeUnifiedHost, skinBrush, soundBrush, { id, paint -> applyBrushKeyStroke(id, paint) }) {
     Row(
         Modifier.fillMaxWidth().registerUnifiedKeyOverlayHost(strokeUnifiedHost),
         horizontalArrangement = Arrangement.spacedBy(strokeGap.dp),
@@ -3319,7 +3443,7 @@ internal fun StrokeKeyboardStudioSection(
         val effectiveSubTab = if (!hasFunctionTab && keySubTab == 0) 2 else keySubTab
         StudioPanelCard(
             title = targetTitle,
-            scope = if (hasFunctionTab) "笔画键盘功能与单键外观" else "笔画单键尺寸圆角与皮肤",
+            scope = if (hasFunctionTab) "笔画键盘功能与单键外观" else "笔画单键尺寸圆角、皮肤与音效",
         ) {
             ScrollableRowWithHint {
                 if (hasFunctionTab) {
@@ -3327,13 +3451,18 @@ internal fun StrokeKeyboardStudioSection(
                 }
                 SettingsChoiceChip(selected = effectiveSubTab == 1, onClick = { keySubTab = 1 }, label = { Text("尺寸圆角") })
                 SettingsChoiceChip(selected = effectiveSubTab == 2, onClick = { keySubTab = 2 }, label = { Text("单键皮肤") })
+                SettingsChoiceChip(selected = effectiveSubTab == 3, onClick = { keySubTab = 3 }, label = { Text("单键音效") })
             }
             when (effectiveSubTab) {
                 1 -> PerKeyGeometryPanel(context, selectedTarget, targetTitle, customStyle)
                 2 -> PerKeySkinPanel(context, selectedTarget, targetTitle, customStyle, isDark, skinBrush) {
                     skinBrush = it
+                    if (it != null) soundBrush = null
                 }
-                3 -> Unit // TODO(迁移第7单): 单键音效子面板（PerKeySoundPanel）在第 7 单接入。
+                3 -> PerKeySoundPanel(context, selectedTarget, targetTitle, soundBrush) {
+                    soundBrush = it
+                    if (it != null) skinBrush = null
+                }
                 else -> when (selectedTarget) {
                     "delete" -> DeleteKeyPanel(context, tick, inputSettings)
                     "symbol" -> SymbolKeyPanel(context, inputSettings, "symbol", customStyle)

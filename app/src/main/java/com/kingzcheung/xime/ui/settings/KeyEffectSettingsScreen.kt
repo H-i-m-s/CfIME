@@ -619,7 +619,7 @@ private fun KeyGapLightEventToggle(title: String, description: String, checked: 
  * 键名与 FeedbackManager.KEY_SOUND_CAPTURABLE 相同，FeedbackManager 监听这个键即时切换。
  */
 @Composable
-private fun KeySoundCapturableSetting() {
+internal fun KeySoundCapturableSetting(embedded: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
     var capturable by androidx.compose.runtime.remember {
@@ -629,10 +629,13 @@ private fun KeySoundCapturableSetting() {
         capturable = it
         prefs.edit().putBoolean("key_sound_capturable", it).apply()
     }
-    Row(Modifier.settingsSearchAnchor("录屏时包含按键音").fillMaxWidth().toggleable(value = capturable, role = Role.Switch, onValueChange = onChange).padding(16.dp),
+    Row(Modifier.settingsSearchAnchor("录屏时包含按键音").fillMaxWidth().toggleable(value = capturable, role = Role.Switch, onValueChange = onChange)
+        .then(if (embedded) Modifier.padding(vertical = 4.dp) else Modifier.padding(16.dp)),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("录屏时包含按键音", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text("录屏时包含按键音",
+                style = if (embedded) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (embedded) FontWeight.Normal else FontWeight.Medium)
             Text("录屏时能录到按键音",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

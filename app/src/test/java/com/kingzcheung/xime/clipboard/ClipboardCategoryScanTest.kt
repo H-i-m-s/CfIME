@@ -14,13 +14,20 @@ class ClipboardCategoryScanTest {
     }
 
     @Test fun longRecordWithoutAtIsFast() {
+        // 预热一次，计时只算长串扫描本身，不把首次正则编译和类加载算进去。
+        clipboardMatches(text("a@b.cn"), ClipboardFilter.EMAIL)
+        clipboardMatches(text("北京市朝阳区建国路88号"), ClipboardFilter.ADDRESS)
+        clipboardMatches(text("13812345678"), ClipboardFilter.PHONE)
+        // 六路测试 JVM 并行时，CPU 被抢或 GC 停顿会让墙钟超过 1 秒，但这不说明扫描变慢；
+        // 这条守的是扫描不是平方级（旧正则 20 万字要几十分钟），把上限放到 5 秒只为了不为并行误报。
         val started = System.nanoTime()
         assertFalse(clipboardMatches(text(blob), ClipboardFilter.EMAIL))
         assertFalse(clipboardMatches(text("市省".repeat(100_000)), ClipboardFilter.ADDRESS))
         // 「电话」先挖掉邮箱，同一个正则，同样不能是平方。
         clipboardMatches(text(blob), ClipboardFilter.PHONE)
         // 旧正则：2 万字 2.8 秒；20 万字要几十分钟。
-        assertTrue((System.nanoTime() - started) / 1_000_000 < 1_000)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("扫 20 万字花了 ${elapsedMs}ms", elapsedMs < 5_000)
     }
 
     @Test fun emailDeepInsideLongRecordStillFound() {

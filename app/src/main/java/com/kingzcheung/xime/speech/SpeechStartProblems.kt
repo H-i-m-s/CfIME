@@ -27,6 +27,9 @@ internal object SpeechStartProblems {
     fun runtimeMissing(detail: String?): String =
         "语音识别运行库加载不了${detail?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()}，请重新安装 CyIME 再试；还不行请把手机型号反馈给我们"
 
+    /** 轻量版的语音引擎（sherpa-onnx 原生库）还没下载好：和语音模型一起下载，下好之前本地语音用不了。 */
+    fun engineMissing(): String = SherpaLibrary.MISSING
+
     /** 绑不上语音进程：系统拦了后台启动。 */
     const val SERVICE_UNAVAILABLE = "语音服务没能启动：系统可能拦了 CyIME 在后台启动，请在手机设置里允许 CyIME 自启动、后台运行后再试"
 

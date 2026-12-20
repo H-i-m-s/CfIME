@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.kingzcheung.xime.speech.AsrModelManager
 import com.kingzcheung.xime.speech.RefineWindows
 import com.kingzcheung.xime.speech.SecondPassGate
+import com.kingzcheung.xime.speech.SherpaLibrary
 import com.kingzcheung.xime.speech.SherpaQwen3Recognizer
 import com.kingzcheung.xime.speech.SpeechPlanner
 import com.kingzcheung.xime.speech.SpeechScenario
@@ -220,6 +221,12 @@ class TranscribeEngineService : Service() {
     private var notificationTicker: Job? = null
 
     private val localBinder = Binder()
+
+    override fun onCreate() {
+        super.onCreate()
+        // 和语音识别同一个进程（:asr）：轻量版的语音引擎是下载的，sherpa 的类加载库前要知道去哪找（speech/SherpaLibrary.kt）。
+        SherpaLibrary.attach(this)
+    }
 
     override fun onBind(intent: Intent?): IBinder = localBinder
 

@@ -11,6 +11,7 @@ import com.kingzcheung.xime.speech.AsrModelManager
 import com.kingzcheung.xime.speech.LocalSpeechSession
 import com.kingzcheung.xime.speech.CaptionDictationArbiter
 import com.kingzcheung.xime.speech.ResidentSpeechSessionOwner
+import com.kingzcheung.xime.speech.SherpaLibrary
 import com.kingzcheung.xime.speech.SherpaSpeechEngine
 import com.kingzcheung.xime.speech.SpeechBoundary
 import com.kingzcheung.xime.speech.SpeechModelSelection
@@ -181,6 +182,7 @@ class AsrInferenceService : Service() {
             return try {
                 val manager = AsrModelManager(this@AsrInferenceService)
                 val (selection, wholeSentence) = dictationSelection(manager, modelId, language, wholeSentenceFinal, wholeSentenceFinalizer)
+                if (!SherpaLibrary.available(this@AsrInferenceService)) throw SpeechStartProblem(com.kingzcheung.xime.speech.SpeechStartProblems.engineMissing())
                 val recorder = if (saveTuningAudio) SpeechTuningRecorder(
                     java.io.File(getExternalFilesDir(null) ?: filesDir, "speech_tuning"), mapOf(
                         "mode" to selection.mode, "language" to (language?.id ?: ""),
@@ -385,6 +387,7 @@ class AsrInferenceService : Service() {
                     else -> base.copy(recognitionLanguage = "zh")
                 }
                 check(selection.ready) { "所选语音模型尚未完整下载" }
+                if (!SherpaLibrary.available(this@AsrInferenceService)) throw SpeechStartProblem(com.kingzcheung.xime.speech.SpeechStartProblems.engineMissing())
                 val tracker = if (speakerModelPath.isNotEmpty() && java.io.File(speakerModelPath).isFile) {
                     loadSpeakerModel(speakerModelPath)
                     readSelfPrint()?.let(speakerTracker::seedSelf)
@@ -480,6 +483,12 @@ class AsrInferenceService : Service() {
         cancelIdleRelease()
         sessions.release(onlyIfIdle = true)
         releaseSpeakerModel()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // 轻量版的语音引擎是下载的：sherpa 的类加载库前要知道去哪找（speech/SherpaLibrary.kt）。
+        SherpaLibrary.attach(this)
     }
 
     override fun onBind(intent: Intent): IBinder = if (intent.action == ACTION_CAPTION) captionBinder else binder

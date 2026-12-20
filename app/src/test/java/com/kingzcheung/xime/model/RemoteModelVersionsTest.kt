@@ -127,8 +127,12 @@ class RemoteModelVersionsTest {
         val out = RemoteModelVersions.merge(BuiltinModelCatalog.models, remote)
         for (id in listOf(BuiltinModelCatalog.OCR_ENGINE, BuiltinModelCatalog.JAPANESE_ENGINE, "ochwpro"))
             assertSame(id, BuiltinModelCatalog.models.first { it.id == id }, out.first { it.id == id })
-        // App 里没有一个模型是从网上目录拿程序库的
-        assertFalse(BuiltinModelCatalog.models.any { it.id == "speech-engine" })
+        // App 里带原生库的模型（拍照识别引擎、日语转换引擎、语音引擎）都只认 App 里写死的版本，网上目录换不了。
+        val speech = ModelInfo(BuiltinModelCatalog.SPEECH_ENGINE, "", "", ModelCategory.OTHER, versions = listOf(ModelVersion("new",
+            files = listOf(ModelFile("libsherpa-onnx-jni.so", "https://example.com/libsherpa-onnx-jni.so", sha, 1)))))
+        val withSpeech = RemoteModelVersions.merge(BuiltinModelCatalog.models, remote + speech)
+        assertSame(BuiltinModelCatalog.models.first { it.id == BuiltinModelCatalog.SPEECH_ENGINE },
+            withSpeech.first { it.id == BuiltinModelCatalog.SPEECH_ENGINE })
     }
 
     @Test fun pinnedNeedsHttpsAndChecksums() {

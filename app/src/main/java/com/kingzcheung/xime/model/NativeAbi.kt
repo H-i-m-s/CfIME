@@ -27,6 +27,7 @@ object NativeAbi {
 internal fun packagedPacks(context: Context): Set<String> = buildSet {
     val libraries = context.applicationInfo.nativeLibraryDir?.let(::File)
     if (libraries != null && File(libraries, "libopencv_java4.so").isFile) add(BuiltinModelCatalog.OCR_ENGINE)
+    if (libraries != null && File(libraries, com.kingzcheung.xime.speech.SherpaLibrary.LIBRARY).isFile) add(BuiltinModelCatalog.SPEECH_ENGINE)
     // 拍照识别模型也一样（11-23 他以为完整版没带拍照模型：模型市场里它还显示「下载」）。
     // 以前下载过一份的不藏，好让那份还能删；已安装页另有一行「内置」（ModelLocalScreen）。
     if (com.kingzcheung.xime.ocr.OcrModelFiles.bundled(context) &&

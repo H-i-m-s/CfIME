@@ -195,8 +195,11 @@ class XimeApplication : Application(), ImageLoaderFactory {
             com.kingzcheung.xime.transcribe.TranscribePlugin.sync(this@XimeApplication)
         }
         com.kingzcheung.xime.perf.StartupProbe.mark("插件")
-        // 轻量版不带生僻字手写模板（1.16）：下过手写模型的老用户升级后马上补下。
+        // 轻量版不带语音引擎（1.16）：下过语音模型的老用户升级后马上补下引擎。
         applicationScope.launch {
+            runCatching { com.kingzcheung.xime.speech.SpeechEnginePack.migrateOnce(this@XimeApplication) }
+                .onFailure { FileLogger.e(TAG, "语音引擎补下载失败", it) }
+            // 轻量版不带生僻字手写模板（1.16）：下过手写模型的老用户升级后马上补下。
             runCatching { com.kingzcheung.xime.handwriting.HandwritingRarePack.migrateOnce(this@XimeApplication) }
                 .onFailure { FileLogger.e(TAG, "生僻字手写模板补下载失败", it) }
         }

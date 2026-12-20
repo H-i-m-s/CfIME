@@ -295,6 +295,8 @@ object ModelManager {
                 ModelDownloader.downloadModel(context, model, { state ->
                     _downloadStates.update { it + (model.id to state) }
                     if (state is ModelDownloadState.Complete) {
+                        // 轻量版下好语音、声纹模型时，语音引擎还没有就一起下。
+                        com.kingzcheung.xime.speech.SpeechEnginePack.afterInstall(context, model)
                         // 日语词库下好马上解开、引擎设为只读，不等下次 Rime 准备。
                         com.kingzcheung.xime.settings.JapanesePack.afterInstall(context, model.id)
                         // 轻量版下好汉字手写模型时，生僻字模板一起下。

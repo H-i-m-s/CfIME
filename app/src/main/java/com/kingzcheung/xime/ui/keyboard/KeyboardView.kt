@@ -2365,7 +2365,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         // 被「键盘滑动」占用时不出现。
                         (item.button != ToolbarButton.GLIDE ||
                             ((nineGlideMenu || state.isAsciiMode || chineseGlideMenu) && inputPreferences.cursorGesture != CursorGestureMode.KEYBOARD)))
-                        ({ item.button.flipGesture(quickContext, inputPreferences, chineseGlideMenu, nineGlideMenu); Unit }) else return null
+                        ({ item.button.flipGesture(quickContext, chineseGlideMenu, nineGlideMenu); Unit }) else return null
                 ToolbarButton.SOUND -> ({
                     SettingsPreferences.setSoundAndVibrationEnabled(quickContext, !(quickToggles.sound || quickToggles.vibration))
                 })

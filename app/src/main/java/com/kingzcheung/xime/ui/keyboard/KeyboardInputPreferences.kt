@@ -1447,6 +1447,7 @@ data class KeyboardInputPreferences(
             .putBoolean(PEN_AUTO_HANDWRITING_KEY, penAutoHandwriting)
             .putBoolean(STYLUS_FIELD_HANDWRITING_KEY, stylusFieldHandwriting)
             .putBoolean(PEN_KEYBOARD_INK_KEY, penKeyboardInk)
+            .putBoolean(STROKE_INPUT_KEY, strokeInput)
             .putBoolean(HANDWRITING_INK_FADE_KEY, handwritingInkFade)
             .putString(HANDWRITING_INK_STYLE_KEY, handwritingInkStyle.name)
             .putFloat(HANDWRITING_INK_WIDTH_KEY, normalizeHandwritingInkWidth(handwritingInkWidth))

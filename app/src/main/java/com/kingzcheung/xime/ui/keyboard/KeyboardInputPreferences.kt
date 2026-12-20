@@ -739,35 +739,66 @@ data class KeyboardInputPreferences(
      * 键盘手写、笔画输入和三个滑行开关抢的都是字母区的同一条轨迹，同时开着实际只有一个能用（键盘上还留着最后一道
      * `!keyboardHandwritingOn` 判据）；偏好层从而互斥（用户 11-28）：打开一个就关掉另一个，关掉哪个都不影响另一个。
      * 改这几个开关一律走下面五个函数：设置页（手写页、输入体验 › 笔画输入、键盘布局 › 滑行输入）、工具栏与菜单的开关、
-     * 引导页、滑行练习页都是它们的调用方；[save] 里还有一道兜底，旧版本、备份恢复带进来的「几个都开」写回时按手写优先收敛。
+     * 引导页、滑行练习页都是它们的调用方。这五个函数当场用 [KeySlides.reconcile] 把键上滑动集合 [keySlides] 改成同一结果，
+     * 再用 [withLegacyFromSlides] 写齐旧开关（以集合的 [KeySlides.legacy] 为底，从键盘视图那份窄开关上改也对），
+     * 不再靠 [save] 兜底；save 里那道 reconcile 仍留着，收旧版本、备份恢复写进来的旧开关。
+     * 笔画辅助（键上滑动里的 [KeySlide.STROKE]，打开拼音时划横竖撇点折筛候选）是另一项，这五个函数不碰它。
      */
-    fun withKeyboardHandwriting(on: Boolean): KeyboardInputPreferences =
-        if (on) copy(handwriting = handwriting.copy(keyboardHandwriting = true, strokeInput = false),
-            glide = glide.copy(glideTyping = false, chineseGlideTyping = false))
-        else copy(handwriting = handwriting.copy(keyboardHandwriting = false))
+    fun withKeyboardHandwriting(on: Boolean): KeyboardInputPreferences {
+        val before = keySlides.legacy()
+        val after = if (on) before.copy(handwriting = true, chineseGlide = false, englishGlide = false)
+            else before.copy(handwriting = false)
+        return copy(
+            gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
+            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
+        ).withLegacyFromSlides()
+    }
 
     /** 笔画输入：打开时关掉键盘手写和三个滑行，关掉时不动它们。 */
-    fun withStrokeInput(on: Boolean): KeyboardInputPreferences =
-        if (on) copy(handwriting = handwriting.copy(strokeInput = true, keyboardHandwriting = false),
-            glide = glide.copy(glideTyping = false, chineseGlideTyping = false, t9GlideTyping = false))
-        else copy(handwriting = handwriting.copy(strokeInput = false))
+    fun withStrokeInput(on: Boolean): KeyboardInputPreferences {
+        val before = keySlides.legacy()
+        val after = if (on) before.copy(handwriting = false, chineseGlide = false, englishGlide = false, t9Glide = false)
+            else before
+        return copy(
+            gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
+            handwriting = handwriting.copy(strokeInput = on),
+        ).withLegacyFromSlides()
+    }
 
     /** 英文 26 键滑行；打开时关掉键盘手写和笔画输入，关掉时不动它们。 */
-    fun withGlideTyping(on: Boolean): KeyboardInputPreferences =
-        copy(glide = glide.copy(glideTyping = on),
-            handwriting = if (on) handwriting.copy(keyboardHandwriting = false, strokeInput = false) else handwriting)
+    fun withGlideTyping(on: Boolean): KeyboardInputPreferences {
+        val before = keySlides.legacy()
+        val after = if (on) before.copy(englishGlide = true, handwriting = false)
+            else before.copy(englishGlide = false)
+        return copy(
+            gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
+            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
+        ).withLegacyFromSlides()
+    }
 
     /** 中文全拼、双拼 26 键滑行；同英文，打开时关掉键盘手写和笔画输入。 */
-    fun withChineseGlideTyping(on: Boolean): KeyboardInputPreferences =
-        copy(glide = glide.copy(chineseGlideTyping = on),
-            handwriting = if (on) handwriting.copy(keyboardHandwriting = false, strokeInput = false) else handwriting)
+    fun withChineseGlideTyping(on: Boolean): KeyboardInputPreferences {
+        val before = keySlides.legacy()
+        val after = if (on) before.copy(chineseGlide = true, handwriting = false)
+            else before.copy(chineseGlide = false)
+        return copy(
+            gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
+            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
+        ).withLegacyFromSlides()
+    }
 
     /**
      * 九键滑行：键盘手写在九键上不生效，两者不抢同一笔；笔画输入在九键上同样画在按键区，打开它就关掉。
      */
-    fun withT9GlideTyping(on: Boolean): KeyboardInputPreferences =
-        copy(glide = glide.copy(t9GlideTyping = on),
-            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting)
+    fun withT9GlideTyping(on: Boolean): KeyboardInputPreferences {
+        val before = keySlides.legacy()
+        val after = if (on) before.copy(t9Glide = true)
+            else before.copy(t9Glide = false)
+        return copy(
+            gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
+            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
+        ).withLegacyFromSlides()
+    }
 
     /** 空格的所有长按行为（移动光标、连续空格、语音）共用“空格长按触发”时长，默认 0.2 秒。 */
     val spaceHoldDelayMs: Long get() = (normalizeCursorHoldSeconds(cursorHoldSeconds) * 1000).roundToInt().toLong()

@@ -159,7 +159,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * Shift+回车换行，Ctrl+回车发送。换行直接上屏 "\n"，不发模拟回车键，聊天软件不会把它当实体键盘的回车发出去（用户 11-03）。
      */
     internal fun performIdleEnter(connection: android.view.inputmethod.InputConnection? = service.currentInputConnection,
-        ctrl: Boolean = false, shift: Boolean = false) {
+        ctrl: Boolean = false, shift: Boolean = false, allowDelayedFallback: Boolean = true) {
         val ic = connection ?: return
         val info = service.currentInputEditorInfo
         val options = info?.imeOptions ?: 0
@@ -172,7 +172,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 hint = info?.hintText)
         }
         // Ctrl+回车在没声明动作的框里执行「发送」；有的应用不理这个动作，见 [sendWithFallback]。
-        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND))
+        // 语音自动发送（allowDelayedFallback = false）不做延迟补发，避免一句话发两遍。
+        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND) &&
+            allowDelayedFallback)
             return sendWithFallback(ic, info?.packageName)
         // 数字后面刚上的半角 . , :（[DigitSeparatorGuess]）：回车换行、发送前按句末标点改成 。，：（「价格是5。」）。
         service.digitSeparatorGuess.beforeEnter(ic, newline = plan == EnterKeyAction.Newline,

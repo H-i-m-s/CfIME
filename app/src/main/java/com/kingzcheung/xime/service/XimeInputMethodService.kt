@@ -845,7 +845,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         // 语音悬浮条、实体键盘浮条时键盘不在屏幕上：不要键盘那块模糊。原来留着收起前量到的键盘位置，
         // 拖悬浮条、柔化顶边切换等一调到这里就把它放回来，键盘容器在窗口里的位置又变了，整块模糊挪到屏幕最上面，
         // 糊住 App 上半截（用户 11-22 手机截图：开了语音浮窗后上面一大块变模糊）。
-        val keyboardOffScreen = uiState.value.voiceCollapsed || uiState.value.isCompact
+        val keyboardOffScreen = uiState.value.voiceCollapsed || uiState.value.isCompact || isFloatingVoicePadActive()
         val card = withFilledSides(when {
             keyboardOffScreen -> null
             handwriting -> handwritingGlassControls
@@ -1082,6 +1082,54 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private var floatingCardBounds: android.graphics.Rect? = null
     /** 悬浮卡片外四角角标把手（亮着时）：露在卡片外的部分也要能按到。 */
     private var floatingCornerHandleBounds: List<android.graphics.Rect> = emptyList()
+    /** 悬浮语音小键盘（语音条 / 单钮球）当前上报的可触摸矩形（窗口坐标）；不在悬浮小键盘上时为空。 */
+    private var floatingVoicePadTouchRegions: List<android.graphics.Rect> = emptyList()
+    /** 按住说话松手后等待最终识别文本上屏再自动发送（悬浮语音小键盘的「松手发送」）。 */
+    private var pendingVoiceAutoSend: Boolean = false
+
+    internal fun isFloatingVoicePadActive(state: InputUIState = uiState.value): Boolean =
+        state.isFloatingVoicePad && !state.isCompact && !state.showKeyboardResize && !settingsPreviewEditor
+
+    /** 统一横竖屏判定口径：优先取真实物理显示像素方向，避免横屏游戏下读写与保存落到不同偏好键。 */
+    internal fun isScreenLandscape(): Boolean {
+        val dm = resources.displayMetrics
+        if (dm.widthPixels > 0 && dm.heightPixels > 0 && dm.widthPixels != dm.heightPixels) {
+            return dm.widthPixels > dm.heightPixels
+        }
+        val config = resources.configuration
+        return config.screenWidthDp > config.screenHeightDp
+    }
+
+    /**
+     * 进入/退出悬浮语音小键盘。独立于 isFloatingMode：不改固定/悬浮偏好，退出后原样回到进入前的模式。
+     * 进入时记下按横竖屏分的活跃标记、关掉面板与浮层、窗口改透明；退出时清掉上报的触摸区。
+     */
+    internal fun setFloatingVoicePadMode(enabled: Boolean) {
+        val isLandscape = isScreenLandscape()
+        com.kingzcheung.xime.settings.FloatingVoicePadPreferences.setActive(this, isLandscape, enabled)
+        if (uiState.value.isFloatingVoicePad == enabled) return
+        keyboardViewModel.closeOverlay()
+        closeToolPanel()
+        closeClipboardSearch(openBoard = false)
+        // 进入时丢掉上一轮可能残留的触摸区（小键盘会重新上报），退出时也一并清空。
+        floatingVoicePadTouchRegions = emptyList()
+        uiState.value = uiState.value.copy(
+            isFloatingVoicePad = enabled,
+            handwritingExpanded = false,
+        )
+        applyWindowBackground()
+        updateKeyboardGlass()
+        if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
+    }
+
+    /** 悬浮语音小键盘上报可触摸矩形（窗口坐标）：只收非空矩形，变了才重算触摸区。 */
+    internal fun updateFloatingVoicePadTouchRegions(rects: List<android.graphics.Rect>) {
+        val copies = rects.filter { !it.isEmpty }.map { android.graphics.Rect(it) }
+        if (floatingVoicePadTouchRegions != copies) {
+            floatingVoicePadTouchRegions = copies
+            if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
+        }
+    }
     private var fixedCardBounds: android.graphics.Rect? = null
     private var fixedSideControlBounds: List<android.graphics.Rect> = emptyList()
     /** 屏幕键盘时输入框在屏幕上的范围：弹键盘时向输入框要一次，不常驻监听。窄固定键盘据此判断有没有盖住输入框。 */
@@ -1294,11 +1342,31 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         getInputConnection = { voiceTarget.connection() },
         onRecordingStopped = { restoreAfterVoiceFinish() },
         onVoiceComplete = {
+            val expectedSessionId = uiState.value.inputSessionId
+            val expectedConnection = currentInputConnection
+            val receipt = voiceRecognitionHandler.consumeLocalWriteReceipt()
+            // 只对真写进了当前宿主输入框的这句自动发送：隔空输入、键盘自己的框、拒写都不发。
+            val shouldAutoSend = pendingVoiceAutoSend &&
+                receipt != null &&
+                receipt.inputSessionId == expectedSessionId &&
+                expectedConnection != null &&
+                !voiceTarget.internal
+            pendingVoiceAutoSend = false
             val action = pendingVoiceAction
             pendingVoiceAction = null
             action?.invoke()
 
             restoreAfterVoiceFinish()
+            if (shouldAutoSend) {
+                mainHandler.post {
+                    // 发送前再次校验原宿主与会话代次；走 voice_send 单次动作，不做延迟补发，免得重复发送。
+                    if (currentInputConnection === expectedConnection &&
+                        uiState.value.inputSessionId == expectedSessionId &&
+                        !uiState.value.inputTarget.isInternal) {
+                        schemaController.handleToolbarEditingAction("voice_send")
+                    }
+                }
+            }
         },
         onAmplitudeChanged = { amplitude ->
             voiceAmplitudeState.floatValue = amplitude
@@ -1360,8 +1428,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * 键盘状态在收尾完成时经 onVoiceComplete → [restoreAfterVoiceFinish] 恢复，
      * 期间语音面板保持"正在识别..."显示，避免用户感知到结果被截断。
      * 幂等：收尾已在进行中时重复调用自动跳过。
+     * @param autoSend 松手发送：最终结果写进宿主后自动执行发送（悬浮语音小键盘的「松手发送」）。
      */
-    internal fun endVoiceSession() {
+    internal fun endVoiceSession(autoSend: Boolean = false) {
+        pendingVoiceAutoSend = autoSend
+        // 用户主动收尾：这一轮的临时连续 / 禁用连续语音一起复位（不改设置里的连续语音开关）。
+        clearVoiceContinuousOverride()
         // 已经要求收尾：收尾期间点了发送也不再接着听（连续语音只接被发送打断的那句）。
         if (uiState.value.isVoiceMode || voiceRecordingStarted) voiceEnding = true
         voiceRecognitionHandler.cancelPreStart()
@@ -1370,6 +1442,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** 按住空格说话上滑取消：停麦，撤掉这次已经写进输入框的字，迟到的识别结果也不再写。 */
     internal fun cancelVoiceSession() {
+        pendingVoiceAutoSend = false
         voiceRecognitionHandler.discardSession()
         voiceRecognitionHandler.cancelPreStart()
         restoreAfterVoiceFinish()
@@ -1399,6 +1472,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         voiceFieldHadText = false
         voiceKeyboardDeletionUntilMs = 0L
         voicePillAutoResumed.value = false
+        // 普通锁只禁这一轮：收尾后放回，下一轮仍按设置里的连续语音开关。
+        // 界面上的连续语音覆盖标记也清掉；临时连续还开着、或悬浮条续听已记下时留着，续听那一下还要看它。
+        suppressVoiceContinuousForSession = false
+        if (!voicePillResume.armed && !temporaryVoiceContinuous && uiState.value.spaceVoiceContinuousOverride != null) {
+            uiState.value = uiState.value.copy(spaceVoiceContinuousOverride = null)
+        }
         // 连续语音：听写因发送停下、焦点还在同一个输入框，收尾完就接着听（键盘上、悬浮条上都一样）。
         if (voiceRelistenField != null) scheduleVoiceRelisten()
         // 悬浮条是因为 App 收起键盘才出现的：听写结束就一起收起，回到 App 原来没有键盘的样子。
@@ -1739,6 +1818,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val isLandscape = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
         val isFloatingMode = if (uiState.value.showKeyboardResize) uiState.value.isFloatingMode
             else SettingsPreferences.isFloatingMode(this, isLandscape)
+        val isFloatingVoicePad = if (uiState.value.showKeyboardResize) uiState.value.isFloatingVoicePad
+            else com.kingzcheung.xime.settings.FloatingVoicePadPreferences.isActive(this, isScreenLandscape())
+        if (!isFloatingVoicePad) floatingVoicePadTouchRegions = emptyList()
         val loadedX = SettingsPreferences.getFloatingOffsetX(this, isLandscape)
         val loadedY = SettingsPreferences.getFloatingOffsetY(this, isLandscape, suggestedBottomDp())
         val screenW = resources.configuration.screenWidthDp
@@ -1787,6 +1869,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             toolbarButtons = SettingsPreferences.getToolbarButtons(this),
             menuButtons = SettingsPreferences.getMenuButtons(this),
             isFloatingMode = isFloatingMode,
+            isFloatingVoicePad = isFloatingVoicePad,
             floatingOffsetX = clampedX,
             floatingOffsetY = clampedY,
             floatingRotation = if (rotatedBounds != null) savedRotation else 0f,
@@ -4303,6 +4386,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     recentClipboardItems = recentClipboardItemsState.value,
                                     isVoiceMode = state.isVoiceMode,
                                     voiceSticky = state.voiceSticky,
+                                    voiceContinuousSession = state.voiceContinuousSession,
+                                    spaceVoiceContinuousOverride = state.spaceVoiceContinuousOverride,
                                     voiceBottomActive = state.voiceButtonState.bottomActive,
                                     voiceLeftActive = state.voiceButtonState.leftActive,
                                     voiceRightActive = state.voiceButtonState.rightActive,
@@ -4320,6 +4405,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     inputSessionId = state.inputSessionId,
                                     isAddressField = state.isAddressField,
                                     isFloatingMode = state.isFloatingMode && !handwritingExpanded,
+                                    isFloatingVoicePad = isFloatingVoicePadActive(state),
                                     isHandwritingMode = isHandwritingMode,
                                     // Floating cards remain draggable even when an old size is being protected.
                                     floatingOffsetX = state.floatingOffsetX,
@@ -6757,7 +6843,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                     win.setDimAmount(0f)
                     win.setNavigationBarColor(android.graphics.Color.TRANSPARENT)
-                } else if (state.isFloatingMode) {
+                } else if (state.isFloatingMode || isFloatingVoicePadActive(state)) {
                     win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                     win.setDimAmount(0f)
                     win.setNavigationBarColor(android.graphics.Color.TRANSPARENT)
@@ -7094,6 +7180,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         voiceKeptAlive = !finishingInput && voiceKeepsAliveOnHide()
         if (!voiceKeptAlive) noteVoicePillInterrupted(VoiceSessionEnd.FOCUS_LEAVES)
         cancelVoicePillResume()
+        // 键盘收起：排着的那一次「松手自动发送」作废，免得下次上屏时误发。
+        pendingVoiceAutoSend = false
         if (!voiceKeptAlive) voiceRecognitionHandler.endInputSession()
         // 手写模型轻量，按"用键盘时加载、键盘收起后卸载"管理：输入会话结束
         // （收起键盘/焦点离开）后 [HANDWRITING_RELEASE_DELAY_MS] 内没再弹出才释放，:inference 侧同步卸载模型；
@@ -8149,9 +8237,83 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private var voiceEnding = false
     /** 这段听写是自动续上的：悬浮条写明，免得用户不知道麦克风为什么开着。 */
     private val voicePillAutoResumed = androidx.compose.runtime.mutableStateOf(false)
+    /** 长按右锁 / 悬浮语音小键盘开的连续语音：只这一轮按连续语音，不改设置里的开关。 */
+    private var temporaryVoiceContinuous = false
+    /** 长按左锁（普通语音锁）：这一轮不续听，不论设置里的连续语音开关是否打开。 */
+    private var suppressVoiceContinuousForSession = false
 
-    private fun voicePillResumeEnabled(): Boolean =
-        SettingsPreferences.isSttEnabled(this) && SettingsPreferences.isSttPillResume(this)
+    /** 开始一次新语音会话：清掉上一轮遗留的结束/清空标记，并记下这次说话所在的应用。 */
+    internal fun beginVoiceSessionTracking() {
+        voiceStopRequested = false
+        voiceFieldHadText = false
+        voiceKeyboardDeletionUntilMs = 0L
+        voicePillPackage = currentInputEditorInfo?.packageName
+    }
+
+    /** 这一轮改回跟随设置里的连续语音开关（不清临时连续）。 */
+    internal fun resetVoiceContinuousSessionOverride() {
+        suppressVoiceContinuousForSession = false
+        if (!temporaryVoiceContinuous && uiState.value.spaceVoiceContinuousOverride != null) {
+            uiState.value = uiState.value.copy(spaceVoiceContinuousOverride = null)
+        }
+    }
+
+    /** 按住说话开始：当次为普通语音，不续听。 */
+    internal fun beginSpaceVoiceHold() {
+        suppressVoiceContinuousForSession = false
+        temporaryVoiceContinuous = false
+        if (uiState.value.voiceContinuousSession || uiState.value.spaceVoiceContinuousOverride != false) {
+            uiState.value = uiState.value.copy(
+                voiceContinuousSession = false,
+                spaceVoiceContinuousOverride = false,
+            )
+        }
+    }
+
+    /** 长按左锁（普通语音锁）：这一轮不续听，并把已排好的续听取消。 */
+    internal fun disableVoiceContinuousForSession() {
+        suppressVoiceContinuousForSession = true
+        temporaryVoiceContinuous = false
+        if (uiState.value.voiceContinuousSession || uiState.value.spaceVoiceContinuousOverride != false) {
+            uiState.value = uiState.value.copy(
+                voiceContinuousSession = false,
+                spaceVoiceContinuousOverride = false,
+            )
+        }
+        voicePillResume.disarm()
+        voicePillResumePending = false
+        cancelVoicePillResume()
+    }
+
+    /** 长按右锁 / 悬浮语音小键盘的连续语音：这一轮按连续语音走，不改设置里的开关。 */
+    internal fun enableTemporaryVoiceContinuous() {
+        suppressVoiceContinuousForSession = false
+        temporaryVoiceContinuous = true
+        if (!uiState.value.voiceContinuousSession || uiState.value.spaceVoiceContinuousOverride != true) {
+            uiState.value = uiState.value.copy(
+                voiceContinuousSession = true,
+                spaceVoiceContinuousOverride = true,
+            )
+        }
+    }
+
+    /** 当次临时连续 / 禁用连续语音复位：不改设置里的开关，只清这一轮的会话标记与界面覆盖。 */
+    private fun clearVoiceContinuousOverride() {
+        temporaryVoiceContinuous = false
+        suppressVoiceContinuousForSession = false
+        if (uiState.value.voiceContinuousSession || uiState.value.spaceVoiceContinuousOverride != null) {
+            uiState.value = uiState.value.copy(
+                voiceContinuousSession = false,
+                spaceVoiceContinuousOverride = null,
+            )
+        }
+    }
+
+    private fun voicePillResumeEnabled(): Boolean {
+        if (suppressVoiceContinuousForSession) return false
+        return (SettingsPreferences.isSttEnabled(this) && SettingsPreferences.isSttPillResume(this)) ||
+            temporaryVoiceContinuous
+    }
 
     private fun voicePillResumeFieldAllowed(): Boolean {
         val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
@@ -8193,6 +8355,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** 用户自己停下：不再自动续听。 */
     private fun stopVoicePillResume() {
+        // 用户自己停下（或展开键盘自己打字）：当次的临时连续 / 禁用连续语音一并复位。
+        clearVoiceContinuousOverride()
         voicePillResume.disarm()
         voiceRelistenField = null
         voicePillResumePending = false
@@ -8511,6 +8675,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             hardwarePreeditBounds?.let { outInsets.touchableRegion.op(it, android.graphics.Region.Op.UNION) }
             hardwareCandidateBounds?.let { outInsets.touchableRegion.op(it, android.graphics.Region.Op.UNION) }
             return
+        } else if (isFloatingVoicePadActive(state)) {
+            // 悬浮语音小键盘：窗口全屏透明，只有小键盘自己上报的那几块收触摸，其余点击全部交给宿主应用。
+            outInsets.apply {
+                contentTopInsets = resources.displayMetrics.heightPixels
+                visibleTopInsets = resources.displayMetrics.heightPixels
+                touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                touchableRegion.setEmpty()
+                floatingVoicePadTouchRegions.forEach {
+                    touchableRegion.op(it, android.graphics.Region.Op.UNION)
+                }
+            }
         } else if (state.isFloatingMode) {
             outInsets.apply {
                 contentTopInsets = resources.displayMetrics.heightPixels

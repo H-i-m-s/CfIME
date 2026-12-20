@@ -664,7 +664,7 @@ private fun rememberToolPanelCallbacks(
     }
 }
 
-/** 语音、手写、拆字、日文假名，8 个。 */
+/** 语音、手写、拆字、日文假名，12 个。 */
 @Composable
 private fun rememberInputModeCallbacks(
     service: XimeInputMethodService,
@@ -714,6 +714,28 @@ private fun rememberInputModeCallbacks(
                     android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                 } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
                     // 工具栏独立语音组件，不占用空格或改变键盘页面。
+                    service.resetVoiceContinuousSessionOverride()
+                    service.beginVoiceSessionTracking()
+                    service.feedbackManager.playKeySound("voice_start")
+                    service.uiState.value = service.uiState.value.copy(
+                        isVoiceMode = true,
+                        voiceSticky = true,
+                        voiceButtonState = VoiceButtonState(bottomActive = true),
+                        voiceRecognizedText = ""
+                    )
+                    service.voiceRecordingStarted = true
+                    service.voiceRecognitionHandler.startDelayedPreStart(0)
+                    service.voiceRecognitionHandler.startRecognition()
+                }
+            },
+            onVoiceHoldStart = {
+                // 按住说话开始（空格长按 / 悬浮语音小键盘按住）：当次为普通语音，不续听。
+                val state = service.uiState.value
+                if (!state.isVoiceMode && !state.isSttEnabled) {
+                    android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
+                    service.beginSpaceVoiceHold()
+                    service.beginVoiceSessionTracking()
                     service.feedbackManager.playKeySound("voice_start")
                     service.uiState.value = service.uiState.value.copy(
                         isVoiceMode = true,
@@ -731,10 +753,23 @@ private fun rememberInputModeCallbacks(
                 val state = service.uiState.value
                 if (state.isVoiceMode && state.voiceSticky) service.endVoiceSession()
             },
+            onVoiceHoldEndAutoSend = { autoSend ->
+                // 悬浮语音小键盘按住说话松手：按是否「松手发送」收尾，开了就在上屏后自动发出去。
+                val state = service.uiState.value
+                if (state.isVoiceMode && state.voiceSticky) service.endVoiceSession(autoSend = autoSend)
+            },
             onVoiceHoldCancel = {
                 // 按住空格说话上滑后松手：停麦，这次说的字撤掉，不上屏。
                 val state = service.uiState.value
                 if (state.isVoiceMode && state.voiceSticky) service.cancelVoiceSession()
+            },
+            onVoiceNormalLock = {
+                // 长按左锁：这一轮按普通语音走，不续听（不改设置里的连续语音开关）。
+                service.disableVoiceContinuousForSession()
+            },
+            onVoiceContinuousLock = {
+                // 长按右锁：这一轮按连续语音走（不改设置里的连续语音开关）。
+                service.enableTemporaryVoiceContinuous()
             },
             onJapaneseKanaAction = kana@{ action ->
                 if (service.inputReadiness.ticket() == null) return@kana
@@ -748,7 +783,7 @@ private fun rememberInputModeCallbacks(
     }
 }
 
-/** 悬浮键盘，6 个。 */
+/** 悬浮键盘与悬浮语音小键盘，12 个。 */
 @Composable
 private fun rememberFloatingCallbacks(
     service: XimeInputMethodService,
@@ -794,6 +829,32 @@ private fun rememberFloatingCallbacks(
                 )
             },
             onFloatingModeChange = { enabled -> service.schemaController.toggleFloatingMode(enabled, floatingMinY, persist = !service.uiState.value.showKeyboardResize) },
+            onFloatingVoicePadChange = { enabled -> service.setFloatingVoicePadMode(enabled) },
+            onFloatingVoicePadContinuousToggle = {
+                // 悬浮语音小键盘的连续语音：未在听就开麦（这一轮按连续语音走），在听就收尾。
+                val state = service.uiState.value
+                if (state.isVoiceMode && state.voiceSticky) {
+                    service.endVoiceSession()
+                } else if (!state.isVoiceMode && !state.isSttEnabled) {
+                    android.widget.Toast.makeText(service, "请先在设置中启用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                } else if (!state.isVoiceMode && !service.editorInputPolicy.field.blocksVoice) {
+                    service.enableTemporaryVoiceContinuous()
+                    service.beginVoiceSessionTracking()
+                    service.feedbackManager.playKeySound("voice_start")
+                    service.uiState.value = service.uiState.value.copy(
+                        isVoiceMode = true,
+                        voiceSticky = true,
+                        voiceButtonState = VoiceButtonState(bottomActive = true),
+                        voiceRecognizedText = ""
+                    )
+                    service.voiceRecordingStarted = true
+                    service.voiceRecognitionHandler.startDelayedPreStart(0)
+                    service.voiceRecognitionHandler.startRecognition()
+                }
+            },
+            onFloatingVoicePadTouchRegionsChanged = { rects ->
+                service.updateFloatingVoicePadTouchRegions(rects)
+            },
             onOneHandedToggle = { service.toggleOneHandedMode() },
             onOneHandedSwitchSide = { service.switchOneHandedSide() },
             onOneHandedExpand = { service.expandOneHandedToFullWidth() },

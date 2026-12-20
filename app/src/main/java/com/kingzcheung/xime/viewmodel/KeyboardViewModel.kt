@@ -90,6 +90,10 @@ data class KeyboardUiState(
     val recentClipboardItems: List<ClipboardItem> = emptyList(),
     val isVoiceMode: Boolean = false,
     val voiceSticky: Boolean = false,
+    /** 长按空格右锁触发的当次连续语音（不改持久化设置，主动结束语音后自动复位）。 */
+    val voiceContinuousSession: Boolean = false,
+    /** 长按空格语音或锁定时覆盖菜单/工具栏语音图标显示（null=跟随设置，false=普通语音，true=连续语音）。 */
+    val spaceVoiceContinuousOverride: Boolean? = null,
     val voiceBottomActive: Boolean = false,
     val voiceLeftActive: Boolean = false,
     val voiceRightActive: Boolean = false,
@@ -110,6 +114,8 @@ data class KeyboardUiState(
     val inputSessionId: Long = 0L,
     val isAddressField: Boolean = false,
     val isFloatingMode: Boolean = false,
+    /** 悬浮语音小键盘（语音条 / 单钮球）；独立于 isFloatingMode，退出时原样恢复进入前的固定或悬浮模式。 */
+    val isFloatingVoicePad: Boolean = false,
     val isHandwritingMode: Boolean = false,
     val floatingOffsetX: Int = 0,
     val floatingOffsetY: Int = 0,

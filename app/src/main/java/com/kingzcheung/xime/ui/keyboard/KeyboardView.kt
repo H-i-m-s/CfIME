@@ -1934,6 +1934,12 @@ private class KeyboardViewScene(
  */
 @Composable
 private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: Int) {
+    // 可见键盘上画着语音波形/频谱（候选栏、语音键盘）：在屏期间登记为频谱消费者。
+    // 没有消费者时录音线程跳过每块 FFT，只算音量（见 SpeechRecognitionManager）。
+    DisposableEffect(Unit) {
+        com.kingzcheung.xime.speech.SpeechRecognitionManager.acquireSpectrumConsumer()
+        onDispose { com.kingzcheung.xime.speech.SpeechRecognitionManager.releaseSpectrumConsumer() }
+    }
     // 界面块自己用的派生值。
     // 状态栏按钮走一次完整按键反馈，声音和振动均由用户设置控制。
     val toolbarFeedback = { callbacks.onKeyPressDown?.invoke("toolbar"); Unit }

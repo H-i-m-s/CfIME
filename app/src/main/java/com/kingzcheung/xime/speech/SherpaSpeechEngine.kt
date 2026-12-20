@@ -22,6 +22,8 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
      */
     private val ctcSenseVoice = selection.recognitionLanguage == "zh" && selection.secondDir != null &&
         !SpeechModelCatalog.isJapaneseZipformer(selection.mode) &&
+        // FireRedASR2 的 secondDir 是它自己的模型，没有 SenseVoice 的 onnxruntime 通路。
+        selection.mode != SpeechModelCatalog.FIRERED_ASR2 &&
         // 有流式首遍时也走这条路：二次校正要每帧概率做声音证据（[EvidenceFusion]，speech-arch-1214）。
         (selection.first != null || VoiceWords.forFiles(filesDir).isNotEmpty())
     private var senseVoiceCtc: SenseVoiceCtc? = null
@@ -37,6 +39,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     private var vad: Vad? = null
     private var japaneseVad: Vad? = null // Refinement worker only; capture owns the other VAD.
     private val japanese get() = SpeechModelCatalog.isJapaneseZipformer(selection.mode)
+    private val fireRed get() = selection.mode == SpeechModelCatalog.FIRERED_ASR2
     private val paraformer get() = selection.first?.modelType == "paraformer"
     override val hasRefinement get() = selection.first != null && selection.secondDir != null
     override val isStreaming get() = online != null
@@ -89,7 +92,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
             // do not wait for it: 2026-10-30, sherpa-onnx 1.13.8 on x86, SenseVoice int8 takes 1.2–2.2 s to load.
             if (selection.secondDir != null && selection.finalizerDir == null) {
                 if (japanese) punctuator = createSenseVoice(selection.secondDir)
-                else if (online == null) { if (ctcSenseVoice) ctc() else offline = createSenseVoice(selection.secondDir) }
+                else if (online == null) { if (ctcSenseVoice) ctc() else offline = createOfflinePrimary(selection.secondDir) }
             } else if (selection.finalizerDir != null && online == null && !japanese) {
                 // SenseVoice alone with X-ASR downloaded: X-ASR decodes every Chinese sentence, so it loads now
                 // (instead of SenseVoice) and the first pause does not wait for it.
@@ -238,7 +241,7 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
     /** 阶梯释放后在第一次定稿时重新加载 SenseVoice；日语模型本身就是离线识别器，不在此释放。 */
     private fun refiner(): OfflineRecognizer = offline ?: run {
         check(!japanese)
-        createSenseVoice(checkNotNull(selection.secondDir)).also { offline = it }
+        createOfflinePrimary(checkNotNull(selection.secondDir)).also { offline = it }
     }
     override val refinementLoaded: Boolean get() = japanese || online == null ||
         (if (selection.finalizerDir != null) finalizer != null else selection.secondDir == null || offline != null || senseVoiceCtc != null)
@@ -394,6 +397,23 @@ internal class SherpaSpeechEngine(context: Context, val selection: AsrModelManag
         return RichTranscript(sv.text(ids.toIntArray()), r.lang, r.event,
             Array(ids.size) { sv.tokens[ids[it]] }, times.toFloatArray())
     }
+    /** 单独的离线模型（首遍为空）：SenseVoice 或 FireRedASR2；有流式首遍时第二遍固定是 SenseVoice。 */
+    private fun createOfflinePrimary(dir: File): OfflineRecognizer =
+        if (fireRed) createFireRedAsrCtc(dir) else createSenseVoice(dir)
+
+    /** FireRedASR2 CTC（中英 + 方言）：只有模型和词表，没有语言参数；sherpa-onnx 1.13.8 已带该配置类。 */
+    private fun createFireRedAsrCtc(dir: File) = OfflineRecognizer(
+        config = OfflineRecognizerConfig(
+            modelConfig = OfflineModelConfig(
+                fireRedAsrCtc = OfflineFireRedAsrCtcModelConfig(model = requireFile(dir, "model.int8.onnx")),
+                tokens = requireFile(dir, "tokens.txt"),
+                numThreads = 2,
+                provider = "cpu",
+            ),
+            decodingMethod = "greedy_search",
+        )
+    )
+
     private fun createSenseVoice(dir: File) = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
         senseVoice = OfflineSenseVoiceModelConfig(
             model = requireFile(dir, "model.int8.onnx"), language = selection.recognitionLanguage, useInverseTextNormalization = true),

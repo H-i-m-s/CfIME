@@ -11,6 +11,8 @@ object SpeechModelCatalog {
     const val ZIPFORMER_TWO_PASS = "zipformer-sensevoice"
     const val PARAFORMER = "paraformer-zh-en-int8"
     const val SENSEVOICE = "sensevoice-multilingual-int8"
+    /** 方言增强整句模型：普通话、英文及 20 多种中文方言；没有调度表实测数，只允许手动指定（见 dictationChoices）。 */
+    const val FIRERED_ASR2 = "firered-asr2-ctc-zh-en-int8"
     const val TWO_PASS = "paraformer-sensevoice"
     /** 整句定稿的可选模型：X-ASR 中英 Zipformer（离线、自带标点）；何时代替 SenseVoice 见 [SpeechModelSelection.xasrFinalizes]。 */
     const val XASR = "xasr-zh-en-punct-int8"
@@ -64,6 +66,11 @@ object SpeechModelCatalog {
                     ModelFile("joiner-epoch-99-avg-1.int8.onnx", "", "", 0L),
                     ModelFile("tokens.txt", "", "", 0L),
                 )))),
+        ModelInfo(FIRERED_ASR2, "FireRedASR2 · 方言增强", "支持普通话、英文及 20 多种中文方言，停顿后出字；约 740 MB，建议大内存设备按需下载。", ModelCategory.ASR,
+            versions = listOf(ModelVersion(version = "423be1acfdc5", size = "740.0 MB", files = listOf(
+                ModelFile("model.int8.onnx", "https://huggingface.co/csukuangfj2/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/resolve/423be1acfdc5d8aaa5a485fb6263fe4ea8570b06/model.int8.onnx", "ca3dbabd82170110cc0b343c2890866d449984bc9cd92b9a18371ff80a81bb99", 775861420L),
+                ModelFile("tokens.txt", "https://huggingface.co/csukuangfj2/sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/resolve/423be1acfdc5d8aaa5a485fb6263fe4ea8570b06/tokens.txt", "1bc613de2112d257e61a349c3e72d1b1a9cf19c33d3ca954197ad2171e5ea07b", 79172L),
+            )))),
         ModelInfo("sensevoice-multilingual-int8", "SenseVoice · 多语言", "支持中英日粤韩，停顿后出字；可独立识别，也可为流式模型二次校正。", ModelCategory.ASR,
             versions = listOf(ModelVersion(version = "2365baeacb50", size = "228.5 MB", files = listOf(
                 ModelFile("model.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx", "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51", 239233841L,

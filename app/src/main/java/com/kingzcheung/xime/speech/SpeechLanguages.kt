@@ -11,6 +11,8 @@ object SpeechLanguages {
         SpeechModelCatalog.ZIPFORMER -> language == InputLanguage.CHINESE
         SpeechModelCatalog.ZIPFORMER_JA, SpeechModelCatalog.ZIPFORMER_JA_INT8 -> language == InputLanguage.JAPANESE
         SpeechModelCatalog.PARAFORMER -> language in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH)
+        // CF 没有单独的粤语输入语言，方言都在中文里；模型本身支持普通话、粤语等方言和英文。
+        SpeechModelCatalog.FIRERED_ASR2 -> language in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH)
         SpeechModelCatalog.SENSEVOICE -> language in InputLanguage.speech
         else -> false
     }

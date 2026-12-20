@@ -91,10 +91,10 @@ class KeyboardHandwritingGlideMutexTest {
         assertTrue(now().t9GlideTyping)
         assertTrue(now().keyboardHandwriting)
         // 九键菜单里那个开关也一样（走 flipGesture，不走 shared 函数以外的路）。
-        ToolbarButton.GLIDE.flipGesture(app, now(), nine = true)
+        ToolbarButton.GLIDE.flipGesture(app, nine = true)
         assertFalse(now().t9GlideTyping)
         assertTrue(now().keyboardHandwriting)
-        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app, now())
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app)
         assertFalse(now().keyboardHandwriting)
         assertFalse(now().t9GlideTyping)
     }
@@ -102,26 +102,26 @@ class KeyboardHandwritingGlideMutexTest {
     /** 工具栏、菜单上的开关和设置页改的是同一条规则：按键盘各算各的，同一键盘冲突的让位。 */
     @Test fun toolbarTogglesFollowTheSameRule() {
         bothGlidesOn()
-        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app, now())
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app)
         assertTrue(now().keyboardHandwriting)
         assertFalse(now().glideTyping)
         assertFalse(now().chineseGlideTyping)
 
         // 英文键盘的滑行和中文键盘的手写分属两套键盘规则，互不影响。
-        ToolbarButton.GLIDE.flipGesture(app, now())
+        ToolbarButton.GLIDE.flipGesture(app)
         assertTrue(now().glideTyping)
         assertTrue(now().keyboardHandwriting)
 
         // 中文 26 键上的「滑行输入」和手写抢同一个键盘的拖动，同一键盘上滑行顶掉手写。
         store(now().withKeyboardHandwriting(true))
-        ToolbarButton.GLIDE.flipGesture(app, now(), chinese = true)
+        ToolbarButton.GLIDE.flipGesture(app, chinese = true)
         assertTrue(now().chineseGlideTyping)
         assertFalse(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
         assertTrue(KeySlide.GLIDE in now().keySlides.chineseLetters)
 
         // 九键上的「滑行输入」不动 26 键手写。
         store(now().withKeyboardHandwriting(true))
-        ToolbarButton.GLIDE.flipGesture(app, now(), nine = true)
+        ToolbarButton.GLIDE.flipGesture(app, nine = true)
         assertTrue(now().t9GlideTyping)
         assertTrue(now().keyboardHandwriting)
     }

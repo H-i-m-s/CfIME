@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.keyboard
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -377,6 +378,141 @@ class KeyboardInputPreferencesTest {
         // 恢复一份旧备份：只带旧开关，按旧开关算（滑行和光标冲突，光标关掉；输入角标留着）
         values["glide_typing_v2"] = true
         assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), KeyboardInputPreferences.read(context).keySlides[SlideKeyboard.OTHER_LETTERS])
+    }
+
+    /** 12-19 合入上游后，面板开关要读存着的设置再改：键盘视图那份存盘会把刚改的开关按 key_slide_* 还原。 */
+    @Test fun `toolbar handwriting switch replaces stored chinese glide`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
+        assertTrue(KeyboardInputPreferences.read(context).chineseGlideTyping)
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(context, chinese = true)
+        val after = KeyboardInputPreferences.read(context)
+        assertEquals(true, after.keyboardHandwriting)
+        assertEquals(false, after.chineseGlideTyping)
+        assertTrue(KeySlide.HANDWRITING in after.keySlides.chineseLetters)
+        assertFalse(KeySlide.GLIDE in after.keySlides.chineseLetters)
+        val view = after.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(view))
+        assertFalse(ToolbarButton.GLIDE.gestureOn(view, chinese = true))
+    }
+
+    @Test fun `toolbar glide switch replaces stored keyboard handwriting`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(context, chinese = true)
+        ToolbarButton.GLIDE.flipGesture(context, chinese = true)
+        val after = KeyboardInputPreferences.read(context)
+        assertTrue(after.chineseGlideTyping)
+        assertFalse(after.keyboardHandwriting)
+        assertTrue(KeySlide.GLIDE in after.keySlides.chineseLetters)
+        assertFalse(KeySlide.HANDWRITING in after.keySlides.chineseLetters)
+        val view = after.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        assertTrue(ToolbarButton.GLIDE.gestureOn(view, chinese = true))
+        assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(view))
+    }
+
+    @Test fun `toolbar stroke switch persists and turns off glide and handwriting`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
+        ToolbarButton.STROKE_INPUT.flipGesture(context, chinese = true)
+        val on = KeyboardInputPreferences.read(context)
+        assertTrue(on.strokeInput)
+        assertFalse(on.chineseGlideTyping)
+        assertFalse(on.keyboardHandwriting)
+        assertFalse(KeySlide.GLIDE in on.keySlides.chineseLetters)
+        assertFalse(KeySlide.HANDWRITING in on.keySlides.chineseLetters)
+        val view = on.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        assertTrue(ToolbarButton.STROKE_INPUT.gestureOn(view))
+        ToolbarButton.STROKE_INPUT.flipGesture(context, chinese = true)
+        assertFalse(KeyboardInputPreferences.read(context).strokeInput)
+    }
+
+    @Test fun `settings screen stroke input and handwriting switches persist and exclude each other`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
+        KeyboardInputPreferences.read(context).withStrokeInput(true).save(context)
+        val stroke = KeyboardInputPreferences.read(context)
+        assertTrue(stroke.strokeInput)
+        assertFalse(stroke.chineseGlideTyping)
+        assertFalse(KeySlide.GLIDE in stroke.keySlides.chineseLetters)
+        KeyboardInputPreferences.read(context).withKeyboardHandwriting(true).save(context)
+        val handwriting = KeyboardInputPreferences.read(context)
+        assertTrue(handwriting.keyboardHandwriting)
+        assertFalse(handwriting.strokeInput)
+        assertTrue(KeySlide.HANDWRITING in handwriting.keySlides.chineseLetters)
+    }
+
+    /** 键盘视图副本上改手写，当场就把 keySlides 结算好，存盘不再被旧集合冲掉。 */
+    @Test fun `keyboard view handwriting change updates key slides before save`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
+        val view = KeyboardInputPreferences.read(context)
+            .forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        val updated = view.withKeyboardHandwriting(true)
+        assertTrue(updated.keyboardHandwriting)
+        assertTrue(KeySlide.HANDWRITING in updated.keySlides.chineseLetters)
+        assertFalse(KeySlide.GLIDE in updated.keySlides.chineseLetters)
+        assertEquals(updated.keySlides.legacy(), updated.legacySlideFlags)
+        updated.save(context)
+        val saved = KeyboardInputPreferences.read(context)
+        assertTrue(saved.keyboardHandwriting)
+        assertFalse(saved.chineseGlideTyping)
+        assertTrue(KeySlide.HANDWRITING in saved.keySlides.chineseLetters)
+        assertFalse(KeySlide.GLIDE in saved.keySlides.chineseLetters)
+        assertEquals(saved.keySlides.legacy(), saved.legacySlideFlags)
+
+        // 笔画辅助（键上滑动里的 STROKE）是另一项，开手写不碰它；同时开着英文滑行也一样。
+        KeyboardInputPreferences.read(context).withKeyboardHandwriting(false).save(context)
+        KeyboardInputPreferences.read(context)
+            .toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.STROKE, true)
+            .toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true)
+            .save(context)
+        val strokeView = KeyboardInputPreferences.read(context)
+            .forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        val withStrokeKept = strokeView.withKeyboardHandwriting(true)
+        assertTrue(KeySlide.STROKE in withStrokeKept.keySlides.chineseLetters)
+        assertTrue(withStrokeKept.strokeAssistSlide)
+        assertTrue(withStrokeKept.keyboardHandwriting)
+        withStrokeKept.save(context)
+        val afterStroke = KeyboardInputPreferences.read(context)
+        assertTrue(KeySlide.STROKE in afterStroke.keySlides.chineseLetters)
+        assertTrue(afterStroke.strokeAssistSlide)
+        assertTrue(afterStroke.keyboardHandwriting)
+        assertFalse(afterStroke.glideTyping)
+        assertEquals(afterStroke.keySlides.legacy(), afterStroke.legacySlideFlags)
+    }
+
+    /** 从英文滑行视图上开笔画输入：三个滑行和手写关掉、strokeInput 存得住；笔画辅助不误伤。 */
+    @Test fun `keyboard view stroke change updates key slides before save`() {
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true).save(context)
+        assertTrue(KeyboardInputPreferences.read(context).glideTyping)
+        val view = KeyboardInputPreferences.read(context)
+            .forSlideKeyboard(SlideKeyboard.OTHER_LETTERS).copy(slideView = true)
+        val updated = view.withStrokeInput(true)
+        assertTrue(updated.strokeInput)
+        assertEquals(updated.keySlides.legacy(), updated.legacySlideFlags)
+        updated.save(context)
+        val saved = KeyboardInputPreferences.read(context)
+        assertTrue(saved.strokeInput)
+        assertFalse(saved.glideTyping)
+        assertFalse(saved.chineseGlideTyping)
+        assertFalse(saved.t9GlideTyping)
+        assertFalse(saved.keyboardHandwriting)
+        assertFalse(KeySlide.GLIDE in saved.keySlides.chineseLetters)
+        assertFalse(KeySlide.HANDWRITING in saved.keySlides.chineseLetters)
+        assertEquals(saved.keySlides.legacy(), saved.legacySlideFlags)
+
+        // 开着笔画辅助时再从中文 26 键视图上开笔画输入，STROKE 仍在集合里，不被误清。
+        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.STROKE, true).save(context)
+        val strokeView = KeyboardInputPreferences.read(context)
+            .forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
+        val updatedStroke = strokeView.withStrokeInput(true)
+        assertTrue(KeySlide.STROKE in updatedStroke.keySlides.chineseLetters)
+        assertTrue(updatedStroke.strokeAssistSlide)
+        assertEquals(updatedStroke.keySlides.legacy(), updatedStroke.legacySlideFlags)
+        updatedStroke.save(context)
+        val afterStroke = KeyboardInputPreferences.read(context)
+        assertTrue(afterStroke.strokeInput)
+        assertTrue(KeySlide.STROKE in afterStroke.keySlides.chineseLetters)
+        assertTrue(afterStroke.strokeAssistSlide)
+        assertFalse(KeySlide.GLIDE in afterStroke.keySlides.chineseLetters)
+        assertFalse(KeySlide.HANDWRITING in afterStroke.keySlides.chineseLetters)
+        assertEquals(afterStroke.keySlides.legacy(), afterStroke.legacySlideFlags)
     }
 
     private val context = mock<Context>()

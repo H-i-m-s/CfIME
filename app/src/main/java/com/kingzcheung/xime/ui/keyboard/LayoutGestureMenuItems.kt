@@ -60,19 +60,21 @@ internal fun ToolbarButton.keySlideTarget(chinese: Boolean = false, nine: Boolea
 /**
  * 滑行、拂动、左右选字母：读存着的设置，只改这一个键盘的「键上滑动」（开 = 加上它、冲突的关掉，关 = 拿掉它，一样不剩退回角标），
  * 别的键盘不动，没有锁。
- * 其余开关只改这一项的键，避免用整份偏好覆盖其他设置刚写入的值；本地新加的键盘手写、笔画输入走偏好层共享函数。
+ * 其余开关也读存着的设置再改这一项，不用键盘视图那份（[KeyboardInputPreferences.forSlideKeyboard] 换算过，存盘会把刚改的开关冲掉）；
+ * 本地新加的键盘手写、笔画输入走偏好层共享函数。
  */
-internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false) {
+internal fun ToolbarButton.flipGesture(context: Context, chinese: Boolean = false, nine: Boolean = false) {
     keySlideTarget(chinese, nine)?.let { (keyboard, slide) ->
         val stored = KeyboardInputPreferences.read(context)
         stored.toggleKeySlide(keyboard, slide, slide !in stored.keySlides[keyboard]).save(context)
         return
     }
-    val next = !gestureOn(prefs, chinese, nine)
+    val stored = KeyboardInputPreferences.read(context)
+    val next = !gestureOn(stored, chinese, nine)
     // 手写、笔画输入与 26 键滑行走偏好层那一组共享函数，开关和设置页改的是同一个规则（互斥在这里，不在按钮里）。
     val updated = when {
-        this == ToolbarButton.KEYBOARD_HANDWRITING -> prefs.withKeyboardHandwriting(next)
-        this == ToolbarButton.STROKE_INPUT -> prefs.withStrokeInput(next)
+        this == ToolbarButton.KEYBOARD_HANDWRITING -> stored.withKeyboardHandwriting(next)
+        this == ToolbarButton.STROKE_INPUT -> stored.withStrokeInput(next)
         else -> null
     }
     if (updated != null) {

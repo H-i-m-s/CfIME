@@ -43,7 +43,7 @@ class GestureMenuAndSearchTest {
                     val p = rememberKeyboardInputPreferences()
                     // 与 KeyboardView.quickAction 相同：开关状态取自设置，点一下只改这一项。
                     val actions = listOf(ToolbarButton.T9_FLICK, ToolbarButton.FLICK_DISC).map { b ->
-                        ToolbarAction(ToolbarButtonItem.Builtin(b), active = b.gestureOn(p)) { b.flipGesture(context, p) }
+                        ToolbarAction(ToolbarButtonItem.Builtin(b), active = b.gestureOn(p)) { b.flipGesture(context) }
                     }
                     MenuBar(MenuBarState(isVisible = true, isDarkTheme = false, backgroundColor = Color(0xFFE8EAED)),
                         actions = actions, modifier = Modifier.fillMaxWidth().height(260.dp))

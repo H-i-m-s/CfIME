@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.twotone.MenuBook
 import androidx.compose.material.icons.twotone.AppSettingsAlt
 import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.Backup
+import androidx.compose.material.icons.twotone.CalendarMonth
 import androidx.compose.material.icons.twotone.CloudDownload
 import androidx.compose.material.icons.twotone.ContentPaste
 import androidx.compose.material.icons.twotone.Draw
@@ -75,6 +76,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
+import com.kingzcheung.xime.stats.TypingMonthlyReport
+import com.kingzcheung.xime.stats.TypingMonthlyReportCalculator
+import com.kingzcheung.xime.stats.TypingStats
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +111,9 @@ fun SettingsMainContent(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // 实时监听偏好与自定义皮肤变更，让首页键盘总览始终反映最新配置（摘 Cj 首页 :119-139）。
     var prefRev by remember { mutableIntStateOf(0) }
+    // 每次回到首页（含冷启动与切页返回）自增：月报自动弹窗每次回前台只判断一次。
+    var resumeVisitTick by remember { mutableIntStateOf(0) }
+    var autoMonthlyReportPopup by remember { mutableStateOf<TypingMonthlyReport?>(null) }
     val inputSettings = rememberKeyboardInputPreferences()
     val customStyle = rememberKeyCustomStyleConfig()
     DisposableEffect(context) {
@@ -119,6 +126,7 @@ fun SettingsMainContent(
         // 系统输入法选择框关闭、插拔键盘都不一定触发 resume，停留在本页时定时刷新。
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             prefRev++
+            resumeVisitTick++
             while (true) {
                 entryStatus = readMainEntryStatus(context)
                 kotlinx.coroutines.delay(500)
@@ -138,6 +146,21 @@ fun SettingsMainContent(
     var showReleaseNotesNotice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         showReleaseNotesNotice = withContext(Dispatchers.IO) { com.kingzcheung.xime.update.ReleaseNotes.shouldPromptNow(context) }
+    }
+    // 每月 1 号起第一次回到设置首页时，弹出刚结束的上一个自然月的月报：打字量够且该月没弹过才弹，
+    // 弹过的年月记进偏好（SettingsPreferences.lastMonthlyReportShownYm），同一个月不会再弹。
+    LaunchedEffect(resumeVisitTick) {
+        if (resumeVisitTick <= 0) return@LaunchedEffect
+        val report = withContext(Dispatchers.IO) {
+            if (!TypingStats.isEnabled(context)) return@withContext null
+            TypingMonthlyReportCalculator.autoPopupCandidate(
+                stats = TypingStats.snapshot(context),
+                todayEpochDay = TypingStats.today(),
+                lastAutoShownYearMonthCode = SettingsPreferences.lastMonthlyReportShownYm(context),
+            )
+        } ?: return@LaunchedEffect
+        SettingsPreferences.markMonthlyReportShown(context, report.yearMonthCode)
+        autoMonthlyReportPopup = report
     }
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -319,6 +342,12 @@ fun SettingsMainContent(
                         onClick = onNavigateToSmartPrediction,
                     ),
                     HomeModuleItem(
+                        icon = Icons.TwoTone.CalendarMonth,
+                        title = "打字月报",
+                        subtitle = "月度回顾与分享长图",
+                        onClick = { onNavigateToRoute(SettingsRoutes.TypingMonthlyReport) },
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Draw,
                         title = stringResource(R.string.item_handwriting_title),
                         subtitle = "手写输入与训练",
@@ -397,6 +426,17 @@ fun SettingsMainContent(
                 }
             }
         }
+    }
+
+    autoMonthlyReportPopup?.let { report ->
+        TypingMonthlyReportPopupDialog(
+            report = report,
+            onDismiss = { autoMonthlyReportPopup = null },
+            onOpenFullHistory = {
+                autoMonthlyReportPopup = null
+                onNavigateToRoute(SettingsRoutes.TypingMonthlyReport)
+            },
+        )
     }
 }
 

@@ -129,7 +129,15 @@ fun SettingsScreen(
                 )
             }
         }
-        composable(SettingsRoutes.TypingStats) { TypingStatsScreen { navController.popBackStack() } }
+        composable(SettingsRoutes.TypingStats) {
+            TypingStatsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMonthlyReport = { navController.navigate(SettingsRoutes.TypingMonthlyReport) },
+            )
+        }
+        composable(SettingsRoutes.TypingMonthlyReport) {
+            TypingMonthlyReportScreen(onBack = { navController.popBackStack() })
+        }
         composable(SettingsRoutes.TapFieldPanel) { TapFieldPanelScreen { navController.popBackStack() } }
         composable(SettingsRoutes.HardwareKeyboard) { HardwareKeyboardSettingsContent { navController.popBackStack() } }
         composable("languages") {

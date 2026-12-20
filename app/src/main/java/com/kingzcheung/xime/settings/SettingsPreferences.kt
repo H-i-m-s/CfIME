@@ -2490,6 +2490,22 @@ object SettingsPreferences {
     fun setJapaneseCandidateReadingsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_CANDIDATE_READINGS, enabled).apply()
     }
+
+    /**
+     * 打字月报：最近一次自动弹出或主动查看过的年月（YYYYMM），0 为还没看过。
+     * 键名与 Cj 的同名键一致。
+     */
+    const val KEY_MONTHLY_REPORT_SHOWN_YM = "typing_monthly_report_dismissed_ym"
+
+    fun lastMonthlyReportShownYm(context: Context): Int =
+        getPrefs(context).getInt(KEY_MONTHLY_REPORT_SHOWN_YM, 0)
+
+    /** 只记更晚的年月：看过往后的月份不会被旧月份回写。 */
+    fun markMonthlyReportShown(context: Context, yearMonthCode: Int) {
+        if (yearMonthCode > lastMonthlyReportShownYm(context)) {
+            getPrefs(context).edit().putInt(KEY_MONTHLY_REPORT_SHOWN_YM, yearMonthCode).apply()
+        }
+    }
 }
 
 /**

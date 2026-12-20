@@ -707,6 +707,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 入口在首页「智能」组最后一行（带开关，关了统计也在），标题栏右边的小字只在开着时显示。
         page("打字统计", smart, SettingsRoutes.TypingStats, "统计 字数 打字速度 码长 纠错 按错 首选率 称号 输入统计 统计备份 统计恢复 统计丢了"),
         SettingsSearchEntry("记录打字统计", "$smart › 打字统计", SettingsRoutes.TypingStats, "统计 记录 关闭统计 停止计数 字数 隐私"),
+        page("打字月报", "$smart › 打字统计", SettingsRoutes.TypingMonthlyReport, "月报 月度报告 总结 打字回顾 统计 分享长图"),
     ) +
     listOf(
         // 分区屏（第 4 单设置壳重构）：四个分区整页与分区标签；锚点与 SpatialZoneSettingsScreen 里的标题一致

@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -208,7 +207,11 @@ class HardwareKeyboardSystemRenderTest {
         showPreedit = true
         candidates = listOf("测失策失策失策是", "测试", "侧室", "测视")
         rule.waitForIdle()
-        rule.onNodeWithTag("bar-candidate:0").performTouchInput { longClick() }
+        rule.onNodeWithTag("bar-candidate:0").performTouchInput {
+            down(center)
+            advanceEventTime(1_100L)
+            up()
+        }
         rule.waitForIdle()
         rule.onNodeWithTag("forget-learning-confirm").assertIsDisplayed()
         rule.onNodeWithText("固定首位").assertIsDisplayed()

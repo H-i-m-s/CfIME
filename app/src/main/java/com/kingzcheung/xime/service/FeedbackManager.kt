@@ -54,6 +54,7 @@ class FeedbackManager(private val context: Context) {
         ).also { soundHandler = it }
     }
     private val soundIds = mutableMapOf<String, Int>()
+    private val loadedCustomFileSoundIds = mutableMapOf<String, Int>()
 
     private val vibrator: Vibrator by lazy {
         if (AndroidPlatform.vibratorManager) {
@@ -124,11 +125,47 @@ class FeedbackManager(private val context: Context) {
         const val KEY_SOUND_STYLE = "key_sound_style"
 
         /**
-         * 按键音色：default（原有）或 mahjong（显示名「Rain75 紫薇轴」，用户实录）；只影响普通键、空格、回车、删除。
-         * 未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或旧值的软键盘保持原音。
+         * 按键音色：default（原有）、mahjong（显示名「Rain75 紫薇轴」，用户实录）或 custom（用户自定义导入音频）。
+         * 只影响普通键、空格、回车、删除。未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或自定义时优先使用。
          */
-        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String =
-            if (hardware || stored == null || stored == "mahjong") "mahjong" else "default"
+        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String = when {
+            stored == com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM ->
+                com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM
+            hardware || stored == null || stored == "mahjong" -> "mahjong"
+            else -> "default"
+        }
+
+        /**
+         * 根据全局音色 [style] 与按键标识选择最终要播放的 SoundPool 音频 ID：
+         * - 内置音色（Rain75 紫薇轴 / 经典音色）：纯粹播放内置音色，不被自定义方案包中的单键音效拦截；
+         * - 自定义音效（STYLE_CUSTOM）：优先单键独立音效 custom_key:<normKey>，其次功能角色单键音效
+         *   custom_key:<keyType>（使剪贴板上屏的 "enter" 与实体键回车/空格/删除自动同步工作室单键音效），
+         *   再回退旧槽位 custom:<keyType> -> 全局默认 custom:standard -> 内置兜底。
+         */
+        internal fun selectSoundId(
+            soundIds: Map<String, Int>,
+            style: String,
+            keyType: String,
+            normKey: String?,
+        ): Int? {
+            if (style != com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM) {
+                return soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"]
+            }
+            val perKeySoundId = normKey?.takeIf { it.isNotEmpty() }?.let { k ->
+                soundIds["custom_key:$k"]
+                    ?: if (k.length == 1 && k[0] in '0'..'9') soundIds["custom_key:numrow_$k"] else null
+            }
+            val roleKeySoundId = if (keyType == "enter" || keyType == "space" || keyType == "delete") {
+                soundIds["custom_key:$keyType"]
+            } else null
+            return perKeySoundId
+                ?: roleKeySoundId
+                ?: soundIds["custom:$keyType"]
+                ?: soundIds["custom:standard"]
+                ?: soundIds["mahjong:$keyType"]
+                ?: soundIds[keyType]
+                ?: soundIds["standard"]
+        }
 
         /** 不支持点击触感的普通马达上，按键震动时长：短于约 30 ms 时转子马达基本震不起来。 */
         fun plainMotorDurationMs(longPress: Boolean, light: Boolean): Long = when {
@@ -298,6 +335,19 @@ class FeedbackManager(private val context: Context) {
         fun soundUsage(capturable: Boolean): Int =
             if (capturable) AudioAttributes.USAGE_GAME else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
 
+        /** 统一构造按键音 AudioAttributes：关闭录屏包含按键音时显式声明 ALLOW_CAPTURE_BY_NONE，阻止支持标准协议的系统录屏抓取。 */
+        fun buildSoundAudioAttributes(capturable: Boolean): AudioAttributes {
+            val builder = AudioAttributes.Builder()
+                .setUsage(soundUsage(capturable))
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                builder.setAllowedCapturePolicy(
+                    if (capturable) AudioAttributes.ALLOW_CAPTURE_BY_ALL else AudioAttributes.ALLOW_CAPTURE_BY_NONE
+                )
+            }
+            return builder.build()
+        }
+
         /** 游戏类声音不会被系统静音，静音/振动模式下由我们自己不出声，保持与提示音一致。 */
         fun mutedByRinger(capturable: Boolean, ringerMode: Int): Boolean =
             capturable && ringerMode != AudioManager.RINGER_MODE_NORMAL
@@ -358,7 +408,7 @@ class FeedbackManager(private val context: Context) {
                 "level=$pressLevel/$longPressLevel"
         )
         soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
-        initSoundPool()
+        initSoundPool(loadCustomAsync = true)
         loadSettings()
         com.kingzcheung.xime.util.FileLogger.i("FeedbackManager") {
             val click = if (AndroidPlatform.hapticQuery) vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) else null
@@ -389,29 +439,60 @@ class FeedbackManager(private val context: Context) {
         feedbackScope.cancel()
     }
 
-    private fun initSoundPool() {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(soundUsage(soundCapturable))
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        soundPool = SoundPool.Builder()
-            .setMaxStreams(4)
+    private fun initSoundPool(loadCustomAsync: Boolean = false) {
+        val attrs = buildSoundAudioAttributes(soundCapturable)
+        val pool = SoundPool.Builder()
+            .setMaxStreams(8)
             .setAudioAttributes(attrs)
             .build()
+        soundPool = pool
 
-        soundPool?.let { pool ->
-            soundIds["standard"] = pool.load(context, R.raw.kb_key_standard, 1)
-            soundIds["delete"] = pool.load(context, R.raw.kb_key_delete, 1)
-            soundIds["space"] = pool.load(context, R.raw.kb_key_space, 1)
-            soundIds["enter"] = pool.load(context, R.raw.kb_key_enter, 1)
-            // Rain75 音色预加载（每个仅十几 KB），切换和实体键盘首键都不用等解码。
-            soundIds["mahjong:standard"] = pool.load(context, R.raw.kb_rec_normal, 1)
-            soundIds["mahjong:delete"] = pool.load(context, R.raw.kb_rec_backspace, 1)
-            soundIds["mahjong:space"] = pool.load(context, R.raw.kb_rec_space, 1)
-            soundIds["mahjong:enter"] = pool.load(context, R.raw.kb_rec_enter, 1)
-            soundIds["voice_start"] = pool.load(context, R.raw.kb_voice_start, 1)
-            soundIds["voice_end"] = pool.load(context, R.raw.kb_voice_end, 1)
-            soundIds["handwriting_erase"] = pool.load(context, R.raw.kb_handwriting_erase, 1)
+        soundIds["standard"] = pool.load(context, R.raw.kb_key_standard, 1)
+        soundIds["delete"] = pool.load(context, R.raw.kb_key_delete, 1)
+        soundIds["space"] = pool.load(context, R.raw.kb_key_space, 1)
+        soundIds["enter"] = pool.load(context, R.raw.kb_key_enter, 1)
+        // Rain75 音色预加载（每个仅十几 KB），切换和实体键盘首键都不用等解码。
+        soundIds["mahjong:standard"] = pool.load(context, R.raw.kb_rec_normal, 1)
+        soundIds["mahjong:delete"] = pool.load(context, R.raw.kb_rec_backspace, 1)
+        soundIds["mahjong:space"] = pool.load(context, R.raw.kb_rec_space, 1)
+        soundIds["mahjong:enter"] = pool.load(context, R.raw.kb_rec_enter, 1)
+        soundIds["voice_start"] = pool.load(context, R.raw.kb_voice_start, 1)
+        soundIds["voice_end"] = pool.load(context, R.raw.kb_voice_end, 1)
+        soundIds["handwriting_erase"] = pool.load(context, R.raw.kb_handwriting_erase, 1)
+        if (loadCustomAsync) {
+            soundHandler().post {
+                if (soundPool === pool) loadCustomSoundsLocked(pool)
+            }
+        } else {
+            loadCustomSoundsLocked(pool)
+        }
+    }
+
+    /** 加载用户自定义按键音效（通用槽位 + 全按键独立音效），同文件去重仅解码一次，只在声音线程调用。 */
+    private fun loadCustomSoundsLocked(pool: SoundPool) {
+        val customKeys = soundIds.keys.filter { it.startsWith("custom:") || it.startsWith("custom_key:") }.toList()
+        customKeys.forEach { soundIds.remove(it) }
+        loadedCustomFileSoundIds.values.distinct().forEach { id ->
+            runCatching { pool.unload(id) }
+        }
+        loadedCustomFileSoundIds.clear()
+
+        fun loadFileDedup(file: java.io.File): Int {
+            val path = file.absolutePath
+            loadedCustomFileSoundIds[path]?.let { return it }
+            val loaded = runCatching { pool.load(path, 1) }.getOrDefault(0)
+            if (loaded > 0) loadedCustomFileSoundIds[path] = loaded
+            return loaded
+        }
+
+        val snapshot = com.kingzcheung.xime.settings.CustomKeySoundManager.resolveActivePackAudioSnapshot(context)
+        for ((slot, file) in snapshot.slots) {
+            val id = loadFileDedup(file)
+            if (id > 0) soundIds["custom:${slot.key}"] = id
+        }
+        for ((normKey, file) in snapshot.keySounds) {
+            val id = loadFileDedup(file)
+            if (id > 0) soundIds["custom_key:$normKey"] = id
         }
     }
 
@@ -448,6 +529,11 @@ class FeedbackManager(private val context: Context) {
                 "sound_enabled" -> soundEnabled = SettingsPreferences.isSoundEnabled(context)
                 "sound_volume" -> soundVolume = SettingsPreferences.getSoundVolume(context)
                 KEY_SOUND_STYLE -> keySoundStyle = readKeySoundStyle()
+                com.kingzcheung.xime.settings.CustomKeySoundManager.KEY_CUSTOM_SOUND_REVISION -> {
+                    soundHandler().post {
+                        soundPool?.let { pool -> loadCustomSoundsLocked(pool) }
+                    }
+                }
                 KEY_SOUND_CAPTURABLE -> {
                     val capturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
                     if (capturable != soundCapturable) {
@@ -457,6 +543,7 @@ class FeedbackManager(private val context: Context) {
                         soundHandler().post {
                             soundPool?.release()
                             soundIds.clear()
+                            loadedCustomFileSoundIds.clear()
                             initSoundPool()
                         }
                     }
@@ -476,7 +563,7 @@ class FeedbackManager(private val context: Context) {
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun playKeySound(keyType: String = "standard", hardware: Boolean = false) {
+    fun playKeySound(keyType: String = "standard", hardware: Boolean = false, keyId: String? = null) {
         if (!soundEnabled) return
         if (soundPool == null) return
         val style = resolveKeySoundStyle(keySoundStyle, hardware)
@@ -488,7 +575,10 @@ class FeedbackManager(private val context: Context) {
             if (soundIsStale(postedAt, android.os.SystemClock.uptimeMillis())) return@post
             if (capturable && runCatching { mutedForCapture(context, true) }.getOrDefault(false)) return@post
             val pool = soundPool ?: return@post
-            val soundId = soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"] ?: return@post
+            val normKey = keyId?.takeIf { it.isNotBlank() }?.let {
+                com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId(it)
+            }
+            val soundId = selectSoundId(soundIds, style, keyType, normKey) ?: return@post
             // 长按删除每 30 ms 连发一次：新的一下切断上一下删除音，避免多层叠成刺耳的嗡声。
             if (chokesPrevious(keyType)) lastDeleteStream.takeIf { it != 0 }?.let { pool.stop(it) }
             val stream = pool.play(soundId, volume, volume, 1, 0, 1.0f)
@@ -656,7 +746,7 @@ class FeedbackManager(private val context: Context) {
 
     fun performKeyPressEffect(keyType: String = "toolbar", view: View) {
         val type = KeyFeedbackType.fromKey(keyType)
-        playKeySound(type.sound)
+        playKeySound(type.sound, keyId = keyType)
         hapticFeedback(view, type = type)
     }
 
@@ -668,7 +758,7 @@ class FeedbackManager(private val context: Context) {
         deleteTargetEmpty: () -> Boolean = { false }) {
         val type = KeyFeedbackType.fromKey(key)
         if (type != KeyFeedbackType.DELETE) {
-            playKeySound(type.sound)
+            playKeySound(type.sound, keyId = key)
             hapticFeedback(view, type = type)
             return
         }
@@ -679,7 +769,7 @@ class FeedbackManager(private val context: Context) {
         // 前面没东西可删时，连删的重复不再给反馈：按住空输入框一直震，会让人以为还有隐藏字符没删干净。
         // 首次按下（不是连删）照旧反馈，那是「这个键我按到了」的回执。
         if (repeat && deleteTargetEmpty()) return
-        playKeySound(type.sound)
+        playKeySound(type.sound, keyId = key)
         val customLong = if (hapticMode == HapticMode.Enabled) longPressDuration else 0L
         if (repeat && !deleteRepeatHapticDue(nowUptime, lastDeleteHapticUptime, deleteRepeatHapticGapMs(speed, customLong))) return
         lastDeleteHapticUptime = nowUptime

@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.platform.HapticTune
 import com.kingzcheung.xime.viewmodel.KeyEffectSettingsViewModel
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,7 +99,7 @@ fun KeyEffectSettingsContent(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
                         // 按键音色：和音量一样是按键音的从属行，按键音关掉时一起隐藏；写入即时生效（FeedbackManager 监听这个键）。
-                        KeySoundStyleSetting()
+                        KeySoundStyleSetting(onOpenSingleKeySound = null)
                         HorizontalDivider(
                             modifier = Modifier.padding(start = 16.dp),
                             thickness = 0.5.dp,
@@ -638,30 +639,49 @@ private fun KeySoundCapturableSetting() {
         Switch(checked = capturable, onCheckedChange = null)
     }
 }
-
-/** 按键音色二选一，沿用原有的 default / mahjong 存储值。 */
+/** 按键音色选择：Rain75 紫薇轴、经典音色或自定义导入音效。 */
 @Composable
-private fun KeySoundStyleSetting() {
+internal fun KeySoundStyleSetting(
+    embedded: Boolean = false,
+    onOpenSingleKeySound: (() -> Unit)? = null,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
     val key = com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_STYLE
-    // 以前选过已删的「清脆」（crisp）按默认显示，和 FeedbackManager 的处理一致。
+    // 以前选过已删的「清脆」（crisp）按默认显示，和 FeedbackManager 的处理一致；订阅偏好变化，其他页面切换时同步刷新。
     var style by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf(com.kingzcheung.xime.service.FeedbackManager.resolveKeySoundStyle(
             prefs.getString(key, null), hardware = false))
     }
-    Column(modifier = Modifier.settingsSearchAnchor("按键音色").padding(16.dp)) {
+    androidx.compose.runtime.DisposableEffect(prefs, key) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
+            if (changedKey == key) {
+                style = com.kingzcheung.xime.service.FeedbackManager.resolveKeySoundStyle(
+                    prefs.getString(key, null), hardware = false)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    Column(
+        modifier = Modifier
+            .settingsSearchAnchor("按键音色")
+            .then(if (embedded) Modifier else Modifier.padding(16.dp)),
+    ) {
         Text(text = "按键音色", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-        Text(text = "选好立即生效", style = MaterialTheme.typography.bodySmall,
+        Text(text = "换一种整体按键音色，或管理自定义音效方案包；单键独立音效仅在选中「自定义音效」时生效", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.height(8.dp))
         val rowHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
-            // 标题按两行算：「Rain75 紫薇轴」在窄屏要换行才放得下。
             HAPTIC_CARD_TEXT_HEIGHT.toDp() + MaterialTheme.typography.bodyMedium.lineHeight.toDp() * 2
         } + 4.dp + 32.dp + 6.dp + 4.dp
         Row(modifier = Modifier.fillMaxWidth().height(maxOf(104.dp, rowHeight)),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Triple("mahjong", "Rain75 紫薇轴", "▣" to "默认 · 线性轴"), Triple("default", "经典音色", "♪" to "屏幕键盘原音")).forEach { (value, label, art) ->
+            listOf(
+                Triple("mahjong", "Rain75 紫薇轴", "▣" to "默认线性轴"),
+                Triple("default", "经典音色", "♪" to "屏幕原音"),
+                Triple(com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM, "自定义音效", "♫" to "音效方案包"),
+            ).forEach { (value, label, art) ->
                 IllustratedChoiceCard(label, style == value, onClick = {
                     style = value
                     prefs.edit().putString(key, value).apply()
@@ -671,6 +691,504 @@ private fun KeySoundStyleSetting() {
                     Spacer(Modifier.height(4.dp))
                     Text(art.second, fontSize = 12.sp, lineHeight = 16.sp, color = primary, maxLines = 1)
                 }
+            }
+        }
+        if (style == com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM) {
+            Spacer(modifier = Modifier.height(12.dp))
+            CustomKeySoundSettingsPanel(onOpenSingleKeySound = onOpenSingleKeySound)
+        }
+    }
+}
+
+internal fun previewCustomSoundFile(context: android.content.Context, file: java.io.File?) {
+    if (file == null || !file.exists()) {
+        android.widget.Toast.makeText(context, "未找到可试听的音频文件", android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
+    val vol = (com.kingzcheung.xime.settings.SettingsPreferences.getSoundVolume(context) / 100f).coerceIn(0.15f, 1f)
+    runCatching {
+        val mp = android.media.MediaPlayer()
+        mp.setAudioAttributes(com.kingzcheung.xime.service.FeedbackManager.buildSoundAudioAttributes(capturable = false))
+        mp.setDataSource(file.absolutePath)
+        mp.setVolume(vol, vol)
+        mp.setOnCompletionListener { runCatching { it.release() } }
+        mp.setOnErrorListener { player, _, _ -> runCatching { player.release() }; true }
+        mp.prepare()
+        mp.start()
+    }.onFailure {
+        android.widget.Toast.makeText(context, "试听失败：${it.message ?: "音频无法解码"}", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+internal fun CustomKeySoundSettingsPanel(
+    onOpenSingleKeySound: (() -> Unit)? = null,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var rev by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val packs = androidx.compose.runtime.remember(rev) {
+        com.kingzcheung.xime.settings.CustomKeySoundManager.listPacks(context)
+    }
+    val activePackId = androidx.compose.runtime.remember(rev) {
+        com.kingzcheung.xime.settings.CustomKeySoundManager.activePackId(context)
+    }
+    val activePack = packs.firstOrNull { it.id == activePackId } ?: packs.firstOrNull()
+    val slots = activePack?.slots.orEmpty()
+    val keySounds = activePack?.keySounds.orEmpty()
+    val standardInfo = slots[com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD]
+    var busy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showSaveDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var saveAsClone by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+    var renamingPack by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.kingzcheung.xime.settings.CustomKeySoundPack?>(null)
+    }
+    var deletingPack by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.kingzcheung.xime.settings.CustomKeySoundPack?>(null)
+    }
+    var packNameInput by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+
+    val defaultAudioLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = runCatching {
+                com.kingzcheung.xime.settings.CustomKeySoundManager.importFromUri(
+                    context,
+                    com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD,
+                    uri,
+                )
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                busy = false
+                res.onSuccess { info ->
+                    rev++
+                    android.widget.Toast.makeText(
+                        context,
+                        "已导入默认通用按键音：${info.displayName}",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.message ?: "导入音频失败",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val zipPackLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = runCatching {
+                com.kingzcheung.xime.settings.CustomKeySoundManager.importPackZipFromUri(context, uri)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                busy = false
+                res.onSuccess { pack ->
+                    rev++
+                    val parts = buildList {
+                        if (pack.importedSlots.isNotEmpty()) {
+                            add(pack.importedSlots.joinToString("、") { it.label })
+                        }
+                        if (pack.importedKeyCount > 0) {
+                            add("${pack.importedKeyCount} 个单键音效")
+                        }
+                    }.joinToString("，")
+                    val warn = if (pack.skippedReasons.isNotEmpty()) "（另有 ${pack.skippedReasons.size} 项音频缺失或校验未通过已跳过）" else ""
+                    val title = pack.packName.ifBlank { "音效包" }
+                    android.widget.Toast.makeText(
+                        context,
+                        "已保存并启用「$title」：$parts$warn",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.message ?: "导入音效包失败",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    val zipExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = runCatching {
+                com.kingzcheung.xime.settings.CustomKeySoundManager.exportActivePackZipToUri(context, uri)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                busy = false
+                res.onSuccess { count ->
+                    android.widget.Toast.makeText(
+                        context,
+                        "已导出当前音效方案（共 $count 项配置）",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.message ?: "导出音效包失败",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    if (showSaveDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text(if (saveAsClone) "另存为新音效方案" else "新建空白音效方案") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = packNameInput,
+                    onValueChange = { packNameInput = it.take(32) },
+                    singleLine = true,
+                    label = { Text("方案名称") },
+                    placeholder = { Text("例如：青轴 / 麻将音 / 轻柔") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val name = packNameInput.trim().ifBlank { "自定义音效" }
+                        val saved = if (saveAsClone) {
+                            com.kingzcheung.xime.settings.CustomKeySoundManager.saveActiveAsNewPack(context, name)
+                        } else {
+                            com.kingzcheung.xime.settings.CustomKeySoundManager.createPack(context, name, activate = true)
+                        }
+                        showSaveDialog = false
+                        rev++
+                        android.widget.Toast.makeText(context, "已保存并切换至「${saved.name}」", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showSaveDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    val targetRename = renamingPack
+    if (targetRename != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renamingPack = null },
+            title = { Text("重命名音效方案") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = packNameInput,
+                    onValueChange = { packNameInput = it.take(32) },
+                    singleLine = true,
+                    label = { Text("新名称") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val next = packNameInput.trim()
+                        if (next.isNotEmpty()) {
+                            com.kingzcheung.xime.settings.CustomKeySoundManager.renamePack(context, targetRename.id, next)
+                            rev++
+                        }
+                        renamingPack = null
+                    },
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { renamingPack = null }) { Text("取消") }
+            },
+        )
+    }
+
+    val targetDelete = deletingPack
+    if (targetDelete != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deletingPack = null },
+            title = { Text("删除音效方案") },
+            text = { Text("确定删除「${targetDelete.name}」及其音频文件吗？此操作不可撤销。") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        com.kingzcheung.xime.settings.CustomKeySoundManager.deletePack(context, targetDelete.id)
+                        deletingPack = null
+                        rev++
+                        android.widget.Toast.makeText(context, "已删除「${targetDelete.name}」", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deletingPack = null }) { Text("取消") }
+            },
+        )
+    }
+
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onOpenSingleKeySound != null) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "单键独立音效已迁移至「按键」标签页",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "在这里负责整套音效方案的导入导出、新建切换与默认通用音设置；如需给任意单个按键（字母、空格、回车、删除、符号等）单独配音或用格式刷批量复制，请前往「按键 -> 选中按键 -> 单键音效」。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onOpenSingleKeySound,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Text("前往设置单键音效", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "自定义音效包与格式规范",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = com.kingzcheung.xime.settings.CustomKeySoundManager.FORMAT_REQUIREMENT_TEXT,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                androidx.compose.material3.OutlinedButton(
+                    enabled = !busy,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    onClick = {
+                        zipPackLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                    },
+                ) {
+                    Text("导入音效包 (.zip)", fontSize = 12.sp)
+                }
+                androidx.compose.material3.OutlinedButton(
+                    enabled = !busy && activePack != null && activePack.totalConfiguredCount > 0,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    onClick = {
+                        val safeName = (activePack?.name ?: "自定义音效").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        zipExportLauncher.launch("${safeName}.zip")
+                    },
+                ) {
+                    Text("导出音效包 (.zip)", fontSize = 12.sp)
+                }
+                androidx.compose.material3.OutlinedButton(
+                    enabled = !busy,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    onClick = {
+                        saveAsClone = activePack != null && activePack.totalConfiguredCount > 0
+                        packNameInput = if (saveAsClone && activePack != null) "${activePack.name} 副本" else "新音效方案"
+                        showSaveDialog = true
+                    },
+                ) {
+                    Text(if (activePack != null && activePack.totalConfiguredCount > 0) "另存为方案" else "新建方案", fontSize = 12.sp)
+                }
+            }
+
+            if (packs.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Text(
+                    text = "已保存的音效方案（${packs.size}）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (pack in packs) {
+                        val selected = pack.id == activePack?.id
+                        val summaryParts = buildList {
+                            if (pack.slots.isNotEmpty()) {
+                                add("全局 ${pack.slots.size} 项")
+                            }
+                            if (pack.keySounds.isNotEmpty()) {
+                                add("单键 ${pack.keySounds.size} 键")
+                            }
+                        }
+                        val slotSummary = if (summaryParts.isEmpty()) "未配置音频" else summaryParts.joinToString(" / ")
+                        androidx.compose.material3.Surface(
+                            onClick = {
+                                if (com.kingzcheung.xime.settings.CustomKeySoundManager.selectPack(context, pack.id)) {
+                                    rev++
+                                }
+                            },
+                            enabled = !busy && !selected,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                    Text(
+                                        text = if (selected) "${pack.name}（使用中）" else pack.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = slotSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.TextButton(
+                                        enabled = !busy,
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        onClick = {
+                                            packNameInput = pack.name
+                                            renamingPack = pack
+                                        },
+                                    ) { Text("改名", fontSize = 12.sp) }
+                                    androidx.compose.material3.TextButton(
+                                        enabled = !busy,
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        onClick = { deletingPack = pack },
+                                    ) { Text("删除", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (activePack != null) "当前方案默认音：${activePack.name}" else "默认通用按键音",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (activePack != null && activePack.totalConfiguredCount > 0) {
+                    androidx.compose.material3.TextButton(
+                        enabled = !busy,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        onClick = {
+                            com.kingzcheung.xime.settings.CustomKeySoundManager.clearActivePackSlots(context)
+                            rev++
+                            android.widget.Toast.makeText(context, "已清空当前方案全部音效（未配置时回退内置音色）", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Text("清空当前方案", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    val detail = if (standardInfo != null) {
+                        val kb = ((standardInfo.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)
+                        val dur = standardInfo.durationMs?.let { " / ${it}ms" }.orEmpty()
+                        "${standardInfo.displayName} (${kb}KB$dur)"
+                    } else {
+                        "剪贴板、工具栏、候选栏及未单独设置按键的默认兜底音色（剪贴板上屏优先跟随回车键单键音效）"
+                    }
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (standardInfo != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (standardInfo != null) {
+                        androidx.compose.material3.TextButton(
+                            enabled = !busy,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            onClick = {
+                                previewCustomSoundFile(
+                                    context,
+                                    com.kingzcheung.xime.settings.CustomKeySoundManager.resolveSlotFile(
+                                        context,
+                                        com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD,
+                                    ),
+                                )
+                            },
+                        ) { Text("试听", fontSize = 12.sp) }
+                        androidx.compose.material3.TextButton(
+                            enabled = !busy,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            onClick = {
+                                com.kingzcheung.xime.settings.CustomKeySoundManager.clearSlot(
+                                    context,
+                                    com.kingzcheung.xime.settings.CustomKeySoundSlot.STANDARD,
+                                )
+                                rev++
+                            },
+                        ) { Text("清除", fontSize = 12.sp) }
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        enabled = !busy,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        onClick = {
+                            defaultAudioLauncher.launch(com.kingzcheung.xime.settings.CustomKeySoundManager.SUPPORTED_MIME_TYPES)
+                        },
+                    ) { Text(if (standardInfo != null) "更换" else "选择", fontSize = 12.sp) }
+                }
+            }
+            if (keySounds.isNotEmpty()) {
+                Text(
+                    text = "当前方案已配置 ${keySounds.size} 个单键独立音效，导出 ZIP 时将一并打包。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

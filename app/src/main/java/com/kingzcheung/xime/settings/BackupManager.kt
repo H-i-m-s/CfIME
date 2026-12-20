@@ -73,8 +73,11 @@ object BackupManager {
 
     private const val MAX_ARCHIVE_BYTES = 256L * 1024 * 1024
 
-    /** 随备份往返回收的 filesDir 子目录：视觉工坊的皮肤图片（studio_skins）、自定义字体（studio_fonts）与本地皮肤保存位（studio_saved_skins）均在此列。 */
-    private val BACKUP_SUBDIRS = setOf("learning-profiles", "handwriting_templates", "handwriting_training", "studio_skins", "studio_fonts", "studio_saved_skins")
+    /** 随备份往返回收的 filesDir 子目录：视觉工坊的皮肤图片（studio_skins）、自定义字体（studio_fonts）、本地皮肤保存位（studio_saved_skins）与自定义按键音效方案包（custom_key_sounds）均在此列。 */
+    private val BACKUP_SUBDIRS = setOf(
+        "learning-profiles", "handwriting_templates", "handwriting_training",
+        "custom_key_sounds", "studio_skins", "studio_fonts", "studio_saved_skins",
+    )
 
     private val HANDWRITING_FILES = setOf(
         "handwriting_templates/latin.json", "handwriting_templates/kana_och.json", "handwriting_training/samples.jsonl")
@@ -102,6 +105,8 @@ object BackupManager {
         relative.startsWith("studio_fonts/") && relative.count { it == '/' } == 1 -> true
         // 本地皮肤保存位：slot_<id>.zip 与同名 .meta.json（只收目录下一层）
         relative.startsWith("studio_saved_skins/") && relative.count { it == '/' } == 1 -> true
+        // 自定义按键音效方案包：custom_key_sounds/packs/<id>/<file>
+        relative.startsWith("custom_key_sounds/packs/") && relative.count { it == '/' } == 3 -> true
         relative == "user_ngram_cache.json" -> personal
         relative.startsWith("learning-profiles/") && relative.endsWith(".json") &&
             relative.count { it == '/' } == 1 -> personal
@@ -230,7 +235,12 @@ object BackupManager {
             }
         }
         filesDir.walkTopDown()
-            .onEnter { it == filesDir || (it.parentFile == filesDir && it.name in BACKUP_SUBDIRS) }
+            .onEnter { dir ->
+                dir == filesDir ||
+                    (dir.parentFile == filesDir && dir.name in BACKUP_SUBDIRS) ||
+                    (dir.parentFile?.name == "custom_key_sounds" && dir.name == "packs") ||
+                    (dir.parentFile?.name == "packs" && dir.parentFile?.parentFile?.name == "custom_key_sounds")
+            }
             .filter { it.isFile }
             .forEach { file ->
                 val relative = file.relativeTo(filesDir).path.replace('\\', '/')
@@ -294,6 +304,8 @@ object BackupManager {
         val strippedSettings = stripDeviceState(prefsToJson(settingsPrefs))
         val settings = if (includePersonal) strippedSettings else stripPersonalLearningPrefs(strippedSettings)
         val keySnapshot = KeySettingsBackup.canSnapshotInArchive(settings)
+        // 导出前触发一次自定义音效方案读取，保证套用当前方案的音频与索引一致。
+        runCatching { CustomKeySoundManager.listPacks(context) }
         val files = localBackupFiles(context.filesDir, includePersonal)
         ZipOutputStream(output).use { zos ->
             fun put(name: String, bytes: ByteArray) {
@@ -496,6 +508,8 @@ object BackupManager {
                 forceReload = true,
             )
         }.onFailure { Log.w(TAG, "reload studio fonts failed", it) }
+        runCatching { CustomKeySoundManager.bumpRevision(context) }
+            .onFailure { Log.w(TAG, "bump custom key sound revision failed", it) }
     }
 
     /** 剪贴板记录、打字统计合并进来，已有的不重复；这一步失败不算恢复失败。只在恢复成功后做（合并的记录退不回去）。 */

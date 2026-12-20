@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,11 +12,13 @@ import org.junit.Test
 class DeleteSwipeMappingTest {
     @Test
     fun upSwipeClearsOnlyWhenTheDeleteKeyIsReversed() {
-        // 「反转上下滑方向」和「删除键单独反向」合出来的结论就是「上滑清空」。
-        assertTrue("上滑清空时 deleteSwipeReversed 为真",
+        // 12-18 起删除键方向只看「删除键单独反向」，不再跟「反转上下滑方向」合起来算。
+        assertFalse("只开反转上下滑方向，删除键照旧上滑撤回",
             KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true)).deleteSwipeReversed)
-        assertTrue("两个开关一起打开又回到上滑撤回，所以这里不为真",
-            !KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)).deleteSwipeReversed)
+        assertTrue("打开删除键单独反向，上滑清空",
+            KeyboardInputPreferences(deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)).deleteSwipeReversed)
+        assertTrue("两个都开，删除键仍只看单独反向",
+            KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = true), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = true)).deleteSwipeReversed)
     }
 
     @Test
@@ -35,12 +38,12 @@ class DeleteSwipeMappingTest {
         val cases = listOf(
             // 两个开关都关：上滑撤回。
             Case(symbol = false, delete = false, up = "undo_clear"),
-            // 只开「反转上下滑方向」：上滑清空（用户真机就是这个状态，面板以前给成了撤回）。
-            Case(symbol = true, delete = false, up = "clear_all"),
-            // 只开「删除键单独反向」：和上一行同一个结论，上滑清空。
+            // 只开「反转上下滑方向」：删除键不受它影响，上滑仍撤回。
+            Case(symbol = true, delete = false, up = "undo_clear"),
+            // 只开「删除键单独反向」：上滑清空。
             Case(symbol = false, delete = true, up = "clear_all"),
-            // 两个都开：又对调回来，上滑撤回。
-            Case(symbol = true, delete = true, up = "undo_clear"),
+            // 两个都开：仍只看删除键单独反向，上滑清空。
+            Case(symbol = true, delete = true, up = "clear_all"),
         )
         for (case in cases) {
             val preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(reverseSymbolSwipe = case.symbol), deleteKey = DeleteKeyPrefs(reverseDeleteSwipe = case.delete))

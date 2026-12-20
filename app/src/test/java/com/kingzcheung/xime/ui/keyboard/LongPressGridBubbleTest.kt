@@ -26,8 +26,8 @@ class LongPressGridBubbleTest {
     private val keyboard = 1000f
     // 按键占 500..600，键盘 100..700 之间（竖屏 26 键中间那排的手感）。
     private val bounds = Rect(500f, 900f, 600f, 1000f)
-    // Density(1f)、键高 100px → 放大到 1.5 倍：一行气泡 60px，格高 60，底下的空 9。
-    private val row = 60f
+    // Density(1f)、键高 100px → 放大到 1.5 倍：一行气泡 75px，格高 75，底下的空 9。
+    private val row = 75f
     private val gap = 9f
 
     private fun items(count: Int) = (1..count).map { "i$it" }

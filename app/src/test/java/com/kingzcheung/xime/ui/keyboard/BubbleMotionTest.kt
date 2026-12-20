@@ -114,7 +114,8 @@ class BubbleMotionTest {
         assertEquals((data.pointerLeftInBox + data.keyWidthPx / 2f).toDouble(), (closed.first + closed.last) / 2.0, 3.0)
         assertTrue("展开一半应在中间 ($closedWidth < ${half.last - half.first} < $openWidth)",
             half.last - half.first in (closedWidth + 5) until (openWidth - 5))
-        assertEquals(data.pathBodyWidth.toDouble(), openWidth.toDouble(), 3.0)
+        // 底色精确匹配的列不含两侧抗锯齿边（圆角半径增大后会多 1 列），给 5px 容差。
+        assertEquals(data.pathBodyWidth.toDouble(), openWidth.toDouble(), 5.0)
     }
 
     @Test fun highlightSlidesBetweenChoices() {

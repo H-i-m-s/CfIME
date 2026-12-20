@@ -718,7 +718,7 @@ class KeyboardInputPreferencesTest {
         assertEquals(300L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f)).glideHoldMs)
         assertEquals(150L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.15f)).glideHoldMs)
         assertEquals(300L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.8f)).glideHoldMs)
-        // 开着 26 键滑行时角标被锁成长按输入，同样跟着时长走。
-        assertEquals(300L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f), glide = GlidePrefs(glideTyping = true)).glideHoldMs)
+        // 开着 26 键滑行时角标被锁成长按输入，同样跟着时长走，取滑行原上限 300 和角标时长的较短者。
+        assertEquals(150L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f), glide = GlidePrefs(glideTyping = true)).glideHoldMs)
     }
 }

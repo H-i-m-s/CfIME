@@ -99,7 +99,7 @@ class KeySlidesTest {
     }
 
     @Test fun keyboardRunsEveryChosenSlideOnItsOwnGesture() {
-        val prefs = KeyboardInputPreferences(keySlides = KeySlides(chineseLetters = setOf(C, U, S))).withLegacyFromSlides()
+        val prefs = KeyboardInputPreferences().copy(keySlides = KeySlides(chineseLetters = setOf(C, U, S))).withLegacyFromSlides()
         val view = prefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         // 上下滑归角标（不挪去长按）、左右横扫归光标、打拼音时归笔画（KeyButton 那时才读 LocalStrokeAssistSlideActive）。
         assertFalse(view.cornersOnLongPress)
@@ -110,13 +110,13 @@ class KeySlidesTest {
         val english = prefs.forSlideKeyboard(SlideKeyboard.OTHER_LETTERS)
         assertFalse(english.cornersOnLongPress || english.strokeAssistSlide || english.cursorGesture == CursorGestureMode.KEYBOARD)
         // 角标 + 笔画 + 手写：都开；上下滑被手写占着，角标临时只长按（存着的方式不改）。
-        val inkPrefs = KeyboardInputPreferences(keySlides = KeySlides(chineseLetters = setOf(C, S, H))).withLegacyFromSlides()
+        val inkPrefs = KeyboardInputPreferences().copy(keySlides = KeySlides(chineseLetters = setOf(C, S, H))).withLegacyFromSlides()
         val ink = inkPrefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         assertTrue(ink.strokeAssistSlide && ink.keyboardHandwriting && ink.cornerSymbolInput)
         assertEquals(CornerMode.LONG_ONLY, inkPrefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
         assertEquals(CornerMode.SWIPE, inkPrefs.cornerModes.chineseLetters)
         // 不开输入角标：这个键盘一个角标都没有。
-        val noCorner = KeyboardInputPreferences(keySlides = KeySlides(chineseLetters = setOf(S, H))).withLegacyFromSlides()
+        val noCorner = KeyboardInputPreferences().copy(keySlides = KeySlides(chineseLetters = setOf(S, H))).withLegacyFromSlides()
             .forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         assertFalse(noCorner.cornerSymbolInput || noCorner.cornersOnLongPress)
         val none = prefs.forSlideKeyboard(null)
@@ -129,7 +129,7 @@ class KeySlidesTest {
         assertTrue(view.fourteenLetterSwipe)
         assertFalse(view.cornersOnLongPress)
         // 只留选字母、关掉输入角标：没有角标（滑动、长按都不出）。
-        val lettersOnly = KeyboardInputPreferences(keySlides = KeySlides(merged = setOf(L))).forSlideKeyboard(SlideKeyboard.MERGED)
+        val lettersOnly = KeyboardInputPreferences().copy(keySlides = KeySlides(merged = setOf(L))).forSlideKeyboard(SlideKeyboard.MERGED)
         assertTrue(lettersOnly.fourteenLetterSwipe)
         assertFalse(lettersOnly.cornerSymbolInput || lettersOnly.cornersOnLongPress)
         // 选字母 + 角标「仅长按」：左右选字母，角标长按出。
@@ -138,7 +138,7 @@ class KeySlidesTest {
     }
 
     @Test fun choosingOnOneKeyboardLeavesTheOthersAlone() {
-        val before = KeyboardInputPreferences(keySlides = KeySlides(otherLetters = setOf(G))).withLegacyFromSlides()
+        val before = KeyboardInputPreferences().copy(keySlides = KeySlides(otherLetters = setOf(G))).withLegacyFromSlides()
         val after = before.withKeySlide(SlideKeyboard.T9, S)
         assertEquals(setOf(G), after.keySlides.otherLetters)
         assertEquals(setOf(C), after.keySlides.chineseLetters)
@@ -219,7 +219,7 @@ class KeySlidesTest {
     }
 
     @Test fun legacySwitchesFollowTheChoicesAndSettle() {
-        val prefs = KeyboardInputPreferences(keySlides = KeySlides(t9 = setOf(L), merged = setOf(C, S)))
+        val prefs = KeyboardInputPreferences().copy(keySlides = KeySlides(t9 = setOf(L), merged = setOf(C, S)))
             .withLegacyFromSlides()
         assertTrue(prefs.t9FlickLetters)
         assertTrue(prefs.strokeAssistSlide)
@@ -229,7 +229,7 @@ class KeySlidesTest {
     }
 
     @Test fun spaceHoldCursorSurvivesAKeyboardChoosingCursor() {
-        val space = KeyboardInputPreferences(spaceHold = SpaceHoldAction.CURSOR, cursorGesture = CursorGestureMode.SPACE)
+        val space = KeyboardInputPreferences().copy(spaceHold = SpaceHoldAction.CURSOR, cursorGesture = CursorGestureMode.SPACE)
         val t9Cursor = space.withKeySlide(SlideKeyboard.T9, U)
         assertEquals(CursorGestureMode.KEYBOARD, t9Cursor.cursorGesture)
         // 别的键盘照旧长按空格移光标。
@@ -240,7 +240,7 @@ class KeySlidesTest {
     }
 
     @Test fun singleSwitchTogglesOnlyItsKeyboard() {
-        val base = KeyboardInputPreferences(keySlides = KeySlides(merged = setOf(H))).withLegacyFromSlides()
+        val base = KeyboardInputPreferences().copy(keySlides = KeySlides(merged = setOf(H))).withLegacyFromSlides()
         val on = base.toggleKeySlide(SlideKeyboard.MERGED, S, true)
         assertEquals(setOf(H, S), on.keySlides.merged)
         assertEquals(setOf(C), on.keySlides.chineseLetters)
@@ -258,7 +258,7 @@ class KeySlidesTest {
      */
     @Test fun upgradeWithCornersOffKeepsSlideToAnotherKey() {
         val legacy = flags.copy(mergedLetters = false)
-        val prefs = KeyboardInputPreferences(cornerSymbolInput = false,
+        val prefs = KeyboardInputPreferences().copy(cornerSymbolInput = false,
             keySlides = KeySlides.migrate(legacy, cornerOn = false)).withLegacyFromSlides()
         for (kb in SlideKeyboard.entries) {
             assertEquals("$kb 迁成关", emptySet<KeySlide>(), prefs.keySlides[kb])
@@ -270,7 +270,7 @@ class KeySlidesTest {
             assertTrue(view.cursorGesture != CursorGestureMode.KEYBOARD)
         }
         // 总开关开着、只有九键选了「关」：迁成输入角标开 + 仅长按，长按照旧弹角标。
-        val cornersOn = KeyboardInputPreferences(keySlides = KeySlides(t9 = emptySet())).migrateCornerModes(setsStored = true)
+        val cornersOn = KeyboardInputPreferences().copy(keySlides = KeySlides(t9 = emptySet())).migrateCornerModes(setsStored = true)
         assertEquals(CornerMode.LONG_ONLY, cornersOn.cornerModes.t9)
         assertTrue(cornersOn.forSlideKeyboard(SlideKeyboard.T9).cornersOnLongPress)
     }

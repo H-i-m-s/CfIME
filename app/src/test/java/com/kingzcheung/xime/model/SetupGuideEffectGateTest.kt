@@ -8,6 +8,7 @@ import com.kingzcheung.xime.settings.CandidateRightKey
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.CandidateEdgeRules
 import com.kingzcheung.xime.ui.keyboard.CornerInputChoice
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.CursorChoices
 import com.kingzcheung.xime.ui.keyboard.KeySlide
 import com.kingzcheung.xime.ui.keyboard.KeySlides

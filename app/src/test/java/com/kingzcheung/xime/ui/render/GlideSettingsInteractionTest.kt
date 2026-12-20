@@ -23,8 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.NumberKeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.settings.KeyGestureSettingsSections
 import androidx.compose.foundation.verticalScroll
 import com.kingzcheung.xime.ui.settings.LayoutInputSettingsContent
@@ -108,7 +110,7 @@ class GlideSettingsInteractionTest {
             return rule.runOnIdle { keys.toList() }
         }
         for (swipeUpFixed in listOf(true, false)) {
-            val plain = KeyboardInputPreferences(bottomPunctuationSwipeUp = swipeUpFixed)
+            val plain = KeyboardInputPreferences(layout = LayoutPrefs(bottomPunctuationSwipeUp = swipeUpFixed))
             rule.runOnIdle { prefs = plain }
             val expected = typeOnDot(swipeUpFixed)
             assertEquals("没开滑行时滑出 :、点按出 .（底排标点固定上滑=$swipeUpFixed）", listOf(":", "."), expected)

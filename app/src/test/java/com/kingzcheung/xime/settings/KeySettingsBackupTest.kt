@@ -11,6 +11,7 @@ import com.kingzcheung.xime.ui.keyboard.CornerModes
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeySlideMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction

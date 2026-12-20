@@ -30,13 +30,18 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.CandidateCallbacks
 import com.kingzcheung.xime.ui.keyboard.CommonSymbolKeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.CoreCallbacks
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.KeyLongPressCatalog
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.testKeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.NumberKeyboardLayout
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.LocalKeyboardPalette
@@ -142,9 +147,8 @@ class UnifiedLongPressRenderTest {
                 LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
                 LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                    numberRow = true,
-                    syllableSplitKey = true,
-                    symbolLongPressSeconds = 0.3f,
+                    layout = LayoutPrefs(numberRow = true),
+                    gesture = InputGesturePrefs(syllableSplitKey = true, symbolLongPressSeconds = 0.3f),
                 ),
             ) {
                 MaterialTheme {
@@ -159,11 +163,13 @@ class UnifiedLongPressRenderTest {
                             KeyboardLayout(
                                 onKeyPress = { committed += it },
                                 viewModel = vm,
-                                callbacks = KeyboardCallbacks(
-                                    onKeyPress = { _, _ -> },
-                                    onCandidateSelect = {},
-                                    onCommitText = { committed += it },
-                                    onCommitExactText = { committed += it },
+                                callbacks = testKeyboardCallbacks(
+                                    core = CoreCallbacks(
+                                        onKeyPress = { _, _ -> },
+                                        onCommitText = { committed += it },
+                                        onCommitExactText = { committed += it },
+                                    ),
+                                    candidate = CandidateCallbacks(onCandidateSelect = {}),
                                 ),
                                 uiState = KeyboardUiState(
                                     currentSchemaId = "rime_ice",
@@ -270,7 +276,8 @@ class UnifiedLongPressRenderTest {
             CompositionLocalProvider(
                 LocalKeyboardExplicitWidth provides true,
                 LocalKeyboardPalette provides palette,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(symbolLongPressSeconds = 0.3f),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(
+                    gesture = InputGesturePrefs(symbolLongPressSeconds = 0.3f)),
             ) {
                 MaterialTheme {
                     Column(Modifier.requiredSize(412.dp, 380.dp).background(Color(0xFF111318))) {

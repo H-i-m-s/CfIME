@@ -28,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.HardwareCandidateMode
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.ForgetLearningConfirm
 import com.kingzcheung.xime.ui.keyboard.HardwareKeyboardCandidateBar
@@ -97,9 +98,11 @@ class HardwareKeyboardSystemRenderTest {
                     CompositionLocalProvider(
                         LocalKeyboardPalette provides palette,
                         LocalKeyboardInputPreferences provides KeyboardInputPreferences(
-                            frostedGlass = glass,
-                            inputTextLocation = if (showPreedit) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
-                                else SettingsPreferences.INPUT_TEXT_INPUT_BOX,
+                            appearance = AppearancePrefs(
+                                frostedGlass = glass,
+                                inputTextLocation = if (showPreedit) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
+                                    else SettingsPreferences.INPUT_TEXT_INPUT_BOX,
+                            ),
                         ),
                     ) {
                         HardwareKeyboardCandidateBar(

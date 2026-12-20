@@ -29,6 +29,9 @@ import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.CTRL_FACE_FADE_MS
+import com.kingzcheung.xime.ui.keyboard.CandidateCallbacks
+import com.kingzcheung.xime.ui.keyboard.CoreCallbacks
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -36,6 +39,7 @@ import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardExplicitWidth
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
+import com.kingzcheung.xime.ui.keyboard.testKeyboardCallbacks
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.viewmodel.KeyboardUiState
 import com.kingzcheung.xime.viewmodel.KeyboardViewModel
@@ -71,8 +75,11 @@ class CtrlDragLineTest {
         KeyboardThemes.initFromConfig(app)
         AppFonts.initialize(app)
         val vm = spy(KeyboardViewModel(app))
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-            onGestureAction = { action, value -> if (action == GestureAction.COMMAND) commands += value })
+        val callbacks = testKeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> },
+                onGestureAction = { action, value -> if (action == GestureAction.COMMAND) commands += value }),
+            candidate = CandidateCallbacks(onCandidateSelect = {}),
+        )
         doReturn(mock<T9InputController>()).whenever(vm).bindT9Controller(callbacks)
         val state = mutableStateOf(CandidateState())
         rule.setContent {
@@ -149,14 +156,16 @@ class CtrlDragLineTest {
         var ascii by mutableStateOf(false)
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(symbolKeyHoldSeconds = 1f)) {
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(gesture = InputGesturePrefs(symbolKeyHoldSeconds = 1f))) {
                 MaterialTheme {
                     Column(Modifier.size(360.dp, 600.dp).testTag("keyboard")) {
                         // 键盘上面留一块，像真机候选栏和悬浮层占着的地方：键区原点不是 (0,0)。
                         Spacer(Modifier.height(300.dp))
                         Box(Modifier.requiredSize(360.dp, 240.dp)) {
-                            KeyboardLayout({}, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-                                onGestureAction = { action, value -> if (action == GestureAction.COMMAND) commands += value }),
+                            KeyboardLayout({}, vm, testKeyboardCallbacks(
+                                core = CoreCallbacks(onKeyPress = { _, _ -> },
+                                    onGestureAction = { action, value -> if (action == GestureAction.COMMAND) commands += value }),
+                                candidate = CandidateCallbacks(onCandidateSelect = {})),
                                 KeyboardUiState(currentSchemaId = "", themeId = "soft_blue", isDarkTheme = true),
                                 ascii, Modifier.requiredSize(360.dp, 240.dp))
                         }

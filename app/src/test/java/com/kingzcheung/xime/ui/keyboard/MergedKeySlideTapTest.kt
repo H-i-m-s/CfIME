@@ -55,8 +55,9 @@ class MergedKeySlideTapTest {
             CompositionLocalProvider(LocalKeyboardExplicitWidth provides true, LocalKeyboardInputPreferences provides prefs) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(800.dp, 320.dp)) {
-                        KeyboardLayout({ typed += it }, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-                            onCommitText = { typed += it }),
+                        KeyboardLayout({ typed += it }, vm, testKeyboardCallbacks(
+                            core = CoreCallbacks(onKeyPress = { _, _ -> }, onCommitText = { typed += it }),
+                            candidate = CandidateCallbacks(onCandidateSelect = {})),
                             KeyboardUiState(currentSchemaId = "pinyin_14jian"), false, Modifier.requiredSize(800.dp, 320.dp))
                     }
                 }
@@ -87,7 +88,7 @@ class MergedKeySlideTapTest {
     }
 
     private fun stored(mode: CornerMode, reverse: Boolean) =
-        KeyboardInputPreferences(reverseSymbolSwipe = reverse).withCornerMode(SlideKeyboard.MERGED, mode)
+        KeyboardInputPreferences().copy(reverseSymbolSwipe = reverse).withCornerMode(SlideKeyboard.MERGED, mode)
 
     @Test fun verticalSlidesOffAMergedKeyPressTheKeyUnderTheFingerUnlessACornerIsBound() {
         show()

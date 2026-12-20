@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.data.ExpressionPanelMemory
-import com.kingzcheung.xime.data.KaomojiData
 import com.kingzcheung.xime.data.PersonalKaomoji
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.EmojiKeyboardLayout
@@ -54,21 +53,15 @@ class PersonalKaomojiRenderTest {
             val bg = if (dark.value) Color(0xFF1F2127) else Color(0xFFF3F4F8)
             val text = if (dark.value) Color(0xFFF2F3F7) else Color(0xFF1C1D22)
             val accent = if (dark.value) Color(0xFF66D9E0) else Color(0xFF00777F)
-            val keyBg = if (dark.value) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-            val specialBg = if (dark.value) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
             MaterialTheme {
                 Box(Modifier.requiredSize(412.dp, 260.dp).background(bg)) {
                     if (shown.value) {
                         EmojiKeyboardLayout(
                             onEmojiSelect = output::add,
                             onBack = {},
-                            onAction = actions::add,
                             backgroundColor = bg,
                             textColor = text,
                             accentColor = accent,
-                            keyBgColor = keyBg,
-                            specialKeyBackgroundColor = specialBg,
-                            specialKeyTextColor = text,
                         )
                     }
                 }
@@ -147,36 +140,21 @@ class PersonalKaomojiRenderTest {
         capture("07_dark_category_minimal")
     }
 
-    @Test fun deleteKeyHoldRemovesWholeFaceOnceTapStepsAndSwipesWork() {
+    @Test fun deleteKeyTapAndVerticalSwipesDispatchSameActionsAsMainKeyboard() {
         val context = rule.activity
         AppFonts.initialize(context.application)
         ExpressionPanelMemory.setKaomojiMode(context, true)
         ExpressionPanelMemory.setKaomojiPage(context, "Fumo")
 
-        val buffer = StringBuilder("你好( ᗜ ˬ ᗜ )( ˘ ᵕ ˘ )")
         val actions = mutableListOf<String>()
-        val picked = ArrayDeque(listOf("( ᗜ ˬ ᗜ )", "( ˘ ᵕ ˘ )"))
 
         rule.setContent {
             MaterialTheme {
                 Box(Modifier.requiredSize(412.dp, 260.dp).background(Color(0xFF1F2127))) {
                     EmojiKeyboardLayout(
-                        onEmojiSelect = { buffer.append(it) },
+                        onEmojiSelect = {},
                         onBack = {},
-                        pickedKaomoji = picked,
-                        onDeleteFace = { lastPicked ->
-                            val face = KaomojiData.faceBeforeCursor(buffer.toString(), lastPicked, PersonalKaomoji.get(context))
-                            if (face != null) {
-                                buffer.delete(buffer.length - face.length, buffer.length)
-                                face
-                            } else null
-                        },
-                        onAction = { action ->
-                            actions.add(action)
-                            if (action == "delete" && buffer.isNotEmpty()) {
-                                buffer.deleteCharAt(buffer.length - 1)
-                            }
-                        },
+                        onDeleteKey = { actions.add(it) },
                         backgroundColor = Color(0xFF1F2127),
                         textColor = Color.White,
                         accentColor = Color(0xFF66D9E0),
@@ -185,26 +163,11 @@ class PersonalKaomojiRenderTest {
             }
         }
 
-        // 1. 长按删除一次：删掉末尾整个颜文字「( ˘ ᵕ ˘ )」，不接着连删（同 1.16.11）。
-        rule.onNodeWithTag("expression-delete").performTouchInput {
-            down(center)
-            advanceEventTime(1500L)
-            up()
-        }
-        rule.runOnIdle {
-            assertEquals("你好( ᗜ ˬ ᗜ )", buffer.toString())
-            assertEquals(listOf("( ᗜ ˬ ᗜ )"), picked.toList())
-            assertTrue("长按只删一次整个颜文字，不该连删：$actions", actions.none { it == "delete" })
-        }
-
-        // 2. 点按删除：照普通删除键退一格（同 1.16.11）。
+        // 点按删除：和主键盘删除键同一个入口。
         rule.onNodeWithTag("expression-delete").performClick()
-        rule.runOnIdle {
-            assertEquals("你好( ᗜ ˬ ᗜ ", buffer.toString())
-            assertEquals(listOf("delete"), actions)
-        }
+        rule.runOnIdle { assertEquals(listOf("delete"), actions) }
 
-        // 3. Vertical swipes on Delete dispatch clear_all (pull down top "清空" label) and undo_clear (push up), matching main keyboard Delete.
+        // 上下滑删除：分别发出清空与撤回，和主键盘删除键一致。
         actions.clear()
         rule.onNodeWithTag("expression-delete").performTouchInput {
             down(center)

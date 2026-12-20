@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.ui.keyboard.CornerInputChoice
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.settings.KeyGestureSettingsSections
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.hasAnyAncestor
@@ -42,7 +44,7 @@ class ChoiceCardClipTest {
 
     private fun assertCornerCardsShowEveryLine(fontScale: Float) {
         // 开着字母气泡，长按那一行最长（「弹出 w W … 2 @」）。
-        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences(reverseSymbolSwipe = true)
+        KeyboardInputPreferences().copy(reverseSymbolSwipe = true)
             .withCornerModeAll(com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_BUBBLE).save(rule.activity)
         rule.setContent {
             val density = LocalDensity.current

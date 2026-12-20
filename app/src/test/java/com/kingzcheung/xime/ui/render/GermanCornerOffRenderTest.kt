@@ -22,6 +22,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
@@ -61,7 +62,7 @@ class GermanCornerOffRenderTest {
             val viewModel = remember { KeyboardViewModel(app) }
             MaterialTheme {
                 CompositionLocalProvider(
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences().copy(
                         cornerSymbolInput = cornerSymbols,
                         symbolInputMode = SymbolInputMode.SWIPE_UP,
                     ),

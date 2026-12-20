@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.FrostedGlassConfig
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.CandidateBarVisuals
 import com.kingzcheung.xime.ui.keyboard.HardwareCandidateGrid
 import com.kingzcheung.xime.ui.keyboard.HardwareCandidateRow
@@ -31,6 +32,7 @@ import com.kingzcheung.xime.ui.keyboard.HardwareKeyboardToolbar
 import com.kingzcheung.xime.ui.keyboard.HardwareToolbarPosition
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.packHardwareGridRows
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.LocalKeyboardPalette
@@ -78,7 +80,7 @@ class HardwareDockedBottomBarRenderTest {
             Box(Modifier.width(384.dp).height(340.dp).background(Color(0xFF101216))) {
                 CompositionLocalProvider(
                     LocalKeyboardPalette provides palette,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass),
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass)),
                 ) {
                     val visuals = CandidateBarVisuals(
                         palette.background, palette.candidateText, Color.Transparent,
@@ -203,7 +205,7 @@ class HardwareDockedBottomBarRenderTest {
             Box(Modifier.width(560.dp).height(180.dp).background(Color(0xFFE8EEF5))) {
                 CompositionLocalProvider(
                     LocalKeyboardPalette provides palette,
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass),
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass)),
                 ) {
                     HardwareKeyboardToolbar(
                         onShowKeyboard = {},

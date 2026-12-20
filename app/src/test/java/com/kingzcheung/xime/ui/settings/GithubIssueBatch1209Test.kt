@@ -26,6 +26,7 @@ import com.kingzcheung.xime.service.SIMPLIFIED_DICTIONARY_SCHEMES
 import com.kingzcheung.xime.settings.FourteenKeySymbols
 import com.kingzcheung.xime.settings.InputScheme
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyButton
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
@@ -82,7 +83,7 @@ class GithubIssueBatch1209Test {
         rule.setContent {
             MaterialTheme {
                 CompositionLocalProvider(
-                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(swipeUpHints = showUpHints)
+                    LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(swipeUpHints = showUpHints))
                 ) {
                     Row(Modifier.requiredSize(240.dp, 64.dp)) {
                         KeyButton(

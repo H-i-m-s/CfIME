@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.settings
 import com.kingzcheung.xime.ui.keyboard.DeleteKeyPrefs
 import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode

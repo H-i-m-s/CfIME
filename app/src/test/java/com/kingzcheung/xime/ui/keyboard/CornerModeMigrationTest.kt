@@ -22,7 +22,7 @@ class CornerModeMigrationTest {
     private val U = KeySlide.CURSOR; private val S = KeySlide.STROKE
 
     private fun old(slides: KeySlides = KeySlides(), master: Boolean = true, mode: SymbolInputMode = SymbolInputMode.SWIPE_UP,
-        bubble: Boolean = false) = KeyboardInputPreferences(keySlides = slides, cornerSymbolInput = master,
+        bubble: Boolean = false) = KeyboardInputPreferences().copy(keySlides = slides, cornerSymbolInput = master,
             symbolInputMode = mode, letterLongPressMenu = bubble)
 
     private val defaults = KeySlides(setOf(C), setOf(C, L), setOf(C), setOf(C))
@@ -125,7 +125,7 @@ class CornerModeMigrationTest {
 
     @Test fun `delete key keeps its old direction when it stops following the corner direction`() {
         for (reverse in listOf(false, true)) for (deleteAlone in listOf(false, true)) {
-            val before = KeyboardInputPreferences(reverseSymbolSwipe = reverse, reverseDeleteSwipe = deleteAlone)
+            val before = KeyboardInputPreferences().copy(reverseSymbolSwipe = reverse, reverseDeleteSwipe = deleteAlone)
             val oldDirection = reverse != deleteAlone
             val m = before.migrateCornerModes(setsStored = true)
             assertEquals("反转$reverse 删除键单独反向$deleteAlone", oldDirection, m.deleteSwipeReversed)
@@ -164,7 +164,7 @@ class CornerModeMigrationTest {
     }
 
     @Test fun `saving the keyboard view copy keeps the stored values`() {
-        val stored = KeyboardInputPreferences(cornerSettings = CornerSettings(modes = CornerModes.all(CornerMode.SWIPE_LONG)), letterLongPressMenu = false)
+        val stored = KeyboardInputPreferences().copy(cornerSettings = CornerSettings(modes = CornerModes.all(CornerMode.SWIPE_LONG)), letterLongPressMenu = false)
         val view = stored.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
         assertEquals(SymbolInputMode.LONG_PRESS, view.symbolInputMode)
         val app = ApplicationProvider.getApplicationContext<Application>()

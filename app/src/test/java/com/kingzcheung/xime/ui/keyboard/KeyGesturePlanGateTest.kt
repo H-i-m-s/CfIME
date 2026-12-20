@@ -80,8 +80,9 @@ class KeyGesturePlanGateTest {
                 LocalKeyActionsProbe provides { key, actions -> probed[key] = actions }, LocalKeyboardInk provides ink) {
                 MaterialTheme {
                     Box(Modifier.requiredSize(400.dp, 260.dp)) {
-                        KeyboardLayout({ typed += it }, vm, KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-                            onCommitText = { typed += it },
+                        KeyboardLayout({ typed += it }, vm, testKeyboardCallbacks(
+                            core = CoreCallbacks(onKeyPress = { _, _ -> }, onCommitText = { typed += it }),
+                            candidate = CandidateCallbacks(onCandidateSelect = {}),
                             glide = GlideCallbacks(onGlideWord = { _, _ -> }, onGlideCode = { _, _, _ -> })),
                             KeyboardUiState(currentSchemaId = schema), ascii, Modifier.requiredSize(400.dp, 260.dp))
                     }
@@ -94,8 +95,10 @@ class KeyGesturePlanGateTest {
     private fun showNine() {
         app()
         val controller = mock<T9InputController> { on { leftPanelState } doReturn T9InputController.LeftPanelState.IDLE }
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {},
-            onCommitText = { typed += it }, inputAdmissionTicket = { 1L })
+        val callbacks = testKeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> }, onCommitText = { typed += it }, inputAdmissionTicket = { 1L }),
+            candidate = CandidateCallbacks(onCandidateSelect = {}),
+        )
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs,
                 LocalKeyActionsProbe provides { key, actions -> probed[key] = actions }) {
@@ -110,8 +113,9 @@ class KeyGesturePlanGateTest {
 
     /** 存着的一份（设置页那份）：照设置页改法写好再交给键盘。 */
     private fun stored(keyboard: SlideKeyboard, set: SlideSet, mode: CornerMode, longOnlyBubble: Boolean, reverse: Boolean) =
-        KeyboardInputPreferences(keySlides = KeySlides().set(keyboard, set), cornerSettings = CornerSettings(longOnlyBubble = longOnlyBubble),
-            reverseSymbolSwipe = reverse).withCornerMode(keyboard, mode).withLegacyFromSlides()
+        KeyboardInputPreferences().copy(keySlides = KeySlides().set(keyboard, set),
+            cornerSettings = CornerSettings(longOnlyBubble = longOnlyBubble), reverseSymbolSwipe = reverse)
+            .withCornerMode(keyboard, mode).withLegacyFromSlides()
 
     /** 键盘这一刻挂着的手势触发一遍，换成和 [KeyGesturePlan] 一样的写法。 */
     private fun observe(actions: KeyGestureActions): List<KeyOutcome?> {

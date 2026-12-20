@@ -18,6 +18,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
 import com.kingzcheung.xime.ui.keyboard.withLegacyFromSlides
 import com.kingzcheung.xime.ui.settings.CornerHintVisibilitySettings

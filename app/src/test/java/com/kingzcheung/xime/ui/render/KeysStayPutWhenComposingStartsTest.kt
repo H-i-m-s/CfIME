@@ -18,8 +18,11 @@ import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.CandidateCallbacks
+import com.kingzcheung.xime.ui.keyboard.CoreCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.KeySlide
@@ -28,6 +31,7 @@ import com.kingzcheung.xime.ui.keyboard.forSlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.CornerMode
 import com.kingzcheung.xime.ui.keyboard.withCornerMode
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
+import com.kingzcheung.xime.ui.keyboard.testKeyboardCallbacks
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.viewmodel.KeyboardUiState
 import com.kingzcheung.xime.viewmodel.KeyboardViewModel
@@ -69,7 +73,10 @@ class KeysStayPutWhenComposingStartsTest {
             .flatMap { (schema, keyboard) -> combos(keyboard).map { Case(schema, keyboard, it, CornerMode.SWIPE) } +
                 CornerMode.entries.filter { it != CornerMode.SWIPE }.map { Case(schema, keyboard, setOf(KeySlide.CORNER), it) } }
         val viewModel = spy(KeyboardViewModel(app))
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}, onAssociationSelect = {})
+        val callbacks = testKeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> }),
+            candidate = CandidateCallbacks(onCandidateSelect = {}, onAssociationSelect = {}),
+        )
         doReturn(mock<T9InputController>()).whenever(viewModel).bindT9Controller(callbacks)
         val associations = CandidateState(associationCandidates = listOf("的", "了", "吗", "一下", "什么", "可以"))
         val snapshot = mutableStateOf(associations)

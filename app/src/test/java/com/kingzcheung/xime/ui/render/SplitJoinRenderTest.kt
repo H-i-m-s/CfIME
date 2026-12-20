@@ -337,7 +337,7 @@ class SplitJoinRenderTest {
                 LocalKeyboardResizePreviewState provides preview,
                 LocalSplitJoinMotion provides motion,
                 LocalSplitKeyboardGap provides measured,
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(splitKeyboardEnabled = splitShown),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(layout = LayoutPrefs(splitKeyboardEnabled = splitShown)),
             ) {
                 MaterialTheme {
                     Box(Modifier.size(800.dp, 460.dp).background(Color.DarkGray).testTag("portrait-board")) {

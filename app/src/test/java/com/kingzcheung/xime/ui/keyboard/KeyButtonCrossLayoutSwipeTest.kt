@@ -71,7 +71,7 @@ class KeyButtonCrossLayoutSwipeTest {
 
     @Test fun englishGlideEnabledDoesNotDisableChineseOrMergedCornerSwipes() {
         val prefs = KeySlideMode.toggle(
-            KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE),
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = true, chineseGlideTyping = false, t9GlideTyping = false)
@@ -81,7 +81,7 @@ class KeyButtonCrossLayoutSwipeTest {
 
     @Test fun t9GlideEnabledDoesNotDisableQwertyCornerSwipes() {
         val prefs = KeySlideMode.toggle(
-            KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE),
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = false, chineseGlideTyping = false, t9GlideTyping = true)
@@ -92,7 +92,7 @@ class KeyButtonCrossLayoutSwipeTest {
     @Test fun activeChineseGlideYieldsCornerSwipesAndUsesLongPressMenu() {
         AppFonts.initialize(rule.activity.application)
         val prefs = KeySlideMode.toggle(
-            KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE),
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = false, chineseGlideTyping = true, t9GlideTyping = false)
@@ -143,7 +143,7 @@ class KeyButtonCrossLayoutSwipeTest {
     @Test fun activeGlideExposesLowerCornerSymbolViaTwoCellLongPressMenu() {
         AppFonts.initialize(rule.activity.application)
         val prefs = KeySlideMode.toggle(
-            KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE),
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = true, chineseGlideTyping = false, t9GlideTyping = true)
@@ -185,7 +185,7 @@ class KeyButtonCrossLayoutSwipeTest {
     @Test fun inactiveLiveStrokeAssistInEnglishOrIdleKeepsCornerSwipesWorking() {
         AppFonts.initialize(rule.activity.application)
         val prefs = KeySlideMode.toggle(
-            KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE),
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.STROKE_ASSIST,
             enabled = true,
         )
@@ -229,7 +229,7 @@ class KeyButtonCrossLayoutSwipeTest {
     @Test fun fourteenKeyPairCoexistsFourDirectionsWithCornerSymbolsAndAllOtherLayoutSlidesEnabled() {
         AppFonts.initialize(rule.activity.application)
         // 同时开启：角标符号（上下滑 50dp）+ 14 键左右滑选字母（24dp）+ 英文 26 键滑行 + 九键滑行 + 笔画辅助 + 中文 26 键键盘手写
-        var prefs = KeyboardInputPreferences(cursorGesture = CursorGestureMode.SPACE)
+        var prefs = KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE)
         prefs = KeySlideMode.toggle(prefs, KeySlideMode.CORNER_SYMBOL, enabled = true)
         prefs = KeySlideMode.toggle(prefs, KeySlideMode.GLIDE, enabled = true)
             .copy(glideTyping = true, chineseGlideTyping = false, t9GlideTyping = true)

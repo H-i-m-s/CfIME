@@ -10,29 +10,29 @@ import org.junit.Test
  */
 class LongPressDurationTest {
     @Test fun untouchedSliderKeepsTheOldTimes() {
-        val prefs = KeyboardInputPreferences(symbolLongPressSeconds = 0.2f)
+        val prefs = KeyboardInputPreferences().copy(symbolLongPressSeconds = 0.2f)
         assertEquals(400L, prefs.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS))
         assertEquals(300L, prefs.scaledLongPressMs(T9_DIGIT_LONG_PRESS_MS))
         assertEquals(200L, prefs.symbolLongPressMs)
     }
 
     @Test fun draggedSliderScalesEveryKeyTogether() {
-        val half = KeyboardInputPreferences(symbolLongPressSeconds = 0.25f, longPressScalesAll = true)
+        val half = KeyboardInputPreferences().copy(symbolLongPressSeconds = 0.25f, longPressScalesAll = true)
         assertEquals(200L, half.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS))
         assertEquals(150L, half.scaledLongPressMs(T9_DIGIT_LONG_PRESS_MS))
-        val slow = KeyboardInputPreferences(symbolLongPressSeconds = 1f, longPressScalesAll = true)
+        val slow = KeyboardInputPreferences().copy(symbolLongPressSeconds = 1f, longPressScalesAll = true)
         assertEquals(800L, slow.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS))
         assertEquals(600L, slow.scaledLongPressMs(T9_DIGIT_LONG_PRESS_MS))
     }
 
     @Test fun defaultPositionIsTheOldFeelEvenAfterDragging() {
-        val prefs = KeyboardInputPreferences(symbolLongPressSeconds = 0.5f, longPressScalesAll = true)
+        val prefs = KeyboardInputPreferences().copy(symbolLongPressSeconds = 0.5f, longPressScalesAll = true)
         assertEquals(400L, prefs.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS))
         assertEquals(300L, prefs.scaledLongPressMs(T9_DIGIT_LONG_PRESS_MS))
     }
 
     @Test fun shortestSliderStillLeavesTimeToTap() {
-        val prefs = KeyboardInputPreferences(symbolLongPressSeconds = 0.1f, longPressScalesAll = true)
+        val prefs = KeyboardInputPreferences().copy(symbolLongPressSeconds = 0.1f, longPressScalesAll = true)
         assertEquals(MIN_SCALED_LONG_PRESS_MS, prefs.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS))
         assertEquals(MIN_SCALED_LONG_PRESS_MS, prefs.scaledLongPressMs(T9_DIGIT_LONG_PRESS_MS))
     }
@@ -52,7 +52,7 @@ class LongPressDurationTest {
     }
 
     @Test fun noteSaysWhatEachLongPressActuallyTakes() {
-        val prefs = KeyboardInputPreferences(symbolLongPressSeconds = 0.25f, longPressScalesAll = true)
+        val prefs = KeyboardInputPreferences().copy(symbolLongPressSeconds = 0.25f, longPressScalesAll = true)
         assertEquals("字母键长按列表 0.2 秒，九键长按数字 0.15 秒。所有键盘共用；删除键连删、空格、候选和工具栏的长按另算",
             longPressDurationNote(prefs, cornerLongPress = false))
         assertTrue(longPressDurationNote(prefs, cornerLongPress = true).startsWith("长按输入角标 0.25 秒，字母键长按列表 0.2 秒"))

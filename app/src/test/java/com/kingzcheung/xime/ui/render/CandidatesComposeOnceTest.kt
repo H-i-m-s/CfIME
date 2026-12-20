@@ -16,8 +16,11 @@ import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.CandidateCallbacks
+import com.kingzcheung.xime.ui.keyboard.CoreCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
+import com.kingzcheung.xime.ui.keyboard.testKeyboardCallbacks
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.viewmodel.KeyboardUiState
 import com.kingzcheung.xime.viewmodel.KeyboardViewModel
@@ -50,7 +53,10 @@ class CandidatesComposeOnceTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         KeysConfigHelper.loadConfig(app); KeyboardThemes.initFromConfig(app); AppFonts.initialize(app)
         val viewModel = spy(KeyboardViewModel(app))
-        val callbacks = KeyboardCallbacks(onKeyPress = { _, _ -> }, onCandidateSelect = {}, onAssociationSelect = {})
+        val callbacks = testKeyboardCallbacks(
+            core = CoreCallbacks(onKeyPress = { _, _ -> }),
+            candidate = CandidateCallbacks(onCandidateSelect = {}, onAssociationSelect = {}),
+        )
         doReturn(mock<T9InputController>()).whenever(viewModel).bindT9Controller(callbacks)
         val associations = listOf("的", "了", "吗")
         val words = listOf("你", "那", "呢", "年")

@@ -147,7 +147,7 @@ class SpaceSwipeCursorTest {
         rule.setContent {
             hostView = androidx.compose.ui.platform.LocalView.current
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences().copy(spaceHold = SpaceHoldAction.VOICE_TOGGLE),
                 LocalKeyboardInputActions provides KeyboardInputActions(),
             ) {
                 Box(Modifier.size(240.dp, 64.dp)) {
@@ -179,7 +179,7 @@ class SpaceSwipeCursorTest {
     /** #933：键盘面板滑动光标起滑后垂直滑出当前字母行（甚至切过上/下排并回拉），仍持续移光标且不误出字或符号。 */
     @Test fun `keyboard panel cursor swipe keeps moving across vertical key rows without misfiring keys`() {
         AppFonts.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
-        val prefs = KeyboardInputPreferences(cursorGesture = CursorGestureMode.KEYBOARD)
+        val prefs = KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.KEYBOARD)
         val pressed = mutableListOf<String>()
         val stepsList = mutableListOf<Int>()
         val suppress = androidx.compose.runtime.mutableStateOf(false)

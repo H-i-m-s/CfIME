@@ -20,6 +20,7 @@ import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.InputLanguage
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.HandwritingKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.JapaneseFiftyTonePanel
@@ -81,7 +82,7 @@ class JapaneseUiFeaturesRenderTest {
         val committed = mutableListOf<String>()
         rule.setContent {
             CompositionLocalProvider(LocalKeyboardInputPreferences provides
-                KeyboardInputPreferences(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false))) {
+                KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = FrostedGlassConfig.defaults(false, enabled = false)))) {
                 MaterialTheme {
                     HandwritingKeyboardLayout(
                         language = InputLanguage.JAPANESE,

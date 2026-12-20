@@ -38,12 +38,14 @@ import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
 import com.kingzcheung.xime.ui.keyboard.CandidateBarVisuals
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyboardBackdropHost
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -103,7 +105,7 @@ class BackdropWindowShiftRenderTest {
             CompositionLocalProvider(
                 LocalKeyboardPalette provides palette,
                 LocalMaterialPalette provides MaterialPalette(palette.background, palette.accent),
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(frostedGlass = glass),
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(appearance = AppearancePrefs(frostedGlass = glass)),
             ) {
                 KeyboardBackdropHost(
                     enabled = true,

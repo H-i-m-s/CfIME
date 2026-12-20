@@ -47,6 +47,10 @@ class KeyboardHandwritingTrackerTest {
     private fun KeyboardHandwritingTracker.flickDown(): List<Decision> =
         walk(100f, 100f, 0f, 8f, steps = 10, stepMs = 16L)
 
+    /** 竖直向下写一小截：7 步 × 3dp = 21dp（42px，路程 42px），过了 0.4 行（36.8px）、不到 0.75 行（69px）。 */
+    private fun KeyboardHandwritingTracker.shortVerticalDown(): List<Decision> =
+        walk(100f, 100f, 0f, 6f, steps = 7, stepMs = 16L)
+
     @Test
     fun slowVerticalDownClaimsAfterCandidateWindow() {
         val tracker = tracker()
@@ -68,6 +72,66 @@ class KeyboardHandwritingTrackerTest {
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(170L))
         assertTrue(tracker.candidateOnUp)
+    }
+
+    @Test
+    fun shortVerticalStrokeFillsOnUp() {
+        val tracker = tracker()
+        // 42px 落在 [36.8, 69) 且路程 < 80px，不会接管；是竖直短竖，抬手应补画。
+        val decisions = tracker.shortVerticalDown()
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        assertEquals(Decision.Pass, tracker.up(128L))
+        assertTrue(tracker.shortVerticalOnUp)
+        assertFalse(tracker.candidateOnUp)
+        assertFalse(tracker.strokeToKeysOnUp)
+    }
+
+    @Test
+    fun sidewaysJitterIsNotShortVertical() {
+        val tracker = tracker()
+        // 每步横 8px、下 4px，5 步共 20px 纵向：不够竖直，按点按处理。
+        val decisions = tracker.walk(100f, 100f, 8f, 4f, steps = 5, stepMs = 16L)
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        assertEquals(Decision.Pass, tracker.up(96L))
+        assertFalse(tracker.shortVerticalOnUp)
+    }
+
+    @Test
+    fun verticalJitterBelowThresholdIsNotShortVertical() {
+        val tracker = tracker()
+        // 每步 6px、4 步共 24px：竖直向下但不到 0.4 行（36.8px），按点按处理。
+        val decisions = tracker.walk(100f, 100f, 0f, 6f, steps = 4, stepMs = 16L)
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        assertEquals(Decision.Pass, tracker.up(80L))
+        assertFalse(tracker.shortVerticalOnUp)
+    }
+
+    @Test
+    fun candidateBandUpIsCandidateNotShortVertical() {
+        val tracker = tracker()
+        // 每步 8px、9 步共 72px，落在 [69, 165.6) 的下拉候选带里：归按键的下滑，不是补画短竖。
+        val decisions = tracker.walk(100f, 100f, 0f, 8f, steps = 9, stepMs = 16L)
+        assertTrue(decisions.all { it == Decision.Pass })
+        assertFalse(tracker.inSession)
+        assertEquals(Decision.Pass, tracker.up(160L))
+        assertTrue(tracker.candidateOnUp)
+        assertFalse(tracker.shortVerticalOnUp)
+    }
+
+    @Test
+    fun downClearsShortVerticalOnUpFromPreviousUp() {
+        val tracker = tracker()
+        tracker.shortVerticalDown()
+        assertEquals(Decision.Pass, tracker.up(128L))
+        assertTrue(tracker.shortVerticalOnUp)
+        // 下一次按下立刻清掉上一次抬手的结果；没有移动就抬手，不算短竖。
+        assertEquals(Decision.Pass, tracker.down(100f, 100f, 200L))
+        assertFalse(tracker.shortVerticalOnUp)
+        assertEquals(Decision.Pass, tracker.up(216L))
+        assertFalse(tracker.shortVerticalOnUp)
     }
 
     @Test
@@ -100,6 +164,7 @@ class KeyboardHandwritingTrackerTest {
         assertFalse(tracker.inSession)
         assertEquals(Decision.Pass, tracker.up(200L))
         assertFalse(tracker.candidateOnUp)
+        assertFalse(tracker.shortVerticalOnUp)
         // 向上让路的这一笔已经归按键，抬手时不能再被补画成笔画。
         assertTrue(tracker.strokeToKeysOnUp)
         assertFalse(tracker.inSession)

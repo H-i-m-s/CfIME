@@ -45,13 +45,16 @@ enum class HandwritingRegion {
  * 手指都会停一下再抬，四十毫秒的停顿阈值把大部分真下滑误判成了写字，所以不再用减速判据。
  * 结果放在 [candidateOnUp]，调用方据此决定这一笔归手写还是归按键。
  *
+ * 候选之外，够竖直向下、纵向位移达到 [Config.shortVerticalMinRows] 个键高、又没累计到接管路程的短竖，
+ * 抬手时记在 [shortVerticalOnUp]：调用方把它补画成一竖；其余未接管也未让给按键的笔画按点按处理。
+ *
  * 区域（由 [regionAt] 在 down 点给出）决定优先级，状态转移（down / move / up）如下：
  *
  * | 状态 | 区域 | down | move | up |
  * | --- | --- | --- | --- | --- |
  * | Idle（无笔画、无会话） | LETTER | 进 Judging，Pass | Pass（此时还不判定） | Pass |
  * | Idle | CONTROL_ROW / DELETE_KEY / FUNCTION_KEY | 整笔归按键，Pass | Pass | Pass |
- * | Judging | LETTER | 按新起笔重新判定，Pass | 竖直向上 → 整笔归按键（回 Idle）；竖直向下且未超候选窗口 → 候选，Pass；否则累计路程，达阈值 → Claim 进 Writing | 从未 Claim → 回 Idle，Pass（按键按点按或下滑处理） |
+ * | Judging | LETTER | 按新起笔重新判定，Pass | 竖直向上 → 整笔归按键（回 Idle）；竖直向下且未超候选窗口 → 候选，Pass；否则累计路程，达阈值 → Claim 进 Writing | 从未 Claim → 回 Idle，Pass；候选归按键、够长的竖直短竖进 [shortVerticalOnUp]（补画）、其余按点按处理 |
  * | Judging | 其他区域 | 放弃本次判定，整笔归按键，回 Idle，Pass | Pass | Pass |
  * | Writing | LETTER / CONTROL_ROW / FUNCTION_KEY | Claim，记入笔画 | Claim | Claim（提交这一笔） |
  * | Writing | DELETE_KEY | Pass，整笔归按键，不记入笔画 | Pass | Pass（这一笔不提交） |
@@ -103,6 +106,13 @@ internal class KeyboardHandwritingTracker(
         val spanRows: Float = 0.75f,
         /** 下拉候选的上限（几个键高）：超过这么多行就是写字。同滑行的 MIN_ROWS。 */
         val candidateRows: Float = 1.8f,
+        /**
+         * 抬手补画的短竖至少要走的纵向位移（几个键高），与 [spanRows]、[candidateRows] 同量纲。
+         *
+         * 0.4 的依据：按 46dp 键高约 18dp，高于点按抖动的幅度，比笔画输入 16dp 的最小笔画稍长；
+         * 小于 [spanRows] 0.75，保证补画区与下拉候选区不重叠。
+         */
+        val shortVerticalMinRows: Float = 0.4f,
     )
 
     /**
@@ -137,10 +147,22 @@ internal class KeyboardHandwritingTracker(
     var strokeToKeysOnUp: Boolean = false
         private set
 
+    /**
+     * 抬手时这一笔是不是要补画的短竖：够竖直向下、纵向位移达到 [Config.shortVerticalMinRows] 个键高、
+     * 且不是下拉候选。
+     *
+     * 为真说明这是没滑到下拉候选距离的竖直短竖，调用方应把它补画成一竖；其余未接管也未让给按键的笔画按点按处理。
+     */
+    var shortVerticalOnUp: Boolean = false
+        private set
+
     /** 阈值在构造时换算一次，判定途中不再做 dp 换算。 */
     private val letterThresholdPx: Float = with(density) { config.letterThresholdDp.dp.toPx() }
     /** 键高：每次判定读一次，取不到时用 46dp 兜底。 */
     private fun rowPx(): Float = keyHeightPx().takeIf { it > 0f } ?: with(density) { 46.dp.toPx() }
+
+    /** 够竖直向下：向上的位移为正、斜率绝对值大于 2（横向抖动不算）。 */
+    private fun steepDown(dx: Float, dy: Float): Boolean = dy > 0f && abs(dy) > 2f * abs(dx)
 
     // ---- 当前这一笔的观察量 ----
     /** 本笔按下点。 */
@@ -176,6 +198,7 @@ internal class KeyboardHandwritingTracker(
         resetStroke()
         candidateOnUp = false
         strokeToKeysOnUp = false
+        shortVerticalOnUp = false
         downX = x
         downY = y
         downTime = time
@@ -250,18 +273,24 @@ internal class KeyboardHandwritingTracker(
     /**
      * 抬起。time 与 down 同一时间基准。
      *
-     * Judging 里从未接管的一笔按点按处理，同时把 [candidateOnUp] 留给调用方：
-     * 候选里抬手的这一笔归按键的下滑。
+     * Judging 里从未接管的一笔：候选里抬手的归按键的下滑，记在 [candidateOnUp]；
+     * 够竖直向下、纵向位移达到 [Config.shortVerticalMinRows] 个键高但不是下拉候选的短竖记在 [shortVerticalOnUp]，
+     * 由调用方补画成一竖；其余按点按处理。
      */
     fun up(time: Long): Decision = when (state) {
         State.Idle -> {
             strokeToKeysOnUp = strokeToKeys
+            shortVerticalOnUp = false
             resetStroke()
             Decision.Pass
         }
         State.Judging -> {
             strokeToKeysOnUp = strokeToKeys
             candidateOnUp = candidate && !candidateAborted
+            val dx = lastX - downX
+            val dy = lastY - downY
+            shortVerticalOnUp = !strokeToKeys && !candidateOnUp && steepDown(dx, dy) &&
+                dy >= rowPx() * config.shortVerticalMinRows
             state = State.Idle
             resetStroke()
             Decision.Pass
@@ -269,6 +298,7 @@ internal class KeyboardHandwritingTracker(
         State.Writing -> {
             val toKeys = strokeToKeys
             strokeToKeysOnUp = toKeys
+            shortVerticalOnUp = false
             resetStroke()
             if (toKeys) Decision.Pass else Decision.Claim
         }
@@ -340,7 +370,7 @@ internal class KeyboardHandwritingTracker(
         // 竖直向下：先要跨够 0.75 个键高才轮得到计时（与滑行拿 spanY 比 MIN_SPAN_KEYS 同理）。
         // 没跨够的继续观察、不接管；跨够后：不到 1.8 行的算下拉候选，超过 1.8 行的算写字。
         val row = rowPx()
-        if (dy > 0f && abs(dy) > 2f * abs(dx) &&
+        if (steepDown(dx, dy) &&
             time - downTime <= config.candidateWindowMs && !candidateAborted
         ) {
             if (dy < row * config.spanRows) return Decision.Pass

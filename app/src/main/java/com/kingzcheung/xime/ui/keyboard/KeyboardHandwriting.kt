@@ -201,8 +201,9 @@ internal fun Modifier.keyboardHandwriting(
                         tracker.candidateOnUp -> cache.clear()
                         // 这一笔已经整笔归按键（向上让路、长按否决、控制行起笔）：不能补画，否则上滑会被画成一道。
                         tracker.strokeToKeysOnUp -> cache.clear()
-                        // 竖直向下但没滑够候选距离：这是写字的一竖，补画出来并抢下抬手，按键不出符号。
-                        cache.size > 3 && !claimed -> {
+                        // 竖直向下、走了够长一截的短竖（还不到下拉候选的距离）：补画出来并抢下抬手，按键不出符号。
+                        // 其余未被接管也未让给按键的笔画落空，按点按处理：缓存丢掉，按键照常收到 up 出字母。
+                        tracker.shortVerticalOnUp && !claimed -> {
                             claimed = true
                             if (KeyboardHandwritingTrace.ENABLED) KeyboardHandwritingTrace.judgeClaim("up_fill")
                             openStroke()

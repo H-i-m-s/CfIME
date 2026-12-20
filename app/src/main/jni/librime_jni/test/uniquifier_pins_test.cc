@@ -133,10 +133,10 @@ int main() {
     auto r = RunWithPins({{"赞", "phrase"}, {"👍", "simplified"}, {"站", "phrase"}});
     Expect(Join(r.texts) == "赞 站 👍", "held emoji at tail -> got: " + Join(r.texts));
   }
-  // Fewer than 2 non-emoji candidates: held emoji dropped.
+  // Fewer than 2 non-emoji candidates: held emoji kept as an expanded-only extra.
   {
     auto r = RunWithPins({{"赞", "phrase"}, {"👍", "simplified"}});
-    Expect(Join(r.texts) == "赞", "single word drops held emoji -> got: " + Join(r.texts));
+    Expect(Join(r.texts) == "赞 👍", "single word keeps held emoji expanded-only -> got: " + Join(r.texts));
   }
   // Emoji at position 1 moves to 3.
   {
@@ -163,7 +163,8 @@ int main() {
     Expect(Join(r.texts) == "溃 澡 丙", "lookahead filter dedup -> got: " + Join(r.texts));
   }
   // Datetime + emoji + overflow extras after uniquifier: ordinary 2nd word stays 2nd, 1st datetime 3rd,
-  // 1st emoji 4th, 2nd datetime deferred past 4 ordinary words and tagged cyime_datetime_extra.
+  // 1st emoji 4th, 2nd datetime deferred past 4 ordinary words and tagged cyime_datetime_extra (same as before;
+  // the emoji is its word's first and fits the bar here).
   {
     auto r = RunWithPins({{"时间", "phrase"}, {"⌚", "simplified"}, {"22:12", "cyime_datetime"},
                           {"22:12:56", "cyime_datetime"}, {"事件", "phrase"}, {"事件", "phrase"},

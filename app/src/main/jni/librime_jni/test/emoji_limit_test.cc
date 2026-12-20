@@ -1,5 +1,6 @@
-// 候选里的表情最多一个、最早排第三（emoji_limit.h）。No librime: g++ -std=c++17 -I.. emoji_limit_test.cc && ./a.out
-// The menu loop below is the one EmojiLimitTranslation (candidate_pins.cc) runs over Rime's candidates.
+// 候选栏里的表情最多一个、最早排第三；每个普通词只留第一个表情，其余进展开页（emoji_limit.h）。
+// No librime: g++ -std=c++17 -I.. emoji_limit_test.cc && ./a.out
+// The menu loop below is the one ExtraLimitTranslation (candidate_pins.cc) runs over Rime's candidates.
 #include "../emoji_limit.h"
 #include <cstdio>
 #include <deque>
@@ -14,9 +15,7 @@ using cyime::emoji_limit::IsEmoji;
 using cyime::emoji_limit::IsExpandedExtraType;
 using cyime::emoji_limit::IsGreekType;
 using cyime::emoji_limit::OverflowTypeFor;
-using cyime::emoji_limit::Placement;
 
-struct Item { std::string text; bool simplified; };
 struct TypedItem { std::string text; std::string type; };
 struct OutItem { std::string text; bool expanded_only; };
 
@@ -50,9 +49,14 @@ static std::vector<OutItem> ExtraMenu(const std::vector<TypedItem>& source, bool
     }
     if (next == source.size()) {
       if (const auto end_due = placement.NextPrimaryAtEnd(); end_due != ExtraKind::kNormal) {
-        std::string& slot = end_due == ExtraKind::kDatetime ? held_datetime : held_greek;
-        shown.push_back({std::move(slot), false});
-        slot.clear();
+        if (end_due == ExtraKind::kEmoji) {
+          shown.push_back({std::move(held_emoji), true});
+          held_emoji.clear();
+        } else {
+          std::string& slot = end_due == ExtraKind::kDatetime ? held_datetime : held_greek;
+          shown.push_back({std::move(slot), false});
+          slot.clear();
+        }
         placement.MarkPrimaryShown(end_due);
         continue;
       }
@@ -101,32 +105,9 @@ static std::string JoinOut(const std::vector<OutItem>& items) {
   return out;
 }
 
-static std::vector<std::string> Menu(const std::vector<Item>& source, bool pinned_emoji = false) {
-  Placement placement(pinned_emoji);
-  std::vector<std::string> shown;
-  std::string held;
-  size_t next = 0;
-  while (true) {
-    if (placement.HeldDue()) { shown.push_back(held); placement.ShowHeld(); continue; }
-    if (next == source.size()) break;
-    const auto& item = source[next++];
-    switch (placement.Offer(item.simplified && IsEmoji(item.text))) {
-      case Placement::Action::kShow: shown.push_back(item.text); break;
-      case Placement::Action::kHold: held = item.text; break;
-      case Placement::Action::kDrop: break;
-    }
-  }
-  return shown;
-}
-
 static int failures = 0;
 static void Expect(bool ok, const char* what) {
   if (!ok) { std::printf("FAIL: %s\n", what); ++failures; }
-}
-static std::string Join(const std::vector<std::string>& texts) {
-  std::string out;
-  for (const auto& t : texts) out += (out.empty() ? "" : " ") + t;
-  return out;
 }
 
 int main() {
@@ -138,33 +119,94 @@ int main() {
     Expect(!IsEmoji(t), t);
   Expect(!IsEmoji(std::string("\xF0\x9F\x98", 3)), "truncated UTF-8");
 
-  // kaixin: 开心 😄 😊 ... → the first emoji third, the second gone.
-  auto menu = Menu({{"开心", false}, {"😄", true}, {"😊", true}, {"凯欣", false}, {"开", false}, {"🥳", true}});
-  Expect(Join(menu) == "开心 凯欣 😄 开", Join(menu).c_str());
-  // An emoji already third or later keeps its place.
-  menu = Menu({{"好的", false}, {"浩荡", false}, {"号的", false}, {"👌", true}, {"🙆‍♂️", true}, {"好", false}});
-  Expect(Join(menu) == "好的 浩荡 号的 👌 好", Join(menu).c_str());
-  // Second place moves to third.
-  menu = Menu({{"赞", false}, {"👍", true}, {"站", false}, {"🙌", true}, {"沾", false}});
-  Expect(Join(menu) == "赞 站 👍 沾", Join(menu).c_str());
-  // Only one other candidate: the emoji cannot be third and is not shown.
-  menu = Menu({{"赞", false}, {"👍", true}});
-  Expect(Join(menu) == "赞", Join(menu).c_str());
+  // kaixin: 开心 😄 😊 凯欣 开 🥳 -> 😄 is 开心's first emoji and goes third in the bar; 😊 (same word) dropped;
+  // 🥳 is 开's first emoji and goes to the expanded page.
+  {
+    auto out = ExtraMenu({
+        {"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
+        {"凯欣", "phrase"}, {"开", "phrase"}, {"🥳", "simplified"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "开心 凯欣 😄 开 🥳[E]", ("kaixin: " + got).c_str());
+  }
+  // An emoji already third or later keeps its place; the second emoji of the same word is dropped.
+  {
+    auto out = ExtraMenu({
+        {"好的", "phrase"}, {"浩荡", "phrase"}, {"号的", "phrase"}, {"👌", "simplified"},
+        {"🙆‍♂️", "simplified"}, {"好", "phrase"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "好的 浩荡 号的 👌 好", ("hao de: " + got).c_str());
+  }
+  // Second place moves to third; the next word's first emoji goes to the expanded page.
+  {
+    auto out = ExtraMenu({
+        {"赞", "phrase"}, {"👍", "simplified"}, {"站", "phrase"}, {"🙌", "simplified"},
+        {"沾", "phrase"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "赞 站 👍 沾 🙌[E]", ("zan: " + got).c_str());
+  }
+  // Only one ordinary candidate: the emoji cannot be third, so it is kept as expanded-only.
+  {
+    auto out = ExtraMenu({{"赞", "phrase"}, {"👍", "simplified"}});
+    const auto got = JoinOut(out);
+    Expect(got == "赞 👍[E]", ("single word + emoji: " + got).c_str());
+  }
+  // A word's second emoji is dropped even when its first one itself only went to the expanded page.
+  {
+    auto out = ExtraMenu({
+        {"赞", "phrase"}, {"👍", "simplified"}, {"🙌", "simplified"}, {"站", "phrase"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "赞 站 👍", ("same word second emoji: " + got).c_str());
+  }
   // Emoji that are not simplifier output (punct lists, user phrases) are left alone.
-  menu = Menu({{"😀", false}, {"😃", false}, {"😄", false}});
-  Expect(Join(menu) == "😀 😃 😄", Join(menu).c_str());
+  {
+    auto out = ExtraMenu({{"😀", "punct"}, {"😃", "punct"}, {"😄", "punct"}});
+    const auto got = JoinOut(out);
+    Expect(got == "😀 😃 😄", ("punct emoji: " + got).c_str());
+  }
   // Symbols from 打符号名出符号 (also simplifier output) are not emoji.
-  menu = Menu({{"星号", false}, {"★", true}, {"☆", true}, {"⭐", true}, {"✨", true}, {"心", false}});
-  Expect(Join(menu) == "星号 ★ ☆ ⭐ 心", Join(menu).c_str());
-  // A pinned emoji counts as the one emoji: no other is shown.
-  menu = Menu({{"开心", false}, {"😄", true}, {"凯欣", false}, {"开", false}}, true);
-  Expect(Join(menu) == "开心 凯欣 开", Join(menu).c_str());
-  // Never more than one in a long menu.
-  std::vector<Item> many;
-  for (int i = 0; i < 40; ++i) many.push_back({i % 2 ? "😄" : "字", i % 2 == 1});
-  int emoji = 0;
-  for (const auto& t : Menu(many)) emoji += IsEmoji(t);
-  Expect(emoji == 1, "one emoji in a long menu");
+  {
+    auto out = ExtraMenu({
+        {"星号", "phrase"}, {"★", "simplified"}, {"☆", "simplified"},
+        {"⭐", "simplified"}, {"✨", "simplified"}, {"心", "phrase"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "星号 ★ ☆ ⭐ 心", ("symbols: " + got).c_str());
+  }
+  // A pinned emoji counts as the one in the bar: other words' first emoji are expanded-only.
+  {
+    auto out = ExtraMenu({
+        {"开心", "phrase"}, {"😄", "simplified"}, {"凯欣", "phrase"}, {"开", "phrase"},
+    }, true);
+    const auto got = JoinOut(out);
+    Expect(got == "开心 凯欣 开 😄[E]", ("pinned emoji: " + got).c_str());
+  }
+  // zhu: only 猪's 🐷 enters the bar; 🐖 (same word) is dropped; 祝's ㊗️ stays expanded-only after 4 ordinary words.
+  {
+    auto out = ExtraMenu({
+        {"住", "phrase"}, {"主", "phrase"}, {"猪", "phrase"}, {"🐷", "simplified"},
+        {"🐖", "simplified"}, {"祝", "phrase"}, {"㊗️", "simplified"},
+        {"注", "phrase"}, {"助", "phrase"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "住 主 猪 🐷 祝 ㊗️[E] 注 助", ("zhu: " + got).c_str());
+  }
+  // Long menu: one emoji in the bar; each later word's first emoji is expanded-only.
+  {
+    std::vector<TypedItem> many;
+    for (int i = 0; i < 40; ++i)
+      many.push_back({i % 2 ? "😄" : "字", i % 2 == 1 ? "simplified" : "phrase"});
+    int bar_emoji = 0, extra_emoji = 0;
+    for (const auto& item : ExtraMenu(many)) {
+      if (!IsEmoji(item.text)) continue;
+      if (item.expanded_only) ++extra_emoji; else ++bar_emoji;
+    }
+    Expect(bar_emoji == 1, "one emoji in the bar of a long menu");
+    Expect(extra_emoji == 19, "other words' first emoji expanded in a long menu");
+  }
 
   // ExtraPlacement: shijian with both datetime and emoji on (2026-12-18 user screenshot regression).
   // 事件 must stay 2nd; 22:12 goes 3rd; ⌚ goes 4th (never ahead of 事件); 22:12:56 is deferred & expanded-only.
@@ -219,13 +261,14 @@ int main() {
     Expect(got == "二〇二六年十二月十八日 二零二六年十二月十八日[E] 2026年12月18日[E]",
            ("rqzh: " + got).c_str());
   }
-  // ExtraPlacement: 1 ordinary word + datetime + emoji -> datetime kept, emoji still dropped (<2 ordinary words).
+  // ExtraPlacement: 1 ordinary word + datetime + emoji -> datetime kept in the bar; the held emoji and the
+  // deferred datetime format are expanded-only, in stream arrival order (⌚ arrived before 22:12:56).
   {
     auto out = ExtraMenu({
         {"时间", "phrase"}, {"⌚", "simplified"}, {"22:12", "cyime_datetime"}, {"22:12:56", "cyime_datetime"},
     });
     const auto got = JoinOut(out);
-    Expect(got == "时间 22:12 22:12:56[E]", ("single word: " + got).c_str());
+    Expect(got == "时间 22:12 ⌚[E] 22:12:56[E]", ("single word: " + got).c_str());
   }
   // ExtraPlacement: greek letters -> lowercase at 3rd, uppercase expanded-only.
   {
@@ -239,6 +282,8 @@ int main() {
   // Helper type predicates.
   Expect(IsExpandedExtraType(OverflowTypeFor(ExtraKind::kDatetime)), "datetime extra type");
   Expect(IsExpandedExtraType(OverflowTypeFor(ExtraKind::kGreek)), "greek extra type");
+  Expect(IsExpandedExtraType(OverflowTypeFor(ExtraKind::kEmoji)), "emoji extra type");
+  Expect(std::string(OverflowTypeFor(ExtraKind::kEmoji)) == "cyime_emoji_extra", "emoji extra type name");
   Expect(!IsExpandedExtraType("cyime_datetime"), "primary datetime not expanded-only");
   Expect(!IsExpandedExtraType("phrase"), "phrase not expanded-only");
 

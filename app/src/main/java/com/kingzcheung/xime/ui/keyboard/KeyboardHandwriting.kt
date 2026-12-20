@@ -44,6 +44,9 @@ import kotlinx.coroutines.withContext
 /** 从 down 起最多寄放这么多点；超出丢最旧的。慢手写字很多，但首笔接管只需要一小段起笔。 */
 private const val MAX_CACHED_POINTS = 512
 
+/** 从字母键起手，累计走满这么多键宽才算键盘手写。 */
+internal const val KEYBOARD_HANDWRITING_CLAIM_KEYS = 1.5f
+
 /**
  * 键盘上手写的一轮：笔画、识别、候选去向。
  *
@@ -98,11 +101,15 @@ internal fun Modifier.keyboardHandwriting(
     tracker: KeyboardHandwritingTracker,
     session: HandwritingInputSession,
     onSessionEnd: () -> Unit = {},
+    ignorePen: Boolean = false,
 ): Modifier {
     if (!enabled) return this
-    return pointerInput(tracker, session) {
+    return pointerInput(tracker, session, ignorePen) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // 键盘上用笔写字开着时，笔的事件由键区外层统一处理（penKeyboardInk）：
+            // 这一层只接手指，免得同一支笔被两套会话各认一次。
+            if (ignorePen && down.type.isPen()) return@awaitEachGesture
             val id = down.id
             // down 之前没有历史，先记下按下点：首笔接管时这一笔要连起笔一起补进会话。
             val cache = ArrayDeque<StrokePoint>(64)

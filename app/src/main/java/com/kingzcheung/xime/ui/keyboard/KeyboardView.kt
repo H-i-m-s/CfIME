@@ -2648,7 +2648,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 keyboardHandwritingAllowed(
                     enabled = inputPreferences.keyboardHandwriting,
                     composing = handwritingBlocked.value,
-                    layout = state.inputProfile.layout.kind,
+                    supported = com.kingzcheung.xime.settings.LayoutFeatures.supports(
+                        com.kingzcheung.xime.settings.LayoutFeature.KEYBOARD_HANDWRITING, state.inputProfile),
                     language = state.inputProfile.language,
                 )
             }

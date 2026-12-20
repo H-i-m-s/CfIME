@@ -6,16 +6,15 @@ package com.kingzcheung.xime.ui.keyboard
  */
 
 /**
- * 键盘手写此刻能不能接管：开关开着、没在打拼音、布局是字母的、语言是中文或英文。
+ * 键盘手写此刻能不能接管：开关开着、没在打拼音、布局能力表支持、语言是中文或英文。
  * 一开始打拼音（进入组合）这里就为假，攒着的候选也随之清掉。
  */
 internal fun keyboardHandwritingAllowed(
     enabled: Boolean,
     composing: Boolean,
-    layout: com.kingzcheung.xime.settings.LayoutKind,
+    supported: Boolean,
     language: com.kingzcheung.xime.settings.InputLanguage,
-): Boolean = enabled && !composing &&
-    layout == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC &&
+): Boolean = enabled && !composing && supported &&
     (language == com.kingzcheung.xime.settings.InputLanguage.CHINESE ||
         language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH)
 

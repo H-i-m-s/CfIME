@@ -504,15 +504,15 @@ fun KeyboardLayout(
     // 能用手写模型的语言；中文、英文、日语都能，下面再把日语排除（这一版的识别入口不含假名模板）。
     val handwritingRecognitionLanguage =
         HandwritingLanguages.recognitionLanguageForKeyboard(uiState.inputProfile.language)
-    // 书写区就是全部按键：26 键及其变体都在 LayoutKind.ALPHABETIC 里。
-    // 14 键、17/18 键、乱序 17 键等合并键布局是 MERGED，九键是 T9，注音是 ZHUYIN，假名九键是 KANA_KEYPAD，
-    // 数字键盘是 NUMBER，笔画是 STROKE_KEYPAD，都不等于 ALPHABETIC，所以键盘手写在这些布局上一律不开。
+    // 书写区就是全部按键：26 键及其变体、14 键、17/18 键与自建合并键都能手写，
+    // 布局能不能用由能力表（LayoutFeature.KEYBOARD_HANDWRITING）判断，不再按布局种类排除。
     // 另外还要：开关开着、上层真给了回调（否则认出来也没地方送）、语言能识别且不是日语。
     val keyboardHandwritingOn = handwritingPrefs.keyboardHandwriting &&
         onKeyboardHandwriting != null &&
         handwritingRecognitionLanguage != null &&
         handwritingRecognitionLanguage != InputLanguage.JAPANESE &&
-        uiState.inputProfile.layout.kind == LayoutKind.ALPHABETIC
+        com.kingzcheung.xime.settings.LayoutFeatures.supports(
+            com.kingzcheung.xime.settings.LayoutFeature.KEYBOARD_HANDWRITING, uiState.inputProfile)
     val handwritingScope = rememberCoroutineScope()
     val handwritingPauseMs = handwritingPrefs.handwritingPauseSeconds
     val handwritingContext = LocalContext.current.applicationContext
@@ -958,7 +958,9 @@ fun KeyboardLayout(
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
         // 手写的上下滑不是一回事：判定只看路程、方向、时间（见 [keyboardHandwriting]），字母键自身的上下滑原封不动。
-        LocalLetterGlide provides glideEnabled,
+        LocalLetterGlide provides (glideEnabled || keyboardHandwritingOn || LocalPenWritesOnKeyboard.current),
+        LocalLetterDragClaimKeys provides (if (keyboardHandwritingOn || LocalPenWritesOnKeyboard.current)
+            KEYBOARD_HANDWRITING_CLAIM_KEYS else com.kingzcheung.xime.glide.GlideTracker.MIN_SPAN_KEYS),
         LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
         LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),
@@ -1066,6 +1068,7 @@ fun KeyboardLayout(
                         enabled = keyboardHandwritingOn,
                         tracker = keyboardHandwritingTracker,
                         session = keyboardHandwritingSession,
+                        ignorePen = LocalPenWritesOnKeyboard.current,
                     )
                 else Modifier
             )

@@ -101,11 +101,11 @@ class KeyboardHandwritingRulesTest {
     @Test
     fun startingPinyinTakesHandwritingOutOfTheLoop() {
         // 攒着手写、没在组字：键盘手写接管
-        assertTrue(keyboardHandwritingAllowed(true, composing = false, LayoutKind.ALPHABETIC, InputLanguage.CHINESE))
+        assertTrue(keyboardHandwritingAllowed(true, composing = false, supported = true, InputLanguage.CHINESE))
         // 一开始打拼音（进入组合）：不再接管 —— 界面层照这条结论清掉没确认的手写
-        assertFalse(keyboardHandwritingAllowed(true, composing = true, LayoutKind.ALPHABETIC, InputLanguage.CHINESE))
-        // 其他布局、关着开关时同样不接管
-        assertFalse(keyboardHandwritingAllowed(true, composing = false, LayoutKind.T9, InputLanguage.CHINESE))
-        assertFalse(keyboardHandwritingAllowed(false, composing = false, LayoutKind.ALPHABETIC, InputLanguage.ENGLISH))
+        assertFalse(keyboardHandwritingAllowed(true, composing = true, supported = true, InputLanguage.CHINESE))
+        // 布局能力不支持、关着开关时同样不接管
+        assertFalse(keyboardHandwritingAllowed(true, composing = false, supported = false, InputLanguage.CHINESE))
+        assertFalse(keyboardHandwritingAllowed(false, composing = false, supported = true, InputLanguage.ENGLISH))
     }
 }

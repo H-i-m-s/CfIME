@@ -231,7 +231,7 @@ object StudioFontManager {
     }
 }
 
-// 以下声明抄自 Cj settings/StudioSkinPackageManager.kt（1218–1245 行），只为本文件发布字体时的原子替换与测试所需；
+// 以下声明抄自 Cj settings/StudioSkinPackageManager.kt，只为本文件发布字体时的原子替换（1218–1245 行）：
 // 皮肤包管理整套属第 6 单，原文件搬入后删除此处。
 internal object StudioSkinPackageManager {
     /** 将 [tmpFile] 原子发布到 [targetFile]：绝不先删旧文件再写新文件，失败时保留或回滚旧文件。 */
@@ -261,5 +261,37 @@ internal object StudioSkinPackageManager {
             }
             throw t
         }
+    }
+
+    /** 皮肤配置引用到的皮肤图片文件名（删除旧图前先查它，Cj StudioSkinPackageManager.kt:2122-2137）。第 6 单搬入原文件后删除。 */
+    internal fun referencedSkinImageNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {
+        val s = style.skinImages
+        listOf(
+            s.unifiedKeyOverlayLightFile,
+            s.unifiedKeyOverlayDarkFile,
+        ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
+        style.lightSkins.values.forEach { it.imageFile?.trim()?.takeIf { n -> n.isNotEmpty() }?.let(::add) }
+        style.darkSkins.values.forEach { it.imageFile?.trim()?.takeIf { n -> n.isNotEmpty() }?.let(::add) }
+        listOf(
+            style.dockedPreedit.bgImageLightFile,
+            style.dockedPreedit.bgImageDarkFile,
+            style.floatingPreedit.bgImageLightFile,
+            style.floatingPreedit.bgImageDarkFile,
+        ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
+        style.stickers.forEach { st -> st.imageFile.trim().takeIf { it.isNotEmpty() }?.let(::add) }
+    }
+
+    /** 皮肤配置引用到的字体文件名（Cj StudioSkinPackageManager.kt:2139-2144）。第 6 单搬入原文件后删除。 */
+    internal fun referencedFontNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {
+        val t = style.typography
+        listOf(
+            t.globalFontFile,
+            t.keyFontFile,
+            t.keyLabelFontFile,
+            t.candidateFontFile,
+            t.commentFontFile,
+            style.dockedPreedit.fontFile,
+            style.floatingPreedit.fontFile,
+        ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
     }
 }

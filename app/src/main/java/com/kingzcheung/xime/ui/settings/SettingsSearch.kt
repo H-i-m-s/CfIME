@@ -221,7 +221,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("导入方案", languages, "languages", "导入 导入方案 rime 方案文件 压缩包 zip yaml 外部方案 第三方方案 自定义方案 万象 雾凇 白霜 怎么导入 导入在哪"),
         page("已安装的方案", languages, SettingsRoutes.Schema, "下载 导入 启停 方案 部署 输入资源 排序 方案资源 启用14键 中文14键"),
         page("双拼方案", languages, SettingsRoutes.DoublePinyin, "双拼 自定义双拼 首道双拼 小鹤双拼 自然码 智能ABC 拼音加加 微软双拼 分号 九键双拼 14键双拼 键位 韵母 零声母 新建 编辑 小鹤14 小鹤14键 双拼14键"),
-        // TODO(迁移第5单): 「双拼键位提示」目前在 KeyboardAppearanceSettings（外观 › 字体显示），第 5 单面板并入外观后核对锚点
+        // 锚点在「外观 › 字体显示」里的 KeyboardAppearanceSettings（现有键面与角标设置），不在皮肤排版面板里。
         SettingsSearchEntry("双拼键位提示", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "双拼 键位 提示 键位图 记不住 韵母 声母 显示 键盘上 主题 双拼主题 小鹤 自然码 角标 一起显示 和角标一起显示", section = "角标与气泡"),
         SettingsSearchEntry("ing 放在 Shift 键上", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "微软双拼 分号 ing Shift 大写键 分词键 L 最右边 布局 搜狗 讯飞 微信"),
         SettingsSearchEntry("双拼简拼", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "简拼 双拼简拼 首字母 声母 缩写 只打声母 全拼简拼 小鹤 自然码 微软双拼 zgrm", section = "通用"),
@@ -443,8 +443,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     ) +
     listOf(
         SettingsSearchEntry("键盘底部圆角", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "底部圆角与透明导航栏 圆角 导航栏 底部 直角 键盘底部样式"),
-        // TODO(迁移第5单): 「图标设置」页面现挂在 theme?detailed=true 的旧主题页里，第 5 单外观面板并入分区后改指对应标签
-        SettingsSearchEntry("图标设置", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "桌面图标 应用图标 底板 图标样式 图标联动 跟随主题色 跟随视觉样式 自己选 同步图标 恢复原有图标"),
+        // 「图标设置」只在完整主题页（theme?detailed=true）里有入口（桌面图标子页），分区屏的主题材质不覆盖它。
+        SettingsSearchEntry("图标设置", theme, SettingsRoutes.themeDetailed(), "桌面图标 应用图标 底板 图标样式 图标联动 跟随主题色 跟随视觉样式 自己选 同步图标 恢复原有图标"),
         // 外观 › 候选词
         SettingsSearchEntry("候选字大小", candidates, candidatePage, "候选 字号 字体大小 文字大小"),
         SettingsSearchEntry("突出显示选中词", candidates, candidatePage, "首选词 首选字 候选字 选中 高亮 字重 加粗 太黑 太粗 粗细 浓度"),

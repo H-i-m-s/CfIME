@@ -21,8 +21,8 @@ object SettingsRoutes {
     const val PluginDetail = "plugin_detail/{pluginId}"
     const val Theme = "theme"
     /**
-     * 「完整主题与外观设置」：主题配色、毛玻璃、背景图片与动态背景仍在旧的整页里。
-     * 分区屏幕的「外观 › 主题材质」暂时链到这里，第 5 单把外观面板搬进分区后删除。
+     * 「完整主题与外观设置」：分区屏的主题材质已接入深浅色、配色切换、视觉样式、按键形状与玻璃，
+     * 但配色方案预览卡、桌面图标（图标设置）与玻璃参数面板仍只在这页，因此保留出口与路由。
      */
     fun themeDetailed(): String = "$Theme?detailed=true"
     const val KeyboardVisualStudio = "keyboard_visual_studio"

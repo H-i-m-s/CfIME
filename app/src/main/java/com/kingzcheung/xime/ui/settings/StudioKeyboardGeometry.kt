@@ -650,10 +650,7 @@ internal fun buildStudioKeyboardOutlineCells(
     return cells
 }
 
-// 以下声明抄自 Cj 同名定义，仅为本文件编译所需；原属文件搬入（设置壳、裁剪弹窗）时删除。
-internal const val STUDIO_MIN_CROP_ASPECT = 0.45f
-internal const val STUDIO_MAX_CROP_ASPECT = 6.5f
-
+// 以下枚举抄自 Cj SpatialZoneSettingsScreen.kt:145（本文件引用它，而分区屏尚未自带），原属文件搬入后删除。
 internal enum class KeyboardFormChip(val label: String) {
     QWERTY("26键"),
     T9("9键"),

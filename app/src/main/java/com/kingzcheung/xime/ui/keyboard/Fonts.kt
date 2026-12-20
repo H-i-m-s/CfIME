@@ -6,8 +6,10 @@ import android.graphics.Typeface
 import android.os.Build
 import android.util.Log
 import android.util.LruCache
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -15,6 +17,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.kingzcheung.xime.settings.KeyboardFontConfig
@@ -378,4 +381,22 @@ internal fun Modifier.colorFontTint(tintColor: Color, enabled: Boolean): Modifie
             drawContent()
             drawRect(color = tintColor, blendMode = BlendMode.SrcIn)
         }
+}
+
+private val studioPreeditFontCache = LruCache<String, FontFamily>(4)
+
+/** 视觉工坊编码区独立字体（Cj CandidateBar.kt:2034-2051）：按文件名解析 `studio_fonts/` 或 `rime:` 前缀的方案字体。 */
+@Composable
+internal fun rememberStudioPreeditFontFamily(fileName: String?): FontFamily? {
+    val context = LocalContext.current
+    val clean = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return remember(context, clean) {
+        synchronized(studioPreeditFontCache) { studioPreeditFontCache.get(clean) } ?: runCatching {
+            val file = StudioFontManager.resolveFile(context, clean) ?: return@runCatching null
+            val tf = Typeface.createFromFile(file) ?: return@runCatching null
+            FontFamily(tf).also { ff ->
+                synchronized(studioPreeditFontCache) { studioPreeditFontCache.put(clean, ff) }
+            }
+        }.getOrNull()
+    }
 }

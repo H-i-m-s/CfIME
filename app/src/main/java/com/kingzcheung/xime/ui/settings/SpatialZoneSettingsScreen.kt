@@ -158,7 +158,7 @@ private data class CanvasPalette(
 
 /**
  * 画布配色：以键盘主题（KeyboardColorScheme）为底，叠加皮肤调色板（KeyCustomStyleConfig.paletteFor）与候选栏中性色。
- * Cf 没有 Cj 的 docked/bubble/line 编码预览取色器，编码条按候选栏底色画（编码区样式统一留到第 5 单）。
+ * 编码条颜色走 [resolvePreeditPreviewStyle]：bubble 读悬浮配置，line 底透明（用候选栏底），block / strip 读贴边配置。
  */
 private fun resolveCanvasColors(
     scheme: KeyboardColorScheme,
@@ -178,9 +178,20 @@ private fun resolveCanvasColors(
     val neutral = resolveNeutralCandidateInputPalette(isDark)
     val candText = p.candidateTextArgb?.let(::Color) ?: neutral.candidateText
     val candSelectedText = p.candidateSelectedTextArgb?.let(::Color) ?: neutral.selectedText
+    val preeditStyle = inputSettings?.preeditStyle ?: SettingsPreferences.PREEDIT_STYLE_BUBBLE
+    val preeditPreview = resolvePreeditPreviewStyle(
+        preeditStyle = preeditStyle,
+        scheme = scheme,
+        isDark = isDark,
+        customStyle = customStyle,
+        defaultFloatingOpacity = inputSettings?.preeditBubbleOpacity
+            ?: SettingsPreferences.DEFAULT_PREEDIT_BUBBLE_OPACITY,
+    )
     val inCandidateBar = inputSettings?.inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR
-    val preeditBg = if (inCandidateBar) candBg else specialBg.copy(alpha = 0.6f)
-    val preeditText = candText
+    // 编码条（画在候选栏里）才走皮肤样式；显示在输入框时预览条只是占位，保持原样。
+    val preeditBg = if (!inCandidateBar) specialBg.copy(alpha = 0.6f)
+        else if (preeditPreview.isInlineLine) candBg else preeditPreview.bgColor
+    val preeditText = if (!inCandidateBar) candText else preeditPreview.textColor
     val bottomBg = p.bottomBarBgArgb?.let(::Color) ?: specialBg.copy(alpha = 0.45f)
     return CanvasPalette(
         kbBg = kbBg,
@@ -729,6 +740,9 @@ internal fun SpatialZoneSettingsScreen(
                             context = context,
                             tick = tick,
                             inputSettings = inputSettings,
+                            scheme = scheme,
+                            isDark = effectiveDark,
+                            customStyle = customStyle,
                             onNavigate = onNavigate,
                         )
                         SettingsZone.CANDIDATE -> CandidateZoneBody(
@@ -778,6 +792,9 @@ private fun PreeditZoneBody(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
+    scheme: KeyboardColorScheme,
+    isDark: Boolean,
+    customStyle: KeyCustomStyleConfig,
     onNavigate: (String) -> Unit,
 ) {
     if (tabKey == "display") {
@@ -931,6 +948,37 @@ private fun PreeditZoneBody(
                 }
             }
         }
+        // 编码区皮肤样式（Cj 的「编码外观样式」面板，位置对应 Cj SpatialZoneSettingsScreen.kt:1008-1011）：
+        // 只当编码预览开着且显示在候选栏时才有意义。
+        if (inputTextLocation == SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR &&
+            SettingsPreferences.showPreeditPreview(context)
+        ) {
+            StudioPanelCard(
+                title = "编码区皮肤样式",
+                scope = "自定义颜色、尺寸、字体、边框与背景图，随当前编码形态联动",
+                searchKeys = listOf("编码区外观", "拼音气泡"),
+            ) {
+                val preeditStyle = SettingsPreferences.preeditStyle(context)
+                // Cf 的「小标签」用只改对齐/字号/字色的精简面板；气泡读悬浮配置，方块与整行共用贴边配置。
+                if (preeditStyle == SettingsPreferences.PREEDIT_STYLE_LINE) {
+                    StudioPreeditInlineLinePanel(
+                        context = context,
+                        scheme = scheme,
+                        isDark = isDark,
+                        customStyle = customStyle,
+                    )
+                } else {
+                    StudioPreeditCustomizationPanel(
+                        context = context,
+                        activePreeditMode = preeditStyle,
+                        scheme = scheme,
+                        isDark = isDark,
+                        customStyle = customStyle,
+                        defaultFloatingOpacity = inputSettings.preeditBubbleOpacity,
+                    )
+                }
+            }
+        }
     } else {
         var showPreview by remember(tick) { mutableStateOf(SettingsPreferences.showPreeditPreview(context)) }
         StudioPanelCard(title = "编码预览开关", scope = "控制打字时的编码展示策略") {
@@ -942,8 +990,8 @@ private fun PreeditZoneBody(
                 showPreview = it
                 SettingsPreferences.setShowPreeditPreview(context, it)
             }
-            // TODO(迁移第5单): Cj 的「展开候选时显示编码」(showPreeditOnExpandedCandidates) 在 Cf 没有对应偏好，
-            // 第 5 单统一编码区样式映射（docked/bubble/line ↔ bubble/line/block/strip）时再定是否补这一项。
+            // Cj 的「展开候选时显示编码」(showPreeditOnExpandedCandidates) Cf 没有对应偏好，不搬；
+            // 编码区皮肤样式只作用于现行的四种形态（bubble ↔ 悬浮，line ↔ 极简小行，block/strip ↔ 贴边）。
         }
         StudioPanelCard(title = "拼音纠错与双拼编码", scope = "编码纠错提示与双拼原始编码展示") {
             DoublePinyinRawPreeditToggle()
@@ -1527,58 +1575,48 @@ private fun KeyboardZoneBody(
                     title = "全自由调色板",
                     scope = "逐区域调节背景、键帽、候选与强调色",
                 ) {
-                    StudioComingSoonCard(
-                        title = "自由调色板",
-                        detail = "逐项颜色覆盖、取色器与整盘/单键配色将在第 5 单的皮肤编辑器里接入。",
-                    )
-                    // TODO(迁移第5单): StudioFullColorPalettePanel / StudioSkinEditorDialog
+                    StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
                 }
                 2 -> StudioPanelCard(
                     title = "背景图、键帽贴图与配置包",
-                    scope = "主题皮肤保存位、整图覆盖、单键贴图与配置包导入导出",
+                    scope = "键盘背景图与动态背景、整图覆盖、单键贴图与装饰贴纸",
                     searchKeys = listOf("背景图片"),
                 ) {
+                    StudioSkinImagesPanel(context, isDark, customStyle, onAppliedSlot = onThemeChanged)
                     StudioComingSoonCard(
-                        title = "贴图与配置包",
-                        detail = "整图/单键贴图、皮肤保存位与配置包导入导出在第 5、6 单接入。",
+                        title = "主题皮肤保存位与配置包",
+                        detail = "本地皮肤保存位、皮肤包导入导出与预览卡在第 6 单接入。",
                     )
-                    // TODO(迁移第5单): StudioSkinImagesPanel
-                    // TODO(迁移第6单): ZonePackageExportDialog / ZonePackageImportDialog、StudioSkinPreviewAndSlots
+                    // TODO(迁移第6单): ZonePackageExportDialog / ZonePackageImportDialog、StudioSkinPreviewAndSlots、SavedSkinSlotsCard
                 }
                 3 -> StudioPanelCard(
-                    title = "字体库、键帽文字与 Emoji 大小",
-                    scope = "自定义字体导入分配、键帽主副字与角标",
+                    title = "字体库、键帽文字与角标",
+                    scope = "自定义字体导入分配、各处文字大小与粗细、键帽文字与角标",
                 ) {
-                    // Cf 现有的键面文字/角标显示设置仍可直接使用
+                    StudioTypographyAndFontPanel(context = context, customStyle = customStyle)
+                    // Cf 现有的键面文字与角标设置（键帽大小写、上下角标显示与不透明度、双拼键位提示）
                     KeyboardAppearanceSettings()
-                    StudioComingSoonCard(
-                        title = "字体与排版",
-                        detail = "自定义字体导入分配、键帽主副字与 Emoji 大小在第 5 单接入。",
-                    )
-                    // TODO(迁移第5单): StudioTypographyAndFontPanel
                 }
                 else -> StudioPanelCard(
                     title = "主题、材质与键帽形状",
-                    scope = "深浅色、视觉样式、圆角与玻璃材质预设",
+                    scope = "深浅色、配色方案、视觉样式、按键形状与玻璃材质",
                     searchKeys = listOf("主题与外观", "材质效果", "透明度与模糊"),
                 ) {
-                    val style = remember(tick) { SettingsPreferences.getVisualStyle(context) }
-                    val shape = remember(tick) { SettingsPreferences.getKeyShape(context) }
-                    VisualStylePicker(selected = style, onSelect = {
-                        SettingsPreferences.setVisualStyle(context, it)
-                        onThemeChanged()
-                    })
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    KeyShapePicker(selected = shape, onSelect = {
-                        SettingsPreferences.setKeyShape(context, it)
-                        onThemeChanged()
-                    })
+                    SkinAndKeyLookPanel(
+                        context = context,
+                        tick = tick,
+                        themeId = themeId,
+                        darkMode = darkMode,
+                        isDark = isDark,
+                        customStyle = customStyle,
+                        onThemeChanged = onThemeChanged,
+                    )
+                    // 配色方案预览卡、桌面图标与玻璃参数微调面板仍在旧页（图标设置只在那里有入口），保留这个出口。
                     StudioJumpLinkRow(
                         title = "完整主题与外观设置",
-                        subtitle = "显示模式、配色方案、毛玻璃、背景图片与动态背景（第 5 单并入外观面板）",
+                        subtitle = "配色方案预览卡、桌面图标设置与完整玻璃参数",
                         onClick = { onNavigate(SettingsRoutes.themeDetailed()) },
                     )
-                    // TODO(迁移第5单): SkinAndKeyLookPanel（深浅色、配色列表、毛玻璃与背景图预设并入分区）
                 }
             }
         }

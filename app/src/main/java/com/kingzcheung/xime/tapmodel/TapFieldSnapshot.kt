@@ -8,7 +8,7 @@ package com.kingzcheung.xime.tapmodel
  * 算场，中间那一小段里偏移已经是新的、场还是旧的。封进同一份快照整体替换，读者就只会看到
  * 「旧偏移 + 旧场」或「新偏移 + 新场」，不会拿一个用旧统计算出来的场去挪新数据下的落点。
  *
- * 观测计数（样本、有数据的键数、丢弃、负样本）与每颗键的样本数也一并带上：看面板的人只读这一份，
+ * 观测计数（样本、有数据的键数、丢弃、负样本、累计落点数）与每颗键的样本数也一并带上：看面板的人只读这一份，
  * 不必再去问模型哪个数该从哪儿取，也不会读到一半结算换了数据的半套数。
  *
  * 构造之后不再改变：结算侧每算完一批就整体换一份新的，读的人要么看到旧的、要么看到新的。
@@ -41,6 +41,13 @@ class TapFieldSnapshot internal constructor(
      * 跟着数据一起落盘、装载时从盘上恢复，不随装载归零（见 [TapOffsetData.negatives]）。
      */
     val negatives: Long,
+    /**
+     * 这套键盘一共攒下过多少下落点（见 [TapOffsetModel.totalTaps]）：每进一次统计就加一，**只增不减、不衰减**。
+     *
+     * 与 [globalSamples] 正好是一对：那一个是衰减后的加权量，回答「现在还记着多少」；它回答「一共攒过多少」。
+     * 同样跟着数据落盘、装载时从盘上恢复，不随装载归零（见 [TapOffsetData.totalTaps]）。
+     */
+    val totalTaps: Long,
     /**
      * 这张场是按哪个幂次摊出来的（见 [TapOffsetConfig.fieldPower]）：面板上那条「柔和度」滑条的效果就落在这个
      * 幂次上（两者相加恒为 21，见 [com.kingzcheung.xime.settings.TapFieldCalibrationPreferences]），改它走

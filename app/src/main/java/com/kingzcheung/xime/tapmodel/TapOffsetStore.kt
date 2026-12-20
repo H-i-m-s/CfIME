@@ -10,31 +10,35 @@ import java.nio.file.StandardCopyOption
  *
  * 一个文件里放几套根布局的数据，每套一节：
  * ```
- * # personal_tap_offsets v5
+ * # personal_tap_offsets v6
  * fingerprint	tap3|kb/26
- * version	5
+ * version	6
  * key	0	125.5	-3.25	1.125
  * …每个位置各一行，位置号从 0 排到底…
  * negatives	3
+ * total	1824
  * global	1840.75	-40.5	13.875
  * fingerprint	tap3|kb/14
- * version	5
+ * version	6
  * key	0	40.0	-1.0	0.5
  * …14 行…
  * negatives	0
+ * total	603
  * global	600.0	-9.0	3.0
  * ```
  * 每节以 `fingerprint` 行开头、以该节自己的 `global` 行结束；节与节之间的顺序没有意义。
  * 键层每行是「位置号、样本数、横向和、纵向和」，全区一行同样三个量；`negatives` 一行是这个数被改对过多少次
- * （负样本，见 [TapOffsetData.negatives]）。数值用双精度的最短表示写，读回来一位不差。位置号是这颗键的第一个
- * 字母在来源那套标准排布里是第几颗（见 [TapOffsetData]），不是字母：换一种字母排列还是同一颗键、同一行；
+ * （负样本，见 [TapOffsetData.negatives]），`total` 一行是这套键盘一共攒下过多少下落点（见 [TapOffsetData.totalTaps]）。
+ * 数值用双精度的最短表示写，读回来一位不差。位置号是这颗键的第一个字母在来源那套标准排布里是第几颗
+ * （见 [TapOffsetData]），不是字母：换一种字母排列还是同一颗键、同一行；
  * 一节里有几个位置行，这一节的槽位数就是几。
  *
- * 第五版比第四版多那行 `negatives`：纠正次数以前只在内存里，键盘收收放放就丢；现在跟着这一节走。
- * 它写在 `global` 之前——解析要求 `global` 是这一节的最后一行（那行是节的边界，不是随便一条数据）。
- * 第四版写出来的文件里没有这一行：那种文件读进来时按 0 补，统计照常装；那一节在解析时就按当前格式重写一份，
- * 写盘时连同头部一起升成第五版，不会落成「第五版文件里缺一行的节」。
- * 版本号既不是四、也不是五的节一律丢掉；更旧的版本不走迁移。
+ * 第六版比第五版多那行 `total`：累计落点数以前只能算出来了才看得出，现在跟着这一节走。它写在 `negatives`
+ * 后面、`global` 之前——解析要求 `global` 是这一节的最后一行（那行是节的边界，不是随便一条数据）。
+ * 第五版没有这一行：那种节读进来时累计按 0 补，统计与 `negatives` 照常装。第四版更旧，`negatives` 与 `total`
+ * 两行都没有，两样都按 0 补。这两种旧节在解析时就按当前格式重写一份，写盘时连同头部一起升成第六版，
+ * 不会落成「第六版文件里缺一行的节」；已经是第六版的那一节原样抄回，不重写。
+ * 版本号不是六、五、四中之一的节一律丢掉；更旧的版本不走迁移。
  *
  * 分节是为了几套根各记各的：二十六键、十四键、十七键各一套（根标识只看键盘形态，见 tapFieldFingerprint），
  * 换过去再换回来时自己的数据还在。指纹里没有语言、方案与尺寸（见 [tapLayoutFingerprint]），所以同一个形态
@@ -52,9 +56,12 @@ object TapOffsetStore {
     const val FILE_NAME = "personal_tap_offsets.tsv"
 
     /** 文件格式版本。字段的含义变了就加一；节内的这一行不认识只丢那一节。 */
-    const val VERSION = 5
+    const val VERSION = 6
 
-    /** 上一版：节里没有 `negatives` 行。读进来按 0 补，写盘时升到 [VERSION]。 */
+    /** 上一版：节里有 `negatives` 行，还没有 `total` 行。读进来累计按 0 补，写盘时升到 [VERSION]。 */
+    private const val VERSION_WITHOUT_TOTAL = 5
+
+    /** 再上一版：`negatives` 与 `total` 两行都没有。读进来两样都按 0 补，写盘时升到 [VERSION]。 */
     private const val VERSION_WITHOUT_NEGATIVES = 4
 
     /** 一个文件里最多留几套根。再多就是别的语言、方案来抢位置了，按样本数留着有用的。 */
@@ -66,24 +73,32 @@ object TapOffsetStore {
     private const val HEADER = "# personal_tap_offsets v$VERSION"
 
     /**
-     * 认得的头部：当前版本，以及上一版的（那种文件里没有 `negatives` 行，读进来补 0 就能用）。
-     * 别的都不认：[read] 整份改名留档，不迁移。
+     * 认得的头部：当前版本，以及上两版的（第五版缺 `total` 行、第四版缺 `negatives` 与 `total` 两行，
+     * 读进来补 0 就能用）。别的都不认：[read] 整份改名留档，不迁移。
      */
-    private val ACCEPTED_HEADERS = setOf(HEADER, "# personal_tap_offsets v$VERSION_WITHOUT_NEGATIVES")
+    private val ACCEPTED_HEADERS = setOf(
+        HEADER,
+        "# personal_tap_offsets v$VERSION_WITHOUT_TOTAL",
+        "# personal_tap_offsets v$VERSION_WITHOUT_NEGATIVES",
+    )
 
-    /** 认得的节内版本：[VERSION] 必须有 `negatives` 行，[VERSION_WITHOUT_NEGATIVES] 可以没有。 */
-    private val ACCEPTED_VERSIONS = setOf(VERSION, VERSION_WITHOUT_NEGATIVES)
+    /**
+     * 认得的节内版本：[VERSION] 的 `negatives` 与 `total` 两行都必须有；
+     * 第五版缺 `total`、第四版两行都缺，缺的那行按 0 补。
+     */
+    private val ACCEPTED_VERSIONS = setOf(VERSION, VERSION_WITHOUT_TOTAL, VERSION_WITHOUT_NEGATIVES)
 
     private const val VERSION_TAG = "version"
     private const val FINGERPRINT_TAG = "fingerprint"
     private const val KEY_TAG = "key"
     private const val NEGATIVES_TAG = "negatives"
+    private const val TOTAL_TAG = "total"
     private const val GLOBAL_TAG = "global"
     private const val FINGERPRINT_LINE_PREFIX = "$FINGERPRINT_TAG\t"
 
     /**
      * 把 [model] 当前的统计写进它自己那一节：指纹相同的那节整节换掉，没有就追加在最后。
-     * 别的节从文件里原样抄回来，不重算也不重排（第四版读进来的那一节早已按第五版重写，
+     * 别的节从文件里原样抄回来，不重算也不重排（第五、第四版读进来的那一节早已按第六版重写，
      * 见 [parseSection]），但写出的头部一律是当前版本。没有数据、也还没有指纹时不写，免得留下一份空文件。
      *
      * 头部认不出来的旧文件会先被 [read] 改名留档，留档之后按没有数据处理，写成一份新的；
@@ -202,6 +217,7 @@ object TapOffsetStore {
         val fingerprint = head[1]
         var version: Int? = null
         var negatives: Long? = null
+        var totalTaps: Long? = null
         var global = false
         // 位置行先按顺序收着：一行三份，收到第几行，这一行的位置号就该是几。
         val rows = ArrayList<DoubleArray>()
@@ -232,6 +248,12 @@ object TapOffsetStore {
                     negatives = parts[1].toLongOrNull()?.takeIf { it >= 0L } ?: return null
                 }
 
+                TOTAL_TAG -> {
+                    // 同上：只有一行、只有两个字段、必须是非负整数。
+                    if (parts.size != 2 || totalTaps != null) return null
+                    totalTaps = parts[1].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+                }
+
                 GLOBAL_TAG -> {
                     if (parts.size != 4) return null
                     val samples = sampleCountOrNull(parts[1]) ?: return null
@@ -246,8 +268,8 @@ object TapOffsetStore {
         }
         val known = version ?: return null
         if (known !in ACCEPTED_VERSIONS || globalRow == null || rows.isEmpty()) return null
-        // 第五版必须有这一行；第四版写出来的文件里就没有，按 0 补上（那时候这个数本来也没存）。
-        if (known == VERSION && negatives == null) return null
+        // 第六版两行都必须有；第五版缺 total、第四版两行都缺，缺的按 0 补（那时候那些数本来也没存）。
+        if (known == VERSION && (negatives == null || totalTaps == null)) return null
         val slots = rows.size
         val stats = DoubleArray(TapOffsetData.sizeOf(slots))
         stats[TapOffsetData.GLOBAL_SAMPLES] = globalRow[0]
@@ -258,9 +280,9 @@ object TapOffsetStore {
             stats[TapOffsetData.sumsXIndex(position)] = rows[position][1]
             stats[TapOffsetData.sumsYIndex(position)] = rows[position][2]
         }
-        val data = TapOffsetData.of(slots, fingerprint, stats, negatives ?: 0L)
-        // 第四版那一节原样写回去就成了「第五版文件里缺一行的节」，读时会整节丢掉：
-        // 读进来时按当前格式重写一份，下次落盘就跟别的节一样了。第五版那节仍然原样抄回。
+        val data = TapOffsetData.of(slots, fingerprint, stats, negatives ?: 0L, totalTaps ?: 0L)
+        // 第五、第四版那一节原样写回去就成了「第六版文件里缺一行的节」，读时会整节丢掉：
+        // 读进来时按当前格式重写一份，下次落盘就跟别的节一样了。第六版那节仍然原样抄回。
         val lines = if (known == VERSION) ArrayList(block) else renderSection(fingerprint, data)
         return StoredSection(fingerprint, data, lines)
     }
@@ -293,7 +315,7 @@ object TapOffsetStore {
     }
 
     private fun renderSection(fingerprint: String, stats: TapOffsetData): List<String> {
-        val lines = ArrayList<String>(stats.slots + 4)
+        val lines = ArrayList<String>(stats.slots + 5)
         lines.add("$FINGERPRINT_LINE_PREFIX$fingerprint")
         lines.add("$VERSION_TAG\t$VERSION")
         for (position in 0 until stats.slots) {
@@ -304,8 +326,9 @@ object TapOffsetStore {
                     "\t${stats.stats[TapOffsetData.sumsYIndex(position)]}",
             )
         }
-        // 写在 global 之前：global 必须是这一节的最后一行，那个约束别动。
+        // 两行计数都写在 global 之前：global 必须是这一节的最后一行，那个约束别动。
         lines.add("$NEGATIVES_TAG\t${stats.negatives}")
+        lines.add("$TOTAL_TAG\t${stats.totalTaps}")
         lines.add(
             "$GLOBAL_TAG\t${stats.stats[TapOffsetData.GLOBAL_SAMPLES]}" +
                 "\t${stats.stats[TapOffsetData.GLOBAL_SUMS_X]}\t${stats.stats[TapOffsetData.GLOBAL_SUMS_Y]}",

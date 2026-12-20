@@ -66,7 +66,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 按键落点校准学到了什么：这套键盘攒了多少样本、每颗键学到的落点偏在哪、柔和度怎么调，以及清掉它。
+ * 按键落点校准学到了什么：这套键盘攒了多少样本（累计多少下、现在还记着多少）、每颗键学到的落点偏在哪、
+ * 柔和度怎么调，以及清掉它。
  *
  * 只读加两个动作（调柔和度、清除）：不改判定、不改记录与写盘的时机。
  * 数据来自 [TapOffsetLearning.panel]——模型刚发布的那份场快照，判定读的是同一份，所以这一页不加锁，
@@ -168,26 +169,40 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
 }
 
 /**
- * 顶部那一行四个数：累计样本、有数据的键数、纠正次数、丢弃条数。
+ * 顶部概况：两行五个数。第一行是「累计、样本、有数据的键」，第二行是「纠正、丢弃」。
+ *
+ * 两个计数不是一回事：样本是衰减后的加权量（旧数据打折、收敛在一个常数附近），回答「现在还记着多少」；
+ * 累计只增不减，回答「一共攒过多少」。
+ *
+ * 两行按同样的份数分列（每项一份、行尾空一份），上下两行的列宽才对得上；第二行只有两项，末尾留一个空位占着
+ * 第三列，不然两项会被拉到各占一半，数字就与上一行对不齐。
  *
  * 「有数据的键」的分母是图上画出来的键数（[drawnPositions]），不是固定的 26，也不是来源那套的位置数：
  * 十四键上写 7/14，十七键上写 9/17，合并过两颗的二十六键变体写 7/25。拿不到这套键盘的行（代码布局这类）时
- * 这个数无所指，就不列它，其余三个照旧。
+ * 这个数无所指，就不列它（位置空着），其余四项照旧。
  */
 @Composable
 private fun PanelSummary(snapshot: TapFieldSnapshot, drawnPositions: List<Int>) {
     SettingsSection(title = "概况") {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            PanelStat(snapshot.globalSamples.toString(), "样本", Modifier.weight(1f))
-            if (drawnPositions.isNotEmpty()) {
-                PanelStat(
-                    "${drawnPositions.count { snapshot.samples(it) > 0f }} / ${drawnPositions.size}",
-                    "有数据的键",
-                    Modifier.weight(1f),
-                )
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PanelStat(snapshot.totalTaps.toString(), "累计", Modifier.weight(1f))
+                PanelStat(snapshot.globalSamples.toString(), "样本", Modifier.weight(1f))
+                if (drawnPositions.isNotEmpty()) {
+                    PanelStat(
+                        "${drawnPositions.count { snapshot.samples(it) > 0f }} / ${drawnPositions.size}",
+                        "有数据的键",
+                        Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
             }
-            PanelStat(snapshot.negatives.toString(), "纠正", Modifier.weight(1f))
-            PanelStat(snapshot.drops.toString(), "丢弃", Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PanelStat(snapshot.negatives.toString(), "纠正", Modifier.weight(1f))
+                PanelStat(snapshot.drops.toString(), "丢弃", Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
+            }
         }
     }
 }

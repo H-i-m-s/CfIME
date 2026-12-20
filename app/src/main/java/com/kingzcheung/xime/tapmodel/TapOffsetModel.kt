@@ -78,6 +78,19 @@ class TapOffsetModel(
         private set
 
     /**
+     * 这套键盘一共攒下过多少下落点：每收下一条样本加一（见 [record]），**只增不减、不衰减**。
+     *
+     * 与「加权样本数」（结算里那组按半衰期打折的量）是两回事：那个回答「现在还记着多少」，收敛在一个常数附近；
+     * 它回答「一共记过多少」。它跟着这份数据走：落盘时写进这一节，[load] 时从盘上恢复，
+     * 换一套键盘各算各的；只有清空数据（写一份空数据进去）才会归零。
+     *
+     * 只在写作线程（出字的那一条）上自增，读的人在别处（结算发布快照、面板），所以是 @Volatile。
+     */
+    @Volatile
+    var totalTaps: Long = 0L
+        private set
+
+    /**
      * 这套键盘有几个位置（26 / 14 / 17）：换根时由 [load] 带进来的那份数据定下来，结算与发布都按它走。
      *
      * 写作线程也读它（在门口挡住不在这套键盘里的落点号），所以是 @Volatile；改它只在 [resize] 里、也就那把锁里。
@@ -123,6 +136,7 @@ class TapOffsetModel(
             keySamples = FloatArray(slots),
             drops = 0L,
             negatives = 0L,
+            totalTaps = 0L,
             fieldPower = config.fieldPower,
         )
         private set
@@ -158,11 +172,13 @@ class TapOffsetModel(
     /**
      * 记一次按键：落点是相对键心的 [dx]、[dy]（已按键宽、键高归一化），记在 [position] 这个位置上。
      *
-     * 只写缓冲，不碰统计、不做乘法。缓冲满了就丢掉这一条并记账——不覆盖旧样本，也不在这里临时结算。
+     * 校验过（位置在、两个轴都是有限值）就先把累计落点数 [totalTaps] 加一，再往缓冲里放；缓冲满了就把这一条
+     * 丢掉并记账——不覆盖旧样本，也不在这里临时结算，但这一下仍算攒过一次，所以计数加在缓冲那一关之前。
      * 位置号不在这套键盘里的（换过根以后的旧记录）、轴不是有限值的，都不算，免得坏数据占掉容量。
      */
     fun record(position: Int, dx: Float, dy: Float) {
         if (position < 0 || position >= slots || !dx.isFinite() || !dy.isFinite()) return
+        totalTaps += 1
         val end = produced
         if (end - consumed >= capacity) {
             drops += 1
@@ -180,7 +196,8 @@ class TapOffsetModel(
      * 记一次负样本的落点：这个落点其实属于 [position] 这个位置，但当时被判成了别的键，用户删掉重打对上了
      * （判据见 [positionsAdjacent] 与 [offsetInKey]）。
      *
-     * 走的就是 [record] 那条路：同一个环缓冲、同一条衰减、同一个收缩与截断，不另开统计。也不给更高权重：
+     * 走的就是 [record] 那条路：同一个环缓冲、同一条衰减、同一个收缩与截断，不另开统计，累计落点数也在那里
+     * 一并加一。也不给更高权重：
      * n 在公式里是「这块落了多少次」，收缩（n + K）与半衰期都按它调，把一份落点记成两份等于凭空多一个样本，
      * 模型只会更自信，均值却只挪一格。修正的力量来自「这个位置那里又多了一次真实落点」。
      *
@@ -253,11 +270,11 @@ class TapOffsetModel(
     /**
      * 取一份统计与它的指纹，用来落盘。整份拷走，之后结算继续跑也不影响这一份。
      *
-     * 纠正次数一并带走：它是这份数据的一部分（见 [TapOffsetData.negatives]），落盘不带上它，
-     * 键盘收收放放就把它丢了。
+     * 纠正次数与累计落点数一并带走：它们都是这份数据的一部分（见 [TapOffsetData.negatives]、
+     * [TapOffsetData.totalTaps]），落盘不带上它们，键盘收收放放就把它们丢了。
      */
     @Synchronized
-    fun export(): TapOffsetData = TapOffsetData.of(slots, fingerprint, data, negatives)
+    fun export(): TapOffsetData = TapOffsetData.of(slots, fingerprint, data, negatives, totalTaps)
 
     /**
      * 接收一套键盘的几何，供结算时算位移场。可以反复调用，后来的覆盖先前的：换语言、转屏、
@@ -305,8 +322,8 @@ class TapOffsetModel(
      * 算进新数据就是把别的键盘的落点混了进来。写完后立刻发布一份新快照，判定侧下一次读到的就是新数据；
      * 场也一并重算：数据换了场不换，判定就还在按旧数据挪落点。
      *
-     * 纠正次数跟着数据走：从 [TapOffsetData.negatives] 恢复，装载不会把它清零；
-     * 丢弃条数只描述本次驻留，换一套、或者被清空之后新的一轮从头算。
+     * 纠正次数与累计落点数跟着数据走：从 [TapOffsetData.negatives]、[TapOffsetData.totalTaps] 恢复，装载不会把
+     * 它们清零；丢弃条数只描述本次驻留，换一套、或者被清空之后新的一轮从头算。
      */
     @Synchronized
     fun load(loaded: TapOffsetData) {
@@ -314,8 +331,9 @@ class TapOffsetModel(
         System.arraycopy(loaded.stats, 0, data, 0, data.size)
         consumed = produced
         // 先换数再发布：下面那一份快照要把新的数带出去，反了就是「数据已换、计数还是上一套的」。
-        // 纠正次数是这份数据的属性，跟着盘上那一份走；丢弃条数只说这一次驻留，归零。
+        // 纠正次数与累计落点数都是这份数据的属性，跟着盘上那一份走；丢弃条数只说这一次驻留，归零。
         negatives = loaded.negatives
+        totalTaps = loaded.totalTaps
         drops = 0L
         val offsets = TapOffsetSnapshot(buildOffsets(), config.band, config.margin)
         snapshot = offsets
@@ -388,9 +406,10 @@ class TapOffsetModel(
             globalSamples = data[TapOffsetData.GLOBAL_SAMPLES].roundToLong(),
             keysWithData = countKeysWithData(),
             keySamples = samples,
-            // 丢弃与负样本都由写作侧推，这里只是顺手抄一个当下的值；它们的更新与结算不同步，差这一拍没有影响。
+            // 丢弃、负样本与累计落点数都由写作侧推，这里只是顺手抄一个当下的值；它们的更新与结算不同步，差这一拍没有影响。
             drops = drops,
             negatives = negatives,
+            totalTaps = totalTaps,
             fieldPower = fieldPower,
         )
     }

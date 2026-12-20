@@ -2338,7 +2338,8 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     val rotation = LocalFloatingKeyboardRotation.current
     if (isFloatingRotated(rotation)) {
         RotatedPreeditPreview(text, visuals, onEdit.takeUnless { hidden }, rotation, gap, screenWidth, bubbleColor,
-            if (hidden) HiddenPreeditBubble else Modifier, floatingEditor = if (hidden) null else floatingEditor)
+            if (hidden) HiddenPreeditBubble else Modifier, hidden = hidden,
+            floatingEditor = if (hidden) null else floatingEditor)
         return
     }
     // 气泡在键盘外面（上方），键盘的玻璃模糊盖不到它：开玻璃时给气泡单独垫一块同样的实时模糊（用户反馈 10-31
@@ -2833,7 +2834,7 @@ internal fun PreeditBubbleBlurAt(
 @Composable
 private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: ((Int?) -> Unit)?,
     rotation: Float, gap: Int, screenWidth: androidx.compose.ui.unit.Dp, bubbleColor: Color,
-    labelModifier: Modifier = Modifier,
+    labelModifier: Modifier = Modifier, hidden: Boolean = false,
     /** 浮在应用上的拼音编辑条：给了就换掉气泡里的内容，不另开窗口。 */
     floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null) {
     val labelSize = remember { IntArray(2) }
@@ -2847,9 +2848,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
             }
         }
     }
-    Popup(popupPositionProvider = positionProvider,
-        properties = PopupProperties(focusable = false, dismissOnBackPress = false,
-            dismissOnClickOutside = false, clippingEnabled = false)) {
+    ImeChildWindow(positionProvider, preeditWindowFlags(hidden, clipped = false), hidden) {
         Box(Modifier.layout { measurable, _ ->
             val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
             labelSize[0] = placeable.width
@@ -2869,7 +2868,7 @@ private fun RotatedPreeditPreview(text: String, visuals: CandidateBarVisuals, on
             } else {
                 PreeditLabel(text, visuals, onEdit, Modifier.widthIn(max = screenWidth - 16.dp)
                     .heightIn(min = 44.dp).padding(vertical = 6.dp).then(labelModifier),
-                    solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES)
+                    solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES, hidden = hidden)
             }
         }
     }

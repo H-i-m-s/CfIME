@@ -1207,6 +1207,7 @@ private fun ResizeOverlayScene.ResizeOverlayContent(maxWidth: Dp, maxHeight: Dp)
                     }
                 },
             )
+        }
     }
 
     // 悬浮模式的底部整条移动拖条：最高层级、独立于控件布局，按钮与 slider 不会吃掉它的触摸；

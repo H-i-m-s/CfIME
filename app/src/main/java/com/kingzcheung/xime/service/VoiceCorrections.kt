@@ -8,7 +8,7 @@ import com.kingzcheung.xime.settings.SpellingPatches
  * 单列写一个正词当作专属词，另外参与同音强纠、英文大小写规整与热词导出。
  *
  * 每行一条，两种写法：
- * - 双列替换(错词 正词)：有 =、→、-> 或 Tab 时按它分开(错词里可以带空格)，否则按第一个空格分开。
+ * - 双列替换(错词 正词)：有 =、＝、→、-> 或 Tab 时按它分开(错词里可以带空格)，否则按第一个空格分开。
  *   从左往右扫，同一位置先配最长的错词；换上去的字不再参与匹配，A→B、B→C 不会连成 A→C。
  * - 单列专属词(正词)：两个字符以上、不含分隔符与空白，只写一个词，不参与替换。
  *   纯汉字词按无声调拼音做同音强兜底(读拼音表，可选跟随输入法的模糊音设置)；
@@ -161,7 +161,7 @@ internal class VoiceCorrections private constructor(
         private fun isLatin(c: Char) = c.code < 128 && c.isLetterOrDigit()
         private fun isHan(c: Char) = c in '\u3400'..'\u4DBF' || c in '\u4E00'..'\u9FFF'
         private fun key(a: Char, b: Char) = (a.lowercaseChar().code shl 16) or b.lowercaseChar().code
-        private val separators = listOf("->", "→", "=", "\t")
+        private val separators = listOf("->", "→", "=", "＝", "\t")
 
         /** One line → (错词, 正词), or null for a blank, single-column custom term, unsplittable or no-op line. */
         internal fun parseLine(line: String): Pair<String, String>? {

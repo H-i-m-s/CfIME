@@ -23,13 +23,18 @@ internal object DuplicateEntryScanner {
     fun sources(dir: File): Map<String, String> =
         dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.associate { it.relativeTo(dir).path to it.readText() }
 
-    /** 键盘设置（KeyboardInputPreferences）的字段名：从数据类的构造参数里读。 */
+    /** 键盘设置字段名：KeyboardInputPreferences 把设置分在 InputGesturePrefs、DeleteKeyPrefs 等分组里，逐个数所有数据类的构造参数。 */
     fun keyboardFields(source: String): Set<String> {
-        val start = source.indexOf("data class KeyboardInputPreferences(")
-        require(start >= 0) { "找不到 KeyboardInputPreferences" }
-        val open = source.indexOf('(', start)
-        val body = source.substring(open + 1, matching(source, open))
-        return Regex("""(?m)^\s+val (\w+)\s*:""").findAll(body).map { it.groupValues[1] }.toSet()
+        require("data class KeyboardInputPreferences(" in source) { "找不到 KeyboardInputPreferences" }
+        val out = LinkedHashSet<String>()
+        for (m in Regex("""\bdata class \w+\s*\(""").findAll(source)) {
+            val open = m.range.last
+            val close = runCatching { matching(source, open) }.getOrNull() ?: continue
+            val body = source.substring(open + 1, close)
+            Regex("""(?m)^\s*(?:(?:private|internal|public)\s+)?val\s+(\w+)\s*:""")
+                .findAll(body).forEach { out += it.groupValues[1] }
+        }
+        return out
     }
 
     /** 一处 `.copy(…)` 把同一个表达式同时写进两个以上键盘设置字段：返回「文件:行 → 字段们」。 */

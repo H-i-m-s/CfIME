@@ -4,6 +4,7 @@
 # 功能开不开不许写在这里：去 settings/LayoutFeatures.kt 登记，默认所有布局都开。
 # 标「待迁移」的是 12-07 排查出来、还按布局名单开关功能的地方，迁到 LayoutFeatures 后把数字改小。
 # 文件	最多几处	类别	说明
+CustomLayoutActivity.kt	4	设置页	自建布局模板只列出通用字母与 14 键合并键两种底稿
 contacts/ContactSuggestions.kt	5	编码换算+待迁移	联系人编码按键换（九键数字、14 键大写、自建合并键代表字母）；17/18 键没有换码，只按全拼查
 keyboard/KeyboardPanelLaunch.kt	6	设置页	设置页预览挑示例键盘（字母/小键盘/双拼）
 model/SetupGuide.kt	4	设置页	新手引导按键盘给说明
@@ -12,6 +13,8 @@ rime/RimeConfigHelper.kt	1	布局专属	手写方案不走引擎
 rime/RimeEngine.kt	4	编码换算	九键、14 键、合并键的编码条读音
 rime/T9DisplayHelper.kt	1	编码换算	九键双拼显示
 service/AuxCodeController.kt	8	编码换算	双拼尾码按合并键组换算与14键大写码区分（开不开在 LayoutFeatures.AUX_CODE）
+service/CandidateTransformCoordinator.kt	1	编码换算	英文词组补全只读字母键盘送出的字母编码
+service/NoCodePhrases.kt	1	编码换算	无编码短语按全拼音节匹配，只认字母键盘的编码
 service/CustomMergedSwipe.kt	1	布局专属	自建合并键左右滑出第二个字母
 service/HardwareLetterSchema.kt	3	编码换算	实体键盘打字时合并键（九键、14 键、自建合并）换同方案的 26 键方案，字母照字面送（12-17）
 service/ImeDistanceBackspace.kt	1	编码换算	九键数字的拖删
@@ -33,6 +36,7 @@ settings/KeysConfigHelper.kt	12	编码换算	读键盘配置本身（键送什�
 settings/LetterLayouts.kt	1	设置页	语言换用的字母键盘
 settings/PerformanceCosts.kt	1	设置页	耗时标注（九键纠错）
 settings/PersonalDictManager.kt	2	编码换算+待迁移	我的短语按键换码（九键、14 键；自建合并键另有副本）；17/18 键没有换码副本
+settings/TapFieldScope.kt	3	设置页	点按校准面板按字母/合并键布局取可调范围和键位
 settings/SpellingPatches.kt	4	编码换算+待迁移	九键模糊音另写；导入方案的邻键纠错只给 26 键
 settings/WordLookup.kt	4	设置页	查字结果展示布局与双拼说明（A20）
 ui/keyboard/JapaneseChoonpuKey.kt	1	布局专属	日语 26 键的长音键
@@ -42,8 +46,8 @@ ui/keyboard/KeyboardLayout.kt	6	画键盘	字母键盘排版（14 键行、注�
 ui/keyboard/KeyboardLayoutScreen.kt	3	画键盘	假名、九键页面
 ui/keyboard/KeyboardLayoutState.kt	8	画键盘+待迁移	键盘页面状态；分体键盘只给 26/14 键，17/18/自建合并键没有分体（分体线程在改，改完迁）
 ui/keyboard/KeyboardSquareSnap.kt	2	画键盘	键盘吸附成方
-ui/keyboard/KeyboardView.kt	19	画键盘	键盘页面、候选栏几何、假名键；14 键合并键送大写（编码换算）；九键滑行菜单
-ui/keyboard/LayoutGestureMenuItems.kt	8	布局专属	布局手势开关（九键上下滑、合并键滑、假名提示）只在有这种键的布局出现
+ui/keyboard/KeyboardView.kt	24	画键盘	键盘页面、候选栏几何、假名键；14 键合并键送大写（编码换算）；九键滑行菜单；键盘手写、笔画输入和用笔写字的布局入口
+ui/keyboard/LayoutGestureMenuItems.kt	11	布局专属	布局手势开关（九键上下滑、合并键滑、假名提示、键盘手写与笔画输入）只在有这种键的布局出现
 ui/keyboard/NineKeyFuzzyOptions.kt	1	布局专属	九键模糊音选项
 ui/keyboard/NumberKeyboardLayout.kt	2	画键盘	数字键盘跟随的底层键盘
 ui/settings/LayoutInputSettingsScreen.kt	3	设置页	布局与输入页按布局列选项

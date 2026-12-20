@@ -1361,26 +1361,10 @@ val prepareChineseDictionaries by tasks.registering {
             "translator:\n  dictionary: rime_ice\n  prism: $pauseId\n  enable_user_dict: false\n  enable_correction: true\n" +
             "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n  algebra:\n" + flypyAlgebra +
             listOf("\$1", "\$2", "\$1\$1\$2", "\$1\$2\$2", "\$2\$1").joinToString("") { "    - fuzz/^([a-z])([a-z])\$/$it/\n" })
-        // uU 部件拆字 (#593, 2026-12-14): radical_lookup had no prism of its own, so it read radical_pinyin's index, which
-        // the radical schema spells in full pinyin: in 双拼 uU took only full pinyin (暃 uUrifei, not uUrifw). A helper
-        // prism spells the component readings with the radical schema's own 小鹤 rules (its codes are ri'fei strings, so
-        // the main speller's one-syllable rules do not fit). DoublePinyinScheme.radicalSchema writes the same index for the
-        // generated schemes. cyime_algebra_by_part runs the rules on each reading once instead of on all 59k joined
-        // strings (jni/cyime_rime/algebra_by_part.cc). Cloud host engine: uUrifw 暃, uUvsxb 忠, uUnvzi 好 (before: nothing for all three).
-        val radicalId = "cyime_radical_double_pinyin_flypy"
-        check(File(root, "radical_pinyin.schema.yaml").readText().contains("\nalgebra_double_pinyin_flypy:\n")) {
-            "Upstream radical_pinyin flypy algebra changed" }
-        File(root, "$radicalId.schema.yaml").writeText(
-            "schema:\n  schema_id: $radicalId\n  name: 双拼部件拆字索引\n  version: '1'\n" +
-            "translator:\n  dictionary: radical_pinyin\n  prism: $radicalId\n  enable_user_dict: false\n" +
-            "speller:\n  alphabet: zyxwvutsrqponmlkjihgfedcba\n  delimiter: \" '\"\n" +
-            "  cyime_algebra_by_part: \"'\"\n" +
-            "  algebra:\n    __include: radical_pinyin.schema:/algebra_double_pinyin_flypy\n")
-        val radicalLookup = "radical_lookup:\n  tag: radical_lookup\n  dictionary: radical_pinyin\n"
-        check(doublePinyin.readText().split(radicalLookup).size == 2) { "Upstream double_pinyin_flypy radical_lookup changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace(radicalLookup, radicalLookup + "  prism: $radicalId\n"))
+        // Rime 方案里的拆字配置与 radical_pinyin.schema.yaml 已由 App 侧接管并从产物移除，
+        // 不在这里生成上游 1.16.13 的双拼部件拆字索引方案，也不把拆字 prism 加回双拼方案依赖。
         check(doublePinyin.readText().split("  dependencies:\n").size == 2) { "Upstream double_pinyin_flypy dependencies changed" }
-        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n    - $radicalId\n    - $flypyCnEnDict\n") +
+        doublePinyin.writeText(doublePinyin.readText().replace("  dependencies:\n", "  dependencies:\n    - $pauseId\n    - $flypyCnEnDict\n") +
             "\ncyime:\n  candidate_policy: true\n" +
             // max_keys 24 → 80 (2026-12-14): a sentence often runs past 24 keys and then was never checked after a pause;
             // 80 is the app's own limit for the pause pass (ImeSessionController). Typo set (typo-correction-1214): omission

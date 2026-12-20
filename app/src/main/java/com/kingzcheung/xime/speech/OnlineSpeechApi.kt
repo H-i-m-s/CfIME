@@ -365,7 +365,7 @@ object OnlineSpeechApi {
 
     /**
      * 组热词（不超过 16 条、不超过估算 72 token）与光标前最近一段短句（不超过 64 字）。
-     * 热词候选按优先级：语音纠错规则的正确词 → 输入的英文记忆 → 中文词频；隐私会话返回空。
+     * 热词候选按优先级：语音纠错规则的正词与单列专属词 → 输入的英文记忆 → 中文词频；隐私会话返回空。
      */
     internal fun buildVolcengineContext(
         rimeUserDir: File?,
@@ -392,10 +392,8 @@ object OnlineSpeechApi {
                 estimate += tokens
             }
 
-            // 1. 用户明确列过的语音纠错词，取正确那一侧（如 首道双拼、CJIME）。
-            voiceCorrectionRules.lineSequence()
-                .mapNotNull { VoiceCorrections.parseLine(it)?.second }
-                .forEach(::tryAdd)
+            // 1. 用户明确列过的语音纠错词：双列取正确那一侧，单列专属词也纳入（如 首道双拼、CJIME）。
+            VoiceCorrections.extractHotwords(voiceCorrectionRules).forEach(::tryAdd)
             // 2. 输入时记下的英文词（cyime_en_memory.txt，最近的在前）。
             rimeUserDir?.let { dir -> EnglishWordMemory.promotedWords(dir).forEach(::tryAdd) }
             // 3. 补位：中文个人词频（cyime_zh_word_freq.txt，每行「词 频次」，按频次降序）。

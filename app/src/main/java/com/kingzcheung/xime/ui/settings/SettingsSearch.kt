@@ -153,7 +153,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val candidatePage = layoutPage("candidates")
     fun page(title: String, path: String, target: String, keywords: String) =
         SettingsSearchEntry(title, path, target, keywords, anchor = null)
-    listOf(
+    // 整串先相加成一个列表再统一过滤（之前直接后接 .filter，只作用到了最后一段清单上）。
+    val entries = listOf(
         // 首页入口（整页）
         page("语言与方案", input, "languages", "语言 输入方案 键盘布局 切换方式 双拼 五笔 形码 笔画 仓颉 速成 注音 大千 日语 英语 九键 26键 14键 语言管理 中文 日文 英文 拼音 导入方案的语言 未标注语言 方案语言"),
         page("键盘布局", input, layoutIndex, "布局 26键 九键 14键 布局与显示 自定义布局 按键符号 分体"),
@@ -267,6 +268,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 面板高度（12-02）：`page` 的 anchor 是 null，整页打开；关键词把用户说过的几种叫法都包上路。
         page("面板高度", layouts, SettingsRoutes.PanelHeight,
             "面板高度 手写板高度 手写太矮 写字区太矮 手写高度 剪贴板高度 剪贴板太矮 表情面板 表情高度 面板大小 面板矮 面板太高 统一高度"),
+        SettingsSearchEntry("所有面板统一高度", layouts, SettingsRoutes.PanelHeight,
+            "统一高度 统一 所有面板 高度一样 高度一致 一起调 联动 总控 一个值 跟随"),
         SettingsSearchEntry("底部诊断", layouts, layoutPage("bottom_gap"), "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
         SettingsSearchEntry("底部留白快捷按钮", layouts, layoutPage("bottom_gap"),
             "底部留白 快捷按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义 开关"),
@@ -462,6 +465,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("英文补全建议", englishPath, english, "英语 英文补全单词 字母前缀 单词补全 联想 字词建议 prefix completion Gboard"),
         // 拆字注音：只影响 uU 拆字时的读音，和「候选注释」两回事。
         SettingsSearchEntry("拆字注音", candidates, candidatePage, "拆字 读音 注音 拼音 候选 显示"),
+        SettingsSearchEntry("拆字时显示读音", candidates, candidatePage, "拆字 读音 注音 拼音 声调 候选 显示 uU 拆开", section = "拆字注音"),
         // 九键的「下一项」键：搜「下一项」时排在上面「候选注释内容」后面（同分按先后）
         SettingsSearchEntry("去掉 0 键，回车加高", ninePath, nine, "九键 笔画 笔画去掉 0 键 0键 零键 数字0 去掉0 大回车 回车加高 合并 下一项 上一项 回车键 确定键"),
         SettingsSearchEntry("空格上滑输入 0", ninePath, nine, "九键 空格 上滑 0 零 数字0 0键 零键 下一项 箭头 光标"),
@@ -493,6 +497,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 厂商通道机型上没有毫秒和振幅滑条，只有档位，这两个条目也得能被搜到。
         SettingsSearchEntry("按键振动档位", effect, SettingsRoutes.KeyEffect, "振动 震动 档位 强度 力度 手感 波形 马达", section = "振动反馈"),
         SettingsSearchEntry("长按振动档位", effect, SettingsRoutes.KeyEffect, "长按 振动 震动 档位 强度 手感", section = "振动反馈"),
+        // 能连续调振幅的机型上还是单独两条 0–255 的滑条。
+        SettingsSearchEntry("按键振动振幅", effect, SettingsRoutes.KeyEffect, "振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
+        SettingsSearchEntry("长按振动振幅", effect, SettingsRoutes.KeyEffect, "长按 振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
         SettingsSearchEntry("键面光效", effect, SettingsRoutes.KeyEffect, "按键反馈 按下亮起 键内炫光 按键高亮 仅亮灭 熄灭 按键变色 关闭 发光 光效 炫光 渐变 彩虹"),
         SettingsSearchEntry("键帽回弹", effect, SettingsRoutes.KeyEffect, "按键动效 动效 动画 缩放 回弹 键帽"),
         SettingsSearchEntry("键缝动效", effect, SettingsRoutes.KeyEffect, "键缝 动效 动画 光线 线路 流光 扩散 特效"),
@@ -527,7 +534,10 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕"),
         SettingsSearchEntry("学习标记", prediction, SettingsRoutes.SmartPrediction, "显示自造词角标 自造词 角标 标记 圆点 小圆点 点 铅笔 笔 图标 样式 学到的词 学过的词 用户词 隐藏 关闭", section = "无痕"),
         SettingsSearchEntry("用户学习数据", prediction, SettingsRoutes.SmartPrediction, "学习 记忆 个人语料 导出 导入 保存 统计 学习文件"),
-        SettingsSearchEntry("本地滑行自学习", prediction, SettingsRoutes.SmartPrediction, "滑行 自学习 本地学习 指腹 落点 常用词 热词 纠正 误认 越用越准 离线 学习"),
+        SettingsSearchEntry("不再推荐的搭配", prediction, SettingsRoutes.SmartPrediction, "联想 搭配 推荐 不再推荐 屏蔽 撤销 恢复 黑名单 长按 学错", section = "用户学习数据"),
+        SettingsSearchEntry("本地滑行自学习", prediction, SettingsRoutes.SmartPrediction, "滑行 自学习 本地学习 指腹 落点 常用词 热词 纠正 误认 越用越准 离线 学习", section = "滑行自学习"),
+        SettingsSearchEntry("还原默认滑行参数", prediction, SettingsRoutes.SmartPrediction, "滑行 还原 默认 重置 恢复 参数 权重 解码 调参 自学习", section = "滑行自学习"),
+        SettingsSearchEntry("清空自学习数据", prediction, SettingsRoutes.SmartPrediction, "滑行 清空 删除 清除 重置 自学习 学习数据 轨迹 常用词 纠正 调参 记录", section = "滑行自学习"),
         SettingsSearchEntry("滑行整句重排", prediction, SettingsRoutes.SmartPrediction, "滑行 整句 重排 句子 词模型 通顺 首选 变差 关掉 回退 26 键 全拼"),
         // 智能 › 语音转文本
         SettingsSearchEntry("屏蔽外放音", speech, SettingsRoutes.SpeechToText, "屏蔽 外放 压低音量 暂停播放 不屏蔽 静音 音乐 视频 媒体 声音 其他声音 音频焦点 录音 语音", section = "语音输入"),
@@ -556,6 +566,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("精修语音包", speech, SettingsRoutes.SpeechToText, "Qwen Qwen3 千问 通义 大模型 0.6B 语音模型 精修 二次校正 字幕二次校正 字幕 会议 长录音 录音转文字 下载", section = "录音转文字"),
         SettingsSearchEntry("在线语音", speech, SettingsRoutes.SpeechToText, "在线 插件 api 密钥 接口 联网 openai whisper 在线语音接口", section = "在线语音"),
         SettingsSearchEntry("优先使用在线语音", speech, SettingsRoutes.SpeechToText, "在线 本地 优先 识别 失败 改用本地 联网 在线语音 优先在线 接口 选择 语音", section = "在线语音"),
+        SettingsSearchEntry("口语顺滑（去口水词）", speech, SettingsRoutes.SpeechToText, "口语 顺滑 口水词 语气词 嗯 啊 那个 清理 去口水 口误 逐字 听写 在线语音 火山 豆包", section = "在线语音"),
+        SettingsSearchEntry("在线语音使用个人热词", speech, SettingsRoutes.SpeechToText, "在线语音 个人热词 热词 专名 纠错词 火山 豆包 随请求 无痕 密码框", section = "在线语音"),
+        SettingsSearchEntry("在线语音使用输入框前文", speech, SettingsRoutes.SpeechToText, "在线语音 输入框前文 前文 上下文 光标前 一句 64 同音词 火山 豆包 无痕 密码框", section = "在线语音"),
     ) +
     listOf(
         // 智能 › 手写
@@ -566,6 +579,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("已安装的手写模型", handwriting, SettingsRoutes.Handwriting, "手写模型 公式 个人手写 下载 切换 删除"),
         SettingsSearchEntry("手写停顿识别", handwriting, SettingsRoutes.Handwriting, "手写 停顿 识别 延迟 时长 秒"),
         SettingsSearchEntry("手写边写边识别", handwriting, SettingsRoutes.Handwriting, "手写 边写边识别 提前 延迟 慢 等待 快"),
+        SettingsSearchEntry("手写笔迹随时间变淡", handwriting, SettingsRoutes.Handwriting, "手写 笔迹 变淡 淡出 消失 停笔 墨迹 墨水 慢慢 时间 书写 留痕"),
         SettingsSearchEntry("手写公式两边的标记", handwriting, SettingsRoutes.Handwriting, "公式 latex 美元 数学"),
         // 用笔（12-13）
         SettingsSearchEntry("拔出笔自动手写", handwriting, SettingsRoutes.Handwriting, "笔 手写笔 触控笔 s pen spen 三星 拔笔 插笔 自动 切换 手写板 平板 stylus"),
@@ -674,7 +688,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 入口在首页「智能」组最后一行（带开关，关了统计也在），标题栏右边的小字只在开着时显示。
         page("打字统计", smart, SettingsRoutes.TypingStats, "统计 字数 打字速度 码长 纠错 按错 首选率 称号 输入统计 统计备份 统计恢复 统计丢了"),
         SettingsSearchEntry("记录打字统计", "$smart › 打字统计", SettingsRoutes.TypingStats, "统计 记录 关闭统计 停止计数 字数 隐私"),
-    ).filter {
+    )
+    entries.filter {
         // Developer-only tools (handwriting training, speech tuning recordings, raw Rime file manager)
         // are hidden in public, elder and friend packages.
         (it.target !in setOf(SettingsRoutes.HandwritingTraining, SettingsRoutes.RimeFileBrowser) &&

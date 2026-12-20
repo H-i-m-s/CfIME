@@ -2765,7 +2765,7 @@ internal fun ZonePackageExportDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                StudioSwitchRow("包含配色、贴图与编码区样式", "当前引用 ${exportStats.imageCount} 张贴图（${exportStats.formattedImageSize()}）", includeStyle) { includeStyle = it }
+                StudioSwitchRow("包含配色、贴图、编码区与悬浮语音皮肤", "当前引用 ${exportStats.imageCount} 张贴图（${exportStats.formattedImageSize()}）", includeStyle) { includeStyle = it }
                 StudioSwitchRow("附带基础主题、玻璃、字号与留白预设", "含键盘背景图、底部留白与快捷按钮配置", includeAppearance) { includeAppearance = it }
                 if (includeAppearance && (exportStats.skippedGifBackground || exportStats.skippedSlideCount > 0)) {
                     val skippedDesc = buildList {
@@ -2859,7 +2859,12 @@ internal fun ZonePackageImportDialog(
                     SkinPackageVisualPreviewCard(preview = preview)
                 }
                 if (preview.hasStyle) {
-                    StudioSwitchRow("套用配色、贴图、贴纸与编码区样式", "关闭则保留当前配色与贴图", applyStyle) { applyStyle = it }
+                    val styleSubtitle = if (preview.hasVoicePadSkin) {
+                        "含悬浮语音条 / 单钮球独立皮肤；关闭则保留当前配色与贴图"
+                    } else {
+                        "关闭则保留当前配色与贴图"
+                    }
+                    StudioSwitchRow("套用配色、贴图、贴纸与编码区样式", styleSubtitle, applyStyle) { applyStyle = it }
                 }
                 if (preview.appearance != null) StudioSwitchRow("套用基础主题、视觉样式与玻璃/圆角预设", "关闭则保留当前主题与视觉样式", applyAppearance) { applyAppearance = it }
                 if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度与左右快捷按钮", applyBottomLift) { applyBottomLift = it }

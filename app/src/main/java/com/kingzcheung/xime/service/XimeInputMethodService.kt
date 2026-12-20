@@ -4658,6 +4658,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 previewLetterLayout = sampleLayout != null,
                                 // 贴纸顶部探出（Cj 3929）：悬浮/调节/预览时容器的超界高度已经是 0。
                                 topOverhangDp = rawStickerOverhangDp,
+                                windowShown = backgroundMotionWindowShown.value,
                                 onPreviewArrangePositioned = if (!settingsPreviewEditor) null else { r -> settingsArrangeBounds = r },
                                 hardwareKeyboardConnected = hasHardwareKeyboard,
                                 hardwareCandidateHighlight = if (hasHardwareKeyboard) keyRouter.hardwareCandidateSelection(

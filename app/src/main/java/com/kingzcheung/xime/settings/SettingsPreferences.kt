@@ -437,6 +437,9 @@ object SettingsPreferences {
         // 首次出现的「皮肤」按钮（工具栏 / 菜单的皮肤切换入口，第 6 单）：已保存过的菜单也放进去一次，紧跟深色模式；之后拿掉就不再放回。
         insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.SKIN.id,
             "quick_actions_skin_inserted", com.kingzcheung.xime.keyboard.ToolbarButton.DAY_NIGHT.id)
+        // 悬浮语音小键盘（第 8 单）：已保存过的菜单也放进去一次，紧跟悬浮；之后拿掉就不再放回。
+        insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.VOICE_PAD.id,
+            "quick_actions_voice_pad_inserted", com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING.id)
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)

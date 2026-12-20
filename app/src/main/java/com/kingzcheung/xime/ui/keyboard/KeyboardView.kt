@@ -1257,6 +1257,8 @@ fun KeyboardView(
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
     /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp，Cj KeyboardView 253–254）；固定模式下已算进窗口高度，不进避让与触摸区。 */
     topOverhangDp: Int = 0,
+    /** IME 窗口在屏期间；悬浮语音小键盘的拖杆闲置自动隐藏据此判定（Cj KeyboardView 249）。 */
+    windowShown: Boolean = true,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEYBOARD)
     LaunchedEffect(Unit) { com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowEnd() }
@@ -1780,6 +1782,67 @@ fun KeyboardView(
     val behindOverhangStickers = overhangStickers.filter { it.behindKeys }
     val frontOverhangStickers = overhangStickers.filter { !it.behindKeys }
 
+    if (state.isFloatingVoicePad) {
+        FloatingVoicePad(
+            isVoiceMode = state.isVoiceMode,
+            windowShown = windowShown,
+            awakeSessionId = state.inputSessionId,
+            voiceContinuousSession = state.voiceContinuousSession,
+            voiceRecognitionState = state.voiceRecognitionState,
+            voiceAmplitudeProvider = { voiceAmplitudeState.value },
+            voiceNotice = state.voiceNotice,
+            enterKeyText = state.enterKeyText,
+            isDarkTheme = state.isDarkTheme,
+            keyboardBackground = themeScheme.keyboardBackground,
+            cardBgColor = keyboardBgColor,
+            keyBgColor = palette.key,
+            specialKeyBgColor = specialKeyBgColor,
+            enterKeyBgColor = palette.enter,
+            keyTextColor = keyTextColor,
+            specialKeyTextColor = specialKeyTextColor,
+            accentColor = accentColor,
+            minBottomDp = state.floatingMinOffsetY,
+            onKeyPress = { key -> callbacks.onKeyPress(key, false) },
+            onKeyPressDown = { key -> callbacks.onKeyPressDown?.invoke(key) },
+            onKeyPressRelease = { key -> callbacks.onKeyRelease?.invoke(key) },
+            onVoiceSend = {
+                callbacks.onToolbarEditingAction?.invoke("send")
+                    ?: callbacks.onKeyPress("enter", false)
+            },
+            onNewline = {
+                callbacks.onToolbarEditingAction?.invoke("newline")
+                    ?: callbacks.onCommitText?.invoke("\n")
+            },
+            onCommitText = { text -> callbacks.onCommitText?.invoke(text) },
+            onVoiceStickyToggle = { callbacks.onVoiceStickyToggle?.invoke() },
+            onVoiceHoldStart = { callbacks.onVoiceHoldStart?.invoke() },
+            onVoiceHoldEnd = { autoSend ->
+                callbacks.onVoiceHoldEndAutoSend?.invoke(autoSend)
+                    ?: callbacks.onVoiceHoldEnd?.invoke()
+            },
+            onVoiceHoldCancel = { callbacks.onVoiceHoldCancel?.invoke() },
+            onVoiceContinuousToggle = {
+                callbacks.onFloatingVoicePadContinuousToggle?.invoke()
+                    ?: callbacks.onVoiceStickyToggle?.invoke()
+            },
+            onExitToKeyboard = { callbacks.onFloatingVoicePadChange?.invoke(false) },
+            onHideKeyboard = { callbacks.onHideKeyboard?.invoke() },
+            onOpenVoiceSettings = {
+                val entry = com.kingzcheung.xime.ui.settings.menuSettingsEntry(
+                    com.kingzcheung.xime.keyboard.ToolbarButtonItem.Builtin(com.kingzcheung.xime.keyboard.ToolbarButton.VOICE_PAD),
+                )
+                if (entry != null) {
+                    com.kingzcheung.xime.ui.settings.SettingsSearchFocus.open(entry)
+                    callbacks.onSettingsPage?.invoke(entry.target)
+                } else {
+                    callbacks.onSettingsPage?.invoke(com.kingzcheung.xime.ui.settings.SettingsRoutes.SpeechToText)
+                }
+            },
+            onTouchRegionsChanged = { rects ->
+                callbacks.onFloatingVoicePadTouchRegionsChanged?.invoke(rects)
+            },
+        )
+    } else {
     FloatingKeyboardContainer(
         isFloatingMode = state.isFloatingMode,
         opacity = keyboardLayerOpacity,
@@ -1884,6 +1947,7 @@ fun KeyboardView(
     ) {
         scene.KeyboardViewSceneContent(renderedBottomPaddingDp = renderedBottomPaddingDp)
     } // FloatingKeyboardContainer: resize overlay must stay outside the floating card.
+    }
     resizeOverlay?.let { controls ->
         // 调节框按分体画（外侧贴边、拖中缝）：26/14 键和固定九键都是；比例上下限、正方形吸附仍只给 26/14 键按分体算。
         val splitActive = inputPreferences.splitKeyboardEnabled &&
@@ -2497,6 +2561,11 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     callbacks.onFloatingModeChange?.invoke(!state.isFloatingMode)
                     Unit
                 })
+                ToolbarButton.VOICE_PAD -> ({
+                    viewModel.closeOverlay()
+                    callbacks.onFloatingVoicePadChange?.invoke(!state.isFloatingVoicePad)
+                    Unit
+                })
                 ToolbarButton.ONE_HANDED -> ({
                     viewModel.closeOverlay()
                     callbacks.onOneHandedToggle?.invoke()
@@ -2579,6 +2648,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             ToolbarButton.VOICE -> state.voiceSticky
             ToolbarButton.SOUND -> quickToggles.sound || quickToggles.vibration
             ToolbarButton.FLOATING -> state.isFloatingMode
+            ToolbarButton.VOICE_PAD -> state.isFloatingVoicePad
             ToolbarButton.ONE_HANDED -> oneHandedMenuActive(state, screenW,
                 inputPreferences.splitKeyboardEnabled && splitsFullWidth(state.currentSchemaId, state.isAsciiMode, state.isFloatingMode))
             ToolbarButton.GLASS -> inputPreferences.frostedGlass.enabled

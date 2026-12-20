@@ -1185,6 +1185,8 @@ public:
         auto ctx = isolated->context();
         for (const auto& option : original->options()) ctx->set_option(option.first, option.second);
         for (const auto& property : original->properties()) ctx->set_property(property.first, property.second);
+        ctx->set_property("cyime_aux", "");  // 辅助码按主会话的输入位置记，隔离会话不用
+        ctx->set_property("cyime_aux_auto", "");
         ctx->set_input(input);
         auto composition = original->composition();
         ctx->set_composition(std::move(composition));

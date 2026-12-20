@@ -1328,11 +1328,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         PredictionManager.ScriptBridge(toSimplified = rimeEngine::toSimplified, toTraditional = rimeEngine::toTraditional)
     }
     
-    /** 这次说话写进哪个框：开始说话时焦点在翻译栏、剪贴板搜索这些键盘自己的输入框，就一直写那个框（11-11）。 */
+    /** 这次说话写进哪个框：开始说话时焦点在翻译栏、剪贴板搜索这些键盘自己的输入框，就一直写那个框（11-11）；
+     * 听写中用户点了别的框时跟着换（[VoiceTarget.follow]），内部框关了或实例销毁后不回落宿主。 */
     private val voiceTarget = VoiceTarget(
         focusedInternal = { uiState.value.inputTarget.editText() },
         connectionFor = { box: android.widget.EditText -> schemaController.internalConnectionFor(box) },
         host = { currentInputConnection },
+        isInternalActive = { uiState.value.inputTarget.isInternal },
+        isEditorAlive = { box -> box.isAttachedToWindow },
     )
 
     internal val voiceRecognitionHandler = VoiceRecognitionHandler(
@@ -3128,11 +3131,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
     }
 
-    /** 正对着键盘自己的框（翻译栏、剪贴板搜索）说话时把框关了：这次语音跟着结束，后面的字不再写进关掉的框。 */
+    /** 正对着键盘自己的框（翻译栏、剪贴板搜索）说话或等待迟到 final 时把框关了：无条件终止会话并锁定目标为 null，绝不回落宿主。 */
     private fun stopVoiceForClosedEditor(box: android.widget.EditText?) {
-        if (box == null || voiceTarget.editor !== box || !(uiState.value.isVoiceMode || voiceRecordingStarted)) return
-        voiceRecognitionHandler.endInputSession()
-        restoreAfterVoiceFinish()
+        if (box == null) return
+        val wasTargetingBox = voiceTarget.editor === box
+        if (wasTargetingBox) {
+            voiceRecognitionHandler.endInputSession()
+            if (uiState.value.isVoiceMode || voiceRecordingStarted) {
+                restoreAfterVoiceFinish()
+            }
+            voiceTarget.clearIf(box)
+        }
     }
 
     /**
@@ -6183,7 +6192,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             if (detachedComposition == null) attribute?.initialSelEnd ?: -1 else -1,
             enabled = !editorSecret && !TerminalEditor.active)
         voicePillResumePending = pillResumeOnStart && voicePillResumeEnabled() &&
-            voicePillResume.appliesTo(attribute?.packageName) && voicePillResumeFieldAllowed()
+            voicePillResume.appliesTo(attribute?.packageName) && voicePillResumeFieldAllowedOrAudioSettling()
         lastClearedText = ""
         if (lastClearedComposition != null) inputCommands.submit { rimeEngine.discardClearUndo() }
         lastClearedComposition = null
@@ -6643,7 +6652,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // 听写中输入框从有字变成空：多半是点了发送，听写结束。
             val text = voiceFieldText()
             val keyboardDeleted = android.os.SystemClock.uptimeMillis() <= voiceKeyboardDeletionUntilMs
-            if (voiceFieldCleared(voiceFieldHadText, text) && !keyboardDeleted) {
+            if (voiceFieldCleared(voiceFieldHadText, text, suppressedByKeyboardDeletion = keyboardDeleted)) {
                 noteVoicePillInterrupted(VoiceSessionEnd.FIELD_CLEARED)
                 voiceRelistenField = relistenFieldAfterSend(text)
                 stopVoiceBeforeLeaving()
@@ -7372,6 +7381,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         startVoiceAfterPermission()
         // 收起期间模型可能被空闲卸载、设置里换了模型：语音图标重查一次是否「按下就能说」（后台查，不拉起语音进程）。
         com.kingzcheung.xime.speech.VoiceModelResidency.refresh(this, uiState.value.voiceKeyboardLanguages.recognitionLanguage)
+        // 连续语音：同一输入框内收起再弹起键盘（不走 onStartInput）时自动重新开麦。
+        if (!settingsPreviewEditor && !uiState.value.isCompact && !uiState.value.isVoiceMode &&
+            voicePillResumeEnabled() && voicePillResume.appliesTo(currentInputEditorInfo?.packageName) &&
+            voicePillResumeFieldAllowedOrAudioSettling()) {
+            voicePillResumePending = false
+            scheduleVoicePillResume()
+        }
         requestHardwareCursorUpdates()
         startRuntimeObservation()
         // 键盘弹出时对比系统取色与缓存的动态主题色，壁纸取色变化则重建主题并热更新 UI。
@@ -8248,6 +8264,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         voiceFieldHadText = false
         voiceKeyboardDeletionUntilMs = 0L
         voicePillPackage = currentInputEditorInfo?.packageName
+        // 不限时长模式下听写一开始就落盘待续听状态：中途被系统杀进程，解锁回来仍接着听（手动停麦才清）。
+        if (voicePillResumeUnlimitedEnabled()) SettingsPreferences.setSttPillResumePersistedArmed(this, true)
     }
 
     /** 这一轮改回跟随设置里的连续语音开关（不清临时连续）。 */
@@ -8315,6 +8333,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             temporaryVoiceContinuous
     }
 
+    /** 连续语音不限时长、锁屏、跨应用保持开着：语音总开关、续听开关与不限时长开关三个都开。 */
+    private fun voicePillResumeUnlimitedEnabled(): Boolean =
+        SettingsPreferences.isSttEnabled(this) && SettingsPreferences.isSttPillResume(this) &&
+            SettingsPreferences.isSttPillResumeUnlimited(this)
+
     private fun voicePillResumeFieldAllowed(): Boolean {
         val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
         val inCall = audio.mode == android.media.AudioManager.MODE_IN_CALL ||
@@ -8324,13 +8347,27 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(this))
     }
 
-    /** 悬浮条听写正被发送、失焦或换输入框打断：记下应用，回来时续听。用户已要求停止、熄屏都不记。 */
+    /** 排程续听前检查：除正常放行外，微信播完语音消息刚切出听筒的短暂通信态也允许先排程，真正开麦前再复查。 */
+    private fun voicePillResumeFieldAllowedOrAudioSettling(): Boolean {
+        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val sensitive = com.kingzcheung.xime.settings.IncognitoState.sensitiveEditor
+        val blocksVoice = editorInputPolicy.field.blocksVoice
+        val hasMic = com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(this)
+        val inCall = audio.mode == android.media.AudioManager.MODE_IN_CALL ||
+            audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+        if (voicePillResumeFieldAllows(sensitive, blocksVoice, inCall, hasMic)) return true
+        return audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION &&
+            voicePillShouldRetryForAudioMode(sensitive, blocksVoice, inCommunicationMode = true, hasMic, retriesUsed = 0)
+    }
+
+    /** 悬浮条听写正被发送、失焦或换输入框打断：记下应用，回来时续听。用户已要求停止、熄屏（不限时长除外）都不记。 */
     private fun noteVoicePillInterrupted(end: VoiceSessionEnd) {
         val state = uiState.value
         if (!state.voiceCollapsed || !state.isVoiceMode || !state.voiceSticky || voiceStopRequested) return
-        if (!(getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive) { stopVoicePillResume(); return }
+        if (!voicePillResumeUnlimitedEnabled() &&
+            !(getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive) { stopVoicePillResume(); return }
         if (voicePillResumeArmsAfter(end, voicePillByUser, voicePillResumeEnabled()))
-            voicePillResume.arm(voicePillPackage)
+            voicePillResume.arm(resolveVoicePillInterruptPackage(voicePillPackage, currentInputEditorInfo?.packageName))
     }
 
     /** 听写时输入框里光标前后各一个字（读不到时 null）：用来看输入框是不是被清空了。 */
@@ -8348,16 +8385,18 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private fun relistenFieldAfterSend(textNow: CharSequence?): VoiceFieldKey? =
         voiceRelistenArmsAfterSend(
             enabled = voicePillResumeEnabled() && voicePillResumeFieldAllowed() &&
-                (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive,
+                (voicePillResumeUnlimitedEnabled() ||
+                    (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive),
             userEnding = voiceEnding, keyboardOwnField = voiceTarget.internal,
             secret = EditorInfoClassifier.isSecretEditor(currentInputEditorInfo),
             field = currentInputEditorInfo.voiceFieldKey(), textNow = textNow)
 
-    /** 用户自己停下：不再自动续听。 */
+    /** 用户自己停下：不再自动续听，同时清掉磁盘上的待续听标记。 */
     private fun stopVoicePillResume() {
         // 用户自己停下（或展开键盘自己打字）：当次的临时连续 / 禁用连续语音一并复位。
         clearVoiceContinuousOverride()
         voicePillResume.disarm()
+        voicePillPackage = null
         voiceRelistenField = null
         voicePillResumePending = false
         cancelVoicePillResume()
@@ -8365,10 +8404,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** 已排好、还没开麦的续听；这段时间里宿主再要求弹键盘不算用户要展开（见 onShowInputRequested）。 */
     private var voicePillResumeScheduled = false
+    private var voicePillAudioRetryCount = 0
 
-    private fun scheduleVoicePillResume() {
+    private fun scheduleVoicePillResume(delayMs: Long = VOICE_PILL_RESUME_DELAY_MS, resetAudioRetries: Boolean = true) {
+        if (resetAudioRetries) voicePillAudioRetryCount = 0
         mainHandler.removeCallbacks(resumeVoicePill)
-        mainHandler.postDelayed(resumeVoicePill, VOICE_PILL_RESUME_DELAY_MS)
+        mainHandler.postDelayed(resumeVoicePill, delayMs)
         voicePillResumeScheduled = true
     }
 
@@ -8377,6 +8418,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         mainHandler.removeCallbacks(relistenVoice)
         voiceRelistenField = null
         voicePillResumeScheduled = false
+        voicePillAudioRetryCount = 0
     }
 
     private fun scheduleVoiceRelisten() {
@@ -8395,22 +8437,40 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!voicePillResumeEnabled() || !voicePillResumeFieldAllowed() ||
             !voiceRelistenApplies(target, currentInputEditorInfo.voiceFieldKey())) return@Runnable
         // 接着听了：悬浮条「回到这个应用接着听」的记号用不着了，这段再被打断时重新记。
-        voicePillResume.disarm()
+        // 不限时长模式保留磁盘上的待续听标记（仅手动停麦清除），防进程中途被杀丢失。
+        voicePillResume.disarm(clearPersistent = !voicePillResumeUnlimitedEnabled())
         keyboardCallbacks?.onVoiceStickyToggle?.invoke()
         if (uiState.value.isVoiceMode && uiState.value.voiceCollapsed) voicePillAutoResumed.value = true
     }
 
-    /** 真正开麦前再查一遍：窗口在显示、有输入框焦点、悬浮条还在、这个框允许。 */
+    /** 真正开麦前再查一遍：窗口在显示、有输入框焦点、悬浮条还在、这个框允许（通信态滞留时短延迟复查几次）。 */
     private val resumeVoicePill = Runnable {
         voicePillResumeScheduled = false
         val state = uiState.value
         if (!isInputViewShown || currentInputConnection == null || state.isVoiceMode || !state.voiceCollapsed) return@Runnable
-        if (!voicePillResumeEnabled() || !voicePillResume.appliesTo(currentInputEditorInfo?.packageName) ||
-            !voicePillResumeFieldAllowed()) return@Runnable
-        // 用掉这次记号；这段听写再被打断时重新记。
-        voicePillResume.disarm()
+        if (!voicePillResumeEnabled() || !voicePillResume.appliesTo(currentInputEditorInfo?.packageName)) return@Runnable
+        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val sensitive = com.kingzcheung.xime.settings.IncognitoState.sensitiveEditor
+        val blocksVoice = editorInputPolicy.field.blocksVoice
+        val hasMic = com.kingzcheung.xime.util.PermissionHelper.hasRecordAudioPermission(this)
+        val inCall = audio.mode == android.media.AudioManager.MODE_IN_CALL ||
+            audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+        if (!voicePillResumeFieldAllows(sensitive, blocksVoice, inCall, hasMic)) {
+            if (audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION &&
+                voicePillShouldRetryForAudioMode(sensitive, blocksVoice, inCommunicationMode = true, hasMic, voicePillAudioRetryCount)) {
+                voicePillAudioRetryCount++
+                scheduleVoicePillResume(delayMs = VOICE_PILL_AUDIO_MODE_RETRY_DELAY_MS, resetAudioRetries = false)
+            }
+            return@Runnable
+        }
+        voicePillAudioRetryCount = 0
+        // 确认真正进入语音态后再消费续听记号，避免切窗瞬间回调未就绪导致记号白白丢失。
         keyboardCallbacks?.onVoiceStickyToggle?.invoke()
-        if (uiState.value.isVoiceMode) voicePillAutoResumed.value = true
+        if (uiState.value.isVoiceMode) {
+            // 不限时长模式下保留磁盘持久标记（仅手动停麦清除），防止进程中途被系统杀掉丢失连续语音态。
+            voicePillResume.disarm(clearPersistent = !voicePillResumeUnlimitedEnabled())
+            if (uiState.value.voiceCollapsed) voicePillAutoResumed.value = true
+        }
     }
 
     private fun canCollapseToVoicePill(): Boolean = uiState.value.let {

@@ -23,6 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,9 +50,11 @@ object OnlineSpeechApi {
     private const val KEY_APP_ID = "app_id"
     private const val KEY_STATUS = "status"
     private const val KEY_PLUGIN_MIGRATED = "plugin_migrated"
-    /** 把个人词表当热词发给火山（默认开）。 */
+    /** 这台设备的随机匿名标识，作为火山请求的 user.uid。 */
+    private const val KEY_ANON_UID = "anon_uid"
+    /** 把个人词表当热词发给在线识别（火山、OpenAI 兼容转录的 prompt，默认开）。 */
     private const val KEY_USE_HOTWORDS = "use_hotwords"
-    /** 把输入框前文当对话上下文发给火山（默认开）。 */
+    /** 把输入框前文当对话上下文发给在线识别（默认开）。 */
     private const val KEY_USE_DIALOG_CONTEXT = "use_dialog_context"
     /** 口语顺滑：让火山清掉口水词、顺滑口误（默认开）。 */
     private const val KEY_ENABLE_DDC = "enable_ddc"
@@ -60,6 +63,8 @@ object OnlineSpeechApi {
     /** 粗略估算的总 token 预算，明显低于一遍流式接口 100 的上限。 */
     internal const val MAX_ONLINE_HOTWORD_TOKENS = 72
     internal const val MAX_DIALOG_CONTEXT_CODEPOINTS = 64
+    /** 中文个人词频文件（Rime 用户目录下，每行「词 频次」）。 */
+    private const val ZH_WORD_FREQ_FILE = "cyime_zh_word_freq.txt"
 
     data class Config(val baseUrl: String, val apiKey: String, val model: String, val appId: String = "",
         val bodyTemplate: String = "", val textPath: String = "", val useHotwords: Boolean = true,
@@ -280,13 +285,21 @@ object OnlineSpeechApi {
         }
         if (VolcengineSpeechApi.isVolcengine(config.baseUrl)) {
             return@runCatching VolcengineSpeechApi.transcribe(client, config.baseUrl, config.appId, config.apiKey,
-                config.model, pcm, ::httpError, options = volcengineOptions(config, speechContext))
+                config.model, pcm, ::httpError, options = volcengineOptions(config, speechContext, anonUid(context)))
         }
         val url = endpoint(config.baseUrl, config.model)
         val wav = wav(pcm)
+        // OpenAI 兼容的 /audio/transcriptions 认 prompt：热词与对话上下文拼进去帮它认专名；对话接口、TokenHub、DeepSeek 没有这个字段。
+        val prompt = if (!url.endsWith("/chat/completions") && !isTokenHub(url) && !isDeepSeekAsr(url)) {
+            buildTranscriptionPrompt(config, speechContext)
+        } else null
         try {
-            post(url, config, wav, language)
+            post(url, config, wav, language, prompt)
         } catch (e: HttpFailure) {
+            // 有的服务商不认 prompt，整条请求回 400：去掉 prompt 原样再发一次。
+            if (e.code == 400 && !prompt.isNullOrBlank()) {
+                return@runCatching post(url, config, wav, language, prompt = null)
+            }
             // 不认识的服务商：OpenAI 式地址 404，换成对话接口再试一次；还不行就把两个地址都写出来。
             // 服务商明说是模型名不对（Groq：The model `x` does not exist）时不换接口，直接说模型名。
             if (e.modelMissing) error("模型名不对（404）：${config.model}" + (e.detail?.let { "（$it）" } ?: ""))
@@ -315,17 +328,34 @@ object OnlineSpeechApi {
         val config = config(context)
         if (config.bodyTemplate.isNotBlank() || config.apiKey.isBlank() || !config.apiKey.all { it in '!'..'~' } || !VolcengineSpeechApi.isLive(config.baseUrl)) return null
         return VolcengineSpeechApi.LiveSession(client, config.baseUrl, config.appId, config.apiKey, config.model, ::httpError,
-            onPartial, volcengineOptions(config, speechContext))
+            onPartial, volcengineOptions(config, speechContext, anonUid(context)))
+    }
+
+    /**
+     * 这台设备的匿名标识：第一次用到时生成一串随机字符存进设置文件，之后一直用同一个，
+     * 作为火山请求的 user.uid，不把所有设备都算成同一个写死的用户。设置文件不可用时退回原来的固定值。
+     */
+    internal fun anonUid(context: Context): String {
+        val sp = prefs(context) ?: return "cyime"
+        sp.getString(KEY_ANON_UID, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val generated = "cyime-" + UUID.randomUUID().toString().replace("-", "").take(16)
+        sp.edit().putString(KEY_ANON_UID, generated).apply()
+        return generated
     }
 
     /** 配置开关 + 上下文快照 → 协议层选项；隐私会话下热词与对话上下文一律为空。 */
-    internal fun volcengineOptions(config: Config, speechContext: SpeechContextSnapshot?): VolcengineSpeechApi.RequestOptions {
+    internal fun volcengineOptions(
+        config: Config,
+        speechContext: SpeechContextSnapshot?,
+        userId: String = "cyime",
+    ): VolcengineSpeechApi.RequestOptions {
         val personal = speechContext?.takeIf { !it.sensitive }
         return VolcengineSpeechApi.optionsForEndpoint(
             url = config.baseUrl,
             enableDdc = config.enableDdc,
             hotwords = if (config.useHotwords) personal?.hotwords.orEmpty() else emptyList(),
             dialogContext = if (config.useDialogContext) personal?.dialogContext.orEmpty() else "",
+            userId = userId,
         )
     }
 
@@ -338,13 +368,17 @@ object OnlineSpeechApi {
     )
 
     /**
-     * 开口时采一次上下文：隐私会话直接返回敏感快照；否则只在向火山官方域名说话时
-     * 从个人存储里组热词与对话上下文（调用方已经备好的那两个直接用）。读文件的事走后台线程，调用方负责。
+     * 开口时采一次上下文：隐私会话直接返回敏感快照；自填请求体、DeepSeek、TokenHub 不带个人内容，
+     * 火山只对官方域名说话；其余地址从个人存储里组热词与对话上下文（调用方已经备好的那两个直接用）。
+     * 读文件的事走后台线程，调用方负责。
      */
     internal fun captureSpeechContext(context: Context, input: SpeechInputContext): SpeechContextSnapshot {
         if (input.privateSession) return SpeechContextSnapshot(sensitive = true)
         val config = config(context)
-        if (!VolcengineSpeechApi.isVolcengine(config.baseUrl) || !VolcengineSpeechApi.isOfficialHost(config.baseUrl)) {
+        if (config.bodyTemplate.isNotBlank() || isDeepSeekAsr(config.baseUrl) || isTokenHub(config.baseUrl)) {
+            return SpeechContextSnapshot()
+        }
+        if (VolcengineSpeechApi.isVolcengine(config.baseUrl) && !VolcengineSpeechApi.isOfficialHost(config.baseUrl)) {
             return SpeechContextSnapshot()
         }
         // 个人词表就在 Rime 用户目录（与 SchemaManager.getRimeDir 同一个位置，这里不拉那个单例）。
@@ -364,6 +398,22 @@ object OnlineSpeechApi {
     }
 
     /**
+     * OpenAI 兼容 /audio/transcriptions 的 prompt：热词在前，光标前短句在后，拼起来截末尾 200 字。
+     * 隐私会话不传；两个开关都关着或都没内容时不传。
+     */
+    internal fun buildTranscriptionPrompt(config: Config, speechContext: SpeechContextSnapshot?): String? {
+        if (speechContext == null || speechContext.sensitive) return null
+        val hotwords = if (config.useHotwords) speechContext.hotwords else emptyList()
+        val dialogContext = if (config.useDialogContext) speechContext.dialogContext.trim() else ""
+        if (hotwords.isEmpty() && dialogContext.isEmpty()) return null
+        val parts = ArrayList<String>(2)
+        if (hotwords.isNotEmpty()) parts += hotwords.joinToString("，")
+        if (dialogContext.isNotEmpty()) parts += dialogContext
+        val joined = parts.joinToString("。")
+        return if (joined.length <= 200) joined else joined.takeLast(200)
+    }
+
+    /**
      * 组热词（不超过 16 条、不超过估算 72 token）与光标前最近一段短句（不超过 64 字）。
      * 热词候选按优先级：语音纠错规则的正词与单列专属词 → 输入的英文记忆 → 中文词频；隐私会话返回空。
      */
@@ -376,46 +426,80 @@ object OnlineSpeechApi {
         privateSession: Boolean,
     ): Pair<List<String>, String> {
         if (privateSession) return emptyList<String>() to ""
-        val hotwords = ArrayList<String>(MAX_ONLINE_HOTWORDS)
-        if (useHotwords) {
-            val seen = HashSet<String>()
-            var estimate = 0
-            fun tryAdd(raw: String) {
-                if (hotwords.size >= MAX_ONLINE_HOTWORDS) return
-                val word = raw.trim()
-                if (word.length !in 2..20 || word.any { it.isISOControl() }) return
-                if (word in COMMON_ZH_STOPWORDS) return
-                if (!seen.add(word.lowercase(Locale.US))) return
-                val tokens = estimateHotwordTokens(word)
-                if (estimate + tokens > MAX_ONLINE_HOTWORD_TOKENS) return
-                hotwords.add(word)
-                estimate += tokens
-            }
-
-            // 1. 用户明确列过的语音纠错词：双列取正确那一侧，单列专属词也纳入（如 首道双拼、CJIME）。
-            VoiceCorrections.extractHotwords(voiceCorrectionRules).forEach(::tryAdd)
-            // 2. 输入时记下的英文词（cyime_en_memory.txt，最近的在前）。
-            rimeUserDir?.let { dir -> EnglishWordMemory.promotedWords(dir).forEach(::tryAdd) }
-            // 3. 补位：中文个人词频（cyime_zh_word_freq.txt，每行「词 频次」，按频次降序）。
-            val zhFile = rimeUserDir?.let { File(it, "cyime_zh_word_freq.txt") }
-            if (zhFile != null && zhFile.isFile && hotwords.size < MAX_ONLINE_HOTWORDS) {
-                runCatching {
-                    zhFile.readLines(Charsets.UTF_8)
-                        .mapNotNull { line ->
-                            val tab = line.indexOf('\t')
-                            if (tab <= 0) null else {
-                                val word = line.substring(0, tab).trim()
-                                val count = line.substring(tab + 1).trim().toLongOrNull() ?: 0L
-                                if (word.length in 2..4 && count >= 2L) word to count else null
-                            }
-                        }
-                        .sortedByDescending { it.second }
-                        .forEach { (word, _) -> tryAdd(word) }
-                }
-            }
-        }
+        val hotwords = if (useHotwords) onlineHotwords(rimeUserDir, voiceCorrectionRules) else emptyList()
         val dialogContext = if (useDialogContext) extractDialogContext(textBeforeCursor, MAX_DIALOG_CONTEXT_CODEPOINTS) else ""
         return hotwords to dialogContext
+    }
+
+    /** 热词只跟规则文本与两个词表文件的版本有关：键没变就不再重读文件。 */
+    private data class HotwordCacheKey(
+        val rimeDirPath: String,
+        val rulesHash: Int,
+        val rulesLen: Int,
+        val enMtime: Long,
+        val enLen: Long,
+        val zhMtime: Long,
+        val zhLen: Long,
+    )
+
+    @Volatile private var cachedHotwords: Pair<HotwordCacheKey, List<String>>? = null
+
+    private fun onlineHotwords(rimeUserDir: File?, voiceCorrectionRules: String): List<String> {
+        val enFile = rimeUserDir?.let { File(it, EnglishWordMemory.FILE_NAME) }
+        val zhFile = rimeUserDir?.let { File(it, ZH_WORD_FREQ_FILE) }
+        val cacheKey = HotwordCacheKey(
+            rimeDirPath = rimeUserDir?.absolutePath.orEmpty(),
+            rulesHash = voiceCorrectionRules.hashCode(),
+            rulesLen = voiceCorrectionRules.length,
+            enMtime = if (enFile?.isFile == true) enFile.lastModified() else -1L,
+            enLen = if (enFile?.isFile == true) enFile.length() else -1L,
+            zhMtime = if (zhFile?.isFile == true) zhFile.lastModified() else -1L,
+            zhLen = if (zhFile?.isFile == true) zhFile.length() else -1L,
+        )
+        cachedHotwords?.takeIf { it.first == cacheKey }?.let { return it.second }
+        val hotwords = collectOnlineHotwords(rimeUserDir, voiceCorrectionRules)
+        cachedHotwords = cacheKey to hotwords
+        return hotwords
+    }
+
+    private fun collectOnlineHotwords(rimeUserDir: File?, voiceCorrectionRules: String): List<String> {
+        val hotwords = ArrayList<String>(MAX_ONLINE_HOTWORDS)
+        val seen = HashSet<String>()
+        var estimate = 0
+        fun tryAdd(raw: String) {
+            if (hotwords.size >= MAX_ONLINE_HOTWORDS) return
+            val word = raw.trim()
+            if (word.length !in 2..20 || word.any { it.isISOControl() }) return
+            if (word in COMMON_ZH_STOPWORDS) return
+            if (!seen.add(word.lowercase(Locale.US))) return
+            val tokens = estimateHotwordTokens(word)
+            if (estimate + tokens > MAX_ONLINE_HOTWORD_TOKENS) return
+            hotwords.add(word)
+            estimate += tokens
+        }
+
+        // 1. 用户明确列过的语音纠错词：双列取正确那一侧，单列专属词也纳入（如 首道双拼、CJIME）。
+        VoiceCorrections.extractHotwords(voiceCorrectionRules).forEach(::tryAdd)
+        // 2. 输入时记下的英文词（cyime_en_memory.txt，最近的在前）。
+        rimeUserDir?.let { dir -> EnglishWordMemory.promotedWords(dir).forEach(::tryAdd) }
+        // 3. 补位：中文个人词频（cyime_zh_word_freq.txt，每行「词 频次」，按频次降序）。
+        val zhFile = rimeUserDir?.let { File(it, ZH_WORD_FREQ_FILE) }
+        if (zhFile != null && zhFile.isFile && hotwords.size < MAX_ONLINE_HOTWORDS) {
+            runCatching {
+                zhFile.readLines(Charsets.UTF_8)
+                    .mapNotNull { line ->
+                        val tab = line.indexOf('\t')
+                        if (tab <= 0) null else {
+                            val word = line.substring(0, tab).trim()
+                            val count = line.substring(tab + 1).trim().toLongOrNull() ?: 0L
+                            if (word.length in 2..4 && count >= 2L) word to count else null
+                        }
+                    }
+                    .sortedByDescending { it.second }
+                    .forEach { (word, _) -> tryAdd(word) }
+            }
+        }
+        return hotwords
     }
 
     private val SENSITIVE_EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -455,7 +539,7 @@ object OnlineSpeechApi {
     }
 
     /** 发一次识别请求，返回文字。HTTP 失败抛 [HttpFailure]。 */
-    private fun post(url: String, config: Config, wav: ByteArray, language: InputLanguage): String {
+    private fun post(url: String, config: Config, wav: ByteArray, language: InputLanguage, prompt: String? = null): String {
         val chat = url.endsWith("/chat/completions")
         val body = when {
             config.bodyTemplate.isNotBlank() -> {
@@ -476,7 +560,10 @@ object OnlineSpeechApi {
             else -> MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("model", config.model)
                 .addFormDataPart("response_format", "json")
-                .apply { if (language != InputLanguage.UNSPECIFIED) addFormDataPart("language", language.id) }
+                .apply {
+                    if (language != InputLanguage.UNSPECIFIED) addFormDataPart("language", language.id)
+                    if (!prompt.isNullOrBlank()) addFormDataPart("prompt", prompt)
+                }
                 .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
         }
@@ -582,8 +669,8 @@ object OnlineSpeechApi {
 
 /**
  * 录完一段再整段上传，说话中不出预览；火山引擎(豆包)双向流式地址边说边发、边出字。
- * 识别失败时这段录音改用本地模型识别（[localFallback]），
- * 并用 [onNotice] 在键盘上说明，不会无声无息地结束。中文、英文、日语都交给接口。
+ * 识别失败时这段录音改用本地模型识别（[localFallback]）：认出了字就上屏并用 [onNotice] 在键盘上说明；
+ * 确实说了话却没认出字（或本地模型不可用）则报错；误触秒松、没人说话则静默结束。中文、英文、日语都交给接口。
  */
 class OnlineApiAsrBackend(
     private val context: Context,
@@ -655,39 +742,30 @@ class OnlineApiAsrBackend(
         (session?.let { runCatching { it.finish() } } ?: OnlineSpeechApi.transcribe(context, pcm, language, snapshot))
             .onSuccess { keepsPunctuation = true; onResult?.invoke(it); onState?.invoke(RecognitionState.IDLE) }
             .onFailure { error ->
-                val localText = recognizeLocally(pcm)
-                val preview = session?.latestTranscript.orEmpty()
-                if (localText != null || preview.isNotBlank()) {
-                    keepsPunctuation = localText == null
-                    onResult?.invoke(localText ?: preview)
-                    onState?.invoke(RecognitionState.IDLE)
-                    onNotice(if (localText != null) "在线语音没识别出来（${error.message}），这次已改用本地模型"
-                        else "在线语音未能定稿，已保留断开前识别到的文字")
-                } else {
-                    onError?.invoke("在线语音：${error.message}；本地模型也没能识别")
-                    onState?.invoke(RecognitionState.ERROR)
+                when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+                    is LocalFallbackResult.Recognized -> {
+                        keepsPunctuation = false
+                        recognizedLocally = true
+                        onResult?.invoke(fallback.text)
+                        onState?.invoke(RecognitionState.IDLE)
+                        onNotice("在线语音没识别出来（${error.message}），这次已改用本地模型")
+                    }
+                    // 误触秒松或没人说话：本地也没认出字，静默结束，不报错。
+                    LocalFallbackResult.SilentEmpty -> onState?.invoke(RecognitionState.IDLE)
+                    LocalFallbackResult.Unavailable -> {
+                        val preview = session?.latestTranscript.orEmpty()
+                        if (preview.isNotBlank()) {
+                            keepsPunctuation = true
+                            onResult?.invoke(preview)
+                            onState?.invoke(RecognitionState.IDLE)
+                            onNotice("在线语音未能定稿，已保留断开前识别到的文字")
+                        } else {
+                            onError?.invoke("在线语音：${error.message}；本地模型也没能识别")
+                            onState?.invoke(RecognitionState.ERROR)
+                        }
+                    }
                 }
             }
-    }
-
-    /** 返回本地整段重识别的文字；没有可用结果时保留在线预览的机会。 */
-    private fun recognizeLocally(pcm: ByteArray): String? {
-        val local = runCatching { localFallback() }.getOrNull() ?: return null
-        return try {
-            val text = StringBuilder()
-            local.setCallbacks(onResult = { text.append(it) }, onPartialResult = null,
-                onStateChange = {}, onError = {})
-            if (!local.initialize(language) || !local.start(language)) return null
-            feedPcmInChunks(pcm) { local.processAudioChunk(it) }
-            local.stop()
-            keepsPunctuation = false
-            recognizedLocally = true
-            text.toString().takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { local.release() }
-        }
     }
 
     override fun cancel() {

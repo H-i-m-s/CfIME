@@ -131,6 +131,8 @@ class GlideDecoder(
     private val templates: List<Template>
     /** 各词首末键中心另存成连续数组：每一笔都要扫一遍全部词，绝大多数词在这一步就筛掉，不必去碰各词的模板。 */
     private val known: Set<String>
+    /** 多音节词编码 → 词频先验，用于给音节路的整句候选补上词组搭配优势。 */
+    private val multiWordPriors: Map<String, Float>
     private val startX: FloatArray
     private val startY: FloatArray
     private val endX: FloatArray
@@ -149,6 +151,9 @@ class GlideDecoder(
             Template(word, code, ln(rank + 2.0).toFloat() / logMax, xs, ys)
         }
         known = templates.mapTo(HashSet()) { it.word }
+        multiWordPriors = buildMap {
+            for (t in templates) if (t.word.length >= 4) put(t.word, t.prior)
+        }
         startX = FloatArray(templates.size) { templates[it].xs[0] }
         startY = FloatArray(templates.size) { templates[it].ys[0] }
         endX = FloatArray(templates.size) { templates[it].xs[SAMPLES - 1] }
@@ -156,6 +161,25 @@ class GlideDecoder(
     }
 
     val size: Int get() = templates.size
+
+    /** 候选编码里能对上的多音节词，按长度和词频累加一点优势（不重叠地挑，避免同一段重复计分）。 */
+    private fun phraseBonus(code: String): Float {
+        if (multiWordPriors.isEmpty() || code.length < 4) return 0f
+        val n = code.length
+        val best = FloatArray(n + 1)
+        for (i in 0 until n) {
+            if (i > 0 && best[i - 1] > best[i]) best[i] = best[i - 1]
+            val maxEnd = min(n, i + MAX_WORD)
+            for (end in i + 4..maxEnd) {
+                val prior = multiWordPriors[code.substring(i, end)] ?: continue
+                val gain = (end - i - 3) * PHRASE_LEN_WEIGHT + prior * PHRASE_PRIOR_WEIGHT
+                val score = best[i] + gain
+                if (score > best[end]) best[end] = score
+            }
+        }
+        return max(best[n], best[n - 1])
+    }
+
     internal fun syllableList(): List<String>? = syllableGlide?.syllableList
     internal fun syllableToId(): Map<String, Int>? = syllableGlide?.syllableToId
 
@@ -306,7 +330,10 @@ class GlideDecoder(
         val scoredSyllables = if (jointBeam.size >= syllableBudget || latticeCtx == null) {
             jointBeam
         } else {
-            val fallback = syllableGlide.decodeScoredFromContext(latticeCtx, limit = syllableBudget)
+            val rawFallback = syllableGlide.decodeScoredFromContext(latticeCtx, limit = syllableBudget)
+            val fallback = if (profile == GlideScoringProfile.QWERTY) {
+                rawFallback.map { it.copy(cost = it.cost - phraseBonus(it.code)) }.sortedBy { it.cost }
+            } else rawFallback
             if (jointBeam.isEmpty()) fallback
             else {
                 val seen = jointBeam.mapTo(HashSet(syllableBudget * 2)) { it.code }
@@ -538,6 +565,8 @@ class GlideDecoder(
         const val JOINT_GEOM_SPREAD_WEIGHT = 0.04f
         /** 保留联合束中 Trigram LM 的相对分差（约 0.028/nat），避免被二次 0.08 缩放稀释。 */
         const val JOINT_LM_SPREAD_WEIGHT = 0.35f
+        private const val PHRASE_LEN_WEIGHT = 0.4f
+        private const val PHRASE_PRIOR_WEIGHT = 0.3f
         const val SYLLABLE_TIE_COST = 0.005f
         const val MAX_SAME_SHAPE_CANDIDATES = 2
         /** 大键布局（同键连按便宜）词表内没有同形整词时，同一折线最多留几个词表外编码交给词组语言模型。 */

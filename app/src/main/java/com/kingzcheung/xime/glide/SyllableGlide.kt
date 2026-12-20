@@ -140,6 +140,7 @@ class SyllableGlide(
         ctx: LatticeContext,
         limit: Int = 12,
         deadlineNs: Long = Long.MAX_VALUE,
+        onBestPath: ((IntArray, IntArray) -> Unit)? = null,
     ): List<ScoredCode> {
         if (limit <= 0) return emptyList()
         val px = ctx.px
@@ -161,7 +162,7 @@ class SyllableGlide(
             val h = rem[0][target]
             if (!h.isFinite()) continue
             val g = params.hitWeight * dist(px[0], py[0], keyX[k], keyY[k])
-            pq.add(AStarState(i = 0, node = target, repeatUsed = false, g = g, f = g + h, code = keys[k].toString()))
+            pq.add(AStarState(i = 0, node = target, repeatUsed = false, g = g, f = g + h, code = keys[k].toString(), prev = null))
         }
 
         val results = ArrayList<ScoredCode>(limit)
@@ -182,6 +183,18 @@ class SyllableGlide(
 
             if (i == last) {
                 if (canEnd && seenCodes.add(cur.code)) {
+                    if (onBestPath != null && results.isEmpty()) {
+                        val frames = ArrayList<Int>()
+                        val hitKeys = ArrayList<Int>()
+                        var state: AStarState? = cur
+                        while (state != null) {
+                            frames.add(state.i)
+                            hitKeys.add(nodeKey[state.node])
+                            state = state.prev
+                        }
+                        frames.reverse(); hitKeys.reverse()
+                        onBestPath(frames.toIntArray(), hitKeys.toIntArray())
+                    }
                     results += ScoredCode(cur.code, cur.g + endWeight)
                     if (results.size >= limit) break
                 }
@@ -200,7 +213,7 @@ class SyllableGlide(
                         val h = remMove[i][target]
                         if (h.isFinite()) {
                             val g = cur.g + intraRepeatEdge
-                            pq.add(AStarState(i, target, true, g, g + h, cur.code + c))
+                            pq.add(AStarState(i, target, true, g, g + h, cur.code + c, cur))
                         }
                     }
                     if (canEnd) {
@@ -209,7 +222,7 @@ class SyllableGlide(
                             val h = remMove[i][target0]
                             if (h.isFinite()) {
                                 val g = cur.g + repeatEdge + boundaryWeight
-                                pq.add(AStarState(i, target0, true, g, g + h, cur.code + c))
+                                pq.add(AStarState(i, target0, true, g, g + h, cur.code + c, cur))
                             }
                         }
                     }
@@ -238,11 +251,11 @@ class SyllableGlide(
                         val c = keys[next]
                         if (h1.isFinite()) {
                             val g = cur.g + stepEdge
-                            pq.add(AStarState(j, target, false, g, g + h1, cur.code + c))
+                            pq.add(AStarState(j, target, false, g, g + h1, cur.code + c, cur))
                         }
                         if (h0.isFinite()) {
                             val g = cur.g + stepEdge + boundaryWeight
-                            pq.add(AStarState(j, target0, false, g, g + h0, cur.code + c))
+                            pq.add(AStarState(j, target0, false, g, g + h0, cur.code + c, cur))
                         }
                     }
                 }
@@ -505,6 +518,24 @@ class SyllableGlide(
         ts: LongArray? = null,
         deadlineNs: Long = Long.MAX_VALUE,
     ): LatticeContext? {
+        val first = buildRawLatticeContext(xs, ys, ts, deadlineNs) ?: return null
+        var frames: IntArray? = null
+        var hitKeys: IntArray? = null
+        decodeScoredFromContext(first, limit = 1, deadlineNs = deadlineNs, onBestPath = { f, k ->
+            frames = f; hitKeys = k
+        })
+        val offset = pathOffset(first.px, first.py, frames, hitKeys) ?: return first
+        return buildRawLatticeContext(xs, ys, ts, deadlineNs, offset[0], offset[1]) ?: first
+    }
+
+    private fun buildRawLatticeContext(
+        xs: FloatArray,
+        ys: FloatArray,
+        ts: LongArray? = null,
+        deadlineNs: Long = Long.MAX_VALUE,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
+    ): LatticeContext? {
         if (xs.size < 2 || xs.size != ys.size) return null
         val unit = keyboard.keyUnit
         val kin = resampleWithKinematics(
@@ -512,11 +543,11 @@ class SyllableGlide(
             FloatArray(ys.size) { ys[it] / unit },
             ts,
         )
-        val px = kin.px
-        val py = kin.py
-        val pause = kin.pause
-        val n = px.size
+        val n = kin.px.size
         if (n < 2) return null
+        val px = if (offsetX == 0f && offsetY == 0f) kin.px else FloatArray(n) { kin.px[it] - offsetX }
+        val py = if (offsetX == 0f && offsetY == 0f) kin.py else FloatArray(n) { kin.py[it] - offsetY }
+        val pause = kin.pause
         val step = pathLength(px, py) / (n - 1)
         val nearKeys = Array(n) { i ->
             keys.indices.filter { k -> dist(px[i], py[i], keyX[k], keyY[k]) <= params.hitRadius }.toIntArray()
@@ -689,6 +720,27 @@ class SyllableGlide(
         )
     }
 
+    /**
+     * 整笔偏移（键宽）：首选路径各命中点离键心的平均偏差，把轨迹挪回去再认。
+     * 命中点不到 [OFFSET_MIN_HITS] 个不挪（短笔量不准），最多挪 [OFFSET_MAX]。
+     */
+    private fun pathOffset(px: FloatArray, py: FloatArray, frames: IntArray?, hitKeys: IntArray?): FloatArray? {
+        if (frames == null || hitKeys == null || frames.size != hitKeys.size || frames.size < OFFSET_MIN_HITS) return null
+        var dx = 0f
+        var dy = 0f
+        for (idx in frames.indices) {
+            val frame = frames[idx]
+            val key = hitKeys[idx]
+            if (frame !in px.indices || key !in keys.indices) return null
+            dx += px[frame] - keyX[key]
+            dy += py[frame] - keyY[key]
+        }
+        val hits = frames.size
+        val ox = (dx / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
+        val oy = (dy / hits).coerceIn(-OFFSET_MAX, OFFSET_MAX)
+        return if (ox == 0f && oy == 0f) null else floatArrayOf(ox, oy)
+    }
+
     /** 双拼合法同键音节（如 ee/ii/vv）若在当前帧有减速停留证据，按停顿强度抵扣部分 repeatCost。 */
     private fun intraRepeatEdgeCost(pauseVal: Float): Float {
         val base = repeatStepCost
@@ -703,6 +755,7 @@ class SyllableGlide(
         val g: Float,
         val f: Float,
         val code: String,
+        val prev: AStarState?,
     )
 
     private fun segmentCost(px: FloatArray, py: FloatArray, i: Int, j: Int, a: Int, b: Int, step: Float): Float =
@@ -772,6 +825,9 @@ class SyllableGlide(
          * [DWELL_SKIP_PENALTY]：漏认一键省下约 0.67（键费 0.45 加落点距离项），罚 0.9 扣完仍留余量。
          */
         const val DWELL_SKIP_PENALTY = 0.9f
+        /** 首选路径命中点至少这么多个才挪整笔，最多挪这么远（键宽）。 */
+        const val OFFSET_MIN_HITS = 6
+        const val OFFSET_MAX = 0.6f
         const val DWELL_PAUSE_THRESHOLD = 0.45f
         const val DWELL_MAX_SPEED = 4.6f
         const val STRAIGHT_TOLERANCE = 0.5f

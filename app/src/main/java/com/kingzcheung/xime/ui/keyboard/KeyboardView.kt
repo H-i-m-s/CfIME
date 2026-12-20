@@ -1099,6 +1099,8 @@ private fun KeyboardCandidateBar(
             // 改词时重新拖选只在首选上标出范围，松手才换段；不去动输入框里的预览。
             onSentenceSelectionChange = { start, end -> if (sentenceEdit == null) updateSentenceDrag(start, end, cs.engineRevision) },
             onSentenceSelectionEnd = { if (sentenceEdit == null) endSentenceDrag() },
+            // 全拼、双拼、14 键与自建布局：按住首选整句往上滑选中一个字（九键那是另一条路，不在这里开）。
+            allowSingleCharacterEdit = usesSentenceDragEdit(state.inputProfile),
             // #860 改词时选错了位置：不用先退出，直接在首选上长按拖另一段。
             onSentenceSelection = if (sentenceEdit != null && sentenceEdit?.t9SameReading == false) { start, end ->
                 sources.sentence.reselect(start, end, callbacks, viewModel)
@@ -6021,8 +6023,9 @@ private data class SentenceEditState(
         if (owner != null) { showDrag(owner, candidateState, callbacks); return }
         if (dragLoadingState.value) return
         dragLoadingState.value = true
-        val request = dragRequestState.intValue
-        dragRequestState.intValue = request + 1
+        // 先取新号再发查询：回来的回执要拿这同一个新号跟当前号比，对得上才收。
+        val request = dragRequestState.intValue + 1
+        dragRequestState.intValue = request
         callbacks.onOpenSentenceEdit?.invoke(start, end, revision) { result ->
             if (request == dragRequestState.intValue) {
                 dragLoadingState.value = false
@@ -6054,8 +6057,9 @@ private data class SentenceEditState(
             selectedState.value = emptyList()
         }
         val selected = selectedState.value
-        val request = requestState.intValue
-        requestState.intValue = request + 1
+        // 先取新号再发查询：回来的回执要拿这同一个新号跟当前号比，对得上才收。
+        val request = requestState.intValue + 1
+        requestState.intValue = request
         callbacks.onSentenceCandidates?.invoke(owner, code, selected,
             confirmedState.value.joinToString("") { it.code }) { result ->
             if (editState.value === owner && request == requestState.intValue) {

@@ -237,6 +237,8 @@ data class CandidateBarCallbacks(
     val onSentenceSelection: ((Int, Int) -> Unit)? = null,
     val onSentenceSelectionChange: ((Int, Int) -> Unit)? = null,
     val onSentenceSelectionEnd: (() -> Unit)? = null,
+    /** 按住首选整句往上滑，选手指下那一个字（是否支持由宿主布局决定）。 */
+    val allowSingleCharacterEdit: Boolean = false,
     /** 手指开始左右滑打字候选。 */
     val onCandidateStripScrolled: (() -> Unit)? = null,
     /** 打字候选滑到最后几个了。 */
@@ -1897,6 +1899,7 @@ fun CandidateItem(
     onSentenceSelection: ((Int, Int) -> Unit)? = null,
     onSentenceSelectionChange: ((Int, Int) -> Unit)? = null,
     onSentenceSelectionEnd: (() -> Unit)? = null,
+    allowSingleCharacterEdit: Boolean = false,
     opaqueComment: Boolean = false,
     textShadow: androidx.compose.ui.graphics.Shadow? = null,
     /** 用户以前打过的词：文字右上角画一个小编辑图标。 */
@@ -1997,7 +2000,7 @@ fun CandidateItem(
                 .wrapContentHeight(unbounded = true)
                 else Modifier.candidateBaseline(textSize)).then(if (interactive && onSentenceSelection != null && text.isNotEmpty()) Modifier
                 .magnifier(sourceCenter = { magnifierPosition })
-                .pointerInput(text) {
+                .pointerInput(text, allowSingleCharacterEdit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
@@ -2011,6 +2014,10 @@ fun CandidateItem(
                     var dragged = false
                     var longPressTriggered = false
                     var released = false
+                    // 整句上滑选单字：按住后往上滑、还没横着选到别的字时，只选中手指下那一个字。
+                    // 记下起滑那一刻离字行的高度，之后照横坐标在原字行上取字。
+                    var lifted: Float? = null
+                    var across = false
                     // 时序照 cjime：按住到系统长按阈值就把手指按着的那个字先标出来（放大镜同时移到手指上），
                     // 手指原地不动也算一个字的选区；接着再等满 popupTimeoutMs，这中间拖了就变成拖选，
                     // 到点还没拖、没抬手才算长按（出卡片）。所以想拖选的人按住后直接拖，不用先松开重按。
@@ -2041,18 +2048,37 @@ fun CandidateItem(
                             }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             elapsedFromDownMs = maxOf(elapsedFromDownMs, change.uptimeMillis - down.uptimeMillis)
+                            val delta = change.position - down.position
+                            // 上滑优先于横拖：已经横着选到别的字的保持拖选；否则上滑超过两倍阈值、且比横向走得多才算上滑。
+                            if (!longPressTriggered && lifted == null && !across && allowSingleCharacterEdit &&
+                                -delta.y >= 2f * viewConfiguration.touchSlop && -delta.y > kotlin.math.abs(delta.x)) {
+                                lifted = -delta.y
+                            }
+                            val liftOffset = lifted
                             // 拖动只在没出卡片时才算数：卡片已经出了，手指再跑也不算拖选。
-                            if (!longPressTriggered && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
+                            if (!longPressTriggered && (liftOffset != null || delta.getDistance() >= viewConfiguration.touchSlop)) dragged = true
                             if (dragged) {
-                                val next = characterAt(change.position)
-                                // 只要换了字就更新：拖回按下的那个字也算一次（预览收成单字），
-                                // 不再用「拖回首字不更新」的老条件、把上一段选区黏着不放。
-                                if (next != last) {
+                                if (liftOffset != null) {
+                                    // 手指已经离开字行：把纵坐标抬回原行，按横坐标取字，只选这一个字。
+                                    val next = characterAt(change.position + androidx.compose.ui.geometry.Offset(0f, liftOffset))
                                     last = next
-                                    dragSelection = minOf(first, last)..maxOf(first, last)
-                                    currentSentenceSelectionChange?.invoke(minOf(first, last), maxOf(first, last) + 1)
+                                    if (dragSelection != next..next) {
+                                        dragSelection = next..next
+                                        currentSentenceSelectionChange?.invoke(next, next + 1)
+                                    }
+                                    magnifierPosition = layout.getBoundingBox(next).center
+                                } else {
+                                    val next = characterAt(change.position)
+                                    // 只要换了字就更新：拖回按下的那个字也算一次（预览收成单字），
+                                    // 不再用「拖回首字不更新」的老条件、把上一段选区黏着不放。
+                                    if (next != last) {
+                                        if (next != first) across = true
+                                        last = next
+                                        dragSelection = minOf(first, last)..maxOf(first, last)
+                                        currentSentenceSelectionChange?.invoke(minOf(first, last), maxOf(first, last) + 1)
+                                    }
+                                    magnifierPosition = change.position
                                 }
-                                magnifierPosition = change.position
                             }
                             change.consume()
                             if (!change.pressed) {
@@ -2068,7 +2094,8 @@ fun CandidateItem(
                     }
                     // 卡片已经出过，抬手什么也不做；否则按拖没拖、拖到哪结算。
                     if (released && !longPressTriggered) {
-                        val range = sentenceDragRange(dragged, first, last)
+                        // 上滑选的是单字；横拖照旧按范围结算。
+                        val range = if (lifted != null) last..last else sentenceDragRange(dragged, first, last)
                         if (range != null) currentSentenceSelection?.invoke(range.first, range.last + 1)
                         else currentLongClick?.invoke()
                     }
@@ -3364,6 +3391,7 @@ internal fun FixedCandidateStrip(
                     onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionEnd = callbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },
+                    allowSingleCharacterEdit = callbacks.allowSingleCharacterEdit,
                     learned = index < candidates.size && all[index] in learnedCandidates,
                     correction = if (index < candidates.size) correctedCandidates[all[index]].orEmpty() else "",
                     selectionFill = itemDrawsFill, horizontalPadding = itemPadding, fit = window.fits[index])
@@ -3533,6 +3561,7 @@ private fun ScrollableCandidateRow(
                 onSentenceSelection = callbacks.onSentenceSelection.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionChange = callbacks.onSentenceSelectionChange.takeIf { index == 0 && !showNumberLabels },
                     onSentenceSelectionEnd = callbacks.onSentenceSelectionEnd.takeIf { index == 0 && !showNumberLabels },
+                allowSingleCharacterEdit = callbacks.allowSingleCharacterEdit,
                 learned = numbered && all[index] in LocalLearnedCandidates.current,
                 correction = if (numbered) corrections[all[index]].orEmpty() else "",
                 selectionFill = selectionFill,

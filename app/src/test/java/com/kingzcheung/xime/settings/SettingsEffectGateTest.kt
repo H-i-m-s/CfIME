@@ -189,6 +189,8 @@ class SettingsEffectGateTest {
             "_cyime_pause_omission_off" to "双拼停顿纠错", "_cyime_pause_extra_off" to "双拼停顿纠错",
             "_cyime_pause_swap_off" to "双拼停顿纠错", "_cyime_merged_neighbor_off" to "14 键邻键纠错",
             "_cyime_l_letter" to "日语长音键",
+            "_cyime_left_context_off" to "候选按前文排序：引擎运行时开关，不是方案过滤器",
+            "_cyime_selection_bias_off" to "候选随选择调整：引擎运行时开关，不是方案过滤器",
         )
 
         /** 方案接不了的（设置, 方案）和理由。 */

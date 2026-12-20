@@ -292,6 +292,7 @@ data class DoublePinyinScheme(
             |    - simplifier@emoji
             |    - simplifier@cyime_symbols
             |    - simplifier@cyime_chemistry
+            |    - lua_filter@*cyime_rare_chars*standard
             |    - simplifier@traditionalize
             |    - simplifier@traditionalize_user
             |    - uniquifier

@@ -8,6 +8,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.widget.Toast
 import com.kingzcheung.xime.BuildConfig
+import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.plugin.ExtensionManager
 import com.kingzcheung.xime.speech.AsrBackendFactory
 import com.kingzcheung.xime.speech.CorrectionGuard
@@ -19,6 +20,7 @@ import com.kingzcheung.xime.speech.VoiceTextCorrector
 import com.kingzcheung.xime.settings.IncognitoState
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.settings.SpellingPatches
 import com.kingzcheung.xime.stats.VoiceStatsRoute
 import com.kingzcheung.xime.util.FileLogger
 
@@ -86,6 +88,11 @@ class VoiceRecognitionHandler(
 
     fun initialize() {
         FileLogger.i(TAG, "Initializing speech recognition system")
+        // 词表里有纯汉字专属词时先把读音表读进来，第一次识别结果就能做同音强纠。
+        if (SettingsPreferences.isSttCorrections(context) &&
+            VoiceCorrections.of(SettingsPreferences.getSttCorrectionsText(context)).hasPhoneticTerms) {
+            HanziPinyin.load(context)
+        }
 
         speechRecognitionManager = managerFactory(context)
         speechRecognitionManager.segmentedTextCallback = { parts, partial ->
@@ -981,6 +988,11 @@ class VoiceRecognitionHandler(
                 if (traditional == null || rules.isEmpty()) rules
                 else traditionalRules.takeIf { it.first == rules }?.second ?: traditional(rules).also { traditionalRules = rules to it }
             }) else null
+        // 纯汉字专属词的同音强纠要读音表与模糊音设置；读音表还没读进来时先触发后台读，这一次先不做同音纠错。
+        val pinyinTable = if (corrections?.hasPhoneticTerms == true) {
+            HanziPinyin.loadedTable() ?: run { HanziPinyin.load(context); null }
+        } else null
+        val fuzzyPinyin = if (pinyinTable != null) SpellingPatches.fuzzy(context) else emptySet()
         // 定稿时记一笔标点走了哪条路（不记文字本身）：下次有人说没有标点，日志里能看出是识别没出标点还是这里没留。
         if (isFinal) FileLogger.i(TAG, "voice punctuation: auto=$automatic local=$local whole=$localSentences " +
             "segments=${segments.joinToString { "${it.language.id}/server=${it.serverPunctuation}/marks=${it.text.any { c -> c in "，。？！、；,.?!;" }}" }}")
@@ -993,7 +1005,7 @@ class VoiceRecognitionHandler(
                 arabicNumbers)
         }.filter(String::isNotEmpty).joinToString(" ")
             .let { formatVoiceScript(it, SettingsPreferences.isSttPauseSpace(context), traditional) }
-            .let { corrections?.apply(it) ?: it }
+            .let { corrections?.apply(it, pinyinTable, fuzzyPinyin) ?: it }
     }
 
     private fun voiceMarks() = VoiceMarks(comma = SettingsPreferences.isSttPunctuationComma(context),

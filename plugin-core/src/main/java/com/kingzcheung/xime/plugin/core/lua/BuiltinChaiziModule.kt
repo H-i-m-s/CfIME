@@ -86,199 +86,207 @@ internal object BuiltinChaiziModule {
         }
     }
 
-    private val EXTRA_RADICAL_READINGS: Map<String, List<String>> = mapOf(
-        "氵" to listOf("shui", "san", "dian"),
-        "亻" to listOf("ren", "dan"),
-        "扌" to listOf("shou", "ti"),
-        "忄" to listOf("xin", "shu"),
-        "讠" to listOf("yan"),
-        "钅" to listOf("jin"),
-        "饣" to listOf("shi"),
-        "衤" to listOf("yi"),
-        "礻" to listOf("shi"),
-        "灬" to listOf("huo", "dian", "si"),
-        "艹" to listOf("cao"),
-        "⺮" to listOf("zhu"),
-        "⻊" to listOf("zu"),
-        "纟" to listOf("si", "mi"),
-        "刂" to listOf("dao", "li"),
-        "阝" to listOf("er", "fu", "yi"),
-        "犭" to listOf("quan", "fan"),
-        "牜" to listOf("niu"),
-        "疒" to listOf("bing"),
-        "辶" to listOf("zou", "chuo", "zhi"),
-        "彳" to listOf("chi", "shuang"),
-        "彡" to listOf("shan", "san"),
-        "宀" to listOf("bao", "mian"),
-        "冖" to listOf("mi", "tu"),
-        "冫" to listOf("bing", "liang"),
-        "凵" to listOf("kan", "qian", "kuang"),
-        "匚" to listOf("fang", "kuang"),
-        "厂" to listOf("chang", "han"),
-        "广" to listOf("guang"),
-        "罒" to listOf("si", "wang"),
-        "攵" to listOf("wen", "pu", "fan"),
-        "卩" to listOf("jie", "dan"),
-        "厶" to listOf("si"),
-        "勹" to listOf("bao"),
-        "匕" to listOf("bi"),
-        "十" to listOf("shi"),
-        "卜" to listOf("bu"),
-        "又" to listOf("you"),
-        "口" to listOf("kou"),
-        "囗" to listOf("wei", "kou"),
-        "土" to listOf("tu"),
-        "士" to listOf("shi"),
-        "夂" to listOf("zhi"),
-        "夕" to listOf("xi"),
-        "大" to listOf("da"),
-        "女" to listOf("nv", "nu"),
-        "子" to listOf("zi"),
-        "寸" to listOf("cun"),
-        "小" to listOf("xiao"),
-        "尸" to listOf("shi"),
-        "山" to listOf("shan"),
-        "工" to listOf("gong"),
-        "己" to listOf("ji"),
-        "巾" to listOf("jin"),
-        "干" to listOf("gan"),
-        "幺" to listOf("yao"),
-        "廾" to listOf("gong", "nong"),
-        "弋" to listOf("yi"),
-        "弓" to listOf("gong"),
-        "彐" to listOf("ji", "shan"),
-        "戈" to listOf("ge"),
-        "户" to listOf("hu"),
-        "支" to listOf("zhi"),
-        "斤" to listOf("jin"),
-        "方" to listOf("fang"),
-        "无" to listOf("wu"),
-        "日" to listOf("ri"),
-        "曰" to listOf("yue", "ri"),
-        "月" to listOf("yue"),
-        "木" to listOf("mu"),
-        "欠" to listOf("qian"),
-        "止" to listOf("zhi"),
-        "歹" to listOf("dai"),
-        "殳" to listOf("shu"),
-        "毋" to listOf("wu", "mu"),
-        "比" to listOf("bi"),
-        "毛" to listOf("mao"),
-        "氏" to listOf("shi"),
-        "气" to listOf("qi"),
-        "水" to listOf("shui"),
-        "火" to listOf("huo"),
-        "爪" to listOf("zhao", "zhua"),
-        "父" to listOf("fu"),
-        "片" to listOf("pian"),
-        "牙" to listOf("ya"),
-        "牛" to listOf("niu"),
-        "犬" to listOf("quan"),
-        "王" to listOf("wang", "yu"),
-        "玉" to listOf("yu"),
-        "瓜" to listOf("gua"),
-        "瓦" to listOf("wa"),
-        "甘" to listOf("gan"),
-        "生" to listOf("sheng"),
-        "用" to listOf("yong"),
-        "田" to listOf("tian"),
-        "疋" to listOf("pi"),
-        "白" to listOf("bai"),
-        "皮" to listOf("pi"),
-        "皿" to listOf("min"),
-        "目" to listOf("mu"),
-        "矛" to listOf("mao"),
-        "矢" to listOf("shi"),
-        "石" to listOf("shi"),
-        "示" to listOf("shi"),
-        "禾" to listOf("he"),
-        "穴" to listOf("xue"),
-        "立" to listOf("li"),
-        "竹" to listOf("zhu"),
-        "米" to listOf("mi"),
-        "糸" to listOf("mi", "si"),
-        "缶" to listOf("fou"),
-        "羊" to listOf("yang"),
-        "羽" to listOf("yu"),
-        "老" to listOf("lao"),
-        "而" to listOf("er"),
-        "耒" to listOf("lei"),
-        "耳" to listOf("er"),
-        "聿" to listOf("yu"),
-        "肉" to listOf("rou"),
-        "臣" to listOf("chen"),
-        "自" to listOf("zi"),
-        "至" to listOf("zhi"),
-        "臼" to listOf("jiu"),
-        "舌" to listOf("she"),
-        "舟" to listOf("zhou"),
-        "艮" to listOf("gen"),
-        "色" to listOf("se"),
-        "虍" to listOf("hu"),
-        "虫" to listOf("chong"),
-        "血" to listOf("xue"),
-        "行" to listOf("xing", "hang"),
-        "衣" to listOf("yi"),
-        "西" to listOf("xi"),
-        "见" to listOf("jian"),
-        "角" to listOf("jiao"),
-        "言" to listOf("yan"),
-        "谷" to listOf("gu"),
-        "豆" to listOf("dou"),
-        "豕" to listOf("shi"),
-        "贝" to listOf("bei"),
-        "赤" to listOf("chi"),
-        "走" to listOf("zou"),
-        "足" to listOf("zu"),
-        "身" to listOf("shen"),
-        "车" to listOf("che"),
-        "辛" to listOf("xin"),
-        "辰" to listOf("chen"),
-        "酉" to listOf("you"),
-        "里" to listOf("li"),
-        "金" to listOf("jin"),
-        "长" to listOf("chang", "zhang"),
-        "门" to listOf("men"),
-        "隹" to listOf("zhui"),
-        "雨" to listOf("yu"),
-        "青" to listOf("qing"),
-        "非" to listOf("fei"),
-        "面" to listOf("mian"),
-        "革" to listOf("ge"),
-        "韦" to listOf("wei"),
-        "音" to listOf("yin"),
-        "页" to listOf("ye"),
-        "风" to listOf("feng"),
-        "飞" to listOf("fei"),
-        "食" to listOf("shi"),
-        "首" to listOf("shou"),
-        "香" to listOf("xiang"),
-        "马" to listOf("ma"),
-        "骨" to listOf("gu"),
-        "高" to listOf("gao"),
-        "鬼" to listOf("gui"),
-        "鱼" to listOf("yu"),
-        "鸟" to listOf("niao"),
-        "鹿" to listOf("lu"),
-        "麦" to listOf("mai"),
-        "麻" to listOf("ma"),
-        "黄" to listOf("huang"),
-        "黑" to listOf("hei"),
-        "鼎" to listOf("ding"),
-        "鼠" to listOf("shu"),
-        "鼻" to listOf("bi"),
-        "齐" to listOf("qi"),
-        "齿" to listOf("chi"),
-        "龙" to listOf("long"),
-        "龟" to listOf("gui"),
-        "一" to listOf("yi", "heng"),
-        "丨" to listOf("gun", "shu"),
-        "丿" to listOf("pie"),
-        "丶" to listOf("zhu", "dian"),
-        "乙" to listOf("yi", "zhe"),
-        "乚" to listOf("yin", "gou", "zhe"),
-        "亅" to listOf("jue", "gou"),
-    )
+    // 偏旁读音表写成紧凑文本按行解析：近两百条 mapOf 直接铺在对象初始化里，
+    // R8 之后的 <clinit> 会超出 dex 单方法 255 个寄存器的上限（实测 270）。
+    private val EXTRA_RADICAL_READINGS: Map<String, List<String>> = run {
+        val raw = """
+            氵 shui san dian
+            亻 ren dan
+            扌 shou ti
+            忄 xin shu
+            讠 yan
+            钅 jin
+            饣 shi
+            衤 yi
+            礻 shi
+            灬 huo dian si
+            艹 cao
+            ⺮ zhu
+            ⻊ zu
+            纟 si mi
+            刂 dao li
+            阝 er fu yi
+            犭 quan fan
+            牜 niu
+            疒 bing
+            辶 zou chuo zhi
+            彳 chi shuang
+            彡 shan san
+            宀 bao mian
+            冖 mi tu
+            冫 bing liang
+            凵 kan qian kuang
+            匚 fang kuang
+            厂 chang han
+            广 guang
+            罒 si wang
+            攵 wen pu fan
+            卩 jie dan
+            厶 si
+            勹 bao
+            匕 bi
+            十 shi
+            卜 bu
+            又 you
+            口 kou
+            囗 wei kou
+            土 tu
+            士 shi
+            夂 zhi
+            夕 xi
+            大 da
+            女 nv nu
+            子 zi
+            寸 cun
+            小 xiao
+            尸 shi
+            山 shan
+            工 gong
+            己 ji
+            巾 jin
+            干 gan
+            幺 yao
+            廾 gong nong
+            弋 yi
+            弓 gong
+            彐 ji shan
+            戈 ge
+            户 hu
+            支 zhi
+            斤 jin
+            方 fang
+            无 wu
+            日 ri
+            曰 yue ri
+            月 yue
+            木 mu
+            欠 qian
+            止 zhi
+            歹 dai
+            殳 shu
+            毋 wu mu
+            比 bi
+            毛 mao
+            氏 shi
+            气 qi
+            水 shui
+            火 huo
+            爪 zhao zhua
+            父 fu
+            片 pian
+            牙 ya
+            牛 niu
+            犬 quan
+            王 wang yu
+            玉 yu
+            瓜 gua
+            瓦 wa
+            甘 gan
+            生 sheng
+            用 yong
+            田 tian
+            疋 pi
+            白 bai
+            皮 pi
+            皿 min
+            目 mu
+            矛 mao
+            矢 shi
+            石 shi
+            示 shi
+            禾 he
+            穴 xue
+            立 li
+            竹 zhu
+            米 mi
+            糸 mi si
+            缶 fou
+            羊 yang
+            羽 yu
+            老 lao
+            而 er
+            耒 lei
+            耳 er
+            聿 yu
+            肉 rou
+            臣 chen
+            自 zi
+            至 zhi
+            臼 jiu
+            舌 she
+            舟 zhou
+            艮 gen
+            色 se
+            虍 hu
+            虫 chong
+            血 xue
+            行 xing hang
+            衣 yi
+            西 xi
+            见 jian
+            角 jiao
+            言 yan
+            谷 gu
+            豆 dou
+            豕 shi
+            贝 bei
+            赤 chi
+            走 zou
+            足 zu
+            身 shen
+            车 che
+            辛 xin
+            辰 chen
+            酉 you
+            里 li
+            金 jin
+            长 chang zhang
+            门 men
+            隹 zhui
+            雨 yu
+            青 qing
+            非 fei
+            面 mian
+            革 ge
+            韦 wei
+            音 yin
+            页 ye
+            风 feng
+            飞 fei
+            食 shi
+            首 shou
+            香 xiang
+            马 ma
+            骨 gu
+            高 gao
+            鬼 gui
+            鱼 yu
+            鸟 niao
+            鹿 lu
+            麦 mai
+            麻 ma
+            黄 huang
+            黑 hei
+            鼎 ding
+            鼠 shu
+            鼻 bi
+            齐 qi
+            齿 chi
+            龙 long
+            龟 gui
+            一 yi heng
+            丨 gun shu
+            丿 pie
+            丶 zhu dian
+            乙 yi zhe
+            乚 yin gou zhe
+            亅 jue gou
+        """.trimIndent()
+        raw.lineSequence().associate { line ->
+            val parts = line.split(' ')
+            parts[0] to parts.drop(1)
+        }
+    }
 
     private fun codePoints(s: String): List<String> {
         val out = ArrayList<String>(s.length)

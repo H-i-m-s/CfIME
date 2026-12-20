@@ -4590,9 +4590,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     /**
      * 引擎的未上屏串正好是一个 u。uU 只接这一种状态，别的一概不动。
-     * 读引擎要拿引擎锁（[com.kingzcheung.xime.rime.RimeEngine.readQueuedComposition]），只能在按键命令线程上读。
+     * 读引擎要拿引擎锁并保留按键预演（[com.kingzcheung.xime.rime.RimeEngine.readQueuedInput]），只能在按键命令线程上读。
      */
-    private fun compositionIsSingleU(): Boolean = service.rimeEngine.readQueuedComposition()?.input == "u"
+    private fun compositionIsSingleU(): Boolean = service.rimeEngine.readQueuedInput() == "u"
 
     /**
      * 开着「Shift 键分词」时的同一条路：Shift 打出的是撇号，引擎里是 u 加一个分隔符。
@@ -4600,7 +4600,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 那套配置摘掉之后由 App 这里接同样的写法。
      */
     private fun compositionIsApostropheU(): Boolean =
-        service.rimeEngine.readQueuedComposition()?.input == "u'"
+        service.rimeEngine.readQueuedInput() == "u'"
 
     /**
      * 清掉引擎里那个 u，然后进拆字模式。两步都在按键命令线程上做：

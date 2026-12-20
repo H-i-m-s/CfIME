@@ -616,7 +616,7 @@ public:
     // each exact syllable of the complete first candidate. Ambiguous mappings
     // must leave the live composition untouched.
     std::vector<std::string> sentenceEditSnapshot() {
-        if (!rime || !session_id_ || rime::T9ProcessorRequire()) return {};
+        if (!rime || !session_id_) return {};
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->context()) return {};
         auto ctx = session->context();
@@ -629,6 +629,13 @@ public:
         if (composition.GetConfirmedPosition() != 0 && candidate->type() != "cyime_sentence_edit") return {};
         auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(candidate));
         if (!phrase || !phrase->is_exact_match() || phrase->text() != candidate->text()) return {};
+        const auto* t9 = rime::T9ProcessorRequire();
+        const auto* dict = t9 ? t9->SentenceDictionary(session->engine(), ctx->input()) : nullptr;
+        if (t9 && (!dict || !dict->loaded() || !phrase->language() ||
+                   phrase->language()->name() != dict->name() || candidate->comment().empty() ||
+                   segment.selected_index != 0 || ctx->caret_pos() != ctx->input().size() ||
+                   ctx->get_option("traditionalization") || ctx->get_option("ascii_mode") ||
+                   !ctx->get_property("cyime_aux").empty())) return {};
         const auto& text = phrase->text();
         size_t characters = 0;
         for (size_t i = 0; i < text.size();) {
@@ -647,6 +654,13 @@ public:
         for (size_t i = 0; i < characters; ++i) {
             const auto next = spans.NextStop(offset);
             if (next <= offset || next > ctx->input().size()) return {};
+            if (t9) {
+                // The span, dictionary reading and physical keys must agree.
+                // Neither a comment nor a completion proves the boundaries.
+                const auto reading = dict->primary_table()->GetSyllableById(phrase->code()[i]);
+                const auto digits = rime::T9PinyinMap::Instance().PinyinToDigitCode(reading);
+                if (!digits || *digits != ctx->input().substr(offset, next - offset)) return {};
+            }
             result.push_back(std::to_string(next));
             offset = next;
         }
@@ -674,9 +688,40 @@ public:
         return result;
     }
 
+    // Read single characters with the exact syllable ID of the original word.
+    // Look up and revalidate against the very same live table on confirmation.
+    std::vector<std::string> t9SentenceCharacters(const std::vector<std::string>& snapshot,
+            const std::string& code, size_t begin, size_t end) {
+        if (snapshot.size() < 5 || begin >= snapshot.size() - 3 || end != begin + 1) return {};
+        const auto start = std::stoul(snapshot[begin + 2]);
+        if (snapshot[0].substr(start, std::stoul(snapshot[end + 2]) - start) != code) return {};
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        auto t9 = rime::T9ProcessorRequire();
+        const auto* dict = session && t9 ? t9->SentenceDictionary(session->engine(), snapshot[0]) : nullptr;
+        if (!dict || !dict->loaded()) return {};
+        auto candidate = session->context()->composition().back().menu->GetCandidateAt(0);
+        auto phrase = rime::As<rime::Phrase>(rime::Candidate::GetGenuineCandidate(candidate));
+        if (!phrase || begin >= phrase->code().size()) return {};
+        const auto& table = dict->primary_table();
+        auto words = table->QueryWords(phrase->code()[begin]);
+        std::vector<std::string> result;
+        for (; !words.exhausted() && result.size() < 500; words.Next()) {
+            const auto* entry = words.entry();
+            if (!entry) continue;
+            const auto text = table->GetEntryText(*entry);
+            if (text.size() == 3 && text >= "\xe4\xb8\x80" && text <= "\xe9\xbf\xbf")
+                result.push_back(std::to_string(code.size()) + "\t" + text);
+        }
+        return result;
+    }
+
     std::vector<std::string> sentenceEditCandidates(const std::string& code, const std::vector<int>& selections,
                                                     int originalBegin, int originalEnd) {
-        if (!rime || !session_id_ || code.empty() || rime::T9ProcessorRequire()) return {};
+        if (!rime || !session_id_ || code.empty()) return {};
+        if (rime::T9ProcessorRequire()) {
+            if (originalBegin < 0 || originalEnd <= originalBegin || !selections.empty()) return {};
+            return t9SentenceCharacters(sentenceEditSnapshot(), code, originalBegin, originalEnd);
+        }
         auto source = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!source || !source->context()) return {};
         const auto schema = getCurrentSchema();
@@ -690,6 +735,8 @@ public:
         auto ctx = isolated->context();
         for (const auto& option : source->context()->options()) ctx->set_option(option.first, option.second);
         for (const auto& property : source->context()->properties()) ctx->set_property(property.first, property.second);
+        ctx->set_property("cyime_aux", "");  // 辅助码按主会话的输入位置记，隔离会话不用
+        ctx->set_property("cyime_aux_auto", "");
         ctx->set_property(cyime::pinyin_selection::kProperty, "");
         ctx->set_property(cyime::pinyin_selection::kAppliedProperty, "");
         ctx->set_property(cyime::pinyin_selection::kAllowAbbreviationProperty, "1");
@@ -848,6 +895,28 @@ public:
         if (!original || !original->language()) return false;
         const size_t start = std::stoul(snapshot[begin + 2]);
         const size_t finish = std::stoul(snapshot[end + 2]);
+        if (rime::T9ProcessorRequire()) {
+            if (code.empty() || lengths != std::vector<int>{static_cast<int>(code.size()), 1} ||
+                selections != std::vector<int>{0} || replacement.size() != 3) return false;
+            const auto words = t9SentenceCharacters(snapshot, code, begin, end);
+            const auto record = std::to_string(code.size()) + "\t" + replacement;
+            if (std::find(words.begin(), words.end(), record) == words.end()) return false;
+
+            // Same keys and same syllable IDs. Keep both sides verbatim. Never
+            // select the prefix: re-decoding the rest can turn 民共和国 into 您共和国.
+            auto& segment = ctx->composition().back();
+            auto entry = rime::New<rime::DictEntry>(original->entry());
+            entry->text.replace(begin * 3, 3, replacement);
+            entry->comment = segment.menu->GetCandidateAt(0)->comment();
+            auto revised = rime::New<rime::Phrase>(original->language(), "cyime_sentence_edit", 0, input.size(), entry);
+            revised->set_syllabifier(rime::New<SentenceEditSyllabifier>(original->spans()));
+            auto menu = rime::New<rime::Menu>();
+            menu->AddTranslation(rime::New<rime::UniqueTranslation>(revised));
+            menu->Prepare(1);
+            if (!menu->candidate_count()) return false;
+            segment.menu = std::move(menu);
+            return true;
+        }
         if (code.empty()) {
             const auto next = input.substr(0, start) + input.substr(finish);
             if (next.empty()) {
@@ -889,6 +958,8 @@ public:
         auto local = isolated->context();
         for (const auto& option : ctx->options()) local->set_option(option.first, option.second);
         for (const auto& property : ctx->properties()) local->set_property(property.first, property.second);
+        local->set_property("cyime_aux", "");  // 辅助码按主会话的输入位置记，隔离会话不用
+        local->set_property("cyime_aux_auto", "");
         if (lengths.empty() || lengths.size() % 2 != 0) return false;
         rime::DictEntry middle = original->entry();
         middle.text.clear();

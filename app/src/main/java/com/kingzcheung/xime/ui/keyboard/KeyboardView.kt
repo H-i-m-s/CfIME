@@ -1099,21 +1099,22 @@ private fun KeyboardCandidateBar(
             // 改词时重新拖选只在首选上标出范围，松手才换段；不去动输入框里的预览。
             onSentenceSelectionChange = { start, end -> if (sentenceEdit == null) updateSentenceDrag(start, end, cs.engineRevision) },
             onSentenceSelectionEnd = { if (sentenceEdit == null) endSentenceDrag() },
-            // 全拼、双拼、14 键与自建布局：按住首选整句往上滑选中一个字（九键那是另一条路，不在这里开）。
-            allowSingleCharacterEdit = usesSentenceDragEdit(state.inputProfile),
+            // 全拼、双拼、14 键、自建布局与九键：按住首选整句往上滑选字，单字走句内改，多字在九键按首选拖另一段重选。
+            allowSingleCharacterEdit = usesSentenceDragEdit(state.inputProfile) || usesT9DragReselect(state.inputProfile),
             // #860 改词时选错了位置：不用先退出，直接在首选上长按拖另一段。
             onSentenceSelection = if (sentenceEdit != null && sentenceEdit?.t9SameReading == false) { start, end ->
                 sources.sentence.reselect(start, end, callbacks, viewModel)
             } else if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap &&
-                !state.isAsciiMode && usesSentenceDragEdit(state.inputProfile) && strokeKeepsFirstCandidate &&
-                !expandedDataMode && sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
-                openT9SameReading(start, end, cs)
-            } else if (sentenceEdit == null && !showHandwritingCandidates && !glossSwap && !state.isAsciiMode &&
-                usesT9DragReselect(state.inputProfile) && callbacks.onReselectSentenceRange != null &&
-                !expandedDataMode && sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
-                val sentence = cs.candidates.firstOrNull()
-                if (sentence != null && callbacks.isCandidateSnapshotCurrent(cs))
-                    callbacks.onReselectSentenceRange?.invoke(sentence, start, end)
+                !state.isAsciiMode && (usesSentenceDragEdit(state.inputProfile) ||
+                    (usesT9DragReselect(state.inputProfile) && callbacks.onReselectSentenceRange != null)) &&
+                strokeKeepsFirstCandidate && !expandedDataMode &&
+                sentenceDragApplies(cs.candidates.firstOrNull(), inputPreferences.sentenceDragEdit)) { start, end ->
+                // 按字数不按 UTF-16 长度：补充平面的生僻字（𠮷）占两个 char，仍是一个字，走单字改。
+                if (usesT9DragReselect(state.inputProfile) && spansSeveralCharacters(cs.candidates.firstOrNull(), start, end)) {
+                    val sentence = cs.candidates.firstOrNull()
+                    if (sentence != null && callbacks.isCandidateSnapshotCurrent(cs))
+                        callbacks.onReselectSentenceRange?.invoke(sentence, start, end)
+                } else openT9SameReading(start, end, cs)
             } else null,
             onClearAssociation = {
                 toolbarFeedback()
@@ -2064,6 +2065,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     // 收之后父方法里只剩 `sentence` 一个引用。各状态仍然由下面的 remember 创建，key 与创建时机一点没动，
     // 载体只是把这些对象装在一起（它本身不带状态），所以每次重组新建一份不影响任何状态的生命周期。
     val sentence = SentenceEditState(
+        candidateState = candidateState,
         // 换输入会话、换方案、进出英文时会话重开；其余状态不跟这三个 key 走，各自的寿命不变。
         editState = remember(state.inputSessionId, state.currentSchemaId, state.isAsciiMode) {
             mutableStateOf<com.kingzcheung.xime.service.SentenceEditSession?>(null)
@@ -5908,6 +5910,8 @@ private data class ExpandedCandidatePageContext(
  * 类里没有状态，状态的生命周期全在父方法的 remember 里，因此多一个壳子不影响任何东西。
  */
 private data class SentenceEditState(
+    /** 底下候选的当前状态，九键换同字确认前核对它有没有变。 */
+    val candidateState: State<com.kingzcheung.xime.service.CandidateState>,
     /**
      * 句子编辑会话。换输入会话、换方案、进出英文时由父方法重建（原来这个状态自己带这三个 key）；
      * 其余状态不随那几个 key 重建，这里原样接收，不改变它们各自的寿命。
@@ -6057,6 +6061,13 @@ private data class SentenceEditState(
             selectedState.value = emptyList()
         }
         val selected = selectedState.value
+        // Typing or deleting clears the word code. Restore the original
+        // synchronously so Space cannot race a lookup or accept a stale prefix.
+        val original = owner.retypedOriginal(code, confirmedState.value.isNotEmpty(), selected.isNotEmpty())
+        if (original != null) {
+            wordState.value = original.text
+            wordCodeState.value = original.code
+        }
         // 先取新号再发查询：回来的回执要拿这同一个新号跟当前号比，对得上才收。
         val request = requestState.intValue + 1
         requestState.intValue = request
@@ -6067,7 +6078,7 @@ private data class SentenceEditState(
                 wordsCodeState.value = code
                 wordsSelectionState.value = selected
                 optionsState.value = result.options
-                if (code != owner.originalCode || selected.isNotEmpty()) {
+                if (original == null) {
                     val preferred = result.words.firstOrNull { it.code == code } ?: result.words.firstOrNull()
                     wordState.value = preferred?.text.orEmpty()
                     wordCodeState.value = preferred?.code.orEmpty()
@@ -6112,6 +6123,14 @@ private data class SentenceEditState(
     ) {
         val owner = editState.value ?: return
         if (applyingState.value) return
+        if (owner.t9SameReading && candidateState.value.let {
+                it.engineRevision != owner.snapshot.revision ||
+                    it.candidates.firstOrNull() != owner.snapshot.sentence
+            }) {
+            closeEdit(callbacks)
+            viewModel.setCandidatePageExpanded(false)
+            return
+        }
         val code = segments.joinToString("") { it.code }
         val word = segments.joinToString("") { it.text }
         if (code == owner.originalCode && word == owner.originalWord) {
@@ -6141,6 +6160,16 @@ private data class SentenceEditState(
         val owner = editState.value ?: return
         val code = codeState.value
         if (applyingState.value || candidate.code.isEmpty() || !code.startsWith(candidate.code)) return
+        if (owner.t9SameReading) {
+            if (candidate.code != owner.originalCode || candidate.text.length != 1) return
+            // 点一下先预览整句（不碰底下的九键数字串）；确认才写回，取消原样。
+            if (commit) finishEdit(true, listOf(candidate), callbacks, viewModel, context)
+            else {
+                wordState.value = candidate.text
+                wordCodeState.value = candidate.code
+            }
+            return
+        }
         val segments = confirmedState.value + candidate
         val remaining = code.drop(candidate.code.length).trimStart('\'')
         if (remaining.isEmpty()) {

@@ -92,7 +92,6 @@ import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.openSideSymbolEditor
-import com.kingzcheung.xime.ui.keyboard.rememberFloatingGeometryLocked
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
@@ -1531,15 +1530,13 @@ private fun KeyboardZoneBody(
         )
         "size" -> {
             StudioPanelCard(
-                title = "整盘尺寸与位置",
-                scope = "键盘高度、悬浮锁定、面板高度与留白校准",
+                title = "整盘尺寸与边框",
+                scope = "竖屏高度、各排高度比例、宽按键、悬浮锁定与分体设置",
                 searchKeys = listOf("键盘尺寸与位置"),
             ) {
-                StudioSwitchRow(
-                    title = "锁定悬浮键盘位置和大小",
-                    subtitle = "锁定后不能移动或缩放，长按底部横条解锁",
-                    checked = rememberFloatingGeometryLocked(),
-                ) { SettingsPreferences.setFloatingGeometryLocked(context, it) }
+                FrameAndSizePanel(context, tick, inputSettings, customStyle)
+            }
+            StudioPanelCard(title = "尺寸与面板高度", scope = "拖动边框调键盘大小、面板各自的高度") {
                 StudioJumpLinkRow(
                     title = "调整键盘尺寸",
                     subtitle = "点「调整尺寸」后拖动边框调键盘高度、宽度、悬浮与透明度",
@@ -1644,21 +1641,38 @@ private fun KeyboardZoneBody(
                 }
             }
             val currentForm = KeyboardFormChip.entries.getOrElse(formIdx) { KeyboardFormChip.QWERTY }
-            StudioPanelCard(
-                title = "${currentForm.label} · 逐键布局与几何",
-                scope = "按键宽高、逐键位置、隐藏键与滑动动作",
-            ) {
+            if (extraSection != null) {
                 StudioComingSoonCard(
-                    title = "${currentForm.label}布局工作区",
-                    detail = "逐键几何、隐藏键、符号角标与滑动动作的可视化编辑将在第 6 单的视觉工坊页面签接入。",
+                    title = "方案自带扩展布局段：$extraSection",
+                    detail = "扩展布局段的逐键编辑依赖 Cf 还没有的按布局段符号表与滑动动作作用域，本单未接入；可先用下面的布局管理与自定义按键编辑。",
                 )
-                // TODO(迁移第6单): QwertyStudioTab / T9StudioTab / FourteenStudioTab / CustomLayoutStudioTab /
-                // NumberKeyboardStudioSection / StrokeKeyboardStudioSection / SymbolKeyboardStudioSection
-                if (extraSection != null) {
-                    Text(
-                        "当前方案自带扩展布局段：$extraSection（第 6 单接入后可直接编辑）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+            when (currentForm) {
+                KeyboardFormChip.QWERTY -> QwertyStudioTab(
+                    context = context,
+                    tick = tick,
+                    inputSettings = inputSettings,
+                    customStyle = customStyle,
+                    isDark = isDark,
+                    hintsUp = inputSettings.swipeUpHints,
+                    hintsDown = inputSettings.swipeDownHints,
+                    onOpenCustomLayout = { formIdx = KeyboardFormChip.CUSTOM.ordinal },
+                )
+                KeyboardFormChip.T9 -> T9StudioTab(context, tick, inputSettings, isDark)
+                KeyboardFormChip.FOURTEEN -> FourteenStudioTab(context, tick, inputSettings, isDark)
+                KeyboardFormChip.CUSTOM -> CustomLayoutStudioTab(context, tick, inputSettings, isDark)
+                KeyboardFormChip.NUMBER -> NumberKeyboardStudioSection(context, tick, inputSettings, isDark)
+                KeyboardFormChip.STROKE -> StrokeKeyboardStudioSection(context, tick, inputSettings, isDark)
+                KeyboardFormChip.SYMBOL -> SymbolKeyboardStudioSection(context, tick, inputSettings, isDark)
+                // 手写形态保持第 4 单的接法：不进视觉工坊的手写页签，沿用 Cf 自己的手写设置入口。
+                KeyboardFormChip.HANDWRITING -> StudioPanelCard(
+                    title = "手写 · 沿用 Cf 现有手写设置",
+                    scope = "手写模式、键盘手写与笔迹样式在专属设置页里调整",
+                ) {
+                    StudioJumpLinkRow(
+                        title = "手写设置",
+                        subtitle = "手写输入、键盘手写与笔迹样式",
+                        onClick = { onNavigate(SettingsRoutes.Handwriting) },
                     )
                 }
             }

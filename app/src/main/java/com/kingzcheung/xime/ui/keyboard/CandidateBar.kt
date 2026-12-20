@@ -516,7 +516,9 @@ fun CandidateBar(
     }
     // 终端里编码一律显示在候选栏（见 TerminalEditor）。
     // 超过 22sp 的部分由 ScaledCandidateBar 整条放大，这里写 22sp 那一档（见 candidateBarTextSp）。
-    val candidateTextSize = candidateBarTextSp(rememberCandidateTextSize())
+    // 皮肤的候选字号倍率（Cj CandidateBar 462–465）。
+    val studioTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+    val candidateTextSize = candidateBarTextSp(rememberCandidateTextSize()) * (studioTypo.candidateTextScale ?: 1f)
     val candidateItemPadding = rememberCandidateItemPadding(candidateTextSize.sp)
     val candidateFontFamily = AppFonts.candidateFontFamily
     val commentFontFamily = AppFonts.commentFontFamily
@@ -1978,7 +1980,9 @@ fun CandidateItem(
         val twoLineWidth = fit?.takeIf { it.twoLines }?.textWidth
         // 「突出显示选中词」开着选中才是中黑，关着只用底色：字色也得回到普通字色，
         // 不然同一套字体的 400 和 500 落到同一个中文字形时只剩一块底色、看不出选的是哪个（见 [CandidateWeightSetting]）。
-        val weight = if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal
+        // 皮肤的候选字重覆盖（Cj CandidateBar 1665、1773–1780）。
+        val itemTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val weight = itemTypo.candidateWeightOr(if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal, isSelected)
         val foreground = when {
             !isSelected -> textColor
             weight != FontWeight.Normal -> selectedTextColor
@@ -2137,7 +2141,7 @@ fun CandidateItem(
                     else androidx.compose.ui.text.AnnotatedString(comment),
                 modifier = Modifier.candidateBaseline(fontSize),
                 color = commentColor,
-                fontSize = (fontSize.value * 11f / 19f).sp,
+                fontSize = (fontSize.value * 11f / 19f * (itemTypo.commentTextScale ?: 1f)).sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 fontFamily = commentFontFamily,
@@ -3204,9 +3208,12 @@ internal fun FixedCandidateStrip(
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
         val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
         // 选中的候选按「突出显示选中词」的字重画，量宽度也得拿同一个字重量：两边不一致就会把候选栏最后一个算成放得下。
+        // 皮肤的候选字重/注释字号倍率同样要进宽度计算（Cj CandidateBar 3049–3053）。
         val selectedWeight = LocalSelectedCandidateWeight.current
-        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly) {
-            fun weightAt(index: Int) = if (index == selectedIndex) selectedWeight else FontWeight.Normal
+        val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val commentScale = stripTypo.commentTextScale ?: 1f
+        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly, stripTypo.candidateTextWeight, commentScale) {
+            fun weightAt(index: Int) = stripTypo.candidateWeightOr(if (index == selectedIndex) selectedWeight else FontWeight.Normal, index == selectedIndex)
             val bodyWidths = HashMap<Int, Int>()
             fun bodyWidth(index: Int): Int = bodyWidths.getOrPut(index) {
                 val numbered = index < candidates.size
@@ -3224,7 +3231,7 @@ internal fun FixedCandidateStrip(
                 val secondaryText = candidateSecondaryText(shownComments.getOrElse(index) { "" },
                     if (index < candidates.size) correctedCandidates[all[index]].orEmpty() else "", fullCorrectionScheme)
                 val secondary = if (secondaryText.isEmpty()) 0 else textWidths.of(secondaryText,
-                    inheritedTextStyle.merge(TextStyle(fontSize = (fontSize.value * 11f / 19f).sp,
+                    inheritedTextStyle.merge(TextStyle(fontSize = (fontSize.value * 11f / 19f * commentScale).sp,
                         fontWeight = FontWeight.Normal, fontFamily = AppFonts.commentFontFamily))) + with(density) {
                         3.dp.roundToPx() }
                 bodyWidth(index) + markWidth(index, secondaryText.isNotEmpty()) + secondary

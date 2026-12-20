@@ -388,6 +388,29 @@ private fun rememberCandidateBarCallbacks(fresh: CandidateBarCallbacks): Candida
 }
 
 /**
+ * 视觉工坊皮肤调色板覆盖：皮肤的 12 色槽逐项覆盖主题派生色，未设的槽沿用主题色。
+ * 同 Cj KeyboardView.kt 的 rememberKeyboardVisualBundle（Cj 4144–4253 行）里 `palette` 那一段。
+ */
+private fun studioSkinPalette(
+    base: com.kingzcheung.xime.ui.theme.KeyboardPalette,
+    customPalette: com.kingzcheung.xime.settings.StudioPaletteOverride,
+): com.kingzcheung.xime.ui.theme.KeyboardPalette {
+    if (customPalette.isEmpty) return base
+    return base.copy(
+        background = customPalette.keyboardBgArgb?.let(::Color) ?: base.background,
+        key = customPalette.keyBgArgb?.let(::Color) ?: base.key,
+        text = customPalette.keyTextArgb?.let(::Color) ?: base.text,
+        accent = customPalette.accentArgb?.let(::Color) ?: base.accent,
+        function = customPalette.functionKeyBgArgb?.let(::Color) ?: base.function,
+        functionText = customPalette.functionKeyTextArgb?.let(::Color) ?: base.functionText,
+        enter = customPalette.enterKeyBgArgb?.let(::Color) ?: base.enter,
+        candidateText = customPalette.candidateTextArgb?.let(::Color) ?: base.candidateText,
+        selectedText = customPalette.candidateSelectedTextArgb?.let(::Color) ?: base.selectedText,
+        surface = customPalette.keyboardBgArgb?.let(::Color) ?: base.surface,
+    )
+}
+
+/**
  * 键盘主界面里的那一条候选栏：主候选栏、展开态顶部那一行、手写页底部那条、面板工具栏都走这里。
  *
  * 这块原先写在 [KeyboardView] 函数体里的局部组合 lambda（renderCandidateBar）中。搬成顶层函数后
@@ -453,6 +476,8 @@ private fun KeyboardCandidateBar(
      */
     onStrokeInk: ((androidx.compose.ui.geometry.Offset?) -> Unit)? = null,
     onHapticFeedback: (() -> Unit)? = null,
+    /** 候选栏底色；皮肤调色板设了候选栏底色槽时传入，默认透明（沿用原样）。 */
+    candidateBarBgColor: Color = Color.Transparent,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_CANDIDATE)
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
@@ -933,7 +958,7 @@ private fun KeyboardCandidateBar(
         voicePluginName = state.voicePluginName,
         toolbarActions = toolbarQuickActions,
         visuals = CandidateBarVisuals(
-            backgroundColor = Color.Transparent,
+            backgroundColor = candidateBarBgColor,
             textColor = candidateTextColor,
             dividerColor = dividerColor,
             accentColor = accentColor,
@@ -1334,7 +1359,21 @@ fun KeyboardView(
     }
 
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
-    val palette = com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, state.isDarkTheme)
+    val customKeyStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+    LaunchedEffect(customKeyStyle.isActive, customKeyStyle.typography) {
+        val typo = customKeyStyle.activeTypography()
+        AppFonts.setStudioFontOverride(
+            keyFontFile = typo.resolvedKeyFont(),
+            candidateFontFile = typo.resolvedCandidateFont(),
+            commentFontFile = typo.resolvedCommentFont(),
+            keyLabelFontFile = typo.resolvedKeyLabelFont(),
+        )
+    }
+    val customPalette = customKeyStyle.paletteFor(state.isDarkTheme)
+    val palette = studioSkinPalette(
+        com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, state.isDarkTheme),
+        customPalette,
+    )
     val keyboardBgColor = palette.background
     val keyTextColor = palette.text
     val accentColor = palette.accent
@@ -1489,7 +1528,10 @@ fun KeyboardView(
             (state.isAsciiMode || state.inputProfile.layout.kind != com.kingzcheung.xime.settings.LayoutKind.KANA_KEYPAD) &&
             !(inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode))
         ) 0.5f else 0.8f,
-        LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
+        LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides customKeyStyle,
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleDark provides customKeyStyle.effectiveSkinDark(state.isDarkTheme),
+        com.kingzcheung.xime.ui.theme.LocalKeyboardPalette provides palette,
         // 汉字按当前输入语言的写法画（见 inputTextLocaleTag）：注音按台湾字形（#371：大陆字形把 ㄧ 画成竖线），
         // 简体按大陆字形，日语、韩语各按自己的；日文系统上打中文不再是日本写法。系统字体没有那种字形时不变。
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.let { base ->
@@ -1513,7 +1555,7 @@ fun KeyboardView(
         LocalDeleteDrag provides callbacks.startDeleteDrag.takeUnless {
             (page is KeyboardPage.Main && page.type == MainType.HANDWRITING) || !inputPreferences.swipeDistanceDelete },
         LocalDeleteHold provides callbacks.startDeleteHold,
-        LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(state.themeId, state.isDarkTheme), specialKeyTextColor),
+        LocalEnterKeyColors provides KeyboardKeyColors(palette.enter, specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBgColor, specialKeyTextColor),
         LocalKeyboardInputActions provides KeyboardInputActions(
             englishLetters = state.isAsciiMode,
@@ -1952,7 +1994,12 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val symbolPageSwap = ((page as? KeyboardPage.Overlay) ?: retainedOverlay)?.route is OverlayRoute.Symbol
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
-    val palette = com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, state.isDarkTheme)
+    val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customPalette = customKeyStyle.paletteFor(state.isDarkTheme)
+    val palette = studioSkinPalette(
+        com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, state.isDarkTheme),
+        customPalette,
+    )
     val keyboardBgColor = palette.background
     val keyBgColor = palette.key
     val keyTextColor = palette.text
@@ -1961,8 +2008,11 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val themeSpecialKeyColor = KeyboardThemes.getSpecialKeyColor(state.themeId, state.isDarkTheme)
     val specialKeyBgColor = palette.function
     val specialKeyTextColor = palette.functionText
-    val candidateTextColor = palette.candidateText
-    val candidateSelectedTextColor = palette.selectedText
+    // 候选栏文字色与底色：皮肤的候选槽覆盖中性候选配色（Cj KeyboardView 4175–4182）。
+    val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(state.isDarkTheme)
+    val candidateTextColor = customPalette.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
+    val candidateSelectedTextColor = customPalette.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
+    val candidateBarBgColor = customPalette.candidateBarBgArgb?.let(::Color) ?: Color.Transparent
     val dividerColor = if (state.isDarkTheme) androidx.compose.ui.graphics.Color(0xFF3C4043) else androidx.compose.ui.graphics.Color(0xFFDADCE0)
     val screenW = LocalConfiguration.current.screenWidthDp
     val screenH = LocalConfiguration.current.screenHeightDp
@@ -1993,9 +2043,30 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val motionIsolation = if (backgroundMotion != null) Modifier.graphicsLayer() else Modifier
     val contentModifier = if (state.handwritingExpanded) previewModifier else motionIsolation.then(previewModifier)
     // 背景单独一段：悬浮时在卡片里往下画到拖动条底（bleedBottomOut/In），整张卡片一张图。
+    // 皮肤键盘底色半透明时毛玻璃面板跟着该透明度走（Cj KeyboardView 4196–4198）。
+    val effectiveBgFrosted = if (customPalette.keyboardBgArgb != null && inputPreferences.frostedGlass.enabled && keyboardBgColor.alpha < 0.99f) {
+        inputPreferences.frostedGlass.copy(backgroundOpacity = keyboardBgColor.alpha, lightPanelCustom = true)
+    } else inputPreferences.frostedGlass
+    val bottomBarBgColor = customPalette.bottomBarBgArgb?.let(::Color)
     val contentPaint = if (state.handwritingExpanded) null else Modifier
         .keyboardBackground(themeScheme.keyboardBackground, state.isDarkTheme, keyboardBgColor,
-            imageSlot = backgroundImageSlot)
+            frostedGlass = effectiveBgFrosted, imageSlot = backgroundImageSlot)
+        .then(if (customPalette.keyboardBgArgb != null && !inputPreferences.frostedGlass.enabled && themeScheme.keyboardBackground?.type != "image") {
+            Modifier.background(keyboardBgColor)
+        } else Modifier)
+        // 底部留白条：皮肤设了底栏底色槽时按留白高度画一条（Cj KeyboardView 4208–4223）。
+        .then(if (bottomBarBgColor != null && renderedBottomPaddingDp > 0 && !state.isFloatingMode) {
+            Modifier.drawBehind {
+                val stripH = (renderedBottomPaddingDp * density).coerceAtMost(size.height)
+                if (stripH > 0f) {
+                    drawRect(
+                        color = bottomBarBgColor,
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - stripH),
+                        size = androidx.compose.ui.geometry.Size(size.width, stripH),
+                    )
+                }
+            }
+        } else Modifier)
         .splitGapCutout(splitKeyboardGap)
     val panelMaterial = Modifier.inheritKeyboardBackground(!state.handwritingExpanded)
     // 面板透出键盘本身的背景时（玻璃，或图片、渐变主题），面板下面的按键要挖掉；见 panelSeesKeyboardBackground。
@@ -2931,6 +3002,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     { clearHandwriting("cancel_key") },
                     onStrokeInk = ::updateCandidateStrokeInk,
                     onHapticFeedback = onHapticFeedback,
+                    candidateBarBgColor = candidateBarBgColor,
                 )
             }
         }
@@ -3519,6 +3591,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 { index -> selectHandwriting(index) },
                                 { clearHandwriting("cancel_key") },
                                 onHapticFeedback = onHapticFeedback,
+                                candidateBarBgColor = candidateBarBgColor,
                             )
                         },
                         panelBackgroundColor = keyboardBgColor,
@@ -3726,7 +3799,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 .then(if (overlayVisible) Modifier.clearAndSetSemantics {} else Modifier),
             revealState = candidateReveal,
         ) {
-            CompositionLocalProvider(LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
+            CompositionLocalProvider(LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
                 LocalCandidateBarScale provides candidateBarScaleState.floatValue) {
                 // The closing curtain retains its content. A quick reopen must start a new list.
                 key(candidatePageOpening, state.inputSessionId) {
@@ -3791,6 +3864,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         { index -> selectHandwriting(index) },
                         { clearHandwriting("cancel_key") },
                         onHapticFeedback = onHapticFeedback,
+                        candidateBarBgColor = candidateBarBgColor,
                     )
                     if (!overlayVisibility.targetState) {
                         Box(Modifier.matchParentSize().clickable(

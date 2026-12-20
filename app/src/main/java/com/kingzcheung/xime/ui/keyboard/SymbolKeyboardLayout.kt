@@ -256,13 +256,18 @@ fun SymbolKeyboardLayout(
     // 键缝动效的光层（默认关，关着时是 null）：点符号键打开这一页时从符号键的位置扩开（用户 11-22），
     // 和数字页、常用符号页一样点按也有键缝光。
     val gapLight = rememberKeyGapLight()
+    // 符号页的几何/皮肤作用域（Cj SymbolKeyboardLayout 225–238）。
+    val symbolScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_SYMBOL)
     KeyboardKeySpacingScope(modifier.padding(bottom = bottomPaddingDp.dp),
         policy = KeyVisualPolicy.Qwerty, allowShrink = isFloatingMode, applyGutter = true,
         growthSpacing = keySpacing) { bodyModifier ->
-    CompositionLocalProvider(LocalKeyVisualPadding provides PaddingValues(
-        horizontal = keySpacing.first?.dp ?: 2.dp,
-        vertical = keySpacing.second?.dp ?: 2.dp,
-    ), LocalKeyGapLight provides gapLight) {
+    CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides symbolScopedCustomStyle,
+        LocalKeyVisualPadding provides PaddingValues(
+            horizontal = keySpacing.first?.dp ?: 2.dp,
+            vertical = keySpacing.second?.dp ?: 2.dp,
+        ), LocalKeyGapLight provides gapLight) {
     Box(
         modifier = bodyModifier
             .fillMaxWidth()
@@ -416,6 +421,7 @@ fun SymbolKeyboardLayout(
 
         // 和标准 26 键共用底栏权重；分类只占余下空间，不挤压两侧入口。
         val bottom = QwertyBottomRowWeights.Standard
+        val customKeyStyle = symbolScopedCustomStyle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -431,14 +437,14 @@ fun SymbolKeyboardLayout(
                         if (onKeyPressDown != null) onKeyPressDown(action) else onHapticFeedback?.invoke()
                     },
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(bottom.mode),
+                    modifier = Modifier.weight(bottom.mode * customKeyStyle.widthScaleFor(if (slot == 1) "back" else "number")),
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
                 )
             }
             BoxWithConstraints(
                 modifier = Modifier
-                    .weight(bottom.total - 2 * bottom.mode - bottom.enter)
+                    .weight((bottom.total - 2 * bottom.mode - bottom.enter) * customKeyStyle.widthScaleFor("_symbol_category"))
                     .fillMaxHeight()
                     .testTag("symbol-category-strip"),
                 contentAlignment = Alignment.CenterStart,
@@ -447,11 +453,21 @@ fun SymbolKeyboardLayout(
                 // Only tab width is capped; a tablet must not get a shorter category row.
                 val tabWidth = (maxHeight * 1.1f).coerceIn(48.dp, 88.dp)
                 val glass = LocalKeyboardInputPreferences.current.frostedGlass
+                // 分类条皮肤：单键覆写/组批色/全键透明（Cj SymbolKeyboardLayout 468–487）。
+                val customStyle = symbolScopedCustomStyle
+                val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+                val categoryBase = lerp(backgroundColor, textColor, 0.05f)
+                val categorySkin = customStyle.resolveSkinColors("_symbol_category", customStyleDark, categoryBase, textColor, isFunctionKey = true)
+                val categoryHasCustomBg = categorySkin != null && customStyle.hasExplicitBgOverride("_symbol_category", customStyleDark, isFunctionKey = true)
                 // Under glass the rail is a translucent keycap like its neighbours, not a solid bar.
                 // A light tint over whatever is below (solid colour, gradient or glass); on a solid
                 // background this equals the former lerp(background, text, 0.05).
-                val categoryColor = frostedKeyColor(lerp(backgroundColor, textColor, 0.05f), textColor, glass,
+                val categoryColor = if (categoryHasCustomBg) categorySkin.first else frostedKeyColor(categoryBase, textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
+                val categoryTextColor = categorySkin?.second ?: textColor
+                val categoryCorner = if (KeyShapes.current.isSeamless) 0.dp
+                    else customStyle.resolveCornerRadius("_symbol_category", LocalKeyCornerRadius.current)
+                val categoryPadding = customStyle.resolveVisualPadding("_symbol_category", scaledKeyVisualPadding())
                 // 切页后让选中的标签露出来。标签等宽、之间无间距，总宽与可滚范围都能直接算：
                 // 不必换成懒加载列表，也就不用等测量回调才能知道哪个标签在视口里。
                 val tabScroll = rememberScrollState()
@@ -478,8 +494,8 @@ fun SymbolKeyboardLayout(
                 // 分类多于一屏时，还有没露出来的那一头渐隐，提示还能左右滑（他 12-07：「中 英」后面还有东西看不出来）。
                 // 底色画在外面一层，渐隐只淡分类字，不把底色也淡掉。
                 Box(
-                    Modifier.fillMaxSize().padding(tabInset)
-                        .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+                    Modifier.fillMaxSize().padding(categoryPadding)
+                        .clip(RoundedCornerShape(categoryCorner))
                         .background(categoryColor)
                 ) {
                 Row(
@@ -504,7 +520,7 @@ fun SymbolKeyboardLayout(
                             },
                             // The rail already paints the fill; tabs only add the selection tint.
                             backgroundColor = Color.Transparent,
-                            textColor = textColor,
+                            textColor = categoryTextColor,
                             selectedBackgroundColor = textColor.copy(alpha = 0.12f),
                             modifier = Modifier.width(tabWidth).fillMaxHeight()
                                 .testTag("symbol-category:${category.id}"),
@@ -522,7 +538,7 @@ fun SymbolKeyboardLayout(
                 onRelease = { onKeyRelease?.invoke("enter") },
                 backgroundColor = specialKeyBackgroundColor,
                 textColor = specialKeyTextColor,
-                modifier = Modifier.weight(bottom.enter).testTag("symbol-enter"),
+                modifier = Modifier.weight(bottom.enter * customKeyStyle.widthScaleFor("enter")).testTag("symbol-enter"),
                 shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius,
@@ -723,6 +739,22 @@ private fun SymbolButton(
     val interactionSource = remember { MutableInteractionSource() }
     val keyDown by interactionSource.collectIsPressedAsState()
     val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
+    // 符号格皮肤：底色/字色/透明度/圆角/内距（Cj SymbolKeyboardLayout 693–716）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors("_symbol_cell", customStyleDark, backgroundColor, textColor)
+    val cellHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("_symbol_cell", customStyleDark)
+    val effectiveText = customSkin?.second ?: textColor
+    val effectiveBase = customSkin?.first ?: backgroundColor
+    val cellFill = if (cellHasCustomBg) {
+        customSkinStateFill(effectiveBase, effectiveText, isPressed = isPressed, useAlphaFade = true)
+    } else {
+        frostedKeyColor(backgroundColor, textColor,
+            LocalKeyboardInputPreferences.current.frostedGlass, pressed = isPressed)
+    }
+    val cellCorner = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius("_symbol_cell", LocalKeyCornerRadius.current)
+    val cellPadding = customStyle.resolveVisualPadding("_symbol_cell", scaledKeyVisualPadding())
     Box(
         modifier = modifier
             .tolerantClick(
@@ -730,19 +762,18 @@ private fun SymbolButton(
                 interactionSource = interactionSource,
                 onClick = onClick
             )
-            .padding(scaledKeyVisualPadding())
-            .keyGlow(Modifier.clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                .background(frostedKeyColor(backgroundColor, textColor,
-                    LocalKeyboardInputPreferences.current.frostedGlass, pressed = isPressed))),
+            .padding(cellPadding)
+            .keyGlow(Modifier.clip(RoundedCornerShape(cellCorner))
+                .background(cellFill)),
         contentAlignment = Alignment.Center
     ) {
         val label = if (preserveWidth) symbol else punctuationKeyLabel(symbol)
-        val baseColor = (if (textColor.isSpecified) textColor else LocalContentColor.current).copy(alpha = 0.35f)
+        val baseColor = (if (effectiveText.isSpecified) effectiveText else LocalContentColor.current).copy(alpha = 0.35f)
         Text(
             text = if (scriptBase) scriptKeyLabel(label, baseColor) else AnnotatedString(label),
             fontSize = fontSize,
             textAlign = TextAlign.Center,
-            color = textColor,
+            color = effectiveText,
             fontFamily = AppFonts.keyFontFamily,
             maxLines = 1,
         )

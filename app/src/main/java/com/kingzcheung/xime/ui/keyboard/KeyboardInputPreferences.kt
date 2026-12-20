@@ -477,7 +477,7 @@ data class LanguageOutputPrefs(
     val cylmLongAlternative: Boolean = false,
     val englishSentenceCaps: Boolean = false,
     /** 英文直接输入打的不是词时给只差一处的常用词（teh → the、fime → fine）和拆开的连写词（thankyou → thank you），默认开；见 association/TypoCorrection.kt。 */
-    val englishTypoCorrection: Boolean = ENGLISH_TYPO_CORRECTION_DEFAULT,
+    val englishTypoCorrection: Boolean = KeyboardInputPreferences.ENGLISH_TYPO_CORRECTION_DEFAULT,
     /** 英文直接输入单独打的 i 给 I：候选第一个是 I，按空格时改成 I，默认关。 */
     val englishCapitalI: Boolean = false,
     /**
@@ -1347,8 +1347,9 @@ data class KeyboardInputPreferences(
         val settled = base.copy(gesture = base.gesture.copy(keySlides = KeySlides.reconcile(base.keySlides, base.legacySlideFlags, true)))
             .withLegacyFromSlides()
         if (settled != this) return settled.save(context)
-        SettingsPreferences.getPrefsPublic(context).edit()
-            .also { editor -> SlideKeyboard.entries.forEach { editor.putString(it.prefKey, keySlides[it].encode()) } }
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        editor
+            .also { e -> SlideKeyboard.entries.forEach { e.putString(it.prefKey, keySlides[it].encode()) } }
             .putBoolean(KeySlides.SETS_KEY, true)
             .putString("space_hold_action", spaceHold.name)
             // 「移动光标」是哪个键盘的键上滑动记在 key_slide_*；这里只存长按空格那一层（SPACE / NONE）
@@ -1513,6 +1514,7 @@ fun KeyboardInputPreferences.copy(
     fourteenLetterSwipeDp: Float = this.fourteenLetterSwipeDp,
     slideView: Boolean = this.slideView,
     keyTextScale: Float = this.keyTextScale,
+    spaceNameFade: Boolean = this.spaceNameFade,
     englishLongPress: Set<com.kingzcheung.xime.settings.EnglishLongPressGroup> = this.englishLongPress,
     clearBeforeCursorOnly: Boolean = this.clearBeforeCursorOnly,
     doublePinyinKeyHints: Boolean = this.doublePinyinKeyHints,
@@ -1542,6 +1544,7 @@ fun KeyboardInputPreferences.copy(
         cornerSymbolInput = cornerSymbolInput,
         letterLongPressMenu = letterLongPressMenu,
         keyTextScale = keyTextScale,
+        spaceNameFade = spaceNameFade,
     ),
     layout = layout.copy(
         englishLongPress = englishLongPress,

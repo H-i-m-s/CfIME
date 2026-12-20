@@ -60,6 +60,7 @@ fun KeyboardPage.panelForHeight(): KeyboardPanel? = when (this) {
         OverlayRoute.ToolbarCustomize -> KeyboardPanel.toolbar_arrange
         OverlayRoute.ToolPanel -> KeyboardPanel.plugin_panel
         is OverlayRoute.Clipboard -> KeyboardPanel.clipboard
+        is OverlayRoute.ClipboardTranslate -> KeyboardPanel.plugin_panel
         is OverlayRoute.SplitWords -> KeyboardPanel.split_words
     }
 }

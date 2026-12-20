@@ -651,6 +651,7 @@ private fun T9KeyboardContent(
             controller = controller,
             callbacks = callbacks,
             candidateState = candidateState,
+            schemaName = uiState.schemaName,
             isSttEnabled = uiState.isSttEnabled,
             voiceSticky = uiState.voiceSticky,
             keyBackgroundColor = keyBackgroundColor,
@@ -843,6 +844,7 @@ private fun RowScope.T9CenterColumn(
     controller: T9InputController,
     callbacks: KeyboardCallbacks,
     candidateState: State<CandidateState>,
+    schemaName: String,
     isSttEnabled: Boolean,
     voiceSticky: Boolean,
     keyBackgroundColor: Color,
@@ -1013,7 +1015,7 @@ private fun RowScope.T9CenterColumn(
             }
             T9SpaceKey(
                 // 12-17 起九键空格也写布局名（和 26 键、14 键、笔画同一个）：原来写死「拼音」，换布局闪示和关了淡出都看不出是哪个布局。
-                schemaName = uiState.schemaName, isSttEnabled = isSttEnabled,
+                schemaName = schemaName, isSttEnabled = isSttEnabled,
                 voiceSticky = voiceSticky,
                 onSwipeUp = if (spaceUpZero && !typing && !strokeDrawing) ({ commitDirect("0") }) else null,
                 // 开着就一直写 0 角标（打字时上滑不接，角标照旧在，和别的键角标一样不随状态闪）；

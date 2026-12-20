@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.CornerMode
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.KeyGesturePlan
 import com.kingzcheung.xime.ui.keyboard.KeyGestureSample
 import com.kingzcheung.xime.ui.keyboard.KeyOutcome

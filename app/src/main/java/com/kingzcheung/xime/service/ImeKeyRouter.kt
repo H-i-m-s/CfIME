@@ -4118,6 +4118,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         } else {
             null
         }
+        val isT9 = isT9Schema(service.uiState.value.currentSchemaId)
         pendingAction?.glideInput?.let { input ->
             if (isT9Schema(service.uiState.value.currentSchemaId)) commitT9GlideAlternative(input, pendingAction.commitText)
             else applyGlideAlternative(input, snapshot)
@@ -4154,7 +4155,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 snapshot.candidates[index]
             } else null
 
-        val isT9 = isT9Schema(service.uiState.value.currentSchemaId)
         val candidatePinyin = if (isT9) {
             expandedCandidate?.comment
                 ?: if (index < snapshot.candidateComments.size) {

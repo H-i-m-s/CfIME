@@ -26,6 +26,7 @@ import com.kingzcheung.xime.settings.GestureDef
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressConfig
 import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 
 /**

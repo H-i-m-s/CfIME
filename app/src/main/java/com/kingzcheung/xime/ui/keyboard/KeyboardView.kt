@@ -452,6 +452,7 @@ private fun KeyboardCandidateBar(
      * 判定条件在栏里算：手写候选那个状态是按状态对象传下来的，在父层读值会把整块键盘绑上重组。
      */
     onStrokeInk: ((androidx.compose.ui.geometry.Offset?) -> Unit)? = null,
+    onHapticFeedback: (() -> Unit)? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_CANDIDATE)
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
@@ -561,7 +562,6 @@ private fun KeyboardCandidateBar(
     val glossChinese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
     // 日语候选的释义读音（1.16.13）：和中文释义同一个位置，一次字典或汉字读音有更新就重算。
     val japaneseDictRevision = com.kingzcheung.xime.gloss.JapaneseDictionary.revision
-    val japaneseKanjiRevision = com.kingzcheung.xime.handwriting.JapaneseKanjiReadings.revision
     val glossJapanese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.JAPANESE &&
         com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseCandidateReadingsEnabled(handwritingContext)
     LaunchedEffect(glossJapanese) {
@@ -2323,8 +2323,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 })
                 // 常用语：打开时落在排在最前的分组（没有分组就是「全部」）；常用语开着时点它收起，剪贴板开着时点它切到常用语（#874）。
                 ToolbarButton.PHRASES -> ({ viewModel.toggleOverlay(OverlayRoute.Clipboard(0, phrases = true)) })
-                ToolbarButton.TYPO_REPORT -> ({ viewModel.closeOverlay(); callbacks.onTypoReport?.invoke() })
-                ToolbarButton.FEEDBACK_LOG -> ({ viewModel.closeOverlay(); callbacks.onFeedbackLog?.invoke() })
+                ToolbarButton.TYPO_REPORT -> ({ viewModel.closeOverlay(); callbacks.onTypoReport?.invoke(); Unit })
+                ToolbarButton.FEEDBACK_LOG -> ({ viewModel.closeOverlay(); callbacks.onFeedbackLog?.invoke(); Unit })
                 // 拆字：进入/退出 App 侧的拆字模式。编码、候选和按键分流全在服务层，
                 // 候选栏由服务层发布的状态刷新；没有这条回调时不出这个入口（点了也没处可去）。
                 ToolbarButton.RADICAL_LOOKUP -> callbacks.onRadicalLookupToggle?.let { toggle -> ({ toggle() }) } ?: return null
@@ -2341,12 +2341,15 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         else callbacks.onCommitCandidateBeforeModeChange?.invoke()
                     }
                     callbacks.onHandwritingToggle?.invoke()
+                    Unit
                 })
                 ToolbarButton.EDIT -> ({ viewModel.toggleOverlay(OverlayRoute.Edit) })
                 ToolbarButton.SETTINGS -> ({ callbacks.onSettings?.invoke(); viewModel.closeOverlay() })
                 // 字幕是独立全屏页面，键盘随之收起，麦克风交给字幕页。没装「字幕」插件就不出现（排列页也不列）。
                 ToolbarButton.CAPTION -> if (com.kingzcheung.xime.ui.caption.CaptionPlugin.isActive(quickContext))
                     ({ viewModel.closeOverlay(); com.kingzcheung.xime.ui.caption.CaptionActivity.open(quickContext) }) else return null
+                ToolbarButton.TRANSCRIBE -> if (com.kingzcheung.xime.transcribe.TranscribePlugin.isActive(quickContext))
+                    ({ viewModel.closeOverlay(); com.kingzcheung.xime.transcribe.TranscribeActivity.open(quickContext) }) else return null
                 ToolbarButton.ARRANGE -> ({ viewModel.showOverlay(OverlayRoute.ToolbarCustomize) })
                 // 布局手势开关只在适用的布局出现；排列页用同一规则（[quickAction] 为 null 即不列出）。
                 ToolbarButton.KEYBOARD_HANDWRITING,
@@ -2358,17 +2361,19 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         // 被「键盘滑动」占用时不出现。
                         (item.button != ToolbarButton.GLIDE ||
                             ((nineGlideMenu || state.isAsciiMode || chineseGlideMenu) && inputPreferences.cursorGesture != CursorGestureMode.KEYBOARD)))
-                        ({ item.button.flipGesture(quickContext, inputPreferences, chineseGlideMenu, nineGlideMenu) }) else return null
+                        ({ item.button.flipGesture(quickContext, inputPreferences, chineseGlideMenu, nineGlideMenu); Unit }) else return null
                 ToolbarButton.SOUND -> ({
                     SettingsPreferences.setSoundAndVibrationEnabled(quickContext, !(quickToggles.sound || quickToggles.vibration))
                 })
                 ToolbarButton.FLOATING -> ({
                     viewModel.closeOverlay()
                     callbacks.onFloatingModeChange?.invoke(!state.isFloatingMode)
+                    Unit
                 })
                 ToolbarButton.ONE_HANDED -> ({
                     viewModel.closeOverlay()
                     callbacks.onOneHandedToggle?.invoke()
+                    Unit
                 })
                 ToolbarButton.GLASS -> ({
                     val glass = com.kingzcheung.xime.settings.FrostedGlassPreferences.read(quickContext)
@@ -2384,7 +2389,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     else incognitoConfirm = true
                 })
                 // 英文状态标点固定半角，入口不出现，避免“点了看不到变化，实际却改了状态”。
-                ToolbarButton.FULL_SHAPE -> widthSwitch?.let { sw -> { callbacks.onToggleSchemaSwitch?.invoke(sw) } } ?: return null
+                ToolbarButton.FULL_SHAPE -> widthSwitch?.let { sw -> { callbacks.onToggleSchemaSwitch?.invoke(sw); Unit } } ?: return null
                 // 拼音、双拼、仓颉、注音共用一个简繁开关。
                 ToolbarButton.TRADITIONAL -> if (traditionalSwitchApplies) ({
                     inputPreferences.copy(language = inputPreferences.language.copy(traditionalOutput = !inputPreferences.traditionalOutput)).save(quickContext)
@@ -2401,6 +2406,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
                         PermissionHelper.requestRecordAudioPermission(quickContext)
                     }
+                    Unit
                 })
             }
             is ToolbarButtonItem.Plugin -> ({
@@ -2409,6 +2415,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     if (toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId))
                         callbacks.onToolPanelClose?.invoke()
                     else callbacks.onOpenToolPanel?.invoke(item.pluginId)
+                    Unit
                 }
             })
         }
@@ -2684,7 +2691,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         LaunchedEffect(keyboardInk) {
             val session = keyboardInk?.session ?: return@LaunchedEffect
             snapshotFlow { session.phase }.collect {
-                if (it == com.kingzcheung.xime.handwriting.HandwritingPhase.NO_RESULT) session.clear()
+                if (it == HandwritingPhase.NO_RESULT) session.clear()
             }
         }
         // 一开始拼音就把还没确认的手写候选丢掉：否则拼音上屏后它们会再冒出来。
@@ -2912,6 +2919,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     { index -> selectHandwriting(index) },
                     { clearHandwriting("cancel_key") },
                     onStrokeInk = ::updateCandidateStrokeInk,
+                    onHapticFeedback = onHapticFeedback,
                 )
             }
         }
@@ -3499,6 +3507,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                                 { initialLetters -> openPreeditEditor(initialLetters) },
                                 { index -> selectHandwriting(index) },
                                 { clearHandwriting("cancel_key") },
+                                onHapticFeedback = onHapticFeedback,
                             )
                         },
                         panelBackgroundColor = keyboardBgColor,
@@ -3770,6 +3779,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         { initialLetters -> openPreeditEditor(initialLetters) },
                         { index -> selectHandwriting(index) },
                         { clearHandwriting("cancel_key") },
+                        onHapticFeedback = onHapticFeedback,
                     )
                     if (!overlayVisibility.targetState) {
                         Box(Modifier.matchParentSize().clickable(

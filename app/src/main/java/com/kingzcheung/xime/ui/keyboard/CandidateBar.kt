@@ -145,7 +145,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
@@ -1424,7 +1426,7 @@ internal fun ToolbarActionButton(
             }
             .then(if (inlineEditor?.active == true || LocalArrangingToolbar.current) Modifier else if (pressMenu != null) Modifier
                 // 读屏照样能点（clickable 那条路自带，这里补上）。
-                .semantics { onClick { currentClick(); true } }
+                .semantics { semanticsOnClick { currentClick(); true } }
                 .toolbarPressMenu({ currentPressMenu }, pressMenuState, source, pressMenuScope,
                 onLongPress = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
                 onClick = { currentClick() },
@@ -1989,7 +1991,7 @@ fun CandidateItem(
             if (twoLineWidth != null) candidateTwoLineTextStyle(it, textSize) else it
         }.copy(shadow = textShadow).withInputTextLocale()
         Text(
-            text = ExtHanGlyphs.styled(sentenceCandidateText(text, index, dragSelection, LocalCandidateSentenceHighlight.current, accentColor)),
+            text = ExtHanGlyphs.styled(sentenceCandidateText(text, index, dragSelection, LocalSentenceCandidateHighlight.current, accentColor)),
             // 两行时高度不受候选行限制：差一两个像素也画出第二行，不把它挤成「…」。
             modifier = (if (twoLineWidth != null) Modifier.width(with(LocalDensity.current) { twoLineWidth.toDp() })
                 .wrapContentHeight(unbounded = true)

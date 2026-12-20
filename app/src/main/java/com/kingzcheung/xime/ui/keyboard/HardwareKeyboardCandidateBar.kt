@@ -285,10 +285,13 @@ internal fun HardwareKeyboardCandidateBar(
         val commentStyle = TextStyle(fontSize = (fontSize.value * 11f / 19f).sp, fontFamily = AppFonts.commentFontFamily)
         // 选中的候选按和别处同一个字重量宽（「突出显示选中词」关着时就是普通字重）。
         val selectedWeight = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current
+        // 皮肤的候选字重覆盖（Cj HardwareKeyboardCandidateBar 226、233）：没配时照旧用主题/设置的字重。
+        val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val textWidth = candidates.take(MAX_VISIBLE_CANDIDATES).mapIndexed { index, text ->
             val comment = comments.getOrNull(index).orEmpty()
-            val weight = if (index == highlightIndex) selectedWeight
-                else androidx.compose.ui.text.font.FontWeight.Normal
+            val selected = index == highlightIndex
+            val weight = stripTypo.candidateWeightOr(
+                if (selected) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal, selected)
             measurer.measure(AnnotatedString(candidateNumberedText(text, index, showNumberLabels)),
                 candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, weight), softWrap = false).size.width +
                 if (comment.isEmpty()) 0 else measurer.measure(AnnotatedString(comment), commentStyle, softWrap = false).size.width +
@@ -622,11 +625,21 @@ internal fun HardwareCandidateGrid(
         val columns = if (maxWidth < 460.dp) 4 else 5
         val colWidthPx = with(density) { (maxWidth / columns).roundToPx().coerceAtLeast(1) }
         val cellPadPx = with(density) { 16.dp.roundToPx() }
-        val textStyle = candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, androidx.compose.ui.text.font.FontWeight.Normal)
-        val rows = remember(candidates, showNumberLabels, fontSize, colWidthPx, columns) {
+        // 皮肤的候选字重覆盖（Cj HardwareKeyboardCandidateBar 575、588–592）；量宽和画字用同一个字重。
+        val typo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val selectedWeight = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current
+        fun gridWeight(index: Int): androidx.compose.ui.text.font.FontWeight {
+            val selected = index == highlightIndex
+            return typo.candidateWeightOr(
+                if (selected) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal, selected)
+        }
+        val rows = remember(candidates, showNumberLabels, fontSize, colWidthPx, columns, highlightIndex,
+            typo.candidateTextWeight, selectedWeight) {
             val widths = candidates.mapIndexed { index, word ->
                 val label = candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)
-                measurer.measure(AnnotatedString(label), textStyle, softWrap = false).size.width + cellPadPx
+                measurer.measure(AnnotatedString(label),
+                    candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, gridWeight(index)), softWrap = false)
+                    .size.width + cellPadPx
             }
             packHardwareGridRows(widths, colWidthPx, columns)
         }
@@ -671,6 +684,7 @@ internal fun HardwareCandidateGrid(
                                     ExtHanGlyphs.styled(candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)),
                                     color = if (selected) protectedVisuals.selectedTextColor else protectedVisuals.textColor,
                                     fontSize = fontSize,
+                                    fontWeight = gridWeight(index),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

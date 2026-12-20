@@ -362,8 +362,18 @@ private fun NumberSymbolRail(
     val railSkin = customStyle.resolveSideRailSkin("side_number", customStyleDark, backgroundColor, textColor)
     val railSkinBg = railSkin?.first
     val railTextColor = railSkin?.second ?: textColor
+    // 侧栏贴图与整图覆盖（Cj NumberKeyboardLayout 346–349）。
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("side_number", customStyleDark))
+    val railSkinImageAlpha = customStyle.resolveKeyImageAlpha("side_number", customStyleDark)
+    val railUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "side_number")
+    val railUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val railLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("side_number", customStyleDark, backgroundColor)
     val railCorner = if (shapes.isSeamless) 0.dp else customStyle.resolveCornerRadius("side_number", LocalKeyCornerRadius.current)
     val effectiveShadowBase = railSkinBg ?: backgroundColor
+    // 整块透明（无底色、无贴图、无整图）才当成无框面板：有贴图时照画阴影与分割框（Cj 364）。
+    val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null &&
+        railSkinBg != null && railSkinBg.alpha < 0.05f
     val shadowModifier = remember(shadowEnabled, shadowElevation, railCorner, shapes, density, effectiveShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !shapes.isSeamless && effectiveShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
@@ -375,11 +385,19 @@ private fun NumberSymbolRail(
         } else Modifier
     }
     BoxWithConstraints(modifier
-        .then(shadowModifier)
+        .then(if (railBorderless) Modifier else shadowModifier)
         .clip(RoundedCornerShape(railCorner))
         .background(railSkinBg ?: frostedKeyColor(backgroundColor, textColor, frostedGlass))
+        .drawKeyCapSkinImage(
+            unifiedOverlayImage = railUnifiedOverlayImage,
+            unifiedOverlayAlpha = railUnifiedOverlayAlpha,
+            singleKeyImage = railSkinImage,
+            singleKeyAlpha = railSkinImageAlpha,
+            singleKeyBgOverlay = railLayeredSingleKeyBg,
+            singleKeyCrop = customStyle.resolveKeyImageCrop("side_number", customStyleDark),
+        )
         // 分割框：整块侧栏算一个键格，同样在它内侧画一圈细线。
-        .then(if (shapes.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)) {
+        .then(if (!railBorderless && shapes.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)) {
         val rowHeight = maxHeight / NineGridFrame.SIDE_VISIBLE_SLOTS
         val railState = rememberLazyListState()
         LazyColumn(state = railState, modifier = Modifier.fillMaxSize().testTag("number-symbol-rail")

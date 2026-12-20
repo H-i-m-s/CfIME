@@ -62,6 +62,33 @@ object CustomImageTheme {
         return src.takeIf { File(themesDir(context), src.removePrefix("themes/")).isFile }
     }
 
+    /** 将 `themes/...` 相对路径解析为本地真实文件（Cj CustomImageTheme 71–77）。 */
+    fun resolveFile(context: Context, src: String?): File? {
+        val clean = src?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val leaf = clean.removePrefix("themes/")
+        if ('/' in leaf || '\\' in leaf || ".." in leaf) return null
+        return File(themesDir(context), leaf).takeIf { it.isFile }
+    }
+
+    /**
+     * 当前实际生效的自定义背景图文件（仅当主题已启用「我的图片」时返回；供皮肤预览绘底图，Cj 92–98）。
+     * Cf 没有「深色模式单独用另一张背景图」，深浅共用皮肤只影响遮罩，图片始终是主图。
+     */
+    fun activeDisplayFile(context: Context, isDark: Boolean): File? {
+        if (SettingsPreferences.getKeyboardTheme(context) != ID) return null
+        return resolveFile(context, imageSource(context))
+    }
+
+    /**
+     * 当前实际生效的自定义背景遮罩（仅当主题已启用「我的图片」时返回，Cj 104–108）。
+     * 深浅色共用同一套皮肤时，遮罩取皮肤指定的那一套（[com.kingzcheung.xime.settings.KeyCustomStyleStore.effectiveSkinDark]）。
+     */
+    fun activeDisplayVeil(context: Context, isDark: Boolean): Float {
+        if (SettingsPreferences.getKeyboardTheme(context) != ID) return 0f
+        val effectiveDark = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context).effectiveSkinDark(isDark)
+        return veil(context, effectiveDark)
+    }
+
     /**
      * iOS 渐变和自身不能做底：它们没有固定的底色可压在图片上。
      * 莫奈取色可以（11-03）：取当下壁纸色做遮罩和键色，换壁纸后由 [KeyboardThemes.refreshDynamicSchemes] 重算。

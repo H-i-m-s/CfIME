@@ -127,8 +127,17 @@ internal fun BoxScope.CtrlShortcutFace(
 ) {
     val action = CtrlShortcuts.label(letter)
     val fontScale = LocalDensity.current.fontScale
+    // 皮肤副字色（Cj CtrlShortcutKey 155–161）：角标和没有用途的淡字母都用它，没配置时照旧用主题提示色。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val cornerOpacity = LocalKeyboardInputPreferences.current.cornerHintOpacity
+    val studioSubColor = customStyle.paletteFor(customDark).keySubTextArgb?.let {
+        val c = Color(it)
+        c.copy(alpha = (c.alpha * cornerOpacity).coerceIn(0f, 1f))
+    }
     if (action == null) {
-        Text(letter.uppercase(), Modifier.align(Alignment.Center), color = keyHintColor(textColor, frostedGlass, 0.45f),
+        Text(letter.uppercase(), Modifier.align(Alignment.Center),
+            color = studioSubColor ?: keyHintColor(textColor, frostedGlass, 0.45f),
             fontSize = labelSp.sp, maxLines = 1, textAlign = TextAlign.Center, fontFamily = fontFamily)
         return
     }
@@ -137,7 +146,7 @@ internal fun BoxScope.CtrlShortcutFace(
     Text(action, Modifier.align(Alignment.Center), color = textColor, fontSize = actionSp.sp,
         lineHeight = (actionSp * 1.2f).sp, fontWeight = FontWeight.Medium, maxLines = 1, textAlign = TextAlign.Center)
     if (hintsVisible) Text(cornerLabel, Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = 2.dp),
-        color = keyHintColor(textColor, frostedGlass, 0.6f), fontSize = hintSize,
+        color = studioSubColor ?: keyHintColor(textColor, frostedGlass, 0.6f), fontSize = hintSize,
         lineHeight = (hintSize.value * 1.2f).sp, maxLines = 1, fontFamily = fontFamily)
 }
 

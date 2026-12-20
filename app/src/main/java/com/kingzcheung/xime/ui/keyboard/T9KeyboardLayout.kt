@@ -725,9 +725,18 @@ private fun RowScope.T9LeftColumn(
     val railSkin = railCustomStyle.resolveSideRailSkin("side_t9", railCustomStyleDark, keyBackgroundColor, keyTextColor)
     val railSkinBg = railSkin?.first
     val railTextColor = railSkin?.second ?: keyTextColor
+    // 侧栏贴图与整图覆盖（Cj T9KeyboardLayout 660–665）。
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        railCustomStyle.resolveKeyImageFile("side_t9", railCustomStyleDark))
+    val railSkinImageAlpha = railCustomStyle.resolveKeyImageAlpha("side_t9", railCustomStyleDark)
+    val railUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(railCustomStyle, railCustomStyleDark, "side_t9")
+    val railUnifiedOverlayAlpha = railCustomStyle.resolveUnifiedKeyOverlayAlpha()
+    val railLayeredSingleKeyBg = railCustomStyle.resolveUnifiedLayeredSingleKeyBg("side_t9", railCustomStyleDark, keyBackgroundColor)
     val railCorner = if (KeyShapes.current.isSeamless) 0.dp else railCustomStyle.resolveCornerRadius("side_t9", LocalKeyCornerRadius.current)
     val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
-    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+    // 整块透明（无底色、无贴图、无整图）才当成无框面板：有贴图时照画阴影与分割框（Cj 689）。
+    val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null &&
+        railSkinBg != null && railSkinBg.alpha < 0.05f
     val candidateShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
@@ -764,8 +773,16 @@ private fun RowScope.T9LeftColumn(
                 .then(if (railBorderless) Modifier else candidateShadowModifier)
                 .clip(RoundedCornerShape(railCorner))
                 .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                .drawKeyCapSkinImage(
+                    unifiedOverlayImage = railUnifiedOverlayImage,
+                    unifiedOverlayAlpha = railUnifiedOverlayAlpha,
+                    singleKeyImage = railSkinImage,
+                    singleKeyAlpha = railSkinImageAlpha,
+                    singleKeyBgOverlay = railLayeredSingleKeyBg,
+                    singleKeyCrop = railCustomStyle.resolveKeyImageCrop("side_t9", railCustomStyleDark),
+                )
                 // 分割框：九键左栏候选面板算一个键格，同样在它内侧画一圈细线。
-                .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)
+                .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)
         ) {
             val showCandidates = controller.leftPanelState != T9InputController.LeftPanelState.IDLE
             // 同一个音节可能有多个切分，左栏只在对应的选项变化时重组。
@@ -1772,6 +1789,13 @@ internal fun ResetKey(
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val customSkin = customStyle.resolveSkinColors("reset", customStyleDark, backgroundColor, textColor)
+    // 重输键贴图与整图覆盖（Cj T9KeyboardLayout 1670–1675）。
+    val resetSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("reset", customStyleDark))
+    val resetSkinImageAlpha = customStyle.resolveKeyImageAlpha("reset", customStyleDark)
+    val resetUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "reset")
+    val resetUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val resetLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("reset", customStyleDark, backgroundColor)
     val effectiveResetBg = customSkin?.first ?: backgroundColor
     val effectiveResetText = customSkin?.second ?: textColor
     val resetCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("reset", LocalKeyCornerRadius.current)
@@ -1815,7 +1839,16 @@ internal fun ResetKey(
             .padding(resetPadding)
             .keyGlow(Modifier.then(shadowModifier)
             .clip(shape)
-            .background(resetBgFill)), contentAlignment = Alignment.Center
+            .background(resetBgFill)
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = resetUnifiedOverlayImage,
+                unifiedOverlayAlpha = resetUnifiedOverlayAlpha,
+                singleKeyImage = resetSkinImage,
+                singleKeyAlpha = resetSkinImageAlpha,
+                isPressed = isPressed,
+                singleKeyBgOverlay = resetLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop("reset", customStyleDark),
+            ), gapLightPadding = resetPadding), contentAlignment = Alignment.Center
     ) {
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
         // 与退格键同一套：提示字 10 号、图标基准 FunctionIconSize（紧凑模式也不另缩小）。

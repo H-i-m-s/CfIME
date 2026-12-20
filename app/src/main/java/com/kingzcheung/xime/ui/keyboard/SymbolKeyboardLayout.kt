@@ -465,6 +465,15 @@ fun SymbolKeyboardLayout(
                 val categoryColor = if (categoryHasCustomBg) categorySkin.first else frostedKeyColor(categoryBase, textColor, glass,
                     legacyStateColor = textColor.copy(alpha = 0.05f))
                 val categoryTextColor = categorySkin?.second ?: textColor
+                // 分类条贴图与整图覆盖（Cj SymbolKeyboardLayout 476–484）。
+                val categorySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+                    customStyle.resolveKeyImageFile("_symbol_category", customStyleDark),
+                    com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+                )
+                val categorySkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_category", customStyleDark)
+                val categoryUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_category")
+                val categoryUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+                val categoryLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("_symbol_category", customStyleDark, categoryBase)
                 val categoryCorner = if (KeyShapes.current.isSeamless) 0.dp
                     else customStyle.resolveCornerRadius("_symbol_category", LocalKeyCornerRadius.current)
                 val categoryPadding = customStyle.resolveVisualPadding("_symbol_category", scaledKeyVisualPadding())
@@ -497,6 +506,14 @@ fun SymbolKeyboardLayout(
                     Modifier.fillMaxSize().padding(categoryPadding)
                         .clip(RoundedCornerShape(categoryCorner))
                         .background(categoryColor)
+                        .drawKeyCapSkinImage(
+                            unifiedOverlayImage = categoryUnifiedOverlayImage,
+                            unifiedOverlayAlpha = categoryUnifiedOverlayAlpha,
+                            singleKeyImage = categorySkinImage,
+                            singleKeyAlpha = categorySkinImageAlpha,
+                            singleKeyBgOverlay = categoryLayeredSingleKeyBg,
+                            singleKeyCrop = customStyle.resolveKeyImageCrop("_symbol_category", customStyleDark),
+                        )
                 ) {
                 Row(
                     Modifier.fillMaxSize()
@@ -746,6 +763,15 @@ private fun SymbolButton(
     val cellHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("_symbol_cell", customStyleDark)
     val effectiveText = customSkin?.second ?: textColor
     val effectiveBase = customSkin?.first ?: backgroundColor
+    // 符号格贴图与整图覆盖（Cj SymbolKeyboardLayout 699–707）。
+    val cellSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("_symbol_cell", customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val cellSkinImageAlpha = customStyle.resolveKeyImageAlpha("_symbol_cell", customStyleDark)
+    val cellUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "_symbol_cell")
+    val cellUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val cellLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("_symbol_cell", customStyleDark, backgroundColor)
     val cellFill = if (cellHasCustomBg) {
         customSkinStateFill(effectiveBase, effectiveText, isPressed = isPressed, useAlphaFade = true)
     } else {
@@ -764,7 +790,16 @@ private fun SymbolButton(
             )
             .padding(cellPadding)
             .keyGlow(Modifier.clip(RoundedCornerShape(cellCorner))
-                .background(cellFill)),
+                .background(cellFill)
+                .drawKeyCapSkinImage(
+                    unifiedOverlayImage = cellUnifiedOverlayImage,
+                    unifiedOverlayAlpha = cellUnifiedOverlayAlpha,
+                    singleKeyImage = cellSkinImage,
+                    singleKeyAlpha = cellSkinImageAlpha,
+                    isPressed = isPressed,
+                    singleKeyBgOverlay = cellLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("_symbol_cell", customStyleDark),
+                )),
         contentAlignment = Alignment.Center
     ) {
         val label = if (preserveWidth) symbol else punctuationKeyLabel(symbol)

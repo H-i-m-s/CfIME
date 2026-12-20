@@ -1132,6 +1132,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     }
     private var fixedCardBounds: android.graphics.Rect? = null
     private var fixedSideControlBounds: List<android.graphics.Rect> = emptyList()
+    /** 固定模式下为上边沿超界贴纸在容器顶部预留的透明高度（dp），不计入宿主避让与触摸区域（Cj 1035–1036）。 */
+    private var activeStickerOverhangDp: Int = 0
     /** 屏幕键盘时输入框在屏幕上的范围：弹键盘时向输入框要一次，不常驻监听。窄固定键盘据此判断有没有盖住输入框。 */
     private var softEditorBoundsOnScreen: HardwareCursorAnchor? = null
     private var keyboardGlassCard: android.graphics.Rect? = null
@@ -3777,6 +3779,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val cardBg = hardwarePalette.background
                 val keyboardBgColor = com.kingzcheung.xime.ui.theme.KeyboardThemes.getKeyboardBackgroundColor(state.themeId, isDark)
                 val rootTheme = com.kingzcheung.xime.ui.theme.KeyboardThemes.getRenderingScheme(state.themeId)
+                // 上边沿超界贴纸（Cj XimeInputMethodService 3157–3160）：为顶部探出的贴纸在卡片上方预留一段透明高度。
+                // 悬浮、调节、实体键盘条、语音收起、全屏手写、设置页预览都不预留；悬浮模式不计进固定窗口高度。
+                val liveCustomStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+                val rawStickerOverhangDp = if (state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
+                    handwritingExpanded || settingsPreviewEditor) 0
+                    else liveCustomStyle.requiredStickerTopOverhangDp()
+                val dockedStickerOverhangDp = if (state.isFloatingMode) 0 else rawStickerOverhangDp
                 val contentHeight = if (state.showKeyboardResize) state.resizePreviewHeightDp else floatingCardContentHeight + overlayPanelExtra
                 val navigationStripCard = remember(state.isFloatingMode, state.isCompact, state.voiceCollapsed, state.showKeyboardResize) {
                     fixedCardRootState.value = null
@@ -3823,9 +3832,13 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         // 也就是「内容区不超过这一屏」（固定模式下 effectiveScreenH 就是配置屏高）。
                         // 窗口总高只认内容这一个值：换页当帧就到位，动画期间不再变。
                         val totalDp = if (handwritingExpanded || state.showKeyboardResize || state.isCompact || state.voiceCollapsed || state.isFloatingMode) effectiveScreenH
-                            else (contentHeight + contentBottomPaddingDp + activeBottomDp)
+                            else dockedStickerOverhangDp + (contentHeight + contentBottomPaddingDp + activeBottomDp)
                                 .coerceAtMost(effectiveScreenH + contentBottomPaddingDp + activeBottomDp)
                         SideEffect {
+                            if (activeStickerOverhangDp != dockedStickerOverhangDp) {
+                                activeStickerOverhangDp = dockedStickerOverhangDp
+                                if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
+                            }
                             val editingPreview = (settingsPreviewPanel == KeyboardPanelLaunch.Panel.RESIZE && state.showKeyboardResize) ||
                                 (settingsPreviewPanel == KeyboardPanelLaunch.Panel.ARRANGE &&
                                     (page as? KeyboardPage.Overlay)?.route == OverlayRoute.ToolbarCustomize)
@@ -4327,7 +4340,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 Modifier
                                     .fillMaxWidth()
                                     // 高度按面板的最终值排，换页当帧就位，动画期间不再变。
-                                    .height((floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
+                                    .height((dockedStickerOverhangDp + floatingCardContentHeight + contentBottomPaddingDp + overlayPanelExtra).dp)
                                     .align(androidx.compose.ui.Alignment.BottomCenter)
                                     .then(if (state.isFloatingMode) Modifier else Modifier.offset(y = (-activeBottomDp).dp))
                                     // 多出来的那一截先在绘制上盖住，再按揭示进度逐帧放开：高度已经在最终值上，
@@ -4643,6 +4656,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             } else null
                             KeyboardView(
                                 previewLetterLayout = sampleLayout != null,
+                                // 贴纸顶部探出（Cj 3929）：悬浮/调节/预览时容器的超界高度已经是 0。
+                                topOverhangDp = rawStickerOverhangDp,
                                 onPreviewArrangePositioned = if (!settingsPreviewEditor) null else { r -> settingsArrangeBounds = r },
                                 hardwareKeyboardConnected = hasHardwareKeyboard,
                                 hardwareCandidateHighlight = if (hasHardwareKeyboard) keyRouter.hardwareCandidateSelection(
@@ -4873,10 +4888,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 按偏好高度预设首帧真实几何，之后仍由 SideEffect 统一维护。
                 val density = resources.displayMetrics.density
                 val activeBottomDp = keyboardBottomSpaceDp(state)
+                // 首帧也把贴纸超界高度算进去（Cj 4156–4158），否则首帧报的顶线把超界带当成键盘。
+                val initialOverhangDp = if (settingsPreviewEditor) 0
+                    else com.kingzcheung.xime.settings.KeyCustomStyleStore.load(this).requiredStickerTopOverhangDp()
+                activeStickerOverhangDp = initialOverhangDp
                 val displayHeight = resolveKeyboardSize(resources.configuration.screenWidthDp,
                     resources.configuration.screenHeightDp, state.keyboardBottomPaddingDp + activeBottomDp, state).height
                 view.updateLayoutParams<android.widget.FrameLayout.LayoutParams> {
-                    height = ((displayHeight + state.keyboardBottomPaddingDp + activeBottomDp) * density).toInt()
+                    height = ((initialOverhangDp + displayHeight + state.keyboardBottomPaddingDp + activeBottomDp) * density).toInt()
                 }
             }
         } catch (_: Exception) {}
@@ -5271,7 +5290,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         PanelHeightPreferences.percent(this, panel),
                         availableImeHeightDp(physicalScreenDp, statusBarDp,
                             tryGetVisibleNavBarHeightDp(this, window.window), state.keyboardBottomPaddingDp, 0))
-                    pageHeight + state.keyboardBottomPaddingDp + activeBottom
+                    pageHeight + activeStickerOverhangDp + state.keyboardBottomPaddingDp + activeBottom
                 }
             }
             keyboardContainer.updateHeight(height)
@@ -8817,6 +8836,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val topPx = if (targetHeight > 0 && targetHeight != keyboardContainer.height) {
                     ((window.window?.decorView?.height ?: resources.displayMetrics.heightPixels) - targetHeight).coerceAtLeast(0)
                 } else loc[1].coerceAtLeast(0)
+                // 容器高点那一段是贴纸上边沿探出的透明带（Cj 7659–7660）：报给应用的顶线往下推，触摸区也从卡片顶边起，
+                // 超界带里的点击直接透给宿主。
+                val overhangPx = (activeStickerOverhangDp * resources.displayMetrics.density).roundToInt().coerceAtLeast(0)
+                val keyboardTopPx = (topPx + overhangPx).coerceAtLeast(0)
                 val card = fixedCardBounds
                 // 键盘比窗口窄、输入框整个在卡片左边或右边（如旁边的小窗）：没盖住它，跟悬浮键盘一样报「不占地方」，
                 // 小窗和应用都留在原处。系统只收一条顶线、不收左右范围，报了顶线就会把整屏宽度都当成被盖住。
@@ -8831,25 +8854,29 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 小标签、方块不再把应用的顶线往上报（11-28 他：让出来那条是应用自己的黑底/白底，两边要看得到应用），
                 // 和气泡一样浮在应用上；不想挡输入框的用「整行」，那一行是键盘自己的。
                 val reportedTop = if (editorBeside)
-                    window.window?.decorView?.height ?: resources.displayMetrics.heightPixels else topPx
+                    window.window?.decorView?.height ?: resources.displayMetrics.heightPixels else keyboardTopPx
                 outInsets.contentTopInsets = reportedTop
                 outInsets.visibleTopInsets = reportedTop
-                // Transparent side gutters must not swallow touches to the host app.
+                // Transparent side gutters and the top sticker overhang band must not swallow touches to the host app.
                 val splitHole = card?.let { splitKeyboardGap.hole(it.bottom.toFloat()) }
-                if (card != null && (card.width() < keyboardContainer.width || splitHole != null)) {
+                val containerBottom = loc[1] + keyboardContainer.height
+                if (overhangPx > 0 || (card != null && (card.width() < keyboardContainer.width || splitHole != null))) {
                     // 透明和触摸范围不改变固定键盘的避让高度。宿主底部操作栏也必须
                     // 避让整张卡片（包含工具栏/候选栏），不能仅依赖编辑框的自动平移。
                     outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-                    val wholeWidth = SettingsPreferences.isKeyboardBlankFilled(this) || fixedSideControlsActive()
+                    val touchBottom = card?.bottom ?: containerBottom
+                    val wholeWidth = card == null || card.width() >= keyboardContainer.width ||
+                        SettingsPreferences.isKeyboardBlankFilled(this) || fixedSideControlsActive()
                     // 键盘范围只报卡片横向那一段：分屏另一边、旁边的小窗跟卡片不相交，系统就不再把它们往上抬
                     // （12-14 平板分屏：键盘在右边，左边字幕页被整页抬高）。整宽都是键盘的时候照旧整宽。
-                    if (AndroidPlatform.windowInsetTypes) imeSideInsetsWanted = imeSideInsets(
+                    if (card != null && AndroidPlatform.windowInsetTypes) imeSideInsetsWanted = imeSideInsets(
                         window.window?.decorView?.width ?: 0, card.left, card.right, wholeWidth)
                     // 「填满留空处」或单手侧栏开启时整宽拦截触摸，避免点穿到底层应用。
+                    // 顶部统一从卡片顶边（keyboardTopPx）开始，超界贴纸带完全穿透。
                     if (wholeWidth) outInsets.touchableRegion.set(
-                        loc[0], topPx, loc[0] + keyboardContainer.width, card.bottom)
-                    else {
-                        outInsets.touchableRegion.set(card.left, topPx, card.right, card.bottom)
+                        loc[0], keyboardTopPx, loc[0] + keyboardContainer.width, touchBottom)
+                    else if (card != null) {
+                        outInsets.touchableRegion.set(card.left, keyboardTopPx, card.right, touchBottom)
                         fixedSideControlBounds.forEach { outInsets.touchableRegion.op(it, android.graphics.Region.Op.UNION) }
                     }
                     // 分体中缝不拦截触摸，点到的是下面的应用。

@@ -418,9 +418,18 @@ private fun StrokeKeyboardContent(
     val railSkin = customStyleForRail.resolveSideRailSkin("side_stroke", customStyleDarkForRail, keyBackgroundColor, keyTextColor)
     val railSkinBg = railSkin?.first
     val railTextColor = railSkin?.second ?: keyTextColor
+    // 侧栏贴图与整图覆盖（Cj StrokeKeyboardLayout 419–422）。
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyleForRail.resolveKeyImageFile("side_stroke", customStyleDarkForRail))
+    val railSkinImageAlpha = customStyleForRail.resolveKeyImageAlpha("side_stroke", customStyleDarkForRail)
+    val railUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyleForRail, customStyleDarkForRail, "side_stroke")
+    val railUnifiedOverlayAlpha = customStyleForRail.resolveUnifiedKeyOverlayAlpha()
+    val railLayeredSingleKeyBg = customStyleForRail.resolveUnifiedLayeredSingleKeyBg("side_stroke", customStyleDarkForRail, keyBackgroundColor)
     val railCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyleForRail.resolveCornerRadius("side_stroke", LocalKeyCornerRadius.current)
     val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
-    val railBorderless = railSkinBg != null && railSkinBg.alpha < 0.05f
+    // 整块透明（无底色、无贴图、无整图）才当成无框面板：有贴图时照画阴影与分割框（Cj 498）。
+    val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null &&
+        railSkinBg != null && railSkinBg.alpha < 0.05f
     val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
@@ -499,8 +508,16 @@ private fun StrokeKeyboardContent(
                     .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
                     .clip(RoundedCornerShape(railCorner))
                     .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .drawKeyCapSkinImage(
+                        unifiedOverlayImage = railUnifiedOverlayImage,
+                        unifiedOverlayAlpha = railUnifiedOverlayAlpha,
+                        singleKeyImage = railSkinImage,
+                        singleKeyAlpha = railSkinImageAlpha,
+                        singleKeyBgOverlay = railLayeredSingleKeyBg,
+                        singleKeyCrop = customStyleForRail.resolveKeyImageCrop("side_stroke", customStyleDarkForRail),
+                    )
                     // 分割框：整块符号侧栏算一个键格，同样在它内侧画一圈细线。
-                    .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
                 BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -144,6 +144,15 @@ fun SpaceKeyButton(
     val effectiveSpaceText = customSkin?.second ?: textColor
     val spaceCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("space", LocalKeyCornerRadius.current)
     val spacePadding = customStyle.resolveVisualPadding("space", scaledKeyVisualPadding())
+    // 空格贴图与整图覆盖（Cj SpaceKeyButton 209–217）：单键 id 为 space，宽键按 KEY_WIDE 档解码。
+    val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("space", customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE,
+    )
+    val spaceImgAlpha = customStyle.resolveKeyImageAlpha("space", customStyleDark)
+    val spaceUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "space")
+    val spaceUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val spaceLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("space", customStyleDark, backgroundColor)
     val shadow = remember(shadowEnabled, shadowElevation, spaceCorner, KeyShapes.current, density, effectiveSpaceBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveSpaceBase.alpha > 0.01f) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(effectiveSpaceBase), topLeft = Offset(0f, shadowElevation.toPx()),
@@ -533,6 +542,18 @@ fun SpaceKeyButton(
             .keyGlow(Modifier.then(shadow)
             .clip(RoundedCornerShape(spaceCorner))
             .background(cancelColors?.background ?: keyFill)
+            // 上滑删字变色时不再盖贴图，让删除色完整露出来（Cj SpaceKeyButton 514–524）。
+            .then(if (cancelColors == null) {
+                Modifier.drawKeyCapSkinImage(
+                    unifiedOverlayImage = spaceUnifiedOverlayImage,
+                    unifiedOverlayAlpha = spaceUnifiedOverlayAlpha,
+                    singleKeyImage = spaceImg,
+                    singleKeyAlpha = spaceImgAlpha,
+                    isPressed = pressed,
+                    singleKeyBgOverlay = spaceLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("space", customStyleDark),
+                )
+            } else Modifier)
             .drawBehind {
                 // 开始说话：强调色从按住的地方铺满整个空格，之后随音量轻轻变深；上滑时一点点让给删除色。
                 val spread = voiceSpread.value * (1f - cancelProgress)

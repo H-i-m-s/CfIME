@@ -1255,6 +1255,8 @@ fun KeyboardView(
     previewLetterLayout: Boolean = false,
     // Older hosts can discard the separate window touch region when the lock moves into the footer.
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
+    /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp，Cj KeyboardView 253–254）；固定模式下已算进窗口高度，不进避让与触摸区。 */
+    topOverhangDp: Int = 0,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_KEYBOARD)
     LaunchedEffect(Unit) { com.kingzcheung.xime.perf.PerfProbe.onKeyboardShowEnd() }
@@ -1642,6 +1644,7 @@ fun KeyboardView(
         inlineEditor = inlineEditor,
         inlineEditingEnabled = inlineEditingEnabled,
         spaceVoiceLock = spaceVoiceLock,
+        topOverhangDp = topOverhangDp,
     )
     // 调节态的坐标宿主。Service 在“悬浮 + 调节”时把这一层扩成整个可用 IME 区域；
     // 因而这里的 (0,0) 就是卡片与调节框共同使用的唯一坐标原点。
@@ -1769,6 +1772,14 @@ fun KeyboardView(
             }
         }
 
+    // 上边沿探出的贴纸（Cj KeyboardView 1058–1086）：只在主键盘页、非手写、非调节/预览、无面板盖着时出超界带；
+    // behindKeys 的探出部分画在卡片后面，其余画在卡片前面。
+    val overhangStickers = if (!state.handwritingExpanded && !resizeActive && !inSettingsPreview &&
+        !candidatePageExpanded && !overlayVisible && page is KeyboardPage.Main && topOverhangDp > 0)
+        customKeyStyle.activeStickers().filter { it.allowTopOverhang } else emptyList()
+    val behindOverhangStickers = overhangStickers.filter { it.behindKeys }
+    val frontOverhangStickers = overhangStickers.filter { !it.behindKeys }
+
     FloatingKeyboardContainer(
         isFloatingMode = state.isFloatingMode,
         opacity = keyboardLayerOpacity,
@@ -1848,6 +1859,28 @@ fun KeyboardView(
         // 分体两半按屏幕对称：挖孔或横屏导航栏只在一边时，另一边也往里让同样多。
         symmetricSides = inputPreferences.splitKeyboardEnabled && !state.handwritingExpanded &&
             splitsFullWidth(state.currentSchemaId, state.isAsciiMode, state.isFloatingMode),
+        // 贴纸顶部探出（Cj KeyboardView 1058–1086）：主键盘页、非手写、非调节/预览、无面板盖着时生效。
+        topOverhangDp = if (state.handwritingExpanded || resizeActive || inSettingsPreview) 0 else topOverhangDp,
+        behindOverhangOverlay = if (behindOverhangStickers.isEmpty()) null else
+            { cardW, cardH, overhangPx ->
+                StudioStickerLayer(
+                    stickers = behindOverhangStickers,
+                    cardWidthPx = cardW,
+                    cardHeightPx = cardH,
+                    topOverhangPx = overhangPx,
+                    clipTopBandOnly = true,
+                )
+            },
+        frontOverhangOverlay = if (frontOverhangStickers.isEmpty()) null else
+            { cardW, cardH, overhangPx ->
+                StudioStickerLayer(
+                    stickers = frontOverhangStickers,
+                    cardWidthPx = cardW,
+                    cardHeightPx = cardH,
+                    topOverhangPx = overhangPx,
+                    clipTopBandOnly = false,
+                )
+            },
     ) {
         scene.KeyboardViewSceneContent(renderedBottomPaddingDp = renderedBottomPaddingDp)
     } // FloatingKeyboardContainer: resize overlay must stay outside the floating card.
@@ -1952,6 +1985,8 @@ private class KeyboardViewScene(
     val inlineEditor: InlineQuickActionEditor,
     val inlineEditingEnabled: Boolean,
     val spaceVoiceLock: SpaceVoiceLockState,
+    /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp），贴纸层按它算超界带。 */
+    val topOverhangDp: Int,
 ) {
     val pageKeyboardState by pageKeyboardLayoutState
     val sessionPage by sessionPageState
@@ -1995,6 +2030,13 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    // 贴纸（Cj KeyboardView 1135–1142、5118–5125）：仅主键盘页、非手写、非调节/预览、无面板盖着时画；
+    // behindKeys 在按键下方，其余在按键上方（上边沿能探出的那部分由容器超界带画在卡片之上）。
+    val showStickersHere = !state.handwritingExpanded && resizeOverlay == null && onPreviewArrangePositioned == null &&
+        !candidatePageExpanded && !overlayVisible && page is KeyboardPage.Main
+    val stickerBottomInsetPx = with(LocalDensity.current) { renderedBottomPaddingDp.coerceAtLeast(0).dp.toPx() }
+    val activeStickers = if (showStickersHere) customKeyStyle.activeStickers() else emptyList()
+    val behindStickers = activeStickers.filter { it.behindKeys }
     val customPalette = customKeyStyle.paletteFor(state.isDarkTheme)
     val palette = studioSkinPalette(
         com.kingzcheung.xime.ui.theme.resolveKeyboardPalette(state.themeId, state.isDarkTheme),
@@ -2120,6 +2162,10 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     if (backgroundMotion != null && backgroundImageSlot != null) {
         KeyboardBackgroundMotionLayer(backgroundImageSlot, backgroundMotion, splitKeyboardGap,
             glass = inputPreferences.frostedGlass.enabled, bleedPx = bleedPx)
+    }
+    // 键下方的贴纸层：纯视觉、不可触摸，盖在背景之上、所有按键与面板之下。
+    if (behindStickers.isNotEmpty()) {
+        StudioStickerLayer(stickers = behindStickers, bottomInsetPx = stickerBottomInsetPx)
     }
     // 长按候选删除自造词：确认覆盖层状态（键盘视图内渲染，不弹独立
     // 窗口——焦点型弹窗会抢焦点导致 IME 被系统收起）
@@ -3418,6 +3464,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                             }
                         }
                     }
+                    // 整图覆盖按按键区容器坐标裁切（Cj KeyboardView 3444、3450、3457）：容器更新自己的位置上坐标，键帽只读当前值。
+                    val unifiedKeyOverlayHost = remember { UnifiedKeyOverlayHost() }
                     CompositionLocalProvider(
                         LocalSuppressCursorMove provides suppressCursorMove,
                         // 符号页收起时主键盘从「返回」那个位置扩开（键缝动效的切换扩散，用户 11-22）。
@@ -3431,6 +3479,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         LocalDeleteDrag provides letterDeleteDrag,
                         // 笔在键盘上写字开着：笔的轨迹不算滑行（笔写字或按手指按键，见 penKeyboardInk）。
                         LocalPenWritesOnKeyboard provides (keyboardInk?.pen == true),
+                        LocalUnifiedKeyOverlayHost provides unifiedKeyOverlayHost,
                     ) {
                         // 辅助码的笔画 + 声调小键盘盖在键区上（AuxCodeController 开了「辅」且用小键盘时）。
                         val auxPad by remember(candidateState) {
@@ -3439,7 +3488,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         // weight 从键区提到这层 Box：键区原来就是这一格的唯一占用者，权重改挂在盒子上，
                         // 辅助码关着时盒子只装键区一个孩子，键区的尺寸、位置与点击区域与改动前一致。
                         // 笔写字、防手掌放在最外面：先于笔画滑动、滑行和按键看到触摸。
-                        Box(Modifier.weight(1f).penKeyboardInk(inputPreferences.penKeyboardInk, keyboardInk, keyboardPalm)) {
+                        Box(Modifier.weight(1f).registerUnifiedKeyOverlayHost(unifiedKeyOverlayHost)
+                            .penKeyboardInk(inputPreferences.penKeyboardInk, keyboardInk, keyboardPalm)) {
                         KeyboardLayoutScreen(
                             keyboardState = keyboardState,
                             uiState = stableUnderlayState,
@@ -4179,7 +4229,13 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 )
                 // 底栏「中文」「123」是 KeyButton，松手震动靠 LocalKeyReleaseFeedback（11-23 平板实测只震一下）；
                 // 符号格是点按（松手才出字、才震），不走这里，不会震两次。
-                is OverlayRoute.Symbol -> CompositionLocalProvider(LocalKeyReleaseFeedback provides callbacks.onKeyRelease) { SymbolKeyboardLayout(
+                // 符号页也提供整图覆盖的坐标宿主（Cj KeyboardView 4884–4924），符号键照画同一张整图。
+                is OverlayRoute.Symbol -> {
+                    val symbolOverlayHost = remember { UnifiedKeyOverlayHost() }
+                    CompositionLocalProvider(
+                        LocalKeyReleaseFeedback provides callbacks.onKeyRelease,
+                        LocalUnifiedKeyOverlayHost provides symbolOverlayHost,
+                    ) { SymbolKeyboardLayout(
                     onKeyPressDown = callbacks.onKeyPressDown,
                     onKeyRelease = callbacks.onKeyRelease,
                     isFloatingMode = state.isFloatingMode,
@@ -4210,9 +4266,10 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     accentColor = accentColor,
                     keyBgColor = keyBgColor,
                     bottomPaddingDp = renderedBottomPaddingDp,
-                    modifier = panelMaterial.fillMaxWidth().fillMaxHeight(),
+                    modifier = panelMaterial.fillMaxWidth().fillMaxHeight().registerUnifiedKeyOverlayHost(symbolOverlayHost),
                     onHapticFeedback = onHapticFeedback,
                 ) }
+                }
                 is OverlayRoute.SplitWords -> SplitWordsView(
                     text = p.route.text,
                     backgroundColor = keyboardBgColor,
@@ -4291,6 +4348,14 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 incognitoDontAskAgain = false
                 SettingsPreferences.setIncognito(quickContext, true)
             })
+    }
+    // 键上方的贴纸层（Cj KeyboardView 5118–5125）：上边沿能探出的已由容器超界带画在卡片之上，卡片内只留其余。
+    val frontInCardStickers = if (showStickersHere) {
+        if (topOverhangDp > 0) activeStickers.filter { !it.behindKeys && !it.allowTopOverhang }
+        else activeStickers.filter { !it.behindKeys }
+    } else emptyList()
+    if (frontInCardStickers.isNotEmpty()) {
+        StudioStickerLayer(stickers = frontInCardStickers, bottomInsetPx = stickerBottomInsetPx)
     }
     }
 }

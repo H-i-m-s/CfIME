@@ -2734,11 +2734,66 @@ internal fun ShiftCapsKeyButton(
     var bounds by remember { mutableStateOf(Rect.Zero) }
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    // 皮肤：颜色、圆角、内距、单键贴图与整图覆盖（Cj KeyboardLayout 2449–2462）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors("shift", customStyleDark, backgroundColor, iconColor)
+    val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("shift", customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val shiftSkinImageAlpha = customStyle.resolveKeyImageAlpha("shift", customStyleDark)
+    val shiftUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "shift")
+    val shiftUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val shiftLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("shift", customStyleDark, backgroundColor)
+    val shiftPadding = customStyle.resolveVisualPadding("shift", scaledKeyVisualPadding())
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius("shift", LocalKeyCornerRadius.current)
+    val honeycombEdge = LocalHoneycombEdge.current
+    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
+        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+    }
+
+    fun darkenColor(color: Color, factor: Float = 0.15f): Color {
+        return Color(
+            red = (color.red * (1 - factor)).coerceIn(0f, 1f),
+            green = (color.green * (1 - factor)).coerceIn(0f, 1f),
+            blue = (color.blue * (1 - factor)).coerceIn(0f, 1f),
+            alpha = color.alpha)
+    }
+
+    val baseColors = shiftKeyColors(backgroundColor, iconColor, accentColor, panelColor,
+        frostedGlass, shiftMode, isPressed,
+        legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.1f)
+        else if (shiftMode == ShiftMode.CAPS) darkenColor(backgroundColor, 0.2f)
+        else if (shiftMode == ShiftMode.SINGLE) darkenColor(backgroundColor, 0.1f)
+        else backgroundColor,
+        opacityScale = glassFunctionKeyScale(backgroundColor),
+        functionDepth = glassFunctionKeyDepth(backgroundColor))
+    val colors = if (customSkin != null) {
+        val bg = customSkinStateFill(
+            base = customSkin.first,
+            ink = customSkin.second,
+            isPressed = isPressed,
+            darkenFactor = 0.12f,
+        )
+        // 透明键帽在大小写开启时用强调色写图标，除非皮肤另外指定了文字色（Cj 2491–2494）。
+        val fg = if (customSkin.first.alpha < 0.05f &&
+            (shiftMode == ShiftMode.SINGLE || shiftMode == ShiftMode.CAPS) &&
+            customStyle.skinFor("shift", customStyleDark)?.textColorArgb == null
+        ) accentColor else customSkin.second
+        baseColors.copy(background = bg, foreground = fg)
+    } else baseColors
+    // 键帽底色透明时，有单键贴图或整图覆盖照旧算可见（Cj 2497）。
+    val shiftCapVisible = shiftUnifiedOverlayImage != null || shiftSkinImage != null ||
+        (customSkin?.first ?: colors.background).alpha > 0.01f
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density,
+        colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage, shiftUnifiedOverlayImage) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible &&
+            shiftSkinImage == null && shiftUnifiedOverlayImage == null) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(colors.background)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -2749,32 +2804,10 @@ internal fun ShiftCapsKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
-    val honeycombEdge = LocalHoneycombEdge.current
-    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
-    }
     // 液态玻璃：和字母键（keyGlow）同一条件，开着时 Shift 键帽也画玻璃亮边，不再只画视觉样式（11-19 用户「Shift 键还是没有液态玻璃」）。
-    // 以前 Shift 不经过 keyGlow，只改过底色，玻璃边从来没画上。蜂窝布局照旧不画。
-    val liquidCap = frostedGlass.enabled && honeycombEdge == null && !LocalHoneycombKeys.current &&
+    // 以前 Shift 不经过 keyGlow，只改过底色，玻璃边从来没画上。蜂窝布局照旧不画；键帽全透明且无贴图时不额外画玻璃框（Cj 2515）。
+    val liquidCap = shiftCapVisible && frostedGlass.enabled && honeycombEdge == null && !LocalHoneycombKeys.current &&
         com.kingzcheung.xime.ui.theme.LiquidGlass.enabled(androidx.compose.ui.platform.LocalContext.current)
-
-    fun darkenColor(color: Color, factor: Float = 0.15f): Color {
-        return Color(
-            red = (color.red * (1 - factor)).coerceIn(0f, 1f),
-            green = (color.green * (1 - factor)).coerceIn(0f, 1f),
-            blue = (color.blue * (1 - factor)).coerceIn(0f, 1f),
-            alpha = color.alpha)
-    }
-
-    val colors = shiftKeyColors(backgroundColor, iconColor, accentColor, panelColor,
-        frostedGlass, shiftMode, isPressed,
-        legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.1f)
-        else if (shiftMode == ShiftMode.CAPS) darkenColor(backgroundColor, 0.2f)
-        else if (shiftMode == ShiftMode.SINGLE) darkenColor(backgroundColor, 0.1f)
-        else backgroundColor,
-        opacityScale = glassFunctionKeyScale(backgroundColor),
-        functionDepth = glassFunctionKeyDepth(backgroundColor))
 
     Box(
         modifier = modifier
@@ -2874,24 +2907,36 @@ internal fun ShiftCapsKeyButton(
                     }
                 }
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(shiftPadding)
             // 键缝动效：Shift 自己按下不画线，只登记位置，大写出现时从它扩开。
-            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true))
-            .then(when {
-                // 无框：不画材质描边（阴影已在 shadowModifier 里取消），只剩键底色。
-                KeyShapes.current.isBorderless ->
-                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
-                        .clip(keyClipShape).background(colors.background)
-                // 分割框：同样不画材质，改成每个键格内侧一圈细线。
-                KeyShapes.current.hasDividerFrame ->
-                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
-                        .clip(keyClipShape).background(colors.background)
-                        .keyDividerFrame(candidateDividerColor(
-                            com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
-                liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).background(colors.background), keyCornerRadius)
-                else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
-                    .clip(keyClipShape)
-                    .background(colors.background).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true, visualPadding = shiftPadding))
+            .then(run {
+                // 键底色与贴图/整图覆盖同一层（Cj KeyboardLayout 2599–2607）：贴图盖在底色之上，仍在键帽裁切内。
+                val capFill = Modifier.background(colors.background).drawKeyCapSkinImage(
+                    unifiedOverlayImage = shiftUnifiedOverlayImage,
+                    unifiedOverlayAlpha = shiftUnifiedOverlayAlpha,
+                    singleKeyImage = shiftSkinImage,
+                    singleKeyAlpha = shiftSkinImageAlpha,
+                    isPressed = isPressed,
+                    singleKeyBgOverlay = shiftLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("shift", customStyleDark),
+                )
+                when {
+                    // 无框、键帽全透明：不画材质描边（阴影已在 shadowModifier 里取消），只剩键底色与贴图。
+                    KeyShapes.current.isBorderless || !shiftCapVisible ->
+                        (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                            .clip(keyClipShape).then(capFill)
+                    // 分割框：同样不画材质，改成每个键格内侧一圈细线。
+                    KeyShapes.current.hasDividerFrame ->
+                        (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                            .clip(keyClipShape).then(capFill)
+                            .keyDividerFrame(candidateDividerColor(
+                                com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
+                    liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).then(capFill), keyCornerRadius)
+                    else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
+                        .clip(keyClipShape)
+                        .then(capFill).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+                }
             }),
         contentAlignment = Alignment.Center
     ) {

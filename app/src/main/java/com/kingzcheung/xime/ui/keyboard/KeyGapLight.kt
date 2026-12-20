@@ -1152,12 +1152,14 @@ internal fun keyGapLightSource(
     slideLit: Boolean = false,
     /** 手柄、遥控器能走到这里（1.16）：左栏这种整块面板不算，里面每一项自己登记（见 GamepadFocus.kt）。 */
     gamepad: Boolean = true,
+    /** 键帽实际用的视觉内边距；未传时取默认 [scaledKeyVisualPadding]，传入可与 Studio 单键/全局键距覆盖保持一致（Cj KeyGapLight 1112–1117）。 */
+    visualPadding: androidx.compose.foundation.layout.PaddingValues? = null,
 ): Modifier {
     // 手柄焦点和键缝动效开不开无关，先登记。
     val gamepadModifier = if (gamepad) gamepadTarget() else Modifier
     val field = LocalKeyGapLight.current ?: return gamepadModifier
     val token = remember(field) { Any() }
-    val padding = scaledKeyVisualPadding()
+    val padding = visualPadding ?: scaledKeyVisualPadding()
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val pads = remember(padding, density, direction) {

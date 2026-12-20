@@ -163,16 +163,21 @@ class TapFieldSnapshotTest {
         assertEquals(shiftX, field.correctionAt('f', published.offsets).first, 1f)
     }
 
-    /** 丢弃计数：缓冲塞满之后继续记，不结算，条数记在模型的丢弃上；结算发布的快照带上同一个数。 */
+    /**
+     * 丢弃计数：缓冲塞满之后继续记，不结算，条数记在模型的丢弃上；结算发布的快照带上同一个数。
+     * 累计落点数只增不减：被丢弃的那一段也算攒过，所以是容量加44，而不是写进去的那一些。
+     */
     @Test
     fun fieldSnapshotCarriesTheDropCount() {
         val model = TapOffsetModel().apply { setGeometry(geometry()) }
         repeat(model.config.bufferCapacity + 44) { model.record(pos('f'), -0.2f, 0f) }
         assertEquals(44L, model.dropped)
+        assertEquals((model.config.bufferCapacity + 44).toLong(), model.totalTaps)
 
         model.flush()
         assertEquals(model.dropped, model.fieldSnapshot.drops)
         assertEquals(44L, model.fieldSnapshot.drops)
+        assertEquals(model.totalTaps, model.fieldSnapshot.totalTaps)
     }
 
     /**
@@ -200,28 +205,35 @@ class TapFieldSnapshotTest {
         val model = TapOffsetModel()
         repeat(20) { model.recordNegative(pos('g'), -0.6f, 0f) }
         assertEquals(20L, model.negatives)
+        assertEquals(20L, model.totalTaps)
 
         model.flush()
         assertTrue(model.snapshot.offsetX(pos('g')) < -0.2f)
         assertEquals(20L, model.fieldSnapshot.negatives)
+        assertEquals(20L, model.fieldSnapshot.totalTaps)
         assertEquals(model.dropped, model.fieldSnapshot.drops)
     }
 
-    /** 装载换的是整份数据：纠正次数跟着那份数据走（空数据就是 0），不再由装载清零。 */
+    /** 装载换的是整份数据：纠正次数与累计落点数都跟着那份数据走（空数据就是 0），不再由装载清零。 */
     @Test
     fun loadingTakesTheNegativeCountFromTheLoadedData() {
         val model = TapOffsetModel()
         model.recordNegative(pos('g'), -0.6f, 0f)
         assertEquals(1L, model.negatives)
+        assertEquals(1L, model.totalTaps)
 
         model.load(TapOffsetData.empty(26, "tap3|kb/26"))
         assertEquals(0L, model.negatives)
         assertEquals(0L, model.fieldSnapshot.negatives)
+        assertEquals(0L, model.totalTaps)
+        assertEquals(0L, model.fieldSnapshot.totalTaps)
 
-        val saved = TapOffsetData.of(26, "tap3|kb/26", DoubleArray(TapOffsetData.sizeOf(26)), negatives = 7L)
+        val saved = TapOffsetData.of(26, "tap3|kb/26", DoubleArray(TapOffsetData.sizeOf(26)), negatives = 7L, totalTaps = 40L)
         model.load(saved)
         assertEquals(7L, model.negatives)
         assertEquals(7L, model.fieldSnapshot.negatives)
+        assertEquals(40L, model.totalTaps)
+        assertEquals(40L, model.fieldSnapshot.totalTaps)
     }
 
     /**
@@ -285,7 +297,7 @@ class TapFieldSnapshotTest {
     }
 
     /**
-     * 清除（删文件、清统计、挂回当前这套）之后，面板上那四个数与每颗键的样本全回到零。
+     * 清除（删文件、清统计、挂回当前这套）之后，面板上那五个数与每颗键的样本全回到零。
      * 这里验到模型这一层：装载一份空数据就是清除的那一半动作（见 TapOffsetLearning.reset）。
      */
     @Test
@@ -298,13 +310,16 @@ class TapFieldSnapshotTest {
         repeat(model.config.bufferCapacity + 1) { model.record(pos('a'), 0f, 0f) }
         assertTrue(model.dropped > 0)
         assertTrue(model.negatives > 0)
+        assertTrue(model.totalTaps > 0)
 
         model.load(TapOffsetData.empty(26, "tap3|kb/26"))
         val cleared = model.fieldSnapshot
         assertEquals(0L, cleared.globalSamples)
         assertEquals(0, cleared.keysWithData)
         assertEquals(0L, cleared.negatives)
+        assertEquals(0L, cleared.totalTaps)
         assertEquals(0L, cleared.drops)
+        assertEquals(0L, model.totalTaps)
         assertEquals(0L, model.dropped)
         assertEquals(0f, cleared.samples(pos('f')), 0f)
         assertEquals(0f, cleared.offsets.offsetX(pos('f')), 0f)

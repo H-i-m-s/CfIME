@@ -46,12 +46,13 @@ class TapOffsetModelTest {
         assertEquals(key.toFloat(), model.snapshot.offsetX(pos('s')), 1e-4f)
     }
 
-    /** 缓冲满了丢新的：300 条只进去 256 条，另外 44 条记在丢弃计数上。 */
+    /** 缓冲满了丢新的：300 条只进去 256 条，另外 44 条记在丢弃计数上；累计落点数却算足 300。 */
     @Test fun bufferDropsTheNewest() {
         val model = TapOffsetModel()
         repeat(300) { model.record(pos('s'), -0.2f, 0f) }
         assertEquals(256L, model.written)
         assertEquals(44L, model.dropped)
+        assertEquals(300L, model.totalTaps)
         model.flush()
         val n = (1.0 - lambda.pow(256.0)) / (1.0 - lambda)
         assertEquals(n, model.samples(pos('s')), 1e-3)
@@ -178,9 +179,10 @@ class TapOffsetModelTest {
         model.record(pos('a'), 0.2f, Float.POSITIVE_INFINITY)
         // 不在这套键盘上的号：没有位置就没地方记，同样丢在门口。
         model.record(26, 0.2f, 0f)
-        // 校验不过的直接丢在门口：不占容量、不算丢弃。
+        // 校验不过的直接丢在门口：不占容量、不算丢弃、也不算累计落点。
         assertEquals(written, model.written)
         assertEquals(0L, model.dropped)
+        assertEquals(10L, model.totalTaps)
         model.flush()
         assertEquals(0.0, model.samples(pos('a')), 0.0)
         assertFalse(model.snapshot.offsetX(pos('a')).isNaN())

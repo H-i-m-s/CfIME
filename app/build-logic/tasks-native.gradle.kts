@@ -17,76 +17,6 @@ val ghMirrors = listOf(
 // 纯 Java（HttpURLConnection）实现下载，跨平台且不依赖外部 curl/powershell：
 //  - 不依赖构建环境 PATH 中是否有 curl（F-Droid 构建服务器曾因找不到 curl 而构建失败）
 //  - 天然规避 Windows 下 curl/schannel TLS 握手失败（SSL error 35）问题
-// 单个 URL 下载，支持断点续传与自动重试
-fun downloadFile(url: String, target: File, workDir: File, desc: String): Boolean {
-    println("Downloading $desc: $url")
-    repeat(5) { attempt ->
-        try {
-            if (downloadOnce(url, target, desc)) {
-                if (target.exists() && target.length() == 0L) {
-                    target.delete()
-                    return false
-                }
-                println("Downloaded ${target.name} (${target.length()} bytes)")
-                return true
-            }
-        } catch (e: Exception) {
-            System.err.println("Download error for $desc: ${e.message}")
-        }
-        // 失败后清空残留半成品，避免续传污染下一源
-        target.delete()
-        if (attempt < 4) Thread.sleep(3000)
-    }
-    return false
-}
-
-// 单次下载；返回 true 表示 HTTP 成功且内容已写入，false 表示 HTTP 层失败（如 404/403）
-fun downloadOnce(url: String, target: File, desc: String): Boolean {
-    val resumeFrom = if (target.exists()) target.length() else 0L
-    val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-    try {
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 30_000
-        conn.readTimeout = 600_000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)")
-        if (resumeFrom > 0) {
-            conn.setRequestProperty("Range", "bytes=$resumeFrom-")
-        }
-        val code = conn.responseCode
-        if (code !in 200..299 && code != 206) {
-            System.err.println("Download failed for $desc (HTTP $code)")
-            return false
-        }
-        // 服务端支持 Range（206）才追加续传；否则（200）从头覆盖
-        val append = code == 206 && resumeFrom > 0
-        target.parentFile.mkdirs()
-        conn.inputStream.use { input ->
-            java.io.FileOutputStream(target, append).use { out ->
-                val buf = ByteArray(64 * 1024)
-                var n: Int
-                while (input.read(buf).also { n = it } != -1) {
-                    out.write(buf, 0, n)
-                }
-            }
-        }
-        return true
-    } finally {
-        conn.disconnect()
-    }
-}
-
-// 按顺序尝试多个 URL（镜像优先，最后官方源），成功即停止，失败自动切换到下一个
-fun downloadWithMirrors(urls: List<String>, target: File, workDir: File, desc: String): Boolean {
-    for (url in urls) {
-        // 已完整下载则跳过
-        if (target.exists() && target.length() > 0) return true
-        if (downloadFile(url, target, workDir, desc)) return true
-        // 失败后清空残留半成品，避免续传污染下一源
-        target.delete()
-    }
-    return false
-}
-
 fun githubUrls(url: String): List<String> = buildList {
     ghMirrors.forEach { add("${it.trimEnd('/')}/$url") }
     add(url) // 官方源兜底
@@ -95,39 +25,115 @@ fun githubUrls(url: String): List<String> = buildList {
 val downloadOnnx by tasks.registering {
     val cppDir = file("src/main/jni/onnxruntime")
     val jniLibsDir = file("src/main/jniLibs")
-    val nnapiMarker = file("$buildDir/onnxruntime-nnapi-marker")
+    val nnapiMarker = layout.buildDirectory.file("onnxruntime-nnapi-marker").get().asFile
 
     outputs.dir(cppDir)
     outputs.dir(jniLibsDir)
     outputs.file(nnapiMarker)
+    val version = onnxVersion
+    val aarUrl = onnxAarUrl
+    val buildDirectory = layout.buildDirectory.get().asFile
 
     doLast {
         val abis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
         // 已全部就绪则跳过
         val allSoPresent = abis.all {
-            file("${jniLibsDir.absolutePath}/$it/libonnxruntime.so").exists() &&
-            file("${cppDir.absolutePath}/lib/$it/libonnxruntime.so").exists()
+            File(jniLibsDir, "$it/libonnxruntime.so").exists() &&
+            File(cppDir, "lib/$it/libonnxruntime.so").exists()
         }
-        val headersPresent = file("$cppDir/include/onnxruntime_c_api.h").exists()
+        val headersPresent = File(cppDir, "include/onnxruntime_c_api.h").exists()
         if (allSoPresent && headersPresent) {
             println("ONNX Runtime (official AAR) already deployed for all ABIs, skipping")
             return@doLast
         }
 
+        // 单次下载；返回 true 表示 HTTP 成功且内容已写入，false 表示 HTTP 层失败（如 404/403）
+        fun downloadOnce(url: String, target: File, desc: String): Boolean {
+            val resumeFrom = if (target.exists()) target.length() else 0L
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 30_000
+                conn.readTimeout = 600_000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)")
+                if (resumeFrom > 0) {
+                    conn.setRequestProperty("Range", "bytes=$resumeFrom-")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299 && code != 206) {
+                    System.err.println("Download failed for $desc (HTTP $code)")
+                    return false
+                }
+                // 服务端支持 Range（206）才追加续传；否则（200）从头覆盖
+                val append = code == 206 && resumeFrom > 0
+                target.parentFile.mkdirs()
+                conn.inputStream.use { input ->
+                    java.io.FileOutputStream(target, append).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var n: Int
+                        while (input.read(buf).also { n = it } != -1) {
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                return true
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        // 单个 URL 下载，支持断点续传与自动重试
+        fun downloadFile(url: String, target: File, workDir: File, desc: String): Boolean {
+            println("Downloading $desc: $url")
+            repeat(5) { attempt ->
+                try {
+                    if (downloadOnce(url, target, desc)) {
+                        if (target.exists() && target.length() == 0L) {
+                            target.delete()
+                            return false
+                        }
+                        println("Downloaded ${target.name} (${target.length()} bytes)")
+                        return true
+                    }
+                } catch (e: Exception) {
+                    System.err.println("Download error for $desc: ${e.message}")
+                }
+                // 失败后清空残留半成品，避免续传污染下一源
+                target.delete()
+                if (attempt < 4) Thread.sleep(3000)
+            }
+            return false
+        }
+
+        // 按顺序尝试多个 URL（镜像优先，最后官方源），成功即停止，失败自动切换到下一个
+        fun downloadWithMirrors(urls: List<String>, target: File, workDir: File, desc: String): Boolean {
+            for (url in urls) {
+                // 已完整下载则跳过
+                if (target.exists() && target.length() > 0) return true
+                if (downloadFile(url, target, workDir, desc)) return true
+                // 失败后清空残留半成品，避免续传污染下一源
+                target.delete()
+            }
+            return false
+        }
+
         // 1. 下载官方 AAR（含 4 ABI 的 libonnxruntime.so，内置 CPU + NNAPI EP）
-        val aar = File(buildDir, "onnxruntime-android-${onnxVersion}.aar")
-        if (!downloadWithMirrors(listOf(onnxAarUrl), aar, buildDir, "onnxruntime-android AAR")) {
-            throw GradleException("Failed to download ONNX Runtime Android AAR: $onnxAarUrl")
+        val aar = File(buildDirectory, "onnxruntime-android-${version}.aar")
+        if (!downloadWithMirrors(listOf(aarUrl), aar, buildDirectory, "onnxruntime-android AAR")) {
+            throw GradleException("Failed to download ONNX Runtime Android AAR: $aarUrl")
         }
         println("AAR downloaded: ${aar.length()} bytes")
 
         // 2. 解压 AAR（zip），提取 jni/<abi>/libonnxruntime.so
-        val aarDir = File(buildDir, "onnxruntime-aar")
+        val aarDir = File(buildDirectory, "onnxruntime-aar")
         try {
-            copy {
-                from(zipTree(aar))
-                into(aarDir)
+            java.util.zip.ZipFile(aar).use { zip ->
+                zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                    val target = File(aarDir, entry.name)
+                    target.parentFile.mkdirs()
+                    zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                }
             }
         } catch (e: Exception) {
             throw GradleException("Failed to extract AAR: ${e.message}")
@@ -164,7 +170,7 @@ val downloadOnnx by tasks.registering {
 
         // 4. Marker
         nnapiMarker.parentFile.mkdirs()
-        nnapiMarker.writeText("ONNX Runtime v${onnxVersion} (official AAR, CPU+NNAPI) deployed on ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date())}")
+        nnapiMarker.writeText("ONNX Runtime v${version} (official AAR, CPU+NNAPI) deployed on ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date())}")
         println("ONNX Runtime deployed to: ${abis.joinToString()}")
     }
 }
@@ -260,10 +266,14 @@ val syncT9Plugin by tasks.registering {
     inputs.dir(authoritative)
     outputs.dir(mirror)
     doLast {
-        copy {
-            from(authoritative)
-            into(mirror)
-            exclude("build_test/**")  // 本地单测构建产物，不入镜像
+        authoritative.walkTopDown().filter { it.isFile }.forEach { source ->
+            val relative = source.relativeTo(authoritative).invariantSeparatorsPath
+            if (relative == "build_test" || relative.startsWith("build_test/")) return@forEach  // 本地单测构建产物，不入镜像
+            val target = File(mirror, relative)
+            if (target.isFile && target.length() == source.length() && source.readBytes().contentEquals(target.readBytes())) return@forEach
+            target.parentFile.mkdirs()
+            source.copyTo(target, overwrite = true)
+            target.setLastModified(source.lastModified())
         }
     }
 }

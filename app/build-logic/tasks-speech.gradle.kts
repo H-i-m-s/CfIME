@@ -9,6 +9,9 @@ val speechAssets = layout.buildDirectory.dir("generated/speech-assets")
 val prepareSpeechRuntime = tasks.register("prepareSpeechRuntime") {
     outputs.file(speechAar)
     outputs.dir(speechAssets)
+    val speechAarFile = speechAar.get().asFile
+    val speechAssetsDir = speechAssets.get().asFile
+    val sourceFile = layout.buildDirectory.file("speech-runtime/original.aar").get().asFile
     doLast {
         fun fetch(url: String, file: File, sha: String) {
             fun digest() = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
@@ -21,11 +24,11 @@ val prepareSpeechRuntime = tasks.register("prepareSpeechRuntime") {
             conn.getInputStream().use { input -> file.outputStream().use { input.copyTo(it) } }
             check(digest() == sha) { "Speech dependency checksum mismatch: ${file.name}" }
         }
-        val source = layout.buildDirectory.file("speech-runtime/original.aar").get().asFile
+        val source = sourceFile
         fetch("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar",
             source, "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471")
         ZipInputStream(source.inputStream()).use { input ->
-            ZipOutputStream(speechAar.get().asFile.outputStream()).use { output ->
+            ZipOutputStream(speechAarFile.outputStream()).use { output ->
                 var entry = input.nextEntry
                 while (entry != null) {
                     // Upstream's x86 build alone still ships shared ORT. Use the existing,
@@ -39,7 +42,7 @@ val prepareSpeechRuntime = tasks.register("prepareSpeechRuntime") {
             }
         }
         fetch("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
-            File(speechAssets.get().asFile, "speech/silero_vad.onnx"),
+            File(speechAssetsDir, "speech/silero_vad.onnx"),
             "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")
     }
 }

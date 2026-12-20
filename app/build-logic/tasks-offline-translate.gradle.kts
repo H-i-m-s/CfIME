@@ -1,6 +1,5 @@
-import java.net.HttpURLConnection
-import java.net.URI
-import java.security.MessageDigest
+import cyime.build.CyimeDigest
+import cyime.build.CyimeDownload
 
 // libcytranslate.so (offline translation engine: slimt + tools/offline_translate/cytranslate.cc), built by
 // tools/offline_translate/build-android.sh and bundled prebuilt like libCyAzooKey.so. Only arm64-v8a:
@@ -22,54 +21,32 @@ val offlineTranslateLibraryHashes = mapOf<String, String>(
     "arm64-v8a" to "a95f931495a5e87e5af29b04b7fbee09ce7fce2231c5c1e86c2363b3a99eb252",
 )
 val offlineTranslateLibraryRoot = layout.buildDirectory.dir("generated/translate-jniLibs")
-fun offlineTranslateSha256(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
-fun offlineTranslateDownload(url: String, target: File, what: String) {
-    check(!gradle.startParameter.isOffline) { "Missing $what; run the build once online." }
-    logger.lifecycle("Downloading $what: $url")
-    val connection = URI(url).toURL().openConnection() as HttpURLConnection
-    connection.connectTimeout = 30_000
-    connection.readTimeout = 600_000
-    try {
-        check(connection.responseCode == 200) { "$what HTTP ${connection.responseCode}: $url" }
-        connection.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
-    } finally {
-        connection.disconnect()
-    }
-}
 val prepareOfflineTranslateLibraries by tasks.registering {
     group = "build setup"
     description = "Fetch and verify the prebuilt offline translation libraries"
     inputs.property("checksums", offlineTranslateLibraryHashes)
     val targetRoot = offlineTranslateLibraryRoot.get().asFile
     val libraries = offlineTranslateLibraryHashes.mapValues { (abi, _) -> File(targetRoot, "$abi/libcytranslate.so") }
+    val hashes = offlineTranslateLibraryHashes
+    val offline = gradle.startParameter.isOffline
+    val releaseRequested = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.translateLibDir").orNull,
         providers.environmentVariable("CYIME_TRANSLATE_LIB_DIR").orNull).map { File(it) } +
         rootProject.file("tools/prebuilt/cytranslate")
     outputs.dir(targetRoot)
     outputs.upToDateWhen {
-        offlineTranslateLibraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && offlineTranslateSha256(it) == hash } }
+        hashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && CyimeDigest.sha256(it) == hash } }
     }
     doLast {
         // A library no longer listed (ABI dropped, map emptied) must not stay in the APK.
-        targetRoot.listFiles()?.filter { it.isDirectory && it.name !in offlineTranslateLibraryHashes }?.forEach { it.deleteRecursively() }
-        offlineTranslateLibraryHashes.forEach { (abi, hash) ->
+        targetRoot.listFiles()?.filter { it.isDirectory && it.name !in hashes }?.forEach { it.deleteRecursively() }
+        hashes.forEach { (abi, hash) ->
             val target = libraries.getValue(abi)
-            if (target.isFile && offlineTranslateSha256(target) == hash) return@forEach
+            if (target.isFile && CyimeDigest.sha256(target) == hash) return@forEach
             target.parentFile.mkdirs()
             val name = "libcytranslate-${hash.take(8)}-$abi.so"
             val local = localDirs.flatMap { listOf(File(it, "$abi/libcytranslate.so"), File(it, name)) }
-                .firstOrNull { it.isFile && offlineTranslateSha256(it) == hash }
+                .firstOrNull { it.isFile && CyimeDigest.sha256(it) == hash }
             if (local != null) {
                 logger.lifecycle("Using local offline translation library $abi: $local")
                 local.copyTo(target, overwrite = true)
@@ -77,17 +54,15 @@ val prepareOfflineTranslateLibraries by tasks.registering {
             }
             val pending = File(target.parentFile, "$name.download")
             try {
-                val urls = listOf("https://github.com/Cyletix/CyIME/releases/download/models/$name",
-                    "https://www.modelscope.cn/models/Cyletix/cyime-model/resolve/master/$name")
+                val urls = CyimeDownload.publishedModelUrls(name)
                 val fetched = urls.any { url ->
-                    runCatching { offlineTranslateDownload(url, pending, "offline translation library $abi") }.isSuccess &&
-                        offlineTranslateSha256(pending) == hash
+                    runCatching { CyimeDownload.fetchHttp(url, pending, "offline translation library $abi", offline, logger) }.isSuccess &&
+                        CyimeDigest.sha256(pending) == hash
                 }
                 if (!fetched) {
                     // Building from source without the prebuilt library: the APK is still usable, only offline
                     // translation reports itself unsupported on this ABI (GitHub #377). Release builds still need it.
-                    val release = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
-                    check(!release) { "offline translation library $abi unavailable or SHA-256 mismatch: $name" }
+                    check(!releaseRequested) { "offline translation library $abi unavailable or SHA-256 mismatch: $name" }
                     logger.warn("offline translation library $abi unavailable ($name); building without offline translation for $abi")
                     return@forEach
                 }

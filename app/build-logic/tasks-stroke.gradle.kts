@@ -1,6 +1,6 @@
+import cyime.build.CyimeDigest
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 
 // Stroke (五笔画) table for the built-in stroke keypad: rime/rime-stroke (LGPL-3.0), pinned.
 // The adapted schema lives in src/main/assets/rime_chinese/stroke.schema.yaml; only the table is generated here.
@@ -9,14 +9,6 @@ val strokeDictSha = "b3e93dce89c185f45c3d6e189b86b3a8626913352cc85e1094c786579a6
 val strokeAssetRoot = layout.buildDirectory.dir("generated/stroke-assets/rime_chinese")
 /** 笔画词表收词的最低词频：雾凇 base 里两到四字、词频不低于它的约十四万个词（明目张胆 21510、巅峰对决 1105 都在）。 */
 val STROKE_PHRASE_MIN_WEIGHT = 1000L
-fun strokeSha(file: File): String {
-    val md = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(65536)
-        while (true) { val n = input.read(buffer); if (n < 0) break; md.update(buffer, 0, n) }
-    }
-    return md.digest().joinToString("") { "%02x".format(it) }
-}
 val prepareStrokeDictionary by tasks.registering {
     group = "build setup"
     description = "Fetch the pinned rime-stroke table and rank it by simplified Chinese character frequency"
@@ -28,20 +20,26 @@ val prepareStrokeDictionary by tasks.registering {
     val wordWeights = file("data/rime_ice_base_weights.tsv.gz")
     inputs.file(wordWeights)
     outputs.dir(strokeAssetRoot)
+    val revision = strokeRevision
+    val dictSha = strokeDictSha
+    val outputRoot = strokeAssetRoot.get().asFile
+    val rootDir = rootProject.projectDir
+    val offline = gradle.startParameter.isOffline
+    val minPhraseWeight = STROKE_PHRASE_MIN_WEIGHT
     doLast {
-        val source = File(rootProject.projectDir, ".gradle/stroke-data/$strokeRevision.stroke.dict.yaml")
-        if (!source.isFile || strokeSha(source) != strokeDictSha) {
-            check(!gradle.startParameter.isOffline) { "Run prepareStrokeDictionary once online." }
+        val source = File(rootDir, ".gradle/stroke-data/$revision.stroke.dict.yaml")
+        if (!source.isFile || CyimeDigest.sha256(source) != dictSha) {
+            check(!offline) { "Run prepareStrokeDictionary once online." }
             source.parentFile.mkdirs()
             val pending = File(source.parentFile, "${source.name}.download")
-            val connection = URI("https://raw.githubusercontent.com/rime/rime-stroke/$strokeRevision/stroke.dict.yaml")
+            val connection = URI("https://raw.githubusercontent.com/rime/rime-stroke/$revision/stroke.dict.yaml")
                 .toURL().openConnection() as HttpURLConnection
             connection.connectTimeout = 30000
             connection.readTimeout = 600000
             try {
                 check(connection.responseCode == 200) { "Stroke dictionary HTTP ${connection.responseCode}" }
                 connection.inputStream.use { i -> pending.outputStream().use { i.copyTo(it) } }
-                check(strokeSha(pending) == strokeDictSha) { "Stroke dictionary checksum mismatch" }
+                check(CyimeDigest.sha256(pending) == dictSha) { "Stroke dictionary checksum mismatch" }
                 pending.copyTo(source, overwrite = true)
             } finally { connection.disconnect(); pending.delete() }
         }
@@ -58,7 +56,7 @@ val prepareStrokeDictionary by tasks.registering {
             }
         }
         check(weights.size > 8000) { "Character weights look truncated: ${weights.size}" }
-        val root = strokeAssetRoot.get().asFile.apply { mkdirs() }
+        val root = outputRoot.apply { mkdirs() }
         var body = false
         var kept = 0
         var ranked = 0
@@ -117,13 +115,13 @@ val prepareStrokeDictionary by tasks.registering {
             }
         }
         val phrases = words.entries
-            .filter { (text, weight) -> weight >= STROKE_PHRASE_MIN_WEIGHT && text.all { firstStrokes.containsKey(it.toString()) } }
+            .filter { (text, weight) -> weight >= minPhraseWeight && text.all { firstStrokes.containsKey(it.toString()) } }
             .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
         check(phrases.size > 100000) { "Stroke phrase list looks truncated: ${phrases.size}" }
         val table = StringBuilder()
         table.append("# Rime dictionary: stroke_phrase\n# encoding: utf-8\n#\n")
         table.append("# 笔画分词打词用的词表，由 app/build-logic/tasks-stroke.gradle.kts 生成，不要手改。\n")
-        table.append("# 词和词频取自雾凇拼音 base 词库（app/data/rime_ice_base_weights.tsv.gz）两到四字、词频不低于 $STROKE_PHRASE_MIN_WEIGHT 的词；\n")
+        table.append("# 词和词频取自雾凇拼音 base 词库（app/data/rime_ice_base_weights.tsv.gz）两到四字、词频不低于 $minPhraseWeight 的词；\n")
         table.append("# 编码是每个字的第一笔（h s p n z），笔顺取自 stroke.dict.yaml。\n\n")
         table.append("---\nname: stroke_phrase\nversion: \"1.0-cyime1\"\nsort: by_weight\nuse_preset_vocabulary: false\n...\n\n")
         for ((text, weight) in phrases) {

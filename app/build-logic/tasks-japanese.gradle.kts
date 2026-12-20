@@ -1,6 +1,5 @@
-import java.net.HttpURLConnection
-import java.net.URI
-import java.security.MessageDigest
+import cyime.build.CyimeDigest
+import cyime.build.CyimeDownload
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -21,50 +20,10 @@ val azooKeyMergedDictionaryHash = "7776faa0dc60bea48b2e24824d6e45924bed3a85a0b82
 // dictionaries (rime_japanese/, ~89 MB) from earlier builds, which would otherwise still be packaged.
 val japaneseAssetRoot = layout.buildDirectory.dir("generated/japanese-azookey-assets/azookey")
 val retiredJapaneseAssetRoot = layout.buildDirectory.dir("generated/japanese-assets")
-fun sha256(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-fun sha256(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
-fun download(url: String, target: File, what: String) {
-    check(!gradle.startParameter.isOffline) { "Missing $what; run the build once online." }
-    logger.lifecycle("Downloading $what: $url")
-    val connection = URI(url).toURL().openConnection() as HttpURLConnection
-    connection.connectTimeout = 30_000
-    connection.readTimeout = 600_000
-    try {
-        check(connection.responseCode == 200) { "$what HTTP ${connection.responseCode}: $url" }
-        connection.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
-    } finally {
-        connection.disconnect()
-    }
-}
-// Content hash of a dictionary zip, same scheme as azooKeyDictionaryContentHash / azooKeyMergedDictionaryHash.
-fun azooKeyZipContentHash(file: File): String {
-    val files = sortedMapOf<String, String>()
-    ZipInputStream(file.inputStream().buffered()).use { input ->
-        while (true) {
-            val entry = input.nextEntry ?: break
-            if (!entry.isDirectory) files[entry.name] = sha256(input.readBytes())
-        }
-    }
-    return sha256(files.entries.joinToString("") { (path, hash) -> "$path\u0000$hash\n" }.toByteArray())
-}
 // The merged dictionary and the engine are published for on-demand download (BuiltinModelCatalog):
 // japanese-dictionary-<hash8>.zip and japanese-engine-azookey-<hash8>-<abi>.tar.bz2. Builds use them too,
 // so building from source needs no files that only exist on the maintainer's computer (GitHub #377).
 val azooKeyPublishedDictionaryName = "japanese-dictionary-${azooKeyMergedDictionaryHash.take(8)}.zip"
-fun azooKeyPublishedUrls(name: String) = listOf("https://github.com/Cyletix/CyIME/releases/download/models/$name",
-    "https://www.modelscope.cn/models/Cyletix/cyime-model/resolve/master/$name")
 val prepareJapaneseDictionaries by tasks.registering {
     group = "build setup"
     description = "Fetch and verify the pinned azooKey dictionary for offline APK assets"
@@ -75,25 +34,42 @@ val prepareJapaneseDictionaries by tasks.registering {
     val zip = File(targetRoot, "dictionary.zip")
     val version = File(targetRoot, "dictionary.version")
     outputs.files(zip, version)
-    outputs.upToDateWhen { zip.isFile && version.isFile && version.readText() == azooKeyMergedDictionaryHash }
+    val dictionaryContentHash = azooKeyDictionaryContentHash
+    val commit = azooKeyDictionaryCommit
+    val loudsZipHash = azooKeyLoudsZipHash
+    val mergedHash = azooKeyMergedDictionaryHash
+    val publishedDictionaryName = azooKeyPublishedDictionaryName
+    val offline = gradle.startParameter.isOffline
+    outputs.upToDateWhen { zip.isFile && version.isFile && version.readText() == mergedHash }
     val retiredRoot = retiredJapaneseAssetRoot.get().asFile
     val loudsZipName = "azookey-louds-mozc-${azooKeyLoudsZipHash.take(8)}.zip"
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.azookeyLibDir").orNull,
         providers.environmentVariable("CYIME_AZOOKEY_LIB_DIR").orNull).map { File(it) } +
         rootProject.file("tools/prebuilt/azookey")
     doLast {
+        // Content hash of a dictionary zip, same scheme as azooKeyDictionaryContentHash / azooKeyMergedDictionaryHash.
+        fun azooKeyZipContentHash(file: File): String {
+            val files = sortedMapOf<String, String>()
+            ZipInputStream(file.inputStream().buffered()).use { input ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    if (!entry.isDirectory) files[entry.name] = CyimeDigest.sha256(input.readBytes())
+                }
+            }
+            return CyimeDigest.sha256(files.entries.joinToString("") { (path, hash) -> "$path\u0000$hash\n" }.toByteArray())
+        }
         retiredRoot.deleteRecursively()
-        if (zip.isFile && version.isFile && version.readText() == azooKeyMergedDictionaryHash) return@doLast
+        if (zip.isFile && version.isFile && version.readText() == mergedHash) return@doLast
         targetRoot.mkdirs()
-        val published = File(targetRoot, "$azooKeyPublishedDictionaryName.download")
+        val published = File(targetRoot, "$publishedDictionaryName.download")
         try {
-            val fetched = azooKeyPublishedUrls(azooKeyPublishedDictionaryName).any { url ->
-                runCatching { download(url, published, "merged azooKey dictionary") }.isSuccess &&
-                    runCatching { azooKeyZipContentHash(published) }.getOrNull() == azooKeyMergedDictionaryHash
+            val fetched = CyimeDownload.publishedModelUrls(publishedDictionaryName).any { url ->
+                runCatching { CyimeDownload.fetchHttp(url, published, "merged azooKey dictionary", offline, logger) }.isSuccess &&
+                    runCatching { azooKeyZipContentHash(published) }.getOrNull() == mergedHash
             }
             if (fetched) {
                 java.nio.file.Files.move(published.toPath(), zip.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                version.writeText(azooKeyMergedDictionaryHash)
+                version.writeText(mergedHash)
                 return@doLast
             }
         } finally {
@@ -102,8 +78,8 @@ val prepareJapaneseDictionaries by tasks.registering {
         // Fallback: rebuild it from the pinned upstream commit and the louds/ zip.
         val archive = File(targetRoot, "upstream.zip.download")
         try {
-            download("https://github.com/ensan-hcl/azooKey_dictionary_storage/archive/$azooKeyDictionaryCommit.zip",
-                archive, "pinned azooKey dictionary")
+            CyimeDownload.fetchHttp("https://github.com/ensan-hcl/azooKey_dictionary_storage/archive/$commit.zip",
+                archive, "pinned azooKey dictionary", offline, logger)
             // GitHub archives are not byte-stable, so the files themselves are checked.
             val files = sortedMapOf<String, ByteArray>()
             ZipInputStream(archive.inputStream().buffered()).use { input ->
@@ -116,15 +92,14 @@ val prepareJapaneseDictionaries by tasks.registering {
                     files[relative] = input.readBytes()
                 }
             }
-            val manifest = files.entries.joinToString("") { (path, bytes) -> "$path\u0000${sha256(bytes)}\n" }
-            check(sha256(manifest.toByteArray()) == azooKeyDictionaryContentHash) { "azooKey dictionary content mismatch" }
-            val louds = localDirs.map { File(it, loudsZipName) }.firstOrNull { it.isFile && sha256(it) == azooKeyLoudsZipHash }
+            val manifest = files.entries.joinToString("") { (path, bytes) -> "$path\u0000${CyimeDigest.sha256(bytes)}\n" }
+            check(CyimeDigest.sha256(manifest.toByteArray()) == dictionaryContentHash) { "azooKey dictionary content mismatch" }
+            val louds = localDirs.map { File(it, loudsZipName) }.firstOrNull { it.isFile && CyimeDigest.sha256(it) == loudsZipHash }
                 ?: File(targetRoot, "$loudsZipName.download").also { pending ->
-                    val urls = listOf("https://github.com/Cyletix/CyIME/releases/download/models/$loudsZipName",
-                        "https://www.modelscope.cn/models/Cyletix/cyime-model/resolve/master/$loudsZipName")
+                    val urls = CyimeDownload.publishedModelUrls(loudsZipName)
                     val fetched = urls.any { url ->
-                        runCatching { download(url, pending, "azooKey dictionary with Mozc words") }.isSuccess &&
-                            sha256(pending) == azooKeyLoudsZipHash
+                        runCatching { CyimeDownload.fetchHttp(url, pending, "azooKey dictionary with Mozc words", offline, logger) }.isSuccess &&
+                            CyimeDigest.sha256(pending) == loudsZipHash
                     }
                     check(fetched) { "$loudsZipName unavailable or SHA-256 mismatch" }
                 }
@@ -139,8 +114,8 @@ val prepareJapaneseDictionaries by tasks.registering {
             } finally {
                 if (louds.name.endsWith(".download")) louds.delete()
             }
-            val merged = files.entries.joinToString("") { (path, bytes) -> "$path\u0000${sha256(bytes)}\n" }
-            check(sha256(merged.toByteArray()) == azooKeyMergedDictionaryHash) { "merged azooKey dictionary mismatch" }
+            val merged = files.entries.joinToString("") { (path, bytes) -> "$path\u0000${CyimeDigest.sha256(bytes)}\n" }
+            check(CyimeDigest.sha256(merged.toByteArray()) == mergedHash) { "merged azooKey dictionary mismatch" }
             val pending = File(targetRoot, "dictionary.zip.pending")
             ZipOutputStream(pending.outputStream().buffered()).use { output ->
                 output.setLevel(9)
@@ -151,7 +126,7 @@ val prepareJapaneseDictionaries by tasks.registering {
                 }
             }
             java.nio.file.Files.move(pending.toPath(), zip.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            version.writeText(azooKeyMergedDictionaryHash)
+            version.writeText(mergedHash)
         } finally {
             archive.delete()
         }
@@ -176,19 +151,23 @@ val prepareAzooKeyLibraries by tasks.registering {
     inputs.property("checksums", azooKeyLibraryHashes)
     val targetRoot = azooKeyLibraryRoot.get().asFile
     val libraries = azooKeyLibraryHashes.mapValues { (abi, _) -> File(targetRoot, "$abi/libCyAzooKey.so") }
+    val libraryHashes = azooKeyLibraryHashes
+    val offline = gradle.startParameter.isOffline
     val localDirs = listOfNotNull(providers.gradleProperty("cyime.azookeyLibDir").orNull,
         providers.environmentVariable("CYIME_AZOOKEY_LIB_DIR").orNull).map { File(it) } +
         rootProject.file("tools/prebuilt/azookey")
     outputs.files(libraries.values)
-    outputs.upToDateWhen { azooKeyLibraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && sha256(it) == hash } } }
+    outputs.upToDateWhen {
+        libraryHashes.all { (abi, hash) -> libraries.getValue(abi).let { it.isFile && CyimeDigest.sha256(it) == hash } }
+    }
     doLast {
-        azooKeyLibraryHashes.forEach { (abi, hash) ->
+        libraryHashes.forEach { (abi, hash) ->
             val target = libraries.getValue(abi)
-            if (target.isFile && sha256(target) == hash) return@forEach
+            if (target.isFile && CyimeDigest.sha256(target) == hash) return@forEach
             target.parentFile.mkdirs()
             val name = "libCyAzooKey-${hash.take(8)}-$abi.so"
             val local = localDirs.flatMap { listOf(File(it, "$abi/libCyAzooKey.so"), File(it, name)) }
-                .firstOrNull { it.isFile && sha256(it) == hash }
+                .firstOrNull { it.isFile && CyimeDigest.sha256(it) == hash }
             if (local != null) {
                 logger.lifecycle("Using local azooKey library $abi: $local")
                 local.copyTo(target, overwrite = true)
@@ -196,11 +175,10 @@ val prepareAzooKeyLibraries by tasks.registering {
             }
             val pending = File(target.parentFile, "$name.download")
             try {
-                val urls = listOf("https://github.com/Cyletix/CyIME/releases/download/models/$name",
-                    "https://www.modelscope.cn/models/Cyletix/cyime-model/resolve/master/$name")
+                val urls = CyimeDownload.publishedModelUrls(name)
                 val fetched = urls.any { url ->
-                    runCatching { download(url, pending, "azooKey library $abi") }.isSuccess &&
-                        sha256(pending) == hash
+                    runCatching { CyimeDownload.fetchHttp(url, pending, "azooKey library $abi", offline, logger) }.isSuccess &&
+                        CyimeDigest.sha256(pending) == hash
                 }
                 if (fetched) {
                     java.nio.file.Files.move(pending.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
@@ -211,13 +189,13 @@ val prepareAzooKeyLibraries by tasks.registering {
                 val archive = File(target.parentFile, "$archiveName.download")
                 val unpacked = File(target.parentFile, "$archiveName.unpacked")
                 try {
-                    val extracted = azooKeyPublishedUrls(archiveName).any { url ->
+                    val extracted = CyimeDownload.publishedModelUrls(archiveName).any { url ->
                         unpacked.deleteRecursively()
                         unpacked.mkdirs()
-                        runCatching { download(url, archive, "azooKey engine archive $abi") }.isSuccess &&
+                        runCatching { CyimeDownload.fetchHttp(url, archive, "azooKey engine archive $abi", offline, logger) }.isSuccess &&
                             ProcessBuilder("tar", "-xjf", archive.absolutePath, "-C", unpacked.absolutePath)
                                 .redirectErrorStream(true).start().let { it.inputStream.readBytes(); it.waitFor() } == 0 &&
-                            File(unpacked, "japanese-engine/libCyAzooKey.so").let { it.isFile && sha256(it) == hash }
+                            File(unpacked, "japanese-engine/libCyAzooKey.so").let { it.isFile && CyimeDigest.sha256(it) == hash }
                     }
                     check(extracted) { "azooKey library $abi unavailable or SHA-256 mismatch: $name / $archiveName" }
                     File(unpacked, "japanese-engine/libCyAzooKey.so").copyTo(target, overwrite = true)

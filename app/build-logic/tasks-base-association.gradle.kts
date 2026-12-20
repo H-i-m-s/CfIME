@@ -21,12 +21,15 @@ val prepareBaseAssociation by tasks.registering {
     inputs.file(baseAssociationCompletions)
     inputs.property("baseAssociation", 1)
     outputs.dir(baseAssociationRoot)
+    val outputRoot = baseAssociationRoot.get().asFile
+    val tableFile = baseAssociationTable
+    val completionsFile = baseAssociationCompletions
     doLast {
         val maxPerContext = 16
         val maxContexts = 60_000
 
         val rows = HashMap<String, MutableList<Pair<String, Float>>>(1 shl 17)
-        GZIPInputStream(baseAssociationTable.inputStream()).bufferedReader().useLines { lines ->
+        GZIPInputStream(tableFile.inputStream()).bufferedReader().useLines { lines ->
             lines.filterNot { it.startsWith("#") || it.isBlank() }.forEach { line ->
                 val fields = line.split('\t')
                 check(fields.size == 4) { "Association table: this line is not four columns: $line" }
@@ -44,7 +47,7 @@ val prepareBaseAssociation by tasks.registering {
         }
 
         val masks = HashMap<String, Int>()
-        GZIPInputStream(baseAssociationCompletions.inputStream()).bufferedReader().useLines { lines ->
+        GZIPInputStream(completionsFile.inputStream()).bufferedReader().useLines { lines ->
             val iterator = lines.iterator()
             check(iterator.hasNext() && iterator.next().startsWith("# cyime-base-word-completions-v1")) {
                 "Association completions: header is wrong"
@@ -119,7 +122,7 @@ val prepareBaseAssociation by tasks.registering {
         for (index in 0 until contextChars) buffer.putChar(contextPool[index])
         for (index in 0 until textChars) buffer.putChar(textPool[index])
 
-        val output = File(baseAssociationRoot.get().asFile.apply { mkdirs() }, "lccc-base-v1.compact")
+        val output = File(outputRoot.apply { mkdirs() }, "lccc-base-v1.compact")
         GZIPOutputStream(output.outputStream()).use { it.write(buffer.array()) }
 
         // Read it back the way the runtime does and compare item by item with what the text path gives.

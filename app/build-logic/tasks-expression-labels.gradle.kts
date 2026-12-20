@@ -1,5 +1,5 @@
-import java.util.concurrent.TimeUnit
-import org.gradle.api.logging.Logger
+import cyime.build.ExpressionLabelGenerator
+import cyime.build.ExpressionLabelRuns
 
 // 表情与颜文字的搜索标签表（app/src/main/assets/expression/）在构建前按需重生成。
 //
@@ -25,53 +25,11 @@ val labelTools = rootProject.file("tools/expression_labels")
 val labelSources = File(labelTools, "sources")
 
 // 这次构建里真跑过脚本的产物。汇总任务靠它区分「刚生成」和「用已有的那份」，
-// 不去读任务状态（那个 API 在 Gradle 9 已弃用）。配置缓存关着，脚本级变量在 doLast 里能直接用。
-val generatedLabels = mutableSetOf<String>()
-
-/** 跑一个生成脚本：成功返回 null，失败返回一句原因。python 起不来也走返回值，不往外抛。 */
-fun runLabelScript(python: String, script: File): String? {
-    // 脚本按自己的 __file__ 定位仓库根目录，参数和输出路径都用默认值，这里只给脚本路径。
-    val process = try {
-        ProcessBuilder(python, script.absolutePath).redirectErrorStream(true).start()
-    } catch (e: Exception) {
-        return "跑不起来（$python：${e.message}）"
-    }
-    // 先等进程退出再读输出。反过来的话 readText 会一直阻塞到 stdout 关闭（等于进程结束），
-    // 下面的十分钟超时永远立刻返回、形同虚设，脚本卡住就是整个构建卡住。
-    // 这个顺序成立的前提是子进程的输出填不满管道缓冲（几十 KB）：现在三个脚本加起来只打印十几行统计。
-    // 将来哪个脚本要吐大量日志，就得改成边读边等，否则它写满缓冲后会阻塞，我们这边等超时。
-    if (!process.waitFor(10, TimeUnit.MINUTES)) {
-        process.destroyForcibly()
-        return "跑了十分钟还没结束，已中止"
-    }
-    val output = process.inputStream.bufferedReader().use { it.readText() }
-    if (process.exitValue() == 0) return null
-    // 原因都印在 stderr（这里并进了 stdout），带最后一行回去：全拼表那步没装 pypinyin 就写在那里。
-    val reason = output.lines().lastOrNull { it.isNotBlank() } ?: "没有任何输出"
-    return "脚本退出码 ${process.exitValue()}：$reason"
-}
-
-/** 跑脚本，按结果写或删成功印记。失败时不动产物，构建照旧用仓库里已有的那份。 */
-fun generateLabel(
-    python: String,
-    script: File,
-    stamp: File,
-    logger: Logger,
-    product: String,
-    generated: MutableSet<String>,
-): Boolean {
-    val failure = runLabelScript(python, script)
-    if (failure == null) {
-        stamp.parentFile.mkdirs()
-        stamp.createNewFile()
-        generated.add(product)
-        logger.lifecycle("[表情标签] 重新生成 $product")
-        return true
-    }
-    stamp.delete()
-    logger.warn("[表情标签] 没重生成 $product：$failure。这次用仓库里已有的产物")
-    return false
-}
+// 不去读任务状态（那个 API 在 Gradle 9 已弃用）。
+val expressionLabelRuns = gradle.sharedServices.registerIfAbsent(
+    "cyimeExpressionLabelRuns",
+    ExpressionLabelRuns::class.java,
+) {}
 
 val buildEmojiLabels by tasks.registering {
     group = "build setup"
@@ -84,15 +42,18 @@ val buildEmojiLabels by tasks.registering {
         file("src/main/java/com/kingzcheung/xime/data/EmojiData.kt"),
     )
     inputs.files(sources)
+    val python = labelPython
     val script = File(labelTools, "build_emoji_labels.py")
     outputs.file(file("src/main/assets/expression/emoji_labels.tsv"))
-    val stamp = layout.buildDirectory.file("expression-labels/$name.ok")
-    outputs.file(stamp)
+    val stampFile = layout.buildDirectory.file("expression-labels/$name.ok").get().asFile
+    outputs.file(stampFile)
     // 光有上面那行不够：Gradle 只比对输出跟上次执行结束时是否一样，上次结束时印记就不在的话，
     // 这次不在也算「没变」。所以再加一条显式条件，印记不在就强制跑一次。
-    outputs.upToDateWhen { stamp.get().asFile.isFile }
+    outputs.upToDateWhen { stampFile.isFile }
+    val runs = expressionLabelRuns
+    usesService(runs)
     doLast {
-        generateLabel(labelPython, script, stamp.get().asFile, logger, "emoji_labels.tsv", generatedLabels)
+        ExpressionLabelGenerator.generate(python, script, stampFile, logger, "emoji_labels.tsv", runs.get())
     }
 }
 
@@ -105,15 +66,18 @@ val buildKaomojiLabels by tasks.registering {
         File(labelTools, "build_kaomoji_labels.py"),
     )
     inputs.files(sources)
+    val python = labelPython
     val script = File(labelTools, "build_kaomoji_labels.py")
     outputs.file(file("src/main/assets/expression/kaomoji_labels.tsv"))
-    val stamp = layout.buildDirectory.file("expression-labels/$name.ok")
-    outputs.file(stamp)
+    val stampFile = layout.buildDirectory.file("expression-labels/$name.ok").get().asFile
+    outputs.file(stampFile)
     // 光有上面那行不够：Gradle 只比对输出跟上次执行结束时是否一样，上次结束时印记就不在的话，
     // 这次不在也算「没变」。所以再加一条显式条件，印记不在就强制跑一次。
-    outputs.upToDateWhen { stamp.get().asFile.isFile }
+    outputs.upToDateWhen { stampFile.isFile }
+    val runs = expressionLabelRuns
+    usesService(runs)
     doLast {
-        generateLabel(labelPython, script, stamp.get().asFile, logger, "kaomoji_labels.tsv", generatedLabels)
+        ExpressionLabelGenerator.generate(python, script, stampFile, logger, "kaomoji_labels.tsv", runs.get())
     }
 }
 
@@ -128,15 +92,18 @@ val buildLabelPinyin by tasks.registering {
         File(labelTools, "build_label_pinyin.py"),
     )
     inputs.files(sources)
+    val python = labelPython
     val script = File(labelTools, "build_label_pinyin.py")
     outputs.file(file("src/main/assets/expression/label_pinyin.tsv"))
-    val stamp = layout.buildDirectory.file("expression-labels/$name.ok")
-    outputs.file(stamp)
+    val stampFile = layout.buildDirectory.file("expression-labels/$name.ok").get().asFile
+    outputs.file(stampFile)
     // 光有上面那行不够：Gradle 只比对输出跟上次执行结束时是否一样，上次结束时印记就不在的话，
     // 这次不在也算「没变」。所以再加一条显式条件，印记不在就强制跑一次。
-    outputs.upToDateWhen { stamp.get().asFile.isFile }
+    outputs.upToDateWhen { stampFile.isFile }
+    val runs = expressionLabelRuns
+    usesService(runs)
     doLast {
-        generateLabel(labelPython, script, stamp.get().asFile, logger, "label_pinyin.tsv", generatedLabels)
+        ExpressionLabelGenerator.generate(python, script, stampFile, logger, "label_pinyin.tsv", runs.get())
     }
 }
 
@@ -146,9 +113,11 @@ val reportExpressionLabels by tasks.registering {
     group = "build setup"
     description = "汇总本次构建里三份标签表重跑了哪几份"
     dependsOn(buildEmojiLabels, buildKaomojiLabels, buildLabelPinyin)
+    val runs = expressionLabelRuns
+    usesService(runs)
     doLast {
         val skipped = listOf("emoji_labels.tsv", "kaomoji_labels.tsv", "label_pinyin.tsv")
-            .filterNot { it in generatedLabels }
+            .filterNot { it in runs.get().generated() }
         if (skipped.isNotEmpty()) {
             logger.lifecycle("[表情标签] 这次没重跑：${skipped.joinToString("、")}，用仓库里已有的产物")
         }

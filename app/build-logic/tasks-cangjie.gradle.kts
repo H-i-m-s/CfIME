@@ -1,6 +1,6 @@
+import cyime.build.CyimeDigest
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 
 // 仓颉五代 table for the built-in cyime_cangjie schema: Jackchows/Cangjie5 (MIT, 五倉世紀 codes revised against
 // the official manuals) and McBopomofo's Taiwan corpus counts (MIT) for character and word weights, both pinned.
@@ -12,29 +12,6 @@ val cangjieTableSha = "9ef8b462ad0f7c70463307aa81c1110d28650b9cdbd76905d0f2362a3
 val mcBopomofoRevision = "18e2060dd5d0b511753ad79a8fe0d112e944f1af"
 val mcBopomofoCountsSha = "f3b52d572233ea2c0f2eac1872adfa2fbe2491d8ad051f875863217707561a0e"
 val cangjieAssetRoot = layout.buildDirectory.dir("generated/cangjie-assets/rime_chinese")
-fun cangjieSha(file: File): String {
-    val md = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(65536)
-        while (true) { val n = input.read(buffer); if (n < 0) break; md.update(buffer, 0, n) }
-    }
-    return md.digest().joinToString("") { "%02x".format(it) }
-}
-fun cangjieFetch(url: String, target: File, sha: String) {
-    if (target.isFile && cangjieSha(target) == sha) return
-    check(!gradle.startParameter.isOffline) { "Run prepareCangjieDictionary once online." }
-    target.parentFile.mkdirs()
-    val pending = File(target.parentFile, "${target.name}.download")
-    val connection = URI(url).toURL().openConnection() as HttpURLConnection
-    connection.connectTimeout = 30000
-    connection.readTimeout = 600000
-    try {
-        check(connection.responseCode == 200) { "${target.name} HTTP ${connection.responseCode}" }
-        connection.inputStream.use { i -> pending.outputStream().use { i.copyTo(it) } }
-        check(cangjieSha(pending) == sha) { "${target.name} checksum mismatch" }
-        pending.copyTo(target, overwrite = true)
-    } finally { connection.disconnect(); pending.delete() }
-}
 val prepareCangjieDictionary by tasks.registering {
     group = "build setup"
     description = "Fetch the pinned 仓颉五代 table and weight it by McBopomofo's Taiwan corpus counts"
@@ -46,14 +23,36 @@ val prepareCangjieDictionary by tasks.registering {
     val charWeights = file("data/rime_ice_8105_weights.tsv.gz")
     inputs.file(charWeights)
     outputs.dir(cangjieAssetRoot)
+    val revision = cangjieRevision
+    val tableSha = cangjieTableSha
+    val countsRevision = mcBopomofoRevision
+    val countsSha = mcBopomofoCountsSha
+    val outputRoot = cangjieAssetRoot.get().asFile
+    val rootDir = rootProject.projectDir
+    val offline = gradle.startParameter.isOffline
     doLast {
-        val cache = File(rootProject.projectDir, ".gradle/cangjie-data")
-        val table = File(cache, "$cangjieRevision.Cangjie5.txt").also {
-            cangjieFetch("https://raw.githubusercontent.com/Jackchows/Cangjie5/$cangjieRevision/Cangjie5.txt", it, cangjieTableSha)
+        fun cangjieFetch(url: String, target: File, sha: String) {
+            if (target.isFile && CyimeDigest.sha256(target) == sha) return
+            check(!offline) { "Run prepareCangjieDictionary once online." }
+            target.parentFile.mkdirs()
+            val pending = File(target.parentFile, "${target.name}.download")
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            connection.connectTimeout = 30000
+            connection.readTimeout = 600000
+            try {
+                check(connection.responseCode == 200) { "${target.name} HTTP ${connection.responseCode}" }
+                connection.inputStream.use { i -> pending.outputStream().use { i.copyTo(it) } }
+                check(CyimeDigest.sha256(pending) == sha) { "${target.name} checksum mismatch" }
+                pending.copyTo(target, overwrite = true)
+            } finally { connection.disconnect(); pending.delete() }
         }
-        val counts = File(cache, "$mcBopomofoRevision.phrase.occ").also {
-            cangjieFetch("https://raw.githubusercontent.com/openvanilla/McBopomofo/$mcBopomofoRevision/Source/Data/phrase.occ",
-                it, mcBopomofoCountsSha)
+        val cache = File(rootDir, ".gradle/cangjie-data")
+        val table = File(cache, "$revision.Cangjie5.txt").also {
+            cangjieFetch("https://raw.githubusercontent.com/Jackchows/Cangjie5/$revision/Cangjie5.txt", it, tableSha)
+        }
+        val counts = File(cache, "$countsRevision.phrase.occ").also {
+            cangjieFetch("https://raw.githubusercontent.com/openvanilla/McBopomofo/$countsRevision/Source/Data/phrase.occ",
+                it, countsSha)
         }
         // rime-ice's 8105 character weights (mainland text, summed over readings). Supplementary-plane characters
         // are kept only when they are in this 通用规范汉字表 (𬌗 …): Android fonts show most of the other 97k
@@ -101,8 +100,8 @@ val prepareCangjieDictionary by tasks.registering {
         val out = StringBuilder()
         out.append("# Rime dictionary\n# encoding: utf-8\n#\n")
         out.append("# 仓颉五代码表，由 CyIME app/build-logic/tasks-cangjie.gradle.kts 生成，勿手改。\n")
-        out.append("# 单字码：Jackchows/Cangjie5 $cangjieRevision Cangjie5.txt（MIT，朱邦復發明，倉頡之友·馬來西亞、\n")
-        out.append("# 倉頡五代補完計劃修訂）。字频与词组：小麦注音 McBopomofo $mcBopomofoRevision Source/Data/phrase.occ（MIT）。\n")
+        out.append("# 单字码：Jackchows/Cangjie5 $revision Cangjie5.txt（MIT，朱邦復發明，倉頡之友·馬來西亞、\n")
+        out.append("# 倉頡五代補完計劃修訂）。字频与词组：小麦注音 McBopomofo $countsRevision Source/Data/phrase.occ（MIT）。\n")
         out.append("# 词组不写编码，由 librime 按下面的构词规则（取各字首尾码）编出。\n\n---\n")
         out.append("name: cyime_cangjie\nversion: \"1.0-cyime1\"\nsort: by_weight\nuse_preset_vocabulary: false\n")
         out.append("max_phrase_length: 5\ncolumns:\n  - text\n  - code\n  - weight\n")
@@ -123,7 +122,7 @@ val prepareCangjieDictionary by tasks.registering {
         check(rows.size > 30000 && counted > 7000 && words.size > 50000) {
             "Unexpected cangjie table: rows=${rows.size} counted=$counted words=${words.size}"
         }
-        val root = cangjieAssetRoot.get().asFile.apply { mkdirs() }
+        val root = outputRoot.apply { mkdirs() }
         File(root, "cyime_cangjie.dict.yaml").writeText(out.toString())
         // 速成: first and last letter of the 仓颉 code, single characters only. x codes (alternative codes of
         // hard characters), z and yyy (symbols) have no 速成 form; punctuation comes from the punctuation keys.

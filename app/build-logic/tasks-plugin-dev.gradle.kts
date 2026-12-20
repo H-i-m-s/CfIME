@@ -1,19 +1,9 @@
-fun executeCommand(command: String): String {
-    return try {
-        val parts = command.split(" ")
-        val process = ProcessBuilder(parts)
-            .directory(rootDir)
-            .redirectErrorStream(true)
-            .start()
-        process.inputStream.bufferedReader().readText()
-    } catch (e: Exception) {
-        ""
-    }
-}
+import cyime.build.CyimeProcess
 
 tasks.register("clearPlugins", DefaultTask::class) {
     group = "plugin-dev"
     description = "Clear all plugin data from device (requires connected device with adb)"
+    val workingDir = rootDir
 
     doLast {
         val packageName = "com.sss.cfime"
@@ -21,16 +11,16 @@ tasks.register("clearPlugins", DefaultTask::class) {
 
         println("=== Clearing CyIME plugin data ===")
 
-        val devicesCheck = executeCommand("adb devices")
+        val devicesCheck = CyimeProcess.executeCommand(workingDir, "adb devices")
         if (!devicesCheck.contains("device")) {
             println("ERROR: No connected device detected")
         } else {
             println("Clearing plugin directory...")
-            executeCommand("adb shell rm -rf $pluginsDir")
+            CyimeProcess.executeCommand(workingDir, "adb shell rm -rf $pluginsDir")
 
             println("Clearing plugin config...")
-            executeCommand("adb shell rm -rf /data/data/$packageName/shared_prefs/plugin_*.xml")
-            executeCommand("adb shell rm -rf /data/data/$packageName/shared_prefs/plugins.xml")
+            CyimeProcess.executeCommand(workingDir, "adb shell rm -rf /data/data/$packageName/shared_prefs/plugin_*.xml")
+            CyimeProcess.executeCommand(workingDir, "adb shell rm -rf /data/data/$packageName/shared_prefs/plugins.xml")
 
             println("=== Done ===")
             println("Please restart CyIME app to reload plugins")
@@ -41,18 +31,19 @@ tasks.register("clearPlugins", DefaultTask::class) {
 tasks.register("uninstallApp", DefaultTask::class) {
     group = "plugin-dev"
     description = "Completely uninstall CyIME app (clear all data)"
+    val workingDir = rootDir
 
     doLast {
         val packageName = "com.sss.cfime"
 
         println("=== Completely uninstalling CyIME app ===")
 
-        val devicesCheck = executeCommand("adb devices")
+        val devicesCheck = CyimeProcess.executeCommand(workingDir, "adb devices")
         if (!devicesCheck.contains("device")) {
             println("ERROR: No connected device detected")
         } else {
             println("Uninstalling $packageName...")
-            val result = executeCommand("adb uninstall $packageName")
+            val result = CyimeProcess.executeCommand(workingDir, "adb uninstall $packageName")
             println(result)
 
             println("=== Done ===")

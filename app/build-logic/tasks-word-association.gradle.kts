@@ -28,12 +28,16 @@ val prepareWordAssociations by tasks.registering {
     inputs.property("minWeight", wordAssociationMinWeight)
     inputs.property("top", wordAssociationTop)
     outputs.dir(wordAssociationRoot)
+    val outputRoot = wordAssociationRoot.get().asFile
+    val minWeight = wordAssociationMinWeight
+    val top = wordAssociationTop
+    val dictionariesDir = dictionaries.get().asFile
     doLast {
         fun han(text: String) = text.isNotEmpty() && text.all { it in '一'..'鿿' }
         val weights = HashMap<String, Int>(1 shl 21)
         for (name in listOf("base", "ext", "tencent", "others")) {
             var body = false
-            File(dictionaries.get().asFile, "$name.dict.yaml").forEachLine { line ->
+            File(dictionariesDir, "$name.dict.yaml").forEachLine { line ->
                 if (!body) { body = line.trim() == "..."; return@forEachLine }
                 if (line.startsWith("#") || line.isBlank()) return@forEachLine
                 val fields = line.split('\t')
@@ -58,7 +62,7 @@ val prepareWordAssociations by tasks.registering {
                 val head = word.substring(0, size)
                 if (head !in weights || (size == 2 && head in known)) continue
                 totals[head] = (totals[head] ?: 0L) + weight
-                if (weight >= wordAssociationMinWeight) rows.getOrPut(head) { mutableListOf() }.add(weight to word.substring(size))
+                if (weight >= minWeight) rows.getOrPut(head) { mutableListOf() }.add(weight to word.substring(size))
             }
         }
         // 同一批数据写两份：.gz 是退路和 Python 评估的数据源，.bin 是运行时直接读的那一份。
@@ -68,7 +72,7 @@ val prepareWordAssociations by tasks.registering {
         var candidates = 0
         for ((index, head) in heads.withIndex()) {
             val best = rows.getValue(head).sortedWith(compareBy<Pair<Int, String>>({ -it.first }, { it.second }))
-                .take(wordAssociationTop)
+                .take(top)
             bestRows.add(best)
             totalsByHead[index] = weights.getValue(head) + totals.getValue(head)
             candidates += best.size
@@ -101,14 +105,14 @@ val prepareWordAssociations by tasks.registering {
         // A changed dictionary layout (weights no longer read) would leave this nearly empty or several times larger.
         check(rows.size in 50_000..250_000 && candidates <= 500_000) { "Word continuations: ${rows.size} words, $candidates rows" }
         check(text.contains("\n厄尔尼诺\t现象\t")) { "Word continuations: 厄尔尼诺 -> 现象 is missing" }
-        val output = File(wordAssociationRoot.get().asFile.apply { mkdirs() }, "dict-words-v1.gz")
+        val output = File(outputRoot.apply { mkdirs() }, "dict-words-v1.gz")
         GZIPOutputStream(output.outputStream()).use { it.write(text.toString().toByteArray(Charsets.UTF_8)) }
 
         // 一个词可以从不打头成词，也不当谁的接续。词表本身就是上面那张表的输入，另存一份两字词名录
         // （LearningLexicon.DICTIONARY），切词和词内拆分只看它，不去猜接续片段是不是词。
         // 首个字相对「一」的偏移进高位，打包后的键在带符号 Int 序里仍然为正。
         val entries = weights.asSequence().filter { (word, weight) ->
-            word.length == 2 && weight >= wordAssociationMinWeight
+            word.length == 2 && weight >= minWeight
         }.map { (word, _) -> ((word[0] - '一') shl 16) or word[1].code }.sorted().toList()
         check(entries.isNotEmpty() && entries.size < 1_000_000)
         val lexicon = File(output.parentFile, "han-words-2-v1.bin")
@@ -136,7 +140,7 @@ val prepareWordAssociations by tasks.registering {
         scores.forEach { buffer.putFloat(it) }
         buffer.put(contextUtf8)
         buffer.put(textUtf8)
-        val binary = File(wordAssociationRoot.get().asFile, "dict-words-v1.bin")
+        val binary = File(outputRoot, "dict-words-v1.bin")
         binary.writeBytes(buffer.array())
 
         // 自检：按运行时的方式读回头部，数量对不上就让构建失败，不把坏文件发出去。

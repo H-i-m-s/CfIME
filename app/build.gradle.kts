@@ -92,10 +92,11 @@ val prepareTestAssets by tasks.registering(Sync::class) {
 // 获取 Git 提交哈希
 fun getGitHash(): String {
     return try {
-        val process = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
-            .directory(rootDir)
-            .start()
-        process.inputStream.bufferedReader().readText().trim()
+        providers.exec {
+            workingDir(rootDir)
+            commandLine("git", "rev-parse", "--short", "HEAD")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim()
     } catch (e: Exception) {
         "unknown"
     }

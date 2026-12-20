@@ -47,21 +47,6 @@ val radicalDictionaryFile = layout.buildDirectory.file("generated/radical-source
 val radicalFrequencyFile = file("src/main/assets/handwriting/hanzi_frequency.tsv")
 val radicalIndexBin = layout.buildDirectory.file("generated/chinese-assets/radical_index.bin")
 
-/** 两个 UTF-8 字节串的无符号逐字节比较；键表排序和自检用的是同一套规则。 */
-fun compareStringBytes(x: ByteArray, y: ByteArray): Int {
-    val shared = minOf(x.size, y.size)
-    var i = 0
-    while (i < shared) {
-        val diff = (x[i].toInt() and 0xFF) - (y[i].toInt() and 0xFF)
-        if (diff != 0) return diff
-        i++
-    }
-    return x.size - y.size
-}
-
-/** 码表里的一行：字、去掉单引号的部件码、权重，以及它在原文件里的行序（用于稳定排序的最后一个依据）。 */
-class RadicalRow(val text: String, val key: String, val weight: Int, val order: Int)
-
 val prepareRadicalIndex by tasks.registering {
     group = "build setup"
     description = "转换成拆字索引 radical_index.bin（字到部件码的紧凑二进制表，随 assets 打包）"
@@ -71,16 +56,34 @@ val prepareRadicalIndex by tasks.registering {
     // 生成规则改了就加一，让缓存失效。
     inputs.property("radicalIndexSchema", 1)
     outputs.file(radicalIndexBin)
+    val dictionaryFile = radicalDictionaryFile.get().asFile
+    val frequencyFile = radicalFrequencyFile
+    val outputFile = radicalIndexBin.get().asFile
     doLast {
-        val dictionary = radicalDictionaryFile.get().asFile
+        /** 两个 UTF-8 字节串的无符号逐字节比较；键表排序和自检用的是同一套规则。 */
+        fun compareStringBytes(x: ByteArray, y: ByteArray): Int {
+            val shared = minOf(x.size, y.size)
+            var i = 0
+            while (i < shared) {
+                val diff = (x[i].toInt() and 0xFF) - (y[i].toInt() and 0xFF)
+                if (diff != 0) return diff
+                i++
+            }
+            return x.size - y.size
+        }
+
+        /** 码表里的一行：字、去掉单引号的部件码、权重，以及它在原文件里的行序（用于稳定排序的最后一个依据）。 */
+        class RadicalRow(val text: String, val key: String, val weight: Int, val order: Int)
+
+        val dictionary = dictionaryFile
         check(dictionary.isFile) {
             "拆字码表缺失：${dictionary.path}，应由 prepareChineseDictionaries 下载解压生成"
         }
 
         // 字频只在同键同权重时决定先后，查不到的字按 0。
         val frequency = HashMap<String, Int>(1 shl 15)
-        check(radicalFrequencyFile.isFile) { "字频表缺失：${radicalFrequencyFile.path}" }
-        radicalFrequencyFile.forEachLine { line ->
+        check(frequencyFile.isFile) { "字频表缺失：${frequencyFile.path}" }
+        frequencyFile.forEachLine { line ->
             val tab = line.indexOf('\t')
             if (tab <= 0) return@forEachLine
             val count = line.substring(tab + 1).trim().toIntOrNull() ?: return@forEachLine
@@ -218,9 +221,8 @@ val prepareRadicalIndex by tasks.registering {
         for (key in keys) checkInPool("键 $key", key)
         for (entry in entries) checkInPool("字 ${entry.text}", entry.text)
 
-        val output = radicalIndexBin.get().asFile
-        output.parentFile.mkdirs()
-        output.writeBytes(buffer.array())
+        outputFile.parentFile.mkdirs()
+        outputFile.writeBytes(buffer.array())
     }
 }
 

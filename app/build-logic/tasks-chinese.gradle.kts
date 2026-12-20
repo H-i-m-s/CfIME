@@ -1,6 +1,7 @@
+import cyime.build.ChineseDictionaryText
+import cyime.build.CyimeDigest
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 // Pinned upstream dictionaries; local schema/filter adaptations are recorded below.
@@ -15,80 +16,16 @@ val radicalSourceRoot = layout.buildDirectory.dir("generated/radical-source")
 val chineseTopFiles = setOf("LICENSE", "README.md", "rime_ice.schema.yaml", "rime_ice.dict.yaml",
     "double_pinyin_flypy.schema.yaml", "melt_eng.schema.yaml", "melt_eng.dict.yaml",
     "radical_pinyin.dict.yaml", "symbols_v.yaml", "symbols_caps_v.yaml")
-fun chineseSha(file: File): String {
-    val md = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(65536)
-        while (true) { val n = input.read(buffer); if (n < 0) break; md.update(buffer, 0, n) }
-    }
-    return md.digest().joinToString("") { "%02x".format(it) }
-}
-/** cyime_english.dict.yaml: english.txt frequency order, rime-ice spellings for the rest (see the call site). */
-fun cyimeEnglishWords(englishTxt: List<String>, rimeIceLines: List<String>, contractionLines: List<String>,
-                      extraWords: List<String> = emptyList()): String {
-    val wordPattern = Regex("[A-Za-z][A-Za-z']*")
-    val literal = mutableListOf<String>()
-    var body = false
-    for (line in rimeIceLines) {
-        if (line.startsWith("---")) body = false
-        if (line.trim() == "...") { body = true; continue }
-        if (!body || line.startsWith("#")) continue
-        val fields = line.split('\t')
-        if (fields.size < 2) continue
-        val text = fields[0]
-        // Only literal spellings: Jan -> January and similar aliases are for Chinese mixed input.
-        if (text.length in 1..40 && wordPattern.matches(text) &&
-            fields[1].lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' } ==
-            text.lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' }) literal += text
-    }
-    val spelled = literal.toSet()
-    val rows = linkedMapOf<String, Int>()
-    fun add(text: String, weight: Int) {
-        val code = text.lowercase(java.util.Locale.ROOT)
-        for (c in listOf(code, code.replace("'", "")).distinct()) {
-            if (c.isEmpty() || c.first() !in 'a'..'z') continue
-            rows.merge(text + "\t" + c, weight, ::maxOf)
-        }
-    }
-    // english.txt spells contractions without the apostrophe (dont, im). As in the direct-input completions
-    // (EnglishContractionCompletion.kt) the contraction takes that rank; spellings that are words themselves
-    // (its, well, cant) keep it and the contraction follows right after.
-    val plainWords = setOf("its", "were", "well", "ill", "hell", "shell", "id", "wed", "shed", "lets", "cant", "wont")
-    val contractions = contractionLines.filter { it.isNotBlank() && !it.startsWith("#") }.map { it.trim().split(Regex("\\s+")) }
-        .filter { it.size >= 2 }.associate { it[0] to (it[1] to it.getOrNull(2)?.toIntOrNull()) }
-    fun contraction(form: String) = if (form.startsWith("i'")) "I" + form.drop(1) else form
-    val words = englishTxt.map { it.trim() }.filter { wordPattern.matches(it) }
-    val ranked = words.mapTo(mutableSetOf()) { it.lowercase(java.util.Locale.ROOT) }
-    for ((plain, entry) in contractions) {
-        val rank = entry.second
-        if (plain !in ranked && rank != null) add(contraction(entry.first), maxOf(1, 10000 - rank))
-    }
-    words.withIndex().forEach { (index, word) ->
-        val lower = word.lowercase(java.util.Locale.ROOT)
-        val weight = maxOf(1, 10000 - index)
-        contractions[lower]?.let { (form, _) ->
-            if (lower in plainWords) { add(lower, weight); add(contraction(form), maxOf(1, weight - 1)) }
-            else add(contraction(form), weight)
-            return@forEach
-        }
-        val text = when {
-            lower == "i" -> "I"
-            lower in spelled -> lower
-            else -> listOf(lower.replaceFirstChar { it.uppercaseChar() }, lower.uppercase(java.util.Locale.ROOT))
-                .firstOrNull { it in spelled } ?: lower
-        }
-        add(text, weight)
-    }
-    literal.forEach { add(it, 1) }
-    // Letters-only words of data/cyime_mixed_words.tsv (PPT, CyIME), as spelled there.
-    extraWords.forEach { add(it, 1) }
-    return "# Generated from bundled english.txt (order) and rime-ice en_dicts (spellings); licenses retained alongside sources.\n" +
-        "---\nname: cyime_english\nversion: \"1\"\nsort: by_weight\n...\n" +
-        rows.entries.joinToString("\n", postfix = "\n") { (key, weight) -> key + "\t" + weight }
-}
-
 val prepareChineseDictionaries by tasks.registering {
     group = "build setup"
+    val revision = chineseRevision
+    val archiveSha = chineseArchiveSha
+    val topFiles = chineseTopFiles
+    val chineseRootDir = chineseRoot.get().asFile
+    val radicalSourceRootDir = radicalSourceRoot.get().asFile
+    val rootDir = rootProject.projectDir
+    val appDir = projectDir
+    val offline = gradle.startParameter.isOffline
     inputs.property("revision", chineseRevision)
     inputs.property("sha256", chineseArchiveSha)
     inputs.property("files", chineseTopFiles)
@@ -197,29 +134,30 @@ val prepareChineseDictionaries by tasks.registering {
     outputs.dir(chineseRoot)
     outputs.dir(radicalSourceRoot)
     doLast {
-        val archive = File(rootProject.projectDir, ".gradle/chinese-data/$chineseRevision.zip")
-        if (!archive.isFile || chineseSha(archive) != chineseArchiveSha) {
-            check(!gradle.startParameter.isOffline) { "Run prepareChineseDictionaries once online." }
+        fun file(path: String): File = File(appDir, path)
+        val archive = File(rootDir, ".gradle/chinese-data/$revision.zip")
+        if (!archive.isFile || CyimeDigest.sha256(archive) != archiveSha) {
+            check(!offline) { "Run prepareChineseDictionaries once online." }
             archive.parentFile.mkdirs()
             val pending = File(archive.parentFile, "${archive.name}.download")
-            val connection = URI("https://codeload.github.com/iDvel/rime-ice/zip/$chineseRevision").toURL().openConnection() as HttpURLConnection
+            val connection = URI("https://codeload.github.com/iDvel/rime-ice/zip/$revision").toURL().openConnection() as HttpURLConnection
             connection.connectTimeout = 30000
             connection.readTimeout = 600000
             try {
                 check(connection.responseCode == 200)
                 connection.inputStream.use { i -> pending.outputStream().use { i.copyTo(it) } }
-                check(chineseSha(pending) == chineseArchiveSha) { "Chinese dictionary checksum mismatch" }
+                check(CyimeDigest.sha256(pending) == archiveSha) { "Chinese dictionary checksum mismatch" }
                 pending.copyTo(archive, overwrite = true)
             } finally { connection.disconnect(); pending.delete() }
         }
-        val root = chineseRoot.get().asFile.apply { mkdirs() }
+        val root = chineseRootDir.apply { mkdirs() }
         ZipFile(archive).use { zip ->
             zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
                 val relative = entry.name.substringAfter('/')
-                if (relative in chineseTopFiles || listOf("cn_dicts/", "en_dicts/", "lua/", "opencc/").any { relative.startsWith(it) }) {
+                if (relative in topFiles || listOf("cn_dicts/", "en_dicts/", "lua/", "opencc/").any { relative.startsWith(it) }) {
                     // 拆字码表分流：它只是 prepareRadicalIndex 的输入（转成 assets/radical_index.bin），
                     // Rime 那边已经不再加载，解到 build 下的 radical-source/ 而不是 assets 源目录，免得白背 2 MB。
-                    val targetRoot = if (relative == "radical_pinyin.dict.yaml") radicalSourceRoot.get().asFile else root
+                    val targetRoot = if (relative == "radical_pinyin.dict.yaml") radicalSourceRootDir else root
                     val target = File(targetRoot, relative)
                     check(target.canonicalPath.startsWith(targetRoot.canonicalPath + File.separator))
                     target.parentFile.mkdirs()
@@ -780,7 +718,7 @@ val prepareChineseDictionaries by tasks.registering {
         // capitalised form (i -> I, january -> January); every other literal rime-ice word (letters and
         // apostrophes only, no abbreviation aliases) follows at weight 1. Codes are lowercase; contractions
         // also get their code without the apostrophe (dont -> don't). Capitals are derived in the schema.
-        File(root, "cyime_english.dict.yaml").writeText(cyimeEnglishWords(
+        File(root, "cyime_english.dict.yaml").writeText(ChineseDictionaryText.cyimeEnglishWords(
             file("src/main/assets/english.txt").readLines(),
             listOf("en_ext", "en").flatMap { File(root, "en_dicts/$it.dict.yaml").readLines() },
             file("src/main/assets/english_contractions.txt").readLines(),

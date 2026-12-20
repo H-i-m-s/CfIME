@@ -1,24 +1,25 @@
 // Keep local engine changes reproducible without publishing commits to upstream submodules.
 val applyCyimeSourcePatches by tasks.registering {
     val patches = listOf(
-        "src/main/jni/librime" to "cyime-librime.patch",
-        "src/main/jni/librime-lua-deps" to "cyime-lua-android.patch",
-        "src/main/assets/rime" to "cyime-rime-schema.patch",
+        Triple("src/main/jni/librime", file("src/main/jni/librime"), rootProject.file("patches/cyime-librime.patch")),
+        Triple("src/main/jni/librime-lua-deps", file("src/main/jni/librime-lua-deps"), rootProject.file("patches/cyime-lua-android.patch")),
+        Triple("src/main/assets/rime", file("src/main/assets/rime"), rootProject.file("patches/cyime-rime-schema.patch")),
     )
     doLast {
-        for ((directory, name) in patches) {
-            val source = file(directory)
-            val patch = rootProject.file("patches/$name")
-            fun git(vararg args: String): Int = providers.exec {
-                workingDir(source)
-                commandLine("git", *args)
-                isIgnoreExitValue = true
-            }.result.get().exitValue
-            if (git("apply", "--reverse", "--check", patch.absolutePath) == 0) continue
-            check(git("apply", "--check", patch.absolutePath) == 0) {
-                "$name conflicts with $directory; preserve the local changes and resolve before building."
+        fun git(workDir: File, vararg args: String): Int {
+            val process = ProcessBuilder(listOf("git") + args)
+                .directory(workDir)
+                .redirectErrorStream(true)
+                .start()
+            process.inputStream.readBytes()
+            return process.waitFor()
+        }
+        for ((directory, source, patch) in patches) {
+            if (git(source, "apply", "--reverse", "--check", patch.absolutePath) == 0) continue
+            check(git(source, "apply", "--check", patch.absolutePath) == 0) {
+                "${patch.name} conflicts with $directory; preserve the local changes and resolve before building."
             }
-            check(git("apply", patch.absolutePath) == 0) { "Failed to apply $name" }
+            check(git(source, "apply", patch.absolutePath) == 0) { "Failed to apply ${patch.name}" }
         }
     }
 }

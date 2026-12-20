@@ -134,7 +134,6 @@ fun SmartPredictionSettingsContent(
         ) {
             item {
                 SettingsSection(title = "功能开关", content = {
-                    // 上游 1.16.8 把这几个开关抽成了 [PredictionSwitches]（只包启用联想那一个开关）。这里保留我们的整段：
                     // 除了启用联想，还有「候选按前文排序」「候选随选择调整」，都是我们这边加的开关。
                     Row(
                         modifier = Modifier.settingsSearchAnchor("启用智能联想")
@@ -520,25 +519,6 @@ fun SmartPredictionSettingsContent(
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun PredictionSwitches(chineseEnabled: Boolean, loading: Boolean, onChineseChange: (Boolean) -> Unit) {
-    SettingsSection(title = "功能开关") {
-        SettingsToggleItem(
-            icon = Icons.TwoTone.AutoAwesome,
-            title = "中文上屏联想",
-            subtitle = "上屏后提示常接的中文词语",
-            checked = chineseEnabled,
-            onCheckedChange = onChineseChange,
-            costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.PREDICTION,
-            // 模型加载中不能再拨：加载在后台线程里取消不掉，这时关掉，加载跑完模型又装回去，开关显示关、联想实际还开着。
-            enabled = !loading,
-        )
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        HorizontalDivider()
-        EnglishSuggestionToggles()
     }
 }
 

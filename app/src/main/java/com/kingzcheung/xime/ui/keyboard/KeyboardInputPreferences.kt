@@ -396,7 +396,7 @@ data class HandwritingPrefs(
     val formulaDelimiter: FormulaDelimiter = FormulaDelimiter.DOLLAR,
     /**
      * 键盘手写（默认关）：整个字母键盘都能写字，字母键照旧点按。
-     * 只在 26 键及其变体（[com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC]）且语言是中文、英文时启用，
+     * 只在 26 键及其变体且语言是中文、英文时启用，
      * 14 键、九键、注音、日语假名不出；和滑行输入互斥（见 KeyboardLayout）。
      */
     val keyboardHandwriting: Boolean = false,

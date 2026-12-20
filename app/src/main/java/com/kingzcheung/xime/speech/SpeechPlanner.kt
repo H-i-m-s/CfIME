@@ -84,7 +84,8 @@ internal object SpeechPlanner {
     /** 融合要用 SenseVoice 的每帧概率当声音证据。 */
     const val ACOUSTIC_SCORER = "sensevoice"
 
-    /** 模型目录里的 id → 调度表和判定模型里的名字；调度表不认识的模型返回 null。 */
+    /** 模型目录里的 id → 调度表和判定模型里的名字；调度表不认识的模型返回 null。
+     *  firered 登记在这里只为手动指定的小字与下载状态，speech-policy.json 没有它的实测数，plan 不会自动选它。 */
     fun policyId(catalogId: String?): String? = when (catalogId) {
         SpeechModelCatalog.PARAFORMER -> "paraformer"
         SpeechModelCatalog.ZIPFORMER -> "zipformer"
@@ -93,6 +94,7 @@ internal object SpeechPlanner {
         SpeechModelCatalog.QWEN3_ASR_06B -> "qwen3"
         SpeechModelCatalog.ZIPFORMER_JA -> "zipformer-ja-fp32"
         SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "zipformer-ja-int8"
+        SpeechModelCatalog.FIRERED_ASR2 -> "firered"
         else -> null
     }
 
@@ -248,7 +250,7 @@ internal object SpeechPlanner {
         fun name(m: String) = when (m) {
             "paraformer" -> "Paraformer"; "zipformer" -> "Zipformer 中文"; "sensevoice" -> "SenseVoice"
             "qwen3" -> "千问 0.6B"; "zipformer-ja-fp32" -> "日语 Zipformer 原版"; "zipformer-ja-int8" -> "日语 Zipformer 轻量"
-            "xasr" -> "X-ASR 整句"; "xstream" -> "X-ASR 流式"; "whisper-turbo" -> "Whisper turbo（显卡）"; else -> m
+            "xasr" -> "X-ASR 整句"; "xstream" -> "X-ASR 流式"; "whisper-turbo" -> "Whisper turbo（显卡）"; "firered" -> "FireRedASR2 方言增强"; else -> m
         }
         return (listOfNotNull(draft) + steps).joinToString(" → ", transform = ::name)
     }

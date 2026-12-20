@@ -49,7 +49,7 @@ class AsrModelManager(private val context: Context) {
                 language = when (info.id) {
                     SpeechModelCatalog.ZIPFORMER_JA, SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "ja"
                     SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.QWEN3_ASR_06B -> "auto"
-                    SpeechModelCatalog.PARAFORMER -> "zh-en"
+                    SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.FIRERED_ASR2 -> "zh-en"
                     else -> "zh"
                 },
                 size = version?.size ?: info.size,
@@ -58,6 +58,7 @@ class AsrModelManager(private val context: Context) {
                     SpeechModelCatalog.ZIPFORMER_JA, SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "offline-transducer"
                     SpeechModelCatalog.PARAFORMER -> "paraformer"
                     SpeechModelCatalog.SENSEVOICE -> "sensevoice"
+                    SpeechModelCatalog.FIRERED_ASR2 -> "firered_ctc"
                     SpeechModelCatalog.QWEN3_ASR_06B -> "qwen3-asr"
                     else -> "transducer"
                 },
@@ -135,7 +136,7 @@ class AsrModelManager(private val context: Context) {
         if (firstId != null) return Selection(mode,
             getAsrModels().first { it.id == firstId }, dir(firstId), dir(SpeechModelCatalog.SENSEVOICE), languageId)
         val info = getAsrModels().firstOrNull { it.id == mode } ?: error("不支持的语音模型：$mode")
-        return if (info.modelType == "sensevoice") Selection(mode, null, null, dir(mode), languageId)
+        return if (info.modelType == "sensevoice" || info.modelType == "firered_ctc") Selection(mode, null, null, dir(mode), languageId)
         else Selection(mode, info, dir(mode), null, languageId)
     }
 
@@ -222,10 +223,10 @@ class AsrModelManager(private val context: Context) {
     // 每个场景默认「自动」= 调度表；也可以指定一个组合（调度表的写法「初稿:第一步,第二步」，与 Windows 相同），指定了
     // 就照它用，不再按表改。没下载的模型开始说话时照常提示去下载。
 
-    /** 听写这种语言能手动选的组合：只列这个版本接得上的（流式 X-ASR 没接）。 */
+    /** 听写这种语言能手动选的组合：只列这个版本接得上的（流式 X-ASR 没接）。FireRedASR2 没有调度表实测数，只能在这里手动指定。 */
     internal fun dictationChoices(language: InputLanguage): List<String> = when (language) {
-        InputLanguage.CHINESE -> listOf("paraformer:sensevoice", "paraformer:sensevoice,xasr", "paraformer:", "zipformer:sensevoice", "zipformer:", ":sensevoice")
-        InputLanguage.ENGLISH -> listOf("paraformer:sensevoice", "paraformer:", ":sensevoice")
+        InputLanguage.CHINESE -> listOf("paraformer:sensevoice", "paraformer:sensevoice,xasr", "paraformer:", "zipformer:sensevoice", "zipformer:", ":sensevoice", ":firered")
+        InputLanguage.ENGLISH -> listOf("paraformer:sensevoice", "paraformer:", ":sensevoice", ":firered")
         InputLanguage.JAPANESE -> listOf("zipformer-ja-fp32:", "zipformer-ja-int8:", ":sensevoice")
         else -> emptyList()
     }
@@ -284,6 +285,7 @@ class AsrModelManager(private val context: Context) {
         SpeechModelCatalog.ZIPFORMER_TWO_PASS -> "zipformer:sensevoice"
         SpeechModelCatalog.ZIPFORMER -> "zipformer:"
         SpeechModelCatalog.SENSEVOICE -> ":sensevoice"
+        SpeechModelCatalog.FIRERED_ASR2 -> ":firered"
         SpeechModelCatalog.ZIPFORMER_JA -> "zipformer-ja-fp32:"
         SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "zipformer-ja-int8:"
         else -> null
@@ -298,7 +300,11 @@ class AsrModelManager(private val context: Context) {
             "zipformer" -> if (sense) SpeechModelCatalog.ZIPFORMER_TWO_PASS else SpeechModelCatalog.ZIPFORMER
             "zipformer-ja-fp32" -> SpeechModelCatalog.ZIPFORMER_JA
             "zipformer-ja-int8" -> SpeechModelCatalog.ZIPFORMER_JA_INT8
-            null -> if (sense) SpeechModelCatalog.SENSEVOICE else null
+            null -> when {
+                sense -> SpeechModelCatalog.SENSEVOICE
+                steps.firstOrNull() == "firered" -> SpeechModelCatalog.FIRERED_ASR2
+                else -> null
+            }
             else -> null
         }
     }
@@ -306,7 +312,7 @@ class AsrModelManager(private val context: Context) {
     /** 本机已下载完整的模型（调度表里的名字）。 */
     private fun plannedInstalled(): Set<String> = buildSet {
         for (id in listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.SENSEVOICE,
-                SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA))
+                SpeechModelCatalog.FIRERED_ASR2, SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA))
             if (runCatching { selection(id).ready }.getOrDefault(false)) SpeechPlanner.policyId(id)?.let(::add)
         if (runCatching { isXasrReady() }.getOrDefault(false)) add("xasr")
         if (runCatching { isQwen3Ready() }.getOrDefault(false)) add("qwen3")

@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
  * - `languages: any`：录音语言（zh/en/ja）交给插件，不再只限中文；
  * - `keepsPunctuation: true`：插件给的最终结果自带标点（跟随「自动加标点」和逐项开关）；
  * - `inputMode: batch`（录完整段上传）：收尾等 30 秒；停止时插件报错，就把这段录音交给本地模型
- *   识别，并用 [onNotice] 在键盘上说明，不会无声无息地结束。本地也不行才报错。
+ *   识别，并用 [onNotice] 在键盘上说明，不会无声无息地结束。本地也不行才报错；
+ *   误触秒松、没人说话（本地也认不出字）时静默结束，不报错。
  * - 流式插件说话途中报错（连不上、半路断线）：宿主不取消这次输入，整段录音照收，
  *   松手时交给本地模型。
  */
@@ -200,12 +201,8 @@ class PluginAsrBackendAdapter(
             sessionFailure = null
             // 插件可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
             partialResultCallback?.invoke("")
-            if (recognizeLocally(pcm)) {
-                onNotice("$pluginName 没有返回结果（$lateFailure），这次已改用本地模型")
-            } else {
-                errorCallback?.invoke("$pluginName：$lateFailure；本地模型也没能识别")
-                stateCallback?.invoke(RecognitionState.ERROR)
-            }
+            fallbackOrReportError(lateFailure, pcm,
+                notice = "$pluginName 没有返回结果（$lateFailure），这次已改用本地模型")
             return
         }
         // 收尾阶段才失败的（midSession 为空）：在线这条路已经放弃，这一段改由本地模型认。
@@ -213,22 +210,18 @@ class PluginAsrBackendAdapter(
         degraded = true
         // 流式插件失败前可能已经把它给的临时文字显示在屏幕上，先清掉，免得本地结果与旧字并排。
         if (midSession != null) partialResultCallback?.invoke("")
-        if (recognizeLocally(pcm)) {
-            // 说话途中就报错的（midSession）：提示在报错那一刻已经弹过，这里不再重复。
-            // 只有收尾阶段才报错的才需要补一句，用户此前什么都不知道。
-            if (midSession == null) onNotice("$pluginName 没识别出来（$failure），这次已改用本地模型")
-        } else {
-            errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
-            stateCallback?.invoke(RecognitionState.ERROR)
-        }
+        // 说话途中就报错的（midSession）：提示在报错那一刻已经弹过，这里不再重复。
+        // 只有收尾阶段才报错的才需要补一句，用户此前什么都不知道。
+        fallbackOrReportError(failure, pcm,
+            notice = if (midSession == null) "$pluginName 没识别出来（$failure），这次已改用本地模型" else null)
     }
 
     /**
      * 插件废了：立刻在后台把本地模型加载起来。用户还在说话，这段时间正好够一次冷加载，
-     * 松手时 [recognizeLocally] 只需要跑识别本身。
+     * 松手时 [runLocalSpeechFallback] 只需要跑识别本身。
      *
      * 本地后端是单例（AsrSupport 缓存同一个实例），initialize 带锁：
-     * 预热没跑完时 recognizeLocally 里的 initialize 会等它，不会加载两次。
+     * 预热没跑完时兜底识别里的 initialize 会等它，不会加载两次。
      */
     private fun startLocalWarmup() {
         synchronized(this) {
@@ -236,7 +229,7 @@ class PluginAsrBackendAdapter(
             localWarmupStarted = true
         }
         val local = runCatching { localFallback() }.getOrNull() ?: return
-        // 预热的回调一律丢弃：这一段的结果由 recognizeLocally 统一交付，不能抢先上屏。
+        // 预热的回调一律丢弃：这一段的结果由 [fallbackOrReportError] 统一交付，不能抢先上屏。
         runCatching {
             local.setCallbacks(onResult = {}, onPartialResult = null, onStateChange = {}, onError = {})
         }
@@ -251,38 +244,31 @@ class PluginAsrBackendAdapter(
     private val resultWaitMs: Long
         get() = if (capabilities.isBatch) (finishTimeoutMs - 1_000L).coerceAtLeast(3_000L) else 3_000L
 
-    /** 把这段录音交给本地模型识别；本地也不可用时返回 false。 */
-    private fun recognizeLocally(pcm: ByteArray): Boolean {
-        if (pcm.isEmpty()) {
-            FileLogger.w(TAG, "local fallback skipped: no audio captured")
-            return false
-        }
-        val local = runCatching { localFallback() }.getOrNull()
-        if (local == null) {
-            FileLogger.w(TAG, "local fallback unavailable: no local backend")
-            return false
-        }
-        return try {
-            var text: String? = null
-            local.setCallbacks(onResult = { text = (text.orEmpty() + it) }, onPartialResult = null,
-                onStateChange = {}, onError = {})
-            if (!local.initialize(language) || !local.start(language)) {
-                FileLogger.w(TAG, "local fallback failed: local model not ready, language=${language.id}")
-                return false
+    /**
+     * 插件废了：这段录音交给本地模型补识别（[runLocalSpeechFallback]）。
+     * - 认出了字：上屏并提示（[notice] 为空时不重复提示：说话途中已提示过）；
+     * - 没人说话（误触秒松、纯静音）：静默结束，不误报；
+     * - 确实说了话或本地模型不可用：把失败报给宿主。
+     */
+    private fun fallbackOrReportError(failure: String, pcm: ByteArray, notice: String?) {
+        when (val fallback = runLocalSpeechFallback(pcm, language, localFallback)) {
+            is LocalFallbackResult.Recognized -> {
+                keepsPunctuation = false
+                resultCallback?.invoke(fallback.text)
+                stateCallback?.invoke(RecognitionState.IDLE)
+                if (notice != null) onNotice(notice)
+                // 只记长度：用户说的话不进日志。
+                FileLogger.w(TAG, "local fallback ok: chars=${fallback.text.length}, audioBytes=${pcm.size}")
             }
-            feedPcmInChunks(pcm) { local.processAudioChunk(it) }
-            local.stop()
-            keepsPunctuation = false
-            resultCallback?.invoke(text.orEmpty())
-            stateCallback?.invoke(RecognitionState.IDLE)
-            // 只记长度：用户说的话不进日志。
-            FileLogger.w(TAG, "local fallback ok: chars=${text.orEmpty().length}, audioBytes=${pcm.size}")
-            true
-        } catch (error: Exception) {
-            FileLogger.w(TAG, "local fallback failed: ${error.message}")
-            false
-        } finally {
-            runCatching { local.release() }
+            LocalFallbackResult.SilentEmpty -> {
+                stateCallback?.invoke(RecognitionState.IDLE)
+                FileLogger.w(TAG, "local fallback silent: audioBytes=${pcm.size}")
+            }
+            LocalFallbackResult.Unavailable -> {
+                errorCallback?.invoke("$pluginName：$failure；本地模型也没能识别")
+                stateCallback?.invoke(RecognitionState.ERROR)
+                FileLogger.w(TAG, "local fallback failed: audioBytes=${pcm.size}")
+            }
         }
     }
 

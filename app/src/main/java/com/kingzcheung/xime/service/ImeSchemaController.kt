@@ -706,6 +706,8 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             "undo", "redo" -> editCursor { service.sendUndoShortcut(it, redo = action == "redo") }
             // Ctrl+回车：发送（见 EnterKeyAction.ctrlEnter）。
             "send" -> editCursor { service.keyRouter.performIdleEnter(it, ctrl = true) }
+            // 语音松手发送：只发一次「发送」动作，不做延迟补发，免得一句话发两遍。
+            "voice_send" -> editCursor { service.keyRouter.performIdleEnter(it, ctrl = true, allowDelayedFallback = false) }
             // Shift+回车：换行，不管应用把回车设成什么（见 EnterKeyAction.shiftEnter）。
             "newline" -> editCursor { service.keyRouter.performIdleEnter(it, shift = true) }
             "select_all" -> editCursor { selectAllGuard.selectAll(it) }

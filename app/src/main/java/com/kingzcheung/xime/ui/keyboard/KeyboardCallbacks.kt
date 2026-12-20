@@ -8,7 +8,7 @@ import com.kingzcheung.xime.viewmodel.SchemaSwitchUiState
 /**
  * 键盘的全部回调。
  *
- * 176 个回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
+ * 回调按界面区域分在十个分组里，本类持有十个分组引用，并在下面露同名的平接口：
  * 调用方照旧写 `callbacks.onXxx`，不必知道分组怎么分。
  *
  * 不可变的回调在构造时从分组里取过来存成字段（分组里的都是 val，取值一次与每次转发等价），
@@ -155,8 +155,12 @@ class KeyboardCallbacks(
     val onCommitImage: ((String) -> Unit)? = core.onCommitImage
     val onVoiceModeChange: ((Boolean) -> Unit)? = inputMode.onVoiceModeChange
     val onVoiceStickyToggle: (() -> Unit)? = inputMode.onVoiceStickyToggle
+    val onVoiceHoldStart: (() -> Unit)? = inputMode.onVoiceHoldStart
     val onVoiceHoldEnd: (() -> Unit)? = inputMode.onVoiceHoldEnd
+    val onVoiceHoldEndAutoSend: ((Boolean) -> Unit)? = inputMode.onVoiceHoldEndAutoSend
     val onVoiceHoldCancel: (() -> Unit)? = inputMode.onVoiceHoldCancel
+    val onVoiceNormalLock: (() -> Unit)? = inputMode.onVoiceNormalLock
+    val onVoiceContinuousLock: (() -> Unit)? = inputMode.onVoiceContinuousLock
     val onPageDown: (() -> Unit)? = core.onPageDown
     val onPageUp: (() -> Unit)? = core.onPageUp
     val onCursorMove: ((Int) -> Unit)? = core.onCursorMove
@@ -188,6 +192,9 @@ class KeyboardCallbacks(
     val onFloatingKeyboardDragEnd: (() -> Unit)? = floating.onFloatingKeyboardDragEnd
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = floating.onFloatingKeyboardRotate
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = floating.onFloatingKeyboardResize
+    val onFloatingVoicePadChange: ((Boolean) -> Unit)? = floating.onFloatingVoicePadChange
+    val onFloatingVoicePadContinuousToggle: (() -> Unit)? = floating.onFloatingVoicePadContinuousToggle
+    val onFloatingVoicePadTouchRegionsChanged: ((List<android.graphics.Rect>) -> Unit)? = floating.onFloatingVoicePadTouchRegionsChanged
     val onOneHandedToggle: (() -> Unit)? = floating.onOneHandedToggle
     val onOneHandedSwitchSide: (() -> Unit)? = floating.onOneHandedSwitchSide
     val onOneHandedExpand: (() -> Unit)? = floating.onOneHandedExpand
@@ -231,6 +238,7 @@ class KeyboardCallbacks(
     val startDeleteHold: (() -> DeleteHoldSession)? = core.startDeleteHold
     val onUndoForget: (() -> Unit)? = core.onUndoForget
     val onDismissForgetUndo: (() -> Unit)? = core.onDismissForgetUndo
+    val onDismissVoiceNotice: (() -> Unit)? = core.onDismissVoiceNotice
     val onTypoReport: (() -> Unit)? = system.onTypoReport
     val onFeedbackLog: (() -> Unit)? = system.onFeedbackLog
     val onCancelSchemePreparing: (() -> Unit)? = system.onCancelSchemePreparing
@@ -302,7 +310,9 @@ data class CoreCallbacks(
     /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
     val onUndoForget: (() -> Unit)? = null,
     /** 左右滑走「已忘记…」那一行：只收起提示（和 3 秒到时、按键收起同一条路），词库结果不动。 */
-    val onDismissForgetUndo: (() -> Unit)? = null
+    val onDismissForgetUndo: (() -> Unit)? = null,
+    /** 左右滑走顶部语音提示条：只收起提示。 */
+    val onDismissVoiceNotice: (() -> Unit)? = null
 )
 
 /** 滑行（九键、中文 26 键、拆字、英文）（15 个）。 */
@@ -579,7 +589,7 @@ data class ToolPanelCallbacks(
     val onAddPersonalKaomoji: (() -> Unit)? = null
 )
 
-/** 语音、手写、拆字、日文假名（8 个）。 */
+/** 语音、手写、拆字、日文假名（12 个）。 */
 data class InputModeCallbacks(
     val onHandwritingExpand: ((Boolean) -> Unit)? = null,
     val onHandwritingToggle: (() -> Unit)? = null,
@@ -587,13 +597,21 @@ data class InputModeCallbacks(
     val onRadicalLookupToggle: (() -> Unit)? = null,
     val onVoiceModeChange: ((Boolean) -> Unit)? = null,
     val onVoiceStickyToggle: (() -> Unit)? = null,
+    /** 按住说话开始（空格长按 / 悬浮语音小键盘按住）：当次为普通语音，不续听。 */
+    val onVoiceHoldStart: (() -> Unit)? = null,
     val onVoiceHoldEnd: (() -> Unit)? = null,
+    /** 按住说话松手：按是否自动发送结束会话。 */
+    val onVoiceHoldEndAutoSend: ((Boolean) -> Unit)? = null,
     val onVoiceHoldCancel: (() -> Unit)? = null,
+    /** 长按左锁：这一轮按普通语音走，不连续续听（不改设置里的连续语音开关）。 */
+    val onVoiceNormalLock: (() -> Unit)? = null,
+    /** 长按右锁：这一轮按连续语音走（不改设置里的连续语音开关）。 */
+    val onVoiceContinuousLock: (() -> Unit)? = null,
     /** 假名按序进入 Rime；变音仅修改仍在组合中的末尾编码。 */
     val onJapaneseKanaAction: ((JapaneseKanaAction) -> Unit)? = null
 )
 
-/** 悬浮键盘（9 个）。 */
+/** 悬浮键盘与悬浮语音小键盘（12 个）。 */
 data class FloatingCallbacks(
     val onKeyboardResize: (() -> Unit)? = null,
     val onFloatingModeChange: ((Boolean) -> Unit)? = null,
@@ -603,6 +621,12 @@ data class FloatingCallbacks(
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = null,
     /** 普通悬浮态拖四角角标松手：保存新的悬浮宽高与位置（不经过调节界面）。 */
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = null,
+    /** 进入/退出悬浮语音小键盘（语音条 / 单钮球）。 */
+    val onFloatingVoicePadChange: ((Boolean) -> Unit)? = null,
+    /** 悬浮语音小键盘上切换连续语音（未在听时开麦，在听时收尾）。 */
+    val onFloatingVoicePadContinuousToggle: (() -> Unit)? = null,
+    /** 悬浮语音小键盘上报当前可触摸矩形（窗口坐标），宿主并进触摸区。 */
+    val onFloatingVoicePadTouchRegionsChanged: ((List<android.graphics.Rect>) -> Unit)? = null,
     val onOneHandedToggle: (() -> Unit)? = null,
     val onOneHandedSwitchSide: (() -> Unit)? = null,
     val onOneHandedExpand: (() -> Unit)? = null

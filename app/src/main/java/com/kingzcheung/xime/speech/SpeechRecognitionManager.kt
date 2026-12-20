@@ -39,6 +39,19 @@ class SpeechRecognitionManager(
     companion object {
         private const val TAG = "SpeechRecognitionManager"
         private const val SAMPLE_RATE = 16000
+        private val spectrumConsumers = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 可见频谱面板（语音键盘波形、悬浮语音小键盘频谱）挂载/卸载时登记；无消费者时跳过每块频谱分析。 */
+        fun acquireSpectrumConsumer() {
+            spectrumConsumers.incrementAndGet()
+        }
+
+        fun releaseSpectrumConsumer() {
+            spectrumConsumers.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        }
+
+        internal fun hasSpectrumConsumer(): Boolean = spectrumConsumers.get() > 0
+
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         private const val BUFFER_SIZE_SECONDS = 0.1f
@@ -899,13 +912,15 @@ class SpeechRecognitionManager(
                             val abs = if (s < 0) -s else s
                             if (abs > peak) peak = abs
                         }
-                        // 归一化振幅（0~1）与频段频谱，驱动频谱可视化
+                        // 归一化振幅（0~1）与按需频段频谱：仅存在可见频谱消费者时才做频谱分析，只显示音量的地方零频谱开销。
                         val normalized = (peak / 32768f).coerceIn(0f, 1f)
-                        val spectrum = spectrumAnalyzer.analyze(buffer, nread)
+                        val spectrum = if (spectrumCallback != null && hasSpectrumConsumer()) {
+                            spectrumAnalyzer.analyze(buffer, nread)
+                        } else null
                         mainHandler.post {
                             if (!released && session == sessionId) {
                                 amplitudeCallback?.invoke(normalized)
-                                spectrumCallback?.invoke(spectrum)
+                                if (spectrum != null) spectrumCallback?.invoke(spectrum)
                             }
                         }
                         val chunk = CapturedAudio(byteBuffer.copyOf(nread * 2), requestedLanguage)

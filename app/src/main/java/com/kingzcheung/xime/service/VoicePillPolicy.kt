@@ -45,9 +45,12 @@ internal enum class VoiceSessionEnd {
 internal fun voiceKeepsListeningAfter(end: VoiceSessionEnd): Boolean =
     end == VoiceSessionEnd.COLLAPSE_BUTTON
 
-/** 听写中输入框从有字变成空（读不到时不算）。 */
-internal fun voiceFieldCleared(hadText: Boolean, textNow: CharSequence?): Boolean =
-    hadText && textNow != null && textNow.isEmpty()
+/** 听写中输入框从有字变成空（读不到时不算）；若本次清空由键盘自身清空/退格发起，不误判为点发送。 */
+internal fun voiceFieldCleared(
+    hadText: Boolean,
+    textNow: CharSequence?,
+    suppressedByKeyboardDeletion: Boolean = false,
+): Boolean = !suppressedByKeyboardDeletion && hadText && textNow != null && textNow.isEmpty()
 
 /** 开车连续语音的记号：哪个应用里的悬浮条听写被打断、什么时候（elapsedRealtime）。 */
 internal data class VoicePillResumeMark(val packageName: String, val atMs: Long)
@@ -60,10 +63,22 @@ internal fun voicePillResumeArmsAfter(end: VoiceSessionEnd, pillByUser: Boolean,
     enabled && pillByUser && (end == VoiceSessionEnd.FIELD_CLEARED || end == VoiceSessionEnd.FOCUS_LEAVES ||
         end == VoiceSessionEnd.FOCUS_TO_OTHER_FIELD)
 
-/** 回到输入框时是否自动续听：同一个应用、还在有效期内。 */
-internal fun voicePillResumeApplies(mark: VoicePillResumeMark?, packageName: String?, nowMs: Long): Boolean =
-    mark != null && packageName != null && mark.packageName == packageName &&
+/**
+ * 回到输入框时是否自动续听：
+ * - 默认模式：同一个应用、且在 [VOICE_PILL_RESUME_WINDOW_MS] 内有效；
+ * - [unlimited] 为 true 时：不限 10 分钟与同一应用，锁屏解锁或跨应用唤起键盘仍自动续听（直至手动停麦）。
+ */
+internal fun voicePillResumeApplies(
+    mark: VoicePillResumeMark?,
+    packageName: String?,
+    nowMs: Long,
+    unlimited: Boolean = false,
+): Boolean {
+    if (mark == null || packageName.isNullOrEmpty()) return false
+    if (unlimited) return true
+    return mark.packageName == packageName &&
         nowMs - mark.atMs in 0..VOICE_PILL_RESUME_WINDOW_MS
+}
 
 /** 同一个输入框：应用包名 + 输入框编号。聊天应用里不同会话常共用一个编号，只认焦点没离开过的那一次。 */
 internal data class VoiceFieldKey(val packageName: String, val fieldId: Int)
@@ -91,6 +106,24 @@ internal fun voicePillResumeOnStart(restarting: Boolean, last: VoiceFieldKey?, c
 /** 输入框本身是否允许自动开麦：密码等敏感框、不许语音的框、通话中都不开。 */
 internal fun voicePillResumeFieldAllows(sensitive: Boolean, locksNativeInput: Boolean, inCall: Boolean, hasMicPermission: Boolean): Boolean =
     !sensitive && !locksNativeInput && !inCall && hasMicPermission
+
+/** 微信听筒播完语音消息后音频模式可能短暂滞留在通信态，续听时最多做有限次短延迟复查。 */
+internal const val VOICE_PILL_AUDIO_MODE_RETRY_MAX = 2
+internal const val VOICE_PILL_AUDIO_MODE_RETRY_DELAY_MS = 700L
+
+/** 仅当其它条件全部满足、唯独音频通道仍停在通信态且未超次时，才安排短暂复查。 */
+internal fun voicePillShouldRetryForAudioMode(
+    sensitive: Boolean,
+    locksNativeInput: Boolean,
+    inCommunicationMode: Boolean,
+    hasMicPermission: Boolean,
+    retriesUsed: Int,
+): Boolean = !sensitive && !locksNativeInput && inCommunicationMode && hasMicPermission &&
+    retriesUsed < VOICE_PILL_AUDIO_MODE_RETRY_MAX
+
+/** 打断时用于续听标记的应用包名：优先取本次语音启动时记下的包名，再兜底当前输入框包名。 */
+internal fun resolveVoicePillInterruptPackage(sessionPackage: String?, currentEditorPackage: String?): String? =
+    sessionPackage?.takeIf { it.isNotEmpty() } ?: currentEditorPackage?.takeIf { it.isNotEmpty() }
 
 /**
  * 宿主在听写中重启了同一个输入框（B 站评论框写满一行时重设文字，光标被放回开头）后，听写接着写的位置；

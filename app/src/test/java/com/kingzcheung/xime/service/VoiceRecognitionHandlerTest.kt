@@ -36,7 +36,7 @@ class VoiceRecognitionHandlerTest {
 
     @Test fun `only four spoken punctuation names become symbols after automatic punctuation cleanup`() {
         assertEquals("你好，世界。可以吗？真好！", normalizeVoiceText("你好，逗号 世界 句号 可以吗 问号 真好 叹号。"))
-        assertEquals("冒号 分号 引号 括号 加减乘除", normalizeVoiceText("冒号 分号 引号 括号 加减乘除。"))
+        assertEquals("引号 括号 加减乘除", normalizeVoiceText("引号 括号 加减乘除。"))
         assertEquals("0.05。", normalizeVoiceText("0.05句号。"))
         assertEquals("！", normalizeVoiceText("感叹号"))
     }

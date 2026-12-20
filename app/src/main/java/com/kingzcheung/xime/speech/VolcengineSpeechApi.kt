@@ -136,6 +136,8 @@ internal object VolcengineSpeechApi {
         val endWindowSizeMs: Int? = null,
         val hotwords: List<String> = emptyList(),
         val dialogContext: String = "",
+        /** 首帧里的 user.uid：这台设备的匿名标识，不填就用原来的固定值。 */
+        val userId: String = "cyime",
     )
 
     /**
@@ -147,6 +149,7 @@ internal object VolcengineSpeechApi {
         enableDdc: Boolean = true,
         hotwords: List<String> = emptyList(),
         dialogContext: String = "",
+        userId: String = "cyime",
     ): RequestOptions {
         val flash = isFlash(url)
         val asyncStream = isAsyncStream(url)
@@ -158,6 +161,7 @@ internal object VolcengineSpeechApi {
             endWindowSizeMs = if (asyncStream) DEFAULT_END_WINDOW_SIZE_MS else null,
             hotwords = if (!flash && official) hotwords else emptyList(),
             dialogContext = if (!flash && official) dialogContext else "",
+            userId = userId,
         )
     }
 
@@ -182,7 +186,7 @@ internal object VolcengineSpeechApi {
         if (context.length() > 0) request.put("corpus", JSONObject().put("context", context.toString()))
 
         return JSONObject()
-            .put("user", JSONObject().put("uid", "cyime"))
+            .put("user", JSONObject().put("uid", options.userId.ifBlank { "cyime" }))
             .put("audio", JSONObject().put("format", "pcm").put("codec", "raw").put("rate", SAMPLE_RATE)
                 .put("bits", 16).put("channel", 1))
             .put("request", request)

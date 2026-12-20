@@ -159,7 +159,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * Shift+回车换行，Ctrl+回车发送。换行直接上屏 "\n"，不发模拟回车键，聊天软件不会把它当实体键盘的回车发出去（用户 11-03）。
      */
     internal fun performIdleEnter(connection: android.view.inputmethod.InputConnection? = service.currentInputConnection,
-        ctrl: Boolean = false, shift: Boolean = false) {
+        ctrl: Boolean = false, shift: Boolean = false, allowDelayedFallback: Boolean = true) {
         val ic = connection ?: return
         val info = service.currentInputEditorInfo
         val options = info?.imeOptions ?: 0
@@ -172,7 +172,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 hint = info?.hintText)
         }
         // Ctrl+回车在没声明动作的框里执行「发送」；有的应用不理这个动作，见 [sendWithFallback]。
-        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND))
+        // 语音自动发送（allowDelayedFallback = false）不做延迟补发，避免一句话发两遍。
+        if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND) &&
+            allowDelayedFallback)
             return sendWithFallback(ic, info?.packageName)
         // 数字后面刚上的半角 . , :（[DigitSeparatorGuess]）：回车换行、发送前按句末标点改成 。，：（「价格是5。」）。
         service.digitSeparatorGuess.beforeEnter(ic, newline = plan == EnterKeyAction.Newline,
@@ -247,6 +249,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             key == "enter" -> withEditor { performIdleEnter() }
             key == "clear_all" -> withEditor {
+                service.noteKeyboardVoiceDeletion()
                 // Never read or retain a password in the clear/undo buffer.
                 service.lastClearedText = ""
                 service.lastClearedComposition = null
@@ -801,7 +804,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun retryRejectedCommit() {
-        val pending = pendingCandidateCommit ?: return
+        val pending = pendingCandidateCommit
+        if (pending == null) {
+            service.retryUncommittedVoiceFinal()
+            return
+        }
         if (!service.inputReadiness.accepts(pending.owner.admission) ||
             service.uiState.value.inputSessionId != pending.owner.editor) {
             discardPendingCandidateCommit()
@@ -815,7 +822,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun cancelRejectedCommit() {
-        val pending = pendingCandidateCommit ?: return
+        val pending = pendingCandidateCommit
+        if (pending == null) {
+            service.cancelUncommittedVoiceFinal()
+            return
+        }
         if (!service.inputReadiness.accepts(pending.owner.admission) ||
             service.uiState.value.inputSessionId != pending.owner.editor) {
             discardPendingCandidateCommit()
@@ -2412,6 +2423,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             service.lastClearedDocument = null
                             rejected = rejectedCommitBefore(clearing = true)
                             service.editorConnection()?.let { ic ->
+                                service.noteKeyboardVoiceDeletion()
                                 if (!service.uiState.value.inputTarget.isInternal) service.endComposingInputBox()
                                 val limit = XimeInputMethodService.SAFE_TEXT_LIMIT
                                 val document = ic.readDocumentForClear(limit) ?: return@let
@@ -3761,6 +3773,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.predictionManager.invalidatePendingPredictions()
                 service.candidateState.value = CandidateState()
                 directDigitOfferPending = false
+                service.noteKeyboardVoiceDeletion()
                 service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
             return
@@ -3850,6 +3863,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (newPending.isNotEmpty()) {
                     val next = withEditor {
                         if (owner != service.uiState.value.inputSessionId) return@withEditor null
+                        service.noteKeyboardVoiceDeletion()
                         service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                         val updated = service.candidateState.value.copy(
                             pendingEnglishText = newPending,
@@ -3871,6 +3885,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         englishCompletionSequence.incrementAndGet()
                         englishCompletionPending = null
                         englishCompletionCache.clear()
+                        service.noteKeyboardVoiceDeletion()
                         service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                         service.candidateState.value = service.candidateState.value.copy(
                             pendingEnglishText = "",

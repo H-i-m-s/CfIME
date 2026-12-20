@@ -178,6 +178,8 @@ object SettingsPreferences {
     const val KEY_STT_CORRECTIONS = "stt_corrections"
     const val KEY_STT_CORRECTIONS_TEXT = "stt_corrections_text"
     const val KEY_STT_PILL_RESUME = "stt_pill_resume"
+    const val KEY_STT_PILL_RESUME_UNLIMITED = "stt_pill_resume_unlimited"
+    private const val KEY_STT_PILL_RESUME_PERSISTED_ARMED = "stt_pill_resume_persisted_armed"
     const val KEY_STT_REMOTE_TYPING = "stt_remote_typing"
     const val KEY_STT_OTHER_AUDIO = "stt_other_audio"
     private const val KEY_STT_MUSIC_MUTED_BY_VOICE = "stt_music_muted_by_voice"
@@ -1695,7 +1697,29 @@ object SettingsPreferences {
     }
 
     fun setSttPillResume(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME, enabled).apply()
+        val editor = getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME, enabled)
+        if (!enabled) editor.putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+        editor.apply()
+    }
+
+    /** 连续语音不限时长/锁屏/跨应用持续保持（直到手动点停麦）。默认关。 */
+    fun isSttPillResumeUnlimited(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_UNLIMITED, false)
+    }
+
+    fun setSttPillResumeUnlimited(context: Context, enabled: Boolean) {
+        val editor = getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME_UNLIMITED, enabled)
+        if (!enabled) editor.putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+        editor.apply()
+    }
+
+    /** 持久化记录连续语音是否处于待续听状态，防止长时间息屏后系统杀后台重启输入法导致状态丢失。 */
+    fun isSttPillResumePersistedArmed(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+    }
+
+    fun setSttPillResumePersistedArmed(context: Context, armed: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, armed).apply()
     }
 
     /**

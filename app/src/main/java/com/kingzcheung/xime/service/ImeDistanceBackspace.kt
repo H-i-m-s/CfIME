@@ -96,7 +96,10 @@ internal class ImeDistanceBackspace(private val service: XimeInputMethodService,
                     if (!current() || cs.isComposing || cs.inputText.isNotEmpty() || cs.preeditText.isNotEmpty() ||
                         service.editorConnection() !== ic || !text.move(count)) { invalid = true; return@withContext }
                     // 松手后用撤回手势（同上滑清空后的下滑撤回）放回这次滑掉的字；滑回原处就没有可撤回的。
-                    if (text.hasRemoved) service.lastSwipeDelete = this@ImeDistanceBackspace
+                    if (text.hasRemoved) {
+                        service.noteKeyboardVoiceDeletion()
+                        service.lastSwipeDelete = this@ImeDistanceBackspace
+                    }
                     else if (service.lastSwipeDelete === this@ImeDistanceBackspace) service.lastSwipeDelete = null
                     // Text before the caret is untouched: keep prediction, association and English state.
                     // 键盘自己的输入框不进联想上下文（和在里面上屏一样）。

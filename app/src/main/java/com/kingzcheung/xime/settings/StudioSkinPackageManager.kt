@@ -37,7 +37,8 @@ import java.util.zip.ZipOutputStream
  *   （Cf 没有深色独立背景图，深浅共用主图）；
  * - `preeditStyle`：Cj 取 `docked` / `bubble` / `line`，Cf 取 `bubble` / `line` / `block` / `strip`，导入导出按
  *   [StudioSkinPackageManager.importedPreeditStyle] / [StudioSkinPackageManager.exportedPreeditStyle] 互转；
- * - `visualStyle`：Cj 只认 `ORIGINAL` / `NEON`，Cf 还有 `FACET`（以及已不提供的 `GLASS`），导出时降级成 `ORIGINAL`。
+ * - `visualStyle`：导出写 Cf 当前真实的样式名（ORIGINAL / NEON / GLASS / FACET，已废弃的 FROST 归 ORIGINAL）；
+ *   Cj 只认 ORIGINAL / NEON，读到 FACET / GLASS 会走它自己的回退路径，同一台 Cf 设备导出再导入不丢样式。
  */
 data class ExportedCustomLayout(
     val layout: CustomKeyboardLayout,
@@ -450,11 +451,12 @@ object StudioSkinPackageManager {
         file.extension.equals("gif", ignoreCase = true) || StudioSkinImageManager.detectAnimatedFile(file) != null
 
     /**
-     * Cj 只认 ORIGINAL / NEON 两种视觉样式：Cf 的 FACET（柔光折面）与已不提供的 GLASS / FROST（读出即归 ORIGINAL）
-     * 一律写成 ORIGINAL，Cj 读到才是合法值，不会被当作未知样式跳过。
+     * 导出的视觉样式名：原样保留 Cf 当前的样式（ORIGINAL / NEON / GLASS / FACET），已不提供给用户选择的 FROST 写成 ORIGINAL。
+     * Cj 只认 ORIGINAL / NEON，多的值它会自己跳过或回退，不在这里降级——同一台 Cf 设备导出再导入才不会丢掉「柔光折面」。
+     * 入参通常是 [SettingsPreferences.getVisualStyle] 的返回值（已经过 forKeyboard，GLASS 会被它归为 ORIGINAL）。
      */
     internal fun exportedVisualStyleName(style: VisualStyle): String =
-        if (style == VisualStyle.NEON) VisualStyle.NEON.name else VisualStyle.ORIGINAL.name
+        if (style == VisualStyle.FROST) VisualStyle.ORIGINAL.name else style.name
 
     /**
      * 编码区样式映射（appearance.json 的 preeditStyle）。

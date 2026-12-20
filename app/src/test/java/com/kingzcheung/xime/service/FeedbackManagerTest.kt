@@ -102,6 +102,8 @@ class FeedbackManagerTest {
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle(null, hardware = false))
         org.junit.Assert.assertEquals("default", FeedbackManager.resolveKeySoundStyle("default", hardware = false))
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle("mahjong", hardware = false))
+        org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = false))
+        org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = true))
     }
 
     @Test fun `removed crisp style falls back to default`() {
@@ -303,6 +305,33 @@ class FeedbackManagerTest {
             "cursor_step" to KeyFeedbackType.CURSOR_STEP,
             "handwriting_erase" to KeyFeedbackType.HANDWRITING_ERASE,
         ).forEach { (action, expected) -> org.junit.Assert.assertEquals(action, expected, KeyFeedbackType.fromKey(action)) }
+    }
+
+    @Test fun `built-in sound styles are not overridden by custom per-key sounds`() {
+        val ids = mapOf(
+            "standard" to 1,
+            "enter" to 2,
+            "mahjong:standard" to 11,
+            "mahjong:enter" to 12,
+            "custom:standard" to 21,
+            "custom:enter" to 22,
+            "custom_key:a" to 31,
+            "custom_key:enter" to 32,
+        )
+        // 切回 Rain75 线性轴或经典音色时，不被自定义单键钢琴音拦截（2A）。
+        org.junit.Assert.assertEquals(11, FeedbackManager.selectSoundId(ids, "mahjong", "standard", "a"))
+        org.junit.Assert.assertEquals(12, FeedbackManager.selectSoundId(ids, "mahjong", "enter", null))
+        org.junit.Assert.assertEquals(1, FeedbackManager.selectSoundId(ids, "default", "standard", "a"))
+        org.junit.Assert.assertEquals(2, FeedbackManager.selectSoundId(ids, "default", "enter", null))
+
+        // 选中自定义音效时：优先单键，其次同名功能键单键（剪贴板上屏 keyId=null 命中 custom_key:enter），再回退旧槽位与默认音（3A）。
+        org.junit.Assert.assertEquals(31, FeedbackManager.selectSoundId(ids, "custom", "standard", "a"))
+        org.junit.Assert.assertEquals(32, FeedbackManager.selectSoundId(ids, "custom", "enter", null))
+        val withoutPerKeyEnter = ids - "custom_key:enter"
+        org.junit.Assert.assertEquals(22, FeedbackManager.selectSoundId(withoutPerKeyEnter, "custom", "enter", null))
+        val standardOnly = withoutPerKeyEnter - "custom:enter"
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "enter", null))
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "standard", "toolbar"))
     }
 
     // 以下两条只测抽出来的纯函数：JVM 上不真发振动，也不 mock Vibrator 去数调用次数。

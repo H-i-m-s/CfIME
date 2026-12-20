@@ -262,6 +262,7 @@ private fun rememberCoreCallbacks(
             },
             onUndoForget = { service.keyRouter.undoForgetCandidate() },
             onDismissForgetUndo = { service.keyRouter.dismissForgetUndo() },
+            onDismissVoiceNotice = { service.voiceRecognitionHandler.dismissVoiceNotice() },
             isDeleteDragging = { service.deleteDragActive.value },
         )
     }

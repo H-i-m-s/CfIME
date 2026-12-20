@@ -3814,11 +3814,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     )
 
     state.voiceNotice?.let { notice ->
-        Box(Modifier.matchParentSize().then(Modifier.zIndex(21f)), contentAlignment = Alignment.TopCenter) {
-            Text(notice, color = keyTextColor, fontSize = 13.sp, maxLines = 2,
-                modifier = Modifier.padding(8.dp).background(keyboardBgColor.copy(alpha = 0.95f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("voice-notice"))
-        }
+        KeyboardVoiceNoticeLayer(notice, keyTextColor, keyboardBgColor, callbacks.onDismissVoiceNotice)
     }
 
     // 长按删除候选后的「已忘记… 撤销」一行；和语音提示同一个位置，上面的提示在时它不盖上去。
@@ -4849,6 +4845,53 @@ internal fun toolPanelOpenFor(visible: Boolean, openPluginId: String, pluginId: 
 
 /** 这条提示水平方向滑走多远算「滑走」（12-11）：跟手走到这里就收起，不到就弹回原位。 */
 private const val FORGET_UNDO_SWIPE_DISMISS_DP = 48
+
+/**
+ * 键盘顶上的一行语音提示：和忘记撤销提示同一位置、同样能左右滑走（滑走只收起提示）。
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.KeyboardVoiceNoticeLayer(
+    message: String, keyTextColor: Color, keyboardBgColor: Color, onDismiss: (() -> Unit)? = null,
+) {
+    val swipeScope = rememberCoroutineScope()
+    val dismissOnSwipe: () -> Unit = onDismiss ?: {}
+    val dismissAtPx = with(LocalDensity.current) { FORGET_UNDO_SWIPE_DISMISS_DP.dp.toPx() }
+    var swipeOffsetPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(message) { settleJob?.cancel(); swipeOffsetPx = 0f }
+    Box(Modifier.matchParentSize().then(Modifier.zIndex(21f)), contentAlignment = Alignment.TopCenter) {
+        Row(Modifier.padding(8.dp)
+            .graphicsLayer { translationX = swipeOffsetPx }
+            .background(keyboardBgColor.copy(alpha = 0.95f), RoundedCornerShape(8.dp))
+            .then(if (onDismiss == null) Modifier else Modifier.pointerInput(onDismiss) {
+                detectHorizontalDragGestures(
+                    onDragStart = { settleJob?.cancel() },
+                    onDragCancel = {
+                        settleJob = swipeScope.launch {
+                            animate(swipeOffsetPx, 0f, animationSpec = CyMotion.move()) { value, _ -> swipeOffsetPx = value }
+                        }
+                    },
+                    onDragEnd = {
+                        if (abs(swipeOffsetPx) >= dismissAtPx) {
+                            dismissOnSwipe()
+                        } else {
+                            settleJob = swipeScope.launch {
+                                animate(swipeOffsetPx, 0f, animationSpec = CyMotion.move()) { value, _ -> swipeOffsetPx = value }
+                            }
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        swipeOffsetPx += dragAmount
+                    },
+                )
+            })
+            .padding(horizontal = 12.dp, vertical = 6.dp).testTag("voice-notice"),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(message, color = keyTextColor, fontSize = 13.sp, maxLines = 2)
+        }
+    }
+}
 
 /**
  * 长按删除候选后盖在键盘顶上的一行：说删掉了什么，右边「撤销」（12-07）。和语音提示同一个位置、同一个样子；

@@ -1311,7 +1311,24 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         remoteTyping = { if (voiceTarget.internal) null else remoteTypingSink() },
         traditionalConverter = { if (traditionalChineseOutput()) rimeEngine::toTraditional else null },
         onSessionStart = { voiceTarget.begin() },
+        onBeforeHostVoiceWrite = { ic, text -> consumeSmartPunctuationBeforeVoiceWrite(ic, text) },
+        onUncommittedFinalText = { text ->
+            if (!keyRouter.hasPendingCandidateCommit) {
+                uiState.value = uiState.value.copy(rejectedCommitText = text)
+            }
+        },
     )
+
+    internal fun retryUncommittedVoiceFinal() {
+        if (voiceRecognitionHandler.retryLastUncommittedFinal()) {
+            uiState.value = uiState.value.copy(rejectedCommitText = null)
+        }
+    }
+
+    internal fun cancelUncommittedVoiceFinal() {
+        voiceRecognitionHandler.clearLastUncommittedFinal()
+        uiState.value = uiState.value.copy(rejectedCommitText = null)
+    }
 
     /** 隔空输入开着、存过电脑时：说完的话发到电脑（RemoteTyping），开始说话时提示一次发到哪。 */
     private fun remoteTypingSink(): ((String) -> Unit)? {
@@ -1380,6 +1397,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         voiceStopRequested = false
         voiceEnding = false
         voiceFieldHadText = false
+        voiceKeyboardDeletionUntilMs = 0L
         voicePillAutoResumed.value = false
         // 连续语音：听写因发送停下、焦点还在同一个输入框，收尾完就接着听（键盘上、悬浮条上都一样）。
         if (voiceRelistenField != null) scheduleVoiceRelisten()
@@ -1668,6 +1686,38 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      */
     @Volatile
     internal var pendingSmartPunctuation: SmartPunctuation.PendingRevert? = null
+
+    /**
+     * 语音识别即将首次向宿主输入框写字前调用：若刚经智能标点转为半角（如 `bug,`），
+     * 且语音内容以汉字开头，则把该半角标点原地回改为全角（`bug，`），与键盘打中文保持一致。
+     */
+    internal fun consumeSmartPunctuationBeforeVoiceWrite(ic: InputConnection, text: String): Pair<String, String>? {
+        if (text.isEmpty() || voiceTarget.internal) return null
+        val revertPunct = pendingSmartPunctuation ?: return null
+        // 宿主存在主动选区时绝不执行回改，避免 commitText 误删用户刚框选的正文。
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+        if (!selected.isNullOrEmpty()) return null
+        pendingSmartPunctuation = null
+        if (!SmartPunctuation.startsWithHan(text)) return null
+        val before = runCatching { ic.getTextBeforeCursor(revertPunct.half.length, 0)?.toString() }.getOrNull()
+        if (before != revertPunct.half) return null
+        ic.beginBatchEdit()
+        val reverted = try {
+            if (ic.deleteSurroundingText(revertPunct.half.length, 0)) {
+                val ok = ic.commitText(withTextLocale(revertPunct.full), 1)
+                if (!ok) {
+                    // 全角写入失败时立即补回原半角标点，绝不让标点凭空丢失。
+                    ic.commitText(revertPunct.half, 1)
+                }
+                ok
+            } else {
+                false
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+        return if (reverted) revertPunct.half to revertPunct.full else null
+    }
     
     private val inlineSuggestionManager = if (AndroidPlatform.inlineSuggestions) {
         InlineSuggestionManager(this)
@@ -6506,12 +6556,17 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (uiState.value.isVoiceMode && uiState.value.voiceSticky && !voiceStopRequested && !voiceTarget.internal) {
             // 听写中输入框从有字变成空：多半是点了发送，听写结束。
             val text = voiceFieldText()
-            if (voiceFieldCleared(voiceFieldHadText, text)) {
+            val keyboardDeleted = android.os.SystemClock.uptimeMillis() <= voiceKeyboardDeletionUntilMs
+            if (voiceFieldCleared(voiceFieldHadText, text) && !keyboardDeleted) {
                 noteVoicePillInterrupted(VoiceSessionEnd.FIELD_CLEARED)
                 voiceRelistenField = relistenFieldAfterSend(text)
                 stopVoiceBeforeLeaving()
             }
-            else if (!text.isNullOrEmpty()) voiceFieldHadText = true
+            else if (!text.isNullOrEmpty()) {
+                voiceFieldHadText = true
+                voiceKeyboardDeletionUntilMs = 0L
+            }
+            else if (keyboardDeleted) voiceFieldHadText = false
         }
         // 验证码已经进了输入框（手打、系统粘贴或应用自动填充）：候选栏不再提示它。
         val smsCode = if (::clipboardManager.isInitialized) clipboardManager.verificationCode.value?.text else null
@@ -7367,6 +7422,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (uiState.value.handwritingExpanded) uiState.value = uiState.value.copy(handwritingExpanded = false)
         if (uiState.value.voiceCollapsed) uiState.value = uiState.value.copy(voiceCollapsed = false)
         voicePillByUser = false
+        voiceKeyboardDeletionUntilMs = 0L
         // 即使 Compose 在隐藏时尚未销毁，旧手写回调也不能再写入宿主。
         uiState.value = uiState.value.copy(inputSessionId = System.nanoTime())
         closeToolPanel()
@@ -8037,6 +8093,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 用户已经要求结束（返回键、输入框被清空）：随后的收起不能再续上听写。 */
     private var voiceStopRequested = false
     private var voiceFieldHadText = false
+    /** 键盘主动执行清空/退格删正文后的短暂保护窗口，防止 onUpdateSelection 误判为「点发送」打断连续语音。 */
+    private var voiceKeyboardDeletionUntilMs = 0L
+
+    /** 键盘主动删空或退格删正文：保持语音听写不断麦，并冻结流式语音前缀防止旧话被吐回。 */
+    internal fun noteKeyboardVoiceDeletion() {
+        if (!uiState.value.isVoiceMode) return
+        voiceFieldHadText = false
+        voiceKeyboardDeletionUntilMs = android.os.SystemClock.uptimeMillis() + 800L
+        voiceRecognitionHandler.onManualTextCommitted()
+    }
 
     private fun voiceKeepsAliveOnHide(): Boolean = uiState.value.let {
         it.isVoiceMode && it.voiceSticky && !it.isCompact && !voiceStopRequested && currentInputConnection != null &&
@@ -8840,6 +8906,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             if (commitTrace) android.os.Trace.endSection()
         }
         if (!committed) return TextCommitResult.REJECTED
+        if (uiState.value.isVoiceMode && !TerminalEditor.active) voiceRecognitionHandler.onManualTextCommitted()
         if (inlineComposition.text != null) inlineComposition.ended()
         if (isSensitive || isSecretEditor()) return TextCommitResult.ACCEPTED_HOST
         pluginEvents.onTextCommitted(delivered, isPaste)
@@ -9038,6 +9105,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     /** 退格：开着「输入成对符号」且光标夹在一对空符号中间时两边一起删，否则照常发退格键。 */
     internal fun sendDeleteKey() {
+        noteKeyboardVoiceDeletion()
         if (SettingsPreferences.isPairedSymbolsEnabled(this) && !isTerminalEditor() && deleteEmptyPairAroundCursor()) return
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     }

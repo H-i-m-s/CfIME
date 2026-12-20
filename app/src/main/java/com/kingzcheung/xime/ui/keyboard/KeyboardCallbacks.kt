@@ -231,6 +231,7 @@ class KeyboardCallbacks(
     val startDeleteHold: (() -> DeleteHoldSession)? = core.startDeleteHold
     val onUndoForget: (() -> Unit)? = core.onUndoForget
     val onDismissForgetUndo: (() -> Unit)? = core.onDismissForgetUndo
+    val onDismissVoiceNotice: (() -> Unit)? = core.onDismissVoiceNotice
     val onTypoReport: (() -> Unit)? = system.onTypoReport
     val onFeedbackLog: (() -> Unit)? = system.onFeedbackLog
     val onCancelSchemePreparing: (() -> Unit)? = system.onCancelSchemePreparing
@@ -302,7 +303,9 @@ data class CoreCallbacks(
     /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
     val onUndoForget: (() -> Unit)? = null,
     /** 左右滑走「已忘记…」那一行：只收起提示（和 3 秒到时、按键收起同一条路），词库结果不动。 */
-    val onDismissForgetUndo: (() -> Unit)? = null
+    val onDismissForgetUndo: (() -> Unit)? = null,
+    /** 左右滑走顶部语音提示条：只收起提示。 */
+    val onDismissVoiceNotice: (() -> Unit)? = null
 )
 
 /** 滑行（九键、中文 26 键、拆字、英文）（15 个）。 */

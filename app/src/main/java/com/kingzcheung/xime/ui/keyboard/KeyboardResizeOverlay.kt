@@ -1448,7 +1448,7 @@ private fun ResizeOpacityRow(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides opacityHeight) {
             Slider(
                 value = 1f - opacity,
-                onValueChange = { onOpacityChange(1f - it) },
+                onValueChange = onOpacityChange,
                 valueRange = 0f..0.7f,
                 interactionSource = opacityInteraction,
                 colors = sliderColors,

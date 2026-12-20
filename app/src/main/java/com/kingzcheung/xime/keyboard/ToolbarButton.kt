@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.twotone.Tune
-import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.twotone.Draw
 import androidx.compose.material.icons.twotone.OpenWith
 import androidx.compose.material.icons.twotone.Mic
@@ -72,8 +71,9 @@ enum class ToolbarButton(
     TRADITIONAL("traditional", "简繁", SimplifiedGlyphIcon),
     // 布局手势开关：只在对应布局里出现（见 LayoutGestureMenuItems.kt），其他布局自动隐藏。
     // 键盘手写和滑行输入抢同一笔（整条字母区轨迹），偏好层互斥（见 KeyboardInputPreferences.withKeyboardHandwriting）；
-    // 只在 26 键出现，默认不放进菜单，用户在「排列」里自己加。图标是落笔的笔尖，和手写查字、滑行的「手势」分开。
-    KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", Icons.Outlined.Draw),
+    // 只在 26 键出现，默认不放进菜单，用户在「排列」里自己加。图标是键盘上斜放一支笔（KeyboardHandwritingIcon.kt），
+    // 和手写查字的笔、滑行的「手势」分开。
+    KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", KeyboardHandwritingIcon),
     // 笔画输入：有候选时在按键区的字母键上画一笔，按笔画筛重码字。第三种整块键盘手势，
     // 和键盘手写、滑行输入抢同一片按键区，偏好层互斥；26 键和九键都有。图标用铅笔，与手写的笔尖、滑行的手势分开。
     STROKE_INPUT("stroke_input", "笔画输入", Icons.Filled.Create),

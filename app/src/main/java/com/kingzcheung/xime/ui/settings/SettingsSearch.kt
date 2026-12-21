@@ -562,7 +562,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("彩色字体配色模式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "彩色字体 彩色 字体 配色模式 字体颜色 键帽字体", anchor = "彩色字体配色模式"),
         SettingsSearchEntry("整图覆盖按键皮肤", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "整图覆盖 按键皮肤 键帽皮肤 贴图 叠图 覆盖整张键盘", anchor = "整图覆盖按键皮肤"),
         SettingsSearchEntry("键盘装饰贴纸", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "贴纸 装饰 键盘装饰 贴纸位置 上沿贴纸 探出", anchor = "键盘装饰贴纸"),
-        SettingsSearchEntry("底部位置与底部留白校准", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift"), "底部位置 底部留白 留白校准 系统手势条 手势导航 贴底", anchor = "底部位置与底部留白校准"),
+        SettingsSearchEntry("底部位置与底部留白校准", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift"), "底部位置 底部留白 留白校准 系统手势条 手势导航 贴底", anchor = "底部位置"),
         SettingsSearchEntry("无痕模式", prediction, SettingsRoutes.SmartPrediction, "无痕 隐私 不学习 不记录 剪贴板 私密 密码"),
         SettingsSearchEntry("删掉刚打的词不学习", prediction, SettingsRoutes.SmartPrediction, "自学习 学习 误触 怪词 删除 退格 删掉 不记 词库 联想 调频", section = "无痕"),
         SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕"),

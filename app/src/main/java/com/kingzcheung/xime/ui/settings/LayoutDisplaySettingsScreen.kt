@@ -1141,7 +1141,7 @@ internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
         value > 0 -> "从${reference}抬高 ${value} dp"
         else -> "从${reference}调低 ${-value} dp"
     }
-    SettingsSection("固定键盘") {
+    SettingsSection("固定键盘", showTitle = false) {
         // 「底部位置」三选一（11-08）：原「手势导航时键盘贴底」开关并进来，下面的留白在所选位置上微调。
         Column(Modifier.fillMaxWidth().settingsSearchAnchor("底部位置", bleed = 16.dp, bleedVertical = 6.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp)) {

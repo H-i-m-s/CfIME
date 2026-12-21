@@ -2195,45 +2195,6 @@ private fun BottomLiftZoneBody(
     bubble: BottomLiftBubbleState,
 ) {
     if (tabKey == "lift") {
-        StudioPanelCard(
-            title = "底部留白与左右快捷按钮",
-            scope = "底部位置、抬高高度、左右按钮功能与留白配色",
-            searchKeys = listOf("底部留白快捷按钮"),
-        ) {
-            val kb = rememberKeyboardInputPreferences()
-            StudioSwitchRow(
-                title = "底部留白快捷按钮",
-                subtitle = "底部留白足够高时，在左右两侧显示可自定义的快捷按钮",
-                checked = kb.bottomLiftActions,
-                searchAliases = listOf("底部留白快捷按钮"),
-            ) { enabled ->
-                val prefs = SettingsPreferences.getPrefsPublic(context)
-                val editor = prefs.edit().putBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, enabled)
-                if (enabled && !kb.bottomLiftActions) {
-                    editor.putInt(
-                        KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY,
-                        prefs.getInt(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_ENABLE_GEN_KEY, 0) + 1,
-                    )
-                }
-                editor.apply()
-            }
-            StudioSwitchRow(
-                title = "紧凑一行",
-                subtitle = "底排只留一个 123 键（!@# 并入其中），不显示语言切换键，空格居中加长",
-                checked = kb.bottomLiftCompactBottomRow,
-                enabled = kb.bottomLiftActions,
-                searchAliases = listOf("紧凑一行"),
-            ) { enabled ->
-                SettingsPreferences.getPrefsPublic(context).edit()
-                    .putBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, enabled)
-                    .apply()
-            }
-            StudioJumpLinkRow(
-                title = "底部位置与底部留白校准",
-                subtitle = "底部位置、留白微调、系统手势条高度与诊断信息",
-                onClick = { /* 就在本页下方 */ },
-            )
-        }
         // 原有「底部留白校准」页（底部位置、微调、系统手势条、诊断）整体搬入分区
         FixedBottomCalibrationSettings(bubble)
     } else {

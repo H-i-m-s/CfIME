@@ -9,7 +9,6 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.kingzcheung.xime.platform.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -158,31 +158,28 @@ object StudioSkinImageManager {
     /** 安全解码本地皮肤文件用于编辑器预览（供动图「调位置」使用）。 */
     fun decodePreviewBitmap(file: File, maxSide: Int = 1440): Result<Bitmap> = runCatching {
         require(file.isFile && file.length() > 0L) { "皮肤图片文件不存在" }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val viaDecoder = runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-                    val largest = max(info.size.width, info.size.height).coerceAtLeast(1)
-                    val ratio = minOf(1f, maxSide.toFloat() / largest.toFloat())
-                    decoder.setTargetSize(
-                        (info.size.width * ratio).roundToInt().coerceAtLeast(1),
-                        (info.size.height * ratio).roundToInt().coerceAtLeast(1),
-                    )
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-            }.getOrNull()
-            if (viaDecoder != null) return@runCatching viaDecoder
-        }
+        val viaDecoder = runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                val largest = max(info.size.width, info.size.height).coerceAtLeast(1)
+                val ratio = minOf(1f, maxSide.toFloat() / largest.toFloat())
+                decoder.setTargetSize(
+                    (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                    (info.size.height * ratio).roundToInt().coerceAtLeast(1),
+                )
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }.getOrNull()
+        if (viaDecoder != null) return@runCatching viaDecoder
         decodeFileDownsampled(file, maxSide, maxSide) ?: error("图片解码失败")
     }
 
-    /** API 28+ 解码动图 Drawable 供裁剪弹窗实时播放预览；低版本或非动图返回 null。 */
+    /** 解码动图 Drawable 供裁剪弹窗实时播放预览；非动图返回 null。 */
     fun decodeAnimatedPreviewDrawable(
         context: Context,
         uri: Uri? = null,
         file: File? = null,
         maxSide: Int = 720,
     ): android.graphics.drawable.Drawable? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         return runCatching {
             val source = when {
                 file != null && file.isFile -> ImageDecoder.createSource(file)
@@ -401,25 +398,22 @@ object StudioSkinImageManager {
 
     /**
      * 安全读取相册/文件图片用于编辑器预览：
-     * - API 28+ 优先使用与 CustomImageTheme 相同的 ImageDecoder（单次打开 URI，自动处理 EXIF 旋转与 HEIC/WebP/PNG）；
-     * - 失败或旧版兜底为单次 readBytes + BitmapFactory.decodeByteArray（避免二次 openInputStream 在部分 ROM 失败）。
+     * - 优先使用与 CustomImageTheme 相同的 ImageDecoder（单次打开 URI，自动处理 EXIF 旋转与 HEIC/WebP/PNG）；
+     * - 失败兜底为单次 readBytes + BitmapFactory.decodeByteArray（避免二次 openInputStream 在部分 ROM 失败）。
      */
     fun decodePreviewBitmap(context: Context, uri: Uri, maxSide: Int = 1440): Result<Bitmap> = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val viaDecoder = runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                    val largest = max(info.size.width, info.size.height).coerceAtLeast(1)
-                    val ratio = minOf(1f, maxSide.toFloat() / largest.toFloat())
-                    decoder.setTargetSize(
-                        (info.size.width * ratio).roundToInt().coerceAtLeast(1),
-                        (info.size.height * ratio).roundToInt().coerceAtLeast(1),
-                    )
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-            }.getOrNull()
-            if (viaDecoder != null) return@runCatching viaDecoder
-        }
-
+        val viaDecoder = runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                val largest = max(info.size.width, info.size.height).coerceAtLeast(1)
+                val ratio = minOf(1f, maxSide.toFloat() / largest.toFloat())
+                decoder.setTargetSize(
+                    (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                    (info.size.height * ratio).roundToInt().coerceAtLeast(1),
+                )
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }.getOrNull()
+        if (viaDecoder != null) return@runCatching viaDecoder
         val tmp = File(context.cacheDir, "skin_decode_${System.nanoTime()}.img")
         try {
             val maxSourceBytes = 24L * 1024L * 1024L
@@ -503,7 +497,7 @@ object StudioSkinImageManager {
         val dest = File(dir, fileName)
         try {
             temp.outputStream().use { out ->
-                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val format = if (AndroidPlatform.webpCompressModes) {
                     if (preserveTransparency) Bitmap.CompressFormat.WEBP_LOSSLESS
                     else Bitmap.CompressFormat.WEBP_LOSSY
                 } else {
@@ -568,16 +562,14 @@ object StudioSkinImageManager {
                     bounds.outWidth <= maxDimension && bounds.outHeight <= maxDimension &&
                     bounds.outWidth.toLong() * bounds.outHeight.toLong() <= maxDimension.toLong() * maxDimension.toLong()
             ) { "动图分辨率无效或超过 ${maxDimension}x${maxDimension}" }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val probe = ImageDecoder.decodeDrawable(ImageDecoder.createSource(temp)) { decoder, info, _ ->
-                    val ratio = minOf(1f, 256f / max(info.size.width, info.size.height).coerceAtLeast(1))
-                    decoder.setTargetSize(
-                        (info.size.width * ratio).roundToInt().coerceAtLeast(1),
-                        (info.size.height * ratio).roundToInt().coerceAtLeast(1),
-                    )
-                }
-                require(probe != null) { "动图解码失败" }
+            val probe = ImageDecoder.decodeDrawable(ImageDecoder.createSource(temp)) { decoder, info, _ ->
+                val ratio = minOf(1f, 256f / max(info.size.width, info.size.height).coerceAtLeast(1))
+                decoder.setTargetSize(
+                    (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                    (info.size.height * ratio).roundToInt().coerceAtLeast(1),
+                )
             }
+            require(probe != null) { "动图解码失败" }
             if (dest.exists()) dest.delete()
             check(temp.renameTo(dest)) { "写入动图文件失败" }
         } finally {
@@ -625,7 +617,7 @@ object StudioSkinImageManager {
         val dest = File(dir, fileName)
         try {
             temp.outputStream().use { out ->
-                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val format = if (AndroidPlatform.webpCompressModes) {
                     Bitmap.CompressFormat.WEBP_LOSSLESS
                 } else {
                     @Suppress("DEPRECATION")

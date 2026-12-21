@@ -340,7 +340,7 @@ class FeedbackManager(private val context: Context) {
             val builder = AudioAttributes.Builder()
                 .setUsage(soundUsage(capturable))
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            if (AndroidPlatform.allowedCapturePolicy) {
                 builder.setAllowedCapturePolicy(
                     if (capturable) AudioAttributes.ALLOW_CAPTURE_BY_ALL else AudioAttributes.ALLOW_CAPTURE_BY_NONE
                 )

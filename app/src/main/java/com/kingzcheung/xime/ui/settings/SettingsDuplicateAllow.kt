@@ -20,6 +20,8 @@ internal object SettingsDuplicateAllow {
         "KeyboardLayout.kt CompactKeyboardRowWithConfig" to "待删：旧的紧凑键盘行，只剩单测在用",
         "CaptionPull.kt NewSegmentPull" to "待删：字幕重做前的「下拉开新段」，只剩单测在用",
         "CaptionScreen.kt StatusRow" to "待删：字幕重做前的状态行，只剩单测在用",
+        "KeyEffectSettingsScreen.kt KeyEffectSettingsContent" to "待删：设置页迁到分区屏后的旧整页入口，主代码已改走 SpatialZoneSettingsScreen，只剩渲染与仪器测试在用",
+        "LayoutDisplaySettingsScreen.kt LayoutDisplaySettingsContent" to "待删：同上，旧「布局与显示」整页入口，只剩渲染与仪器测试在用",
     )
 
     /** 工具栏按钮共用一个图标：图标 → 理由。 */

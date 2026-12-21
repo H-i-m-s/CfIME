@@ -5,7 +5,6 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Composable
@@ -129,7 +128,6 @@ private object StudioAnimatedSkinPool {
         fileName: String,
         bucket: StudioSkinImageBucket,
     ): StudioAnimatedSkin? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         val file = StudioSkinImageManager.resolveFile(context, fileName) ?: return null
         if (StudioSkinImageManager.detectAnimatedFile(file) == null) return null
         val key = PoolKey(fileName, bucket, file.length(), file.lastModified())

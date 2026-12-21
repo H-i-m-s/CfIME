@@ -1917,7 +1917,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(customKeyStyle.rowHeightWeight(
-                            com.kingzcheung.xime.settings.KeyCustomStyleStore.ROW_BOTTOM, 1f))
+                            com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_BOTTOM, 1f))
                         // 控制行按键优先：判定要按这一行的矩形把阈值抬到 80dp。
                         .onGloballyPositioned { handwritingAreas.controlRow = it },
                 ) {

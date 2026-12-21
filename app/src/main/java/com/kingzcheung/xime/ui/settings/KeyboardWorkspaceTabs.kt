@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +72,7 @@ import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
+import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
 import com.kingzcheung.xime.ui.keyboard.letterKeySpan
@@ -104,7 +106,7 @@ import kotlin.math.roundToInt
  * - 九键 / 14 键的「拂动选字母」「九键滑行」「双字母左右滑」按 Cf 的键上手势（KeySlide）读写，
  *   九键滑行与 14 键左右滑的预览态与 Cj 的旧开关字段保持一致（toggleKeySlide 会同步旧字段）。
  */
-private enum class KeyFunctionTarget(val title: String) {
+internal enum class KeyFunctionTarget(val title: String) {
     SHIFT("Shift 大小写键"),
     DELETE("删除键"),
     SYMBOL("符号键 (!@#)"),
@@ -1527,7 +1529,7 @@ internal fun T9StudioTab(
                     valueRange = 20f..80f,
                     steps = 5,
                     searchAliases = listOf("拖到候选选词的距离"),
-                ) { updateInputPreferences(context) { p -> p.copy(gesture = p.gesture.copy(candidateDragPercent = (it / 10f).roundToInt() * 10f)) } },
+                ) { updateInputPreferences(context) { p -> p.copy(gesture = p.gesture.copy(candidateDragPercent = (it / 10f).roundToInt() * 10f)) } }
                 if (inputSettings.t9FlickLetters) {
                     StudioSliderRow(
                         title = "滑动触发距离",

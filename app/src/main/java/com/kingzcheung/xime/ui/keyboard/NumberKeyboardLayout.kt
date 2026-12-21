@@ -301,7 +301,7 @@ private fun NumberRows(
             val zeroMenu = KeyLongPressCatalog.digitMenu("0", colIndex = 2, colCount = 5)
             SwipeableKeyButton(text = "0", isTypingKey = true, onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
-                modifier = Modifier.weight(NineGridFrame.MAIN - modeSlots.size * modeWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") }, onPress = { onKeyPressDown?.invoke("0") },
+                modifier = Modifier.weight(NineGridFrame.MAIN - modeSlots.size * modeWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 badgeText = zeroMenu?.anchor,
                 longPressItems = zeroMenu?.items,
                 longPressCenterItems = zeroMenu?.centerItems.orEmpty(),

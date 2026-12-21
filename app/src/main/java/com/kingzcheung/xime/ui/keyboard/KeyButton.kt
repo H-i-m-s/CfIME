@@ -126,18 +126,20 @@ data class SwipeState(
 private val shadowColorCache = HashMap<Color, Color>()
 
 internal fun crispShadowColor(backgroundColor: Color): Color {
+    if (backgroundColor.alpha <= 0.01f) return Color.Transparent
     return shadowColorCache.getOrPut(backgroundColor) {
         val r = backgroundColor.red
         val g = backgroundColor.green
         val b = backgroundColor.blue
+        val alpha = backgroundColor.alpha
         val maxChroma = maxOf(r, g, b) - minOf(r, g, b)
         val luminance = 0.299f * r + 0.587f * g + 0.114f * b
         if (maxChroma > 0.05f) {
-            Color(r * 0.95f, g * 0.95f, b * 0.95f, backgroundColor.alpha)
+            Color(r * 0.95f, g * 0.95f, b * 0.95f, alpha)
         } else if (luminance > 0.5f) {
-            Color.Black.copy(alpha = 0.10f)
+            Color.Black.copy(alpha = 0.10f * alpha)
         } else {
-            Color.White.copy(alpha = 0.12f)
+            Color.White.copy(alpha = 0.12f * alpha)
         }
     }
 }
@@ -253,7 +255,7 @@ fun KeyButton(
             .then(if (hasCustomBg) Modifier.drawBehind {
                 drawRect(customSkinStateFill(effectiveBgBase, effectiveTextColor,
                     isPressed = ownPressed || externalPressed, isHighlighted = isHighlighted))
-            } else pressableKeyFill(effectiveBgBase, effectiveTextColor, isHighlighted, directFill) { ownPressed || externalPressed })
+            } else Modifier.pressableKeyFill(effectiveBgBase, effectiveTextColor, isHighlighted, directFill) { ownPressed || externalPressed })
             // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj KeyButton 277–285）。
             .drawKeyCapSkinImage(
                 unifiedOverlayImage = unifiedOverlayImage,
@@ -1225,7 +1227,7 @@ fun SwipeableKeyButton(
                 val held = shiftHovered || slideHovered || (isPressed && !longPressShown && shiftTargets?.sliding != true)
                 drawRect(customSkinStateFill(resolvedBackground, resolvedText,
                     isPressed = held, isHighlighted = isHighlighted, useAlphaFade = true))
-            } else pressableKeyFill(resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, isHighlighted) {
+            } else Modifier.pressableKeyFill(resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, isHighlighted) {
                 shiftHovered || slideHovered || (isPressed && !longPressShown && shiftTargets?.sliding != true)
             })
             // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj KeyButton 851–859）。

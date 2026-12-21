@@ -41,6 +41,8 @@ enum class PlatformFeature(val minSdk: Int, val label: String) {
     STRETCH_OVERSCROLL(Build.VERSION_CODES.S, "列表拉伸回弹（键盘里统一关掉，见 NoKeyboardOverscroll）"),
     DYNAMIC_COLOR(Build.VERSION_CODES.S, "系统取色主题"),
     RUNTIME_SHADER(Build.VERSION_CODES.TIRAMISU, "AGSL 着色器（液态玻璃折射）"),
+    WEBP_COMPRESS_MODES(Build.VERSION_CODES.R, "WebP 无损/有损压缩模式（旧版只有有损 WEBP）"),
+    FONT_FAMILY_BUILDER(Build.VERSION_CODES.Q, "android.graphics.fonts 自定义回退字体链"),
 
     // —— 触感 ——
     HAPTIC_QUERY(Build.VERSION_CODES.R, "能查马达支持的原语/预设效果"),
@@ -53,6 +55,7 @@ enum class PlatformFeature(val minSdk: Int, val label: String) {
 
     // —— 文件与权限 ——
     MEDIASTORE_DOWNLOADS(Build.VERSION_CODES.Q, "MediaStore 写公共下载/图片目录"),
+    ALLOWED_CAPTURE_POLICY(Build.VERSION_CODES.Q, "录屏包含按键音：AudioAttributes.setAllowedCapturePolicy"),
     READ_MEDIA_IMAGES(Build.VERSION_CODES.TIRAMISU, "图片权限 READ_MEDIA_IMAGES"),
     PARTIAL_PHOTO_ACCESS(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "只授权部分照片"),
 
@@ -185,6 +188,10 @@ object AndroidPlatform {
     val dynamicColor: Boolean = has(PlatformFeature.DYNAMIC_COLOR)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
     val runtimeShader: Boolean = has(PlatformFeature.RUNTIME_SHADER)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.R)
+    val webpCompressModes: Boolean = has(PlatformFeature.WEBP_COMPRESS_MODES)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
+    val fontFamilyBuilder: Boolean = has(PlatformFeature.FONT_FAMILY_BUILDER)
 
     // —— 触感 ——
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.R)
@@ -203,6 +210,8 @@ object AndroidPlatform {
     // —— 文件与权限 ——
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
     val mediaStoreDownloads: Boolean = has(PlatformFeature.MEDIASTORE_DOWNLOADS)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
+    val allowedCapturePolicy: Boolean = has(PlatformFeature.ALLOWED_CAPTURE_POLICY)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
     val readMediaImages: Boolean = has(PlatformFeature.READ_MEDIA_IMAGES)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)

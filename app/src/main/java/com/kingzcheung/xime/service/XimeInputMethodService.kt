@@ -1340,7 +1340,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         isEditorAlive = { box -> box.isAttachedToWindow },
     )
 
-    internal val voiceRecognitionHandler = VoiceRecognitionHandler(
+    internal val voiceRecognitionHandler: VoiceRecognitionHandler = VoiceRecognitionHandler(
         context = this,
         onStateChanged = { newState -> uiState.value = newState },
         getState = { uiState.value },

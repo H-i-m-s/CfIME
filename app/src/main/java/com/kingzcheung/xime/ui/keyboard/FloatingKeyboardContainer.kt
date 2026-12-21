@@ -617,7 +617,7 @@ internal fun FloatingKeyboardContainer(
         fun OverhangStickerLayer(overlay: @Composable (Float, Float, Float) -> Unit) {
             Box(
                 Modifier
-                    .then(this@BoxWithConstraints.align(Alignment.TopStart))
+                    .then(Modifier.align(Alignment.TopStart))
                     .absoluteOffset {
                         val shift = liveShiftPx()
                         IntOffset((cardRect.left + shift.x).roundToInt(),

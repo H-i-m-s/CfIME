@@ -28,7 +28,8 @@ internal object SettingsSearchExempt {
         "桌面显示“录音转文字”图标" to "录音转文字插件页里的开关，没装插件时不显示",
         "调试日志" to "仅调试构建显示的开发开关，正式包不出现",
         *(if (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG)
-            arrayOf("贡献手写样本" to "开发包里贡献题并进「手写训练」，公版包在 SettingsSearchIndex 里")
+            arrayOf("贡献手写样本" to "开发包里贡献题并进「手写训练」，公版包在 SettingsSearchIndex 里",
+                "手写贡献" to "上传手写样本入口：调试开发包的搜索不列手写贡献页，公版包在 SettingsSearchIndex 里")
         else arrayOf("手写训练" to "开发包专用工具，公版包显示「贡献手写样本」")),
     )
 
@@ -40,6 +41,7 @@ internal object SettingsSearchExempt {
         "LayoutInputSettingsScreen.kt: title" to { listOf("邻键纠错强度", "九键纠错强度") },
         "LayoutDisplaySettingsScreen.kt: category.title" to { LayoutInputCategory.entries.map { it.title } },
         "LayoutDisplaySettingsScreen.kt: KEY_EDITOR_TITLE" to { listOf(KEY_EDITOR_TITLE) },
+        "SpatialZoneSettingsScreen.kt: KEY_EDITOR_TITLE" to { listOf(KEY_EDITOR_TITLE) },
         "LayoutDisplaySettingsScreen.kt: keyboardPanelTitle(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.RESIZE)" to
             { listOf(keyboardPanelTitle(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.RESIZE)) },
         "LayoutDisplaySettingsScreen.kt: keyboardPanelTitle(com.kingzcheung.xime.keyboard.KeyboardPanelLaunch.Panel.ARRANGE)" to
@@ -57,5 +59,7 @@ internal object SettingsSearchExempt {
         "SpeechToTextSettingsScreen.kt: row.name" to "每个装了的语音插件一行，名字来自插件",
         "ClipboardGroupSettingsScreen.kt: tab.label" to "用户自己建的剪贴板分组，名字是用户起的",
         "ExternalGlideSettings.kt: \"导入方案滑行 \$id\"" to "每个导入方案一行，名字来自方案",
+        "SpatialZoneSettingsScreen.kt: chipAnchor" to "键盘形态筛选标签（26 键 / 九键 / 14 键 / 自定义布局等），搜这些词走「键盘布局」或对应布局页",
+        "StudioComponents.kt: key" to "StudioPanelCard / StudioSwitchRow / StudioSliderRow 通用组件的锚点循环：标题与别名由调用处传入，调用处已逐项收录",
     )
 }

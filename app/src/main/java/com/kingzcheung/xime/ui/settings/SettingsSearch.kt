@@ -108,7 +108,7 @@ internal const val SEARCH_TARGET_CUSTOM_LAYOUT = "activity:custom_layout"
 internal const val SEARCH_TARGET_KEY_EDITOR = "activity:key_editor"
 internal const val SEARCH_TARGET_KEY_EDITOR_T9 = "${SEARCH_TARGET_KEY_EDITOR_PREFIX}t9"
 
-private fun layoutPage(page: String) = when (page) {
+internal fun layoutPage(page: String) = when (page) {
     "gestures" -> SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")
     "candidates" -> SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "display")
     "bottom_gap" -> SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift")
@@ -271,6 +271,16 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("键盘尺寸与位置", layouts, SettingsRoutes.KeyboardResize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
         page("锁定悬浮键盘位置和大小", layouts, SettingsRoutes.KeyboardResize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
         SettingsSearchEntry("单键音效", layouts, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "单键音效 自定义音效 独立音效 音效格式刷 格式刷 单个按键 声音 音频 钢琴音", anchor = "单键音效"),
+        SettingsSearchEntry("单键皮肤", layouts, layoutIndex, "单键皮肤 单个按键 按键皮肤 键帽 贴图 底色 文字色 透明度 圆角 内距 每个键 单键背景", anchor = "单键皮肤"),
+        SettingsSearchEntry("第二排两侧留白", layouts, layoutIndex, "第二排 两侧 留白 空白 间隙 26键 字母键 左侧 右侧 填满 延伸", anchor = "第二排两侧留白"),
+        SettingsSearchEntry("空格键长按与手势行为", layouts, layoutIndex, "空格 空格键 长按 手势 按住说话 光标 连续空格 语音", anchor = "空格键长按与手势行为"),
+        SettingsSearchEntry("删除键其他行为", layouts, layoutIndex, "删除键 退格 连删 清空 距离 撤回 联想", anchor = "删除键其他行为"),
+        SettingsSearchEntry("Shift 锁定与分词行为", layouts, layoutIndex, "Shift 上档 大写 锁定 分词 双拼 分号", anchor = "Shift 锁定与分词行为"),
+        SettingsSearchEntry("长按语言键行为与触发时长", layouts, layoutIndex, "长按语言键 语言键 地球键 长按 时长 切系统输入法 语言列表", anchor = "长按语言键行为与触发时长"),
+        SettingsSearchEntry("回车键发送与换行行为", layouts, layoutIndex, "回车 回车键 发送 换行 换行变空格", anchor = "回车键发送与换行行为"),
+        SettingsSearchEntry("左右滑动选字母", layouts, layoutIndex, "左右滑动选字母 双字母键 14键 合并键 滑动选字母 自建布局", anchor = "左右滑动选字母"),
+        SettingsSearchEntry("笔画去掉 0 键，回车加高", layouts, layoutIndex, "笔画 笔画键盘 去掉 0 键 0键 零键 大回车 回车加高", anchor = "笔画去掉 0 键，回车加高"),
+        page("数字行按键内容", layouts, SEARCH_TARGET_KEY_EDITOR, "数字行 数字键 数字顺序 按键内容 自定义按键 改键"),
     ) +
     listOf(
         // 面板高度（12-02）：`page` 的 anchor 是 null，整页打开；关键词把用户说过的几种叫法都包上路。
@@ -447,7 +457,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 「图标设置」只在完整主题页（theme?detailed=true）里有入口（桌面图标子页），分区屏的主题材质不覆盖它。
         SettingsSearchEntry("图标设置", theme, SettingsRoutes.themeDetailed(), "桌面图标 应用图标 底板 图标样式 图标联动 跟随主题色 跟随视觉样式 自己选 同步图标 恢复原有图标"),
         // 外观 › 候选词
-        SettingsSearchEntry("候选字大小", candidates, candidatePage, "候选 字号 字体大小 文字大小"),
+        SettingsSearchEntry("候选字大小", candidates, candidatePage, "候选 字号 字体大小 文字大小", anchor = "候选字号"),
         SettingsSearchEntry("突出显示选中词", candidates, candidatePage, "首选词 首选字 候选字 选中 高亮 字重 加粗 太黑 太粗 粗细 浓度"),
         SettingsSearchEntry("候选词间距加宽", candidates, candidatePage, "候选 间距 间隔 太挤 密度 单字 宽松 分隔线 竖线"),
         // 11-09 反馈：有人按「取消候选按钮」「关闭候选按钮」找，记不住「候选栏」在前。
@@ -538,6 +548,21 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("删字后给同音字", gestures, gesturePage, "退格 删除 删除键 删错 恢复 撤销 同音字 纠错", section = "删除键"),
         SettingsSearchEntry("联想方式", prediction, SettingsRoutes.SmartPrediction, "连续联想 单次联想 连续 单次 联想 推理 停止",
             anchor = "连续联想", section = "功能开关"),
+        SettingsSearchEntry("单次联想", candidates, SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"),
+            "连续联想 单次联想 联想方式 单次 联想 只联想一次", anchor = "单次联想"),
+        page("无痕、词频学习与短语候选", prediction, SettingsRoutes.SmartPrediction, "无痕模式 词频 学习 个人学习 短语候选 数字出短语 英文出短语 联想"),
+        page("智能联想与学习数据", prediction, SettingsRoutes.SmartPrediction, "个人词频 滑行自学习 学习数据 词库 复位 智能联想"),
+        page("调整键盘尺寸", layouts, SettingsRoutes.KeyboardResize, "键盘尺寸 调整尺寸 键盘调节 高度 宽度 悬浮 透明度 拖动边框"),
+        page("完整主题与外观设置", theme, SettingsRoutes.themeDetailed(), "主题 外观 配色方案 预览卡 桌面图标 图标设置 玻璃参数 完整"),
+        page("手写设置", handwriting, SettingsRoutes.Handwriting, "手写 输入框手写 键盘手写 笔迹样式 手写模式"),
+        page("手写贡献", handwriting, SettingsRoutes.HandwritingContribute, "手写 样本 贡献 上传 改进识别 训练"),
+        page("滑行贡献", glidePath, SettingsRoutes.GlideContribute, "滑行 样本 贡献 上传 改进识别 练习"),
+        page("落点校准", gestures, SettingsRoutes.TapFieldPanel, "按键落点 学到的落点 校准 样本 清除 恢复默认"),
+        page("更多中英文输入与纠错规则", languages, "languages", "中英文 混输 邻键纠错 模糊音 英文自动空格 句首大写 纠错规则 语言与方案"),
+        SettingsSearchEntry("彩色字体配色模式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "彩色字体 彩色 字体 配色模式 字体颜色 键帽字体", anchor = "彩色字体配色模式"),
+        SettingsSearchEntry("整图覆盖按键皮肤", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "整图覆盖 按键皮肤 键帽皮肤 贴图 叠图 覆盖整张键盘", anchor = "整图覆盖按键皮肤"),
+        SettingsSearchEntry("键盘装饰贴纸", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "贴纸 装饰 键盘装饰 贴纸位置 上沿贴纸 探出", anchor = "键盘装饰贴纸"),
+        SettingsSearchEntry("底部位置与底部留白校准", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift"), "底部位置 底部留白 留白校准 系统手势条 手势导航 贴底", anchor = "底部位置与底部留白校准"),
         SettingsSearchEntry("无痕模式", prediction, SettingsRoutes.SmartPrediction, "无痕 隐私 不学习 不记录 剪贴板 私密 密码"),
         SettingsSearchEntry("删掉刚打的词不学习", prediction, SettingsRoutes.SmartPrediction, "自学习 学习 误触 怪词 删除 退格 删掉 不记 词库 联想 调频", section = "无痕"),
         SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕"),

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -144,7 +143,7 @@ internal fun StudioSkinEditorDialog(
             )
         }
         animatedDrawable = decoded
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && decoded is AnimatedImageDrawable) {
+        if (decoded is AnimatedImageDrawable) {
             decoded.start()
             while (isActive) {
                 withFrameNanos {
@@ -157,7 +156,7 @@ internal fun StudioSkinEditorDialog(
     DisposableEffect(animatedDrawable) {
         val current = animatedDrawable
         onDispose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && current is AnimatedImageDrawable) {
+            if (current is AnimatedImageDrawable) {
                 runCatching { current.stop() }
             }
         }

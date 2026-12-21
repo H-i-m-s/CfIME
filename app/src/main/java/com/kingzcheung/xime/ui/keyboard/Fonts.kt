@@ -3,7 +3,7 @@ package com.kingzcheung.xime.ui.keyboard
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Typeface
-import android.os.Build
+import com.kingzcheung.xime.platform.AndroidPlatform
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.runtime.Composable
@@ -296,7 +296,7 @@ object AppFonts {
     }
 
     private fun buildFallbackTypeface(primary: File, includeChaiPua: Boolean): Typeface? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (AndroidPlatform.fontFamilyBuilder) {
             val family = runCatching {
                 val f = android.graphics.fonts.Font.Builder(primary).build()
                 android.graphics.fonts.FontFamily.Builder(f).build()

@@ -691,7 +691,7 @@ object StudioSkinPackageManager {
             imageBytes = imgs.sumOf { it.length() },
             fontCount = fonts.size,
             fontBytes = fonts.sumOf { it.length() },
-            keySoundCount = if (soundBytes > 0L) activeSoundPack?.totalConfiguredCount ?? 0 else 0,
+            keySoundCount = if (soundBytes > 0L) (activeSoundPack?.totalConfiguredCount ?: 0) else 0,
             keySoundPackName = if (soundBytes > 0L) activeSoundPack?.name else null,
             keySoundBytes = soundBytes,
             skippedGifBackground = skippedGif,

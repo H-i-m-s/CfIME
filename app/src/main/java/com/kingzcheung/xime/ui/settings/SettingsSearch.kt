@@ -437,6 +437,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("轮播图片", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "轮播 多张图片 多图 幻灯片 图片切换 换图 相册 背景图 加图片 清空轮播 删除轮播 删掉一张", section = "背景图片"),
         SettingsSearchEntry("视觉样式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "样式 圆角 扁平 立体 材质"),
         SettingsSearchEntry("按键形状", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "形状 圆角 方形 方角 直角 方块 键帽 按键外形 iOS 无框 无边框 无间距 无缝 连成一片 分割框 分割线 格线 网格"),
+        SettingsSearchEntry("按键阴影", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "阴影 去除阴影 去掉阴影 投影 扁平 边界颜色 按键边框 按键阴影"),
         SettingsSearchEntry("按键字号", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "字号 字体 文字大小 按键文字 字体大小"),
         SettingsSearchEntry("键帽字母大小写", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "大写 小写 大小写 字母 键帽 按键文字 显示 干净 简洁 中英 中文 英文 分辨 区分 搜狗 盲打 大写QWER 字母键显示大写 中文键盘字母显示大写"),
         SettingsSearchEntry("键盘上显示的字", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "按键文字 键帽文字 字母 显示 键上 字"),

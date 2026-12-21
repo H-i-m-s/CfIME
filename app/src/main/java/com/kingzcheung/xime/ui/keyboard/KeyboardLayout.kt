@@ -1238,7 +1238,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
         ?: if (uiState.isDarkTheme) longToColor(kbColors.keyTextColorDark) else longToColor(kbColors.keyTextColor)
     val bubbleBgColor = activePalette?.function ?: if (uiState.isDarkTheme) themeScheme.specialKeyDark
         else themeScheme.specialKeyLight
-    val shadowEnabled = kbShadow.enabled
+    val shadowEnabled = customKeyStyle.resolveKeyShadowEnabled(kbShadow.enabled)
     val shadowElevation = kbShadow.elevation.dp
     val shadowShapeRadius = kbShadow.shapeRadius.dp
     val schemaName = uiState.schemaName

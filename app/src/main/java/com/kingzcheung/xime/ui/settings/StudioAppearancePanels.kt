@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.ImportedStudioFont
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.StudioFontManager
 import com.kingzcheung.xime.settings.StudioPaletteOverride
@@ -2952,6 +2953,21 @@ internal fun SkinAndKeyLookPanel(
     ) { shared ->
         KeyCustomStyleStore.save(context, customStyle.withShareLightDarkSkin(shared, isDark))
         KeyboardThemes.reload(context)
+        onThemeChanged()
+    }
+
+    val rawShadowEnabled = remember(tick) {
+        KeysConfigHelper.getKeyboardShadow().enabled
+    }
+    val effectiveShadowEnabled = customStyle.resolveKeyShadowEnabled(rawShadowEnabled)
+    StudioSwitchRow(
+        title = "按键阴影",
+        subtitle = "在按键底部绘制 1dp 阴影；无框、分割框或玻璃效果下自动关闭",
+        checked = effectiveShadowEnabled,
+        searchAliases = listOf("阴影", "去除阴影", "去掉阴影", "投影", "扁平", "边界颜色"),
+    ) { enabled ->
+        val override = if (enabled == rawShadowEnabled) null else enabled
+        KeyCustomStyleStore.save(context, customStyle.withKeyShadowEnabled(override))
         onThemeChanged()
     }
 

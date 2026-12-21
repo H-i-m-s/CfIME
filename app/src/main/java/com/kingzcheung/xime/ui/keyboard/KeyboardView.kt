@@ -2191,9 +2191,11 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val underlyingPage = page.underlyingPage()
     val overlayVisible = overlayVisibility.currentState || overlayVisibility.targetState || !overlayVisibility.isIdle
     val symbolPageSwap = ((page as? KeyboardPage.Overlay) ?: retainedOverlay)?.route is OverlayRoute.Symbol
-    val kbShadow = KeysConfigHelper.getKeyboardShadow()
-    val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val kbShadow = KeysConfigHelper.getKeyboardShadow().let { raw ->
+        raw.copy(enabled = customKeyStyle.resolveKeyShadowEnabled(raw.enabled))
+    }
+    val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     // 贴纸（Cj KeyboardView 1135–1142、5118–5125）：仅主键盘页、非手写、非调节/预览、无面板盖着时画；
     // behindKeys 在按键下方，其余在按键上方（上边沿能探出的那部分由容器超界带画在卡片之上）。
     val showStickersHere = !state.handwritingExpanded && resizeOverlay == null && onPreviewArrangePositioned == null &&

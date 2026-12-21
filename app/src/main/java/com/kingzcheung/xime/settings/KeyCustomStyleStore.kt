@@ -586,6 +586,8 @@ data class KeyCustomStyleConfig(
     val stickers: List<StudioStickerItem> = emptyList(),
     /** 一键无按键边框（全键透明键帽）：所有按键底色与框线设为全透明，仍允许单键单独设色/贴图覆盖。 */
     val transparentKeys: Boolean = false,
+    /** 全局按键阴影开关覆盖：null=跟随 xime.yaml（默认开启），false=关闭 1dp 底部阴影，true=强制开启。 */
+    val keyShadowEnabled: Boolean? = null,
     /** 全局深浅色共用一套自定义皮肤（调色、单键皮肤、整图覆盖、编码区样式共用基准一套）。 */
     val shareLightDarkSkin: Boolean = false,
     /** 开启 [shareLightDarkSkin] 时的基准外观（false=共用浅色套，true=共用深色套）。 */
@@ -635,6 +637,7 @@ data class KeyCustomStyleConfig(
             !skinImages.isEmpty ||
             stickers.isNotEmpty() ||
             transparentKeys ||
+            keyShadowEnabled != null ||
             shareLightDarkSkin ||
             !dockedPreedit.isEmpty ||
             !floatingPreedit.isEmpty ||
@@ -802,6 +805,13 @@ data class KeyCustomStyleConfig(
 
     fun withTransparentKeys(transparent: Boolean): KeyCustomStyleConfig =
         copy(enabled = if (transparent) true else enabled, transparentKeys = transparent)
+
+    /** 解析生效的按键阴影开关：仅总开关开启且显式设置过覆盖值时接管默认值。 */
+    fun resolveKeyShadowEnabled(defaultEnabled: Boolean): Boolean =
+        if (isActive && keyShadowEnabled != null) keyShadowEnabled else defaultEnabled
+
+    fun withKeyShadowEnabled(shadowEnabled: Boolean?): KeyCustomStyleConfig =
+        copy(enabled = if (shadowEnabled != null) true else enabled, keyShadowEnabled = shadowEnabled)
 
     /** 深浅色共用自定义皮肤开启时统一落到基准套，关闭时原样返回 [isDark]。 */
     fun effectiveSkinDark(isDark: Boolean): Boolean =
@@ -1648,6 +1658,7 @@ object KeyCustomStyleStore {
         val root = JSONObject()
         root.put("enabled", config.enabled)
         if (config.transparentKeys) root.put("tKeys", true)
+        config.keyShadowEnabled?.let { root.put("keyShadow", it) }
         if (config.shareLightDarkSkin) {
             root.put("shareLD", true)
             if (config.sharedSkinBaseDark) root.put("shareLDDark", true)
@@ -1847,6 +1858,7 @@ object KeyCustomStyleStore {
         val root = JSONObject(raw)
         val enabled = root.optBoolean("enabled", false)
         val transparentKeys = root.optBoolean("tKeys", false)
+        val keyShadowEnabled = if (root.has("keyShadow")) root.optBoolean("keyShadow") else null
         val globalCorner = if (root.has("globalCorner")) root.optDouble("globalCorner").toFloat()
             .takeIf { it.isFinite() }?.coerceIn(KeyCustomStyleConfig.MIN_CORNER_DP, KeyCustomStyleConfig.MAX_CORNER_DP) else null
         val rowHeights = buildMap {
@@ -2113,6 +2125,7 @@ object KeyCustomStyleStore {
                 skinImages = decodeSkinImages(root.optJSONObject("skinImages")),
                 stickers = stickers,
                 transparentKeys = transparentKeys,
+                keyShadowEnabled = keyShadowEnabled,
                 shareLightDarkSkin = root.optBoolean("shareLD", false),
                 sharedSkinBaseDark = root.optBoolean("shareLDDark", false),
                 dockedPreedit = decodePreedit(root.optJSONObject("dockedPreedit")),

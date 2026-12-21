@@ -912,6 +912,36 @@ class KeySettingsBackupTest {
         assertEquals(configs, NumberRowBindings.loadSlotConfigs(app))
     }
 
+    /** Ctrl 触发绑定与旧版九键 Ctrl 覆盖属于按键备份白名单，按字符串整体往返。 */
+    @Test
+    fun t25_ctrlBindingsAndT9OverridesAreOwnedAndRoundTrip() {
+        val ctrlBindingsKey = com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY
+        val t9OverridesKey = com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY
+        assertEquals("s", KeySettingsBackup.typeOf(ctrlBindingsKey))
+        assertEquals("s", KeySettingsBackup.typeOf(t9OverridesKey))
+        val bindings = mapOf("space" to "text:你好", "a" to "none", "t9_1" to "ctrl:v", "enter" to "ctrl:enter")
+        val overrides = mapOf('2' to 'p', '6' to 'n')
+        KeyboardInputPreferences.read(app).copy(
+            ctrlBindings = bindings,
+            t9CtrlShortcuts = overrides,
+        ).save(app)
+
+        val exported = KeySettingsBackup.encode(app)
+        val exportedSettings = JSONObject(exported.toString(Charsets.UTF_8)).getJSONObject("settings")
+        assertEquals("s", exportedSettings.getJSONObject(ctrlBindingsKey).getString("t"))
+        assertEquals("s", exportedSettings.getJSONObject(t9OverridesKey).getString("t"))
+
+        SettingsPreferences.getPrefsPublic(app).edit()
+            .putString(ctrlBindingsKey, "space\tnone")
+            .remove(t9OverridesKey)
+            .commit()
+
+        KeySettingsBackup.apply(app, KeySettingsBackup.decode(exported))
+        val restored = KeyboardInputPreferences.read(app)
+        assertEquals(bindings, restored.ctrlBindings)
+        assertEquals(overrides, restored.t9CtrlShortcuts)
+    }
+
     private fun restoreZipInJvm(bytes: ByteArray): Result<Unit> =
         BackupRestoreTransaction.restore(app.filesDir, BackupManager.preferenceStore(app), bytes)
 

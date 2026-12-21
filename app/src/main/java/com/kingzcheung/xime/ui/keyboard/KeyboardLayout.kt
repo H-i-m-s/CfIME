@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1287,18 +1288,40 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
             val strokeRelease = LocalStrokeDeleteRelease.current
             val handwritingRelease = LocalHandwritingDeleteRelease.current
             val deleteKey: @Composable (Modifier) -> Unit = { keyModifier ->
+                val deleteTargetId = remember { Any() }
+                var deleteBounds by remember { mutableStateOf(Rect.Zero) }
+                val deleteCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                    "delete", LocalKeyboardInputPreferences.current.ctrlBindings
+                )
+                val deleteCtrlEnabled = deleteCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                val deleteCtrlLabel = if (shiftSlideTargets.ctrlFaces && deleteCtrlEnabled) {
+                    com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(deleteCtrlBinding)
+                } else null
+                DisposableEffect(shiftSlideTargets) { onDispose { shiftSlideTargets.remove(deleteTargetId) } }
+                SideEffect {
+                    if (deleteCtrlEnabled && deleteBounds != Rect.Zero) {
+                        shiftSlideTargets.putBackspace(deleteTargetId, deleteBounds)
+                    } else {
+                        shiftSlideTargets.remove(deleteTargetId)
+                    }
+                }
                 SwipeableIconKeyButton(
                     icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                    onClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                    onClick = { if (strokeBackspace?.invoke() != true &&
+                        !(deleteCtrlEnabled && shiftSlideTargets.ctrlBackspace())) onKeyPress("delete") },
                     backgroundColor = specialKeyBackgroundColor,
                     iconColor = specialKeyTextColor,
                     modifier = keyModifier
                         .fillMaxHeight().testTag("qwerty-delete-key").semantics { contentDescription = "删除" }
                         // 删除键上禁止起笔：链尾追加，矩形按实际落位算（26 键在第三行，注音在字母行末尾）。
-                        .onGloballyPositioned { handwritingAreas.deleteKey = it },
+                        .onGloballyPositioned {
+                            handwritingAreas.deleteKey = it
+                            deleteBounds = dragSpace.bounds(it)
+                        },
                     swipeText = DELETE_CLEAR_HINT,
                     onSwipe = { onKeyPress("clear_composition") },
-                    onLongClick = { if (strokeBackspace?.invoke() != true && !shiftSlideTargets.ctrlBackspace()) onKeyPress("delete") },
+                    onLongClick = { if (strokeBackspace?.invoke() != true &&
+                        !(deleteCtrlEnabled && shiftSlideTargets.ctrlBackspace())) onKeyPress("delete") },
                     onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
                     // 抬手：手写那一层「摘空后不再碰正文」到此结束，下一次按下才恢复。
                     onRelease = { handwritingRelease?.invoke(); onKeyRelease?.invoke("delete") },
@@ -1314,6 +1337,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
+                    ctrlFaceLabel = deleteCtrlLabel,
                 )
             }
 
@@ -2001,6 +2025,9 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                     } else {
                         // 紧凑一行时 !@# 并入 123，只画一个模式键；按住照样当 Ctrl，见 allowMergedCtrlDrag。
+                        val modeCtrlBindings = LocalKeyboardInputPreferences.current.ctrlBindings
+                        val modeCtrlT9 = LocalKeyboardInputPreferences.current.t9CtrlShortcuts
+                        val modeCtrlSwipeAction = LocalKeyboardInputActions.current.onLetterSwipeAction
                         for (slot in modeSlots) {
                             if (modeSlotHidden(slot)) continue
                             KeyboardModeKey(
@@ -2013,8 +2040,20 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius,
                                 ctrlTargets = shiftSlideTargets,
-                                onCtrlShortcut = { letter ->
-                                    onGestureAction(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter))
+                                onCtrlShortcut = { targetChar ->
+                                    val binding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                                        com.kingzcheung.xime.keyboard.CtrlShortcuts.keyIdFor(targetChar),
+                                        modeCtrlBindings,
+                                        modeCtrlT9,
+                                    )
+                                    when {
+                                        binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE -> Unit
+                                        binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_TOGGLE_ASCII ->
+                                            onGestureAction(GestureAction.TOGGLE_ASCII, "")
+                                        binding.startsWith("ctrl:") ->
+                                            onGestureAction(GestureAction.COMMAND, binding)
+                                        else -> modeCtrlSwipeAction?.invoke(binding)
+                                    }
                                 },
                                 allowMergedCtrlDrag = compactBottomRow,
                             )
@@ -2393,14 +2432,23 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         val shiftEnter: () -> Unit = {
                             onGestureAction(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND)
                         }
+                        val enterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                            "enter", LocalKeyboardInputPreferences.current.ctrlBindings
+                        )
+                        val enterCtrlEnabled = enterCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                        val enterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(enterCtrlBinding)
                         DisposableEffect(shiftSlideTargets) { onDispose { shiftSlideTargets.remove(enterTargetId) } }
                         androidx.compose.runtime.SideEffect {
-                            if (enterBounds != Rect.Zero) shiftSlideTargets.putEnter(enterTargetId, enterBounds, shiftEnter)
+                            if (enterBounds != Rect.Zero) {
+                                shiftSlideTargets.putEnter(enterTargetId, enterBounds,
+                                    ctrlEnabled = enterCtrlEnabled, shiftEnter = shiftEnter)
+                            }
                         }
                         ActionKeyButton(
-                            text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces, shiftMode == ShiftMode.HELD),
+                            text = heldEnterText(enterKeyText, shiftSlideTargets.ctrlFaces && enterCtrlEnabled,
+                                shiftMode == ShiftMode.HELD, enterCtrlLabel),
                             onClick = {
-                                if (!shiftSlideTargets.ctrlEnter()) {
+                                if (!(enterCtrlEnabled && shiftSlideTargets.ctrlEnter())) {
                                     if (viewModel.shiftMode.value == ShiftMode.HELD) {
                                         // 算用过 Shift：松开 Shift 不再当点按切大小写。
                                         viewModel.onCharacterTyped()
@@ -2421,7 +2469,10 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
                             // 「回车发送」时长按换行（#169）；按着 !@# 时照旧 Ctrl+回车。
-                            onLongClick = enterLongPressNewline(enterKeyText) { if (!shiftSlideTargets.ctrlEnter()) shiftEnter() },
+                            onLongClick = enterLongPressNewline(enterKeyText) {
+                                if (!(enterCtrlEnabled && shiftSlideTargets.ctrlEnter())) shiftEnter()
+                            },
+                            ctrlFaceLabel = if (shiftSlideTargets.ctrlFaces && enterCtrlEnabled) enterCtrlLabel else null,
                         )
                     }
                 }

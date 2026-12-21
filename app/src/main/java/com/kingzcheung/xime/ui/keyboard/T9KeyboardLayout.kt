@@ -42,6 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -555,9 +557,24 @@ private fun T9KeyboardContent(
     val t9Prefs = LocalKeyboardInputPreferences.current
     val commitDirect: (String) -> Unit =
         { text -> callbacks.onCommitText?.invoke(text) ?: onKeyPress(text) }
-    // 按住 !@# 当 Ctrl：和 26 键同一条命令（用户 11-03）；没有手势回调时 !@# 照旧只开符号。
+    // 按住 !@# / 123 当 Ctrl：统一按各按键的 Ctrl 绑定表派发（支持九键 1-9、空格、回车、删除），默认仍是 Ctrl+字母/发送。
+    val t9InputActions = LocalKeyboardInputActions.current
     val onCtrlShortcut: ((Char) -> Unit)? = onGestureAction?.let { action ->
-        { letter: Char -> action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter)) }
+        { targetChar: Char ->
+            val binding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.keyIdFor(targetChar),
+                t9Prefs.ctrlBindings,
+                t9Prefs.t9CtrlShortcuts,
+            )
+            when {
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE -> Unit
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_TOGGLE_ASCII ->
+                    action(GestureAction.TOGGLE_ASCII, "")
+                binding.startsWith("ctrl:") ->
+                    action(GestureAction.COMMAND, binding)
+                else -> t9InputActions.onLetterSwipeAction?.invoke(binding)
+            }
+        }
     }
 
     fun configSwipesFor(id: String): T9KeySwipes {
@@ -602,7 +619,7 @@ private fun T9KeyboardContent(
         t9Prefs.cornersOnLongPress) {
         emptyMap()
     } else t9Prefs.t9Swipes
-    val t9SwipeAction = LocalKeyboardInputActions.current.onLetterSwipeAction
+    val t9SwipeAction = t9InputActions.onLetterSwipeAction
     fun swipesFor(id: String): T9KeySwipes {
         val keyDownHints = t9CustomKeyStyle.resolveDownCornerVisible(id, swipeHints.down)
         val boundAction = t9SwipeBindings["$id.lower"]
@@ -927,7 +944,7 @@ private fun RowScope.T9CenterColumn(
                 swipes = swipesFor("1"),
 
                 digit = "1", letters = "分词", flickDigitLongPress = true,
-                ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter('1'),
+                ctrlShortcutLetter = '1',
                 onSwipeStateChange = onSwipeStateChange,
                 onClick = { if (!LongPressBubbleEditTextHolder.dispatch("1") && callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1", callbacks.onT9CommitIdleOne) },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1135,10 +1152,29 @@ private fun RowScope.T9RightColumn(
             .fillMaxHeight()
             .weight(NineGridFrame.ACTION).testTag("t9-right-rail"),
     ) {
-        // 按住 !@# 点删除：Ctrl+删除（用户 11-13）；还在打字时照常删编码，九键的删除要先经过它自己的选音节撤回。
+        // 按住 !@# 或 123 点删除：按 delete 的 Ctrl 绑定触发（默认 Ctrl+删除）；还在打字且绑定是按词删除时回退普通删编码。
+        val deleteTargetId = remember { Any() }
+        var deleteBounds by remember { mutableStateOf(Rect.Zero) }
+        val deleteCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+            "delete", LocalKeyboardInputPreferences.current.ctrlBindings
+        )
+        val deleteCtrlEnabled = deleteCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+        val deleteCtrlLabel = if (ctrlTargets.ctrlFaces && deleteCtrlEnabled) {
+            com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(deleteCtrlBinding)
+        } else null
+        DisposableEffect(ctrlTargets) { onDispose { ctrlTargets.remove(deleteTargetId) } }
+        SideEffect {
+            if (deleteCtrlEnabled && deleteBounds != Rect.Zero) {
+                ctrlTargets.putBackspace(deleteTargetId, deleteBounds)
+            } else {
+                ctrlTargets.remove(deleteTargetId)
+            }
+        }
         val ctrlDelete: () -> Unit = {
             val composing = candidateState.value.let { it.isComposing || it.inputText.isNotEmpty() || it.preeditText.isNotEmpty() }
-            if (composing || !ctrlTargets.ctrlBackspace()) onDelete()
+            val fallbackComposingDelete = composing &&
+                deleteCtrlBinding == com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE_COMMAND
+            if (fallbackComposingDelete || !deleteCtrlEnabled || !ctrlTargets.ctrlBackspace()) onDelete()
         }
         SwipeableIconKeyButton(
             icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
@@ -1146,7 +1182,13 @@ private fun RowScope.T9RightColumn(
             onLongClick = ctrlDelete,
             backgroundColor = specialKeyBackgroundColor,
             iconColor = specialKeyTextColor,
-            modifier = Modifier.weight(1f).testTag("t9-delete-key").semantics { contentDescription = "删除" },
+            modifier = Modifier.weight(1f).testTag("t9-delete-key").semantics { contentDescription = "删除" }
+                .onGloballyPositioned {
+                    deleteBounds = dragSpace.bounds(it)
+                    if (deleteCtrlEnabled && deleteBounds != Rect.Zero) {
+                        ctrlTargets.putBackspace(deleteTargetId, deleteBounds)
+                    }
+                },
             swipeText = if (compactMode) null else "清空",
             onSwipe = { if (!LongPressBubbleEditTextHolder.dispatch("delete")) onKeyPress("clear_composition") },
             onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
@@ -1164,6 +1206,7 @@ private fun RowScope.T9RightColumn(
             shadowEnabled = shadowEnabled,
             shadowElevation = shadowElevation,
             shadowShapeRadius = shadowShapeRadius,
+            ctrlFaceLabel = deleteCtrlLabel,
         )
         ResetKey(
             onClick = {
@@ -1240,21 +1283,29 @@ private fun RowScope.T9RightColumn(
         // 目标换了一份时重组再按记下的位置登记一次。id 每个回车键各一个。
         val enterTargetId = remember { Any() }
         var enterBounds by remember { mutableStateOf(Rect.Zero) }
+        val t9EnterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+            "enter", LocalKeyboardInputPreferences.current.ctrlBindings
+        )
+        val t9EnterCtrlEnabled = t9EnterCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+        val t9EnterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(t9EnterCtrlBinding)
         androidx.compose.runtime.DisposableEffect(ctrlTargets) { onDispose { ctrlTargets.remove(enterTargetId) } }
         androidx.compose.runtime.SideEffect {
-            if (enterBounds != Rect.Zero) ctrlTargets.putEnter(enterTargetId, enterBounds)
+            if (enterBounds != Rect.Zero) {
+                ctrlTargets.putEnter(enterTargetId, enterBounds, ctrlEnabled = t9EnterCtrlEnabled)
+            }
         }
-        val enterText = heldEnterText(uiState.enterKeyText, ctrlTargets.ctrlFaces)
-        val onEnter = { if (!ctrlTargets.ctrlEnter()) onKeyPress("enter") }
+        val enterText = heldEnterText(uiState.enterKeyText, ctrlTargets.ctrlFaces && t9EnterCtrlEnabled, ctrlLabel = t9EnterCtrlLabel)
+        val onEnter = { if (!(t9EnterCtrlEnabled && ctrlTargets.ctrlEnter())) onKeyPress("enter") }
         // 「回车发送」时长按换行（#169），和 26 键同一条 Shift+回车；合并掉 0 键的大回车也走这一条。
         val enterNewlineOnHold = enterLongPressNewline(uiState.enterKeyText, onGestureAction?.let { action ->
-            { if (!ctrlTargets.ctrlEnter()) action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND) }
+            { if (!(t9EnterCtrlEnabled && ctrlTargets.ctrlEnter())) action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.SHIFT_ENTER_COMMAND) }
         })
         val enterModifier = Modifier.weight(if (mergeZero) 2f else 1f).testTag("t9-enter-key")
             .onGloballyPositioned {
                 enterBounds = dragSpace.bounds(it)
-                ctrlTargets.putEnter(enterTargetId, enterBounds)
+                ctrlTargets.putEnter(enterTargetId, enterBounds, ctrlEnabled = t9EnterCtrlEnabled)
             }
+        val t9EnterCtrlFace = if (ctrlTargets.ctrlFaces && t9EnterCtrlEnabled) t9EnterCtrlLabel else null
         if (mergeZero) T9MergedEnterKey(
             text = enterText, onClick = onEnter,
             onLongClick = enterNewlineOnHold,
@@ -1268,6 +1319,7 @@ private fun RowScope.T9RightColumn(
             onPress = { onKeyPressDown?.invoke("enter") },
             onSwipeStateChange = onSwipeStateChange,
             shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+            ctrlFaceLabel = t9EnterCtrlFace,
         ) else ActionKeyButton(
             text = enterText,
             onClick = onEnter,
@@ -1279,6 +1331,7 @@ private fun RowScope.T9RightColumn(
             shadowElevation = shadowElevation,
             shadowShapeRadius = shadowShapeRadius,
             onLongClick = enterNewlineOnHold,
+            ctrlFaceLabel = t9EnterCtrlFace,
         )
     }
 }
@@ -1303,6 +1356,8 @@ internal fun T9MergedEnterKey(
     shadowEnabled: Boolean = true,
     shadowElevation: Dp = 1.dp,
     shadowShapeRadius: Dp = 8.dp,
+    /** 按住 Ctrl 亮起键面时居中展示的快捷动作短名。 */
+    ctrlFaceLabel: String? = null,
 ) {
     val enter = LocalEnterKeyColors.current
     SwipeableIconKeyButton(
@@ -1320,6 +1375,7 @@ internal fun T9MergedEnterKey(
         followSymbolSwipeDirection = true,
         gapLight = GapLightKind.SWEEP,
         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+        ctrlFaceLabel = ctrlFaceLabel,
     )
 }
 
@@ -1514,7 +1570,7 @@ internal fun T9DigitKey(
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
-        ctrlShortcutLetter = digit.singleOrNull()?.let(com.kingzcheung.xime.keyboard.CtrlShortcuts::t9Letter),
+        ctrlShortcutLetter = digit.singleOrNull(),
     )
 }
 

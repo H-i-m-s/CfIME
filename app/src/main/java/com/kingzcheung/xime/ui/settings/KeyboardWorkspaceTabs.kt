@@ -99,8 +99,8 @@ import kotlin.math.roundToInt
  * 共享件（预览键帽、功能键面板、单键几何与皮肤、皮肤与音效格式刷、单键音效面板）在同包 KeyboardWorkspaceParts.kt。
  * 与 Cj 的差异：
  * - 方案自带扩展布局页签（Cj SectionLayoutStudioTab）已迁入，差异见该函数上方注释；
- * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
- *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
+ * - Ctrl 触发数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions）已迁入：
+ *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」已接上；
  * - 数字行槽位绑定（NumberRowBindings）已迁入：数字行单键面板与预览都按槽位配置显示；
  * - 中英文 26 键角标同步已迁入：英文 26 键可跟随中文角标（自动转半角），并可按当前 variant 一键同步；
  * - 底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation / saveBottomPunctuation）已迁入，
@@ -240,6 +240,9 @@ internal fun QwertyStudioTab(
         when {
             "隐藏「!@# 符号」键" in keys || "按住此键当 Ctrl 快捷键" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name; keySubTab = 0
+            }
+            "Ctrl 触发绑定" in keys || "按键快捷动作（Ctrl 触发）" in keys -> {
+                selectedLetter = "a"; selectedFn = null; keySubTab = 0
             }
             "隐藏「123 数字」键" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.NUMBER.name; keySubTab = 0
@@ -692,7 +695,7 @@ internal fun QwertyStudioTab(
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
-                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
+                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick, inputSettings)
                 KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
                     context = context,
                     slotIndex = selectedNumRowIndex,
@@ -994,15 +997,22 @@ private fun QwertyLetterSwipeActionSection(
 ) {
     val upperDir = LetterSwipeBindings.upperDirection(reverseSwipe)
     val lowerDir = LetterSwipeBindings.lowerDirection(reverseSwipe)
-    // Cj 在此的「Ctrl 触发」（CtrlShortcuts 动作表 + ctrlBindings / t9CtrlShortcuts）Cf 没有对应数据层，不搬。
-    val ctrlKeyId: String? = null
-    val triggerModes = allowedDirections
+    val ctrlKeyId = letter.takeIf { enableCtrlTrigger && it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }?.lowercase()
+    val triggerModes = if (ctrlKeyId != null) allowedDirections + "ctrl" else allowedDirections
     val defaultDir = if (upperDir in allowedDirections) upperDir else allowedDirections.first()
     var selectedDir by rememberSaveable(triggerModes) { mutableStateOf(defaultDir) }
     if (selectedDir !in triggerModes) selectedDir = defaultDir
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if (ctrlKeyId != null && ("Ctrl 触发绑定" in keys || "按键快捷动作（Ctrl 触发）" in keys)) {
+            selectedDir = "ctrl"
+        }
+    }
 
+    val isCtrlMode = selectedDir == "ctrl" && ctrlKeyId != null
     val slot = "$letter.$selectedDir"
     val swipeBinding = swipes[slot].orEmpty()
+    val ctrlExplicit = if (ctrlKeyId != null) inputSettings.ctrlBindings[ctrlKeyId].orEmpty() else ""
 
     val isCustomText = swipeBinding.startsWith("text:")
     var wantCustomText by remember(letter, selectedDir) { mutableStateOf(isCustomText) }
@@ -1017,6 +1027,9 @@ private fun QwertyLetterSwipeActionSection(
             val dirName = LetterSwipeBindings.directions[dir] ?: dir
             val label = LetterSwipeBindings.actions[b] ?: "文字「${b.removePrefix("text:")}」"
             add("$dirName $label")
+        }
+        if (ctrlKeyId != null && ctrlExplicit.isNotEmpty() && ctrlExplicit != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE) {
+            add("Ctrl ${com.kingzcheung.xime.keyboard.CtrlShortcuts.bindingLabel(ctrlExplicit)}")
         }
     }
 
@@ -1071,8 +1084,51 @@ private fun QwertyLetterSwipeActionSection(
                     }
                 }
             }
+            if (ctrlKeyId != null) {
+                val ctrlEffective = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                    ctrlKeyId,
+                    inputSettings.ctrlBindings,
+                    inputSettings.t9CtrlShortcuts,
+                )
+                val hasActiveCustomCtrl = ctrlExplicit.isNotEmpty() &&
+                    ctrlEffective != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                val selected = selectedDir == "ctrl"
+                Surface(
+                    onClick = { selectedDir = "ctrl" },
+                    modifier = Modifier.weight(1.25f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = if (selected) 1.2.dp else 0.8.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (hasActiveCustomCtrl) "Ctrl触发*" else "Ctrl触发",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
 
+        if (isCtrlMode && ctrlKeyId != null) {
+            KeyCtrlActionPicker(
+                keyId = ctrlKeyId,
+                keyTitle = "「${letter.uppercase()}」键",
+                inputSettings = inputSettings,
+                context = context,
+                showHeader = false,
+            )
+        } else {
             val isCornerDir = selectedDir == upperDir || selectedDir == lowerDir
             val dirHint = when (selectedDir) {
                 upperDir -> "当前触发：${LetterSwipeBindings.directions.getValue(selectedDir)}（对应上方角标方向）"
@@ -1136,6 +1192,7 @@ private fun QwertyLetterSwipeActionSection(
                     ) { Text("保存文字") }
                 }
             }
+        }
     }
 }
 
@@ -1647,6 +1704,13 @@ internal fun T9StudioTab(
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                KeyCtrlActionPicker(
+                    keyId = "t9_$selectedT9Digit",
+                    keyTitle = "九键数字「$selectedT9Digit」",
+                    inputSettings = inputSettings,
+                    context = context,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 ShortcutActionShowIconsSwitchRow(context, inputSettings)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioSliderRow(
@@ -1676,7 +1740,7 @@ internal fun T9StudioTab(
             }
             KeyFunctionTarget.DELETE -> DeleteKeyPanel(context, tick, inputSettings)
             KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
-            KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
+            KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick, inputSettings)
             KeyFunctionTarget.SYMBOL -> SymbolKeyPanel(context, inputSettings, "symbol", t9CustomStyle)
             KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", t9CustomStyle)
             KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, t9CustomStyle)
@@ -2097,7 +2161,7 @@ internal fun FourteenStudioTab(
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
-                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
+                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick, inputSettings)
                 KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
                     context = context,
                     slotIndex = selectedNumRowIndex14,
@@ -3200,7 +3264,7 @@ internal fun CustomLayoutStudioTab(
                 KeyFunctionTarget.NUMBER -> SymbolKeyPanel(context, inputSettings, "number", customStyle)
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
-                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
+                KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick, inputSettings)
                 KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
                     context = context,
                     slotIndex = selectedNumRowIndexCustom,
@@ -3729,7 +3793,7 @@ internal fun NumberKeyboardStudioSection(
                 else -> when (selectedTarget) {
                     "delete" -> DeleteKeyPanel(context, tick, inputSettings)
                     "space" -> SpaceKeyPanel(context, inputSettings)
-                    "enter" -> EnterKeyPanel(context, tick)
+                    "enter" -> EnterKeyPanel(context, tick, inputSettings)
                     "back", "symbol" -> StudioSwitchRow(
                         title = "数字键盘返回键与 123 同位",
                         subtitle = "开启后数字键盘左下角依次为「!@#」「返回」，与主键盘「!@#」「123」位置一一对应",
@@ -4311,7 +4375,7 @@ internal fun StrokeKeyboardStudioSection(
                             inputSettings.strokeMergeZeroIntoEnter,
                         ) { updateInputPreferences(context) { p -> p.copy(layout = p.layout.copy(strokeMergeZeroIntoEnter = it)) } }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        EnterKeyPanel(context, tick)
+                        EnterKeyPanel(context, tick, inputSettings)
                     }
                     "0" -> {
                         StudioSwitchRow(

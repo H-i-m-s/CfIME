@@ -233,12 +233,33 @@ fun SpaceKeyButton(
         flashAlpha.animateTo(0f, tween(fadeLeft.coerceIn(1L, SpaceLanguageFlash.FADE_MS).toInt(), easing = LinearEasing))
     }
     val flashVisible by remember { derivedStateOf { flashAlpha.value > 0f } }
+    // 按住符号/数字键当 Ctrl：空格登记成目标，另一根手指点空格或拖到空格松手触发空格绑定（默认切换中英文）。
+    val ctrlTargets = LocalShiftSlideTargets.current
+    val dragSpace = LocalKeyDragSpace.current
+    val spaceCtrlToken = remember { Any() }
+    var spaceDragBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val spaceCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding("space", settings.ctrlBindings)
+    val spaceCtrlEnabled by rememberUpdatedState(
+        spaceCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+    )
+    val spaceCtrlFace = if (ctrlTargets?.ctrlFaces == true && spaceCtrlEnabled) {
+        com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(spaceCtrlBinding)
+    } else null
+    DisposableEffect(ctrlTargets) { onDispose { ctrlTargets?.remove(spaceCtrlToken) } }
+    SideEffect {
+        if (spaceCtrlEnabled && spaceDragBounds != androidx.compose.ui.geometry.Rect.Zero) {
+            ctrlTargets?.putSpace(spaceCtrlToken, spaceDragBounds)
+        } else {
+            ctrlTargets?.remove(spaceCtrlToken)
+        }
+    }
     BoxWithConstraints(
         modifier.fillMaxSize().testTag("space-key")
             .onGloballyPositioned {
                 spaceCoords = it
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }
                 spaceBounds = it.boundsInRoot()
+                spaceDragBounds = if (dragSpace.card == null) spaceBounds else dragSpace.bounds(it)
             }
             .pointerInput(holdAction, settings.cursorStepDp, settings.cursorSwipeLines, cursorUnitPx, settings.spaceHoldDelayMs,
                 settings.voiceSwipeCancel, settings.cursorGesture) {
@@ -261,6 +282,9 @@ fun SpaceKeyButton(
                 // 起滑距离用空格自己的点按容差，不用面板上那 60dp——手机九键从空格中央拖到边缘常常不到 60dp。
                 // 以前空格自己接住触摸，在空格上横滑什么都不做（不出空格，也不移光标）。
                 val swipeCursorOn = true
+                val tapSpace: () -> Unit = {
+                    if (!(spaceCtrlEnabled && ctrlTargets?.ctrlSpace() == true)) currentClick()
+                }
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -327,7 +351,7 @@ fun SpaceKeyButton(
                             timer.cancel()
                             com.kingzcheung.xime.stats.TouchStats.count(com.kingzcheung.xime.stats.TouchStatsData.Count.EARLY_SPACE)
                             gapLightTrigger.tap()
-                            currentClick()
+                            tapSpace()
                         }
                     }
                     try {
@@ -482,7 +506,7 @@ fun SpaceKeyButton(
                                         swipeUp()
                                     } else if (!held && !movedBeforeHold && !guarded) {
                                         gapLightTrigger.tap()
-                                        currentClick()
+                                        tapSpace()
                                     }
                                 }
                                 break
@@ -627,6 +651,22 @@ fun SpaceKeyButton(
             }
         } else if (cursorActive) {
             SpaceCursorHint(effectiveSpaceText, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
+        } else if (spaceCtrlFace != null) {
+            val ctrlSize = minOf(
+                keyLabelSizeSp(spaceCtrlFace, 13f, maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
+                maxHeight.value / (density.fontScale * 1.45f),
+            ).coerceAtLeast(10f)
+            Box(Modifier.semantics { contentDescription = "Ctrl 空格：$spaceCtrlFace" }, contentAlignment = Alignment.Center) {
+                Text(
+                    text = spaceCtrlFace,
+                    color = effectiveSpaceText,
+                    fontSize = ctrlSize.sp,
+                    lineHeight = (ctrlSize * 1.2f).sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         } else if (!customBlankLabel && SpaceLanguageFlash.alwaysShowsName(settings.spaceNameFade) &&
             SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

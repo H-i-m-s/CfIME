@@ -569,6 +569,10 @@ data class KeyboardInputPreferences(
     val handwriting: HandwritingPrefs = HandwritingPrefs(),
     val glide: GlidePrefs = GlidePrefs(),
     val language: LanguageOutputPrefs = LanguageOutputPrefs(),
+    /** 各键按住 Ctrl 时触发的快捷动作显式绑定（键名见 [com.kingzcheung.xime.keyboard.CtrlShortcuts]）。 */
+    val ctrlBindings: Map<String, String> = emptyMap(),
+    /** 旧版九键数字键 1-9 的自定义 Ctrl 映射覆盖（兼容读取，显式 [ctrlBindings] 优先）。 */
+    val t9CtrlShortcuts: Map<Char, Char> = emptyMap(),
 ) {
     val spaceHold: SpaceHoldAction get() = gesture.spaceHold
     val cursorStepDp: Float get() = gesture.cursorStepDp
@@ -1111,6 +1115,8 @@ data class KeyboardInputPreferences(
                 PEN_AUTO_HANDWRITING_KEY, STYLUS_FIELD_HANDWRITING_KEY, PEN_KEYBOARD_INK_KEY,
                 HANDWRITING_INK_FADE_KEY, HANDWRITING_INK_STYLE_KEY, HANDWRITING_INK_COLOR_KEY, HANDWRITING_INK_WIDTH_KEY,
                 "handwriting_pause_seconds", "handwriting_pause_seconds_v2", "handwriting_formula_delimiter",
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY,
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY,
                 // [read] 按主题调玻璃按键的可读性（legibleForTheme）：换主题后要重读，不然玻璃键面还按旧主题算（12-13 设置生效排查）。
                 "keyboard_theme") + FrostedGlassPreferences.keys +
                 com.kingzcheung.xime.settings.KeyGapLightPreferences.keys
@@ -1423,6 +1429,10 @@ data class KeyboardInputPreferences(
                     greekLetters = prefs.getBoolean(GREEK_LETTERS_KEY, false),
                     cylmLongAlternative = prefs.getBoolean(CYLM_LONG_ALTERNATIVE_KEY, false),
                 ),
+                ctrlBindings = com.kingzcheung.xime.keyboard.CtrlShortcuts.parseBindings(
+                    prefs.getString(com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, null)),
+                t9CtrlShortcuts = com.kingzcheung.xime.keyboard.CtrlShortcuts.parseT9Overrides(
+                    prefs.getString(com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY, null)),
             )
         }
     }
@@ -1570,6 +1580,10 @@ data class KeyboardInputPreferences(
             .putBoolean("shift_syllable_split", shiftSyllableSplit)
             .putBoolean(SHIFT_TAP_LOCKS_KEY, shiftTapLocks)
             .putString(JAPANESE_LONG_VOWEL_KEY, japaneseLongVowelKey.name)
+            .putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY,
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeBindings(ctrlBindings))
+            .putString(com.kingzcheung.xime.keyboard.CtrlShortcuts.T9_OVERRIDES_PREF_KEY,
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.encodeT9Overrides(t9CtrlShortcuts))
             .putBoolean("qwerty_period_key", qwertyPeriodKey)
         // 跟随主题（null）存成没有这个键，读回来还是 null。
         val inkColor = handwritingInkColor

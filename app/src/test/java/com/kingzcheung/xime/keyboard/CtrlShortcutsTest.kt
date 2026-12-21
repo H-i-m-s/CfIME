@@ -16,8 +16,8 @@ class CtrlShortcutsTest {
 
     @Test
     fun otherLettersStayCtrlKeyEvents() {
-        // 撤销/重做与编辑面板一样仍是 Ctrl+Z/Y 按键；其余字母交给应用自己处理。
-        for (letter in listOf('z', 'y', 's', 'f', 'w', 't', 'b', 'q')) assertNull(CtrlShortcuts.editingAction(letter))
+        // 重做走编辑面板（见 redoGoesThroughEditingPanel）；其余字母交给应用自己处理。
+        for (letter in listOf('z', 's', 'f', 'w', 't', 'b', 'q')) assertNull(CtrlShortcuts.editingAction(letter))
     }
 
     @Test
@@ -51,5 +51,85 @@ class CtrlShortcutsTest {
         assertEquals("paste", CtrlShortcuts.editingAction(CtrlShortcuts.t9Letter('9')!!))
         assertNull(CtrlShortcuts.t9Letter('0'))
         assertNull(CtrlShortcuts.t9Letter('a'))
+    }
+
+    @Test
+    fun redoGoesThroughEditingPanel() {
+        assertEquals("redo", CtrlShortcuts.editingAction('y'))
+        assertEquals("redo", CtrlShortcuts.editingAction('Y'))
+    }
+
+    @Test
+    fun defaultBindingsCoverAllLettersSpaceDeleteEnterAndT9Digits() {
+        for (letter in 'a'..'z') {
+            assertEquals("ctrl:$letter", CtrlShortcuts.defaultBindingFor(letter.toString()))
+        }
+        assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.defaultBindingFor("space"))
+        assertEquals(CtrlShortcuts.ENTER_COMMAND, CtrlShortcuts.defaultBindingFor("enter"))
+        assertEquals(CtrlShortcuts.BACKSPACE_COMMAND, CtrlShortcuts.defaultBindingFor("delete"))
+        val t9 = mapOf('1' to 'w', '2' to 'r', '3' to 'y', '4' to 'a', '5' to 'x', '6' to 'f', '7' to 'z', '8' to 'c', '9' to 'v')
+        for ((digit, letter) in t9) {
+            assertEquals("ctrl:$letter", CtrlShortcuts.defaultBindingFor("t9_$digit"))
+            assertEquals(CtrlShortcuts.faceLabel("ctrl:$letter"), CtrlShortcuts.faceLabel(CtrlShortcuts.defaultBindingFor("t9_$digit")))
+        }
+    }
+
+    @Test
+    fun resolutionPrefersExplicitBindingThenLegacyT9ThenDefault() {
+        // 没有显式项：九键读旧覆盖，其他键读默认。
+        assertEquals("ctrl:p", CtrlShortcuts.resolveBinding("t9_2", emptyMap(), mapOf('2' to 'p')))
+        assertEquals("ctrl:a", CtrlShortcuts.resolveBinding("a", emptyMap(), mapOf('2' to 'p')))
+        assertEquals(CtrlShortcuts.ACTION_TOGGLE_ASCII, CtrlShortcuts.resolveBinding("space", emptyMap(), mapOf(' ' to 'a')))
+        // 显式项压过旧覆盖和默认，包括显式不触发。
+        assertEquals("none", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to "none"), mapOf('2' to 'p')))
+        assertEquals("text:好", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to "text:好"), mapOf('2' to 'p')))
+        assertEquals("ctrl:v", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to "ctrl:v"), mapOf('2' to 'p')))
+        assertEquals("none", CtrlShortcuts.resolveBinding("space", mapOf("space" to "none")))
+        // 空串不算显式项。
+        assertEquals("ctrl:r", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to ""), mapOf('2' to 'p')))
+        assertEquals("ctrl:b", CtrlShortcuts.resolveBinding("b", mapOf("b" to "")))
+    }
+
+    @Test
+    fun keyIdsMapLayoutTargetsToBindingKeys() {
+        assertEquals("space", CtrlShortcuts.keyIdFor(' '))
+        assertEquals("enter", CtrlShortcuts.keyIdFor('\n'))
+        assertEquals("delete", CtrlShortcuts.keyIdFor('\b'))
+        assertEquals("t9_1", CtrlShortcuts.keyIdFor('1'))
+        assertEquals("t9_9", CtrlShortcuts.keyIdFor('9'))
+        assertEquals("a", CtrlShortcuts.keyIdFor('A'))
+    }
+
+    @Test
+    fun bindingsAndT9OverridesRoundTrip() {
+        val bindings = mapOf(
+            "space" to "text:你好",
+            "a" to "none",
+            "t9_1" to "ctrl:v",
+            "enter" to "ctrl:enter",
+        )
+        val encoded = CtrlShortcuts.encodeBindings(bindings)
+        assertEquals(bindings, CtrlShortcuts.parseBindings(encoded))
+        // 没有制表符或值为空的行丢掉。
+        assertEquals(mapOf("a" to "none"), CtrlShortcuts.parseBindings("badline\n\tvalue\na\tnone\nempty\t"))
+
+        val overrides = mapOf('1' to 'Q', '5' to 'b', '0' to 'z', '2' to 'r')
+        assertEquals(mapOf('1' to 'q', '5' to 'b'), CtrlShortcuts.parseT9Overrides(CtrlShortcuts.encodeT9Overrides(overrides)))
+        assertEquals("", CtrlShortcuts.encodeT9Overrides(emptyMap()))
+        assertEquals(emptyMap<Char, Char>(), CtrlShortcuts.parseT9Overrides(""))
+    }
+
+    @Test
+    fun faceLabelsHideDisabledAndShowShortActions() {
+        assertNull(CtrlShortcuts.faceLabel(CtrlShortcuts.ACTION_NONE))
+        assertNull(CtrlShortcuts.faceLabel(""))
+        assertEquals("中/英", CtrlShortcuts.faceLabel(CtrlShortcuts.ACTION_TOGGLE_ASCII))
+        assertEquals("发送", CtrlShortcuts.faceLabel(CtrlShortcuts.ENTER_COMMAND))
+        assertEquals("删词", CtrlShortcuts.faceLabel(CtrlShortcuts.BACKSPACE_COMMAND))
+        assertEquals("全选", CtrlShortcuts.faceLabel("ctrl:a"))
+        assertEquals("重做", CtrlShortcuts.faceLabel("ctrl:y"))
+        assertEquals("你好", CtrlShortcuts.faceLabel("text:你好世界"))
+        assertNull(CtrlShortcuts.faceLabel("text:   "))
+        assertEquals("不触发", CtrlShortcuts.bindingLabel(CtrlShortcuts.ACTION_NONE))
     }
 }

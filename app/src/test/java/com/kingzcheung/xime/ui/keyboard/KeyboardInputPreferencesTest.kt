@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.keyboard
 import android.content.Context
 import android.content.SharedPreferences
 import com.kingzcheung.xime.keyboard.ToolbarButton
+import com.kingzcheung.xime.keyboard.CtrlShortcuts
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -945,6 +946,24 @@ class KeyboardInputPreferencesTest {
 
         values[NumberRowBindings.PREF_KEY] = "not-json"
         assertEquals(emptyList<NumberRowSlotConfig>(), KeyboardInputPreferences.read(context).numberRowSlotConfigs)
+    }
+
+    @Test fun `ctrl bindings and legacy t9 overrides persist and are watched`() {
+        assertEquals(emptyMap<String, String>(), KeyboardInputPreferences().ctrlBindings)
+        assertEquals(emptyMap<Char, Char>(), KeyboardInputPreferences().t9CtrlShortcuts)
+        assertTrue(CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY in KeyboardInputPreferences.watchedKeys)
+        assertTrue(CtrlShortcuts.T9_OVERRIDES_PREF_KEY in KeyboardInputPreferences.watchedKeys)
+        val bindings = mapOf("space" to "text:你好", "a" to "none", "t9_1" to "ctrl:v")
+        val overrides = mapOf('2' to 'p')
+        KeyboardInputPreferences.read(context).copy(
+            ctrlBindings = bindings,
+            t9CtrlShortcuts = overrides,
+        ).save(context)
+        val after = KeyboardInputPreferences.read(context)
+        assertEquals(bindings, after.ctrlBindings)
+        assertEquals(overrides, after.t9CtrlShortcuts)
+        assertEquals("a\tnone\nspace\ttext:你好\nt9_1\tctrl:v", values[CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY])
+        assertEquals("2=p", values[CtrlShortcuts.T9_OVERRIDES_PREF_KEY])
     }
 
     @Test fun `emoji display size defaults to original, persists and is bounded`() {

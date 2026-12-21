@@ -111,7 +111,7 @@ internal const val CTRL_FACE_FADE_MS = 250
 
 /**
  * Ctrl 键面：中间写用途，左上角小字母（九键写数字，[cornerLabel]）；没有常用用途的字母只淡淡写字母，
- * 拖上去照样发 Ctrl+字母。
+ * 拖上去照样发 Ctrl+字母。绑定表解析过的用途经 [actionOverride] / [useOverride] 传入。
  */
 @Composable
 internal fun BoxScope.CtrlShortcutFace(
@@ -124,8 +124,10 @@ internal fun BoxScope.CtrlShortcutFace(
     keyWidthDp: Float,
     fontFamily: FontFamily?,
     cornerLabel: String = letter.uppercase(),
+    actionOverride: String? = null,
+    useOverride: Boolean = false,
 ) {
-    val action = CtrlShortcuts.label(letter)
+    val action = if (useOverride) actionOverride else CtrlShortcuts.label(letter)
     val fontScale = LocalDensity.current.fontScale
     // 皮肤副字色（Cj CtrlShortcutKey 155–161）：角标和没有用途的淡字母都用它，没配置时照旧用主题提示色。
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current

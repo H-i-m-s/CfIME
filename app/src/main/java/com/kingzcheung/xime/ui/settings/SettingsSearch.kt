@@ -282,6 +282,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("Shift 锁定与分词行为", layouts, layoutIndex, "Shift 上档 大写 锁定 分词 双拼 分号", anchor = "Shift 锁定与分词行为"),
         SettingsSearchEntry("长按语言键行为与触发时长", layouts, layoutIndex, "长按语言键 语言键 地球键 长按 时长 切系统输入法 语言列表", anchor = "长按语言键行为与触发时长"),
         SettingsSearchEntry("回车键发送与换行行为", layouts, layoutIndex, "回车 回车键 发送 换行 换行变空格", anchor = "回车键发送与换行行为"),
+        SettingsSearchEntry("Ctrl 触发绑定", layouts, layoutIndex, "Ctrl 控制键 触发 绑定 符号键 !@# 123 数字键 空格键 删除键 回车键 字母键 Ctrl 快捷动作 自定义文字 不触发 恢复默认 t9 ctrl", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
+        SettingsSearchEntry("按键快捷动作（Ctrl 触发）", layouts, layoutIndex, "按键快捷动作 Ctrl 触发 绑定 符号键 数字键 空格 删除 回车 字母 快捷动作 自定义文字 不触发 恢复默认", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
         SettingsSearchEntry("左右滑动选字母", layouts, layoutIndex, "左右滑动选字母 双字母键 14键 合并键 滑动选字母 自建布局", anchor = "左右滑动选字母"),
         SettingsSearchEntry("笔画去掉 0 键，回车加高", layouts, layoutIndex, "笔画 笔画键盘 去掉 0 键 0键 零键 大回车 回车加高", anchor = "笔画去掉 0 键，回车加高"),
         page("数字行按键内容", layouts, SEARCH_TARGET_KEY_EDITOR, "数字行 数字键 数字顺序 按键内容 自定义按键 改键"),

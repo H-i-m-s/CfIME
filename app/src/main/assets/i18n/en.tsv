@@ -5861,3 +5861,29 @@ Emoji 显示大小	Emoji display size
 全半	Full/half
 滑选	Swipe pick
 圆盘	Flick pad
+按键快捷动作（Ctrl 触发）	Key quick actions (Ctrl trigger)
+按键快捷动作	Key quick actions
+Ctrl 触发绑定	Ctrl trigger bindings
+Ctrl触发	Ctrl trigger
+Ctrl触发*	Ctrl trigger*
+不触发	Do nothing
+输入自定义文字	Enter custom text
+保存文字	Save text
+收起其他 Ctrl+字母	Hide other Ctrl+letter shortcuts
+展开其他 Ctrl+字母	Show other Ctrl+letter shortcuts
+Ctrl 触发时直接输入的文字	Text entered directly on Ctrl trigger
+按住已开启 Ctrl 的 !@# 或 123 键并滑到或另指点按{0} 时触发；当前：{1}。	Triggered by holding a Ctrl-enabled !@# or 123 key and swiping to or tapping {0} with another finger. Current: {1}.
+重做	Redo
+按词删除	Delete word
+展开候选	Expand candidates
+切换中英文	Toggle Chinese/English
+查找	Find
+新页	New tab
+新建	New
+打印	Print
+加粗	Bold
+斜体	Italic
+空格键	Space key
+回车键	Enter key
+九键数字「{0}」	T9 digit "{0}"
+「{0}」键	"{0}" key

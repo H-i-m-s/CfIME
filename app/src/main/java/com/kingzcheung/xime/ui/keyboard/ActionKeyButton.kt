@@ -35,6 +35,8 @@ fun ActionKeyButton(
     shadowShapeRadius: Dp = 8.dp,
     /** 长按做的事；为空时长按照旧算点一下。 */
     onLongClick: (() -> Unit)? = null,
+    /** 按住 Ctrl 亮起键面时居中展示的快捷动作短名。 */
+    ctrlFaceLabel: String? = null,
 ) {
     val icon = actionKeyIcon(text)
     val enter = if (text == "删除") LocalFunctionKeyColors.current else LocalEnterKeyColors.current
@@ -46,7 +48,8 @@ fun ActionKeyButton(
         // 键缝动效：删除往里收；其余都是回车（发送、搜索、完成……），点一下整排往上扫。
         gapLight = if (text == "删除") GapLightKind.PULL else GapLightKind.SWEEP,
         onLongClick = onLongClick,
-        styleKeyIdOverride = if (text == "删除") "delete" else null)
+        styleKeyIdOverride = if (text == "删除") "delete" else null,
+        ctrlFaceLabel = ctrlFaceLabel)
 }
 
 /**
@@ -62,8 +65,13 @@ internal fun enterLongPressNewline(enterKeyText: String, newline: (() -> Unit)?)
  * Ctrl 键面亮着（按住 !@# 满时限或拖出）时是 Ctrl+回车，发送；手指按着 Shift 时是 Shift+回车，换行；
  * 其余照输入框的动作名。自动大写、单次大写、大写锁定不算按着 Shift，回车不变。
  */
-internal fun heldEnterText(base: String, ctrl: Boolean, shiftHeld: Boolean = false): String = when {
-    ctrl -> "发送"
+internal fun heldEnterText(
+    base: String,
+    ctrl: Boolean,
+    shiftHeld: Boolean = false,
+    ctrlLabel: String? = "发送",
+): String = when {
+    ctrl && !ctrlLabel.isNullOrBlank() -> ctrlLabel
     shiftHeld -> "换行"
     else -> base
 }

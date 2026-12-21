@@ -1736,6 +1736,18 @@ fun KeyboardView(
                 when {
                     action.startsWith("text:") -> callbacks.onCommitText?.invoke(action.removePrefix("text:"))
                     action == "clipboard" -> viewModel.showOverlay(OverlayRoute.Clipboard(0))
+                    action == "hide_keyboard" -> {
+                        callbacks.onHideKeyboard?.invoke()
+                        viewModel.resetKeyboard(state.isAsciiMode, state.currentSchemaId)
+                    }
+                    action == "expand_candidates" -> {
+                        val cs = candidateState.value
+                        if (candidatePageExpanded) viewModel.setCandidatePageExpanded(false)
+                        else if (cs.candidates.isNotEmpty() || cs.associationCandidates.isNotEmpty()) {
+                            viewModel.setCandidatePageExpanded(true)
+                            if (cs.candidates.isNotEmpty()) callbacks.onRequestExpandedCandidates?.invoke()
+                        }
+                    }
                     else -> callbacks.onToolbarEditingAction?.invoke(action)
                 }
             },

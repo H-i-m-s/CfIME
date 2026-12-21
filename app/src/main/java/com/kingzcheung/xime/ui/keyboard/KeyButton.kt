@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.kingzcheung.xime.settings.ButtonLayout
+import com.kingzcheung.xime.keyboard.CtrlShortcuts
 import com.kingzcheung.xime.util.CharInfo
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -1315,10 +1316,17 @@ fun SwipeableKeyButton(
         else -> null
     }
     // 按住符号键当 Ctrl：单字母键换成快捷键键面（用户 10-24）；按满时限才换，渐变出来，松手立刻换回（用户 10-31）。
-    // 九键数字键换成它代表的字母的用途，左上角写数字（用户 11-03）。
+    // 九键数字键（传 '1'..'9'）换成 `t9_<digit>` 绑定的用途，左上角写数字（用户 11-03）。
     // 俄、韩语键盘按位置换成 26 键的字母（ЙЦУКЕН 的 с 是 Ctrl+C）；ñ、х 这类没有对应字母的键不换键面。
-    val ctrlLetter = (ctrlShortcutLetter ?: shiftLetters?.singleOrNull()?.let { shiftTargets?.ctrlLetter(it) })
-        ?.takeIf { shiftTargets?.ctrlFaces == true }
+    val ctrlRawChar = ctrlShortcutLetter ?: shiftLetters?.singleOrNull()?.let { shiftTargets?.ctrlLetter(it) }
+    val ctrlBinding = ctrlRawChar?.let { raw ->
+        val keyId = CtrlShortcuts.keyIdFor(raw)
+        CtrlShortcuts.resolveBinding(keyId, inputPreferences.ctrlBindings, inputPreferences.t9CtrlShortcuts)
+    }
+    val ctrlActive = ctrlRawChar != null && ctrlBinding != CtrlShortcuts.ACTION_NONE
+    val ctrlLetter = ctrlRawChar?.takeIf { ctrlActive && shiftTargets?.ctrlFaces == true }
+        ?.let { raw -> CtrlShortcuts.letterOf(ctrlBinding.orEmpty()) ?: raw }
+    val ctrlActionLabel = ctrlBinding?.takeIf { it != CtrlShortcuts.ACTION_NONE }?.let(CtrlShortcuts::faceLabel)
     // 从 0 起渐变：14 键这时才拆成单字母键，新键也要渐变出来，不能一出现就是快捷键键面。
     val ctrlFade = remember { androidx.compose.animation.core.Animatable(0f) }
     androidx.compose.runtime.LaunchedEffect(ctrlLetter != null) {
@@ -1454,6 +1462,7 @@ fun SwipeableKeyButton(
             dpHidesCorners = dpHidesCorners,
             flickPreview = flickPreview,
             ctrlLetter = ctrlLetter,
+            ctrlActionLabel = ctrlActionLabel,
             ctrlFade = ctrlFade,
             showDisc = showDisc,
             discLabels = discLabels,
@@ -1530,6 +1539,7 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
     dpHidesCorners: Boolean,
     flickPreview: KeyFlickPreview?,
     ctrlLetter: Char?,
+    ctrlActionLabel: String?,
     ctrlFade: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     showDisc: Boolean,
     discLabels: Map<KanaFlickDirection, String>?,
@@ -1813,7 +1823,9 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
     if (ctrlLetter != null) Box(Modifier.matchParentSize().graphicsLayer { alpha = ctrlFade.value }) {
         CtrlShortcutFace(ctrlLetter, resolvedText, frostedGlass, labelSize,
             effectiveSwipeFontSize, hintsVisible, keyWidthDp, keyFontFamily,
-            cornerLabel = badgeText?.takeIf { ctrlShortcutLetter != null } ?: ctrlLetter.uppercase())
+            cornerLabel = badgeText?.takeIf { ctrlShortcutLetter != null } ?: ctrlLetter.uppercase(),
+            actionOverride = ctrlActionLabel,
+            useOverride = true)
     }
     else if (showDisc && discLabels != null) {
         KanaDirectionIndicator(discDirection, MaterialTheme.colorScheme.primary.copy(alpha = .6f))
@@ -1901,6 +1913,8 @@ fun IconKeyButton(
     onLongClick: (() -> Unit)? = null,
     /** 调用方指定的皮肤键 id（如删除键 "delete"）；为空时按功能键取色。 */
     styleKeyIdOverride: String? = null,
+    /** 按住 Ctrl 亮起键面时居中展示的快捷动作短名（回车键等）。 */
+    ctrlFaceLabel: String? = null,
 ) {
     var keyDown by remember { mutableStateOf(false) }
     val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
@@ -2015,7 +2029,26 @@ fun IconKeyButton(
         val showIcon = !isDeleteStyle || customStyle.showDeleteIcon
         val deleteCustomLabel = if (isDeleteStyle) customStyle.customDeleteLabel?.takeIf { it.isNotEmpty() } else null
         val deleteLabel = deleteCustomLabel ?: if (isDeleteStyle) DELETE_CLEAR_HINT else null
-        if (showIcon) {
+        val activeCtrlFace = ctrlFaceLabel?.takeIf { it.isNotBlank() }
+        if (activeCtrlFace != null) {
+            val inputPrefs = LocalKeyboardInputPreferences.current
+            val labelSp = minOf(
+                keyLabelSizeSp(activeCtrlFace, 14f, maxWidth.value, maxHeight.value, density.fontScale, inputPrefs.keyTextScale),
+                maxHeight.value / (density.fontScale * 1.4f),
+            ).coerceAtLeast(1f)
+            Text(
+                text = activeCtrlFace,
+                color = effectiveIconColor,
+                fontSize = labelSp.sp,
+                lineHeight = (labelSp * 1.2f).sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                fontFamily = AppFonts.keyFontFamily,
+            )
+        } else if (showIcon) {
             // 图标走位图缓存：矢量路径只解析一次，之后每帧画位图（见 KeyIconBitmapCache）。
             CachedIcon(
                 painter = icon,
@@ -2112,6 +2145,8 @@ fun SwipeableIconKeyButton(
     gapLight: GapLightKind = if (deleteKey) GapLightKind.PULL else GapLightKind.PRESS,
     /** 单次长按，例如合并回车换行。onLongClick 仍用于连删等连续动作。 */
     onLongPressOnce: (() -> Unit)? = null,
+    /** 按住 Ctrl 亮起键面时居中展示的快捷动作短名（删除键、合并回车等）。 */
+    ctrlFaceLabel: String? = null,
 ) {
     // Gesture coroutines survive recomposition; route to the current editor/input callbacks.
     val currentOnClick by rememberUpdatedState(onClick)
@@ -2287,7 +2322,24 @@ fun SwipeableIconKeyButton(
         Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
-        if (showIcon) {
+        val activeCtrlFace = ctrlFaceLabel?.takeIf { it.isNotBlank() }
+        if (activeCtrlFace != null) {
+            val ctrlSp = minOf(
+                keyLabelSizeSp(activeCtrlFace, 14f, boxMaxWidth, boxMaxHeight, density.fontScale, ip.keyTextScale),
+                boxMaxHeight / (density.fontScale * 1.4f),
+            ).coerceAtLeast(1f)
+            Text(
+                text = activeCtrlFace,
+                color = feedbackColors.foreground,
+                fontSize = ctrlSp.sp,
+                lineHeight = (ctrlSp * 1.2f).sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        } else if (showIcon) {
             // 图标走位图缓存：矢量路径只解析一次，之后每帧画位图（见 KeyIconBitmapCache）。
             // 滑动时图标会换色，颜色是画的时候套滤镜，不重建位图。
             CachedIcon(

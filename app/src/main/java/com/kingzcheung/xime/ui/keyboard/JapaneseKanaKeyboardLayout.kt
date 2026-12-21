@@ -68,8 +68,23 @@ fun JapaneseKanaKeyboardLayout(
 ) {
     // 用户 11-09：日语十二键的回车和别的键盘不一样，什么手势都没有。照九键接上同一套 Ctrl 目标。
     val ctrlTargets = remember { ShiftSlideTargets() }
+    val kanaInputPrefs = LocalKeyboardInputPreferences.current
+    val kanaInputActions = LocalKeyboardInputActions.current
     val onCtrlShortcut: ((Char) -> Unit)? = onGestureAction?.let { action ->
-        { letter: Char -> action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter)) }
+        { targetChar: Char ->
+            val binding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+                com.kingzcheung.xime.keyboard.CtrlShortcuts.keyIdFor(targetChar),
+                kanaInputPrefs.ctrlBindings,
+                kanaInputPrefs.t9CtrlShortcuts,
+            )
+            when {
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE -> Unit
+                binding == com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_TOGGLE_ASCII ->
+                    action(GestureAction.TOGGLE_ASCII, "")
+                binding.startsWith("ctrl:") -> action(GestureAction.COMMAND, binding)
+                else -> kanaInputActions.onLetterSwipeAction?.invoke(binding)
+            }
+        }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     // 假名直出两个开关读键盘正在用的偏好快照：设置页改了立刻重组换新值；键上切平/片假名写回偏好的同时先改本地值。
@@ -83,6 +98,7 @@ fun JapaneseKanaKeyboardLayout(
     CompositionLocalProvider(
         LocalKeyCornerRadius provides keyCornerRadius,
         LocalKeyVisualPadding provides PaddingValues(horizontal = (keySpacingX ?: 2.dp), vertical = (keySpacingY ?: 2.dp)),
+        LocalShiftSlideTargets provides ctrlTargets,
     ) {
         Box(bodyModifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()
@@ -165,13 +181,13 @@ fun JapaneseKanaKeyboardLayout(
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
                         } else {
                             val key = japaneseKanaKeys[row * 3 + column]
-                            // 按住 !@# 当 Ctrl：あ…ら 九个键和九键数字键同一张表（あ 是 1，ら 是 9），用户 11-17。
+                            // 按住 !@# 当 Ctrl：あ…ら 九个键和九键数字键同一张绑定表（あ 是 1，ら 是 9），用户 11-17。
                             KanaFlickButton(key, onKanaAction, keyBackgroundColor, keyTextColor,
                                 Modifier.weight(1f).testTag("kana-key:${key.center.romaji}"),
                                 onPress = { onKeyPressDown?.invoke(key.center.label) },
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                                 ctrlTargets = ctrlTargets.takeIf { onCtrlShortcut != null },
-                                ctrlLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter('1' + row * 3 + column))
+                                ctrlLetter = '1' + row * 3 + column)
                         }
                     }
                 }
@@ -198,17 +214,38 @@ fun JapaneseKanaKeyboardLayout(
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                val deleteTargetId = remember { Any() }
+                var deleteBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                val deleteCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding("delete", kanaInputPrefs.ctrlBindings)
+                val deleteCtrlEnabled = deleteCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                val deleteCtrlLabel = if (ctrlTargets.ctrlFaces && deleteCtrlEnabled) {
+                    com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(deleteCtrlBinding)
+                } else null
+                DisposableEffect(ctrlTargets) { onDispose { ctrlTargets.remove(deleteTargetId) } }
+                SideEffect {
+                    if (deleteCtrlEnabled && deleteBounds != androidx.compose.ui.geometry.Rect.Zero) {
+                        ctrlTargets.putBackspace(deleteTargetId, deleteBounds)
+                    } else {
+                        ctrlTargets.remove(deleteTargetId)
+                    }
+                }
                 SwipeableIconKeyButton(icon = rememberVectorPainter(Icons.AutoMirrored.Filled.Backspace),
-                    onClick = { if (!ctrlTargets.ctrlBackspace()) onKeyPress("delete") },
-                    onLongClick = { if (!ctrlTargets.ctrlBackspace()) onKeyPress("delete") }, distanceDelete = true,
+                    onClick = { if (!(deleteCtrlEnabled && ctrlTargets.ctrlBackspace())) onKeyPress("delete") },
+                    onLongClick = { if (!(deleteCtrlEnabled && ctrlTargets.ctrlBackspace())) onKeyPress("delete") }, distanceDelete = true,
                     // 清空、撤回同九键删除键（11-05「部分页面的删除键功能缺失」）。
                     followSymbolSwipeDirection = true,
                     upFeedback = KeyFlickFeedback.DELETE, swipeUpLabel = "上滑清空",
                     downFeedback = KeyFlickFeedback.UNDO, swipeDownLabel = "下滑撤回",
                     onSwipeUp = { onKeyPress("clear_all") }, onSwipeDown = { onKeyPress("undo_clear") },
                     backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                    modifier = Modifier.weight(1f).testTag("kana-delete"), onPress = { onKeyPressDown?.invoke("delete") },
-                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+                    modifier = Modifier.weight(1f).testTag("kana-delete").onGloballyPositioned {
+                        deleteBounds = dragSpace.bounds(it)
+                        if (deleteCtrlEnabled && deleteBounds != androidx.compose.ui.geometry.Rect.Zero) {
+                            ctrlTargets.putBackspace(deleteTargetId, deleteBounds)
+                        }
+                    }, onPress = { onKeyPressDown?.invoke("delete") },
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    ctrlFaceLabel = deleteCtrlLabel)
                 SwipeableIconKeyButton(icon = rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowRight),
                     onClick = { onKeyPress("japanese_right") }, onLongClick = { onKeyPressDown?.invoke("japanese_right"); onKeyPress("japanese_right") },
                     backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor, modifier = Modifier.weight(1f).testTag("kana-right"),
@@ -219,15 +256,24 @@ fun JapaneseKanaKeyboardLayout(
                 // 回车登记成 Ctrl 目标（同九键）：位置一定下来就登记，目标换了一份时重组再登记一次。
                 val enterTargetId = remember { Any() }
                 var enterBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                val enterCtrlBinding = com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding("enter", kanaInputPrefs.ctrlBindings)
+                val enterCtrlEnabled = enterCtrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+                val enterCtrlLabel = com.kingzcheung.xime.keyboard.CtrlShortcuts.faceLabel(enterCtrlBinding)
                 DisposableEffect(ctrlTargets) { onDispose { ctrlTargets.remove(enterTargetId) } }
-                SideEffect { if (enterBounds != androidx.compose.ui.geometry.Rect.Zero) ctrlTargets.putEnter(enterTargetId, enterBounds) }
-                ActionKeyButton(text = heldEnterText(enterKeyText, ctrlTargets.ctrlFaces), onClick = { if (!ctrlTargets.ctrlEnter()) onKeyPress("enter") },
+                SideEffect {
+                    if (enterBounds != androidx.compose.ui.geometry.Rect.Zero) {
+                        ctrlTargets.putEnter(enterTargetId, enterBounds, ctrlEnabled = enterCtrlEnabled)
+                    }
+                }
+                ActionKeyButton(text = heldEnterText(enterKeyText, ctrlTargets.ctrlFaces && enterCtrlEnabled, ctrlLabel = enterCtrlLabel),
+                    onClick = { if (!(enterCtrlEnabled && ctrlTargets.ctrlEnter())) onKeyPress("enter") },
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
                     modifier = Modifier.weight(1f).testTag("kana-enter").onGloballyPositioned {
                         enterBounds = dragSpace.bounds(it)
-                        ctrlTargets.putEnter(enterTargetId, enterBounds)
+                        ctrlTargets.putEnter(enterTargetId, enterBounds, ctrlEnabled = enterCtrlEnabled)
                     }, onPress = { onKeyPressDown?.invoke("enter") },
-                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
+                    shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                    ctrlFaceLabel = if (ctrlTargets.ctrlFaces && enterCtrlEnabled) enterCtrlLabel else null)
             }
         }
         if (onCtrlShortcut != null) ShiftSlideLine(ctrlTargets, { ctrlTargets.keyboardBounds.topLeft },
@@ -261,8 +307,21 @@ internal fun KanaFlickButton(
         if (ctrlLetter != null && ctrlBounds != androidx.compose.ui.geometry.Rect.Zero) ctrlTargets?.putCtrl(ctrlToken, ctrlLetter, ctrlBounds)
         else ctrlTargets?.remove(ctrlToken)
     }
-    // 快捷键键面同九键：按满时限或拖出 !@# 才渐变出来，松手立刻换回。
-    val ctrlFace = ctrlLetter?.takeIf { ctrlTargets?.ctrlFaces == true }
+    // 快捷键键面同九键：按 `t9_<digit>` / 字母绑定解析，按满时限或拖出 !@# 才渐变出来，松手立刻换回。
+    val inputPreferences = LocalKeyboardInputPreferences.current
+    val ctrlBinding = ctrlLetter?.let { raw ->
+        com.kingzcheung.xime.keyboard.CtrlShortcuts.resolveBinding(
+            com.kingzcheung.xime.keyboard.CtrlShortcuts.keyIdFor(raw),
+            inputPreferences.ctrlBindings,
+            inputPreferences.t9CtrlShortcuts,
+        )
+    }
+    val ctrlFace = ctrlLetter?.takeIf {
+        ctrlTargets?.ctrlFaces == true && ctrlBinding != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE
+    }
+    val ctrlFaceLabel = ctrlBinding?.takeIf { it != com.kingzcheung.xime.keyboard.CtrlShortcuts.ACTION_NONE }
+        ?.let(com.kingzcheung.xime.keyboard.CtrlShortcuts::faceLabel)
+    val ctrlFaceLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.letterOf(ctrlBinding.orEmpty()) ?: ctrlFace
     val ctrlFade = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(ctrlFace != null) {
         if (ctrlFace != null) ctrlFade.animateTo(1f, androidx.compose.animation.core.tween(CTRL_FACE_FADE_MS))
@@ -276,7 +335,6 @@ internal fun KanaFlickButton(
     var flickPreview by remember { mutableStateOf<KeyFlickPreview?>(null) }
     val density = LocalDensity.current
     val suppressCursorMove = LocalSuppressCursorMove.current
-    val inputPreferences = LocalKeyboardInputPreferences.current
     val frostedGlass = inputPreferences.frostedGlass
     val kanaCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
     val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, background, frostedGlass.enabled) {
@@ -375,9 +433,10 @@ internal fun KanaFlickButton(
         KeyFlickLabels(flickFade, foreground, keyWidthDp, keyHeightDp, 10f * contentScale, fontSp)
         if (pressed && disc) KanaFlickPreview(key, direction, background, foreground, contentScale)
         // 左上角写这个键的假名（九键写数字）。
-        if (ctrlFace != null) Box(Modifier.matchParentSize().graphicsLayer { alpha = ctrlFade.value }) {
-            CtrlShortcutFace(ctrlFace, foreground, frostedGlass, fontSp, (10f * contentScale).sp, true, keyWidthDp,
-                AppFonts.keyFontFamily, cornerLabel = key.center.label)
+        if (ctrlFace != null && ctrlFaceLetter != null) Box(Modifier.matchParentSize().graphicsLayer { alpha = ctrlFade.value }) {
+            CtrlShortcutFace(ctrlFaceLetter, foreground, frostedGlass, fontSp, (10f * contentScale).sp, true, keyWidthDp,
+                AppFonts.keyFontFamily, cornerLabel = key.center.label,
+                actionOverride = ctrlFaceLabel, useOverride = true)
         }
     }
 }

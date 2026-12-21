@@ -66,12 +66,23 @@ internal class ShiftSlideTargets(
     /** 这个字母键按住 !@# 时发 Ctrl+几；没有时 null（见 [ctrlLetterOf]）。 */
     fun ctrlLetter(letter: Char): Char? = ctrlLetterOf(letter)
 
-    /** 按住符号键时另一根手指点字母：和按住 Shift 再点一样，发 Ctrl+这个字母（用户 10-24）。 */
+    /** 按住符号键时另一根手指点字母或九键/假名数字键：发 Ctrl 快捷动作，不打字。 */
     fun ctrlTap(letters: String): Boolean {
-        val letter = letters.singleOrNull()?.takeIf { ctrl }?.let(ctrlLetterOf) ?: return false
+        if (!ctrl) return false
+        val single = letters.singleOrNull() ?: return false
+        val target = if (single in '1'..'9') single else ctrlLetterOf(single) ?: return false
         val send = ctrlShortcut ?: return false
         ctrlUsed = true
-        send(letter)
+        send(target)
+        return true
+    }
+
+    /** 按住符号/数字键时另一根手指点空格：触发空格绑定（默认切换中英文）。 */
+    fun ctrlSpace(): Boolean {
+        if (!ctrl) return false
+        val send = ctrlShortcut ?: return false
+        ctrlUsed = true
+        send(com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE)
         return true
     }
 
@@ -101,23 +112,42 @@ internal class ShiftSlideTargets(
     }
 
     /**
-     * 回车键的位置：按住符号键拖到回车上松手发 Ctrl+回车（按键名走 Ctrl 那条路）；
+     * 回车键的位置：按住符号键拖到回车上松手触发回车绑定（默认 Ctrl+回车，按键名走 Ctrl 那条路）；
      * 从 Shift 拖到回车上松手是 Shift+回车，换行（[shiftEnter]，用户 11-04）。
+     * 回车 Ctrl 绑定为不触发时 [ctrlEnabled] 传 false，不登记成 Ctrl 目标。
      */
-    fun putEnter(id: Any, bounds: Rect, shiftEnter: () -> Unit = {}) {
-        targets[id] = listOf(Target(ENTER_KEY, bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER, shiftEnter))
+    fun putEnter(id: Any, bounds: Rect, ctrlEnabled: Boolean = true, shiftEnter: () -> Unit = {}) {
+        targets[id] = listOf(Target(
+            ENTER_KEY,
+            bounds,
+            if (ctrlEnabled) com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER else null,
+            shiftEnter,
+        ))
+    }
+
+    /** 空格键位置：按住符号/数字键拖到空格上松手触发空格绑定（默认切换中英文）。 */
+    fun putSpace(id: Any, bounds: Rect) {
+        targets[id] = listOf(Target(SPACE_KEY, bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.SPACE) {})
+        ctrlOnly += id
+    }
+
+    /** 删除键位置：按住符号/数字键拖到删除键上松手触发删除绑定（默认 Ctrl+删除）。 */
+    fun putBackspace(id: Any, bounds: Rect) {
+        targets[id] = listOf(Target(BACKSPACE_KEY, bounds, com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE) {})
+        ctrlOnly += id
     }
 
     /**
-     * 九键数字键当 Ctrl 目标（用户 11-03）：按住 !@# 拖到这个键上松手、或另一根手指点它，发 Ctrl+[letter]。
-     * 键名记成这个字母，松手时和 26 键的字母走同一条路。
+     * 九键数字键或假名数字键当 Ctrl 目标：按住 Ctrl 源键拖到这个键上松手、或另一根手指点它，
+     * 按 `t9_<digit>`（或对应字母）的绑定触发快捷动作。
      */
     fun putCtrl(id: Any, letter: Char, bounds: Rect) {
-        if (letter.lowercaseChar() !in 'a'..'z') {
+        val lower = letter.lowercaseChar()
+        if (lower !in 'a'..'z' && lower !in '1'..'9') {
             remove(id)
             return
         }
-        targets[id] = listOf(Target(letter.uppercaseChar().toString(), bounds, letter.lowercaseChar()) {})
+        targets[id] = listOf(Target(lower.uppercaseChar().toString(), bounds, lower) {})
         ctrlOnly += id
     }
 
@@ -194,6 +224,8 @@ internal class ShiftSlideTargets(
         const val SLIDE_KEY = "slide"
         /** 回车目标的 key：一个字符，符号键松手时按 Ctrl+这个字符发出（[com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER]）。 */
         val ENTER_KEY = com.kingzcheung.xime.keyboard.CtrlShortcuts.ENTER.toString()
+        val SPACE_KEY = "SPACE"
+        val BACKSPACE_KEY = com.kingzcheung.xime.keyboard.CtrlShortcuts.BACKSPACE.toString()
     }
 
     fun move(shiftBounds: Rect, pointer: Offset): Target? {

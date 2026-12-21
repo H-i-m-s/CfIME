@@ -101,7 +101,7 @@ import kotlin.math.roundToInt
  * - 数字行预览已接入槽位绑定（NumberRowBindings / NumberRowSlotConfig），与真键盘同样显示点按标签、图标与显示的角标；
  * - 底排预览与已隐藏底排键条读取当前作用域（由页面 [english] 决定中/英文）的底排标点覆盖，与真键盘一致；
  * - Cf 没有 languageKeyOnLeft，语言键固定画在空格之后、回车之前（与 Cf 真实底排一致）；
- * - 功能键面板里 Cf 偏好层没有的项（Ctrl 快捷动作、删除键与回车键滑动动作可选表、语言键位置）跳过并注明。
+ * - 功能键面板里 Cf 偏好层没有的项（删除键与回车键滑动动作可选表、语言键位置）跳过并注明。
  */
 
 /** Cf 没有 Cj 的 KeyboardInputPreferences.update(context) { copy(...) }：读最新一份、改、存。 */
@@ -2348,7 +2348,13 @@ internal fun SpaceKeyPanel(context: Context, inputSettings: KeyboardInputPrefere
         subtitle = "当前：$holdSummary；前往本页「功能」标签调整",
         onClick = { jump?.invoke(keyboardFunctionTabEntry("长按空格")) },
     )
-    // Cj 在此的 KeyCtrlActionPicker("space")（Ctrl 快捷动作绑定）依赖 ctrlBindings 数据层，Cf 没有，不搬。
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    KeyCtrlActionPicker(
+        keyId = "space",
+        keyTitle = "空格键",
+        inputSettings = inputSettings,
+        context = context,
+    )
 }
 /** 删除键面板（Cj :5900-6017，Cf 版只留行为摘要入口）。 */
 @Composable
@@ -2366,8 +2372,14 @@ internal fun DeleteKeyPanel(context: Context, tick: Int, inputSettings: Keyboard
         onClick = { jump?.invoke(keyboardFunctionTabEntry("删除键左右滑动连删")) },
     )
     // Cj 的删除键上下滑动作可选表（DeleteSwipeAction / deleteSwipeTop / deleteSwipeBottom /
-    // effectiveDeleteSwipeTop / effectiveDeleteSwipeBottom）Cf 偏好层没有，清空与撤回只由「反转上下滑方向」对调；
-    // Cj 的 KeyCtrlActionPicker("delete") 依赖 ctrlBindings 数据层，Cf 没有，不搬。
+    // effectiveDeleteSwipeTop / effectiveDeleteSwipeBottom）Cf 偏好层没有，清空与撤回只由「反转上下滑方向」对调。
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    KeyCtrlActionPicker(
+        keyId = "delete",
+        keyTitle = "删除键",
+        inputSettings = inputSettings,
+        context = context,
+    )
 }
 /** Shift 键面板（Cj :6019-6040）。 */
 @Composable
@@ -2401,7 +2413,7 @@ internal fun SymbolKeyPanel(
         customStyle = customStyle,
     )
     // Cj 的「按住此键当 Ctrl 快捷键」（symbolKeyCtrlEnabled / numberKeyCtrlEnabled / symbolKeyHoldSeconds）
-    // 依赖 Ctrl 快捷动作数据层，Cf 没有，不搬。
+    // Cf 用现有的 !@#/123 长按当 Ctrl 机制，不另设开关。
     if (!isSymbolKey) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         // Cj 这里读 numberKeyboardSwapSymbolReturn；Cf 同一件事的偏好是 swapModeKeys（数字键盘左下角 !@# 与返回互换）。
@@ -2439,7 +2451,7 @@ internal fun LanguageKeyPanel(
 }
 /** 回车键面板（Cj :6225-6326；Cf 没有回车键上下滑动作 EnterSwipeAction，只保留发送/换行入口）。 */
 @Composable
-internal fun EnterKeyPanel(context: Context, tick: Int) {
+internal fun EnterKeyPanel(context: Context, tick: Int, inputSettings: KeyboardInputPreferences) {
     val jump = LocalSettingsJump.current
     val enterSends = remember(tick) { SettingsPreferences.isEnterSendsEnabled(context) }
     StudioJumpLinkRow(
@@ -2447,7 +2459,13 @@ internal fun EnterKeyPanel(context: Context, tick: Int) {
         subtitle = if (enterSends) "当前：点按直接发送，长按换行；前往本页「功能」标签调整" else "当前：默认换行；前往本页「功能」标签调整",
         onClick = { jump?.invoke(keyboardFunctionTabEntry("回车直接发送消息")) },
     )
-    // Cj 的 KeyCtrlActionPicker("enter") 依赖 ctrlBindings 数据层，Cf 没有，不搬。
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    KeyCtrlActionPicker(
+        keyId = "enter",
+        keyTitle = "回车键",
+        inputSettings = inputSettings,
+        context = context,
+    )
 }
 /**
  * 数字行预览（Cj :6668-6745 的 Cf 版）：按槽位配置显示解析后的点按标签、图标（与真键盘同一规则），

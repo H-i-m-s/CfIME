@@ -101,8 +101,13 @@ import com.kingzcheung.xime.settings.StudioSkinPackageManager
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.AppFonts
+import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP
+import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MAX
+import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MIN
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
+import com.kingzcheung.xime.ui.keyboard.bottomLiftIcon
 import com.kingzcheung.xime.ui.keyboard.openSideSymbolEditor
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyShape
@@ -2391,6 +2396,10 @@ private fun ZoneLocalPreviewStrip(
             }
         }
         SettingsZone.BOTTOM_LIFT -> {
+            // 留白高度跟「底部位置 / 抬高 / 调低」当前的值走，tick 变了就重读；0 就是没留白，整条不画。
+            val liftHeightDp = remember(tick) {
+                SettingsPreferences.getKeyboardBottomPaddingDp(context).coerceIn(0, BOTTOM_LIFT_PREVIEW_MAX_HEIGHT_DP)
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -2399,27 +2408,8 @@ private fun ZoneLocalPreviewStrip(
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PreviewBottomRow(colors = colors, inputSettings = inputSettings, keyFont = keyFont, typo = typo)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.bottomBg,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftLeftAction.label else "（未启用左按钮）",
-                                color = colors.keyText.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                if (inputSettings.bottomLiftActions) inputSettings.bottomLiftRightAction.label else "（未启用右按钮）",
-                                color = colors.keyText.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+                    if (liftHeightDp > 0) {
+                        PreviewBottomLiftStrip(heightDp = liftHeightDp, colors = colors, inputSettings = inputSettings)
                     }
                 }
             }
@@ -2585,7 +2575,15 @@ private fun LayoutAndSymbolsExtras(context: Context, tick: Int) {
     }
 }
 
-/** 分区预览的底排：符号、数字、逗号、空格、句号、语言、回车。 */
+/** 顶部预览里留白条的图标边长上限：比真键盘的 24dp 小一号，跟预览底排 26dp 的高度相称。 */
+private const val BOTTOM_LIFT_PREVIEW_ICON_MAX_DP = 20f
+/** 顶部预览的留白条最多画这么高；真键盘的留白可以更高，预览只按这个上限示意。 */
+private const val BOTTOM_LIFT_PREVIEW_MAX_HEIGHT_DP = 56
+
+/**
+ * 分区预览的底排：宽度比例直接取真键盘底排权重 [QwertyBottomRowWeights]，
+ * 紧凑一行时 !@# 并入 123、不画语言键，与真键盘（com.kingzcheung.xime.ui.keyboard.letterKeyboardBottomRow）同一套。
+ */
 @Composable
 private fun PreviewBottomRow(
     colors: CanvasPalette,
@@ -2593,6 +2591,7 @@ private fun PreviewBottomRow(
     keyFont: FontFamily?,
     typo: com.kingzcheung.xime.settings.StudioTypographyConfig,
 ) {
+    val weights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard
     Row(
         modifier = Modifier.fillMaxWidth().height(26.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2600,13 +2599,13 @@ private fun PreviewBottomRow(
         val keyWeight = typo.keyWeightOr(FontWeight.Normal)
         data class Key(val label: String, val weight: Float, val special: Boolean = false, val enter: Boolean = false)
         val keys = buildList {
-            add(Key("!@#", 1f, special = true))
-            add(Key("123", 1f, special = true))
-            add(Key("，", 1f))
-            add(Key("空格", 3.2f))
-            add(Key("。", 1f))
-            add(Key("🌐", 1f, special = true))
-            add(Key("↵", 1f, enter = true))
+            if (weights.modeCount > 1) add(Key("!@#", weights.mode, special = true))
+            add(Key("123", weights.mode, special = true))
+            add(Key("，", weights.punctuation))
+            add(Key("空格", weights.space))
+            add(Key("。", weights.punctuation))
+            if (weights.language > 0f) add(Key("🌐", weights.language, special = true))
+            add(Key("↵", weights.enter, enter = true))
         }
         keys.forEach { k ->
             val bg = when {
@@ -2624,6 +2623,50 @@ private fun PreviewBottomRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(k.label, color = fg, fontSize = 9.sp, fontWeight = keyWeight, fontFamily = keyFont, maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * 顶部预览里的留白条：高度就是「底部位置 / 抬高 / 调低」当前的留白高度。
+ * 快捷按钮开着且高度到了真键盘画按钮的门槛时，按两侧边距在两头各画一枚图标，空闲时只有图标没有色块；
+ * 高度不够或开关关着就是一条空的底色横条。
+ */
+@Composable
+private fun PreviewBottomLiftStrip(
+    heightDp: Int,
+    colors: CanvasPalette,
+    inputSettings: KeyboardInputPreferences,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().height(heightDp.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = colors.bottomBg,
+    ) {
+        if (inputSettings.bottomLiftActions && heightDp >= BOTTOM_LIFT_ACTION_MIN_HEIGHT_DP) {
+            val sidePadding = inputSettings.bottomLiftSidePadding
+                .coerceIn(BOTTOM_LIFT_SIDE_PADDING_MIN, BOTTOM_LIFT_SIDE_PADDING_MAX).dp
+            // 图标跟着留白高度缩，缩法与真键盘 BottomLiftSpacer 一样，只是预览里上限小一号。
+            val iconSize = minOf(BOTTOM_LIFT_PREVIEW_ICON_MAX_DP.dp, heightDp.dp * 0.72f)
+            val tint = colors.keyText.copy(alpha = 0.78f)
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = sidePadding),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = inputSettings.bottomLiftLeftAction.bottomLiftIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize),
+                )
+                Icon(
+                    imageVector = inputSettings.bottomLiftRightAction.bottomLiftIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize),
+                )
             }
         }
     }

@@ -176,7 +176,9 @@ fun SymbolKeyboardLayout(
     val context = LocalContext.current
     // 锁定键（他 12-04）：锁上 = 点完符号留在符号页（默认，和以前一样）；打开 = 点一个符号就回打字键盘。
     // 就是设置里「选完符号自动返回」那一个开关，这里只是把它放到面板上，不另存一份。
-    var returnAfterPick by remember { mutableStateOf(SettingsPreferences.isSymbolReturnAfterPickEnabled(context)) }
+    // 读键盘正在用的偏好快照：设置页改了立刻跟上；点锁定先改本地值、再写盘，偏好回流时 remember 键变回同一个值，不打断操作。
+    val prefReturnAfterPick = LocalKeyboardInputPreferences.current.symbolReturnAfterPick
+    var returnAfterPick by remember(prefReturnAfterPick) { mutableStateOf(prefReturnAfterPick) }
     // 常用在首屏；最近使用（LRU）作为紧邻分类，点击符号时置顶记录
     var recentSymbols by remember {
         mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_SYMBOLS))

@@ -64,8 +64,7 @@ class GestureMenuAndSearchTest {
         var opened: String? = null
         rule.setContent {
             MaterialTheme {
-                SettingsMainContent(onNavigateToSchema = {}, onNavigateToTheme = {}, onNavigateToKeyEffect = {},
-                    onNavigateToLayoutDisplay = {}, onNavigateToDictionary = {}, onNavigateToPlugins = {},
+                SettingsMainContent(onNavigateToDictionary = {},
                     onNavigateToSmartPrediction = {}, onNavigateToSpeechToText = {}, onNavigateToAbout = {},
                     onNavigateToRoute = { opened = it })
             }

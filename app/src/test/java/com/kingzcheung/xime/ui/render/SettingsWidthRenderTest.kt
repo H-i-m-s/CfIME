@@ -58,8 +58,7 @@ class SettingsWidthRenderTest {
                 XimeTheme(darkTheme = size.dark) {
                     Box(Modifier.requiredSize(size.width.dp, size.height.dp)) {
                         SettingsWidthLimit {
-                            SettingsMainContent(onNavigateToSchema = {}, onNavigateToTheme = {}, onNavigateToKeyEffect = {},
-                                onNavigateToLayoutDisplay = {}, onNavigateToDictionary = {}, onNavigateToPlugins = {},
+                            SettingsMainContent(onNavigateToDictionary = {},
                                 onNavigateToSmartPrediction = {}, onNavigateToSpeechToText = {}, onNavigateToAbout = {})
                         }
                     }

@@ -54,8 +54,7 @@ class SettingsHandwritingRenderTest {
 
     @Composable
     private fun Page(page: String) = when (page) {
-        "home" -> SettingsMainContent(onNavigateToSchema = {}, onNavigateToTheme = {}, onNavigateToKeyEffect = {},
-            onNavigateToLayoutDisplay = {}, onNavigateToDictionary = {}, onNavigateToPlugins = {},
+        "home" -> SettingsMainContent(onNavigateToDictionary = {},
             onNavigateToSmartPrediction = {}, onNavigateToSpeechToText = {}, onNavigateToAbout = {})
         "handwriting" -> HandwritingSettingsContent(onBack = {}, devTools = true)
         "gestures" -> com.kingzcheung.xime.ui.settings.LayoutDisplaySettingsContent(onBack = {}, initialPage = "gestures")

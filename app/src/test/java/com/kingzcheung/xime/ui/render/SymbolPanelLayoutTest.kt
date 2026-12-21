@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.render
 import android.app.Application
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -15,6 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.InputGesturePrefs
+import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SymbolKeyboardLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,5 +124,29 @@ class SymbolPanelLayoutTest {
 
         tap("symbol-lock")
         rule.runOnIdle { assertFalse(SettingsPreferences.isSymbolReturnAfterPickEnabled(context)) }
+    }
+
+    /** 打开着符号页时设置页改了「选完符号自动返回」，面板读的键盘偏好快照一变就立即跟上，不用重建键盘。 */
+    @Test fun symbolPanelFollowsReturnAfterPickPreferenceWhileOpen() {
+        com.kingzcheung.xime.ui.keyboard.AppFonts.initialize(rule.activity)
+        val prefs = mutableStateOf(KeyboardInputPreferences())
+        val backs = IntArray(1)
+        rule.setContent {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs.value) {
+                MaterialTheme {
+                    SymbolKeyboardLayout(onSelect = {}, onBack = { backs[0]++ }, onNumber = {},
+                        backgroundColor = Color(0xFFE9EBEF), textColor = Color.Black, accentColor = Color(0xFF3D7BFF),
+                        keyBgColor = Color.White, modifier = Modifier.size(420.dp, 260.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+        tap("symbol-key:，")
+        rule.runOnIdle { assertEquals(0, backs[0]) }
+        // 模拟设置页把开关打开：偏好快照变了，面板还开着就跟着返回。
+        rule.runOnIdle { prefs.value = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolReturnAfterPick = true)) }
+        rule.waitForIdle()
+        tap("symbol-key:。")
+        rule.runOnIdle { assertEquals(1, backs[0]) }
     }
 }

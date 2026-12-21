@@ -2,8 +2,10 @@ package com.kingzcheung.xime.keyboard
 
 import com.kingzcheung.xime.plugin.core.api.PluginIcon
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolbarButtonItemTest {
@@ -65,6 +67,26 @@ class ToolbarButtonItemTest {
         )
         val item = resolveToolbarButtonItem("emoji", colliding)
         assertEquals(ToolbarButton.EMOJI, (item as ToolbarButtonItem.Builtin).button)
+    }
+
+    /** 宿主只认 open_panel：其他动作的插件按钮点下去没反应，解析时直接不命中，不画进工具栏、菜单和排列页。 */
+    @Test
+    fun `不支持的插件动作解析不到工具栏按钮`() {
+        val unknown = ToolbarButtonItem.Plugin(
+            id = "com.test.unknown_action",
+            label = "未知动作",
+            icon = null,
+            pluginId = "com.test",
+            action = "vibrate",
+        )
+        assertNull(resolveToolbarButtonItem(unknown.id, listOf(unknown)))
+        assertFalse(unknown.hasSupportedAction())
+        assertFalse(unknown.holdOpensList())
+        // 现有插件的 open_panel 按钮照旧解析、按住弹列表。
+        val openPanel = pluginItems.first()
+        assertTrue(openPanel.hasSupportedAction())
+        assertTrue(openPanel.holdOpensList())
+        assertEquals(openPanel, resolveToolbarButtonItem(openPanel.id, pluginItems))
     }
     @Test fun legacyPinnedShortcutMergesWithoutDroppingPlugins() {
         assertEquals(listOf("voice", "clipboard", "edit", "com.test.ai_reply"),

@@ -89,15 +89,9 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsMainContent(
-    onNavigateToSchema: () -> Unit,
     onNavigateToMarket: () -> Unit = {},
-    onNavigateToTheme: () -> Unit,
-    onNavigateToKeyEffect: () -> Unit,
-    onNavigateToLayoutDisplay: () -> Unit,
     onNavigateToDictionary: () -> Unit,
-    onNavigateToPlugins: () -> Unit,
     onNavigateToModelLocal: () -> Unit = {},
-    onNavigateToHandwritingTraining: () -> Unit = {},
     onNavigateToSmartPrediction: () -> Unit,
     onNavigateToSpeechToText: () -> Unit,
     onNavigateToAbout: () -> Unit,

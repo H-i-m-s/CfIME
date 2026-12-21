@@ -866,4 +866,30 @@ class KeyboardInputPreferencesTest {
         // 开着 26 键滑行时角标被锁成长按输入，同样跟着时长走，取滑行原上限 300 和角标时长的较短者。
         assertEquals(150L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f), glide = GlidePrefs(glideTyping = true)).glideHoldMs)
     }
+
+    @Test fun `japanese direct kana and symbol return switches reach the keyboard snapshot and are watched`() {
+        // 假名直出两开关和「选完符号自动返回」由设置页/符号页写盘，键盘读这份快照：改完偏好监听器重读，键盘和符号页立即跟上。
+        val defaults = KeyboardInputPreferences()
+        assertEquals(false, defaults.japaneseDirectKana)
+        assertEquals(false, defaults.japaneseDirectKanaKatakana)
+        assertEquals(false, defaults.symbolReturnAfterPick)
+        for (key in listOf(SettingsPreferences.KEY_JAPANESE_DIRECT_KANA,
+            SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA, SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK)) {
+            assertTrue("$key 不在 watchedKeys 里", key in KeyboardInputPreferences.watchedKeys)
+        }
+        for (on in listOf(true, false)) {
+            values[SettingsPreferences.KEY_JAPANESE_DIRECT_KANA] = on
+            values[SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA] = !on
+            values[SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK] = on
+            val read = KeyboardInputPreferences.read(context)
+            assertEquals(on, read.japaneseDirectKana)
+            assertEquals(!on, read.japaneseDirectKanaKatakana)
+            assertEquals(on, read.symbolReturnAfterPick)
+            // 快照里的份是只读的：save() 不写也不删这三个键，不会把设置页/符号页的值盖掉。
+            read.save(context)
+            assertEquals(on, values[SettingsPreferences.KEY_JAPANESE_DIRECT_KANA])
+            assertEquals(!on, values[SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA])
+            assertEquals(on, values[SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK])
+        }
+    }
 }

@@ -132,6 +132,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.resolveToolbarButtonItem
 import com.kingzcheung.xime.keyboard.holdOpensList
+import com.kingzcheung.xime.keyboard.hasSupportedAction
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.isRadicalSession
 import com.kingzcheung.xime.rime.shouldShow
@@ -2781,7 +2782,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 })
             }
             is ToolbarButtonItem.Plugin -> ({
-                if (item.action == "open_panel") {
+                if (item.hasSupportedAction()) {
                     // 这个插件的面板开着时再点一次是关上（翻译栏原来点了又重新打开一遍，只能点叉关）。
                     if (toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId))
                         callbacks.onToolPanelClose?.invoke()
@@ -2806,7 +2807,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 onChoose = { key, option -> toolbarFeedback(); choose(plugin.pluginId, key, option) })
         }
         return ToolbarAction(item, onLongClick = openSettings, pressMenu = pressMenu, active = if (item is ToolbarButtonItem.Plugin)
-            item.action == "open_panel" && toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId)
+            item.hasSupportedAction() && toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId)
             else item is ToolbarButtonItem.Builtin && when (item.button) {
             ToolbarButton.EDIT -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Edit
             ToolbarButton.EMOJI -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Emoji ||

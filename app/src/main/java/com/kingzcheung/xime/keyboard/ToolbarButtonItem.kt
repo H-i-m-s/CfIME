@@ -58,6 +58,7 @@ object ToolbarBlanks {
 /**
  * 按 id 解析工具栏按钮：内置枚举查不到时，从已启用插件的按钮匹配。
  * 两层显示控制：只有启用插件声明的按钮（[pluginItems] 候选池）才能被命中。
+ * 宿主不支持的动作（见 [PLUGIN_ACTION_OPEN_PANEL]）不解析：就算偏好或旧状态里还留着它的 id，也不会画出点下去没反应的按钮。
  */
 fun resolveToolbarButtonItem(
     id: String,
@@ -65,7 +66,13 @@ fun resolveToolbarButtonItem(
 ): ToolbarButtonItem? =
     ToolbarButton.fromId(id)?.let { ToolbarButtonItem.Builtin(it) }
         ?: id.takeIf(ToolbarBlanks::isBlank)?.let { ToolbarButtonItem.Blank(it) }
-        ?: pluginItems.find { it.id == id }
+        ?: pluginItems.find { it.id == id && it.hasSupportedAction() }
+
+/** 插件工具栏按钮里宿主唯一支持的动作：打开这个插件的通用面板（manifest `toolbarButtons[].action`）。*/
+const val PLUGIN_ACTION_OPEN_PANEL = "open_panel"
+
+/** 宿主认得这个插件按钮的动作；别的一律不进工具栏、菜单和排列页。 */
+fun ToolbarButtonItem.Plugin.hasSupportedAction(): Boolean = action == PLUGIN_ACTION_OPEN_PANEL
 
 /**
  * 工具栏上按住这个按钮会不会弹列表（12-14）。
@@ -75,4 +82,4 @@ fun resolveToolbarButtonItem(
  * 只有插件自己要了列表的按钮（翻译：按住选目标语言，他 11-14 要的）弹列表；内置按钮一律不弹，按住只会进拖动排序。
  * 内置按钮要第二功能，放到菜单格子里长按（进这一项的设置）或按钮自己打开的面板里，别再占工具栏的按住。
  */
-fun ToolbarButtonItem.holdOpensList(): Boolean = this is ToolbarButtonItem.Plugin && action == "open_panel"
+fun ToolbarButtonItem.holdOpensList(): Boolean = this is ToolbarButtonItem.Plugin && hasSupportedAction()

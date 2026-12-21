@@ -24,7 +24,9 @@ import com.kingzcheung.xime.ui.keyboard.AppearancePrefs
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.HandwritingKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.JapaneseFiftyTonePanel
+import com.kingzcheung.xime.ui.keyboard.JapaneseKanaKeyboardLayout
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LanguageOutputPrefs
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.settings.JapaneseInputSettingsContent
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -104,6 +106,31 @@ class JapaneseUiFeaturesRenderTest {
         rule.onNodeWithTag("handwriting-canvas").assertExists()
     }
 
+    /** 手写里的五十音面板片假名偏好跟键盘偏好快照走：设置页改了，开着五十音面板的键盘立即换成片假名。 */
+    @Test fun japaneseFiftyToneFollowsKatakanaPreferenceWhileOpen() {
+        val prefs = mutableStateOf(KeyboardInputPreferences(appearance = AppearancePrefs(
+            frostedGlass = FrostedGlassConfig.defaults(false, enabled = false))))
+        rule.setContent {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs.value) {
+                MaterialTheme {
+                    HandwritingKeyboardLayout(
+                        language = InputLanguage.JAPANESE,
+                        bottomPaddingDp = 0,
+                        onKeyPress = {},
+                        modifier = Modifier.requiredSize(400.dp, 260.dp),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("handwriting-ja-fifty-tone-toggle").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("fifty-tone-key:あ").assertExists()
+        rule.runOnIdle { prefs.value = prefs.value.copy(language = prefs.value.language.copy(japaneseDirectKanaKatakana = true)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("fifty-tone-key:ア").assertExists()
+    }
+
     @Test fun japaneseInputSettingsPageTogglesPreferencesCleanly() {
         SettingsPreferences.setJapaneseDirectKanaEnabled(app, false)
         SettingsPreferences.setJapaneseHandwritingKeepInkEnabled(app, false)
@@ -117,5 +144,30 @@ class JapaneseUiFeaturesRenderTest {
         assertTrue(rule.onAllNodesWithText("日语手写笔顺容错识别", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodesWithText("日语手写单字查字模式", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertFalse(SettingsPreferences.isJapaneseDirectKanaEnabled(app))
+    }
+
+    /** 假名直出开关在设置页改了，正在显示的假名键盘读键盘偏好快照立刻换版面，不用重建键盘。 */
+    @Test fun japaneseKanaKeyboardFollowsDirectKanaPreference() {
+        val prefs = mutableStateOf(KeyboardInputPreferences())
+        rule.setContent {
+            CompositionLocalProvider(LocalKeyboardInputPreferences provides prefs.value) {
+                MaterialTheme {
+                    JapaneseKanaKeyboardLayout(
+                        onKanaAction = {}, onKeyPress = {},
+                        keyBackgroundColor = Color.White, keyTextColor = Color.Black,
+                        specialKeyBackgroundColor = Color.LightGray,
+                        modifier = Modifier.requiredSize(360.dp, 240.dp),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        // 关着直出：底排中间靠右是标点键。
+        rule.onNodeWithTag("kana-punctuation").assertExists()
+        rule.runOnIdle { prefs.value = KeyboardInputPreferences(language = LanguageOutputPrefs(japaneseDirectKana = true)) }
+        rule.waitForIdle()
+        // 开了直出：那一格换成「小゛゜」浊音键。
+        rule.onNodeWithTag("kana-modifier").assertExists()
+        rule.onNodeWithTag("kana-punctuation").assertDoesNotExist()
     }
 }

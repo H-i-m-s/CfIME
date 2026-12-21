@@ -19,7 +19,7 @@ internal fun pluginEntryHint(context: Context, info: PluginInfo?, enabled: Boole
         if (enabled) SettingsPreferences.pluginButtonPlace(context, com.kingzcheung.xime.ui.caption.CaptionPlugin.BUTTON_ID) else null)
     if (info?.id == com.kingzcheung.xime.transcribe.TranscribePlugin.ID) return pluginEntryHintText("录音转文字",
         if (enabled) SettingsPreferences.pluginButtonPlace(context, com.kingzcheung.xime.transcribe.TranscribePlugin.BUTTON_ID) else null)
-    val button = info?.toolbarButtons?.firstOrNull() ?: return null
+    val button = info?.toolbarButtons?.firstOrNull { it.action == com.kingzcheung.xime.keyboard.PLUGIN_ACTION_OPEN_PANEL } ?: return null
     val place = if (enabled) SettingsPreferences.pluginButtonPlace(context, button.id) else null
     return pluginEntryHintText(button.label.ifBlank { info.name }, place)
 }

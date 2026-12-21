@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.settings
 
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
+import com.kingzcheung.xime.ui.keyboard.stateLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,6 +27,14 @@ class MenuSettingsLinksTest {
         )
         assertEquals(ToolbarButton.entries.toSet() - noSetting, MenuSettingsTitles.keys)
         for (b in noSetting) assertNull(b.id, menuSettingsEntry(ToolbarButtonItem.Builtin(b)))
+    }
+
+    @Test fun voicePadIsAToggleWithASettingsLink() {
+        // 菜单里的「语音小键盘」开启时高亮、菜单内拖动预览按开关样式画；长按去悬浮语音小键盘设置。
+        assertTrue(ToolbarButton.VOICE_PAD in ToolbarButton.TOGGLES)
+        val entry = menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.VOICE_PAD))
+        assertEquals("悬浮语音小键盘", entry?.anchor)
+        assertEquals("语音小键盘", ToolbarButtonItem.Builtin(ToolbarButton.VOICE_PAD).stateLabel(active = true))
     }
 
     @Test fun sizeFloatingAndArrangeOpenTheKeyboardPanelPages() {

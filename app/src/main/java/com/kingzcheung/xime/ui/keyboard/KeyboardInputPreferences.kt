@@ -164,6 +164,12 @@ data class InputGesturePrefs(
     /** 上下滑输入符号要滑多远（#426，dp）；新加，默认 50 和原来写死的一样。 */
     val symbolSwipeDp: Float = DEFAULT_SYMBOL_SWIPE_DP,
     val reverseSymbolSwipe: Boolean = false,
+    /**
+     * 选完符号自动返回（默认关）：在符号页点一个符号就回打字键盘；关着留在符号页接着点。
+     * 只读：由 [SettingsPreferences] 保存（设置页和符号页的锁定键写它），[save] 不写；放在这里是为了
+     * 正在显示的符号页从键盘偏好这份快照读它，设置页或锁定键改了立即跟上。
+     */
+    val symbolReturnAfterPick: Boolean = false,
     /** 按住空格说话时上滑取消：手指往上滑出空格约一个键高再松手，这次说的话不上屏（默认关，别人提的需求，11-02）。 */
     val voiceSwipeCancel: Boolean = false,
     /**
@@ -533,6 +539,10 @@ data class LanguageOutputPrefs(
     val auxCodeUppercase: Boolean = false,
     /** 候选栏显式显示「辅」键开关（语言与方案 › 辅助码 › 引导入口，默认关）：只读。 */
     val auxCodeShowChip: Boolean = false,
+    /** 日语假名输入直出（默认关）：只读，由 [SettingsPreferences] 保存；假名键盘和手写五十音面板读这份快照，设置页改了立即跟上。 */
+    val japaneseDirectKana: Boolean = false,
+    /** 假名输入直出时默认输出片假名（默认关）：只读，同上。 */
+    val japaneseDirectKanaKatakana: Boolean = false,
 )
 
 /**
@@ -622,6 +632,8 @@ data class KeyboardInputPreferences(
     val koreanHanja: Boolean get() = language.koreanHanja
     val cantoneseCharacters: Boolean get() = language.cantoneseCharacters
     val traditionalOutput: Boolean get() = language.traditionalOutput
+    val japaneseDirectKana: Boolean get() = language.japaneseDirectKana
+    val japaneseDirectKanaKatakana: Boolean get() = language.japaneseDirectKanaKatakana
     val datetimeCandidates: Boolean get() = language.datetimeCandidates
     val englishAutoSpace: Boolean get() = language.englishAutoSpace
     val englishPunctuationSpace: Boolean get() = language.englishPunctuationSpace
@@ -635,6 +647,7 @@ data class KeyboardInputPreferences(
     val frostedGlass: FrostedGlassConfig get() = appearance.frostedGlass
     val symbolInputMode: SymbolInputMode get() = gesture.symbolInputMode
     val symbolLongPressSeconds: Float get() = gesture.symbolLongPressSeconds
+    val symbolReturnAfterPick: Boolean get() = gesture.symbolReturnAfterPick
     val reverseSymbolSwipe: Boolean get() = gesture.reverseSymbolSwipe
     val clearAllWhileComposing: Boolean get() = deleteKey.clearAllWhileComposing
     val clearBeforeCursorOnly: Boolean get() = deleteKey.clearBeforeCursorOnly
@@ -1049,6 +1062,8 @@ data class KeyboardInputPreferences(
                 *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
                 "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
+                SettingsPreferences.KEY_JAPANESE_DIRECT_KANA, SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA,
+                SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, JAPANESE_LONG_VOWEL_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
                 "glide_typing", "glide_typing_v2", "letter_long_press_menu", "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, "symbol_key_hold_seconds", "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY, T9_SPACE_UP_ZERO_KEY, SPACE_STROKE_FILTER_KEY,
                 SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_stagger_mode", "qwerty_stagger_custom", QWERTY_SEMICOLON_KEY, com.kingzcheung.xime.settings.EnglishLongPress.PREF_KEY, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", "bottom_punctuation_swipe_up_v3", SWAP_MODE_KEYS_KEY, com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
@@ -1209,6 +1224,7 @@ data class KeyboardInputPreferences(
                         normalizeSymbolLongPressSeconds(prefs.getFloat("symbol_long_press_seconds_v2",
                             prefs.getFloat("symbol_long_press_seconds", 0.3f).let { if (it == 0.3f) 0.5f else it })),
                     reverseSymbolSwipe = prefs.getBoolean("reverse_symbol_swipe", false),
+                    symbolReturnAfterPick = prefs.getBoolean(SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK, false),
                     kanaDirectionHints = prefs.getBoolean("kana_direction_hints", false),
                     // 10.11 的默认关已写进旧键；v2 一次性恢复为开，之后用户手动关闭的保留。
                     flickDirectionDisc = prefs.getBoolean("flick_direction_disc_v2", true),
@@ -1354,6 +1370,8 @@ data class KeyboardInputPreferences(
                     koreanHanja = splitFromRare(prefs, KOREAN_HANJA_KEY),
                     cantoneseCharacters = splitFromRare(prefs, CANTONESE_CHARACTERS_KEY),
                     traditionalOutput = prefs.getBoolean(TRADITIONAL_OUTPUT_KEY, false),
+                    japaneseDirectKana = prefs.getBoolean(SettingsPreferences.KEY_JAPANESE_DIRECT_KANA, false),
+                    japaneseDirectKanaKatakana = prefs.getBoolean(SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA, false),
                     datetimeCandidates = prefs.getBoolean(DATETIME_CANDIDATES_KEY, false),
                     englishAutoSpace = prefs.getBoolean(ENGLISH_AUTO_SPACE_KEY, false),
                     englishPunctuationSpace = prefs.getBoolean(ENGLISH_PUNCTUATION_SPACE_KEY, false),

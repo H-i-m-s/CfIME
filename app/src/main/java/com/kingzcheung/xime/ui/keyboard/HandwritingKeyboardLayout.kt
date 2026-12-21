@@ -266,9 +266,9 @@ fun HandwritingKeyboardLayout(
     )
     // 日语手写页内置 MOJi 同款「五十音」直出切换：手写认汉字、五十音点按直出假名。
     var showFiftyTone by remember(language, expanded) { mutableStateOf(false) }
-    var fiftyToneKatakana by remember(context, language) {
-        mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseDirectKanaKatakana(context))
-    }
+    // 片假名默认值跟键盘偏好快照走（设置页改了立即跟上）；面板上的切换只改本次，不改设置，偏好变了以设置为准。
+    val katakanaPref = LocalKeyboardInputPreferences.current.japaneseDirectKanaKatakana
+    var fiftyToneKatakana by remember(katakanaPref) { mutableStateOf(katakanaPref) }
     // 公式模式下首选候选的渲染预览（LaTeX → KaTeX），板上没笔迹时不显示
     var formulaPreview by remember { mutableStateOf("") }
     // 英文：停顿后接着写的新词前补空格、一段里写了几个词时分开认（整词模型不出空格）

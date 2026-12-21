@@ -165,6 +165,7 @@ import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.keyboard.underlyingPage
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
+import com.kingzcheung.xime.keyboard.hasSupportedAction
 import com.kingzcheung.xime.plugin.core.api.PluginResultItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -2685,6 +2686,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      */
     private fun refreshToolbarPluginButtons() {
         serviceScope.launch(Dispatchers.IO) {
+            // 宿主只认 open_panel：其他动作的按钮点了没反应，不进工具栏、菜单和排列页。
             val buttons = ExtensionManager.getAllInstalledPlugins()
                 .filter { SettingsPreferences.isPluginEnabled(this@XimeInputMethodService, it.id) }
                 .flatMap { info ->
@@ -2700,6 +2702,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         )
                     }
                 }
+                .filter { it.hasSupportedAction() }
             // 已经装好、按钮还在「不使用」里的（2026-11-02 之前装的）也放进菜单一次
             val autoPlaced = buttons.filter { com.kingzcheung.xime.settings.XimeIndexSource.mayAutoPlaceButtons(it.pluginId) }
             val menu = if (SettingsPreferences.placeNewPluginButtons(this@XimeInputMethodService, autoPlaced.map { it.id }))

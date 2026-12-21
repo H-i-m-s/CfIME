@@ -48,8 +48,7 @@ class SettingsHomeRenderTest {
             XimeTheme(darkTheme = mode.first) {
                 Row {
                     Box(Modifier.width(420.dp).fillMaxHeight()) {
-                        SettingsMainContent(onNavigateToSchema = {}, onNavigateToTheme = {}, onNavigateToKeyEffect = {},
-                            onNavigateToLayoutDisplay = {}, onNavigateToDictionary = {}, onNavigateToPlugins = {},
+                        SettingsMainContent(onNavigateToDictionary = {},
                             onNavigateToSmartPrediction = {}, onNavigateToSpeechToText = {}, onNavigateToAbout = {})
                     }
                     Spacer(Modifier.width(40.dp))

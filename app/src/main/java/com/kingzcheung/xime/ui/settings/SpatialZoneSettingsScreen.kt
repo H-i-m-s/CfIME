@@ -595,7 +595,7 @@ internal fun SpatialZoneSettingsScreen(
                 "function" to "功能",
                 "sound" to "音震光效",
             )
-            SettingsZone.BOTTOM_LIFT -> listOf("lift" to "留白与快捷按钮", "gesture" to "留白手势")
+            SettingsZone.BOTTOM_LIFT -> listOf("lift" to "留白与快捷按钮")
         }
     }
     val primaryTabKey = initialTabKey?.substringBefore(':')
@@ -798,63 +798,66 @@ internal fun SpatialZoneSettingsScreen(
                     }
                 }
 
-                if (zoneTabs.size >= 5) {
-                    PrimaryScrollableTabRow(
-                        selectedTabIndex = activeTabIdx,
-                        edgePadding = 12.dp,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        indicator = {
-                            TabRowDefaults.PrimaryIndicator(
-                                modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
-                                color = MaterialTheme.colorScheme.primary,
-                                height = 3.dp,
-                            )
-                        },
-                    ) {
-                        zoneTabs.forEachIndexed { idx, (_, label) ->
-                            val selected = activeTabIdx == idx
-                            Tab(
-                                selected = selected,
-                                onClick = {
-                                    activeTabIdx = idx
-                                    resetScrollToTop()
-                                },
-                                selectedContentColor = MaterialTheme.colorScheme.primary,
-                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                text = {
-                                    Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                                },
-                            )
+                // 只有一个分页的区（底部留白与快捷栏）不画分页条。
+                if (zoneTabs.size > 1) {
+                    if (zoneTabs.size >= 5) {
+                        PrimaryScrollableTabRow(
+                            selectedTabIndex = activeTabIdx,
+                            edgePadding = 12.dp,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            indicator = {
+                                TabRowDefaults.PrimaryIndicator(
+                                    modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    height = 3.dp,
+                                )
+                            },
+                        ) {
+                            zoneTabs.forEachIndexed { idx, (_, label) ->
+                                val selected = activeTabIdx == idx
+                                Tab(
+                                    selected = selected,
+                                    onClick = {
+                                        activeTabIdx = idx
+                                        resetScrollToTop()
+                                    },
+                                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = {
+                                        Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                    },
+                                )
+                            }
                         }
-                    }
-                } else {
-                    PrimaryTabRow(
-                        selectedTabIndex = activeTabIdx,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        indicator = {
-                            TabRowDefaults.PrimaryIndicator(
-                                modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
-                                color = MaterialTheme.colorScheme.primary,
-                                height = 3.dp,
-                            )
-                        },
-                    ) {
-                        zoneTabs.forEachIndexed { idx, (_, label) ->
-                            val selected = activeTabIdx == idx
-                            Tab(
-                                selected = selected,
-                                onClick = {
-                                    activeTabIdx = idx
-                                    resetScrollToTop()
-                                },
-                                selectedContentColor = MaterialTheme.colorScheme.primary,
-                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                text = {
-                                    Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                                },
-                            )
+                    } else {
+                        PrimaryTabRow(
+                            selectedTabIndex = activeTabIdx,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            indicator = {
+                                TabRowDefaults.PrimaryIndicator(
+                                    modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    height = 3.dp,
+                                )
+                            },
+                        ) {
+                            zoneTabs.forEachIndexed { idx, (_, label) ->
+                                val selected = activeTabIdx == idx
+                                Tab(
+                                    selected = selected,
+                                    onClick = {
+                                        activeTabIdx = idx
+                                        resetScrollToTop()
+                                    },
+                                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = {
+                                        Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -915,13 +918,7 @@ internal fun SpatialZoneSettingsScreen(
                             onResetScroll = resetScrollToTop,
                             jumpToken = jumpToken,
                         )
-                        SettingsZone.BOTTOM_LIFT -> BottomLiftZoneBody(
-                            tabKey = currentTabKey,
-                            context = context,
-                            tick = tick,
-                            inputSettings = inputSettings,
-                            bubble = bottomBubble,
-                        )
+                        SettingsZone.BOTTOM_LIFT -> FixedBottomCalibrationSettings(bottomBubble)
                     }
                 }
             }
@@ -1672,7 +1669,6 @@ private fun KeyboardZoneBody(
     when (tabKey) {
         "function" -> KeyboardFunctionTabBody(
             context = context,
-            tick = tick,
             inputSettings = inputSettings,
             initialSubKey = subTabKey,
             onNavigate = onNavigate,
@@ -1933,7 +1929,6 @@ private fun KeyboardZoneBody(
 @Composable
 private fun KeyboardFunctionTabBody(
     context: Context,
-    tick: Int,
     inputSettings: KeyboardInputPreferences,
     initialSubKey: String? = null,
     onNavigate: (String) -> Unit,
@@ -2039,23 +2034,10 @@ private fun KeyboardFunctionTabBody(
         else -> {
             StudioPanelCard(
                 title = "26 键与双拼专属功能",
-                scope = "双拼键位提示、双拼方案与语言规则入口",
+                scope = "双拼方案与语言规则入口",
                 searchKeys = listOf("26 键"),
             ) {
-                val kb = rememberKeyboardInputPreferences()
-                val activeSchemaId = remember(tick) { SettingsPreferences.getCurrentSchema(context) }
-                val activeDpScheme = remember(activeSchemaId) {
-                    com.kingzcheung.xime.settings.DoublePinyinSchemes.find(activeSchemaId)
-                }
-                if (activeDpScheme != null) {
-                    StudioSwitchRow(
-                        title = "双拼键位提示",
-                        subtitle = "在字母键上显示当前双拼方案的声韵母提示",
-                        checked = kb.doublePinyinKeyHints,
-                    ) { enabled ->
-                        kb.copy(language = kb.language.copy(doublePinyinKeyHints = enabled)).save(context)
-                    }
-                }
+                // 双拼键位提示只在「外观 › 字体库、键帽文字与角标」保留一份（搜索 skin:font 指向那里），不在这里重复。
                 DoublePinyinRawPreeditToggle()
                 StudioJumpLinkRow(
                     title = "双拼方案",
@@ -2253,41 +2235,6 @@ private fun SoundHapticVisualTabBody(
                 onGapLightChange = vm::setGapLightEnabled,
                 onGapLightConfigChange = vm::setGapLight,
             )
-        }
-    }
-}
-
-@Composable
-private fun BottomLiftZoneBody(
-    tabKey: String,
-    context: Context,
-    tick: Int,
-    inputSettings: KeyboardInputPreferences,
-    bubble: BottomLiftBubbleState,
-) {
-    if (tabKey == "lift") {
-        // 原有「底部留白校准」页（底部位置、微调、系统手势条、诊断）整体搬入分区
-        FixedBottomCalibrationSettings(bubble)
-    } else {
-        StudioPanelCard(title = "底部留白手势", scope = "在键盘下方留白区域滑动控制光标与拖选") {
-            val kb = rememberKeyboardInputPreferences()
-            StudioSwitchRow(
-                title = "底部留白滑动移动光标",
-                subtitle = "在固定键盘底部留白条上左右滑动精细移动光标",
-                checked = kb.bottomLiftCursor,
-            ) { enabled ->
-                kb.copy(gesture = kb.gesture.copy(bottomLiftCursor = enabled)).save(context)
-            }
-            if (kb.bottomLiftCursor) {
-                StudioSwitchRow(
-                    title = "留白长按 1 秒进入拖选模式",
-                    subtitle = "在底部留白空白处长按满 1 秒后滑动选中文本",
-                    checked = kb.bottomLiftCursorLongPressSelect,
-                    searchAliases = listOf("底部留白长按拖选"),
-                ) { enabled ->
-                    kb.copy(gesture = kb.gesture.copy(bottomLiftCursorLongPressSelect = enabled)).save(context)
-                }
-            }
         }
     }
 }

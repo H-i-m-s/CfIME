@@ -72,8 +72,10 @@ fun JapaneseKanaKeyboardLayout(
         { letter: Char -> action(GestureAction.COMMAND, com.kingzcheung.xime.keyboard.CtrlShortcuts.command(letter)) }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
-    var directKana by remember { mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseDirectKanaEnabled(context)) }
-    var directKatakana by remember { mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseDirectKanaKatakana(context)) }
+    // 假名直出两个开关读键盘正在用的偏好快照：设置页改了立刻重组换新值；键上切平/片假名写回偏好的同时先改本地值。
+    val inputPrefs = LocalKeyboardInputPreferences.current
+    var directKana by remember(inputPrefs.japaneseDirectKana) { mutableStateOf(inputPrefs.japaneseDirectKana) }
+    var directKatakana by remember(inputPrefs.japaneseDirectKanaKatakana) { mutableStateOf(inputPrefs.japaneseDirectKanaKatakana) }
     val dragSpace = LocalKeyDragSpace.current
     KeyboardKeySpacingScope(modifier, columns = 5f, verticalInset = bottomPaddingDp.dp, gridBottomMargin = 0.dp,
         policy = KeyVisualPolicy.T9, allowShrink = isFloatingMode, applyGutter = true,
@@ -251,9 +253,6 @@ internal fun KanaFlickButton(
     ctrlLetter: Char? = null,
 ) {
     val currentAction by rememberUpdatedState(onAction)
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var directKana by remember { mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseDirectKanaEnabled(context)) }
-    var directKatakana by remember { mutableStateOf(com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseDirectKanaKatakana(context)) }
     val dragSpace = LocalKeyDragSpace.current
     var ctrlBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     val ctrlToken = remember { Any() }

@@ -345,6 +345,49 @@ class BackupManagerTest {
     }
 
     @Test
+    fun `clipboard panel switches travel without fixed records or history`() {
+        val boardKeys = BackupManager.PARTIAL_PREFS.getValue("clipboard_board")
+        val json = """{
+            "show_in_candidate_bar":{"t":"b","v":false},
+            "keep_bar_on_delete":{"t":"b","v":true},
+            "close_after_paste":{"t":"b","v":false},
+            "paste_to_top":{"t":"b","v":true},
+            "snippet_chips":{"t":"b","v":false},
+            "list_preview_lines":{"t":"i","v":4},
+            "panel_pull_share":{"t":"f","v":0.6},
+            "pins":{"t":"ss","v":["secret"]},
+            "history":{"t":"s","v":"[history]"},
+            "hidden_images":{"t":"ss","v":["image"]}
+        }"""
+        val kept = org.json.JSONObject(BackupManager.keepKeys(json, boardKeys))
+        assertEquals(
+            setOf("show_in_candidate_bar", "keep_bar_on_delete", "close_after_paste", "paste_to_top",
+                "snippet_chips", "list_preview_lines", "panel_pull_share"),
+            kept.keys().asSequence().toSet(),
+        )
+        assertEquals(false, kept.getJSONObject("show_in_candidate_bar").getBoolean("v"))
+        assertEquals(4, kept.getJSONObject("list_preview_lines").getInt("v"))
+
+        val imageKeys = BackupManager.PARTIAL_PREFS.getValue("clipboard_images")
+        val imageJson = """{
+            "recent_photos":{"t":"b","v":false},
+            "recent_photos_all":{"t":"b","v":true},
+            "hidden_images":{"t":"ss","v":["image"]},
+            "history":{"t":"s","v":"[history]"}
+        }"""
+        val keptImages = org.json.JSONObject(BackupManager.keepKeys(imageJson, imageKeys))
+        assertEquals(setOf("recent_photos", "recent_photos_all"), keptImages.keys().asSequence().toSet())
+
+        val filesDir = tempDir.newFolder("files_partial")
+        val bytes = zipOfText(mapOf(
+            "${BackupManager.META_PREFIX}prefs/clipboard_board.json" to json,
+            "${BackupManager.META_PREFIX}prefs/clipboard_images.json" to imageJson,
+        ))
+        assertTrue(restore(filesDir, bytes).isSuccess)
+        assertEquals(setOf("clipboard_board", "clipboard_images"), restoredPrefs.keys)
+    }
+
+    @Test
     fun `restore ignores unknown prefs and rejects unknown files entries`() {
         val filesDir = tempDir.newFolder("files")
         val unknownPrefs = zipOfText(

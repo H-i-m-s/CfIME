@@ -8,6 +8,8 @@ import androidx.core.content.FileProvider
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.BottomLiftAction
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LayoutPrefs
+import com.kingzcheung.xime.ui.keyboard.normalizeBottomLiftSidePadding
 import com.kingzcheung.xime.ui.theme.CustomImageTheme
 import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -37,7 +39,8 @@ import java.util.zip.ZipOutputStream
  * - `preeditStyle`：Cj 取 `docked` / `bubble` / `line`，Cf 取 `bubble` / `line` / `block` / `strip`，导入导出按
  *   [StudioSkinPackageManager.importedPreeditStyle] / [StudioSkinPackageManager.exportedPreeditStyle] 互转；
  * - `visualStyle`：导出写 Cf 当前真实的样式名（ORIGINAL / NEON / GLASS / FACET，已废弃的 FROST 归 ORIGINAL）；
- *   Cj 只认 ORIGINAL / NEON，读到 FACET / GLASS 会走它自己的回退路径，同一台 Cf 设备导出再导入不丢样式。
+ *   Cj 只认 ORIGINAL / NEON，读到 FACET / GLASS 会走它自己的回退路径，同一台 Cf 设备导出再导入不丢样式；
+ * - `bottomLiftSidePadding` / `bottomLiftCompactBottomRow` 随 `appearance` 导出导入，旧包或 Cj 包缺字段时保留本机值。
  */
 data class ExportedCustomLayout(
     val layout: CustomKeyboardLayout,
@@ -165,6 +168,8 @@ data class SkinPackageAppearance(
     val bottomLiftActions: Boolean? = null,
     val bottomLiftLeftAction: String? = null,
     val bottomLiftRightAction: String? = null,
+    val bottomLiftSidePadding: Int? = null,
+    val bottomLiftCompactBottomRow: Boolean? = null,
     val bottomLiftCursor: Boolean? = null,
     val bottomLiftCursorLongPressSelect: Boolean? = null,
     val customBgLightFile: String? = null,
@@ -176,7 +181,22 @@ data class SkinPackageAppearance(
     val hasBottomLiftSettings: Boolean
         get() = bottomPosition != null || bottomAdjustmentDp != null ||
             bottomLiftActions != null || bottomLiftLeftAction != null || bottomLiftRightAction != null ||
+            bottomLiftSidePadding != null || bottomLiftCompactBottomRow != null ||
             bottomLiftCursor != null || bottomLiftCursorLongPressSelect != null
+
+    /** 把包里的底部留白设置合并到当前偏好；包内没有的字段保留本机值。 */
+    internal fun applyToLayout(current: LayoutPrefs): LayoutPrefs = current.copy(
+        bottomLiftActions = bottomLiftActions ?: current.bottomLiftActions,
+        bottomLiftLeftAction = bottomLiftLeftAction?.let {
+            BottomLiftAction.fromId(it, current.bottomLiftLeftAction)
+        } ?: current.bottomLiftLeftAction,
+        bottomLiftRightAction = bottomLiftRightAction?.let {
+            BottomLiftAction.fromId(it, current.bottomLiftRightAction)
+        } ?: current.bottomLiftRightAction,
+        bottomLiftSidePadding = bottomLiftSidePadding?.let(::normalizeBottomLiftSidePadding)
+            ?: current.bottomLiftSidePadding,
+        bottomLiftCompactBottomRow = bottomLiftCompactBottomRow ?: current.bottomLiftCompactBottomRow,
+    )
 
     fun toJson(): JSONObject = JSONObject().apply {
         themeId?.let { put("themeId", it) }
@@ -204,6 +224,8 @@ data class SkinPackageAppearance(
         bottomLiftActions?.let { put("bottomLiftActions", it) }
         bottomLiftLeftAction?.let { put("bottomLiftLeftAction", it) }
         bottomLiftRightAction?.let { put("bottomLiftRightAction", it) }
+        bottomLiftSidePadding?.let { put("bottomLiftSidePadding", it) }
+        bottomLiftCompactBottomRow?.let { put("bottomLiftCompactBottomRow", it) }
         bottomLiftCursor?.let { put("bottomLiftCursor", it) }
         bottomLiftCursorLongPressSelect?.let { put("bottomLiftCursorLongPressSelect", it) }
         customBgLightFile?.let { put("customBgLightFile", it) }
@@ -247,6 +269,8 @@ data class SkinPackageAppearance(
                 bottomLiftActions = optBool("bottomLiftActions"),
                 bottomLiftLeftAction = optStr("bottomLiftLeftAction"),
                 bottomLiftRightAction = optStr("bottomLiftRightAction"),
+                bottomLiftSidePadding = optInt("bottomLiftSidePadding"),
+                bottomLiftCompactBottomRow = optBool("bottomLiftCompactBottomRow"),
                 bottomLiftCursor = optBool("bottomLiftCursor"),
                 bottomLiftCursorLongPressSelect = optBool("bottomLiftCursorLongPressSelect"),
                 customBgLightFile = optStr("customBgLightFile"),
@@ -304,6 +328,8 @@ data class SkinPackageAppearance(
                 bottomLiftActions = input.bottomLiftActions,
                 bottomLiftLeftAction = input.bottomLiftLeftAction.id,
                 bottomLiftRightAction = input.bottomLiftRightAction.id,
+                bottomLiftSidePadding = input.bottomLiftSidePadding,
+                bottomLiftCompactBottomRow = input.bottomLiftCompactBottomRow,
                 bottomLiftCursor = input.bottomLiftCursor,
                 bottomLiftCursorLongPressSelect = input.bottomLiftCursorLongPressSelect,
                 customBgLightFile = mainBgFile?.name,
@@ -1716,15 +1742,7 @@ object StudioSkinPackageManager {
                         chineseUppercaseKeyLabels = app.chineseUppercaseKeyLabels ?: latest.appearance.chineseUppercaseKeyLabels,
                         cornerHintOpacity = app.cornerHintOpacity ?: latest.appearance.cornerHintOpacity,
                     ) else latest.appearance
-                    val nextLayout = if (applyBottomLiftInput) latest.layout.copy(
-                        bottomLiftActions = app.bottomLiftActions ?: latest.layout.bottomLiftActions,
-                        bottomLiftLeftAction = app.bottomLiftLeftAction?.let {
-                            BottomLiftAction.fromId(it, latest.layout.bottomLiftLeftAction)
-                        } ?: latest.layout.bottomLiftLeftAction,
-                        bottomLiftRightAction = app.bottomLiftRightAction?.let {
-                            BottomLiftAction.fromId(it, latest.layout.bottomLiftRightAction)
-                        } ?: latest.layout.bottomLiftRightAction,
-                    ) else latest.layout
+                    val nextLayout = if (applyBottomLiftInput) app.applyToLayout(latest.layout) else latest.layout
                     val nextGesture = if (applyBottomLiftInput) latest.gesture.copy(
                         bottomLiftCursor = app.bottomLiftCursor ?: latest.gesture.bottomLiftCursor,
                         bottomLiftCursorLongPressSelect = app.bottomLiftCursorLongPressSelect ?: latest.gesture.bottomLiftCursorLongPressSelect,

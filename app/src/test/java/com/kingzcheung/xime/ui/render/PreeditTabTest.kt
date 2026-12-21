@@ -268,6 +268,8 @@ class PreeditTabTest {
     @Test fun stripRowOnlyForTheFullRowStyle() {
         val strip = KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_STRIP))
         assertEquals(PREEDIT_STRIP_ROW_DP, preeditStripRowDp(strip, available = true))
+        assertEquals("皮肤设了高度时整行跟着改", 40, preeditStripRowDp(strip, available = true, skinHeightDp = 40f))
+        assertEquals("皮肤未设高度时保持默认", PREEDIT_STRIP_ROW_DP, preeditStripRowDp(strip, available = true, skinHeightDp = null))
         assertEquals("悬浮转了角度、手写全屏等排不进时不留", 0, preeditStripRowDp(strip, available = false))
         assertEquals("小标签不留", 0, preeditStripRowDp(
             KeyboardInputPreferences(appearance = AppearancePrefs(preeditStyle = SettingsPreferences.PREEDIT_STYLE_LINE)), available = true))

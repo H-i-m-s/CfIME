@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -293,9 +294,10 @@ fun SymbolKeyboardLayout(
             val grid = panelGrid
             val columns = grid.columns
             // 和字母键同一个字号：同一基准、同一键帽尺度，也跟「按键字号」走（用户 11-18：符号和按键字号不一样）。
-            val symbolFontSize = keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, symbolAreaWidthDp / columns,
+            val symbolFontSize = (keyLabelSizeSp("中", KeyboardKeyMetrics.LabelSize.value, symbolAreaWidthDp / columns,
                 grid.rowHeightDp, LocalDensity.current.fontScale,
-                LocalKeyboardInputPreferences.current.keyTextScale).sp
+                LocalKeyboardInputPreferences.current.keyTextScale) *
+                (symbolScopedCustomStyle.activeTypography().keyTextScale ?: 1f)).sp
             // 符号网格自成一格：按网格自身格宽算度量（不套主体键宽上限/gutter）
             val gridMetrics = keyVisualMetrics(
                 policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE, minGutter = 0f),
@@ -782,6 +784,7 @@ private fun SymbolButton(
     val cellCorner = if (KeyShapes.current.isSeamless) 0.dp
         else customStyle.resolveCornerRadius("_symbol_cell", LocalKeyCornerRadius.current)
     val cellPadding = customStyle.resolveVisualPadding("_symbol_cell", scaledKeyVisualPadding())
+    val studioTypo = customStyle.activeTypography()
     Box(
         modifier = modifier
             .tolerantClick(
@@ -810,6 +813,7 @@ private fun SymbolButton(
             fontSize = fontSize,
             textAlign = TextAlign.Center,
             color = effectiveText,
+            fontWeight = studioTypo.keyWeightOr(FontWeight.Normal),
             fontFamily = AppFonts.keyFontFamily,
             maxLines = 1,
         )

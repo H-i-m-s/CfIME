@@ -32,6 +32,7 @@ internal object KeySettingsBackup {
     private const val FIELD = '\u001F'
     private val CUSTOM_ID_REGEX = Regex("custom_pinyin_[a-f0-9]{32}")
     private val customPattern = Regex("""custom_layout_symbols_(.+)_(up|down)\.([a-z]{1,2})""")
+    private val sectionPattern = Regex("""section_symbols_(.+)_(up|down)\.([a-z]{1,2})""")
 
     private val migrationKeys = setOf(
         "qwerty_symbol_versions_legacy_saved",
@@ -137,17 +138,33 @@ internal object KeySettingsBackup {
 
     internal fun layoutId(key: String): String? = customKeyParts(key)?.first
 
-    internal fun typeOf(key: String): String? = types[key] ?: if (layoutId(key) != null) "s" else null
+    private fun sectionKeyParts(key: String): Triple<String, String, String>? {
+        val match = sectionPattern.matchEntire(key) ?: return null
+        val section = match.groupValues[1].trim()
+        if (section.isEmpty()) return null
+        return Triple(section, match.groupValues[2], match.groupValues[3])
+    }
+
+    internal fun sectionOf(key: String): String? = sectionKeyParts(key)?.first
+
+    internal fun typeOf(key: String): String? =
+        types[key] ?: if (layoutId(key) != null || sectionKeyParts(key) != null) "s" else null
 
     internal fun owns(key: String): Boolean = typeOf(key) != null
 
     /**
      * 恢复前要清掉的本机按键设置（[existing] 里归这里管的）。备份里没有「角标输入方式」（12-18 以前导出的）时那一组不清，
-     * 本机选的方式保持原样，不会因为导入老备份变回默认。
+     * 本机选的方式保持原样，不会因为导入老备份变回默认。扩展键盘 section 的角标覆盖同样按 section 判断：
+     * 旧备份里根本没有这些键时本机值保留；备份里有某个 section 的键时，该 section 的本机旧值才先清掉再按备份恢复。
      */
     internal fun replacedKeys(existing: Set<String>, incoming: Set<String>): Set<String> {
         val hasCornerModes = CornerModes.MIGRATED_KEY in incoming
-        return existing.filterTo(HashSet()) { owns(it) && (hasCornerModes || it !in cornerModeGroup) }
+        val incomingSections = incoming.mapNotNullTo(HashSet()) { sectionOf(it) }
+        return existing.filterTo(HashSet()) { key ->
+            owns(key) &&
+                (hasCornerModes || key !in cornerModeGroup) &&
+                (sectionOf(key)?.let { it in incomingSections } ?: true)
+        }
     }
 
     internal fun canonical(settings: String): Boolean {

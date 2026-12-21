@@ -3685,9 +3685,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 拼音位置选「整行」（11-23 他）：拼音是键盘在候选栏上面多出来的一行，键盘整体加高这一行；
                 // 选了就一直留着，不是打字时才加，免得每打一个词应用就跳一次。悬浮键盘转了角度（改用气泡）、手写全屏、
                 // 实体键盘小条、语音收起、调节尺寸时不加。
+                val preeditStripSkinHeightDp = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+                    .activeDockedPreedit().heightDp
                 val preeditStripExtra = com.kingzcheung.xime.ui.keyboard.preeditStripRowDp(keyboardPrefs,
                     available = !handwritingExpanded && !state.isCompact && !state.voiceCollapsed && !state.showKeyboardResize &&
-                        !(state.isFloatingMode && com.kingzcheung.xime.ui.keyboard.isFloatingRotated(state.floatingRotation)))
+                        !(state.isFloatingMode && com.kingzcheung.xime.ui.keyboard.isFloatingRotated(state.floatingRotation)),
+                    skinHeightDp = preeditStripSkinHeightDp)
                 SideEffect { currentPreeditStripDp = preeditStripExtra }
                 val clipboardBoardPrefs = remember { getSharedPreferences("clipboard_board", android.content.Context.MODE_PRIVATE) }
                 val clipboardExpansion = rememberClipboardPanelExpansion(

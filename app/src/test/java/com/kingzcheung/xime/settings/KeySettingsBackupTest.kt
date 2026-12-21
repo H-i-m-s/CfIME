@@ -820,6 +820,71 @@ class KeySettingsBackupTest {
         assertEquals(CornerModes.all(CornerMode.SWIPE_LONG), KeyboardInputPreferences.read(app).cornerModes)
     }
 
+    /** 扩展键盘 section（section_symbols_<section>_(up|down).<key>）的角标自定义随按键备份往返。 */
+    @Test
+    fun t22_sectionSymbolsRoundTripAndTypeRecognition() {
+        val prefs = SettingsPreferences.getPrefsPublic(app)
+        prefs.edit()
+            .putString("section_symbols_qwerty_lxsq17_up.q", "★")
+            .putString("section_symbols_qwerty_lxsq17_down.w", "")
+            .commit()
+        assertEquals("s", KeySettingsBackup.typeOf("section_symbols_qwerty_lxsq17_up.q"))
+        assertEquals("qwerty_lxsq17", KeySettingsBackup.sectionOf("section_symbols_qwerty_lxsq17_down.w"))
+        assertTrue(KeySettingsBackup.owns("section_symbols_qwerty_lxsq17_down.w"))
+
+        val exported = KeySettingsBackup.encode(app)
+        val settings = JSONObject(exported.decodeToString()).getJSONObject("settings")
+        assertEquals("★", settings.getJSONObject("section_symbols_qwerty_lxsq17_up.q").getString("v"))
+        assertEquals("", settings.getJSONObject("section_symbols_qwerty_lxsq17_down.w").getString("v"))
+
+        prefs.edit()
+            .putString("section_symbols_qwerty_lxsq17_up.q", "WRONG")
+            .putString("section_symbols_qwerty_lxsq17_down.w", "WRONG")
+            .commit()
+        KeySettingsBackup.apply(app, KeySettingsBackup.decode(exported))
+        assertEquals("★", prefs.getString("section_symbols_qwerty_lxsq17_up.q", null))
+        assertEquals("", prefs.getString("section_symbols_qwerty_lxsq17_down.w", null))
+    }
+
+    /** 旧备份没有 section_symbols_* 键时不清本机覆盖；备份只带某个 section 时不动其他 section 的本机值。 */
+    @Test
+    fun t23_oldSectionSymbolsStaysLocalAndSectionsAreScoped() {
+        val prefs = SettingsPreferences.getPrefsPublic(app)
+        prefs.edit()
+            .putString("section_symbols_qwerty_lxsq17_up.q", "NEW")
+            .putString("section_symbols_other_section_up.q", "LOCAL_SECTION")
+            .commit()
+        val exported = KeySettingsBackup.encode(app)
+        val root = JSONObject(exported.decodeToString())
+        val settings = root.getJSONObject("settings")
+        settings.keys().asSequence().filter { it.startsWith("section_symbols_") }.toList()
+            .filter { it == "section_symbols_other_section_up.q" }.forEach { settings.remove(it) }
+        val oldPlan = KeySettingsBackup.decode(root.toString().toByteArray(Charsets.UTF_8))
+
+        prefs.edit()
+            .putString("section_symbols_qwerty_lxsq17_up.q", "OLD_LOCAL")
+            .putString("section_symbols_other_section_up.q", "LOCAL_SECTION")
+            .commit()
+        KeySettingsBackup.apply(app, oldPlan)
+        // 备份有 qwerty_lxsq17 → 该 section 按备份替换；备份没有 other_section → 本机值保留。
+        assertEquals("NEW", prefs.getString("section_symbols_qwerty_lxsq17_up.q", null))
+        assertEquals("LOCAL_SECTION", prefs.getString("section_symbols_other_section_up.q", null))
+
+        // 旧备份（整份都没有 section_symbols_*）导入后，本机这两个覆盖都不被清掉。
+        val legacyRoot = JSONObject(exported.decodeToString())
+        val legacySettings = legacyRoot.getJSONObject("settings")
+        legacySettings.keys().asSequence().filter { it.startsWith("section_symbols_") }.toList()
+            .forEach { legacySettings.remove(it) }
+        val legacyPlan = KeySettingsBackup.decode(legacyRoot.toString().toByteArray(Charsets.UTF_8))
+        prefs.edit()
+            .putString("section_symbols_qwerty_lxsq17_up.q", "OLD_LOCAL")
+            .putString("section_symbols_other_section_up.q", "LOCAL_SECTION")
+            .commit()
+        KeySettingsBackup.apply(app, legacyPlan)
+        assertEquals("OLD_LOCAL", prefs.getString("section_symbols_qwerty_lxsq17_up.q", null))
+        assertEquals("LOCAL_SECTION", prefs.getString("section_symbols_other_section_up.q", null))
+    }
+
     private fun restoreZipInJvm(bytes: ByteArray): Result<Unit> =
         BackupRestoreTransaction.restore(app.filesDir, BackupManager.preferenceStore(app), bytes)
 

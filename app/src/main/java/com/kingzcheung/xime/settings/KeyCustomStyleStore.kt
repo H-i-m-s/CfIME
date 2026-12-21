@@ -463,7 +463,7 @@ data class StudioPreeditStyleConfig(
             heightDp = normStep(heightDp, MIN_HEIGHT_DP, MAX_HEIGHT_DP, 1f),
             horizontalPaddingDp = normStep(horizontalPaddingDp, MIN_H_PADDING_DP, MAX_H_PADDING_DP, 1f),
             cornerRadiusDp = normStep(cornerRadiusDp, MIN_CORNER_DP, MAX_CORNER_DP, 1f),
-            align = align?.takeIf { it == ALIGN_LEFT || it == ALIGN_CENTER || it == ALIGN_RIGHT }?.takeUnless { it == ALIGN_LEFT },
+            align = align?.takeIf { it == ALIGN_LEFT || it == ALIGN_CENTER || it == ALIGN_RIGHT },
             textScale = normStep(textScale, MIN_TEXT_SCALE, MAX_TEXT_SCALE, 0.05f)?.takeUnless { it == 1f },
             textWeight = textWeight?.coerceIn(MIN_WEIGHT, MAX_WEIGHT)?.let { ((it + 50) / 100) * 100 },
             fontFile = cleanName(fontFile),

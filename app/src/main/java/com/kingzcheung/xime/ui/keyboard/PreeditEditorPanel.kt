@@ -40,6 +40,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -183,7 +184,11 @@ internal fun PreeditEditorContent(
     val codeColor = floatingColor?.let { readableThemeText(textColor, it.copy(alpha = 1f)) } ?: textColor.copy(alpha = 0.9f)
     val iconColor = floatingColor?.let { codeColor } ?: textColor
     val textStyle = LocalTextStyle.current.copy(shadow = if (floatingColor != null) null else textShadow)
-    val lineHeight = PreeditStyle.FontSize * 1.35f
+    val preeditTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+    val preeditScale = preeditTypo.preeditTextScale?.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val preeditFontSize = (PreeditStyle.FontSize.value * preeditScale).sp
+    val preeditFontWeight = preeditTypo.preeditWeightOr(FontWeight.Normal)
+    val lineHeight = preeditFontSize * 1.35f
     val rowSurface = if (floatingColor == null) Modifier
         else Modifier.clip(RoundedCornerShape(4.dp)).background(floatingColor)
     // 浮在气泡那个弹窗里时，弹窗自己的位置在内容里拿不到：直接记这一块在窗口里的位置，
@@ -212,7 +217,8 @@ internal fun PreeditEditorContent(
                     contentAlignment = Alignment.CenterStart) {
                     // 笔画编码自己画，粗细、大小统一（11-23）；显示的字符不变，光标、点按位置照旧。
                     Text(code.withDrawnStrokes(stroke).withSeparatorRoom(), color = codeColor, inlineContent = strokeInlineContent(codeColor),
-                        fontSize = PreeditStyle.FontSize, lineHeight = lineHeight, maxLines = 1, softWrap = false, style = textStyle,
+                        fontSize = preeditFontSize, lineHeight = lineHeight, fontWeight = preeditFontWeight,
+                        maxLines = 1, softWrap = false, style = textStyle,
                         onTextLayout = { layout = it }, modifier = Modifier.fillMaxWidth().horizontalScroll(scroll)
                             .padding(vertical = if (floatingColor != null) 4.dp else 0.dp)
                             .testTag("preedit-editor-code")

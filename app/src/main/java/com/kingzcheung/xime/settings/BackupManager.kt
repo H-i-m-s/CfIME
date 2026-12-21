@@ -52,10 +52,22 @@ object BackupManager {
     internal val SETTINGS_PREFS = listOf("caption_mode", "handwriting", "model_download_source", "clipboard_favorites")
 
     /**
-     * 只带其中几个键的设置文件：clipboard_board 里还存着固定条目（pins），备份只带卡片文字大小、平铺/列表和图片占用上限。
+     * 只带其中几个键的设置文件：clipboard_board / clipboard_images 里还存着固定条目、历史、缓存等本机数据，
+     * 备份只带剪贴板面板的用户开关与显示设置（不包含 pins、分组、隐藏图片、历史等）。
      * card_max_lines 只为旧备份里的「1 行」恢复成列表（12-07 起行数、图片高度、张数都不再是设置）。
      */
-    internal val PARTIAL_PREFS = mapOf("clipboard_board" to setOf("card_max_lines", "card_text_percent", "list_layout", "image_cache_mb"))
+    internal val PARTIAL_PREFS = mapOf(
+        "clipboard_board" to setOf(
+            "card_max_lines", "card_text_percent", "list_layout", "image_cache_mb",
+            // 显示 / 粘贴面板的用户开关（ClipboardBoardDisplay / ClipboardPanelSettingsScreen / ClipboardBarSuggestion）。
+            "list_preview_lines", "show_in_candidate_bar", "keep_bar_on_delete",
+            "close_after_paste", "paste_to_top", "snippet_chips",
+            // 剪贴板面板拉高后停留的高度占比（用户拖出来的面板大小）。
+            "panel_pull_share",
+        ),
+        // 剪贴板面板「最近图片」选择（不显示 / 截图 / 截图和照片）的开关；同文件的隐藏图片与历史属内容数据不备份。
+        "clipboard_images" to setOf("recent_photos", "recent_photos_all"),
+    )
 
     /** 只留 [keys] 里的键（[prefsToJson] 格式）。 */
     internal fun keepKeys(json: String, keys: Set<String>): String {

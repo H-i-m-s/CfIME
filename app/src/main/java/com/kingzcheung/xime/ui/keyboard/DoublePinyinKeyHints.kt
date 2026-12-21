@@ -211,18 +211,20 @@ internal fun DoublePinyinKeyHintFace(
     initialColor: Color,
     finalsColor: Color,
     fontFamily: FontFamily?,
+    initialWeight: FontWeight = FontWeight.Medium,
+    finalsWeight: FontWeight = FontWeight.Normal,
 ) {
     Box(Modifier.fillMaxSize()) {
         hint.initial?.let { initial ->
             Text(initial, color = initialColor, fontSize = initialSize, lineHeight = (initialSize.value * 1.2f).sp,
-                fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, fontFamily = fontFamily,
+                fontWeight = initialWeight, maxLines = 1, softWrap = false, fontFamily = fontFamily,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp))
         }
         if (finals != null) Column(Modifier.align(Alignment.BottomCenter).padding(bottom = BOTTOM_PADDING_DP.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             finals.lines.forEach { line ->
                 Text(line, color = finalsColor, fontSize = finals.fontSp.sp, lineHeight = (finals.fontSp * LINE_HEIGHT_EM).sp,
-                    fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                    fontWeight = finalsWeight, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
                     fontFamily = fontFamily)
             }
         }
@@ -244,14 +246,18 @@ internal fun DoublePinyinCornerFace(
     upColor: Color,
     downColor: Color,
     fontFamily: FontFamily?,
+    initialWeight: FontWeight = FontWeight.Medium,
+    finalsWeight: FontWeight = FontWeight.Normal,
+    upWeight: FontWeight = FontWeight.Medium,
+    downWeight: FontWeight = FontWeight.Normal,
 ) {
     val side = CORNER_SIDE_PADDING_DP.dp
     Box(Modifier.fillMaxSize()) {
-        hint?.initial?.let { CornerText(it, layout.topSp, initialColor, FontWeight.Medium, fontFamily,
+        hint?.initial?.let { CornerText(it, layout.topSp, initialColor, initialWeight, fontFamily,
             Modifier.align(Alignment.TopStart).padding(top = TOP_PADDING_DP.dp, start = side)) }
-        upCorner?.let { CornerText(it, layout.topSp, upColor, FontWeight.Medium, fontFamily,
+        upCorner?.let { CornerText(it, layout.topSp, upColor, upWeight, fontFamily,
             Modifier.align(Alignment.TopEnd).padding(top = TOP_PADDING_DP.dp, end = side)) }
-        downCorner?.let { CornerText(it, layout.downSp, downColor, FontWeight.Normal, fontFamily,
+        downCorner?.let { CornerText(it, layout.downSp, downColor, downWeight, fontFamily,
             Modifier.align(Alignment.BottomStart).padding(bottom = BOTTOM_PADDING_DP.dp, start = side)) }
         val finals = layout.finals
         if (finals != null) Column(
@@ -260,7 +266,7 @@ internal fun DoublePinyinCornerFace(
             horizontalAlignment = if (layout.finalsAtEnd) Alignment.End else Alignment.CenterHorizontally) {
             finals.lines.forEach { line ->
                 Text(line, color = finalsColor, fontSize = finals.fontSp.sp, lineHeight = (finals.fontSp * LINE_HEIGHT_EM).sp,
-                    fontWeight = FontWeight.Normal, textAlign = if (layout.finalsAtEnd) TextAlign.End else TextAlign.Center,
+                    fontWeight = finalsWeight, textAlign = if (layout.finalsAtEnd) TextAlign.End else TextAlign.Center,
                     maxLines = 1, softWrap = false, fontFamily = fontFamily)
             }
         }

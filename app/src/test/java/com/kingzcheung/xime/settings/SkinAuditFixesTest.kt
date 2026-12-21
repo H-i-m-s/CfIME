@@ -25,6 +25,16 @@ class SkinAuditFixesTest {
         assertTrue(transparent.hasExplicitBgOverride("a", isDark = false))
     }
 
+    @Test fun explicitLeftPreeditAlignIsKeptInsteadOfFallingBackToGlobalPreference() {
+        val cfg = KeyCustomStyleConfig.EMPTY.withDockedPreedit {
+            it.copy(align = StudioPreeditStyleConfig.ALIGN_LEFT)
+        }
+        assertEquals(StudioPreeditStyleConfig.ALIGN_LEFT, cfg.dockedPreedit.align)
+        val decoded = KeyCustomStyleStore.decode(KeyCustomStyleStore.encode(cfg))
+        assertEquals(StudioPreeditStyleConfig.ALIGN_LEFT, decoded.activeDockedPreedit().align)
+        assertEquals(StudioPreeditStyleConfig.ALIGN_LEFT, decoded.activeDockedPreedit().normalizedAlign())
+    }
+
     @Test fun atomicReplaceFileReplacesTargetCleanlyAndLeavesNoTempFile() {
         val dir = createTempDirectory("cjime_atomic_slot").toFile()
         try {

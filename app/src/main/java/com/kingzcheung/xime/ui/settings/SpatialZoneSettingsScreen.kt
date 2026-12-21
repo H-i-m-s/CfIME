@@ -2791,7 +2791,7 @@ internal fun ZonePackageExportDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 StudioSwitchRow("包含配色、贴图、编码区与悬浮语音皮肤", "当前引用 ${exportStats.imageCount} 张贴图（${exportStats.formattedImageSize()}）", includeStyle) { includeStyle = it }
-                StudioSwitchRow("附带基础主题、玻璃、字号与留白预设", "含键盘背景图、底部留白与快捷按钮配置", includeAppearance) { includeAppearance = it }
+                StudioSwitchRow("附带基础主题、玻璃、字号与留白预设", "含键盘背景图、底部留白、左右边距与快捷按钮配置", includeAppearance) { includeAppearance = it }
                 if (includeAppearance && (exportStats.skippedGifBackground || exportStats.skippedSlideCount > 0)) {
                     val skippedDesc = buildList {
                         if (exportStats.skippedGifBackground) add("GIF 动图背景")
@@ -2897,7 +2897,7 @@ internal fun ZonePackageImportDialog(
                     StudioSwitchRow("套用配色、贴图、贴纸与编码区样式", styleSubtitle, applyStyle) { applyStyle = it }
                 }
                 if (preview.appearance != null) StudioSwitchRow("套用基础主题、视觉样式与玻璃/圆角预设", "关闭则保留当前主题与视觉样式", applyAppearance) { applyAppearance = it }
-                if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度与左右快捷按钮", applyBottomLift) { applyBottomLift = it }
+                if (preview.appearance?.hasBottomLiftSettings == true) StudioSwitchRow("套用底部留白与底栏快捷按钮", "含高度、左右边距、底栏与左右快捷按钮", applyBottomLift) { applyBottomLift = it }
                 if (preview.hasGeometry) StudioSwitchRow("套用单键宽窄与行高几何", "关闭则保留当前键宽", applyGeometry) { applyGeometry = it }
                 if (preview.fontFiles.isNotEmpty()) {
                     StudioSwitchRow("导入并套用包内字体（${preview.fontFiles.size} 个）", "关闭则保留当前字体", applyFonts) { applyFonts = it }

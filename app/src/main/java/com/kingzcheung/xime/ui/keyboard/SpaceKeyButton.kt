@@ -577,15 +577,16 @@ fun SpaceKeyButton(
         val customBlankLabel = customLabel != null && customLabel.isBlank()
         val effectiveLabelText = if (customBlankLabel) "" else (customLabel ?: displayName)
         val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
+        val studioTypo = customStyle.activeTypography()
         val iconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)
         val labelHeight = if (showSpaceIcon) (maxHeight.value - iconSize).coerceAtLeast(1f) else maxHeight.value.coerceAtLeast(1f)
         val labelSize = minOf(keyLabelSizeSp(effectiveLabelText, 10f,
             maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
-            labelHeight / (density.fontScale * 1.4f)).coerceAtLeast(1f)
+            labelHeight / (density.fontScale * 1.4f)).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
         // 闪示时语言名独占这块键，不用给图标让高度。
         val flashSize = minOf(keyLabelSizeSp(displayName, 12f,
             maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
-            maxHeight.value / (density.fontScale * 1.4f)).coerceAtLeast(1f)
+            maxHeight.value / (density.fontScale * 1.4f)).coerceAtLeast(1f) * (studioTypo.keyTextScale ?: 1f)
         if (showVoiceHold) {
             val hintSize = (maxHeight.value * 0.32f / density.fontScale).coerceIn(9f, 16f)
             val color = cancelColors?.foreground ?: effectiveSpaceText
@@ -615,7 +616,8 @@ fun SpaceKeyButton(
             }
         } else if (swipeUpLabel != null && swipeUpProgress > 0f) {
             // 和九键数字键滑出数字同一个动画（11-25 他：上滑动画也没）：右上角的「0」边滑边移到键中央、由小变大。
-            val cornerSize = 10f * adaptiveHintScale(keyContentScale(maxWidth.value, maxHeight.value))
+            val cornerSize = 10f * adaptiveHintScale(keyContentScale(maxWidth.value, maxHeight.value)) *
+                (studioTypo.keySubTextScale ?: 1f)
             val size = (maxHeight.value * 0.5f / density.fontScale).coerceIn(10f, 24f)
             val keyW = maxWidth.value
             val keyH = maxHeight.value
@@ -630,6 +632,7 @@ fun SpaceKeyButton(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text(effectiveLabelText, color = effectiveSpaceText,
                     fontSize = labelSize.sp, lineHeight = (labelSize * 1.2f).sp, maxLines = 1, softWrap = false,
+                    fontWeight = studioTypo.keyWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
                     fontFamily = AppFonts.keyFontFamily)
                 if (showSpaceIcon) Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveSpaceText,
                     modifier = Modifier.size(iconSize.dp))
@@ -646,6 +649,7 @@ fun SpaceKeyButton(
             if (flashVisible && !customBlankLabel) {
                 Text(if (customLabel != null) effectiveLabelText else displayName, color = effectiveSpaceText,
                     fontSize = flashSize.sp, lineHeight = (flashSize * 1.2f).sp, maxLines = 1, softWrap = false,
+                    fontWeight = studioTypo.keyWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
                     fontFamily = AppFonts.keyFontFamily,
                     modifier = Modifier.testTag("space-language-flash").graphicsLayer { alpha = flashAlpha.value })
             }
@@ -653,9 +657,11 @@ fun SpaceKeyButton(
         // 角标（11-24 他：开了「空格上滑输入 0」空格上要看得到 0）：和字母键的角标同位置、同字号、同颜色；
         // 按住说话、上滑写出大字、按住移光标时让开。
         if (cornerLabel != null && !showVoiceHold && swipeUpProgress == 0f && !cursorActive) {
-            val cornerSize = 10f * adaptiveHintScale(keyContentScale(maxWidth.value, maxHeight.value))
+            val cornerSize = 10f * adaptiveHintScale(keyContentScale(maxWidth.value, maxHeight.value)) *
+                (studioTypo.keySubTextScale ?: 1f)
             Text(cornerLabel, color = keyHintColor(effectiveSpaceText, frostedGlass, 0.5f, settings.cornerHintOpacity),
                 fontSize = cornerSize.sp, lineHeight = (cornerSize * 1.2f).sp, maxLines = 1, softWrap = false,
+                fontWeight = studioTypo.keySubWeightOr(androidx.compose.ui.text.font.FontWeight.Normal),
                 fontFamily = AppFonts.keyFontFamily,
                 modifier = Modifier.align(Alignment.TopEnd)
                     .padding(top = 2.dp, end = 5.dp).testTag("space-corner-label")

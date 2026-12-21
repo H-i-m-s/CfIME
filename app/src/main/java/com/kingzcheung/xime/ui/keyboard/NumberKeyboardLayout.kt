@@ -459,14 +459,15 @@ private fun NumberSymbolKey(
                 }, onTap = { currentOnClick() })
             }, contentAlignment = Alignment.Center
     ) {
+        val railTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val fittedSize = keyLabelSizeSp(text, fontSize.value, maxWidth.value, maxHeight.value - 4f, density.fontScale,
-            LocalKeyboardInputPreferences.current.keyTextScale)
+            LocalKeyboardInputPreferences.current.keyTextScale) * (railTypo.keyTextScale ?: 1f)
         Text(
             text = punctuationKeyLabel(text),
             color = textColor,
             fontSize = fittedSize.sp,
             lineHeight = (fittedSize * 1.2f).sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = railTypo.keyWeightOr(FontWeight.Normal),
             maxLines = 1,
             modifier = Modifier.padding(vertical = 2.dp),
             fontFamily = AppFonts.keyFontFamily

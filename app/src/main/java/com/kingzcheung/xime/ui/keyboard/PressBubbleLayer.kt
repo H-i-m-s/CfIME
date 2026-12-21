@@ -42,18 +42,24 @@ internal fun PressBubbleLayer(controller: SwipeBubbleController, background: Col
     val density = LocalDensity.current
     val referenceHeight = bubbleReferenceHeightDp()
     val typeface = AppFonts.keyLabelTypeface
+    val inputPrefs = LocalKeyboardInputPreferences.current
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val keyTextScale = inputPrefs.keyTextScale * (customStyle.activeTypography().keyTextScale ?: 1f)
+    val keyCornerRadiusDp = LocalKeyCornerRadius.current.value
     DisposableEffect(root, layer) {
         root.overlay.add(layer)
         onDispose { root.overlay.remove(layer) }
     }
     // 带着系统动画时长缩放的协程环境：松手淡出跟着系统「移除动画」走。
     val scope = rememberCoroutineScope()
-    DisposableEffect(controller, layer, rotation, density, referenceHeight, keyboardWidth, background, text, accent, typeface) {
+    DisposableEffect(controller, layer, rotation, density, referenceHeight, keyboardWidth, background, text, accent, typeface,
+        keyTextScale, keyCornerRadiusDp) {
         var fadeJob: Job? = null
         var generation = 0
         val draw: (SwipeState, Rect) -> Unit = { state, bounds ->
             val data = if (state.isPlainPress()) measureSwipeBubble(state, bounds, background, text,
-                accent, bounds.width, keyboardWidth, density, referenceHeight, keyLabelTypeface = typeface) else null
+                accent, bounds.width, keyboardWidth, density, referenceHeight, keyLabelTypeface = typeface,
+                textScale = keyTextScale, keyCornerRadiusDp = keyCornerRadiusDp) else null
             fadeJob?.cancel()
             fadeJob = null
             val current = ++generation

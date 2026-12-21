@@ -1859,8 +1859,9 @@ internal fun ResetKey(
             ), gapLightPadding = resetPadding), contentAlignment = Alignment.Center
     ) {
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
+        val resetTypo = customStyle.activeTypography()
         // 与退格键同一套：提示字 10 号、图标基准 FunctionIconSize（紧凑模式也不另缩小）。
-        val hintSize = 10f * adaptiveHintScale(contentScale)
+        val hintSize = 10f * adaptiveHintScale(contentScale) * (resetTypo.keySubTextScale ?: 1f)
         val backspaceIconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)
         val hintOffset = KeyboardKeyMetrics.hintOffsetDp(maxHeight.value, hintSize, density.fontScale, contentScale)
         Icon(
@@ -1878,7 +1879,7 @@ internal fun ResetKey(
                 color = keyHintColor(effectiveResetText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                 fontSize = hintSize.sp,
                 lineHeight = (hintSize * 1.2f).sp,
-                fontWeight = FontWeight.Normal,
+                fontWeight = resetTypo.keySubWeightOr(FontWeight.Normal),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 modifier = Modifier.offset(y = -hintOffset.dp),

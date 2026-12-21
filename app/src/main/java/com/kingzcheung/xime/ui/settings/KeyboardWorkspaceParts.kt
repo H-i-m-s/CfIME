@@ -1196,6 +1196,45 @@ internal fun SoundFormatPainterBanner(
     }
 }
 
+@Composable
+private fun CustomKeyLabelField(
+    fieldKey: String,
+    label: String,
+    placeholder: String,
+    resetText: String,
+    currentValue: String?,
+    maxLength: Int,
+    searchAnchor: String,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(fieldKey, currentValue) { mutableStateOf(currentValue.orEmpty()) }
+    key(fieldKey) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor(searchAnchor, bleed = 6.dp, bleedVertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(maxLength) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(placeholder, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { onSave(draft) }) { Text("保存") }
+        }
+    }
+    if (!currentValue.isNullOrEmpty()) {
+        TextButton(onClick = {
+            draft = ""
+            onSave("")
+        }) { Text(resetText) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PerKeySkinPanel(
@@ -1534,6 +1573,30 @@ internal fun PerKeySkinPanel(
                 KeyCustomStyleStore.save(context, customStyle.withDeleteStyle(label = ""))
             }) { Text("恢复默认「清空」") }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "symbol") {
+        CustomKeyLabelField(
+            fieldKey = "symbol-label",
+            label = "自定义符号键文字",
+            placeholder = "留空显示「!@#」，输空格留空",
+            resetText = "恢复默认「!@#」",
+            currentValue = customStyle.customSymbolLabel,
+            maxLength = 12,
+            searchAnchor = "自定义符号键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withSymbolLabel(value)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "number") {
+        CustomKeyLabelField(
+            fieldKey = "number-label",
+            label = "自定义数字键文字",
+            placeholder = "留空显示「123」，输空格留空",
+            resetText = "恢复默认「123」",
+            currentValue = customStyle.customNumberLabel,
+            maxLength = 12,
+            searchAnchor = "自定义数字键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withNumberLabel(value)) },
+        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
@@ -2357,7 +2420,7 @@ internal fun StudioPreviewBottomRow(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacingDp.dp)) {
         if (bottom.symbolVisible && bottom.symbol > 0f) {
             StudioKeyCap(
-                label = "!@#",
+                label = customStyle.resolvedSymbolLabel(),
                 weight = bottom.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
@@ -2369,7 +2432,7 @@ internal fun StudioPreviewBottomRow(
         }
         if (bottom.numberVisible && bottom.number > 0f) {
             StudioKeyCap(
-                label = "123",
+                label = customStyle.resolvedNumberLabel(),
                 weight = bottom.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
@@ -2451,6 +2514,7 @@ internal fun StudioPreviewBottomRow(
 internal fun StudioHiddenBottomKeysBar(
     bottom: StudioBottomRowWeights,
     activeFn: KeyFunctionTarget?,
+    customStyle: KeyCustomStyleConfig,
     english: Boolean,
     onSelectFn: (keyId: String, target: KeyFunctionTarget) -> Unit,
 ) {
@@ -2458,8 +2522,8 @@ internal fun StudioHiddenBottomKeysBar(
         spacePunctuationKeys(true, true, fullWidth = true, english = english)
     }
     val hiddenEntries = buildList {
-        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, "!@#"))
-        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, "123"))
+        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, customStyle.resolvedSymbolLabel()))
+        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, customStyle.resolvedNumberLabel()))
         if (!bottom.commaVisible && defComma != null) add(Triple("comma", KeyFunctionTarget.COMMA, defComma.primary))
         if (!bottom.periodVisible && defPeriod != null) add(Triple("period", KeyFunctionTarget.PERIOD, defPeriod.primary))
         if (!bottom.languageVisible) add(Triple("language", KeyFunctionTarget.LANGUAGE, "🌐"))

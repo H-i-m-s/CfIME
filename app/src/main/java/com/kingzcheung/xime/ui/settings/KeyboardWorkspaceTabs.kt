@@ -262,6 +262,12 @@ internal fun QwertyStudioTab(
             "显示删除图标 (⌫)" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.DELETE.name; keySubTab = 2
             }
+            "自定义符号键文字" in keys || "自定义符号/数字键文字" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name; keySubTab = 2
+            }
+            "自定义数字键文字" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.NUMBER.name; keySubTab = 2
+            }
             "删除键上下滑动作" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.DELETE.name; keySubTab = 0
             }
@@ -591,6 +597,7 @@ internal fun QwertyStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = qwertyBottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = english,
         onSelectFn = { keyId, target ->
             paintOrSelect(keyId) { selectedLetter = null; selectedFn = target.name }
@@ -1134,7 +1141,7 @@ internal fun T9StudioTab(
             ) { paintOrSelectT9("side_t9") { selectedFn = KeyFunctionTarget.SIDE_T9.name; selectedT9StyleId = null } }
             if (t9Plan.showSymbolKey) {
                 StudioBoxKeyCap(
-                    label = "!@#",
+                    label = t9CustomStyle.resolvedSymbolLabel(),
                     selected = active == KeyFunctionTarget.SYMBOL,
                     special = true,
                     heightDp = t9RowH,
@@ -1245,7 +1252,7 @@ internal fun T9StudioTab(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
                 if (!t9NumberHidden) {
                     StudioKeyCap(
-                        "123",
+                        t9CustomStyle.resolvedNumberLabel(),
                         t9Plan.bottomModeWeight * t9CustomStyle.widthScaleFor("number"),
                         active == KeyFunctionTarget.NUMBER,
                         special = true,
@@ -1317,7 +1324,11 @@ internal fun T9StudioTab(
     }
     }
 
-    val t9HiddenKeys = listOf("symbol" to "!@#", "number" to "123", "language" to "语言")
+    val t9HiddenKeys = listOf(
+        "symbol" to t9CustomStyle.resolvedSymbolLabel(),
+        "number" to t9CustomStyle.resolvedNumberLabel(),
+        "language" to "语言",
+    )
         .filter { (id, _) -> t9CustomStyle.isKeyHidden(id) }
     if (t9HiddenKeys.isNotEmpty()) {
         Row(
@@ -1814,6 +1825,7 @@ internal fun FourteenStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = k14BottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = false,
         onSelectFn = { keyId, target ->
             paintOrSelect14(keyId) { selectedKey = null; selectedFn = target.name; statusMsg = "" }
@@ -2401,6 +2413,7 @@ internal fun CustomLayoutStudioTab(
     StudioHiddenBottomKeysBar(
         bottom = customBottomWeights,
         activeFn = activeFn,
+        customStyle = customStyle,
         english = false,
         onSelectFn = { keyId, target ->
             paintOrSelectCustom(keyId) { selectedKey = null; selectedFn = target.name; swapSourceKey = null; msg = "" }
@@ -2851,9 +2864,9 @@ internal fun NumberKeyboardStudioSection(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         // Cj 读 numberKeyboardSwapSymbolReturn；Cf 同一件事的偏好是 swapModeKeys，默认顺序为「!@#」「返回」。
         val leftPair = if (inputSettings.swapModeKeys) {
-            listOf("back" to "返回", "symbol" to "!@#")
+            listOf("back" to "返回", "symbol" to customStyle.resolvedSymbolLabel())
         } else {
-            listOf("symbol" to "!@#", "back" to "返回")
+            listOf("symbol" to customStyle.resolvedSymbolLabel(), "back" to "返回")
         }
         leftPair.forEach { (id, label) ->
             StudioKeyCap(
@@ -3082,7 +3095,7 @@ internal fun SymbolKeyboardStudioSection(
             isDark = isDark,
         ) { paintOrSelectSymbol("back") { selectedTarget = "back" } }
         StudioKeyCap(
-            label = "123",
+            label = customStyle.resolvedNumberLabel(),
             weight = 1f * customStyle.widthScaleFor("number"),
             selected = selectedTarget == "number",
             special = true,
@@ -3298,7 +3311,7 @@ internal fun StrokeKeyboardStudioSection(
             }
             if (strokePlan.showSymbolKey) {
                 StudioBoxKeyCap(
-                    label = "!@#",
+                    label = customStyle.resolvedSymbolLabel(),
                     selected = selectedTarget == "symbol",
                     special = true,
                     heightDp = strokeRowH,
@@ -3393,7 +3406,7 @@ internal fun StrokeKeyboardStudioSection(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(strokeGap.dp)) {
                 if (!strokeNumberHidden) {
                     StudioKeyCap(
-                        label = "123",
+                        label = customStyle.resolvedNumberLabel(),
                         weight = strokePlan.bottomModeWeight * customStyle.widthScaleFor("number"),
                         selected = selectedTarget == "number",
                         special = true,
@@ -3445,7 +3458,11 @@ internal fun StrokeKeyboardStudioSection(
     }
     }
 
-    val strokeHiddenKeys = listOf("symbol" to "!@#", "number" to "123", "language" to "语言")
+    val strokeHiddenKeys = listOf(
+        "symbol" to customStyle.resolvedSymbolLabel(),
+        "number" to customStyle.resolvedNumberLabel(),
+        "language" to "语言",
+    )
         .filter { (id, _) -> customStyle.isKeyHidden(id) }
     if (strokeHiddenKeys.isNotEmpty()) {
         Row(

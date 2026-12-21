@@ -307,8 +307,8 @@ internal fun SkinPackageVisualPreviewCard(
                             ) {
                                 val spaceLabel = preview.style.customSpaceLabel?.takeIf { it.isNotEmpty() }
                                     ?: if (preview.style.showSpaceIcon) "␣" else "空格"
-                                PreviewKey("symbol", "!@#", specialBgColor, specialTextColor, true, Modifier.weight(1.3f).fillMaxHeight())
-                                PreviewKey("number", "123", specialBgColor, specialTextColor, true, Modifier.weight(1.2f).fillMaxHeight())
+                                PreviewKey("symbol", preview.style.resolvedSymbolLabel(), specialBgColor, specialTextColor, true, Modifier.weight(1.3f).fillMaxHeight())
+                                PreviewKey("number", preview.style.resolvedNumberLabel(), specialBgColor, specialTextColor, true, Modifier.weight(1.2f).fillMaxHeight())
                                 PreviewKey(
                                     keyId = "space",
                                     label = spaceLabel,

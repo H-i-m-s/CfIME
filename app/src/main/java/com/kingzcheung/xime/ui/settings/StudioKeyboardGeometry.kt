@@ -465,7 +465,7 @@ internal fun buildStudioKeyboardOutlineCells(
         if (plan.showSymbolKey) {
             cells += StudioOutlineCell(
                 keyId = "symbol",
-                label = "!@#",
+                label = customStyle.resolvedSymbolLabel(),
                 xFraction = 0f,
                 yFraction = rowTops[3],
                 widthFraction = sideWFrac,
@@ -502,7 +502,7 @@ internal fun buildStudioKeyboardOutlineCells(
         }
         // 中间底排（123 / 空格 / 语言）：隐藏的键把宽度补给空格
         val bottomItems = buildList {
-            if (!numberHidden) add(OutlineRowItem("number", "123", plan.bottomModeWeight, isSpecial = true))
+            if (!numberHidden) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), plan.bottomModeWeight, isSpecial = true))
             val extraSpace = (if (numberHidden) plan.bottomModeWeight else 0f) +
                 (if (languageHidden) plan.bottomLanguageWeight else 0f)
             add(OutlineRowItem("space", "空格", plan.bottomSpaceWeight + extraSpace))
@@ -611,8 +611,8 @@ internal fun buildStudioKeyboardOutlineCells(
         inputSettings = inputSettings,
     )
     rows += r3W to buildList {
-        if (bottom.symbolVisible) add(OutlineRowItem("symbol", "!@#", bottom.symbol, isSpecial = true))
-        if (bottom.numberVisible) add(OutlineRowItem("number", "123", bottom.number, isSpecial = true))
+        if (bottom.symbolVisible) add(OutlineRowItem("symbol", customStyle.resolvedSymbolLabel(), bottom.symbol, isSpecial = true))
+        if (bottom.numberVisible) add(OutlineRowItem("number", customStyle.resolvedNumberLabel(), bottom.number, isSpecial = true))
         if (bottom.commaVisible) add(OutlineRowItem("comma", "，", bottom.comma))
         add(OutlineRowItem("space", "空格", bottom.space))
         if (bottom.periodVisible) add(OutlineRowItem("period", "。", bottom.period))

@@ -272,6 +272,8 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("锁定悬浮键盘位置和大小", layouts, SettingsRoutes.KeyboardResize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
         SettingsSearchEntry("单键音效", layouts, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "单键音效 自定义音效 独立音效 音效格式刷 格式刷 单个按键 声音 音频 钢琴音", anchor = "单键音效"),
         SettingsSearchEntry("单键皮肤", layouts, layoutIndex, "单键皮肤 单个按键 按键皮肤 键帽 贴图 底色 文字色 透明度 圆角 内距 每个键 单键背景", anchor = "单键皮肤"),
+        SettingsSearchEntry("自定义符号键文字", layouts, layoutIndex, "符号键 !@# 符 自定义文字 显示文字 切换键", anchor = "自定义符号键文字"),
+        SettingsSearchEntry("自定义数字键文字", layouts, layoutIndex, "数字键 123 自定义文字 显示文字 切换键", anchor = "自定义数字键文字"),
         SettingsSearchEntry("第二排两侧留白", layouts, layoutIndex, "第二排 两侧 留白 空白 间隙 26键 字母键 左侧 右侧 填满 延伸", anchor = "第二排两侧留白"),
         SettingsSearchEntry("空格键长按与手势行为", layouts, layoutIndex, "空格 空格键 长按 手势 按住说话 光标 连续空格 语音", anchor = "空格键长按与手势行为"),
         SettingsSearchEntry("删除键其他行为", layouts, layoutIndex, "删除键 退格 连删 清空 距离 撤回 联想", anchor = "删除键其他行为"),

@@ -2399,7 +2399,7 @@ private fun ZoneLocalPreviewStrip(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PreviewBottomRow(colors = colors, inputSettings = inputSettings, keyFont = keyFont, typo = typo)
+                    PreviewBottomRow(colors = colors, inputSettings = inputSettings, customStyle = customStyle, keyFont = keyFont, typo = typo)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -2591,6 +2591,7 @@ private fun LayoutAndSymbolsExtras(context: Context, tick: Int) {
 private fun PreviewBottomRow(
     colors: CanvasPalette,
     inputSettings: KeyboardInputPreferences,
+    customStyle: KeyCustomStyleConfig,
     keyFont: FontFamily?,
     typo: com.kingzcheung.xime.settings.StudioTypographyConfig,
 ) {
@@ -2601,8 +2602,8 @@ private fun PreviewBottomRow(
         val keyWeight = typo.keyWeightOr(FontWeight.Normal)
         data class Key(val label: String, val weight: Float, val special: Boolean = false, val enter: Boolean = false)
         val keys = buildList {
-            add(Key("!@#", 1f, special = true))
-            add(Key("123", 1f, special = true))
+            add(Key(customStyle.resolvedSymbolLabel(), 1f, special = true))
+            add(Key(customStyle.resolvedNumberLabel(), 1f, special = true))
             add(Key("，", 1f))
             add(Key("空格", 3.2f))
             add(Key("。", 1f))

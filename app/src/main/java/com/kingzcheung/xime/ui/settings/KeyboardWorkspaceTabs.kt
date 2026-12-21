@@ -1544,6 +1544,9 @@ internal fun FourteenStudioTab(
         }
         mutableStateOf(defaults + FourteenKeySymbols.load(context))
     }
+    var swipes by remember(tick) {
+        mutableStateOf(LetterSwipeBindings.load(context, english = false, scope = KeyCustomStyleConfig.SCOPE_FOURTEEN))
+    }
     var selectedKey by rememberSaveable { mutableStateOf<String?>("qw") }
     var selectedFn by rememberSaveable { mutableStateOf<String?>(null) }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
@@ -1561,6 +1564,7 @@ internal fun FourteenStudioTab(
         }
     }
     var statusMsg by remember { mutableStateOf("") }
+    val reverseSwipe = inputSettings.reverseSymbolSwipe
     val fourteenSwipeOn = KeySlide.KEY_LETTERS in inputSettings.keySlides[SlideKeyboard.MERGED]
 
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
@@ -1720,19 +1724,20 @@ internal fun FourteenStudioTab(
                         }
                         val cornerColor14 = studioSubColor14
                             ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
+                        val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
                         StudioPreviewLetterKeyContent(
                             label = key.uppercase(),
                             labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
                             showUp = customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
-                            upText = values["up.$key"].orEmpty(),
+                            upText = boundUp ?: values["up.$key"].orEmpty(),
                             upIcon = null,
-                            upTint = cornerColor14,
+                            upTint = if (boundUp != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
                             showDown = customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints),
-                            downText = values["down.$key"].orEmpty(),
+                            downText = boundDown ?: values["down.$key"].orEmpty(),
                             downIcon = null,
-                            downTint = cornerColor14,
+                            downTint = if (boundDown != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
                         )
                     }
                 }
@@ -1995,8 +2000,20 @@ internal fun FourteenStudioTab(
                         }) { Text("保存此键") }
                         if (statusMsg.isNotBlank()) Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    // TODO(迁移第6A后续): Cj 的 14 键按键滑动动作编辑面板与
-                    // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 还没有，本单不接。
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    QwertyLetterSwipeActionSection(
+                        letter = key,
+                        swipes = swipes,
+                        reverseSwipe = reverseSwipe,
+                        allowedDirections = listOf("up", "down"),
+                        onUpdateSwipe = { slot, actionId ->
+                            val nextSwipes = if (actionId.isEmpty()) swipes - slot else swipes + (slot to actionId)
+                            swipes = nextSwipes
+                            LetterSwipeBindings.save(context, english = false, bindings = nextSwipes, scope = KeyCustomStyleConfig.SCOPE_FOURTEEN)
+                            statusMsg = "已更新 ${key.uppercase()} 键上下滑动作"
+                        },
+                    )
+                    // TODO(迁移第6A后续): Cj 的「快捷功能显示为图标」（shortcutActionShowIcons）Cf 没有，不接。
                 }
             }
         }
@@ -2447,6 +2464,10 @@ internal fun CustomLayoutStudioTab(
     }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
+    var swipes by remember(tick) {
+        mutableStateOf(LetterSwipeBindings.load(context, english = false, scope = KeyCustomStyleConfig.SCOPE_CUSTOM))
+    }
+    val reverseSwipe = inputSettings.reverseSymbolSwipe
 
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
     var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
@@ -2629,6 +2650,7 @@ internal fun CustomLayoutStudioTab(
             val radius = customStyle.resolveCornerRadius(key, 8.dp)
             val extraInset = (customStyle.geometryFor(key)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
             val isPaintedCustom = isBrushPaintedKey(key)
+            val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
             Box(
                 modifier = Modifier
                     .weight(keyWeight.coerceAtLeast(0.45f))
@@ -2691,20 +2713,24 @@ internal fun CustomLayoutStudioTab(
                         }
                         val cornerColorCustom = studioSubColorCustom
                             ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
-                        val showDownSymbol = editTab == 1
+                        val showDownSymbol = editTab == 1 || boundDown != null
                         StudioPreviewLetterKeyContent(
                             label = key.uppercase(),
                             labelColor = customSkin?.second ?: defaultText,
                             mergedLetterColors = mergedLetterColors,
                             customStyle = customStyle,
-                            showUp = editTab == 1 && customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
-                            upText = symbolValues["up.$key"].orEmpty(),
+                            showUp = (editTab == 1 || boundUp != null) && customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
+                            upText = boundUp ?: symbolValues["up.$key"].orEmpty(),
                             upIcon = null,
-                            upTint = cornerColorCustom,
+                            upTint = if (boundUp != null) (studioSubColorCustom ?: MaterialTheme.colorScheme.primary) else cornerColorCustom,
                             showDown = if (showDownSymbol) customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints) else true,
-                            downText = if (showDownSymbol) symbolValues["down.$key"].orEmpty() else "${"%.1f".format(current.widthOf(key))}",
+                            downText = if (showDownSymbol) (boundDown ?: symbolValues["down.$key"].orEmpty()) else "${"%.1f".format(current.widthOf(key))}",
                             downIcon = null,
-                            downTint = if (showDownSymbol) cornerColorCustom else (customSkin?.second?.copy(alpha = 0.72f) ?: MaterialTheme.colorScheme.onSurfaceVariant),
+                            downTint = if (showDownSymbol) {
+                                if (boundDown != null) (studioSubColorCustom ?: MaterialTheme.colorScheme.primary) else cornerColorCustom
+                            } else {
+                                customSkin?.second?.copy(alpha = 0.72f) ?: MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             downCenterOverride = !showDownSymbol,
                         )
                     }
@@ -3111,10 +3137,26 @@ internal fun CustomLayoutStudioTab(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
-                        // TODO(迁移第6A后续): Cj 的按键滑动动作编辑面板与
-                        // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 还没有，本单不接。
+                        if (sel.all { it in 'a'..'z' }) {
+                            val dirs = if (sel.length == 2 || current.mergedGroups.isNotEmpty()) listOf("up", "down")
+                                else listOf("up", "down", "left", "right")
+                            QwertyLetterSwipeActionSection(
+                                letter = sel,
+                                swipes = swipes,
+                                reverseSwipe = reverseSwipe,
+                                allowedDirections = dirs,
+                                onUpdateSwipe = { slot, actionId ->
+                                    val nextSwipes = if (actionId.isEmpty()) swipes - slot else swipes + (slot to actionId)
+                                    swipes = nextSwipes
+                                    LetterSwipeBindings.save(context, english = false, bindings = nextSwipes, scope = KeyCustomStyleConfig.SCOPE_CUSTOM)
+                                    msg = "已更新 ${sel.uppercase()} 键滑动动作"
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                        // TODO(迁移第6A后续): Cj 末尾的「快捷功能显示为图标」（ShortcutActionShowIconsSwitchRow / shortcutActionShowIcons）Cf 没有，不接。
                     } else {
-                        Text("点上方示意图中的合并键或单字母键即可修改它的上下符号。",
+                        Text("点上方示意图中的合并键或单字母键即可修改它的上下符号和滑动动作。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

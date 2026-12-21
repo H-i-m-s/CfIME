@@ -444,6 +444,39 @@ class SpellingPatchesTest {
     }
 
     /**
+     * 模糊音与精确音同权（默认关）：关着时模糊音写成 fuzz/ 降权，打准的读音排前面；开着时改写 derive/，
+     * 和精确读音同权，只比词频。全拼、双拼、九键数字阶段都换，位置和删音节规则不变；九键点选读音的近音规则本来就等权，不受它影响。
+     */
+    @Test fun fuzzyEqualWeightWritesDeriveInsteadOfFuzz() {
+        val algebra = SpellingPatches.algebraOf(schema)!!
+        val items = linkedSetOf(SpellingPatches.Fuzzy.Z, SpellingPatches.Fuzzy.AN)
+        val penalized = items.flatMap { it.penalized }
+        val equal = items.flatMap { it.rules }
+        assertTrue(equal.all { it.startsWith("derive/") })
+        assertTrue(penalized.all { it.startsWith("fuzz/") })
+        // 全拼（含 14 键、自建布局、导入的其他全拼）：默认关照旧 fuzz，开着时 derive，删音节规则照旧在最前。
+        assertEquals(listOf("erase/^hm$/") + penalized + algebra,
+            algebraIn(SpellingPatches.patch("", SpellingPatches.fuzzyLines(algebra, items))!!))
+        assertEquals(listOf("erase/^hm$/") + equal + algebra,
+            algebraIn(SpellingPatches.patch("", SpellingPatches.fuzzyLines(algebra, items, equalWeight = true))!!))
+        // 双拼：模糊音、简拼、方案规则和末尾去掉 # 那条，顺序不变。
+        val abbreviation = SpellingPatches.abbreviationRules(DoublePinyinScheme.FLYPY)
+        assertEquals(listOf("erase/^hm$/") + penalized + abbreviation.first + algebra + abbreviation.second,
+            algebraIn(SpellingPatches.patch("", SpellingPatches.doublePinyinLines(algebra, items, abbreviation))!!))
+        assertEquals(listOf("erase/^hm$/") + equal + abbreviation.first + algebra + abbreviation.second,
+            algebraIn(SpellingPatches.patch("", SpellingPatches.doublePinyinLines(algebra, items, abbreviation, equalWeight = true))!!))
+        // 九键按数字模糊的那段：默认降权，同权时 derive；点左栏读音的 near 两种都不动。
+        val near = listOf("derive/^x$/y/")
+        assertEquals(listOf("erase/^hm$/") + penalized + algebra + near,
+            SpellingPatches.nineKeyRules(algebra, items, near, digits = true))
+        assertEquals(listOf("erase/^hm$/") + equal + algebra + near,
+            SpellingPatches.nineKeyRules(algebra, items, near, digits = true, equalWeight = true))
+        // 数字阶段没开：不加派生，同权与否一样。
+        assertEquals(algebra + near, SpellingPatches.nineKeyRules(algebra, items, near, digits = false))
+        assertEquals(algebra + near, SpellingPatches.nineKeyRules(algebra, items, near, digits = false, equalWeight = true))
+    }
+
+    /**
      * 14 键按权重让容错读音领先（12-08 DO 出 都）：开着模糊音时写成 0，照打的词照旧第一（n/l 开着 ne 不出 了）。
      * 模糊音关着不读方案文件；方案里没有这个键（雾凇等）不写。出厂 14 键方案里有这个键。
      */

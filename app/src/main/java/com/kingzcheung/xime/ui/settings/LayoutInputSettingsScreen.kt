@@ -576,6 +576,7 @@ internal fun FuzzyPinyinSection() {
     var enabled by remember { mutableStateOf(SpellingPatches.fuzzy(context)) }
     var doublePinyin by remember { mutableStateOf(SpellingPatches.fuzzyDoublePinyin(context)) }
     var t9Digits by remember { mutableStateOf(SpellingPatches.fuzzyT9Digits(context)) }
+    var equalWeight by remember { mutableStateOf(SpellingPatches.fuzzyEqualWeight(context)) }
     // 现在打的是双拼而开关关着：下面各组对双拼不起作用（10-31 反馈小鹤 bkgr 出不来宾馆）。
     val usingDoublePinyin = remember { runCatching { SpellingPatches.usingDoublePinyin(context) }.getOrDefault(false) }
     // 「模糊音也用于双拼」默认开；11-01 起只给关掉过它的人显示，好让他们开回来（用户 11-01 批准）。
@@ -586,6 +587,16 @@ internal fun FuzzyPinyinSection() {
             Text("九键左栏中，近音带下划线。同名读音占用的按键数不同。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            SettingsToggleItem(Icons.TwoTone.Hearing, "模糊音与精确音同权",
+                "开启后由词频和上下文决定首位（如 yin gai 优先出「应该」）；关闭时精确读音优先",
+                checked = equalWeight, onCheckedChange = { on ->
+                    SpellingPatches.setFuzzyEqualWeight(context, on)
+                    equalWeight = on
+                    scope.launch(Dispatchers.IO) { runCatching { SpellingPatches.apply(context) } }
+                },
+                // 它只让下面开着的组和精确音同权；一组都没开时没有效果，置灰写明（存的值不变）。
+                lockMessage = if (enabled.isEmpty()) "下面至少开一组才起作用" else null)
+            HorizontalDivider()
             // 用户 11-02：九键按数字也模糊很耗性能，做成开关、默认关，开关和每组下面写实测代价，卡了自己关。
             SettingsToggleItem(Icons.TwoTone.Hearing, "九键按数字也模糊",
                 "九键按数字时也用下面开着的模糊音，开得越多越慢",

@@ -245,6 +245,8 @@ data class DeleteKeyPrefs(
 /** 外观与角标：键面字号、角标不透明度、按键特效、玻璃背景、候选栏与拼音的显示样式。 */
 data class AppearancePrefs(
     val keyTextScale: Float = DEFAULT_KEY_TEXT_SCALE,
+    /** Emoji 面板、插件表情和表情搜索结果的缩放倍率（0.75–2.2，默认 1 原样）；只改字号，网格行列与行高不变。 */
+    val emojiSizeScale: Float = KeyboardInputPreferences.DEFAULT_EMOJI_SIZE_SCALE,
     /**
      * 角标不透明度（主题与外观 › 角标与气泡），乘在角标原来的淡化上：1 = 原样（不开玻璃时按主字的 50%~70%，开玻璃时不淡化），
      * 调低更淡。开不开玻璃都起作用（GitHub #7 #60）。
@@ -565,6 +567,7 @@ data class KeyboardInputPreferences(
     val spaceHold: SpaceHoldAction get() = gesture.spaceHold
     val cursorStepDp: Float get() = gesture.cursorStepDp
     val keyTextScale: Float get() = appearance.keyTextScale
+    val emojiSizeScale: Float get() = appearance.emojiSizeScale
     val cornerHintOpacity: Float get() = appearance.cornerHintOpacity
     val hideFunctionKeyHints: Boolean get() = appearance.hideFunctionKeyHints
     val uppercaseKeyLabels: Boolean get() = appearance.uppercaseKeyLabels
@@ -1043,6 +1046,13 @@ data class KeyboardInputPreferences(
         /** 正在显示的键盘监听这些键，改了就重新读取；[save] 写入的每个键都必须在内，否则设置页的改动要等输入法重启才生效。 */
         /** 角标不透明度；新键，读不到就是 1（原样）。 */
         const val CORNER_HINT_OPACITY_KEY = "corner_hint_opacity"
+        /** Emoji 显示大小（倍率）；新键，读不到就是 1（原样）。 */
+        const val EMOJI_SIZE_SCALE_KEY = "emoji_size_scale"
+        const val DEFAULT_EMOJI_SIZE_SCALE = 1.0f
+        const val MIN_EMOJI_SIZE_SCALE = 0.75f
+        const val MAX_EMOJI_SIZE_SCALE = 2.2f
+        fun normalizeEmojiSizeScale(value: Float): Float =
+            value.takeIf { it.isFinite() }?.coerceIn(MIN_EMOJI_SIZE_SCALE, MAX_EMOJI_SIZE_SCALE) ?: DEFAULT_EMOJI_SIZE_SCALE
         const val HIDE_FUNCTION_KEY_HINTS_KEY = "hide_function_key_hints"
         /** 盲打，见 [blindTyping]。新键，读不到就是关。 */
         const val BLIND_TYPING_KEY = "blind_typing"
@@ -1060,7 +1070,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
                 *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
-                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
+                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 SettingsPreferences.KEY_JAPANESE_DIRECT_KANA, SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA,
                 SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK,
@@ -1270,6 +1280,7 @@ data class KeyboardInputPreferences(
                         KeySlideMode.fromName(prefs.getString(KEY_SLIDE_MODE_KEY, null)).let { it != null && it != KeySlideMode.NONE },
                     keyTextScale = prefs.getFloat("key_text_scale", DEFAULT_KEY_TEXT_SCALE)
                         .takeIf { it.isFinite() }?.coerceIn(0.8f, 1.6f) ?: DEFAULT_KEY_TEXT_SCALE,
+                    emojiSizeScale = normalizeEmojiSizeScale(prefs.getFloat(EMOJI_SIZE_SCALE_KEY, DEFAULT_EMOJI_SIZE_SCALE)),
                     cornerHintOpacity = normalizeCornerHintOpacity(prefs.getFloat(CORNER_HINT_OPACITY_KEY, 1f)),
                     hideFunctionKeyHints = prefs.getBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, false),
                     spaceNameFade = prefs.getBoolean(SPACE_NAME_FADE_KEY, true),
@@ -1506,6 +1517,7 @@ data class KeyboardInputPreferences(
             .putBoolean(VOICE_SWIPE_CANCEL_KEY, voiceSwipeCancel)
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
+            .putFloat(EMOJI_SIZE_SCALE_KEY, normalizeEmojiSizeScale(emojiSizeScale))
             .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))
             .putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, hideFunctionKeyHints)
             .putBoolean(SPACE_NAME_FADE_KEY, spaceNameFade)

@@ -34,13 +34,13 @@ import java.util.zip.ZipOutputStream
  * 皮肤包管理（摘自 Cj settings/StudioSkinPackageManager.kt，全文件）。
  *
  * 与 Cj 的差异（Cf 当前版本的取舍）：
- * - `appearance.json` 不含 `emojiSizeScale`（Cf 的键盘偏好没有这一项）与 `customBgDarkFile` / `customBgDarkSeparate`
+ * - `appearance.json` 含 `emojiSizeScale`（Emoji 显示大小，缺省保留本机值）；不含 `customBgDarkFile` / `customBgDarkSeparate`
  *   （Cf 没有深色独立背景图，深浅共用主图）；
  * - `preeditStyle`：Cj 取 `docked` / `bubble` / `line`，Cf 取 `bubble` / `line` / `block` / `strip`，导入导出按
  *   [StudioSkinPackageManager.importedPreeditStyle] / [StudioSkinPackageManager.exportedPreeditStyle] 互转；
  * - `visualStyle`：导出写 Cf 当前真实的样式名（ORIGINAL / NEON / GLASS / FACET，已废弃的 FROST 归 ORIGINAL）；
  *   Cj 只认 ORIGINAL / NEON，读到 FACET / GLASS 会走它自己的回退路径，同一台 Cf 设备导出再导入不丢样式；
- * - `bottomLiftSidePadding` / `bottomLiftCompactBottomRow` 随 `appearance` 导出导入，旧包或 Cj 包缺字段时保留本机值。
+ * - `bottomLiftSidePadding` / `bottomLiftCompactBottomRow` 与 `emojiSizeScale` 随 `appearance` 导出导入，旧包或 Cj 包缺字段时保留本机值。
  */
 data class ExportedCustomLayout(
     val layout: CustomKeyboardLayout,
@@ -159,6 +159,7 @@ data class SkinPackageAppearance(
     val liquidGlass: Boolean? = null,
     val liquidGlassStrength: String? = null,
     val keyTextScale: Float? = null,
+    val emojiSizeScale: Float? = null,
     val uppercaseKeyLabels: Boolean? = null,
     val chineseUppercaseKeyLabels: Boolean? = null,
     val preeditStyle: String? = null,
@@ -215,6 +216,7 @@ data class SkinPackageAppearance(
         liquidGlass?.let { put("liquidGlass", it) }
         liquidGlassStrength?.let { put("liquidGlassStrength", it) }
         keyTextScale?.let { put("keyTextScale", it.toDouble()) }
+        emojiSizeScale?.let { put("emojiSizeScale", it.toDouble()) }
         uppercaseKeyLabels?.let { put("uppercaseKeyLabels", it) }
         chineseUppercaseKeyLabels?.let { put("chineseUppercaseKeyLabels", it) }
         preeditStyle?.let { put("preeditStyle", it) }
@@ -242,7 +244,7 @@ data class SkinPackageAppearance(
             fun optBool(k: String) = if (obj.has(k)) obj.optBoolean(k) else null
             fun optFloat(k: String) = if (obj.has(k)) obj.optDouble(k).toFloat().takeIf { it.isFinite() } else null
             fun optInt(k: String) = if (obj.has(k)) obj.optInt(k) else null
-            // Cj 包里的 emojiSizeScale、customBgDarkFile、customBgDarkSeparate 在 Cf 没有对应偏好，读时忽略。
+            // Cj 包里的 customBgDarkFile、customBgDarkSeparate 在 Cf 没有对应偏好，读时忽略。
             return SkinPackageAppearance(
                 themeId = optStr("themeId"),
                 visualStyle = optStr("visualStyle"),
@@ -260,6 +262,7 @@ data class SkinPackageAppearance(
                 liquidGlass = optBool("liquidGlass"),
                 liquidGlassStrength = optStr("liquidGlassStrength"),
                 keyTextScale = optFloat("keyTextScale"),
+                emojiSizeScale = optFloat("emojiSizeScale"),
                 uppercaseKeyLabels = optBool("uppercaseKeyLabels"),
                 chineseUppercaseKeyLabels = optBool("chineseUppercaseKeyLabels"),
                 preeditStyle = optStr("preeditStyle"),
@@ -319,6 +322,7 @@ data class SkinPackageAppearance(
                 liquidGlass = SettingsPreferences.glassLiquid(context),
                 liquidGlassStrength = SettingsPreferences.glassLiquidStrength(context),
                 keyTextScale = input.keyTextScale,
+                emojiSizeScale = input.emojiSizeScale,
                 uppercaseKeyLabels = input.uppercaseKeyLabels,
                 chineseUppercaseKeyLabels = input.chineseUppercaseKeyLabels,
                 preeditStyle = StudioSkinPackageManager.exportedPreeditStyle(SettingsPreferences.preeditStyle(context)),
@@ -1732,6 +1736,8 @@ object StudioSkinPackageManager {
                     val latest = KeyboardInputPreferences.read(context)
                     val nextAppearance = if (applyAppearanceInput) latest.appearance.copy(
                         keyTextScale = app.keyTextScale ?: latest.appearance.keyTextScale,
+                        emojiSizeScale = app.emojiSizeScale?.let { KeyboardInputPreferences.normalizeEmojiSizeScale(it) }
+                            ?: latest.appearance.emojiSizeScale,
                         uppercaseKeyLabels = app.uppercaseKeyLabels ?: latest.appearance.uppercaseKeyLabels,
                         chineseUppercaseKeyLabels = app.chineseUppercaseKeyLabels ?: latest.appearance.chineseUppercaseKeyLabels,
                         cornerHintOpacity = app.cornerHintOpacity ?: latest.appearance.cornerHintOpacity,

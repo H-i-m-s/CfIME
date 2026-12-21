@@ -1739,7 +1739,7 @@ private fun KeyboardZoneBody(
                     title = "字体库、键帽文字与角标",
                     scope = "自定义字体导入分配、各处文字大小与粗细、键帽文字与角标",
                 ) {
-                    StudioTypographyAndFontPanel(context = context, customStyle = customStyle)
+                    StudioTypographyAndFontPanel(context = context, customStyle = customStyle, inputSettings = inputSettings)
                     // Cf 现有的键面文字与角标设置（键帽大小写、上下角标显示与不透明度、双拼键位提示）
                     KeyboardAppearanceSettings()
                 }

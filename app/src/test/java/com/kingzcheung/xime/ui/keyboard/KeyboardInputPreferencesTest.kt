@@ -892,4 +892,17 @@ class KeyboardInputPreferencesTest {
             assertEquals(on, values[SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK])
         }
     }
+
+    @Test fun `emoji display size defaults to original, persists and is bounded`() {
+        assertEquals(1f, KeyboardInputPreferences().emojiSizeScale, 0f)
+        assertEquals(1f, KeyboardInputPreferences.read(context).emojiSizeScale, 0f)
+        assertTrue(KeyboardInputPreferences.EMOJI_SIZE_SCALE_KEY in KeyboardInputPreferences.watchedKeys)
+        KeyboardInputPreferences.read(context).let { next ->
+            next.copy(appearance = next.appearance.copy(emojiSizeScale = 1.45f)).save(context)
+        }
+        assertEquals(1.45f, KeyboardInputPreferences.read(context).emojiSizeScale, 0f)
+        assertEquals(0.75f, KeyboardInputPreferences.normalizeEmojiSizeScale(0f), 0f)
+        assertEquals(2.2f, KeyboardInputPreferences.normalizeEmojiSizeScale(9f), 0f)
+        assertEquals(1f, KeyboardInputPreferences.normalizeEmojiSizeScale(Float.NaN), 0f)
+    }
 }

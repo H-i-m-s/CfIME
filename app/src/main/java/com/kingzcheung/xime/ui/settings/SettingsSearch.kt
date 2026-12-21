@@ -766,6 +766,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 「皮肤」工具栏按钮的菜单长按与皮肤选择面板的「管理皮肤」都跳到这一条（锚点在 SavedSkinSlotsCard 上）。
         SettingsSearchEntry("本地皮肤保存位", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:image"), "皮肤包 保存位 槽位 皮肤预览 切换皮肤 收藏皮肤 导出 导入"),
         SettingsSearchEntry("字体与排版", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "字体 排版 自定义字体 键帽文字", anchor = null),
+        SettingsSearchEntry("Emoji 显示大小", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "emoji 表情 表情大小 显示大小 缩放 倍率 字号 大小 表情字号", anchor = "Emoji 显示大小"),
     )
     entries.filter {
         // Developer-only tools (handwriting training, speech tuning recordings, raw Rime file manager)

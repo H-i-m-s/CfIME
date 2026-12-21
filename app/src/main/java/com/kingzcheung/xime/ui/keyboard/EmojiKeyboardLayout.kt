@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -292,6 +293,9 @@ private fun EmojiContent(
                 val gridHeightDp = maxHeight.value
                 // 浮键要知道一格表情多大：把量到的网格区域报上去，面板那边只算一次，切页不变。
                 SideEffect { onGridArea(gridWidthDp, gridHeightDp) }
+                val emojiSizeScale = KeyboardInputPreferences.normalizeEmojiSizeScale(
+                    LocalKeyboardInputPreferences.current.emojiSizeScale,
+                )
                 val grid = emojiGridGeometry(gridWidthDp, gridHeightDp)
                 // 这一页滚到哪儿：从 memory 里接上，离开组合时记回去（面板让位给搜索时整块都会离开）。
                 val rememberedScroll = memory.emojiScrollAt(page)
@@ -407,6 +411,7 @@ private fun EmojiContent(
                             recordRecent(emoji)
                             onEmojiSelect(emoji)
                         }, cellModifier, grid.rowHeightDp,
+                            sizeScale = emojiSizeScale,
                             onLongClick = tones.takeIf { it.isNotEmpty() }?.let { { cell: LayoutCoordinates ->
                                 val panel = panelCoords[0]
                                 if (panel != null && panel.isAttached && cell.isAttached) {
@@ -481,10 +486,15 @@ fun EmojiButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     cellHeightDp: Float? = null,
+    /** 缩放倍率；不传就跟随当前键盘偏好里的 Emoji 显示大小。 */
+    sizeScale: Float? = null,
     /** 非空时长按回调，带上格子坐标（肤色条据此定位）。 */
     onLongClick: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val cell = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val scale = KeyboardInputPreferences.normalizeEmojiSizeScale(
+        sizeScale ?: LocalKeyboardInputPreferences.current.emojiSizeScale,
+    )
     Box(
         modifier = modifier
             .then(if (cellHeightDp == null) Modifier.aspectRatio(1f) else Modifier)
@@ -497,10 +507,16 @@ fun EmojiButton(
     ) {
         Text(
             text = emoji,
-            fontSize = (cellHeightDp?.let { (it * 0.45f).coerceIn(22f, 36f) } ?: 22f).sp,
+            fontSize = emojiIconFontSp(cellHeightDp, scale).sp,
             textAlign = TextAlign.Center
         )
     }
+}
+
+/** 仅按倍率缩放 Emoji 字号：格高公式与夹取保持原样，默认 1 时不变；网格行列与行高不动。 */
+internal fun emojiIconFontSp(cellHeightDp: Float?, sizeScale: Float): Float {
+    val base = cellHeightDp?.let { (it * 0.45f).coerceIn(22f, 36f) } ?: 22f
+    return base * KeyboardInputPreferences.normalizeEmojiSizeScale(sizeScale)
 }
 
 @Composable
@@ -513,6 +529,9 @@ fun PluginEmojiButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val emojiSizeScale = KeyboardInputPreferences.normalizeEmojiSizeScale(
+        LocalKeyboardInputPreferences.current.emojiSizeScale,
+    )
     val isLightTheme =
         (backgroundColor.red + backgroundColor.green + backgroundColor.blue) / 3f > 0.5f
     val buttonBackgroundColor = if (isLightTheme) Color.White.copy(alpha = 0.8f)
@@ -542,13 +561,17 @@ fun PluginEmojiButton(
                 contentDescription = emojiItem.text,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(2.dp),
+                    .padding(2.dp)
+                    .graphicsLayer {
+                        scaleX = emojiSizeScale
+                        scaleY = emojiSizeScale
+                    },
                 contentScale = ContentScale.Fit
             )
         } else {
             Text(
                 text = emojiItem.text,
-                fontSize = 12.sp,
+                fontSize = (12f * emojiSizeScale).sp,
                 color = contentColor,
                 textAlign = TextAlign.Center,
                 maxLines = 2,

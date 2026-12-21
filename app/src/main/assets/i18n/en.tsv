@@ -5780,3 +5780,5 @@ Qwen3-ASR 0.6B · 录音和字幕精修	Qwen3-ASR 0.6B · Refines recordings and
 不限制 10 分钟与同一应用，锁屏解锁或后台重启后唤起键盘即自动续听，直到手动点停麦（密码框与通话中仍保护不开麦）	No 10-minute or same-app limit: after unlocking or a background restart, voice resumes as soon as the keyboard opens, until you tap stop; password fields and calls still keep the microphone off
 符号格整体与「!@#」符号键共用这份符号音效，未单独设置音效的标点、符号键也沿用它。	The symbol grid shares this sound with the “!@#” symbol key; punctuation and symbol keys without their own sound use it too.
 自定义 {0}	Custom {0}
+Emoji 显示大小	Emoji display size
+缩放倍率	Scale

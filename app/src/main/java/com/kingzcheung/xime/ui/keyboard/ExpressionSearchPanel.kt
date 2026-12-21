@@ -286,8 +286,8 @@ private fun SearchResultCell(
     onClick: () -> Unit,
 ) {
     val face = result.kind == ExpressionKind.Kaomoji
-    // 表情沿用表情面板那套：格高的 0.45，夹在 22..36sp。
-    val emojiFontSize = (rowHeightDp * 0.45f).coerceIn(22f, 36f)
+    // 表情沿用表情面板那套：格高的 0.45，夹在 22..36sp，再乘 Emoji 显示大小倍率。
+    val emojiFontSize = emojiIconFontSp(rowHeightDp, LocalKeyboardInputPreferences.current.emojiSizeScale)
     // 颜文字固定 15sp，宽了靠多占格子；只有占满整行仍宽不下时，才按「能用的宽 / 量出来的宽」等比缩。
     val fitted = PANEL_LABEL_SIZE_SP * availableWidthPx / measuredWidthPx.coerceAtLeast(1)
     val shrink = face && fullWidth && fitted < PANEL_LABEL_SIZE_SP

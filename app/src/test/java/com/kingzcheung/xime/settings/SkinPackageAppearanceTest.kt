@@ -77,4 +77,21 @@ class SkinPackageAppearanceTest {
         val outOfRange = SkinPackageAppearance(bottomLiftSidePadding = 999).applyToLayout(local)
         assertEquals(DEFAULT_BOTTOM_LIFT_SIDE_PADDING, outOfRange.bottomLiftSidePadding)
     }
+
+    @Test
+    fun emojiDisplaySizeTravelsThroughAppearanceJsonAndOldPackageKeepsLocal() {
+        SettingsPreferences.getPrefsPublic(app).edit()
+            .putFloat(KeyboardInputPreferences.EMOJI_SIZE_SCALE_KEY, 1.45f)
+            .commit()
+
+        val captured = SkinPackageAppearance.captureCurrent(app)
+        assertEquals(1.45f, captured.emojiSizeScale!!, 0f)
+
+        val decoded = SkinPackageAppearance.fromJson(JSONObject(captured.toJson().toString()))!!
+        assertEquals(1.45f, decoded.emojiSizeScale!!, 0f)
+
+        val old = SkinPackageAppearance.fromJson(JSONObject("""{"bottomLiftActions":true}"""))!!
+        assertNull(old.emojiSizeScale)
+        assertEquals(1.45f, KeyboardInputPreferences.read(app).emojiSizeScale, 0f)
+    }
 }

@@ -986,7 +986,8 @@ internal fun StudioSkinImagesPanel(
     var editingTarget by remember { mutableStateOf<SkinCropTarget?>(null) }
     var editingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editingAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    var editingAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingIsAnimated by remember { mutableStateOf(false) }
     var editingInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -995,7 +996,8 @@ internal fun StudioSkinImagesPanel(
         editingBitmap?.recycle()
         editingBitmap = null
         editingAnimatedUri = null
-        editingAnimatedFileName = null
+        editingExistingFileName = null
+        editingExistingIsAnimated = false
         editingInitialCrop = null
     }
 
@@ -1049,7 +1051,8 @@ internal fun StudioSkinImagesPanel(
                 editingBitmap = bmp
                 editingTarget = target
                 editingAnimatedUri = if (isAnimated) uri else null
-                editingAnimatedFileName = null
+                editingExistingFileName = null
+                editingExistingIsAnimated = false
                 editingInitialCrop = null
             }.onFailure { err ->
                 Toast.makeText(context, err.message ?: "读取图片失败", Toast.LENGTH_LONG).show()
@@ -1070,18 +1073,20 @@ internal fun StudioSkinImagesPanel(
         scope.launch {
             val decoded = withContext(Dispatchers.IO) {
                 val file = StudioSkinImageManager.resolveFile(context, fileName)
-                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
-                StudioSkinImageManager.decodePreviewBitmap(file)
+                    ?: return@withContext Result.failure<Pair<android.graphics.Bitmap, Boolean>>(IllegalStateException("贴图文件不存在"))
+                val isAnim = StudioSkinImageManager.detectAnimatedFile(file) != null
+                StudioSkinImageManager.decodePreviewBitmap(file).map { it to isAnim }
             }
-            decoded.onSuccess { bmp ->
+            decoded.onSuccess { (bmp, isAnim) ->
                 editingBitmap?.recycle()
                 editingBitmap = bmp
                 editingTarget = target
                 editingAnimatedUri = null
-                editingAnimatedFileName = fileName
+                editingExistingFileName = fileName
+                editingExistingIsAnimated = isAnim
                 editingInitialCrop = currentCrop
             }.onFailure { err ->
-                Toast.makeText(context, err.message ?: "读取动图失败", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, err.message ?: "读取贴图失败", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1091,9 +1096,11 @@ internal fun StudioSkinImagesPanel(
     if (activeTarget != null && activeBitmap != null) {
         val isDarkTarget = activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK ||
             (activeTarget != SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT && isDark)
-        val isAnim = editingAnimatedUri != null || editingAnimatedFileName != null
-        val animFile = remember(editingAnimatedFileName) {
-            editingAnimatedFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+        val isAnim = editingAnimatedUri != null || editingExistingIsAnimated
+        val animFile = remember(editingExistingFileName, editingExistingIsAnimated) {
+            if (editingExistingIsAnimated) {
+                editingExistingFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+            } else null
         }
         val keyBodyMetrics = rememberStudioKeyBodyMetrics(context)
         val overlayAspectOverride = if (activeTarget.isKeyboardBg) {
@@ -1110,7 +1117,7 @@ internal fun StudioSkinImagesPanel(
             isDarkPreview = isDarkTarget,
             saving = saving,
             isAnimated = isAnim,
-            isReAdjust = editingAnimatedFileName != null,
+            isReAdjust = editingExistingFileName != null,
             initialCrop = editingInitialCrop,
             animatedPreviewUri = editingAnimatedUri,
             animatedPreviewFile = animFile,
@@ -1118,7 +1125,7 @@ internal fun StudioSkinImagesPanel(
             onDismiss = { closeOverlayEditor() },
             onConfirm = { scale, panX, panY, _ ->
                 val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
-                val reAdjustFile = editingAnimatedFileName
+                val reAdjustFile = editingExistingFileName
                 val animUri = editingAnimatedUri
                 if (reAdjustFile != null) {
                     val next = customStyle.withSkinImages { cur ->
@@ -1129,11 +1136,13 @@ internal fun StudioSkinImagesPanel(
                         }
                     }
                     KeyCustomStyleStore.save(context, next)
-                    Toast.makeText(context, "已更新动图取景位置", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已更新整图取景位置", Toast.LENGTH_SHORT).show()
                     closeOverlayEditor()
                     return@StudioSkinEditorDialog
                 }
                 saving = true
+                val isOverlayTarget = activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT ||
+                    activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK
                 scope.launch {
                     val saved = withContext(Dispatchers.IO) {
                         if (animUri != null) {
@@ -1148,6 +1157,15 @@ internal fun StudioSkinImagesPanel(
                                 uri = animUri,
                                 prefix = activeTarget.prefix,
                                 maxBytes = maxBytes,
+                                bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
+                            )
+                        } else if (isOverlayTarget) {
+                            StudioSkinImageManager.saveUncroppedStaticImage(
+                                context = context,
+                                source = activeBitmap,
+                                maxSide = 1280,
+                                prefix = activeTarget.prefix,
+                                preserveTransparency = activeTarget.preserveAlpha,
                                 bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
                             )
                         } else {
@@ -1168,6 +1186,8 @@ internal fun StudioSkinImagesPanel(
                     saved.onSuccess { fileName ->
                         if (animUri != null) {
                             applyOverlayFile(activeTarget, fileName, crop, "已导入并应用动态整图按键皮肤")
+                        } else if (isOverlayTarget) {
+                            applyOverlayFile(activeTarget, fileName, crop, "已应用整图按键皮肤（可随时调位置）")
                         } else {
                             applyOverlayFile(activeTarget, fileName, null, "已裁剪并应用图片皮肤")
                         }
@@ -1359,12 +1379,12 @@ internal fun StudioSkinImagesPanel(
                 SkinImageSlotRow(
                     title = if (skins.unifiedKeyOverlayDarkEnabled) "浅色整图按键皮肤" else "整图按键皮肤（浅/深共用）",
                     subtitle = when {
-                        lightOverlayFile == null -> "未设置（点击选图并裁剪）"
+                        lightOverlayFile == null -> "未设置（点击选图）"
                         lightOverlayAnimated -> "已应用动态整图（可随时调位置）"
-                        else -> "已应用整图覆盖（支持 PNG 透明通道）"
+                        else -> "已应用整图覆盖（可随时调位置）"
                     },
                     fileName = lightOverlayFile,
-                    onAdjustCrop = if (lightOverlayAnimated && lightOverlayFile != null) {
+                    onAdjustCrop = if (lightOverlayFile != null) {
                         {
                             launchAdjustOverlay(
                                 SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT,
@@ -1430,11 +1450,11 @@ internal fun StudioSkinImagesPanel(
                         subtitle = when {
                             darkOverlayFile == null -> "未设置（点击选图，留空则临时沿用主图）"
                             darkOverlayAnimated -> "已应用深色动态整图（可随时调位置）"
-                            else -> "已设置深色专用整图"
+                            else -> "已设置深色专用整图（可随时调位置）"
                         },
                         fileName = darkOverlayFile,
                         canClear = darkOverlayFile != null,
-                        onAdjustCrop = if (darkOverlayAnimated && darkOverlayFile != null) {
+                        onAdjustCrop = if (darkOverlayFile != null) {
                             {
                                 launchAdjustOverlay(
                                     SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK,

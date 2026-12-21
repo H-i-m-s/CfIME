@@ -160,7 +160,8 @@ internal fun resolveStudioBottomRowWeights(
     inputSettings: KeyboardInputPreferences,
 ): StudioBottomRowWeights {
     val splitEnabled = inputSettings.splitKeyboardEnabled
-    val symbolVisible = !customStyle.isKeyHidden("symbol")
+    // 紧凑档（[QwertyBottomRowWeights.modeCount] 为 1）只剩一个 123 模式键，!@# 已并入其中，符号键按不显示算。
+    val symbolVisible = bottomWeights.modeCount > 1 && !customStyle.isKeyHidden("symbol")
     val numberVisible = !customStyle.isKeyHidden("number")
     val languageVisible = bottomWeights.language > 0f && !customStyle.isKeyHidden("language")
     val commaVisible = inputSettings.qwertyCommaKey && !customStyle.isKeyHidden("comma")
@@ -172,8 +173,9 @@ internal fun resolveStudioBottomRowWeights(
     val anyAligned = symbolAligned || numberAligned || enterAligned
 
     if (!anyAligned) {
-        val hiddenModeCount = (if (symbolVisible) 0 else 1) + (if (numberVisible) 0 else 1)
-        val hiddenModeWeight = bottomWeights.mode * hiddenModeCount
+        // 被隐藏的键不占宽，剩下多少模式键就只留多少份模式键权重（紧凑档共 1 个）。
+        val visibleModeCount = (if (symbolVisible) 1 else 0) + (if (numberVisible) 1 else 0)
+        val hiddenModeWeight = bottomWeights.mode * (bottomWeights.modeCount - visibleModeCount).coerceAtLeast(0)
         val hiddenLanguageWeight = if (bottomWeights.language > 0f && !languageVisible) bottomWeights.language else 0f
         val punctuationCount = (if (commaVisible) 1 else 0) + (if (periodVisible) 1 else 0)
         val spaceW = (bottomWeights.space + bottomWeights.punctuation * (1 - punctuationCount) +
@@ -604,9 +606,10 @@ internal fun buildStudioKeyboardOutlineCells(
         }
     }
 
+    // 底排权重与真键盘同一套，紧凑一行（!@# 并入 123、不画语言键）时换紧凑档。
     val bottom = resolveStudioBottomRowWeights(
         bodyMetrics = bodyMetrics,
-        bottomWeights = QwertyBottomRowWeights.Standard,
+        bottomWeights = if (inputSettings.compactBottomRow) QwertyBottomRowWeights.Compact else QwertyBottomRowWeights.Standard,
         customStyle = customStyle,
         inputSettings = inputSettings,
     )

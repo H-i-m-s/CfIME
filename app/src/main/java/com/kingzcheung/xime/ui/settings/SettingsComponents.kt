@@ -70,10 +70,12 @@ fun SettingsSection(
     title: String,
     /** 设置搜索跳转用的定位名；标题随界面语言翻译时传中文原名，搜索仍能找到这里。 */
     searchKey: String = title,
+    /** 页面顶部已有标题时可隐藏组标题，避免两处标题打架；卡片的搜索定位仍按 [searchKey]。 */
+    showTitle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column {
-        SettingsGroupTitle(title)
+        if (showTitle) SettingsGroupTitle(title)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),

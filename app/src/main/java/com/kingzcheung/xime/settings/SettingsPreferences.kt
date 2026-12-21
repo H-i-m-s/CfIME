@@ -2085,12 +2085,13 @@ object SettingsPreferences {
     }
 
     internal fun resetKeyboardBottomCalibration(context: Context) {
-        // 恢复默认：「底部位置」回到自动，留白、调低、手填的系统手势条高度清零（贴底开关只为旧版本兼容一起写成开）。
-        // 量到的系统手势条高度留着，它不是用户的选择。
+        // 恢复默认：「底部位置」回到自动，留白、调低清零（贴底开关只为旧版本兼容一起写成开）。
+        // 量到的系统手势条高度留着，它不是用户的选择；手填的系统手势条高度也不在这里清，
+        // 由「系统手势条高度」自己那颗恢复默认负责（[clearKeyboardBottomSystemHeightDp]）。
         getPrefs(context).edit().putBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, true)
             .putString(KEY_KEYBOARD_BOTTOM_POSITION, KeyboardBottomPosition.AUTO.name).apply {
                 for (key in listOf(KEY_KEYBOARD_BOTTOM_PADDING_DP, KEY_KEYBOARD_BOTTOM_LOWERING_DP,
-                    KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP, KEY_KEYBOARD_BOTTOM_SYSTEM_HEIGHT_DP))
+                    KEY_KEYBOARD_BOTTOM_EDGE_LOWERING_DP))
                     for (suffix in listOf("", BOTTOM_PORTRAIT_SUFFIX, BOTTOM_LANDSCAPE_SUFFIX)) remove(key + suffix)
             }.apply()
     }

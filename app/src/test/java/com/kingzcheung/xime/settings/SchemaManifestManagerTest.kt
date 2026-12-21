@@ -1,10 +1,14 @@
 package com.kingzcheung.xime.settings
 
+import android.content.Context
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import java.io.File
 
 class SchemaManifestManagerTest {
@@ -47,6 +51,51 @@ class SchemaManifestManagerTest {
 
         assertTrue("no nested dir should be created for missing source", !File(builtinDir, "lua").exists())
         assertTrue("no destination file should exist", !File(builtinDir, "lua/missing.lua").exists())
+    }
+
+    @Test
+    fun `listSchemaBundledFonts maps fonts to every schema in manifest`() {
+        val filesRoot = tempDir.newFolder("files")
+        val manifests = File(filesRoot, ".manifests").apply { mkdirs() }
+        fun manifest(files: JSONObject) = JSONObject().put("files", files)
+        fun entry() = JSONObject().put("sha256", "x")
+
+        File(manifests, "wubi.json").writeText(
+            manifest(JSONObject().apply {
+                put("wubi.schema.yaml", entry())
+                put("fonts/b.ttf", entry())
+                put("fonts/a.otf", entry())
+                put("fonts/c.ttc", entry())
+                put("fonts/sub/d.ttf", entry())
+                put("fonts/notes.txt", entry())
+                put("fonts/../evil.ttf", entry())
+                put("nested/ignored.schema.yaml", entry())
+            }).toString()
+        )
+        File(manifests, "multi.json").writeText(
+            manifest(JSONObject().apply {
+                put("one.schema.yaml", entry())
+                put("two.schema.yaml", entry())
+                put("fonts/shared.ttf", entry())
+            }).toString()
+        )
+        File(manifests, "fontsonly.json").writeText(
+            manifest(JSONObject().apply {
+                put("fonts/orphan.ttf", entry())
+            }).toString()
+        )
+        File(manifests, "broken.json").writeText("not json")
+
+        val context: Context = mock { on { filesDir } doReturn filesRoot }
+
+        assertEquals(
+            mapOf(
+                "one" to listOf("fonts/shared.ttf"),
+                "two" to listOf("fonts/shared.ttf"),
+                "wubi" to listOf("fonts/a.otf", "fonts/b.ttf", "fonts/c.ttc", "fonts/sub/d.ttf"),
+            ),
+            SchemaManifestManager.listSchemaBundledFonts(context),
+        )
     }
 
     @Test

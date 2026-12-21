@@ -21,11 +21,46 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.kingzcheung.xime.settings.KeyboardFontConfig
+import com.kingzcheung.xime.settings.SchemaFontBinding
 import com.kingzcheung.xime.settings.StudioFontManager
 import java.io.File
 
+/** 字体槽位主字体的优先级：视觉工坊覆盖 > 方案显式配置 > 全局 xime 配置。 */
+internal inline fun <T> pickPrimaryFont(
+    studio: () -> T?,
+    explicit: () -> T?,
+    global: () -> T?,
+): T? = studio() ?: explicit() ?: global()
+
+/** 生效字体缓存签名：方案、方案字体绑定、视觉工坊覆盖与全局字体配置任一变化都要重建。 */
+internal fun computeFontsSignature(
+    globalFontConfig: KeyboardFontConfig,
+    schemaId: String,
+    binding: SchemaFontBinding?,
+    keyName: String?,
+    keyLabelName: String?,
+    candName: String?,
+    commentName: String?,
+): String {
+    val explicit = binding?.explicit
+    val bundled = binding?.bundledFonts.orEmpty()
+    return buildString {
+        append(globalFontConfig.hashCode()).append('|')
+        append(schemaId).append('|')
+        append(explicit?.keyFont.orEmpty()).append(',')
+        append(explicit?.keyLabelFont.orEmpty()).append(',')
+        append(explicit?.candidateFont.orEmpty()).append(',')
+        append(explicit?.commentFont.orEmpty()).append('|')
+        append(bundled.joinToString(",")).append('|')
+        append(keyName.orEmpty()).append(',')
+        append(keyLabelName.orEmpty()).append(',')
+        append(candName.orEmpty()).append(',')
+        append(commentName.orEmpty())
+    }
+}
+
 /**
- * 字体管理器，管理键盘相关字体的加载、缓存与视觉工坊字体覆盖层。
+ * 字体管理器，管理键盘相关字体的加载、按方案隔离的形码字根字体回退链与缓存。
  *
  * 字体路径查找规则：
  * 1. 绝对路径（以 / 开头）：从应用数据根目录找起，如 /fonts/myfont.ttf
@@ -47,6 +82,8 @@ object AppFonts {
 
     // 当前输入源配置（全部保存，统一通过 rebuildEffectiveFonts() 合成生效字体）
     private var globalFontConfig: KeyboardFontConfig = KeyboardFontConfig()
+    private var activeSchemaId: String = ""
+    private var activeSchemaBinding: SchemaFontBinding? = null
     private var studioKeyFontName: String? = null
     private var studioKeyLabelFontName: String? = null
     private var studioCandidateFontName: String? = null
@@ -102,7 +139,7 @@ object AppFonts {
     /** 注释 Typeface */
     val commentTypeface: Typeface get() = _commentTypeface ?: Typeface.DEFAULT
 
-    /** 按键主字 FontFamily（读取 fontRevision 以便换字体后 Compose 立即重组） */
+    /** 按键主字 FontFamily（读取 fontRevision 以便换字体/切方案后 Compose 立即重组） */
     val keyFontFamily: FontFamily
         get() {
             @Suppress("UNUSED_VARIABLE") val rev = fontRevision
@@ -170,47 +207,22 @@ object AppFonts {
     /** 加载来自 xime.yaml / 全局 xime.custom.yaml 的基础字体配置。 */
     fun loadCustomFonts(config: KeyboardFontConfig) {
         if (!initialized) return
+        asyncApplyGeneration.incrementAndGet()
         globalFontConfig = config
         rebuildEffectiveFonts(forceReload = false)
     }
 
-    /**
-     * 同步视觉工坊自定义字体覆盖层；支持 `studio_fonts/` 与 `rime/fonts/`（`rime:` 前缀）。
-     * 即使设置了全局美化字体，仍通过多字体回退链保留内置 ChaiPUA。
-     */
-    fun setStudioFontOverride(
-        keyFontFile: String?,
-        candidateFontFile: String?,
-        commentFontFile: String?,
-        keyLabelFontFile: String? = null,
-        forceReload: Boolean = false,
-    ) {
-        if (!initialized) return
-        studioKeyFontName = keyFontFile?.trim()?.takeIf { it.isNotEmpty() }
-        studioKeyLabelFontName = keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() }
-        studioCandidateFontName = candidateFontFile?.trim()?.takeIf { it.isNotEmpty() }
-        studioCommentFontName = commentFontFile?.trim()?.takeIf { it.isNotEmpty() }
-        rebuildEffectiveFonts(forceReload = forceReload)
-    }
+    private val asyncApplyGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private fun computeSignature(): String = buildString {
-        append(globalFontConfig.hashCode()).append('|')
-        append(studioKeyFontName.orEmpty()).append(',')
-        append(studioKeyLabelFontName.orEmpty()).append(',')
-        append(studioCandidateFontName.orEmpty()).append(',')
-        append(studioCommentFontName.orEmpty())
-    }
-
-    private fun rebuildEffectiveFonts(forceReload: Boolean) {
-        val sig = computeSignature()
-        if (!forceReload && sig == lastAppliedSignature) return
-        val prepared = prepareEffectiveFonts(sig = sig, forceReload = forceReload)
-        publishPreparedFonts(prepared)
-    }
-
-    /** 不可变字体构建结果。 */
-    private data class PreparedEffectiveFonts(
+    /** 不可变字体构建结果，可在 IO 线程构造后在主线程按最新代次一次发布。 */
+    internal data class PreparedEffectiveFonts(
         val signature: String,
+        val schemaId: String,
+        val binding: SchemaFontBinding?,
+        val studioKeyFontName: String?,
+        val studioKeyLabelFontName: String?,
+        val studioCandidateFontName: String?,
+        val studioCommentFontName: String?,
         val keyPair: Pair<Typeface, FontFamily>?,
         val keyLabelPair: Pair<Typeface, FontFamily>?,
         val candPair: Pair<Typeface, FontFamily>?,
@@ -222,26 +234,125 @@ object AppFonts {
         val logSummary: String,
     )
 
-    private fun prepareEffectiveFonts(sig: String, forceReload: Boolean): PreparedEffectiveFonts {
+    /**
+     * 合并「当前方案字体 + 视觉工坊覆盖」并优先在后台 IO 线程构造，主线程按最新代次一次发布：
+     * - 签名已命中时直接短路（热弹盘 0 开销、不闪变）；
+     * - 全空默认字体直接主线程零开销落地，不增加协程等待；
+     * - 有自定义或字根字体时把文件检查、Typeface 构造与彩色字体探测放到 IO 线程。
+     */
+    suspend fun syncEffectiveFontsAsync(
+        schemaId: String,
+        binding: SchemaFontBinding?,
+        keyFontFile: String?,
+        candidateFontFile: String?,
+        commentFontFile: String?,
+        keyLabelFontFile: String? = null,
+    ) {
+        if (!initialized) return
+        val effectiveSchemaId = schemaId.ifEmpty { activeSchemaId }
+        val effectiveBinding = if (schemaId.isNotEmpty()) binding else activeSchemaBinding
+        val normKey = keyFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normKeyLabel = keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normCand = candidateFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val normComment = commentFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        val sig = computeFontsSignature(
+            globalFontConfig, effectiveSchemaId, effectiveBinding,
+            normKey, normKeyLabel, normCand, normComment,
+        )
+        if (sig == lastAppliedSignature) return
+        val gen = asyncApplyGeneration.incrementAndGet()
+        val hasAnyCustom = normKey != null || normKeyLabel != null || normCand != null || normComment != null ||
+            effectiveBinding?.explicit != null || !effectiveBinding?.bundledFonts.isNullOrEmpty() ||
+            !globalFontConfig.keyFont.isNullOrBlank() || !globalFontConfig.keyLabelFont.isNullOrBlank() ||
+            !globalFontConfig.candidateFont.isNullOrBlank() || !globalFontConfig.commentFont.isNullOrBlank()
+        val prepared = if (!hasAnyCustom) {
+            PreparedEffectiveFonts(
+                signature = sig,
+                schemaId = effectiveSchemaId,
+                binding = effectiveBinding,
+                studioKeyFontName = null,
+                studioKeyLabelFontName = null,
+                studioCandidateFontName = null,
+                studioCommentFontName = null,
+                keyPair = null,
+                keyLabelPair = null,
+                candPair = null,
+                commentPair = null,
+                keyFontIsColor = false,
+                keyLabelFontIsColor = false,
+                candidateFontIsColor = false,
+                commentFontIsColor = false,
+                logSummary = "schema=$effectiveSchemaId, default",
+            )
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                prepareEffectiveFonts(
+                    sig = sig,
+                    schemaId = effectiveSchemaId,
+                    binding = effectiveBinding,
+                    keyName = normKey,
+                    keyLabelName = normKeyLabel,
+                    candName = normCand,
+                    commentName = normComment,
+                    forceReload = false,
+                )
+            }
+        }
+        if (gen != asyncApplyGeneration.get()) return
+        publishPreparedFonts(prepared)
+    }
+
+    private fun prepareEffectiveFonts(
+        sig: String,
+        schemaId: String,
+        binding: SchemaFontBinding?,
+        keyName: String?,
+        keyLabelName: String?,
+        candName: String?,
+        commentName: String?,
+        forceReload: Boolean,
+    ): PreparedEffectiveFonts {
         if (forceReload) {
             synchronized(chainCache) { chainCache.evictAll() }
         }
-        val keyPrimary = resolveStudioFont(studioKeyFontName)
-            ?: resolveExistingRimeFont(globalFontConfig.keyFont)
-        val keyLabelPrimary = resolveStudioFont(studioKeyLabelFontName)
-            ?: resolveExistingRimeFont(globalFontConfig.keyLabelFont)
-        val candPrimary = resolveStudioFont(studioCandidateFontName)
-            ?: resolveExistingRimeFont(globalFontConfig.candidateFont)
-        val commentPrimary = resolveStudioFont(studioCommentFontName)
-            ?: resolveExistingRimeFont(globalFontConfig.commentFont)
+        val explicit = binding?.explicit
+        val bundled = binding?.bundledFonts.orEmpty()
+        val bundledFiles = bundled.mapNotNull { resolveExistingRimeFont(it) }
 
-        val keyPair = buildSlotFont(primary = keyPrimary, includeChaiPua = false)
-        val keyLabelPair = buildSlotFont(primary = keyLabelPrimary, includeChaiPua = true)
-        val candPair = buildSlotFont(primary = candPrimary, includeChaiPua = false)
-        val commentPair = buildSlotFont(primary = commentPrimary, includeChaiPua = true)
+        val keyPrimary = pickPrimaryFont(
+            studio = { resolveStudioFont(keyName) },
+            explicit = { resolveExistingRimeFont(explicit?.keyFont) },
+            global = { resolveExistingRimeFont(globalFontConfig.keyFont) },
+        )
+        val keyLabelPrimary = pickPrimaryFont(
+            studio = { resolveStudioFont(keyLabelName) },
+            explicit = { resolveExistingRimeFont(explicit?.keyLabelFont) },
+            global = { resolveExistingRimeFont(globalFontConfig.keyLabelFont) },
+        )
+        val candPrimary = pickPrimaryFont(
+            studio = { resolveStudioFont(candName) },
+            explicit = { resolveExistingRimeFont(explicit?.candidateFont) },
+            global = { resolveExistingRimeFont(globalFontConfig.candidateFont) },
+        )
+        val commentPrimary = pickPrimaryFont(
+            studio = { resolveStudioFont(commentName) },
+            explicit = { resolveExistingRimeFont(explicit?.commentFont) },
+            global = { resolveExistingRimeFont(globalFontConfig.commentFont) },
+        )
+
+        val keyPair = buildSlotFont(primary = keyPrimary, fallbacks = bundledFiles, includeChaiPua = false)
+        val keyLabelPair = buildSlotFont(primary = keyLabelPrimary, fallbacks = bundledFiles, includeChaiPua = true)
+        val candPair = buildSlotFont(primary = candPrimary, fallbacks = bundledFiles, includeChaiPua = false)
+        val commentPair = buildSlotFont(primary = commentPrimary, fallbacks = bundledFiles, includeChaiPua = true)
 
         return PreparedEffectiveFonts(
             signature = sig,
+            schemaId = schemaId,
+            binding = binding,
+            studioKeyFontName = keyName,
+            studioKeyLabelFontName = keyLabelName,
+            studioCandidateFontName = candName,
+            studioCommentFontName = commentName,
             keyPair = keyPair,
             keyLabelPair = keyLabelPair,
             candPair = candPair,
@@ -250,12 +361,18 @@ object AppFonts {
             keyLabelFontIsColor = StudioFontManager.isColorFontFile(keyLabelPrimary),
             candidateFontIsColor = StudioFontManager.isColorFontFile(candPrimary),
             commentFontIsColor = StudioFontManager.isColorFontFile(commentPrimary),
-            logSummary = "key=${keyPrimary?.name}, label=${keyLabelPrimary?.name}, " +
-                "cand=${candPrimary?.name}, comment=${commentPrimary?.name}",
+            logSummary = "schema=$schemaId, key=${keyPrimary?.name}, label=${keyLabelPrimary?.name}, " +
+                "cand=${candPrimary?.name}, comment=${commentPrimary?.name}, bundled=${bundledFiles.map { it.name }}",
         )
     }
 
     private fun publishPreparedFonts(prepared: PreparedEffectiveFonts) {
+        activeSchemaId = prepared.schemaId
+        activeSchemaBinding = prepared.binding
+        studioKeyFontName = prepared.studioKeyFontName
+        studioKeyLabelFontName = prepared.studioKeyLabelFontName
+        studioCandidateFontName = prepared.studioCandidateFontName
+        studioCommentFontName = prepared.studioCommentFontName
         lastAppliedSignature = prepared.signature
         _keyTypeface = prepared.keyPair?.first
         _keyFontFamily = prepared.keyPair?.second
@@ -275,51 +392,126 @@ object AppFonts {
     }
 
     /**
+     * 按当前激活方案切换其所属方案包自带的字体配置与 `rime/fonts/` 字根字体回退链。
+     * 无自定义字体的方案传 null，直接回退零开销默认路径。
+     */
+    fun setActiveSchemaFonts(schemaId: String, binding: SchemaFontBinding?) {
+        if (!initialized) return
+        if (schemaId == activeSchemaId && binding == activeSchemaBinding) return
+        asyncApplyGeneration.incrementAndGet()
+        activeSchemaId = schemaId
+        activeSchemaBinding = binding
+        rebuildEffectiveFonts(forceReload = false)
+    }
+
+    /**
+     * 同步视觉工坊自定义字体覆盖层；支持 `studio_fonts/` 与 `rime/fonts/`（`rime:` 前缀）。
+     * 即使设置了全局美化字体，仍通过多字体回退链保留当前形码方案的字根 PUA 字体与内置 ChaiPUA。
+     */
+    fun setStudioFontOverride(
+        keyFontFile: String?,
+        candidateFontFile: String?,
+        commentFontFile: String?,
+        keyLabelFontFile: String? = null,
+        forceReload: Boolean = false,
+    ) {
+        if (!initialized) return
+        asyncApplyGeneration.incrementAndGet()
+        studioKeyFontName = keyFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        studioKeyLabelFontName = keyLabelFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        studioCandidateFontName = candidateFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        studioCommentFontName = commentFontFile?.trim()?.takeIf { it.isNotEmpty() }
+        rebuildEffectiveFonts(forceReload = forceReload)
+    }
+
+    private fun rebuildEffectiveFonts(forceReload: Boolean) {
+        val sig = computeFontsSignature(
+            globalFontConfig,
+            activeSchemaId,
+            activeSchemaBinding,
+            studioKeyFontName,
+            studioKeyLabelFontName,
+            studioCandidateFontName,
+            studioCommentFontName,
+        )
+        if (!forceReload && sig == lastAppliedSignature) return
+        val prepared = prepareEffectiveFonts(
+            sig = sig,
+            schemaId = activeSchemaId,
+            binding = activeSchemaBinding,
+            keyName = studioKeyFontName,
+            keyLabelName = studioKeyLabelFontName,
+            candName = studioCandidateFontName,
+            commentName = studioCommentFontName,
+            forceReload = forceReload,
+        )
+        publishPreparedFonts(prepared)
+    }
+
+    /**
      * 构造单个槽位的 Typeface + FontFamily。
-     * - 若主字体为空，直接返回 null（沿用默认 FontFamily.Default / chaiPuaFontFamily，零开销）。
-     * - Android 10+ (API 29+) 通过 [Typeface.CustomFallbackBuilder] 串接主字体 -> ChaiPUA -> 系统默认，
+     * - 若主字体和方案自带字体均为空，直接返回 null（沿用默认 FontFamily.Default / chaiPuaFontFamily，零开销）。
+     * - Android 10+ 通过 [Typeface.CustomFallbackBuilder] 串接主字体 -> 方案自带字体 -> ChaiPUA -> 系统默认，
      *   避免 PUA 字根字体缺普通汉字、或美化主字体把形码字根覆盖成豆腐块。
      */
     private fun buildSlotFont(
         primary: File?,
+        fallbacks: List<File>,
         includeChaiPua: Boolean,
     ): Pair<Typeface, FontFamily>? {
-        if (primary == null) return null
-        val cacheKey = "${primary.absolutePath}:${primary.lastModified()}:${primary.length()}" +
+        val ordered = ArrayList<File>(1 + fallbacks.size)
+        val seenPaths = HashSet<String>()
+        if (primary != null && seenPaths.add(primary.absolutePath)) ordered.add(primary)
+        for (f in fallbacks) {
+            if (seenPaths.add(f.absolutePath)) ordered.add(f)
+        }
+        if (ordered.isEmpty()) return null
+
+        val cacheKey = ordered.joinToString("|") { "${it.absolutePath}:${it.lastModified()}:${it.length()}" } +
             if (includeChaiPua) "|chai" else "|plain"
         synchronized(chainCache) { chainCache.get(cacheKey) }?.let { return it }
 
-        val tf = buildFallbackTypeface(primary, includeChaiPua) ?: return null
+        val tf = buildFallbackTypeface(ordered, includeChaiPua) ?: return null
         val pair = tf to FontFamily(tf)
         synchronized(chainCache) { chainCache.put(cacheKey, pair) }
         return pair
     }
 
-    private fun buildFallbackTypeface(primary: File, includeChaiPua: Boolean): Typeface? {
+    private fun buildFallbackTypeface(orderedFiles: List<File>, includeChaiPua: Boolean): Typeface? {
         if (AndroidPlatform.fontFamilyBuilder) {
-            val family = runCatching {
-                val f = android.graphics.fonts.Font.Builder(primary).build()
-                android.graphics.fonts.FontFamily.Builder(f).build()
-            }.onFailure {
-                Log.w(TAG, "Skip unreadable font in fallback chain: ${primary.name}", it)
-            }.getOrNull()
-            if (family != null) {
-                val built = runCatching {
-                    val builder = Typeface.CustomFallbackBuilder(family)
-                    if (includeChaiPua) {
-                        runCatching {
-                            val chai = android.graphics.fonts.Font.Builder(assetManager, CHAI_PUA_FONT).build()
-                            builder.addCustomFallback(android.graphics.fonts.FontFamily.Builder(chai).build())
-                        }
+            val built = runCatching {
+                var builder: Typeface.CustomFallbackBuilder? = null
+                for (file in orderedFiles) {
+                    val family = runCatching {
+                        val f = android.graphics.fonts.Font.Builder(file).build()
+                        android.graphics.fonts.FontFamily.Builder(f).build()
+                    }.onFailure {
+                        Log.w(TAG, "Skip unreadable font in fallback chain: ${file.name}", it)
+                    }.getOrNull() ?: continue
+                    if (builder == null) {
+                        builder = Typeface.CustomFallbackBuilder(family)
+                    } else {
+                        builder.addCustomFallback(family)
                     }
-                    builder.setSystemFallback("sans-serif").build()
-                }.onFailure {
-                    Log.w(TAG, "CustomFallbackBuilder failed, falling back to single font", it)
-                }.getOrNull()
-                if (built != null) return built
-            }
+                }
+                if (builder == null) return@runCatching null
+                if (includeChaiPua) {
+                    runCatching {
+                        val chai = android.graphics.fonts.Font.Builder(assetManager, CHAI_PUA_FONT).build()
+                        builder.addCustomFallback(android.graphics.fonts.FontFamily.Builder(chai).build())
+                    }
+                }
+                builder.setSystemFallback("sans-serif").build()
+            }.onFailure {
+                Log.w(TAG, "CustomFallbackBuilder failed, falling back to single font", it)
+            }.getOrNull()
+            if (built != null) return built
         }
-        return runCatching { Typeface.createFromFile(primary) }.getOrNull()
+        for (file in orderedFiles) {
+            val tf = runCatching { Typeface.createFromFile(file) }.getOrNull()
+            if (tf != null) return tf
+        }
+        return null
     }
 
     private fun resolveStudioFont(name: String?): File? {

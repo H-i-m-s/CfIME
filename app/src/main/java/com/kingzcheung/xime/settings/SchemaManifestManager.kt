@@ -46,6 +46,8 @@ object SchemaManifestManager {
     private const val REGISTRY_VERSION = 1
     internal val packageMutex = Mutex()
     private const val LOCAL_OWNER = "__local__"
+    /** 导入方案包随包携带的隔离键盘配置目录（`rime/.pkg_xime/<pkg>.yaml`）。 */
+    internal const val PACKAGE_XIME_DIR = ".pkg_xime"
 
     fun getRegistryFile(context: Context): File =
         File(context.filesDir, REGISTRY_FILE)
@@ -111,6 +113,46 @@ object SchemaManifestManager {
         withContext(Dispatchers.IO) {
             getManifestFile(context, schemeId).delete()
         }
+    }
+
+    /**
+     * 扫描已安装方案清单，返回每个 schemaId 对应方案包自带的 `fonts/` 字体路径（如 `fonts/tiger.ttf`）。
+     * 按方案包隔离绑定，避免两套不同形码方案的 PUA 字根码位互相串扰。
+     */
+    internal fun listSchemaBundledFonts(context: Context): Map<String, List<String>> {
+        val dir = getManifestsDir(context)
+        if (!dir.isDirectory) return emptyMap()
+        val result = linkedMapOf<String, LinkedHashSet<String>>()
+        dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedBy { it.name }
+            ?.forEach { file ->
+                runCatching {
+                    val filesObj = JSONObject(file.readText()).optJSONObject("files") ?: return@runCatching
+                    val schemas = mutableListOf<String>()
+                    val fonts = mutableListOf<String>()
+                    val keys = filesObj.keys()
+                    while (keys.hasNext()) {
+                        val rel = keys.next()
+                        if ('/' !in rel && '\\' !in rel && rel.endsWith(".schema.yaml")) {
+                            schemas.add(rel.removeSuffix(".schema.yaml"))
+                        } else if (rel.startsWith("fonts/") && !rel.contains("..")) {
+                            val lower = rel.lowercase(Locale.ROOT)
+                            if (lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".ttc")) {
+                                fonts.add(rel)
+                            }
+                        }
+                    }
+                    if (schemas.isNotEmpty() && fonts.isNotEmpty()) {
+                        fonts.sort()
+                        for (schemaId in schemas) {
+                            result.getOrPut(schemaId) { linkedSetOf() }.addAll(fonts)
+                        }
+                    }
+                }.onFailure {
+                    Log.w(TAG, "listSchemaBundledFonts: skip ${file.name}", it)
+                }
+            }
+        return result.mapValues { it.value.toList() }
     }
 
     // ── SHA256 helper ──

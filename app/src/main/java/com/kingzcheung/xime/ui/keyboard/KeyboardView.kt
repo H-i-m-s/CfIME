@@ -1435,7 +1435,7 @@ fun KeyboardView(
         LaunchedEffect(onFloatingLockPositioned) { onFloatingLockPositioned(null) }
     }
     // Docking defaults also depend on reloaded gaps when the visible size stays unchanged.
-    KeysConfigHelper.configVersion.collectAsStateWithLifecycle().value
+    val keysCfgVersion by KeysConfigHelper.configVersion.collectAsStateWithLifecycle()
     val pageKeyboardLayoutState = viewModel.keyboardState.collectAsStateWithLifecycle()
     val pageKeyboardState by pageKeyboardLayoutState
     // The host publishes language and scheme together. Navigation can still carry the previous
@@ -1533,9 +1533,14 @@ fun KeyboardView(
 
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val customKeyStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
-    LaunchedEffect(customKeyStyle.isActive, customKeyStyle.typography) {
+    LaunchedEffect(state.currentSchemaId, keysCfgVersion, customKeyStyle.isActive, customKeyStyle.typography) {
         val typo = customKeyStyle.activeTypography()
-        AppFonts.setStudioFontOverride(
+        val binding = if (state.currentSchemaId.isNotEmpty()) {
+            KeysConfigHelper.getSchemaFontBinding(state.currentSchemaId)
+        } else null
+        AppFonts.syncEffectiveFontsAsync(
+            schemaId = state.currentSchemaId,
+            binding = binding,
             keyFontFile = typo.resolvedKeyFont(),
             candidateFontFile = typo.resolvedCandidateFont(),
             commentFontFile = typo.resolvedCommentFont(),

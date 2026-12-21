@@ -429,6 +429,17 @@ data class KeyboardFontConfig(
     val commentFont: String = "",
 )
 
+/** 按方案绑定的字体：方案包隔离配置的显式字体 + 方案清单自带 `fonts/` 字体（仅作回退链）。 */
+data class SchemaFontBinding(
+    val explicit: KeyboardFontPartial? = null,
+    val bundledFonts: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = (explicit == null || (explicit.keyFont.isNullOrBlank() && explicit.keyLabelFont.isNullOrBlank() &&
+            explicit.candidateFont.isNullOrBlank() && explicit.commentFont.isNullOrBlank())) &&
+            bundledFonts.isEmpty()
+}
+
 /**
  * 九键（T9）键盘配置，从 xime.yaml keyboard.t9 加载。
  */
@@ -474,7 +485,7 @@ data class KeyboardStrokeConfig(
  * 部分配置：仅包含 YAML 中显式配置的字段，null = 未配置。
  * 用于 custom → builtIn → 代码默认值的字段级一路 fallback 合并。
  */
-internal data class KeyboardFontPartial(
+data class KeyboardFontPartial(
     val keyFont: String? = null,
     val keyLabelFont: String? = null,
     val candidateFont: String? = null,
@@ -637,6 +648,8 @@ object KeysConfigHelper {
 
     // 字体配置缓存
     private var keyboardFontConfig: KeyboardFontConfig = KeyboardFontConfig()
+    /** 按方案绑定的字体（显式配置 + 方案清单自带字体），只保留非空绑定。 */
+    @Volatile private var schemaFontBindings: Map<String, SchemaFontBinding> = emptyMap()
     
     // 按键布局模式缓存（中文 qwerty / 英文 qwerty_en）
     private var _buttonLayoutZh: ButtonLayout = ButtonLayout.STANDARD
@@ -782,6 +795,7 @@ object KeysConfigHelper {
      */
     internal fun clearSchemaBindingsForTest() {
         _schemaSectionBindings = emptyMap()
+        schemaFontBindings = emptyMap()
         hasLoadedLayoutBindings = false
         semicolonOnShift = false
         qwertySemicolonKey = false
@@ -794,6 +808,7 @@ object KeysConfigHelper {
      */
     fun setActiveKeyboardSchema(schemaId: String) {
         _activeSchemaId = schemaId
+        com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(schemaId, schemaFontBindings[schemaId])
         val section = mergedSectionForSchema(schemaId)
         if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
         _appliedLayoutSchemaId = schemaId
@@ -1148,6 +1163,23 @@ object KeysConfigHelper {
             keyboardStrokeConfig = parseKeyboardStrokeFromAssets(context)
             // 字体配置（从原始 YAML 手动解析）
             keyboardFontConfig = parseKeyboardFontsFromAssets(context)
+            // 按方案汇总字体：方案包隔离配置的显式字体 + 方案清单自带的 fonts/ 回退链
+            val pkgExplicitFonts = buildMap<String, KeyboardFontPartial> {
+                for (entry in readPackageConfigs(context)) {
+                    val parsedFonts = parseKeyboardFontsYamlText(entry.text) ?: continue
+                    for (sid in entry.schemaIds) put(sid, parsedFonts)
+                }
+            }
+            val pkgBundledFonts = SchemaManifestManager.listSchemaBundledFonts(context)
+            schemaFontBindings = buildMap {
+                for (sid in (pkgExplicitFonts.keys + pkgBundledFonts.keys)) {
+                    val binding = SchemaFontBinding(
+                        explicit = pkgExplicitFonts[sid],
+                        bundledFonts = pkgBundledFonts[sid].orEmpty(),
+                    )
+                    if (!binding.isEmpty) put(sid, binding)
+                }
+            }
             com.kingzcheung.xime.ui.keyboard.AppFonts.loadCustomFonts(keyboardFontConfig)
             // 按键布局（从原始 YAML 手动解析，中英文分开）
             val parsedLayouts = parseButtonLayoutFromAssets(context)
@@ -1992,6 +2024,41 @@ object KeysConfigHelper {
         readUserDataText(context, XIME_CUSTOM_CONFIG_FILE)
             ?: readAssetText(context, XIME_CUSTOM_CONFIG_FILE)
 
+    internal data class PackageConfigEntry(val text: String, val schemaIds: Set<String> = emptySet())
+
+    /** 读取各导入方案包隔离的键盘配置文件及其清单绑定方案，不污染全局设置。 */
+    private fun readPackageConfigs(context: Context): List<PackageConfigEntry> {
+        val dir = File(context.filesDir, "rime/${SchemaManifestManager.PACKAGE_XIME_DIR}")
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles { file -> file.isFile && file.name.endsWith(".yaml") }
+            ?.sortedBy { it.name }
+            ?.mapNotNull { file ->
+                runCatching {
+                    val text = file.readText().trimStart('\uFEFF')
+                    val schemaIds = readPackageManifestSchemaIds(context, file.nameWithoutExtension)
+                    PackageConfigEntry(text = text, schemaIds = schemaIds)
+                }.onFailure { Log.w(TAG, "readPackageConfigs: failed for ${file.name}", it) }
+                    .getOrNull()
+            } ?: emptyList()
+    }
+
+    private fun readPackageManifestSchemaIds(context: Context, packageId: String): Set<String> {
+        val manifestFile = SchemaManifestManager.getManifestFile(context, packageId)
+        if (!manifestFile.isFile) return emptySet()
+        return runCatching {
+            val files = org.json.JSONObject(manifestFile.readText()).optJSONObject("files") ?: return@runCatching emptySet()
+            buildSet {
+                val keys = files.keys()
+                while (keys.hasNext()) {
+                    val name = keys.next()
+                    if ('/' !in name && '\\' !in name && name.endsWith(".schema.yaml")) {
+                        add(name.removeSuffix(".schema.yaml"))
+                    }
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
     fun loadXimeIndexConfig(context: Context): XimeIndexConfig {
         val merged = loadMergedConfig(context)
         return merged.storeIndex ?: XimeIndexConfig()
@@ -2027,6 +2094,9 @@ object KeysConfigHelper {
 
     /** 获取键盘颜色配置（从 xime.yaml keyboard.colors 加载）。 */
     fun getKeyboardColors(): KeyboardColorsConfig = keyboardColorsConfig
+
+    /** 获取指定方案的字体绑定（方案包显式配置 + 方案自带字体），未绑定返回 null。 */
+    fun getSchemaFontBinding(schemaId: String): SchemaFontBinding? = schemaFontBindings[schemaId]
 
     /** 获取键盘阴影配置（从 xime.yaml keyboard.shadow 加载）。 */
     fun getKeyboardShadow(): KeyboardShadowConfig = keyboardShadowConfig

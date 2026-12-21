@@ -758,6 +758,12 @@ fun SwipeableKeyButton(
     val styleKeyId = if (customStyle.isActive)
         com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(
             explicitId = styleKeyIdOverride, letterGroup = letterGroup, text = text) else null
+    // 字母键盘主字的用户垂直偏移（dp）：叠在基础偏移之上；九键 / 笔画由 forNineGrid() 置空。
+    val userMainOffsetYDp = if (badgeText == null && (letterGroup ?: text).let { g ->
+            g.isNotEmpty() && g.length <= 3 && g.all(com.kingzcheung.xime.settings.LetterLanguage::isKeyLetter)
+        }) {
+        customStyle.activeTypography().keyTextOffsetYDp ?: 0f
+    } else 0f
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, resolvedColors.first, resolvedColors.second)
     val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
     val resolvedBackground = customSkin?.first ?: resolvedColors.first
@@ -1250,6 +1256,7 @@ fun SwipeableKeyButton(
             text = text,
             icon = icon,
             isTypingKey = isTypingKey,
+            userMainOffsetYDp = userMainOffsetYDp,
             fontSize = fontSize,
             iconSizeDp = iconSizeDp,
             swipeFontSize = swipeFontSize,
@@ -1320,6 +1327,8 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
     text: String,
     icon: Painter?,
     isTypingKey: Boolean,
+    /** 字母键盘主字的用户垂直偏移（dp），叠在基础偏移之上；零表示不叠加。 */
+    userMainOffsetYDp: Float,
     fontSize: TextUnit,
     iconSizeDp: Float,
     swipeFontSize: TextUnit,
@@ -1475,14 +1484,18 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
                 val mainLabel = customLayoutLabel(customLayout, punctuationKeyLabel(text), glassLabelSurface ?: resolvedBackground, customAccent, textColor)
                 // 笔画键 一丨丿丶乛 按同一线宽自己画，不随手机字体变细、粗细不一（见 [keycapStrokeLabel]）。
                 val strokeLabel = keycapStrokeLabel(mainLabel)
+                // 主字基础垂直偏移（双拼角标布局 / 韵母提示 / 下滑标签等），再叠上用户设置的字母主字偏移。
+                val mainLabelOffsetYDp = (when {
+                    dpCornerLayout != null -> dpCornerLayout.letterOffsetDp
+                    dpHint != null -> -(dpFinals?.heightDp ?: 0f) / 2f
+                    downLine != null -> -downLine.heightDp / 2f
+                    else -> if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2f else 0f
+                }) + userMainOffsetYDp
                 Text(
                     text = strokeLabel ?: mainLabel,
                     inlineContent = if (strokeLabel != null) keycapStrokeInlineContent(mainLabel.text, resolvedText) else emptyMap(),
                     // 双拼键位提示的韵母在字母下面：字母上移半个提示高，两者一起居中。
-                    modifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
-                        else if (dpHint != null) (-(dpFinals?.heightDp ?: 0f) / 2f).dp
-                        else if (downLine != null) (-downLine.heightDp / 2f).dp
-                        else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                    modifier = Modifier.fillMaxWidth().offset(y = mainLabelOffsetYDp.dp)
                         // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
                         .then(if (dpCornerLayout != null) Modifier
                             .height((dpCornerLayout.letterSp * 1.2f * density.fontScale).dp)

@@ -698,7 +698,7 @@ internal fun StudioTypographyAndFontPanel(
     }
     var keyTypoGroup by rememberSaveable { mutableStateOf(defaultKeyTypoGroup) }
     val letterKeyCustomized = typo.keyTextScale != null || typo.keyTextWeight != null ||
-        typo.keySubTextScale != null || typo.keySubTextWeight != null
+        typo.keyTextOffsetYDp != null || typo.keySubTextScale != null || typo.keySubTextWeight != null
     val nineKeyCustomized = typo.t9KeyTextScale != null || typo.t9KeyTextWeight != null ||
         typo.t9KeySubTextScale != null || typo.t9KeySubTextWeight != null
 
@@ -745,16 +745,20 @@ internal fun StudioTypographyAndFontPanel(
             scale = if (editingNine) typo.t9KeyTextScale else typo.keyTextScale,
             maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
             weight = if (editingNine) typo.t9KeyTextWeight else typo.keyTextWeight,
+            offsetYDp = if (editingNine) null else typo.keyTextOffsetYDp,
             onScaleChange = { v ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextScale = v) else it.copy(keyTextScale = v) }
             },
             onWeightChange = { w ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextWeight = w) else it.copy(keyTextWeight = w) }
             },
+            onOffsetYChange = if (editingNine) null else { v ->
+                applyTypography { it.copy(keyTextOffsetYDp = v) }
+            },
             onReset = {
                 applyTypography {
                     if (editingNine) it.copy(t9KeyTextScale = null, t9KeyTextWeight = null)
-                    else it.copy(keyTextScale = null, keyTextWeight = null)
+                    else it.copy(keyTextScale = null, keyTextWeight = null, keyTextOffsetYDp = null)
                 }
             },
         )
@@ -842,8 +846,10 @@ private fun TypographyScaleAndWeightBlock(
     scale: Float?,
     maxScale: Float,
     weight: Int?,
+    offsetYDp: Float? = null,
     onScaleChange: (Float) -> Unit,
     onWeightChange: (Int?) -> Unit,
+    onOffsetYChange: ((Float) -> Unit)? = null,
     onReset: () -> Unit,
 ) {
     val shownScale = scale ?: 1f
@@ -874,7 +880,7 @@ private fun TypographyScaleAndWeightBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                if (scale != null || weight != null) {
+                if (scale != null || weight != null || (onOffsetYChange != null && offsetYDp != null)) {
                     TextButton(
                         onClick = onReset,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
@@ -905,6 +911,24 @@ private fun TypographyScaleAndWeightBlock(
                 valueRange = 100f..900f,
                 steps = 7,
             )
+            if (onOffsetYChange != null) {
+                val shownOffsetY = offsetYDp ?: 0f
+                val offsetLabel = when {
+                    offsetYDp == null || offsetYDp == 0f -> "默认（0 dp）"
+                    offsetYDp < 0f -> "上移 ${String.format(java.util.Locale.US, "%.1f", -offsetYDp)} dp"
+                    else -> "下移 ${String.format(java.util.Locale.US, "%.1f", offsetYDp)} dp"
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("主字上下偏移", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(offsetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = shownOffsetY.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP),
+                    onValueChange = onOffsetYChange,
+                    valueRange = StudioTypographyConfig.MIN_OFFSET_Y_DP..StudioTypographyConfig.MAX_OFFSET_Y_DP,
+                    steps = (((StudioTypographyConfig.MAX_OFFSET_Y_DP - StudioTypographyConfig.MIN_OFFSET_Y_DP) / 0.5f).roundToInt() - 1).coerceAtLeast(1),
+                )
+            }
         }
     }
 }

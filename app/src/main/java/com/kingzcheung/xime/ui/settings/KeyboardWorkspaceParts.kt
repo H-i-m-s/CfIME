@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -738,7 +739,11 @@ internal fun StudioPreviewLetterKeyContent(
                 }
             }
         }
-        Box(modifier = Modifier.align(Alignment.Center)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = (customStyle.activeTypography().keyTextOffsetYDp ?: 0f).dp),
+        ) {
             if (label.length == 2 && mergedLetterColors != null) {
                 Text(
                     text = androidx.compose.ui.text.buildAnnotatedString {

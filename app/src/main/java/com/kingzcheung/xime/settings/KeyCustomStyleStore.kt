@@ -77,6 +77,8 @@ data class StudioTypographyConfig(
     val keyTextScale: Float? = null,
     /** 按键主字字重（100..900，步进 100，字母/数字/符号键盘）。 */
     val keyTextWeight: Int? = null,
+    /** 字母键盘按键主字垂直偏移（dp，-12f..12f，负值上移、正值下移；九键/笔画不生效）。 */
+    val keyTextOffsetYDp: Float? = null,
     /** 按键角标 / 上滑副字大小倍率（0.70f..1.60f，字母/数字/符号键盘）。 */
     val keySubTextScale: Float? = null,
     /** 按键角标 / 上滑副字字重（100..900，字母/数字/符号键盘）。 */
@@ -115,6 +117,7 @@ data class StudioTypographyConfig(
     val isEmpty: Boolean
         get() = keyTextScale == null &&
             keyTextWeight == null &&
+            keyTextOffsetYDp == null &&
             keySubTextScale == null &&
             keySubTextWeight == null &&
             t9KeyTextScale == null &&
@@ -139,6 +142,7 @@ data class StudioTypographyConfig(
     fun forNineGrid(): StudioTypographyConfig = copy(
         keyTextScale = t9KeyTextScale,
         keyTextWeight = t9KeyTextWeight,
+        keyTextOffsetYDp = null,
         keySubTextScale = t9KeySubTextScale,
         keySubTextWeight = t9KeySubTextWeight,
     )
@@ -167,6 +171,8 @@ data class StudioTypographyConfig(
         const val MAX_SUB_TEXT_SCALE = 1.60f
         const val MIN_WEIGHT = 100
         const val MAX_WEIGHT = 900
+        const val MIN_OFFSET_Y_DP = -12f
+        const val MAX_OFFSET_Y_DP = 12f
     }
 }
 
@@ -915,9 +921,14 @@ data class KeyCustomStyleConfig(
         fun normWeight(v: Int?): Int? =
             v?.coerceIn(StudioTypographyConfig.MIN_WEIGHT, StudioTypographyConfig.MAX_WEIGHT)
                 ?.let { ((it + 50) / 100) * 100 }
+        fun normOffsetY(v: Float?): Float? =
+            v?.takeIf { it.isFinite() }
+                ?.let { (it.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP) * 2f).roundToInt() / 2f }
+                ?.takeUnless { it == 0f }
         val clean = StudioTypographyConfig(
             keyTextScale = normScale(raw.keyTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
             keyTextWeight = normWeight(raw.keyTextWeight),
+            keyTextOffsetYDp = normOffsetY(raw.keyTextOffsetYDp),
             keySubTextScale = normScale(raw.keySubTextScale, StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
             keySubTextWeight = normWeight(raw.keySubTextWeight),
             t9KeyTextScale = normScale(raw.t9KeyTextScale, StudioTypographyConfig.MAX_TEXT_SCALE),
@@ -1618,6 +1629,7 @@ object KeyCustomStyleStore {
             val out = JSONObject()
             t.keyTextScale?.let { out.put("kScale", it.toDouble()) }
             t.keyTextWeight?.let { out.put("kW", it) }
+            t.keyTextOffsetYDp?.let { out.put("kOffY", it.toDouble()) }
             t.keySubTextScale?.let { out.put("sScale", it.toDouble()) }
             t.keySubTextWeight?.let { out.put("sW", it) }
             t.t9KeyTextScale?.let { out.put("t9KScale", it.toDouble()) }
@@ -1798,11 +1810,16 @@ object KeyCustomStyleStore {
                         ?.coerceIn(StudioTypographyConfig.MIN_TEXT_SCALE, max) else null
                 fun optWeight(key: String) =
                     if (obj.has(key)) obj.optInt(key).coerceIn(StudioTypographyConfig.MIN_WEIGHT, StudioTypographyConfig.MAX_WEIGHT) else null
+                fun optOffsetY(key: String) =
+                    if (obj.has(key)) obj.optDouble(key).toFloat().takeIf { it.isFinite() }
+                        ?.let { (it.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP) * 2f).roundToInt() / 2f }
+                        ?.takeUnless { it == 0f } else null
                 fun optStr(key: String) =
                     if (obj.has(key)) obj.optString(key).trim().takeIf { it.isNotEmpty() } else null
                 return StudioTypographyConfig(
                     keyTextScale = optScale("kScale", StudioTypographyConfig.MAX_TEXT_SCALE),
                     keyTextWeight = optWeight("kW"),
+                    keyTextOffsetYDp = optOffsetY("kOffY"),
                     keySubTextScale = optScale("sScale", StudioTypographyConfig.MAX_SUB_TEXT_SCALE),
                     keySubTextWeight = optWeight("sW"),
                     t9KeyTextScale = optScale("t9KScale", StudioTypographyConfig.MAX_TEXT_SCALE),

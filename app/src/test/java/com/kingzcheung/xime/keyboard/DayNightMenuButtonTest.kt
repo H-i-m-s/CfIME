@@ -10,6 +10,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.builtinStateIcon
 import com.kingzcheung.xime.ui.keyboard.stateLabel
 import com.kingzcheung.xime.ui.settings.SettingsRoutes
+import com.kingzcheung.xime.ui.settings.SettingsZone
 import com.kingzcheung.xime.ui.settings.menuSettingsEntry
 import com.kingzcheung.xime.ui.settings.searchSettings
 import org.junit.Assert.assertEquals
@@ -56,7 +57,7 @@ class DayNightMenuButtonTest {
     @Test fun longPressOpensDisplayModeAndSearchFindsIt() {
         val entry = menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.DAY_NIGHT))
         assertEquals("显示模式", entry?.anchor)
-        assertEquals(SettingsRoutes.Theme, entry?.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), entry?.target)
         assertEquals("显示模式", searchSettings("深色模式").first().title)
         assertEquals("显示模式", searchSettings("夜间模式").first().title)
     }

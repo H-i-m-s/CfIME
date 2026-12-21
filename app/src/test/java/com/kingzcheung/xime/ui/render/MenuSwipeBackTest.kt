@@ -60,7 +60,7 @@ class MenuSwipeBackTest {
         rule.onRoot().performTouchInput {
             swipe(Offset(width * .86f, height * .8f), Offset(width * .79f, height * .3f), 400)
         }
-        rule.onNodeWithText("按键效果").assertIsDisplayed()
+        rule.onNodeWithText("主键盘按键区").assertIsDisplayed()
         shot("settings-scrolled")
         rule.onRoot().performTouchInput { edgeSwipe() }
         rule.onNodeWithText(rule.activity.getString(R.string.settings_title)).assertIsDisplayed()

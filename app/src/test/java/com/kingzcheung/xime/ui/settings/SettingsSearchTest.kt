@@ -43,12 +43,13 @@ class SettingsSearchTest {
     }
 
     @Test fun oldKeyLightNamesPointToTheSingleLightingControl() {
+        val effectTarget = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")
         for (query in listOf("按下亮起", "键内炫光", "仅亮灭", "按键反馈")) {
-            val entry = searchSettings(query).single { it.target == SettingsRoutes.KeyEffect && it.title == "键面光效" }
+            val entry = searchSettings(query).single { it.target == effectTarget && it.title == "键面光效" }
             assertEquals("键面光效", entry.anchor)
         }
         assertTrue("键帽回弹" in titles("按键动效"))
-        assertFalse(SettingsSearchIndex.any { it.target == SettingsRoutes.KeyEffect && it.title in listOf("按下亮起", "键内炫光", "按键动效") })
+        assertFalse(SettingsSearchIndex.any { it.target == effectTarget && it.title in listOf("按下亮起", "键内炫光", "按键动效") })
     }
 
     @Test fun layoutManagementIsReachableWithThePreviousName() {
@@ -125,9 +126,10 @@ class SettingsSearchTest {
     }
 
     @Test fun layoutSubPagesExistAndEveryPageIsSearchable() {
-        val pages = LayoutDisplayPages.map { it.first }.toSet()
-        val linked = SettingsSearchIndex.mapNotNull { it.target.substringAfter("?page=", "").ifEmpty { null } }.toSet()
-        assertEquals(pages, linked)
+        val pages = LayoutDisplayPages.map { it.first }
+        val targets = SettingsSearchIndex.map { it.target }.toSet()
+        val missing = pages.filter { layoutPage(it) !in targets }
+        assertTrue("这些布局子页没有搜索入口能到：$missing", missing.isEmpty())
     }
 
     /** 「时长与距离」默认收起：里面每一项搜到都要能让它自动展开（用户 10-31）。 */

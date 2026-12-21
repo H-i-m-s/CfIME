@@ -59,6 +59,9 @@ class VoiceTargetTest {
         whenever(mockPrefs.getBoolean(any(), any<Boolean>())).thenAnswer { it.getArgument(1) }
         whenever(mockPrefs.getBoolean(eq(SettingsPreferences.KEY_STT_USE_LOCAL), any<Boolean>())).thenReturn(true)
         whenever(mockManager.finishTimeoutMs).thenReturn(8000L)
+        // 真实宿主写入成功时 commitText 返回 true；Mockito 默认 false 会让写回收执当作被拒。
+        whenever(hostConnection.commitText(any(), anyInt())).thenReturn(true)
+        whenever(barConnection.commitText(any(), anyInt())).thenReturn(true)
         whenever(mockMainHandler.postDelayed(any<Runnable>(), anyLong())).thenReturn(true)
         target = VoiceTarget(
             focusedInternal = { focused },

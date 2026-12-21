@@ -18,7 +18,7 @@ class AuthorizedRedirectInterceptorTest {
             ServerSocket(0).use { server ->
                 val worker = Executors.newSingleThreadExecutor()
                 try {
-                    server.soTimeout = 700
+                    server.soTimeout = 10_000
                     val contacts = worker.submit<Int> {
                         server.accept().use { socket ->
                             val reader = socket.getInputStream().bufferedReader()
@@ -27,6 +27,8 @@ class AuthorizedRedirectInterceptorTest {
                                 "Location: http://127.0.0.1:${server.localPort}/denied\r\n" +
                                 "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
                         }
+                        // 第一次 accept 不能卡 700ms 超时：全量并行跑时工作线程可能被调度得晚，连上后服务端已退出。
+                        server.soTimeout = 700
                         try { server.accept().use { 2 } } catch (_: SocketTimeoutException) { 1 }
                     }
                     val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)

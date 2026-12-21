@@ -135,6 +135,8 @@ class SettingsEffectGateTest {
             "excluded" to "词库贡献页排除列表的字段名，只在贡献页用",
             "handwriting_training" to "方案页排序用的方案 id，不是设置",
             "在线语音" to "方案页排序用的显示名，不是设置",
+            "_group_function" to "批量功能键皮肤的内部组键（键帽皮肤映射里的组 id，不是 SharedPreferences 开关）；键盘渲染经 resolveSkinColors 读同组皮肤，扫描器把 Map.remove 常量误认成设置写入",
+            "typing_monthly_report_dismissed_ym" to "首页打字月报自动弹窗的「这个月已弹过」记录：只在设置首页弹窗逻辑里读（判断该月是否弹过），键盘与服务不用",
             // 旧键：save() 还写/删它们，只为装回旧版时不丢设置；现在读的是 _v2 或别的键。
             "zhuyin_simplified" to "旧版注音简繁开关，已并进「繁体输出」，save() 只删它",
             "flick_direction_disc" to "旧键，现在读 flick_direction_disc_v2；save() 同时写旧键给降级用",

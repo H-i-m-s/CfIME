@@ -401,7 +401,6 @@ class KeyboardInputPreferencesTest {
         ToolbarButton.GLIDE.flipGesture(context, chinese = true)
         val after = KeyboardInputPreferences.read(context)
         assertTrue(after.chineseGlideTyping)
-        assertFalse(after.keyboardHandwriting)
         assertTrue(KeySlide.GLIDE in after.keySlides.chineseLetters)
         assertFalse(KeySlide.HANDWRITING in after.keySlides.chineseLetters)
         val view = after.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)

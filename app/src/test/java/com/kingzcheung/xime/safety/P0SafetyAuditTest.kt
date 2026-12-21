@@ -92,6 +92,16 @@ class P0SafetyAuditTest {
             "com/kingzcheung/xime/settings/StorageStats.kt" to listOf("dir.deleteRecursively()", "legacyAsrModelsDir(context).deleteRecursively()", "f.deleteRecursively()",
                 // 「导出快照与临时数据」只删 DEV_EXPORT_ENTRIES 写明的几样（P0 0002，取代 exportTarget 那一版）
                 "target.deleteRecursively()"),
+            "com/kingzcheung/xime/settings/CustomKeySoundManager.kt" to listOf(
+                "packDir(context, target.id).deleteRecursively()",
+                "soundDir(context).listFiles()?.forEach { it.deleteRecursively() }"),
+            "com/kingzcheung/xime/settings/StudioSkinPackageManager.kt" to listOf(
+                "?.forEach { it.deleteRecursively() }",
+                "staging.deleteRecursively()",
+                "preview.stagingDir.deleteRecursively()",
+                "preview?.stagingDir?.deleteRecursively()",
+                "verifyStage.deleteRecursively()"),
+            "com/kingzcheung/xime/ui/theme/CustomImageTheme.kt" to listOf("backupDir.deleteRecursively()"),
             "com/kingzcheung/xime/settings/XimeIndexSource.kt" to listOf("schemeDir.deleteRecursively()"),
             "com/kingzcheung/xime/speech/AsrModelManager.kt" to listOf("ModelStorage.getModelDir(context, it).deleteRecursively()"),
             "com/kingzcheung/xime/speech/OptimizedEncoder.kt" to listOf("cacheDir(context, modelId).deleteRecursively()"),

@@ -1039,10 +1039,10 @@ class VoiceRecognitionHandlerFinishTest {
         assertEquals("我们采用的是持续学席算法", corrector.calls.single().text)
         assertEquals(0, voiceCompleteCount)
 
-        // #3 在线校正成功：替换旧 composing 并正确提交一次
+        // #3 在线校正成功：宿主读不到组合区（getTextBeforeCursor 返回 null）时不盲删，commitText 原子替换一次
         corrector.calls.single().callback("我们采用的是持续学习算法")
-        verify(mockInputConnection).finishComposingText()
-        verify(mockInputConnection).deleteSurroundingText(eq("我们采用的是持续学席".length), eq(0))
+        verify(mockInputConnection, never()).finishComposingText()
+        verify(mockInputConnection, never()).deleteSurroundingText(anyInt(), anyInt())
         verify(mockInputConnection, times(1)).commitText(eq("我们采用的是持续学习算法"), eq(1))
         assertEquals(1, voiceCompleteCount)
     }

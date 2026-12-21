@@ -54,3 +54,5 @@ ui/settings/LayoutInputSettingsScreen.kt	3	设置页	布局与输入页按布局
 ui/settings/LayoutPreviewChoices.kt	8	设置页	布局缩略图
 ui/settings/QwertySymbolEditor.kt	1	设置页	14 键符号编辑
 viewmodel/KeyboardViewModel.kt	7	画键盘	键盘页面状态机
+ui/settings/SpatialZoneSettingsScreen.kt	6	设置页	空间直觉设置实时预览：按当前方案挑预览键盘形态（同 KeyboardPanelLaunch）
+ui/settings/StudioAppearancePanels.kt	2	设置页	外观面板「各处文字大小与粗细」按当前方案默认选九键或字母文字组

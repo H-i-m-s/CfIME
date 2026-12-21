@@ -36,7 +36,7 @@ enum class CornerInputChoice(val label: String) {
 /**
  * 键盘滑动五选一（用户 12-08：「角标符号、拂动输入、滑行输入、笔画辅助、键盘手写……说白了，我的键盘滑动只能有一种功能」）：
  * 同一时间键盘上的滑动只归一个功能，选了哪个就只有哪个生效，其余全部让开，不再靠滑动距离或方向并存；
- * 选非「角标符号」项时角标自动改为长按输入。专用删除键（连删、清空/撤回）和按住空格移光标不受影响。
+ * 选非「角标符号」项时，占用上下滑的项让角标临时改为长按输入（键盘手写默认不占，见「快速上下滑动出角标」）。专用删除键（连删、清空/撤回）和按住空格移光标不受影响。
  */
 enum class KeySlideMode(val title: String, val summary: String) {
     NONE("关闭", "关闭所有键上滑动功能"),
@@ -44,7 +44,7 @@ enum class KeySlideMode(val title: String, val summary: String) {
     FLICK("拂动输入", "九键上下左右滑选字母、合并键左右滑选字母，角标改为长按"),
     GLIDE("滑行输入", "一笔划过多个按键输入整词（26 键与九键），角标改为长按"),
     STROKE_ASSIST("笔画辅助", "打拼音时在键盘上划横竖撇点折筛候选字，角标改为长按"),
-    HANDWRITING("键盘手写", "中文 26 键上直接手写认字，点按照常打字母，角标改为长按");
+    HANDWRITING("键盘手写", "中文 26 键上直接手写认字，点按照常打字母，角标方式照旧");
 
     companion object {
         val selectableEntries: List<KeySlideMode> = listOf(CORNER_SYMBOL, FLICK, GLIDE, STROKE_ASSIST, HANDWRITING)

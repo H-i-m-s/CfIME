@@ -90,17 +90,20 @@ class SetupMoreTest {
     }
 
     /**
-     * 12-13：角标方式只在上下滑还归角标的键盘上管用。12-18 起：开着「输入角标」、上下滑又没给滑行、键上手写、九键拂动的键盘才算；
-     * 没有这样的键盘就不问。
+     * 12-13：角标方式只在上下滑还归角标的键盘上管用。12-18 起：开着「输入角标」、上下滑又没给滑行、九键拂动的键盘才算；
+     * 键上手写只在关掉「快速上下滑动出角标」时才占用（默认开着不占）。没有这样的键盘就不问。
      */
     @Test fun cornerQuestionOnlyWhereSomeKeyboardUsesCorners() {
         val C = KeySlide.CORNER
         val taken = KeySlides(setOf(C, KeySlide.HANDWRITING), setOf(C, KeySlide.HANDWRITING), setOf(C, KeySlide.GLIDE), setOf(C, KeySlide.GLIDE))
-        // 英文键盘开着滑行，这页也选「英文滑行」：每个键盘上下滑都被占着，不问。
+        // 默认开着「快速上下滑动出角标」：键上手写不占上下滑，手写的中文、合并键键盘还照角标方式出；英文键盘开着滑行也还有键盘用角标，问。
         val englishGlide = now.copy(glide = GlideChoice.ENGLISH)
-        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(englishGlide, keySlides = taken), englishGlide))
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(englishGlide, keySlides = taken), englishGlide))
+        // 关掉「快速上下滑动出角标」恢复上游规则：手写占用上下滑，这页又给英文键盘开着滑行：每个键盘上下滑都被占着，不问。
+        val upstream = SetupMoreFacts(englishGlide, keySlides = taken, handwritingQuickCorner = false)
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(upstream, englishGlide))
         // 这页把滑行关掉：英文键盘上下滑空出来，问。
-        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(englishGlide, keySlides = taken), now))
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(upstream, now))
         // 只开光标、笔画、选字母的键盘照角标方式出（输入角标开着）：问。
         val free = KeySlides(setOf(C, KeySlide.CURSOR), setOf(C, KeySlide.KEY_LETTERS), setOf(C, KeySlide.STROKE), setOf(C))
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now, keySlides = free), now))

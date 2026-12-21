@@ -100,6 +100,7 @@ internal object KeySettingsBackup {
             "glide_typing_v2",
             KeyboardInputPreferences.CHINESE_GLIDE_KEY,
             KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY,
+            KeyboardInputPreferences.KEYBOARD_HANDWRITING_QUICK_CORNER_KEY,
             "t9_glide_typing",
             "t9_flick_letters",
             KeyboardInputPreferences.STROKE_ASSIST_SLIDE_KEY,

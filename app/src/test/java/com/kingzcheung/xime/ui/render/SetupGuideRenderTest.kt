@@ -349,15 +349,22 @@ class SetupGuideRenderTest {
         rule.onNodeWithTag("setup-more-cancel-classic").assertExists()
         rule.onNodeWithTag("setup-more-corner:SWIPE").assertDoesNotExist()
         rule.onNodeWithTag("setup-more-corner-long-press").assertDoesNotExist()
-        // 开着输入角标的键盘上下滑都给了键上手写、九键拂动（英文键盘不开角标）：角标方式不问，写明角标临时只长按。
+        // 关掉「快速上下滑动出角标」时：开着输入角标的键盘上下滑都给了键上手写、九键拂动（英文键盘不开角标）：角标方式不问，写明角标临时只长按。
         facts = SetupMoreFacts(moreNow, candidateRightKey = com.kingzcheung.xime.settings.CandidateRightKey.HIDE,
             keySlides = KeySlides(setOf(KeySlide.CORNER, KeySlide.HANDWRITING), setOf(KeySlide.CORNER, KeySlide.HANDWRITING),
-                setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), emptySet()))
+                setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), emptySet()), handwritingQuickCorner = false)
         rule.waitForIdle()
         rule.onNodeWithTag("setup-more-cancel:true").assertExists()
         rule.onNodeWithTag("setup-more-cancel-classic").assertDoesNotExist()
         rule.onNodeWithTag("setup-more-corner:SWIPE").assertDoesNotExist()
         rule.onNodeWithTag("setup-more-corner-long-press").assertExists()
+        // 默认开着「快速上下滑动出角标」：键上手写不占上下滑，中文字母键盘照角标方式出，照常问。
+        facts = SetupMoreFacts(moreNow, candidateRightKey = com.kingzcheung.xime.settings.CandidateRightKey.HIDE,
+            keySlides = KeySlides(setOf(KeySlide.CORNER, KeySlide.HANDWRITING), setOf(KeySlide.CORNER, KeySlide.HANDWRITING),
+                setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), emptySet()))
+        rule.waitForIdle()
+        rule.onNodeWithTag("setup-more-corner:SWIPE").assertExists()
+        rule.onNodeWithTag("setup-more-corner-long-press").assertDoesNotExist()
         // 键盘手写只占中文字母键盘，别的键盘还用角标：照常问（不再全局锁成长按）。
         facts = SetupMoreFacts(moreNow, keySlides = KeySlides.single(chineseLetters = KeySlide.HANDWRITING))
         rule.waitForIdle()

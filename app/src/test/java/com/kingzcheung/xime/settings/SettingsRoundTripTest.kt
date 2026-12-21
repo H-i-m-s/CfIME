@@ -106,6 +106,7 @@ class SettingsRoundTripTest {
                     // 英文长按弹出哪些分类（12-14）。
                     englishLongPress = setOf(EnglishLongPressGroup.DIGITS, EnglishLongPressGroup.PINYIN_TONES)),
                 handwriting = next.handwriting.copy(handwritingPauseSeconds = 0.8f,
+                    keyboardHandwritingQuickCorner = false,
                     formulaDelimiter = FormulaDelimiter.entries.last { it != FormulaDelimiter.DOLLAR }),
                 glide = next.glide.copy(glideTyping = true),
                 language = next.language.copy(neighborCorrection = false),

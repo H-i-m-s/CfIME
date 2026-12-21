@@ -55,14 +55,19 @@ class KeyboardHandwritingTest {
     }
 
     @Test fun `handwriting and keyboard cursor are separate per keyboard choices`() {
-        // 键盘手写和移动光标冲突（都要在键上横着划），同一个键盘只会有其中一种；别的键盘不受影响。手写占了上下滑，角标改长按。
+        // 键盘手写和移动光标冲突（都要在键上横着划），同一个键盘只会有其中一种；别的键盘不受影响。
+        // 默认开着「快速上下滑动出角标」：手写不占上下滑，角标照存的「滑动输入」出。
         val prefs = base.withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING)
             .withKeySlide(SlideKeyboard.T9, KeySlide.CURSOR)
         val chinese = prefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         assertTrue(chinese.keyboardHandwritingActive)
         assertFalse(chinese.cursorGesture == CursorGestureMode.KEYBOARD)
         assertTrue(chinese.cornerSymbolInput)
-        assertEquals(CornerMode.LONG_ONLY, prefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertTrue(KeyboardInputPreferences().keyboardHandwritingQuickCorner)
+        assertEquals(CornerMode.SWIPE, prefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        // 关掉「快速上下滑动出角标」恢复上游规则：手写占用上下滑，角标临时只长按。
+        val upstream = prefs.copy(handwriting = prefs.handwriting.copy(keyboardHandwritingQuickCorner = false))
+        assertEquals(CornerMode.LONG_ONLY, upstream.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
         val nine = prefs.forSlideKeyboard(SlideKeyboard.T9)
         assertFalse(nine.keyboardHandwritingActive)
         assertTrue(nine.cursorGesture == CursorGestureMode.KEYBOARD)

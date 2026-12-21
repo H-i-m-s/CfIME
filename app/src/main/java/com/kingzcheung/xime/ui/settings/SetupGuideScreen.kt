@@ -833,7 +833,7 @@ private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAn
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (MoreQuestion.CORNER !in shown) {
         GuideHeading("按键角标的符号和数字")
-        Text("开着「输入角标」的键盘上下滑都给了滑行或键上手写，角标临时只长按输入。关掉滑行或键上手写后自动回到你选的方式。",
+        Text("开着「输入角标」的键盘上下滑都给了滑行、九键拂动，或关掉「快速上下滑动出角标」时的键上手写，角标临时只长按输入。关掉滑行、九键拂动或打开「快速上下滑动出角标」后自动回到你选的方式。",
             Modifier.testTag("setup-more-corner-long-press"),
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else GuideQuestion("角标输入方式", com.kingzcheung.xime.ui.keyboard.CornerInputChoice.entries.map { choice ->

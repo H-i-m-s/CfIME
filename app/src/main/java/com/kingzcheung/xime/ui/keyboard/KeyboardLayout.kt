@@ -956,6 +956,9 @@ fun KeyboardLayout(
     }
     val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
         .withGeometryScope(layoutGeometryScope)
+    // 键上手写占不占字母键上下滑：「快速上下滑动出角标」开着（默认）不占，字母键快速上下滑照常出角标；
+    // 关掉才是上游规则，手写接管上下滑、拖动要多走 [KEYBOARD_HANDWRITING_CLAIM_KEYS]，角标临时仅长按。
+    val handwritingOccupiesSwipe = keyboardHandwritingOn && !handwritingPrefs.keyboardHandwritingQuickCorner
     CompositionLocalProvider(
         com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides customKeyStyle,
         LocalKeyGapLight provides gapLight,
@@ -971,9 +974,9 @@ fun KeyboardLayout(
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
-        // 手写的上下滑不是一回事：判定只看路程、方向、时间（见 [keyboardHandwriting]），字母键自身的上下滑原封不动。
-        LocalLetterGlide provides (glideEnabled || keyboardHandwritingOn || LocalPenWritesOnKeyboard.current),
-        LocalLetterDragClaimKeys provides (if (keyboardHandwritingOn || LocalPenWritesOnKeyboard.current)
+        // 手写只在关掉「快速上下滑动出角标」时才占上下滑（上游规则）；默认开着时手写不占，字母键自身的上下滑原封不动。
+        LocalLetterGlide provides (glideEnabled || handwritingOccupiesSwipe || LocalPenWritesOnKeyboard.current),
+        LocalLetterDragClaimKeys provides (if (handwritingOccupiesSwipe || LocalPenWritesOnKeyboard.current)
             KEYBOARD_HANDWRITING_CLAIM_KEYS else com.kingzcheung.xime.glide.GlideTracker.MIN_SPAN_KEYS),
         LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
         LocalEnterKeyColors provides KeyboardKeyColors(activePalette?.enter ?: KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),

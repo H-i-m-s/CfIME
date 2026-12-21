@@ -290,6 +290,7 @@ object SetupGuide {
             glideLock = glideLock(keys),
             cornerSymbolInput = keys.keySlides.any(com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER),
             keySlides = keys.keySlides,
+            handwritingQuickCorner = keys.keyboardHandwritingQuickCorner,
             candidateRightKey = SettingsPreferences.candidateRightKey(context),
         )
     }

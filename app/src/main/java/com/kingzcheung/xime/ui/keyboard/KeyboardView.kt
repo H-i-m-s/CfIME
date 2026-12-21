@@ -3342,8 +3342,14 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             CandidateStrokePick.clear()
             if (!candidatePageExpanded) candidateStrokeChars.value = ""
         }
-        // 开关关掉：这一串不再有用；重新打开时也从空白开始。
-        LaunchedEffect(inputPreferences.spaceStrokeFilter) {
+        // 四个笔画开关（笔画输入、空格键笔画筛选、候选页笔画按钮、打拼音时划笔画）任一个变了：
+        // 这一串不再有用；重新打开时也从空白开始。
+        LaunchedEffect(
+            inputPreferences.strokeInput,
+            inputPreferences.spaceStrokeFilter,
+            inputPreferences.auxCodeStroke,
+            inputPreferences.strokeAssistSlideActive,
+        ) {
             candidateStrokeChars.value = ""
             CandidateStrokePick.clear()
         }

@@ -95,8 +95,8 @@ import kotlin.math.roundToInt
  * （26 键 / 九键 / 14 键 / 自定义布局 / 数字 / 符号 / 笔画）。摘自 Cj KeyboardVisualStudioScreen.kt。
  * 共享件（预览键帽、功能键面板、单键几何与皮肤、皮肤与音效格式刷、单键音效面板）在同包 KeyboardWorkspaceParts.kt。
  * 与 Cj 的差异：
- * - 只有 Cf 数据层支持的页签接入：方案自带扩展布局页签（Cj SectionLayoutStudioTab）依赖 Cf 没有的
- *   KeysConfigHelper.ExtraSectionLayout / SectionLayoutSymbols 等，本单不搬，分区屏里保留占位说明；
+ * - 只有 Cf 数据层支持的页签接入：方案自带扩展布局页签（Cj SectionLayoutStudioTab）尚未迁移
+ *   （数据层 KeysConfigHelper.ExtraSectionLayout / SectionLayoutSymbols 已接入），分区屏里保留占位说明；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
  * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation）、中英文角标同步、快捷功能图标

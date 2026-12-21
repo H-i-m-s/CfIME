@@ -1082,6 +1082,8 @@ object KeysConfigHelper {
     private var symbolOverridesK14: Map<String, String> = emptyMap()
     /** 自建双字母布局各自的角标修改，按布局 id。 */
     private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
+    /** 方案自带 / 外部导入合并键 section（乱序17键、17/18键等）各自的角标修改。 */
+    private var symbolOverridesSection: Map<String, Map<String, String>> = emptyMap()
 
     private fun loadXimeConfig(context: Context) {
         try {
@@ -1166,6 +1168,10 @@ object KeysConfigHelper {
                 mergedRowsMap.keys.mapNotNull { section -> parseButtonLayoutYamlText(custom, section)?.let { section to it } }.toMap()
             }.orEmpty()
             _sectionGeometry = parseSectionGeometries(context, mergedRowsMap.keys + listOf("qwerty", "qwerty_en"))
+            symbolOverridesSection = mergedRowsMap
+                .filterKeys { it != InputLayout.MERGED14.id }
+                .mapValues { (sec, rows) -> SectionLayoutSymbols.load(context, sec, rows) }
+                .filterValues { it.isNotEmpty() }
             // 九键/笔画手势（keyboard.t9.keys / keyboard.stroke.keys，custom 键级覆盖）
             _t9GestureConfigs = parseGesturesSection(context, "t9")
             _strokeGestureConfigs = parseGesturesSection(context, "stroke")
@@ -2075,6 +2081,64 @@ object KeysConfigHelper {
         }
     }
 
+    /** 方案自带或外部导入的扩展键盘 section（如乱序17键 qwerty_lxsq17、17键、18键）。 */
+    data class ExtraSectionLayout(
+        val section: String,
+        val displayName: String,
+        val rows: List<List<String>>,
+    )
+
+    /** 列出当前已启用或正在使用的方案绑定到的非标准扩展键盘 section，供主键盘按键设置按需展示与编辑。 */
+    internal fun availableExtraSectionLayouts(context: Context): List<ExtraSectionLayout> {
+        if (_mergedRows.isEmpty()) return emptyList()
+        val activeSchemas = buildSet {
+            add(SettingsPreferences.getCurrentSchema(context))
+            addAll(SchemaManager.getEnabledSchemas(context))
+        }
+        val excluded = CODE_LAYOUT_SECTIONS + setOf(
+            "qwerty",
+            "qwerty_en",
+            "qwerty_cangjie",
+            "qwerty_japanese",
+            "zhuyin",
+            InputLayout.MERGED14.id,
+        ) + LetterLayouts.sectionLayoutIds
+        val sections = linkedSetOf<String>()
+        for (schemaId in activeSchemas) {
+            if (CustomKeyboardLayouts.isCustom(schemaId)) continue
+            val sec = mergedSectionForSchema(schemaId) ?: continue
+            if (sec in excluded || _mergedRows[sec]?.isNotEmpty() != true) continue
+            val resolved = InputProfiles.resolveLayout(sec)
+            if (resolved.kind != LayoutKind.MERGED || resolved.id == InputLayout.MERGED14.id) continue
+            sections += sec
+        }
+        return sections.mapNotNull { sec ->
+            val rows = _mergedRows[sec]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val displayName = InputProfiles.resolveLayout(sec).displayName
+            ExtraSectionLayout(section = sec, displayName = displayName, rows = rows)
+        }
+    }
+
+    internal fun sectionKeyDisplayLabel(section: String, key: String): String =
+        _mergedGestureConfigs[section]?.get(key)?.tap?.label?.takeIf { it.isNotEmpty() } ?: key.uppercase()
+
+    internal fun sectionGeometry(section: String): LetterGeometryOverride? =
+        _sectionGeometry[section]
+
+    internal fun sectionSymbolEditorValues(context: Context, section: String): Map<String, String> {
+        val rows = _mergedRows[section].orEmpty()
+        val keys = SectionLayoutSymbols.keys(rows)
+        val overrides = SectionLayoutSymbols.load(context, section, rows)
+        val configured = _mergedGestureConfigs[section].orEmpty()
+        return buildMap {
+            for (key in keys) {
+                val gesture = MergedKeySymbols.apply(keys, key, configured[key], overrides) ?: continue
+                put("up.$key", gesture.swipeUp?.let { it.value.ifEmpty { it.label } }.orEmpty())
+                put("down.$key", gesture.swipeDown?.let { it.value.ifEmpty { it.label } }.orEmpty())
+            }
+        }
+    }
+
     /**
      * 西班牙、德、法、俄、韩语键盘（[LetterLanguage]）长按字母总是弹出 á ä ß ё ㄲ 这些字母（打这些语言离不开），
      * 不受「长按弹出字母气泡」开关影响；返回长按选中后当作字母打进去的那些字母，其他键盘为空。
@@ -2234,8 +2298,12 @@ object KeysConfigHelper {
                 if (owner !in keys) return config[normalized]
                 // 自建布局的手势表按旧的位置填过 swipe，不算用户写的；内置 14/17/18 键只认 xime.custom.yaml 写的。
                 val configured = config[owner]?.let { if (custom != null) it.copy(swipeUp = null, swipeDown = null) else it }
-                // 14 键和自建布局在符号设置页改的；17/18 键没有设置页。
-                val overrides = if (fourteen) symbolOverridesK14 else custom?.let { symbolOverridesCustom[it.id] }.orEmpty()
+                // 14 键、自建布局与导入/方案自带扩展 section（乱序17键、17/18键等）均支持各自独立的符号覆盖。
+                val overrides = when {
+                    fourteen -> symbolOverridesK14
+                    custom != null -> symbolOverridesCustom[custom.id].orEmpty()
+                    else -> _activeMergedSection?.let { symbolOverridesSection[it] }.orEmpty()
+                }
                 val symbols = MergedKeySymbols.apply(keys, owner, configured, overrides)
                 if (owner == normalized) symbols
                 else (config[normalized] ?: KeyGestureConfig()).copy(swipeUp = symbols?.swipeUp, swipeDown = symbols?.swipeDown)

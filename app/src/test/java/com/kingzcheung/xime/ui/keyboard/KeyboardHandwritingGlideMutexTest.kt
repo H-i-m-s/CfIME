@@ -86,44 +86,48 @@ class KeyboardHandwritingGlideMutexTest {
 
     /** 九键那个开关管的是九键滑行，键盘手写在九键上不存在：开它不该关掉键盘手写，反之也一样。 */
     @Test fun nineKeyGlideDoesNotTouchKeyboardHandwriting() {
-        store(KeyboardInputPreferences().withKeyboardHandwriting(true))
+        store(KeyboardInputPreferences().withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING))
         store(now().withT9GlideTyping(true))
         assertTrue(now().t9GlideTyping)
-        assertTrue(now().keyboardHandwriting)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
         // 九键菜单里那个开关也一样（走 flipGesture，不走 shared 函数以外的路）。
         ToolbarButton.GLIDE.flipGesture(app, nine = true)
         assertFalse(now().t9GlideTyping)
-        assertTrue(now().keyboardHandwriting)
-        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app)
-        assertFalse(now().keyboardHandwriting)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app, chinese = true, keyboard = SlideKeyboard.CHINESE_LETTERS)
+        assertFalse(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
         assertFalse(now().t9GlideTyping)
     }
 
-    /** 工具栏、菜单上的开关和设置页改的是同一条规则：按键盘各算各的，同一键盘冲突的让位。 */
+    /** 工具栏、菜单上的开关按当前键盘各算各的，同一键盘上冲突的让位，别的键盘不受影响。 */
     @Test fun toolbarTogglesFollowTheSameRule() {
         bothGlidesOn()
-        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app)
-        assertTrue(now().keyboardHandwriting)
-        assertFalse(now().glideTyping)
+        ToolbarButton.KEYBOARD_HANDWRITING.flipGesture(app, chinese = true, keyboard = SlideKeyboard.CHINESE_LETTERS)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
         assertFalse(now().chineseGlideTyping)
-
-        // 英文键盘的滑行和中文键盘的手写分属两套键盘规则，互不影响。
-        ToolbarButton.GLIDE.flipGesture(app)
+        // 英文键盘的滑行和中文 26 键的手写分属两套键盘规则，开中文手写不清英文滑行。
         assertTrue(now().glideTyping)
-        assertTrue(now().keyboardHandwriting)
+        assertTrue(KeySlide.GLIDE in now().keySlides.otherLetters)
+
+        ToolbarButton.GLIDE.flipGesture(app, keyboard = SlideKeyboard.OTHER_LETTERS)
+        assertFalse(now().glideTyping)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
+        ToolbarButton.GLIDE.flipGesture(app, keyboard = SlideKeyboard.OTHER_LETTERS)
+        assertTrue(now().glideTyping)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
 
         // 中文 26 键上的「滑行输入」和手写抢同一个键盘的拖动，同一键盘上滑行顶掉手写。
-        store(now().withKeyboardHandwriting(true))
-        ToolbarButton.GLIDE.flipGesture(app, chinese = true)
+        ToolbarButton.GLIDE.flipGesture(app, chinese = true, keyboard = SlideKeyboard.CHINESE_LETTERS)
         assertTrue(now().chineseGlideTyping)
         assertFalse(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
         assertTrue(KeySlide.GLIDE in now().keySlides.chineseLetters)
+        assertTrue(now().glideTyping)
 
         // 九键上的「滑行输入」不动 26 键手写。
-        store(now().withKeyboardHandwriting(true))
-        ToolbarButton.GLIDE.flipGesture(app, nine = true)
+        store(now().withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING))
+        ToolbarButton.GLIDE.flipGesture(app, nine = true, keyboard = SlideKeyboard.T9)
         assertTrue(now().t9GlideTyping)
-        assertTrue(now().keyboardHandwriting)
+        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
     }
 
     /** 旧版本、备份恢复留下的「两个都开」：保存时同一键盘上手写优先（中文 26 键让给手写），英文键盘的滑行不受影响。 */

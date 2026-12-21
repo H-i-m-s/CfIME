@@ -2,24 +2,48 @@ package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.keyboard.QuickActionLayout
 import com.kingzcheung.xime.keyboard.ToolbarButton
+import com.kingzcheung.xime.settings.EngineProfile
+import com.kingzcheung.xime.settings.InputLanguage
+import com.kingzcheung.xime.settings.InputLayout
+import com.kingzcheung.xime.settings.InputProfile
+import com.kingzcheung.xime.settings.InputScheme
 import com.kingzcheung.xime.settings.LayoutKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 布局手势开关是普通入口：可排列；只在适用的布局出现，状态取自当前设置。 */
+/** 布局手势开关是普通入口：可排列；只在适用的语言布局出现，状态取自当前设置。 */
 class LayoutGestureMenuItemsTest {
     private val prefs = KeyboardInputPreferences(gesture = InputGesturePrefs(t9FlickLetters = true, fourteenLetterSwipe = false, kanaDirectionHints = true, flickDirectionDisc = false), glide = GlidePrefs(glideTyping = true))
 
-    private fun shown(kind: LayoutKind) = ToolbarButton.LAYOUT_GESTURES.filter { it.appliesTo(kind) }
+    private fun profile(
+        language: InputLanguage = InputLanguage.CHINESE,
+        kind: LayoutKind = LayoutKind.ALPHABETIC,
+        scheme: InputScheme = InputScheme.PINYIN,
+    ): InputProfile {
+        val layout = when (kind) {
+            LayoutKind.ALPHABETIC -> InputLayout.QWERTY
+            LayoutKind.T9 -> InputLayout.T9
+            LayoutKind.MERGED -> InputLayout.MERGED14
+            LayoutKind.KANA_KEYPAD -> InputLayout.KANA
+            LayoutKind.STROKE_KEYPAD -> InputLayout.STROKE
+            LayoutKind.HANDWRITING -> InputLayout.HANDWRITING
+            LayoutKind.NUMBER -> InputLayout.NUMBER
+            LayoutKind.ZHUYIN -> InputLayout.ZHUYIN
+        }
+        return InputProfile(language, scheme, layout, EngineProfile.Rime("test"))
+    }
+
+    private fun shown(profile: InputProfile) = ToolbarButton.LAYOUT_GESTURES.filter { it.appliesTo(profile) }
 
     @Test fun eachLayoutShowsOnlyItsOwnToggles() {
-        assertEquals(listOf(ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FLICK_DISC), shown(LayoutKind.T9))
-        assertEquals(listOf(ToolbarButton.FOURTEEN_SWIPE, ToolbarButton.FLICK_DISC), shown(LayoutKind.MERGED))
-        assertEquals(listOf(ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC), shown(LayoutKind.KANA_KEYPAD))
-        assertEquals(listOf(ToolbarButton.GLIDE), shown(LayoutKind.ALPHABETIC))
+        assertEquals(listOf(ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FLICK_DISC), shown(profile(kind = LayoutKind.T9)))
+        assertEquals(listOf(ToolbarButton.FOURTEEN_SWIPE, ToolbarButton.FLICK_DISC), shown(profile(kind = LayoutKind.MERGED)))
+        assertEquals(listOf(ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC), shown(profile(language = InputLanguage.JAPANESE, kind = LayoutKind.KANA_KEYPAD, scheme = InputScheme.KANA)))
+        assertEquals(listOf(ToolbarButton.GLIDE), shown(profile(kind = LayoutKind.ALPHABETIC)))
         for (kind in listOf(LayoutKind.HANDWRITING, LayoutKind.NUMBER, LayoutKind.STROKE_KEYPAD))
-            assertTrue(shown(kind).isEmpty())
+            assertTrue(shown(profile(kind = kind)).isEmpty())
     }
 
     @Test fun stateFollowsSettings() {
@@ -61,22 +85,44 @@ class LayoutGestureMenuItemsTest {
     }
 
     /**
-     * 用户 11-28：「键盘手写」是布局手势组里的普通开关，与滑行输入同组；只在 26 键出现，
-     * 九键、14 键、注音、假名、数字、笔画上没有它（键盘手写在这些布局本来就不生效），默认也不进菜单。
+     * 用户 11-28：「键盘手写」是布局手势组里的普通开关，与滑行输入同组；
+     * 只在中文 26 键和中文合并键（14/17 键）出现，英文/其他语言及其他布局没有它；默认不进菜单。
      */
-    @Test fun keyboardHandwritingIsAGestureToggleOnLetterLayoutsOnlyAndNotInTheDefaultMenu() {
+    @Test fun keyboardHandwritingIsAGestureToggleOnChineseLetterAndMergedLayoutsOnlyAndNotInTheDefaultMenu() {
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.LAYOUT_GESTURE_GROUP)
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.TOGGLES)
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.CUSTOMIZABLE)
         assertEquals("keyboard_handwriting", ToolbarButton.KEYBOARD_HANDWRITING.id)
-        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(LayoutKind.ALPHABETIC))
-        for (kind in LayoutKind.entries - LayoutKind.ALPHABETIC)
-            assertEquals(kind.name, false, ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(kind))
-        // 存储键就是它自己的偏好键；状态取自偏好里的键盘手写开关。
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(profile(kind = LayoutKind.ALPHABETIC)))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(profile(kind = LayoutKind.MERGED)))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(
+            InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN, InputLayout.MERGED17, EngineProfile.Rime("test"))))
+        assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(profile(language = InputLanguage.ENGLISH)))
+        assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(profile(language = InputLanguage.JAPANESE)))
+        for (kind in LayoutKind.entries - setOf(LayoutKind.ALPHABETIC, LayoutKind.MERGED)) {
+            val p = profile(kind = kind, scheme = if (kind == LayoutKind.KANA_KEYPAD) InputScheme.KANA else InputScheme.PINYIN)
+            assertFalse(kind.name, ToolbarButton.KEYBOARD_HANDWRITING.appliesTo(p))
+        }
+        // 存储键就是它自己的偏好键；状态取自当前键盘的选择，不再看任意键盘的旧开关。
         assertEquals(listOf(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY), ToolbarButton.KEYBOARD_HANDWRITING.gestureKeys())
-        assertEquals(false, ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs))
-        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs.copy(handwriting = prefs.handwriting.copy(keyboardHandwriting = true), glide = prefs.glide.copy(glideTyping = false))))
+        assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(prefs))
+        val chineseHandwriting = prefs.copy(gesture = prefs.gesture.copy(
+            keySlides = KeySlides().with(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING)))
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(chineseHandwriting, keyboard = SlideKeyboard.CHINESE_LETTERS))
+        assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(chineseHandwriting, keyboard = SlideKeyboard.MERGED))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in QuickActionLayout.defaultMenu(emptyList()))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in ToolbarButton.DEFAULT_VISIBLE.map { it.id })
+    }
+
+    /** 笔画输入只在中文 26 键与九键出现；英文 26、合并键 14/17 与其他语言不出现。 */
+    @Test fun strokeInputAppliesToChinese26AndNineOnly() {
+        assertTrue(ToolbarButton.STROKE_INPUT.appliesTo(profile(kind = LayoutKind.ALPHABETIC)))
+        assertTrue(ToolbarButton.STROKE_INPUT.appliesTo(profile(kind = LayoutKind.T9)))
+        assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(kind = LayoutKind.MERGED)))
+        assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(
+            InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN, InputLayout.MERGED17, EngineProfile.Rime("test"))))
+        assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.ENGLISH)))
+        assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.JAPANESE, kind = LayoutKind.T9)))
+        assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.ENGLISH, kind = LayoutKind.T9)))
     }
 }

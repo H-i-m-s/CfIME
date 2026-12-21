@@ -424,12 +424,7 @@ fun KeyboardLayout(
     val currentOnGestureActionState = rememberUpdatedState<(GestureAction, String) -> Unit> { action, value ->
         when (action) {
             GestureAction.SWITCH_ROUTE -> {
-                val overlayRoute = when (value) {
-                    "emoji" -> OverlayRoute.Emoji
-                    "symbol" -> OverlayRoute.Symbol
-                    else -> null
-                }
-                overlayRoute?.let { viewModel.showOverlay(it) }
+                com.kingzcheung.xime.keyboard.switchRouteOverlay(value)?.let { viewModel.showOverlay(it) }
             }
             GestureAction.TOGGLE_ASCII -> {
                 FileLogger.i("XimeKeyboard", "earth key toggle_ascii tapped, ui ascii=${uiState.isAsciiMode}")

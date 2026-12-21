@@ -48,3 +48,11 @@ sealed interface OverlayRoute {
     /** 本地皮肤保存位快速切换面板（工具栏 / 菜单的「皮肤」按钮打开）。 */
     data object SkinPicker : OverlayRoute
 }
+
+/** 手势配置 `switch_route: <value>` 到覆盖面板路由：26/14 键与九键/笔画共用一份映射。 */
+fun switchRouteOverlay(value: String): OverlayRoute? = when (value) {
+    "emoji" -> OverlayRoute.Emoji
+    "symbol" -> OverlayRoute.Symbol
+    "clipboard" -> OverlayRoute.Clipboard(0)
+    else -> null
+}

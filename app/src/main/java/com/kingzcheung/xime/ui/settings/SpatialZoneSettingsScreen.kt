@@ -2154,21 +2154,28 @@ private fun SoundHapticVisualTabBody(
                 ) { vm.setHapticOnKeyUp(it) }
             }
             if (uiState.hapticMode == "enabled") {
-                StudioSliderRow(
-                    title = "按键振动时长",
-                    valueLabel = if (uiState.pressDuration == 0) "系统默认" else "${uiState.pressDuration} ms",
-                    value = uiState.pressDuration.toFloat().coerceIn(0f, 100f),
-                    valueRange = 0f..100f,
-                    steps = 19,
-                ) { vm.setPressDuration(it.roundToInt()) }
-                StudioSliderRow(
-                    title = "长按振动时长",
-                    valueLabel = if (uiState.longPressDuration == 0) "系统默认" else "${uiState.longPressDuration} ms",
-                    value = uiState.longPressDuration.toFloat().coerceIn(0f, 100f),
-                    valueRange = 0f..100f,
-                    steps = 19,
-                ) { vm.setLongPressDuration(it.roundToInt()) }
-                if (uiState.hasAmplitudeControl || uiState.hapticPrimitives) {
+                val tune = uiState.hapticTune
+                // 厂商通道接管后，触感长短由厂商自己的波形决定，再叠用户设的毫秒数会变成嗡嗡声，
+                // 所以厂商通道走档位/振幅控件，普通机型走合成强度滑条；显隐与旧按键效果页一致。
+                if (tune is com.kingzcheung.xime.platform.HapticTune.Stepped && tune.levels >= 2) {
+                    val levels = tune.levels
+                    val pressLevel = uiState.pressLevel.coerceIn(1, levels)
+                    val longPressLevel = uiState.longPressLevel.coerceIn(1, levels)
+                    StudioSliderRow(
+                        title = "按键振动档位",
+                        valueLabel = "第 $pressLevel 档",
+                        value = pressLevel.toFloat(),
+                        valueRange = 1f..levels.toFloat(),
+                        steps = levels - 2,
+                    ) { vm.setPressLevel(it.roundToInt().coerceIn(1, levels)) }
+                    StudioSliderRow(
+                        title = "长按振动档位",
+                        valueLabel = "第 $longPressLevel 档",
+                        value = longPressLevel.toFloat(),
+                        valueRange = 1f..levels.toFloat(),
+                        steps = levels - 2,
+                    ) { vm.setLongPressLevel(it.roundToInt().coerceIn(1, levels)) }
+                } else if (tune == com.kingzcheung.xime.platform.HapticTune.Continuous) {
                     StudioSliderRow(
                         title = "按键振动振幅",
                         valueLabel = if (uiState.pressAmplitude == 0) "系统默认" else "${uiState.pressAmplitude}",
@@ -2183,17 +2190,56 @@ private fun SoundHapticVisualTabBody(
                         valueRange = 0f..255f,
                         steps = 50,
                     ) { vm.setLongPressAmplitude(it.roundToInt()) }
-                }
-                if (uiState.pressDuration != 0 || uiState.longPressDuration != 0 ||
-                    uiState.pressAmplitude != 0 || uiState.longPressAmplitude != 0
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = {
-                            vm.setPressDuration(0)
-                            vm.setLongPressDuration(0)
-                            vm.setPressAmplitude(0)
-                            vm.setLongPressAmplitude(0)
-                        }) { Text("恢复系统默认振动") }
+                    Text(
+                        text = "设为 0 时用默认强度",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (tune == null) {
+                    // 合成两条强度滑条：每档同时定好时长和振幅，机器认哪个用哪个；拖到哪档就按那档振一下。
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    val feedback = remember {
+                        com.kingzcheung.xime.service.FeedbackManager(context.applicationContext).also { it.initialize() }
+                    }
+                    DisposableEffect(feedback) { onDispose { feedback.release() } }
+                    @Composable
+                    fun StrengthRow(title: String, detail: String, longPress: Boolean,
+                        duration: Int, amplitude: Int, tag: String, save: (Int, Int) -> Unit) {
+                        val level = com.kingzcheung.xime.settings.VibrationStrength.levelOf(
+                            duration, amplitude, uiState.hapticPrimitives)
+                        SettingsChoiceRow(title, detail) {
+                            SettingsStepSlider(com.kingzcheung.xime.settings.VibrationStrength.LEVELS.toList(), level,
+                                label = com.kingzcheung.xime.settings.VibrationStrength::label, default = 0,
+                                tag = tag, onChange = { next ->
+                                    if (next != level) {
+                                        val (d, a) = com.kingzcheung.xime.settings.VibrationStrength.values(next,
+                                            uiState.hapticPrimitives, uiState.hasAmplitudeControl)
+                                        save(d, a)
+                                        // 每换一档振一下，手上感觉到就是键盘里的样子。
+                                        view.post { feedback.hapticFeedback(view, longPress = longPress) }
+                                    }
+                                }, onCommit = {})
+                        }
+                    }
+                    StrengthRow("点按振动", "打字时每个键的振动", false, uiState.pressDuration,
+                        uiState.pressAmplitude, "vibration-press-strength") { d, a ->
+                        vm.setPressDuration(d); vm.setPressAmplitude(a)
+                    }
+                    StrengthRow("长按振动", "长按出符号、连删时的振动", true, uiState.longPressDuration,
+                        uiState.longPressAmplitude, "vibration-long-press-strength") { d, a ->
+                        vm.setLongPressDuration(d); vm.setLongPressAmplitude(a)
+                    }
+                    val tuneNote: String? = when {
+                        uiState.hapticPrimitives -> "设为 0 时用默认强度"
+                        uiState.hasAmplitudeControl -> "设为 0 时用系统默认振动"
+                        else -> null
+                    }
+                    if (tuneNote != null) {
+                        Text(
+                            text = tuneNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

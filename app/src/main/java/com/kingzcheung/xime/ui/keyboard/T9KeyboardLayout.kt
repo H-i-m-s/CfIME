@@ -774,7 +774,7 @@ private fun RowScope.T9LeftColumn(
                 .weight(if (leftModeHidden) 1f else NineGridFrame.SIDE_PANEL_ROWS)
                 .padding(scaledKeyVisualPadding())
                 // 键缝动效：左边这块面板不是键，按它不画；登记位置是为了线能绕着它走、半透明时光不从它底下透出来。
-                .then(keyGapLightSource(GapLightKind.NONE))
+                .then(keyGapLightSource(GapLightKind.NONE, gamepad = false))
                 .then(if (railBorderless) Modifier else candidateShadowModifier)
                 .clip(com.kingzcheung.xime.ui.theme.keyCapShape(railCorner))
                 .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
@@ -805,7 +805,7 @@ private fun RowScope.T9LeftColumn(
                 ?: remember(configVersion, fullWidth) { SideSymbolTarget.T9.defaults(fullWidth) }
             val displayItems: List<String> = if (showCandidates) {
                 // 相近读音不再加 ≈，改下划线和浅色（T9CandidateItem.approximate，用户 11-13）。
-                currentFirstOptions.map { it.pinyin }
+                currentFirstOptions.map { it.label }
             } else {
                 t9SideSymbols
             }
@@ -826,6 +826,7 @@ private fun RowScope.T9LeftColumn(
             LazyColumn(
                 state = railState,
                 modifier = Modifier.fillMaxSize().testTag("t9-pinyin-options")
+                    .gamepadScrollRegion(railState, horizontal = false)
                     .railScrollIndicator(railState, railTextColor.copy(alpha = 0.35f)),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
@@ -923,7 +924,7 @@ private fun RowScope.T9CenterColumn(
                 digit = "1", letters = "分词", flickDigitLongPress = true,
                 ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter('1'),
                 onSwipeStateChange = onSwipeStateChange,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("1") && callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1") },
+                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("1") && callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1", callbacks.onT9CommitIdleOne) },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
                 modifier = Modifier.weight(1f),
                 onPress = { onKeyPressDown?.invoke("1") },
@@ -1040,7 +1041,7 @@ private fun RowScope.T9CenterColumn(
             val centerCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
             val languageHidden = centerCustomStyle.isKeyHidden("language")
             val centerModeSlot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[1]
-            val centerModeHidden = if (centerModeSlot == 1) centerCustomStyle.isKeyHidden("symbol")
+            val centerModeHidden = LocalT9SplitHalf.current || if (centerModeSlot == 1) centerCustomStyle.isKeyHidden("symbol")
                 else centerCustomStyle.isKeyHidden("number")
             val spaceBonusWeight = (if (centerModeHidden) NineGridFrame.BOTTOM_MODE else 0f) +
                 (if (languageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
@@ -1543,13 +1544,14 @@ internal fun T9CandidateItem(
     /** 同一栏的全部读音，整栏按最宽的一个用同一个字号（见 [FittedRailText]）。 */
     fitTo: List<String> = emptyList(),
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
     val currentOnRelease by rememberUpdatedState(keyReleaseOrShared(null, onPress != null))
     BoxWithConstraints(
-        modifier = modifier
+        modifier = modifier.then(gamepadTarget(GamepadTargetKind.RAIL))
             .fillMaxWidth()
             .background(if (isPressed) frostedKeyColor(
                 backgroundColor, textColor, LocalKeyboardInputPreferences.current.frostedGlass,
@@ -1557,10 +1559,10 @@ internal fun T9CandidateItem(
             ) else Color.Transparent)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    isPressed = true
+                    keyDown = true
                     currentOnPress?.invoke()
                     tryAwaitRelease()
-                    isPressed = false
+                    keyDown = false
                     currentOnRelease?.invoke()
                 }, onTap = { currentOnClick() })
             },
@@ -1783,7 +1785,8 @@ internal fun ResetKey(
     shadowShapeRadius: Dp = 8.dp,
     compactMode: Boolean = false,
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    var keyDown by remember { mutableStateOf(false) }
+    val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPress by rememberUpdatedState(onPress)
     // 和字母键一样松手也给「按键抬起震动」（用户 11-23：九键抬起震动无效）。
@@ -1834,10 +1837,10 @@ internal fun ResetKey(
             .fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    isPressed = true
+                    keyDown = true
                     currentOnPress?.invoke()
                     tryAwaitRelease()
-                    isPressed = false
+                    keyDown = false
                     currentOnRelease?.invoke()
                 }, onTap = { currentOnClick() })
             }

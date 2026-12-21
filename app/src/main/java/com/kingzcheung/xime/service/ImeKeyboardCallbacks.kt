@@ -322,6 +322,11 @@ private fun rememberT9Callbacks(
         T9Callbacks(
             // 九键的左侧上下文与 26 键、双拼、14 键共用同一份读取条件，见 readCompositionLeftContext。
             t9LeftContext = { service.readCompositionLeftContext() },
+            onT9CommitIdleOne = {
+                commitIdleT9One(service.t9PartialSegments.isNotEmpty(), service.rimeEngine::queuedT9IsIdle) {
+                    service.textCommit.literalSubmission(it)?.invoke()
+                }
+            },
             t9GlideComposition = {
                 // 九键的 inputText 是回显的拼音，数字要看引擎原始输入；组合已清空时不用上一次的。
                 if (service.t9PartialSegments.isNotEmpty() || service.candidateState.value.inputText.isEmpty()) ""
@@ -403,6 +408,10 @@ private fun rememberCandidateCallbacks(
         CandidateCallbacks(
             onCandidateSelect = { index ->
                 service.keyRouter.selectCandidate(index)
+            },
+            updatedTapIndex = { snapshot, index, global ->
+                snapshot.updatedTapIndex(service.candidateState.value, index, global,
+                    service.rimeEngine.refinedRevision(snapshot.engineRevision))
             },
             onNextCandidate = service.keyRouter::highlightNextCandidate,
             onPreviousCandidate = service.keyRouter::highlightPreviousCandidate,
@@ -1012,3 +1021,11 @@ private fun spaceCursorSelecting(service: XimeInputMethodService): Boolean =
 /** 数字面板上的 . / 是数字和运算符，不当方案编码键（#87）。 */
 private fun numberPanelShown(service: XimeInputMethodService): Boolean =
     service.keyboardViewModel.keyboardState.value is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
+
+/** 在当前按键事务中执行。已选片段、余码和未完成的拼音都要保留原分词行为。 */
+internal suspend fun commitIdleT9One(hasPartial: Boolean, engineIdle: () -> Boolean,
+    commit: suspend (String) -> Unit): Boolean {
+    if (hasPartial || !engineIdle()) return false
+    commit("1")
+    return true
+}

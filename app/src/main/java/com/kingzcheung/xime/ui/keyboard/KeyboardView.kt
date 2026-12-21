@@ -805,6 +805,28 @@ private fun KeyboardCandidateBar(
     SideEffect {
         CandidateStrokePick.publish(strokeFirstPick, strokeAssociationFilter?.firstOrNull(), cs.engineRevision)
     }
+    // 笔画筛选后按空格：上屏筛出来的第一个（所见首选），不是引擎原来的首选（#991：hc 首选「号」，
+    // 筛横折后首选「好」，空格却上了「号」）。和点栏里第一个候选走同一条换算；筛完首选本来就是原首选时照旧走空格自己的路。
+    val strokeSpaceGlobal = !showHandwritingCandidates && expandedDataMode && !cs.showsCalculator
+    val strokeSpaceOriginal = when {
+        !strokeActive || sentenceEdit != null || showHandwritingCandidates || liveGlide != null || englishGlide != null -> null
+        strokeSpaceGlobal -> railExpanded.firstOrNull()?.first
+        else -> strokeBarFilter?.firstOrNull()?.takeIf { it != 0 }
+    }
+    SideEffect {
+        callbacks.onStrokeFilterSpace = strokeSpaceOriginal?.let { original ->
+            {
+                val selected = if (callbacks.isCandidateSnapshotCurrent(cs)) original
+                    else callbacks.updatedTapIndex(cs, original, strokeSpaceGlobal)
+                if (selected == null) false
+                else if (strokeSpaceGlobal) {
+                    callbacks.onGlobalCandidateSelect?.let { closePreeditEditor(); sources.clearCandidateStroke(); it(selected); true } ?: false
+                } else {
+                    closePreeditEditor(); sources.clearCandidateStroke(); callbacks.onCandidateSelect(selected); true
+                }
+            }
+        }
+    }
     // 进入改局部（长按拖选打开、改词时直接拖另一段重选、九键长按换同字共用）：从这一段原来的字和编码开始。
     fun beginSentenceEdit(owner: com.kingzcheung.xime.service.SentenceEditSession) {
         closePreeditEditor()
@@ -1172,21 +1194,19 @@ private fun KeyboardCandidateBar(
                     return@select
                 }
                 if (liveGlide != null || englishGlide != null) return@select
-                if (!showHandwritingCandidates && !callbacks.isCandidateSnapshotCurrent(cs)) return@select
+                val global = !showHandwritingCandidates && expandedDataMode && !cs.showsCalculator
+                // 单字/笔画筛选后的栏内位置要先还原成所见列表的全局或原页位置，再核对这一个词。
+                val original = if (global) railExpanded.getOrNull(index)?.first ?: return@select
+                    else strokeBarFilter?.getOrNull(index) ?: index
+                val selected = if (showHandwritingCandidates || callbacks.isCandidateSnapshotCurrent(cs)) original
+                    else callbacks.updatedTapIndex(cs, original, global) ?: return@select
                 closePreeditEditor()
                 if (showHandwritingCandidates && index in handwritingCandidates.indices) {
                     selectHandwriting(index)
-                } else if (expandedDataMode && !cs.showsCalculator) {
-                    // 展开态候选栏数据源=全量列表（筛选态为其单字子列表）：
-                    // 位置索引经 railExpanded 换算全局索引再走全局链路
-                    val globalIndex = railExpanded.getOrNull(index)?.first
-                    if (globalIndex != null) {
-                        callbacks.onGlobalCandidateSelect?.invoke(globalIndex)
-                    }
+                } else if (global) {
+                    callbacks.onGlobalCandidateSelect?.invoke(selected)
                 } else {
-                    // 笔画筛过之后位置≠引擎索引：和展开态 railExpanded 一样，先换算回去再走原链路，
-                    // 上面那条 isCandidateSnapshotCurrent 照旧管着这一批候选是不是还在。
-                    callbacks.onCandidateSelect(strokeBarFilter?.getOrNull(index) ?: index)
+                    callbacks.onCandidateSelect(selected)
                 }
             },
             onCandidateStripScrolled = {
@@ -6329,9 +6349,10 @@ private fun ExpandedCandidatePage(
                     return@CandidatePageCallbacks
                 }
                 if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
-                if (!callbacks.isCandidateSnapshotCurrent(cs)) return@CandidatePageCallbacks
+                val selected = if (callbacks.isCandidateSnapshotCurrent(cs)) entry.globalIndex
+                    else callbacks.updatedTapIndex(cs, entry.globalIndex, true) ?: return@CandidatePageCallbacks
                 // entry.globalIndex 即跨页全局索引（引擎侧 select_candidate）
-                callbacks.onGlobalCandidateSelect?.invoke(entry.globalIndex)
+                callbacks.onGlobalCandidateSelect?.invoke(selected)
             },
             onCandidateLongPress = { entry ->
                 if (sentenceEdit != null) return@CandidatePageCallbacks

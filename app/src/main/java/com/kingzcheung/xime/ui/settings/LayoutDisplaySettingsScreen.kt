@@ -1355,6 +1355,11 @@ private fun BottomLiftStripSettings(
             onLeftBounds = { bubble.leftBounds = it },
             onRightBounds = { bubble.rightBounds = it },
         )
+        Text(
+            "点两枚圆可以更换左右按钮的功能",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         BottomLiftSidePaddingSlider(sidePadding, onSidePaddingChange, onSidePaddingCommit)
     }
     val side = bubble.openSide

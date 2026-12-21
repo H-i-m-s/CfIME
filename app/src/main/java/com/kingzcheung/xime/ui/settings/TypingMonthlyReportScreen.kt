@@ -155,7 +155,7 @@ fun TypingMonthlyReportScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                title = { Text("打字月报", modifier = Modifier.settingsSearchTitleAnchor("打字月报")) },
+                title = { Text("打字月报", modifier = Modifier.settingsSearchAnchor("打字月报")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")

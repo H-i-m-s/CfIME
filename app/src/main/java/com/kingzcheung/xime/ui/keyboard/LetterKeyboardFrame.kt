@@ -76,6 +76,43 @@ internal fun fourteenHomeRowLastKeyToEdge(fourteenKey: Boolean, homeRow: List<St
 internal fun fourteenHomeRowInsets(fourteenKey: Boolean, evenMerged: Boolean, start: Float, end: Float): Pair<Float, Float> =
     if (fourteenKey && evenMerged) ((start + end) / 2f).let { it to it } else start to end
 
+internal data class Row2GapLayout(
+    val startInsetDp: Float,
+    val endInsetDp: Float,
+    val extendFirstKeyToEdge: Boolean,
+    val extendLastKeyToEdge: Boolean,
+)
+
+/**
+ * 判断第二排是否符合「9 个单字母键且无手动改宽」的标准 26 键中排形态。
+ * 用于自定义布局决定未覆写时是否回退全局 26 键留白模式，避免含合并键或改过宽度的布局被波及。
+ */
+internal fun isStandardNineKeyRow1(
+    row1: List<String>,
+    spans: List<Float>? = null,
+    customWidths: Map<String, Float> = emptyMap(),
+): Boolean = row1.size == 9 &&
+    row1.all { it.length == 1 } &&
+    (spans == null || (spans.size == row1.size && spans.all { it == 1f })) &&
+    row1.all { key -> (customWidths[key] ?: 1f) == 1f }
+
+/**
+ * 统一解析第二排左右留白与首尾延伸行为（实盘 KeyboardLayout、语音 DummyRow、设置页预览共用）。
+ */
+internal fun resolveRow2GapLayout(
+    leftMode: String,
+    rightMode: String,
+    rawStartInsetDp: Float,
+    rawEndInsetDp: Float,
+    defaultExtendLastKeyToEdge: Boolean = false,
+): Row2GapLayout = Row2GapLayout(
+    startInsetDp = if (leftMode == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawStartInsetDp,
+    endInsetDp = if (rightMode == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW) 0f else rawEndInsetDp,
+    extendFirstKeyToEdge = leftMode == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+    extendLastKeyToEdge = rightMode == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR ||
+        (rightMode == com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW2_GAP_KEEP && defaultExtendLastKeyToEdge),
+)
+
 /** 当前键盘是否按「合并键均匀排布」分键宽：自建/内置字母排列和 14 键生效，分体键盘照旧严格对齐。 */
 internal val LocalEvenMergedKeys = staticCompositionLocalOf { false }
 

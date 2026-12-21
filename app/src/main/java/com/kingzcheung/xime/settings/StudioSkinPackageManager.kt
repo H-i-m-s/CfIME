@@ -13,6 +13,7 @@ import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import com.kingzcheung.xime.ui.theme.LiquidGlassStrength
 import com.kingzcheung.xime.ui.theme.VisualStyle
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -256,17 +257,24 @@ data class SkinPackageAppearance(
             )
         }
 
-        fun captureCurrent(context: Context): SkinPackageAppearance {
+        fun captureCurrent(
+            context: Context,
+            requireCompleteCustomBg: Boolean = false,
+        ): SkinPackageAppearance {
             val profiles = FrostedGlassPreferences.readProfiles(context)
             val input = KeyboardInputPreferences.read(context)
             val currentThemeId = SettingsPreferences.getKeyboardTheme(context)
             val isCustomBgActive = currentThemeId == CustomImageTheme.ID
             val mainSrc = if (isCustomBgActive) CustomImageTheme.imageSource(context) else null
-            val mainBgFile = mainSrc?.let { CustomImageTheme.resolveFile(context, it) }
+            val rawMainBgFile = mainSrc?.let { CustomImageTheme.resolveFile(context, it) }
+            val mainBgFile = rawMainBgFile
                 ?.takeIf {
                     it.length() <= StudioSkinPackageManager.MAX_PACKAGE_ANIMATED_BG_BYTES ||
                         !StudioSkinPackageManager.isAnimatedImageFile(it)
                 }
+            if (requireCompleteCustomBg && isCustomBgActive && rawMainBgFile != null && mainBgFile == null) {
+                throw IllegalArgumentException("当前动态背景超过皮肤包 16 MB 上限，无法完整备份，已中止操作")
+            }
             val effectiveThemeId = if (isCustomBgActive && mainBgFile == null) {
                 CustomImageTheme.baseFor(context, currentThemeId)
             } else currentThemeId
@@ -476,11 +484,14 @@ data class SkinImportPreview(
     val keySoundPackFile: File? = null,
     val keySoundPackName: String? = null,
     val manifestHasStyle: Boolean? = null,
+    val manifestHasVoicePadSkin: Boolean? = null,
 ) {
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
             style.row2LeftGapMode != null || style.row2RightGapMode != null ||
-            style.upCornerAlign != null || style.downCornerAlign != null
+            style.scopedRow2Gaps.isNotEmpty() ||
+            style.upCornerAlign != null || style.downCornerAlign != null ||
+            style.upCornerVisibility.isNotEmpty() || style.downCornerVisibility.isNotEmpty()
     val hasVoicePadSkin: Boolean
         get() = voicePadSkin != null && !voicePadSkin.isEmpty
     val hasKeySounds: Boolean
@@ -489,10 +500,13 @@ data class SkinImportPreview(
         get() = !style.lightPalette.isEmpty || !style.darkPalette.isEmpty ||
             style.lightSkins.isNotEmpty() || style.darkSkins.isNotEmpty() ||
             !style.skinImages.isEmpty || style.stickers.isNotEmpty() || style.transparentKeys ||
+            style.keyShadowEnabled != null ||
             style.shareLightDarkSkin ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || !style.showSpaceIcon ||
-            !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon || hasVoicePadSkin
+            !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon ||
+            !style.customSymbolLabel.isNullOrEmpty() || !style.customNumberLabel.isNullOrEmpty() ||
+            hasVoicePadSkin
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
@@ -513,11 +527,14 @@ data class SkinImportOptions(
     val preserveLocalKeyHabits: Boolean = true,
     /** 为 null 时导入包内全部自定义布局；非空时按索引勾选子集。 */
     val selectedLayoutIndices: Set<Int>? = null,
+    /** 为 true 且本次导入会修改当前外观/样式/几何/字体时，先将当前皮肤备份到本地保存位。 */
+    val backupCurrentBeforeApply: Boolean = false,
 )
 
 data class SkinApplyResult(
     val config: KeyCustomStyleConfig,
     val importedLayoutNames: List<String> = emptyList(),
+    val backupSlotName: String? = null,
 )
 
 /** 应用内本地保存的皮肤槽位元数据（对应 files/studio_saved_skins/slot_<id>.zip）。 */
@@ -894,8 +911,23 @@ object StudioSkinPackageManager {
             rowHeightWeights = if (includeFullGeometry) style.rowHeightWeights else emptyMap(),
             row2LeftGapMode = if (includeFullGeometry) style.row2LeftGapMode else null,
             row2RightGapMode = if (includeFullGeometry) style.row2RightGapMode else null,
+            scopedRow2Gaps = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.scopedRow2Gaps.filterKeys { it == KeyCustomStyleConfig.SCOPE_CUSTOM }
+                else -> style.scopedRow2Gaps
+            },
             upCornerAlign = if (includeFullGeometry) style.upCornerAlign else null,
             downCornerAlign = if (includeFullGeometry) style.downCornerAlign else null,
+            upCornerVisibility = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.upCornerVisibility.filterKeys { it.startsWith("${KeyCustomStyleConfig.SCOPE_CUSTOM}:") }
+                else -> style.upCornerVisibility
+            },
+            downCornerVisibility = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.downCornerVisibility.filterKeys { it.startsWith("${KeyCustomStyleConfig.SCOPE_CUSTOM}:") }
+                else -> style.downCornerVisibility
+            },
             geometry = exportedGeometry,
             typography = if (options.includeFonts) {
                 remapTypographyFonts(style.typography) { fontRenameMap[it] }
@@ -931,6 +963,7 @@ object StudioSkinPackageManager {
             put("hasAppearance", effectiveAppearance != null)
             put("hasGeometry", options.includeGeometry)
             put("hasKeySounds", keySoundPackBytes != null)
+            if (options.includeStyle) put("hasVoicePadSkin", voicePadSkin != null && !voicePadSkin.isEmpty)
             if (!keySoundPackName.isNullOrBlank()) put("keySoundPackName", keySoundPackName)
         }
         val manifestText = manifest.toString(2)
@@ -1202,6 +1235,11 @@ object StudioSkinPackageManager {
         } else {
             null
         }
+        val manifestHasVoicePadSkin = if (manifestObj != null && manifestObj.has("hasVoicePadSkin")) {
+            manifestObj.optBoolean("hasVoicePadSkin")
+        } else {
+            null
+        }
         val keySoundPackName = manifestObj?.optString("keySoundPackName")?.trim()?.takeIf { it.isNotEmpty() }
         return SkinImportPreview(
             stagingDir = stagingDir,
@@ -1217,6 +1255,7 @@ object StudioSkinPackageManager {
             keySoundPackFile = keySoundPackFile,
             keySoundPackName = keySoundPackName,
             manifestHasStyle = manifestHasStyle,
+            manifestHasVoicePadSkin = manifestHasVoicePadSkin,
         )
     }
 
@@ -1308,6 +1347,14 @@ object StudioSkinPackageManager {
             val shouldApplyGeometry = options.applyGeometry && (preview.hasGeometry || !options.preserveLocalKeyHabits)
             val shouldApplyFonts = options.applyFonts
             val shouldTouchStyleStore = shouldApplyStyle || shouldApplyGeometry || shouldApplyFonts
+            val shouldBackupCurrent = options.backupCurrentBeforeApply &&
+                (shouldApplyStyle || options.applyAppearance || shouldApplyGeometry || shouldApplyFonts)
+            val backupSlotName = if (shouldBackupCurrent) {
+                val name = "导入前备份 ${SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(stamp))}"
+                saveCurrentToSlot(context, current, name, markActive = false, requireCompleteCustomBg = true).getOrThrow().name
+            } else {
+                null
+            }
 
             // 先准备自定义布局列表并验证本机布局读取正常，避免后面半途失败留下半套换肤状态。
             val chosenLayouts = if (options.applyCustomLayouts && preview.customLayouts.isNotEmpty()) {
@@ -1462,6 +1509,25 @@ object StudioSkinPackageManager {
                     else -> incoming.globalCornerRadiusDp ?: current.globalCornerRadiusDp
                 }
 
+                val (mergedRow2Left, mergedRow2Right, mergedScopedRow2Gaps) = if (shouldApplyGeometry) {
+                    mergeRow2GapSettings(
+                        current = current,
+                        incoming = incoming,
+                        replaceAll = shouldApplyStyle || !options.preserveLocalKeyHabits,
+                    )
+                } else {
+                    Triple(current.row2LeftGapMode, current.row2RightGapMode, current.scopedRow2Gaps)
+                }
+
+                val mergedUpCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.upCornerVisibility + incoming.upCornerVisibility
+                    else incoming.upCornerVisibility
+                } else current.upCornerVisibility
+                val mergedDownCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.downCornerVisibility + incoming.downCornerVisibility
+                    else incoming.downCornerVisibility
+                } else current.downCornerVisibility
+
                 finalConfig = if (shouldApplyStyle) {
                     incoming.copy(
                         enabled = true,
@@ -1482,14 +1548,19 @@ object StudioSkinPackageManager {
                         showSpaceIcon = incoming.showSpaceIcon,
                         customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
                         showDeleteIcon = incoming.showDeleteIcon,
+                        customSymbolLabel = if (options.preserveLocalKeyHabits) (incoming.customSymbolLabel ?: current.customSymbolLabel) else incoming.customSymbolLabel,
+                        customNumberLabel = if (options.preserveLocalKeyHabits) (incoming.customNumberLabel ?: current.customNumberLabel) else incoming.customNumberLabel,
                         upCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.upCornerAlign ?: current.upCornerAlign) else incoming.upCornerAlign
                         } else current.upCornerAlign,
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
-                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
-                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
+                        upCornerVisibility = mergedUpCornerVis,
+                        downCornerVisibility = mergedDownCornerVis,
+                        row2LeftGapMode = mergedRow2Left,
+                        row2RightGapMode = mergedRow2Right,
+                        scopedRow2Gaps = mergedScopedRow2Gaps,
                     )
                 } else {
                     current.copy(
@@ -1504,8 +1575,11 @@ object StudioSkinPackageManager {
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
-                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
-                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
+                        upCornerVisibility = mergedUpCornerVis,
+                        downCornerVisibility = mergedDownCornerVis,
+                        row2LeftGapMode = mergedRow2Left,
+                        row2RightGapMode = mergedRow2Right,
+                        scopedRow2Gaps = mergedScopedRow2Gaps,
                     )
                 }
 
@@ -1520,8 +1594,16 @@ object StudioSkinPackageManager {
                         nextVoicePad = remappedVoice.applyTo(prevVoicePad)
                         check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法保存悬浮语音皮肤配置" }
                         savedVoicePadSkin = true
+                    } else if (
+                        !options.preserveLocalKeyHabits &&
+                        preview.manifestHasVoicePadSkin == false &&
+                        (prevVoicePad.hasCustomBarSkin || prevVoicePad.hasCustomOrbSkin || prevVoicePad.orbHideOutline)
+                    ) {
+                        nextVoicePad = VoicePadSkinPackage(orbHideOutline = false).applyTo(prevVoicePad)
+                        check(FloatingVoicePadPreferences.saveSync(context, nextVoicePad)) { "无法恢复悬浮语音默认皮肤" }
+                        savedVoicePadSkin = true
                     }
-                    // 未携带悬浮语音皮肤的普通皮肤包/旧本地槽位只换主键盘皮肤，绝不清空用户已配好的语音球动图与轮廓开关。
+                    // 旧包未记录 hasVoicePadSkin 时仍保留用户已配好的语音球动图与轮廓开关。
                     val newImages = referencedSkinImageNames(finalConfig) + nextVoicePad.referencedSkinFiles()
                     obsoleteOldSkins = oldImages - newImages
                 }
@@ -1753,7 +1835,14 @@ object StudioSkinPackageManager {
                     }
                 }
             }
-            SkinApplyResult(config = finalConfig, importedLayoutNames = importedNames)
+            if (options.preserveLocalKeyHabits && (shouldApplyStyle || options.applyAppearance || shouldApplyGeometry || options.applyFonts)) {
+                setActiveSavedSlotId(context, null)
+            }
+            SkinApplyResult(
+                config = finalConfig,
+                importedLayoutNames = importedNames,
+                backupSlotName = backupSlotName,
+            )
             } catch (t: Throwable) {
                 // 本次失败发生在主线程字体发布之前，绝不递增 fontApplyGeneration 以免吞掉先前成功导入的字体刷新；
                 // 仅在触及外观偏好时递增 appearanceApplyGeneration 并回滚刷新。
@@ -1858,12 +1947,14 @@ object StudioSkinPackageManager {
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "").take(40).ifEmpty { "s${System.currentTimeMillis()}" }
 
     @Volatile private var cachedSavedSlots: List<SavedSkinSlot>? = null
+    internal val savedSlotsRevision = MutableStateFlow(0)
 
     /** 读取最近一次枚举好的本地皮肤槽位摘要，供皮肤面板首帧零转圈直接渲染。 */
     fun peekCachedSavedSlots(): List<SavedSkinSlot>? = cachedSavedSlots
 
     fun invalidateSavedSlotsCache() {
         cachedSavedSlots = null
+        savedSlotsRevision.value += 1
     }
 
     /** 列出所有应用内本地皮肤保存位（按最近保存倒序）。 */
@@ -1882,18 +1973,48 @@ object StudioSkinPackageManager {
         return list
     }
 
+    /** 合并第二排留白设置：增量几何导入按作用域与左右侧合并，完整换肤/槽位恢复按整表替换。 */
+    internal fun mergeRow2GapSettings(
+        current: KeyCustomStyleConfig,
+        incoming: KeyCustomStyleConfig,
+        replaceAll: Boolean,
+    ): Triple<String?, String?, Map<String, Row2GapOverride>> {
+        if (replaceAll) {
+            return Triple(incoming.row2LeftGapMode, incoming.row2RightGapMode, incoming.scopedRow2Gaps)
+        }
+        val mergedScoped = current.scopedRow2Gaps.toMutableMap()
+        incoming.scopedRow2Gaps.forEach { (scope, inc) ->
+            val prev = mergedScoped[scope]
+            val merged = Row2GapOverride(
+                left = inc.left ?: prev?.left,
+                right = inc.right ?: prev?.right,
+            )
+            if (!merged.isEmpty) mergedScoped[scope] = merged
+        }
+        return Triple(
+            incoming.row2LeftGapMode ?: current.row2LeftGapMode,
+            incoming.row2RightGapMode ?: current.row2RightGapMode,
+            mergedScoped,
+        )
+    }
+
     /** 将当前键盘外观、配色、贴图、圆角与字体保存到本地皮肤槽位（支持新建或覆盖）。 */
     fun saveCurrentToSlot(
         context: Context,
         style: KeyCustomStyleConfig,
         slotName: String,
         overwriteSlotId: String? = null,
+        markActive: Boolean = true,
+        requireCompleteCustomBg: Boolean = false,
     ): Result<SavedSkinSlot> = runCatching {
         val cleanName = slotName.trim().ifEmpty { "我的皮肤" }.take(32)
         val id = overwriteSlotId?.let(::sanitizeSlotId) ?: "skin_${System.currentTimeMillis()}"
         val zipFile = slotZipFile(context, id)
         val tmpZip = File(zipFile.parentFile, "${zipFile.name}.tmp")
-        val appearance = SkinPackageAppearance.captureCurrent(context)
+        val metaFile = slotMetaFile(context, id)
+        val tmpMeta = File(metaFile.parentFile, "${metaFile.name}.tmp")
+        val zipBackup = File(zipFile.parentFile, "${zipFile.name}.prev")
+        val appearance = SkinPackageAppearance.captureCurrent(context, requireCompleteCustomBg = requireCompleteCustomBg)
         val voicePadSkin = VoicePadSkinPackage.captureCurrent(context).takeUnless { it.isEmpty }
         val options = SkinExportOptions(
             skinName = cleanName,
@@ -1902,7 +2023,8 @@ object StudioSkinPackageManager {
             includeGeometry = true,
             includeFonts = referencedFontNames(style).isNotEmpty(),
         )
-        val stats = try {
+        val slot: SavedSkinSlot
+        try {
             tmpZip.outputStream().use { stream ->
                 writePackageZip(
                     output = stream,
@@ -1936,46 +2058,186 @@ object StudioSkinPackageManager {
             } finally {
                 verifyStage.deleteRecursively()
             }
-            atomicReplaceFile(tmpZip, zipFile)
-            statsFromCounts(style, voicePadSkin, zipFile.length())
-        } catch (t: Throwable) {
-            tmpZip.delete()
-            throw t
-        }
-        val baseScheme = appearance.themeId?.let { KeyboardThemes.getThemeById(it) } ?: KeyboardThemes.getThemeById(SettingsPreferences.getKeyboardTheme(context))
-        val lightPal = style.lightPalette
-        val darkPal = style.darkPalette
-        val slot = SavedSkinSlot(
-            id = id,
-            name = cleanName,
-            updatedAtMs = System.currentTimeMillis(),
-            sizeBytes = zipFile.length(),
-            imageCount = stats.first,
-            fontCount = stats.second,
-            themeId = appearance.themeId,
-            lightBgArgb = lightPal.keyboardBgArgb ?: baseScheme.keyboardBgLight.toArgbCompat(),
-            lightKeyBgArgb = lightPal.keyBgArgb ?: baseScheme.keyBgLight.toArgbCompat(),
-            lightAccentArgb = lightPal.accentArgb ?: baseScheme.accentLight.toArgbCompat(),
-            darkBgArgb = darkPal.keyboardBgArgb ?: baseScheme.keyboardBgDark.toArgbCompat(),
-            darkKeyBgArgb = darkPal.keyBgArgb ?: baseScheme.keyBgDark.toArgbCompat(),
-            darkAccentArgb = darkPal.accentArgb ?: baseScheme.accentDark.toArgbCompat(),
-        )
-        val metaFile = slotMetaFile(context, id)
-        val tmpMeta = File(metaFile.parentFile, "${metaFile.name}.tmp")
-        try {
+            val stats = statsFromCounts(style, voicePadSkin, tmpZip.length())
+            val baseScheme = appearance.themeId?.let { KeyboardThemes.getThemeById(it) } ?: KeyboardThemes.getThemeById(SettingsPreferences.getKeyboardTheme(context))
+            val lightPal = style.lightPalette
+            val darkPal = style.darkPalette
+            slot = SavedSkinSlot(
+                id = id,
+                name = cleanName,
+                updatedAtMs = System.currentTimeMillis(),
+                sizeBytes = tmpZip.length(),
+                imageCount = stats.first,
+                fontCount = stats.second,
+                themeId = appearance.themeId,
+                lightBgArgb = lightPal.keyboardBgArgb ?: baseScheme.keyboardBgLight.toArgbCompat(),
+                lightKeyBgArgb = lightPal.keyBgArgb ?: baseScheme.keyBgLight.toArgbCompat(),
+                lightAccentArgb = lightPal.accentArgb ?: baseScheme.accentLight.toArgbCompat(),
+                darkBgArgb = darkPal.keyboardBgArgb ?: baseScheme.keyboardBgDark.toArgbCompat(),
+                darkKeyBgArgb = darkPal.keyBgArgb ?: baseScheme.keyBgDark.toArgbCompat(),
+                darkAccentArgb = darkPal.accentArgb ?: baseScheme.accentDark.toArgbCompat(),
+            )
             tmpMeta.outputStream().use { out ->
                 out.write(slot.toMetaJson().toString(2).toByteArray(Charsets.UTF_8))
                 out.flush()
                 runCatching { out.fd.sync() }
             }
-            atomicReplaceFile(tmpMeta, metaFile)
+            val hadExistingZip = zipFile.isFile
+            if (hadExistingZip) {
+                zipBackup.delete()
+                zipFile.copyTo(zipBackup, overwrite = true)
+            }
+            atomicReplaceFile(tmpZip, zipFile)
+            try {
+                atomicReplaceFile(tmpMeta, metaFile)
+            } catch (t: Throwable) {
+                if (hadExistingZip && zipBackup.isFile) {
+                    runCatching { atomicReplaceFile(zipBackup, zipFile) }
+                } else {
+                    runCatching { zipFile.delete() }
+                }
+                throw t
+            } finally {
+                runCatching { zipBackup.delete() }
+            }
         } catch (t: Throwable) {
-            tmpMeta.delete()
+            runCatching { tmpZip.delete() }
+            runCatching { tmpMeta.delete() }
+            runCatching { zipBackup.delete() }
             throw t
         }
-        setActiveSavedSlotId(context, id)
+        if (markActive) setActiveSavedSlotId(context, id)
         invalidateSavedSlotsCache()
         slot
+    }
+
+    /** 仅清空纯外观属性（调色、贴图、贴纸、编码外观、字体、圆角与共用开关），保留几何手感与按键文字习惯。 */
+    internal fun resetSkinAppearanceFields(config: KeyCustomStyleConfig): KeyCustomStyleConfig =
+        config.copy(
+            globalCornerRadiusDp = null,
+            lightSkins = emptyMap(),
+            darkSkins = emptyMap(),
+            lightPalette = StudioPaletteOverride(),
+            darkPalette = StudioPaletteOverride(),
+            typography = StudioTypographyConfig.EMPTY,
+            skinImages = StudioSkinImagesConfig.EMPTY,
+            stickers = emptyList(),
+            transparentKeys = false,
+            keyShadowEnabled = null,
+            shareLightDarkSkin = false,
+            sharedSkinBaseDark = false,
+            dockedPreedit = StudioPreeditStyleConfig.EMPTY,
+            floatingPreedit = StudioPreeditStyleConfig.EMPTY,
+        ).withGeometryScope(null).let { it.copy(enabled = it.hasAnyOverride) }
+
+    /** 一键还原默认外观：保留已保存的本地皮肤槽位、按键宽窄与行高、隐藏键、自定义文字、底部留白、悬浮语音球皮肤与自定义布局。 */
+    fun resetAppearanceToDefaults(context: Context): Result<KeyCustomStyleConfig> = runCatching {
+        synchronized(importLock) {
+            val current = KeyCustomStyleStore.load(context)
+            val prevVoicePad = FloatingVoicePadPreferences.read(context)
+            val prevThemeId = SettingsPreferences.getKeyboardTheme(context)
+            val prevVisualStyle = SettingsPreferences.getVisualStyle(context)
+            val prevKeyShape = SettingsPreferences.getKeyShape(context)
+            val prevFrosted = FrostedGlassPreferences.readProfiles(context)
+            val prevLiquid = SettingsPreferences.glassLiquid(context)
+            val prevLiquidStrength = SettingsPreferences.glassLiquidStrength(context)
+            val prevActiveSlotId = getActiveSavedSlotId(context)
+            val prevCornerHintOpacity = KeyboardInputPreferences.read(context).cornerHintOpacity
+            // Cf 没有深色独立背景图：主背景图存在或当前主题就是自定义背景即需要备份回滚快照。
+            val hasCustomBg = CustomImageTheme.hasImage(context) || prevThemeId == CustomImageTheme.ID
+            val bgRollback = if (hasCustomBg) {
+                CustomImageTheme.captureRollbackSnapshot(context)
+            } else {
+                null
+            }
+            val oldImages = referencedSkinImageNames(current) + prevVoicePad.referencedSkinFiles()
+            val resetConfig = resetSkinAppearanceFields(current)
+            var savedStyle = false
+            var savedPrefs = false
+            var savedInputPrefs = false
+            try {
+                check(KeyCustomStyleStore.saveSync(context, resetConfig)) { "无法保存默认外观" }
+                savedStyle = true
+                if (hasCustomBg) {
+                    CustomImageTheme.delete(context)
+                }
+                SettingsPreferences.setKeyboardTheme(context, SettingsPreferences.defaultKeyboardTheme)
+                check(
+                    SettingsPreferences.getPrefsPublic(context).edit()
+                        .putString(SettingsPreferences.KEY_VISUAL_STYLE, VisualStyle.ORIGINAL.id)
+                        .putString(SettingsPreferences.KEY_KEY_SHAPE, KeyShape.ROUNDED.id)
+                        .remove(KEY_ACTIVE_SAVED_SLOT_ID)
+                        .commit(),
+                ) { "无法保存默认主题设置" }
+                savedPrefs = true
+                FrostedGlassPreferences.saveProfiles(context, prevFrosted.withEnabled(false))
+                SettingsPreferences.setGlassLiquid(context, false)
+                SettingsPreferences.setGlassLiquidStrength(context, LiquidGlassStrength.STANDARD.id)
+                KeyboardInputPreferences.read(context).let { latest ->
+                    latest.copy(appearance = latest.appearance.copy(cornerHintOpacity = 1f)).save(context)
+                }
+                savedInputPrefs = true
+
+                // 所有偏好确认写入成功后再回收不再被引用的旧贴图（保留语音球皮肤引用）。
+                val keepImages = referencedSkinImageNames(resetConfig) + prevVoicePad.referencedSkinFiles()
+                for (obsolete in (oldImages - keepImages)) {
+                    StudioSkinImageManager.deleteFile(context, obsolete)
+                }
+                StudioSkinImageManager.clearMemoryCache()
+
+                val appGen = appearanceApplyGeneration.incrementAndGet()
+                runOnMainThread {
+                    if (appearanceApplyGeneration.get() == appGen) {
+                        SettingsPreferences.setVisualStyle(context, VisualStyle.ORIGINAL)
+                        SettingsPreferences.setKeyShape(context, KeyShape.ROUNDED)
+                        KeyboardThemes.reload(context)
+                    }
+                }
+                val fontGen = fontApplyGeneration.incrementAndGet()
+                runOnMainThread {
+                    if (fontApplyGeneration.get() == fontGen) {
+                        AppFonts.setStudioFontOverride(
+                            keyFontFile = null,
+                            candidateFontFile = null,
+                            commentFontFile = null,
+                            keyLabelFontFile = null,
+                            forceReload = true,
+                        )
+                    }
+                }
+                resetConfig
+            } catch (t: Throwable) {
+                if (savedStyle) runCatching { KeyCustomStyleStore.saveSync(context, current) }
+                if (bgRollback != null) {
+                    runCatching { CustomImageTheme.restoreRollbackSnapshot(context, bgRollback) }
+                }
+                if (savedPrefs) {
+                    runCatching { SettingsPreferences.setKeyboardTheme(context, prevThemeId) }
+                    runCatching {
+                        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+                            .putString(SettingsPreferences.KEY_VISUAL_STYLE, prevVisualStyle.id)
+                            .putString(SettingsPreferences.KEY_KEY_SHAPE, prevKeyShape.id)
+                        if (prevActiveSlotId != null) editor.putString(KEY_ACTIVE_SAVED_SLOT_ID, prevActiveSlotId)
+                        else editor.remove(KEY_ACTIVE_SAVED_SLOT_ID)
+                        editor.commit()
+                    }
+                    runCatching { FrostedGlassPreferences.saveProfiles(context, prevFrosted) }
+                    runCatching { SettingsPreferences.setGlassLiquid(context, prevLiquid) }
+                    runCatching { SettingsPreferences.setGlassLiquidStrength(context, prevLiquidStrength) }
+                }
+                if (savedInputPrefs) {
+                    runCatching {
+                        KeyboardInputPreferences.read(context).let { latest ->
+                            latest.copy(appearance = latest.appearance.copy(cornerHintOpacity = prevCornerHintOpacity))
+                                .save(context)
+                        }
+                    }
+                }
+                throw t
+            } finally {
+                bgRollback?.cleanup()
+            }
+        }
     }
 
     private const val KEY_ACTIVE_SAVED_SLOT_ID = "studio_active_saved_skin_slot_id"
@@ -2123,6 +2385,14 @@ object StudioSkinPackageManager {
             style.floatingPreedit.bgImageDarkFile,
         ).forEach { name -> name?.trim()?.takeIf { it.isNotEmpty() }?.let(::add) }
         style.stickers.forEach { st -> st.imageFile.trim().takeIf { it.isNotEmpty() }?.let(::add) }
+    }
+
+    /** 仅当贴图既不被主键盘也不被悬浮语音球引用时才删除文件，避免共享去重资产被误删。 */
+    internal fun deleteSkinImageIfUnused(context: Context, style: KeyCustomStyleConfig, fileName: String?) {
+        val clean = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val inUse = clean in referencedSkinImageNames(style) ||
+            clean in FloatingVoicePadPreferences.read(context).referencedSkinFiles()
+        if (!inUse) StudioSkinImageManager.deleteFile(context, clean)
     }
 
     internal fun referencedFontNames(style: KeyCustomStyleConfig): Set<String> = linkedSetOf<String>().apply {

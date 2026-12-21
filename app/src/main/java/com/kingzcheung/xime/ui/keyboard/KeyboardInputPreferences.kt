@@ -307,6 +307,8 @@ data class LayoutPrefs(
     /** 各固定栏按位置保存的符号（每行一个位置）；未设置的沿用旧的共用列表。 */
     val sideSymbols: Map<String, String> = emptyMap(),
     val chineseLetterSwipes: Map<String, String> = emptyMap(),
+    /** 非 26 键布局（14 键、自定义布局、导入/方案自带 section 如乱序17键）各自独立的字母上下滑快捷动作。 */
+    val scopedChineseLetterSwipes: Map<String, Map<String, String>> = emptyMap(),
     val englishLetterSwipes: Map<String, String> = emptyMap(),
     /** 九键数字键下方角标那一滑的动作（#297），见 [com.kingzcheung.xime.settings.LetterSwipeBindings.T9]。默认空。 */
     val t9Swipes: Map<String, String> = emptyMap(),
@@ -370,7 +372,13 @@ data class LayoutPrefs(
      * 不画键盘的语言切换键、空格居中加长）；默认关。快捷按钮关着时不起作用，见 [compactBottomRow]。
      */
     val bottomLiftCompactBottomRow: Boolean = false,
-)
+) {
+    /** 读取指定布局作用域的中文字母上下滑快捷动作：26 键（scope=null）读全局表，其他布局读各自作用域，互不串键。 */
+    fun chineseSwipesFor(scope: String?): Map<String, String> {
+        val clean = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return chineseLetterSwipes
+        return scopedChineseLetterSwipes[clean].orEmpty()
+    }
+}
 
 /** 手写：笔迹样式、粗细、颜色、边写边认、五笔提示与公式上屏标记。 */
 data class HandwritingPrefs(
@@ -571,8 +579,11 @@ data class KeyboardInputPreferences(
     val preeditBubbleOpacity: Float get() = appearance.preeditBubbleOpacity
     val preeditTones: Boolean get() = appearance.preeditTones
     val chineseLetterSwipes: Map<String, String> get() = layout.chineseLetterSwipes
+    val scopedChineseLetterSwipes: Map<String, Map<String, String>> get() = layout.scopedChineseLetterSwipes
     val englishLetterSwipes: Map<String, String> get() = layout.englishLetterSwipes
     val t9Swipes: Map<String, String> get() = layout.t9Swipes
+    /** 读取指定布局作用域的中文字母上下滑快捷动作：26 键（scope=null）读全局表，其他布局读各自作用域，互不串键。 */
+    fun chineseSwipesFor(scope: String?): Map<String, String> = layout.chineseSwipesFor(scope)
     val splitKeyboardEnabled: Boolean get() = layout.splitKeyboardEnabled
     val splitRightG: Boolean get() = layout.splitRightG
     val fillBlankAreas: Boolean get() = layout.fillBlankAreas
@@ -1032,7 +1043,7 @@ data class KeyboardInputPreferences(
             setOf(CORNER_SYMBOL_INPUT_KEY, KeyEffectPreferences.HIGHLIGHT, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, KeyEffectPreferences.CANDIDATE_MOTION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
                 SettingsPreferences.KEY_SHOW_PREEDIT_PREVIEW, SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND, SettingsPreferences.KEY_SENTENCE_DRAG_EDIT, SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, SettingsPreferences.KEY_PREEDIT_STYLE, SettingsPreferences.KEY_PREEDIT_ALIGN, SettingsPreferences.KEY_INPUT_TEXT_LOCATION,
                 SettingsPreferences.KEY_PREEDIT_BUBBLE_OPACITY, SettingsPreferences.KEY_PREEDIT_TONES,
-                com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
+                com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE_SCOPED, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
                 *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
@@ -1251,6 +1262,7 @@ data class KeyboardInputPreferences(
                 ),
                 layout = LayoutPrefs(
                     chineseLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, false),
+                    scopedChineseLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.loadAllScopedChinese(context),
                     englishLetterSwipes = com.kingzcheung.xime.settings.LetterSwipeBindings.load(context, true),
                     t9Swipes = com.kingzcheung.xime.settings.LetterSwipeBindings.loadT9(context),
                     splitKeyboardEnabled = SettingsPreferences.isSplitKeyboardEnabled(context),

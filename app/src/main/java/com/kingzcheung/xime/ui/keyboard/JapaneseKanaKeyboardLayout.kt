@@ -132,17 +132,23 @@ fun JapaneseKanaKeyboardLayout(
                     onPress = { onKeyPressDown?.invoke("japanese_left") }, shadowEnabled = shadowEnabled)
                 // Mode names are UI labels, not literals affected by full-/half-width input.
                 CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-                    KeyButton(if (numberMode) "あいう" else "123", { onKeyPress(if (numberMode) "abc" else "mode_change_number") }, specialKeyBackgroundColor, specialKeyTextColor,
-                        Modifier.weight(1f).testTag("kana-number"), onPress = { onKeyPressDown?.invoke("number") }, fontSize = 16.sp, shadowEnabled = shadowEnabled)
-                    if (onCtrlShortcut != null) CtrlSymbolKeyButton(text = "!@#", targets = ctrlTargets,
+                    val kanaCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+                    val kanaNumberLabel = if (numberMode) "あいう" else kanaCustomStyle.resolvedNumberLabel()
+                    val kanaSymbolLabel = kanaCustomStyle.resolvedSymbolLabel()
+                    KeyButton(kanaNumberLabel, { onKeyPress(if (numberMode) "abc" else "mode_change_number") }, specialKeyBackgroundColor, specialKeyTextColor,
+                        Modifier.weight(1f).testTag("kana-number"), onPress = { onKeyPressDown?.invoke("number") }, fontSize = 16.sp, shadowEnabled = shadowEnabled,
+                        styleKeyIdOverride = if (numberMode) "back" else "number")
+                    if (onCtrlShortcut != null) CtrlSymbolKeyButton(text = kanaSymbolLabel, targets = ctrlTargets,
                         holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,
                         onOpenSymbols = { onKeyPress("symbol") }, onShortcut = onCtrlShortcut,
                         onPressDown = { onKeyPressDown?.invoke("symbol") },
                         backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
                         modifier = Modifier.weight(1f).testTag("kana-symbol"),
-                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
-                    else KeyButton("!@#", { onKeyPress("symbol") }, specialKeyBackgroundColor, specialKeyTextColor,
-                        Modifier.weight(1f).testTag("kana-symbol"), fontSize = 16.sp, onPress = { onKeyPressDown?.invoke("symbol") }, shadowEnabled = shadowEnabled)
+                        shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                        styleKeyIdOverride = "symbol")
+                    else KeyButton(kanaSymbolLabel, { onKeyPress("symbol") }, specialKeyBackgroundColor, specialKeyTextColor,
+                        Modifier.weight(1f).testTag("kana-symbol"), fontSize = 16.sp, onPress = { onKeyPressDown?.invoke("symbol") }, shadowEnabled = shadowEnabled,
+                        styleKeyIdOverride = "symbol")
                 }
             }
             Column(Modifier.weight(3f).fillMaxHeight()) {
@@ -273,10 +279,11 @@ internal fun KanaFlickButton(
     val suppressCursorMove = LocalSuppressCursorMove.current
     val inputPreferences = LocalKeyboardInputPreferences.current
     val frostedGlass = inputPreferences.frostedGlass
+    val kanaCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
     val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, background, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(background), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(KeyShapes.current.radius(shadowShapeRadius).toPx()))
+                size = size, cornerRadius = CornerRadius(com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(KeyShapes.current.radius(shadowShapeRadius)).toPx()))
         } else Modifier
     }
     val textScale = inputPreferences.keyTextScale
@@ -328,7 +335,7 @@ internal fun KanaFlickButton(
             .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadow)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(kanaCorner))
             .background(frostedKeyColor(
                 background, foreground, frostedGlass,
                 legacyStateColor = if (pressedLook) background.copy(alpha = 0.7f) else background,

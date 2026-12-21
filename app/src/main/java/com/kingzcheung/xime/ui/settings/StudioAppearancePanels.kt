@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.ImportedStudioFont
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.StudioFontManager
 import com.kingzcheung.xime.settings.StudioPaletteOverride
@@ -145,6 +146,29 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
             ?: if (isDark) scheme.specialKeyDark else scheme.specialKeyLight
     }
     return c.toArgb()
+}
+
+private val STUDIO_SPECIAL_THEME_KEYS = setOf(
+    "shift", "delete", "symbol", "number", "language", "back", "reset",
+    "expand", "lock", "more", "symbol_lock",
+)
+
+/**
+ * 解析单键在当前真实主题下默认使用的背景色或文字色，供单键取色器在「跟随主题默认」时
+ * 准确展示当前主题原色取值并作为微调起点（替代写死的纯白/纯黑）。
+ */
+internal fun themeFallbackArgbForKey(
+    scheme: KeyboardColorScheme,
+    keyId: String,
+    isDark: Boolean,
+    isText: Boolean,
+): Int {
+    val slot = when {
+        keyId == "enter" -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.ENTER_BG
+        keyId in STUDIO_SPECIAL_THEME_KEYS -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.FUNCTION_BG
+        else -> if (isText) PaletteColorSlot.KEY_TEXT else PaletteColorSlot.KEY_BG
+    }
+    return fallbackArgbForSlot(slot, scheme, isDark)
 }
 
 /**
@@ -496,7 +520,7 @@ internal fun StudioTypographyAndFontPanel(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -515,20 +539,17 @@ internal fun StudioTypographyAndFontPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (activeSlotFile != null) {
-                    TextButton(
-                        onClick = {
-                            applyTypography { cur ->
-                                when (fontTargetSlot) {
-                                    "key" -> cur.copy(keyFontFile = null)
-                                    "keyLabel" -> cur.copy(keyLabelFontFile = null)
-                                    "candidate" -> cur.copy(candidateFontFile = null)
-                                    "comment" -> cur.copy(commentFontFile = null)
-                                    else -> cur.copy(globalFontFile = null)
-                                }
+                    StudioCompactResetButton("恢复默认") {
+                        applyTypography { cur ->
+                            when (fontTargetSlot) {
+                                "key" -> cur.copy(keyFontFile = null)
+                                "keyLabel" -> cur.copy(keyLabelFontFile = null)
+                                "candidate" -> cur.copy(candidateFontFile = null)
+                                "comment" -> cur.copy(commentFontFile = null)
+                                else -> cur.copy(globalFontFile = null)
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) { Text("恢复默认", fontSize = 12.sp) }
+                        }
+                    }
                 }
             }
 
@@ -698,25 +719,22 @@ internal fun StudioTypographyAndFontPanel(
     }
     var keyTypoGroup by rememberSaveable { mutableStateOf(defaultKeyTypoGroup) }
     val letterKeyCustomized = typo.keyTextScale != null || typo.keyTextWeight != null ||
-        typo.keySubTextScale != null || typo.keySubTextWeight != null
+        typo.keyTextOffsetYDp != null || typo.keySubTextScale != null || typo.keySubTextWeight != null
     val nineKeyCustomized = typo.t9KeyTextScale != null || typo.t9KeyTextWeight != null ||
         typo.t9KeySubTextScale != null || typo.t9KeySubTextWeight != null
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text("各处文字大小与粗细", style = MaterialTheme.typography.labelLarge)
         if (!typo.isEmpty) {
-            TextButton(
-                onClick = {
-                    val next = customStyle.resetTypography()
-                    KeyCustomStyleStore.save(context, next)
-                    AppFonts.setStudioFontOverride(null, null, null)
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("全部恢复默认", fontSize = 12.sp) }
+            StudioCompactResetButton("全部恢复默认") {
+                val next = customStyle.resetTypography()
+                KeyCustomStyleStore.save(context, next)
+                AppFonts.setStudioFontOverride(null, null, null)
+            }
         }
     }
     Text(
@@ -745,16 +763,20 @@ internal fun StudioTypographyAndFontPanel(
             scale = if (editingNine) typo.t9KeyTextScale else typo.keyTextScale,
             maxScale = StudioTypographyConfig.MAX_TEXT_SCALE,
             weight = if (editingNine) typo.t9KeyTextWeight else typo.keyTextWeight,
+            offsetYDp = if (editingNine) null else typo.keyTextOffsetYDp,
             onScaleChange = { v ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextScale = v) else it.copy(keyTextScale = v) }
             },
             onWeightChange = { w ->
                 applyTypography { if (editingNine) it.copy(t9KeyTextWeight = w) else it.copy(keyTextWeight = w) }
             },
+            onOffsetYChange = if (editingNine) null else { v ->
+                applyTypography { it.copy(keyTextOffsetYDp = v) }
+            },
             onReset = {
                 applyTypography {
                     if (editingNine) it.copy(t9KeyTextScale = null, t9KeyTextWeight = null)
-                    else it.copy(keyTextScale = null, keyTextWeight = null)
+                    else it.copy(keyTextScale = null, keyTextWeight = null, keyTextOffsetYDp = null)
                 }
             },
         )
@@ -788,18 +810,15 @@ internal fun StudioTypographyAndFontPanel(
     // Cj 的 Emoji 大小（emojiSizeScale）、「隐藏角标时同步关闭对应滑动触发」（hideCornerDisablesSwipe）Cf 没有对应偏好，不搬。
     val cornerChanged = customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("角标水平位置", style = MaterialTheme.typography.labelLarge)
         if (cornerChanged) {
-            TextButton(
-                onClick = {
-                    KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("恢复默认", fontSize = 12.sp) }
+            StudioCompactResetButton("恢复默认") {
+                KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
+            }
         }
     }
 
@@ -836,14 +855,37 @@ internal fun StudioTypographyAndFontPanel(
     }
 }
 
+/** 紧凑型标题行重置按钮：不触发 Material 3 TextButton 的 48dp 最小占位高度，防止显隐时画面上下跳动。 */
+@Composable
+private fun StudioCompactResetButton(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.primary,
+        fontSize = fontSize,
+        lineHeight = (fontSize.value + 4f).sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
 @Composable
 private fun TypographyScaleAndWeightBlock(
     title: String,
     scale: Float?,
     maxScale: Float,
     weight: Int?,
+    offsetYDp: Float? = null,
     onScaleChange: (Float) -> Unit,
     onWeightChange: (Int?) -> Unit,
+    onOffsetYChange: ((Float) -> Unit)? = null,
     onReset: () -> Unit,
 ) {
     val shownScale = scale ?: 1f
@@ -869,16 +911,13 @@ private fun TypographyScaleAndWeightBlock(
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                if (scale != null || weight != null) {
-                    TextButton(
-                        onClick = onReset,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) { Text("默认", fontSize = 11.sp) }
+                if (scale != null || weight != null || (onOffsetYChange != null && offsetYDp != null)) {
+                    StudioCompactResetButton("默认", fontSize = 11.sp, onClick = onReset)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -905,6 +944,24 @@ private fun TypographyScaleAndWeightBlock(
                 valueRange = 100f..900f,
                 steps = 7,
             )
+            if (onOffsetYChange != null) {
+                val shownOffsetY = offsetYDp ?: 0f
+                val offsetLabel = when {
+                    offsetYDp == null || offsetYDp == 0f -> "默认（0 dp）"
+                    offsetYDp < 0f -> "上移 ${String.format(java.util.Locale.US, "%.1f", -offsetYDp)} dp"
+                    else -> "下移 ${String.format(java.util.Locale.US, "%.1f", offsetYDp)} dp"
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("主字上下偏移", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(offsetLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = shownOffsetY.coerceIn(StudioTypographyConfig.MIN_OFFSET_Y_DP, StudioTypographyConfig.MAX_OFFSET_Y_DP),
+                    onValueChange = onOffsetYChange,
+                    valueRange = StudioTypographyConfig.MIN_OFFSET_Y_DP..StudioTypographyConfig.MAX_OFFSET_Y_DP,
+                    steps = (((StudioTypographyConfig.MAX_OFFSET_Y_DP - StudioTypographyConfig.MIN_OFFSET_Y_DP) / 0.5f).roundToInt() - 1).coerceAtLeast(1),
+                )
+            }
         }
     }
 }
@@ -929,7 +986,8 @@ internal fun StudioSkinImagesPanel(
     var editingTarget by remember { mutableStateOf<SkinCropTarget?>(null) }
     var editingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editingAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    var editingAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingIsAnimated by remember { mutableStateOf(false) }
     var editingInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -938,7 +996,8 @@ internal fun StudioSkinImagesPanel(
         editingBitmap?.recycle()
         editingBitmap = null
         editingAnimatedUri = null
-        editingAnimatedFileName = null
+        editingExistingFileName = null
+        editingExistingIsAnimated = false
         editingInitialCrop = null
     }
 
@@ -970,10 +1029,8 @@ internal fun StudioSkinImagesPanel(
             }
         }
         KeyCustomStyleStore.save(context, next)
-        if (oldFile != null && oldFile != fileName &&
-            oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-        ) {
-            StudioSkinImageManager.deleteFile(context, oldFile)
+        if (oldFile != null && oldFile != fileName) {
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
         }
         Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
     }
@@ -994,7 +1051,8 @@ internal fun StudioSkinImagesPanel(
                 editingBitmap = bmp
                 editingTarget = target
                 editingAnimatedUri = if (isAnimated) uri else null
-                editingAnimatedFileName = null
+                editingExistingFileName = null
+                editingExistingIsAnimated = false
                 editingInitialCrop = null
             }.onFailure { err ->
                 Toast.makeText(context, err.message ?: "读取图片失败", Toast.LENGTH_LONG).show()
@@ -1015,18 +1073,20 @@ internal fun StudioSkinImagesPanel(
         scope.launch {
             val decoded = withContext(Dispatchers.IO) {
                 val file = StudioSkinImageManager.resolveFile(context, fileName)
-                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
-                StudioSkinImageManager.decodePreviewBitmap(file)
+                    ?: return@withContext Result.failure<Pair<android.graphics.Bitmap, Boolean>>(IllegalStateException("贴图文件不存在"))
+                val isAnim = StudioSkinImageManager.detectAnimatedFile(file) != null
+                StudioSkinImageManager.decodePreviewBitmap(file).map { it to isAnim }
             }
-            decoded.onSuccess { bmp ->
+            decoded.onSuccess { (bmp, isAnim) ->
                 editingBitmap?.recycle()
                 editingBitmap = bmp
                 editingTarget = target
                 editingAnimatedUri = null
-                editingAnimatedFileName = fileName
+                editingExistingFileName = fileName
+                editingExistingIsAnimated = isAnim
                 editingInitialCrop = currentCrop
             }.onFailure { err ->
-                Toast.makeText(context, err.message ?: "读取动图失败", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, err.message ?: "读取贴图失败", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1036,9 +1096,11 @@ internal fun StudioSkinImagesPanel(
     if (activeTarget != null && activeBitmap != null) {
         val isDarkTarget = activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK ||
             (activeTarget != SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT && isDark)
-        val isAnim = editingAnimatedUri != null || editingAnimatedFileName != null
-        val animFile = remember(editingAnimatedFileName) {
-            editingAnimatedFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+        val isAnim = editingAnimatedUri != null || editingExistingIsAnimated
+        val animFile = remember(editingExistingFileName, editingExistingIsAnimated) {
+            if (editingExistingIsAnimated) {
+                editingExistingFileName?.let { StudioSkinImageManager.resolveFile(context, it) }
+            } else null
         }
         val keyBodyMetrics = rememberStudioKeyBodyMetrics(context)
         val overlayAspectOverride = if (activeTarget.isKeyboardBg) {
@@ -1055,7 +1117,7 @@ internal fun StudioSkinImagesPanel(
             isDarkPreview = isDarkTarget,
             saving = saving,
             isAnimated = isAnim,
-            isReAdjust = editingAnimatedFileName != null,
+            isReAdjust = editingExistingFileName != null,
             initialCrop = editingInitialCrop,
             animatedPreviewUri = editingAnimatedUri,
             animatedPreviewFile = animFile,
@@ -1063,7 +1125,7 @@ internal fun StudioSkinImagesPanel(
             onDismiss = { closeOverlayEditor() },
             onConfirm = { scale, panX, panY, _ ->
                 val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
-                val reAdjustFile = editingAnimatedFileName
+                val reAdjustFile = editingExistingFileName
                 val animUri = editingAnimatedUri
                 if (reAdjustFile != null) {
                     val next = customStyle.withSkinImages { cur ->
@@ -1074,11 +1136,13 @@ internal fun StudioSkinImagesPanel(
                         }
                     }
                     KeyCustomStyleStore.save(context, next)
-                    Toast.makeText(context, "已更新动图取景位置", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已更新整图取景位置", Toast.LENGTH_SHORT).show()
                     closeOverlayEditor()
                     return@StudioSkinEditorDialog
                 }
                 saving = true
+                val isOverlayTarget = activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT ||
+                    activeTarget == SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK
                 scope.launch {
                     val saved = withContext(Dispatchers.IO) {
                         if (animUri != null) {
@@ -1093,6 +1157,15 @@ internal fun StudioSkinImagesPanel(
                                 uri = animUri,
                                 prefix = activeTarget.prefix,
                                 maxBytes = maxBytes,
+                                bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
+                            )
+                        } else if (isOverlayTarget) {
+                            StudioSkinImageManager.saveUncroppedStaticImage(
+                                context = context,
+                                source = activeBitmap,
+                                maxSide = 1280,
+                                prefix = activeTarget.prefix,
+                                preserveTransparency = activeTarget.preserveAlpha,
                                 bucket = com.kingzcheung.xime.settings.StudioSkinImageBucket.BACKGROUND,
                             )
                         } else {
@@ -1113,6 +1186,8 @@ internal fun StudioSkinImagesPanel(
                     saved.onSuccess { fileName ->
                         if (animUri != null) {
                             applyOverlayFile(activeTarget, fileName, crop, "已导入并应用动态整图按键皮肤")
+                        } else if (isOverlayTarget) {
+                            applyOverlayFile(activeTarget, fileName, crop, "已应用整图按键皮肤（可随时调位置）")
                         } else {
                             applyOverlayFile(activeTarget, fileName, null, "已裁剪并应用图片皮肤")
                         }
@@ -1304,12 +1379,12 @@ internal fun StudioSkinImagesPanel(
                 SkinImageSlotRow(
                     title = if (skins.unifiedKeyOverlayDarkEnabled) "浅色整图按键皮肤" else "整图按键皮肤（浅/深共用）",
                     subtitle = when {
-                        lightOverlayFile == null -> "未设置（点击选图并裁剪）"
+                        lightOverlayFile == null -> "未设置（点击选图）"
                         lightOverlayAnimated -> "已应用动态整图（可随时调位置）"
-                        else -> "已应用整图覆盖（支持 PNG 透明通道）"
+                        else -> "已应用整图覆盖（可随时调位置）"
                     },
                     fileName = lightOverlayFile,
-                    onAdjustCrop = if (lightOverlayAnimated && lightOverlayFile != null) {
+                    onAdjustCrop = if (lightOverlayFile != null) {
                         {
                             launchAdjustOverlay(
                                 SkinCropTarget.UNIFIED_KEY_OVERLAY_LIGHT,
@@ -1375,11 +1450,11 @@ internal fun StudioSkinImagesPanel(
                         subtitle = when {
                             darkOverlayFile == null -> "未设置（点击选图，留空则临时沿用主图）"
                             darkOverlayAnimated -> "已应用深色动态整图（可随时调位置）"
-                            else -> "已设置深色专用整图"
+                            else -> "已设置深色专用整图（可随时调位置）"
                         },
                         fileName = darkOverlayFile,
                         canClear = darkOverlayFile != null,
-                        onAdjustCrop = if (darkOverlayAnimated && darkOverlayFile != null) {
+                        onAdjustCrop = if (darkOverlayFile != null) {
                             {
                                 launchAdjustOverlay(
                                     SkinCropTarget.UNIFIED_KEY_OVERLAY_DARK,
@@ -2901,6 +2976,21 @@ internal fun SkinAndKeyLookPanel(
         onThemeChanged()
     }
 
+    val rawShadowEnabled = remember(tick) {
+        KeysConfigHelper.getKeyboardShadow().enabled
+    }
+    val effectiveShadowEnabled = customStyle.resolveKeyShadowEnabled(rawShadowEnabled)
+    StudioSwitchRow(
+        title = "按键阴影",
+        subtitle = "在按键底部绘制 1dp 阴影；无框、分割框或玻璃效果下自动关闭",
+        checked = effectiveShadowEnabled,
+        searchAliases = listOf("阴影", "去除阴影", "去掉阴影", "投影", "扁平", "边界颜色"),
+    ) { enabled ->
+        val override = if (enabled == rawShadowEnabled) null else enabled
+        KeyCustomStyleStore.save(context, customStyle.withKeyShadowEnabled(override))
+        onThemeChanged()
+    }
+
     Text("配色主题", style = MaterialTheme.typography.labelLarge, modifier = Modifier.settingsSearchAnchor("配色方案", bleed = 6.dp, bleedVertical = 4.dp))
     if (!customStyle.rawPaletteFor(isDark).isEmpty) {
         Text(
@@ -2986,6 +3076,7 @@ internal fun SkinAndKeyLookPanel(
     val shapeCornerValueLabel = when (unifiedPos) {
         0 -> "无框"
         1 -> "分割框"
+        26 -> "胶囊"
         else -> "${unifiedPos - 2} dp"
     }
     val applyUnifiedPos: (Int) -> Unit = { rawPos ->
@@ -3062,7 +3153,7 @@ internal fun SkinAndKeyLookPanel(
             2 to "直角 0dp",
             10 to "圆角矩形 8dp",
             14 to "大圆角 12dp",
-            26 to "胶囊 24dp",
+            26 to "胶囊",
         )
         ScrollableRowWithHint(horizontalSpacing = 6.dp) {
             tierStops.forEach { (targetPos, label) ->

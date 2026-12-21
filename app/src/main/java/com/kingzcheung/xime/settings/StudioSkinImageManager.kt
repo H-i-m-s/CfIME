@@ -520,6 +520,57 @@ object StudioSkinImageManager {
     }
 
     /**
+     * 保留原始构图并按宽高比等比缩放至 maxSide 以内保存为 WebP，配合 `imageCrop` 实现静图随时重调大小与位置。
+     * 不回收调用方传入的 [source] 位图。
+     */
+    fun saveUncroppedStaticImage(
+        context: Context,
+        source: Bitmap,
+        maxSide: Int,
+        prefix: String,
+        preserveTransparency: Boolean,
+        bucket: StudioSkinImageBucket = StudioSkinImageBucket.KEY,
+    ): Result<String> = runCatching {
+        val srcW = source.width.coerceAtLeast(1)
+        val srcH = source.height.coerceAtLeast(1)
+        val largest = max(srcW, srcH)
+        val ratio = minOf(1f, maxSide.coerceAtLeast(64).toFloat() / largest.toFloat())
+        val outW = (srcW * ratio).roundToInt().coerceAtLeast(1)
+        val outH = (srcH * ratio).roundToInt().coerceAtLeast(1)
+        val output = if (outW != srcW || outH != srcH) {
+            Bitmap.createScaledBitmap(source, outW, outH, true)
+        } else {
+            source
+        }
+        val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifEmpty { "skin" }
+        val fileName = "${safePrefix}_${System.currentTimeMillis()}.webp"
+        val dir = skinsDir(context)
+        val temp = File(dir, ".tmp_$fileName")
+        val dest = File(dir, fileName)
+        try {
+            temp.outputStream().use { out ->
+                val format = if (AndroidPlatform.webpCompressModes) {
+                    if (preserveTransparency) Bitmap.CompressFormat.WEBP_LOSSLESS
+                    else Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                val quality = if (preserveTransparency) 92 else 88
+                check(output.compress(format, quality, out)) { "保存皮肤图片失败" }
+                out.fd.sync()
+            }
+            if (dest.exists()) dest.delete()
+            check(temp.renameTo(dest)) { "写入皮肤图片失败" }
+        } finally {
+            if (output !== source) output.recycle()
+            if (temp.exists()) temp.delete()
+        }
+        loadImageBitmap(context, fileName, bucket)
+        fileName
+    }
+
+    /**
      * 导入动态图片（GIF / 动态 WebP）至 `studio_skins/`：原样保留动画帧并校验体积与尺寸上限，
      * 同时预热首帧静态缓存，供预览缩略图与低版本/超并发兜底使用。
      */

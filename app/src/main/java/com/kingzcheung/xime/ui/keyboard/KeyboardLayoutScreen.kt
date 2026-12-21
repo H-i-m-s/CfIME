@@ -83,6 +83,8 @@ fun KeyboardLayoutScreen(
     val specialKeyTextColor = if (uiState.isDarkTheme) Color.White
     else KeyboardThemes.getSpecialKeyTextColor(uiState.themeId, false)
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
+    val shadowEnabled = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+        .resolveKeyShadowEnabled(kbShadow.enabled)
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
     val accentColor = KeyboardThemes.getAccentColor(uiState.themeId, uiState.isDarkTheme)
 
@@ -148,7 +150,7 @@ fun KeyboardLayoutScreen(
                         specialKeyTextColor = specialKeyTextColor,
                         keyboardBackgroundColor = keyboardBgColor,
                         onKeyPressDown = callbacks.onKeyPressDown,
-                        shadowEnabled = kbShadow.enabled,
+                        shadowEnabled = shadowEnabled,
                         shadowElevation = kbShadow.elevation.dp,
                         shadowShapeRadius = kbShadow.shapeRadius.dp,
                         keyCornerRadius = kbKey.cornerRadius.dp,
@@ -207,7 +209,7 @@ fun KeyboardLayoutScreen(
                     specialKeyBackgroundColor = specialKeyBgColor,
                     bubbleBackgroundColor = themeSpecialKeyColor,
                     keyboardBackgroundColor = keyboardBgColor,
-                    shadowEnabled = kbShadow.enabled,
+                    shadowEnabled = shadowEnabled,
                     shadowElevation = kbShadow.elevation.dp,
                     shadowShapeRadius = kbShadow.shapeRadius.dp,
                     keyCornerRadius = kbKey.cornerRadius.dp,
@@ -232,7 +234,7 @@ fun KeyboardLayoutScreen(
                     specialKeyBackgroundColor = specialKeyBgColor,
                     bubbleBackgroundColor = themeSpecialKeyColor,
                     keyboardBackgroundColor = keyboardBgColor,
-                    shadowEnabled = kbShadow.enabled,
+                    shadowEnabled = shadowEnabled,
                     shadowElevation = kbShadow.elevation.dp,
                     shadowShapeRadius = kbShadow.shapeRadius.dp,
                     keyCornerRadius = kbKey.cornerRadius.dp,
@@ -253,7 +255,7 @@ fun KeyboardLayoutScreen(
                     specialKeyBackgroundColor = specialKeyBgColor,
                     bubbleBackgroundColor = themeSpecialKeyColor,
                     keyboardBackgroundColor = keyboardBgColor,
-                    shadowEnabled = kbShadow.enabled,
+                    shadowEnabled = shadowEnabled,
                     shadowElevation = kbShadow.elevation.dp,
                     shadowShapeRadius = kbShadow.shapeRadius.dp,
                     keyCornerRadius = kbKey.cornerRadius.dp,
@@ -294,7 +296,7 @@ fun KeyboardLayoutScreen(
                                 specialKeyBackgroundColor = specialKeyBgColor,
                                 bubbleBackgroundColor = themeSpecialKeyColor,
                                 keyboardBackgroundColor = keyboardBgColor,
-                                shadowEnabled = kbShadow.enabled,
+                                shadowEnabled = shadowEnabled,
                                 shadowElevation = kbShadow.elevation.dp,
                                 shadowShapeRadius = kbShadow.shapeRadius.dp,
                                 keyCornerRadius = kbKey.cornerRadius.dp,
@@ -322,7 +324,7 @@ fun KeyboardLayoutScreen(
                                 bubbleBackgroundColor = themeSpecialKeyColor,
                                 accentColor = accentColor,
                                 keyboardBackgroundColor = keyboardBgColor,
-                                shadowEnabled = kbShadow.enabled,
+                                shadowEnabled = shadowEnabled,
                                 shadowElevation = kbShadow.elevation.dp,
                                 shadowShapeRadius = kbShadow.shapeRadius.dp,
                                 keyCornerRadius = kbKey.cornerRadius.dp,

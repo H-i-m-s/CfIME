@@ -705,7 +705,9 @@ fun HandwritingKeyboardLayout(
 @Composable
 internal fun handwritingKeyLabel(action: String): String = when (action) {
     "delete" -> "删除"; "enter" -> "回车"; "space" -> "空格"
-    "symbol" -> "!@#"; "number" -> "123"; "ime_switch" -> "语言切换"
+    "symbol" -> com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedSymbolLabel()
+    "number" -> com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.resolvedNumberLabel()
+    "ime_switch" -> "语言切换"
     "expand" -> "全屏手写"; "collapse" -> "收起全屏手写"; else -> punctuationKeyLabel(action)
 }
 
@@ -760,8 +762,9 @@ private fun HandwritingFunctionKey(action: String, onClick: () -> Unit, backgrou
     if (icon != null) IconKeyButton(rememberVectorPainter(icon), onClick,
         keyBackground, keyForeground, keyModifier)
     else CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
-        // Labels are resolved above; mode labels must stay !@#/123 like KeyboardModeKey.
+        // Labels are resolved above; explicit styleKeyIdOverride ensures custom text still binds to symbol/number styles.
         KeyButton(label, onClick, keyBackground, keyForeground, keyModifier,
-            fontSize = (if (action == "symbol" || action == "number") 16 else 18).sp)
+            fontSize = (if (action == "symbol" || action == "number") 16 else 18).sp,
+            styleKeyIdOverride = action.takeIf { it == "symbol" || it == "number" })
     }
 }

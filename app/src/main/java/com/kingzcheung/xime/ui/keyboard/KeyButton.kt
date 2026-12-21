@@ -177,6 +177,7 @@ fun KeyButton(
     isTypingKey: Boolean = false,
     /** 已由调用方算好含毛玻璃在内的最终底色（如表情/颜文字选中态），不再经 frostedKeyColor 二次改色。 */
     directFill: Boolean = false,
+    styleKeyIdOverride: String? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     var ownPressed by remember { mutableStateOf(false) }
@@ -209,7 +210,8 @@ fun KeyButton(
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val studioTypo = customStyle.activeTypography()
     val styleKeyId = if (customStyle.isActive)
-        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = text) else null
+        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(
+            explicitId = styleKeyIdOverride, text = text) else null
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, textColor)
     // 键帽贴图与整图覆盖（Cj KeyButton 210–218）：单键贴图文件/透明度、整图覆盖、叠加时的单键底色。
     val keySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
@@ -226,12 +228,12 @@ fun KeyButton(
     val hasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
         else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius) { com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
     val keyPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveBgBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveBgBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -380,6 +382,33 @@ internal fun customSkinStateFill(
     }
     isHighlighted -> base.copy(alpha = (base.alpha * 0.85f).coerceIn(0f, 1f))
     else -> base
+}
+
+/**
+ * 这个键自己的字母滑动动作（Cj buildSwipeableKeyGestureActions 同款过滤）：竖向照常（撤销、复制这类不该被角标开关挡掉）；
+ * 横向只在单字母键且没给键上左右滑选字母时抢，双字母合并键和开着「双字母左右滑」的布局不抢。
+ */
+private fun activeLetterSwipeBindings(
+    bindings: Map<String, String>,
+    letterGroup: String?,
+    letterSwipeLayout: Boolean,
+): Map<String, String> {
+    if (letterGroup == null || letterGroup.length !in 1..2) return emptyMap()
+    val lower = letterGroup.lowercase()
+    return bindings.filterKeys { key ->
+        when (key) {
+            "$lower.up", "$lower.down" -> true
+            "$lower.left", "$lower.right" -> !(letterSwipeLayout || lower.length == 2)
+            else -> false
+        }
+    }
+}
+
+/** [bindings] 里有没有这个键的横向动作；有才把键自带的左右滑清掉让位（竖向动作不搜横向）。 */
+private fun hasHorizontalLetterSwipe(bindings: Map<String, String>, letterGroup: String?): Boolean {
+    if (letterGroup == null) return false
+    val lower = letterGroup.lowercase()
+    return "$lower.left" in bindings || "$lower.right" in bindings
 }
 
 // 由 SwipeableKeyButton 拆出来，免得组合函数把状态和手势拼装全压在一个方法里（R8 后寄存器超限）。
@@ -571,13 +600,16 @@ private fun buildSwipeableKeyActions(
     ).let { rawActions ->
         // 九键拂动键自己定好了四个方向的字母和长按（上面那一段），不再套角标那一套：以前这里把向上拂出的字母也当角标清掉了。
         if (flick != null) return@let rawActions
-        val rawBindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
-        val canBindLetterSwipes = rawBindings.isNotEmpty() && !letterSwipeLayout &&
-            flick == null && letterGroup?.length == 1 && inputActions.onLetterSwipeAction != null
+        val rawBindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+            else inputPreferences.chineseSwipesFor(
+                com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.geometryScope)
+        val letterBindings = activeLetterSwipeBindings(rawBindings, letterGroup, letterSwipeLayout)
+        val canBindLetterSwipes = letterBindings.isNotEmpty() &&
+            flick == null && inputActions.onLetterSwipeAction != null
         val boundMenuCorners = if (canBindLetterSwipes) letterSwipeCornerLabels(letterGroup!!.lowercase()) else (null to null)
         // 仅在滑动被接管（nonCornerSlide）时提前挂载自定义上下动作以收进两格长按菜单；未接管时仍在 withSymbolSwipeDirection 之后挂载，保持自定义物理方向不被反转。
         val actions = if (nonCornerSlide && canBindLetterSwipes) {
-            rawActions.withLetterSwipes(letterGroup!!.lowercase(), rawBindings, inputActions.onLetterSwipeAction!!)
+            rawActions.withLetterSwipes(letterGroup!!.lowercase(), letterBindings, inputActions.onLetterSwipeAction!!)
         } else rawActions
         val longPressSymbolInput = symbolInputText.takeUnless { accentLongPressPriority }
         val menuUpper = boundMenuCorners.first ?: symbolInputText ?: upMenuLabel
@@ -615,12 +647,12 @@ private fun buildSwipeableKeyActions(
         if (nonCornerSlide) adapted.copy(
             onUp = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.onUp,
             onDown = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.onDown,
-            onLeft = if (canBindLetterSwipes) null else adapted.onLeft,
-            onRight = if (canBindLetterSwipes) null else adapted.onRight,
+            onLeft = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.onLeft,
+            onRight = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.onRight,
             upText = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.upText,
             downText = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.downText,
-            leftText = if (canBindLetterSwipes) null else adapted.leftText,
-            rightText = if (canBindLetterSwipes) null else adapted.rightText,
+            leftText = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.leftText,
+            rightText = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.rightText,
             upPreviewText = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.upPreviewText,
             downPreviewText = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.downPreviewText,
             blockUpSwipe = adapted.blockUpSwipe || upMenuLabel != null || boundMenuCorners.first != null,
@@ -758,6 +790,12 @@ fun SwipeableKeyButton(
     val styleKeyId = if (customStyle.isActive)
         com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(
             explicitId = styleKeyIdOverride, letterGroup = letterGroup, text = text) else null
+    // 字母键盘主字的用户垂直偏移（dp）：叠在基础偏移之上；九键 / 笔画由 forNineGrid() 置空。
+    val userMainOffsetYDp = if (badgeText == null && (letterGroup ?: text).let { g ->
+            g.isNotEmpty() && g.length <= 3 && g.all(com.kingzcheung.xime.settings.LetterLanguage::isKeyLetter)
+        }) {
+        customStyle.activeTypography().keyTextOffsetYDp ?: 0f
+    } else 0f
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, resolvedColors.first, resolvedColors.second)
     val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
     val resolvedBackground = customSkin?.first ?: resolvedColors.first
@@ -844,7 +882,7 @@ fun SwipeableKeyButton(
     val downSymbol = symbolInputDownText?.takeIf { it.isNotBlank() }
     // 滑不出来的角标也不画（用户 11-16：功能关了还显示上下角标）。用户给这个字母设了动作的那一角照画动作名。
     // 只是不画，「上方/下方角标提示」存的值不动，功能打开后照原来的显示。
-    val boundCorners = if (cornerSymbols || letterGroup?.length != 1) null to null
+    val boundCorners = if (cornerSymbols || letterGroup == null || letterGroup.length !in 1..2) null to null
         else letterSwipeCornerLabels(letterGroup.lowercase())
     val upCornerOff = !cornerSymbols && upSymbol != null && boundCorners.first == null
     val downCornerOff = !cornerSymbols && downSymbol != null && boundCorners.second == null
@@ -1034,10 +1072,11 @@ fun SwipeableKeyButton(
         followSymbolSwipeDirection = followSymbolSwipeDirection
     )
     val bindings = if (nonCornerSlide) emptyMap()
-        else if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
-    val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
-        flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
-        else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
+        else if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+        else inputPreferences.chineseSwipesFor(customStyle.geometryScope)
+    val activeBindings = activeLetterSwipeBindings(bindings, letterGroup, letterSwipeLayout)
+    val effectiveActions = if (activeBindings.isEmpty() || flick != null || inputActions.onLetterSwipeAction == null) gestureActions
+        else gestureActions.withLetterSwipes(letterGroup!!.lowercase(), activeBindings, inputActions.onLetterSwipeAction)
     // 生效的手势与「滑出去按手指下的键」那一层改写收在子函数里：改写要把整份动作的字段摊成二十多个入参，
     // 收出去以后这一层不必在最深处为那次调用腾出一整段连续寄存器。
     val currentActions by rememberSwipeableKeyCurrentActions(
@@ -1173,7 +1212,7 @@ fun SwipeableKeyButton(
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
         if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(resolvedBackground)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1185,7 +1224,7 @@ fun SwipeableKeyButton(
             }
         } else Modifier
     }
-    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -1250,6 +1289,7 @@ fun SwipeableKeyButton(
             text = text,
             icon = icon,
             isTypingKey = isTypingKey,
+            userMainOffsetYDp = userMainOffsetYDp,
             fontSize = fontSize,
             iconSizeDp = iconSizeDp,
             swipeFontSize = swipeFontSize,
@@ -1320,6 +1360,8 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
     text: String,
     icon: Painter?,
     isTypingKey: Boolean,
+    /** 字母键盘主字的用户垂直偏移（dp），叠在基础偏移之上；零表示不叠加。 */
+    userMainOffsetYDp: Float,
     fontSize: TextUnit,
     iconSizeDp: Float,
     swipeFontSize: TextUnit,
@@ -1475,14 +1517,18 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
                 val mainLabel = customLayoutLabel(customLayout, punctuationKeyLabel(text), glassLabelSurface ?: resolvedBackground, customAccent, textColor)
                 // 笔画键 一丨丿丶乛 按同一线宽自己画，不随手机字体变细、粗细不一（见 [keycapStrokeLabel]）。
                 val strokeLabel = keycapStrokeLabel(mainLabel)
+                // 主字基础垂直偏移（双拼角标布局 / 韵母提示 / 下滑标签等），再叠上用户设置的字母主字偏移。
+                val mainLabelOffsetYDp = (when {
+                    dpCornerLayout != null -> dpCornerLayout.letterOffsetDp
+                    dpHint != null -> -(dpFinals?.heightDp ?: 0f) / 2f
+                    downLine != null -> -downLine.heightDp / 2f
+                    else -> if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2f else 0f
+                }) + userMainOffsetYDp
                 Text(
                     text = strokeLabel ?: mainLabel,
                     inlineContent = if (strokeLabel != null) keycapStrokeInlineContent(mainLabel.text, resolvedText) else emptyMap(),
                     // 双拼键位提示的韵母在字母下面：字母上移半个提示高，两者一起居中。
-                    modifier = Modifier.fillMaxWidth().offset(y = if (dpCornerLayout != null) dpCornerLayout.letterOffsetDp.dp
-                        else if (dpHint != null) (-(dpFinals?.heightDp ?: 0f) / 2f).dp
-                        else if (downLine != null) (-downLine.heightDp / 2f).dp
-                        else if (hintsVisible && !upCornerLabel.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                    modifier = Modifier.fillMaxWidth().offset(y = mainLabelOffsetYDp.dp)
                         // 和角标一起显示：字母框固定为 1.2 倍字号高、居中、超出裁掉，备用字体（全角分号等）不会伸进上下层。
                         .then(if (dpCornerLayout != null) Modifier
                             .height((dpCornerLayout.letterSp * 1.2f * density.fontScale).dp)
@@ -1635,12 +1681,12 @@ fun IconKeyButton(
     val iconLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(null, customStyleDark, backgroundColor)
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
         else customStyle.resolveCornerRadius(null, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius) { com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
     val iconPadding = customStyle.resolveVisualPadding(null, scaledKeyVisualPadding())
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1826,7 +1872,7 @@ fun SwipeableIconKeyButton(
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1840,7 +1886,7 @@ fun SwipeableIconKeyButton(
     }
     val honeycombEdge = LocalHoneycombEdge.current
     val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+        honeycombEdge?.let(::HalfHexagonShape) ?: com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius)
     }
     
     fun darkenColor(color: Color, factor: Float = 0.15f): Color {

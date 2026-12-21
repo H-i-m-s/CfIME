@@ -40,10 +40,21 @@ internal fun KeyboardModeKey(
     // 按住超过当 Ctrl 的时限又没用上 Ctrl 时松手直接开符号页，省掉「进数字页再点 !@#」两步。
     val mergedLongPressSymbols: (() -> Unit)? =
         if (allowMergedCtrlDrag && target.action == "number") ({ onKeyPress("symbol") }) else null
+    val modeStyleId = when (target.action) {
+        "symbol" -> "symbol"
+        "number" -> "number"
+        else -> "back"
+    }
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val resolvedLabel = when (target.action) {
+        "symbol" -> customStyle.resolvedSymbolLabel(target.label)
+        "number" -> customStyle.resolvedNumberLabel(target.label)
+        else -> target.label
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
     if (ctrlTargets != null && onCtrlShortcut != null &&
         (target.action == "symbol" || (allowMergedCtrlDrag && target.action == "number"))) CtrlSymbolKeyButton(
-        text = target.label,
+        text = resolvedLabel,
         targets = ctrlTargets,
         holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,
         onOpenSymbols = { onKeyPress(target.action) },
@@ -56,8 +67,9 @@ internal fun KeyboardModeKey(
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
         onLongPress = mergedLongPressSymbols,
+        styleKeyIdOverride = modeStyleId,
     ) else KeyButton(
-        text = target.label,
+        text = resolvedLabel,
         fontSize = 16.sp,
         onClick = { onKeyPress(target.action) },
         onPress = { onKeyPressDown?.invoke("mode_change") },
@@ -67,6 +79,7 @@ internal fun KeyboardModeKey(
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
+        styleKeyIdOverride = modeStyleId,
     )
     }
 }

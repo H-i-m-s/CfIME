@@ -84,6 +84,7 @@ internal object KeySettingsBackup {
         ).forEach { put(it, "s") }
         listOf(
             LetterSwipeBindings.CHINESE,
+            LetterSwipeBindings.CHINESE_SCOPED,
             LetterSwipeBindings.ENGLISH,
             LetterSwipeBindings.T9,
         ).forEach { put(it, "ss") }
@@ -207,6 +208,22 @@ internal object KeySettingsBackup {
                     }
                     entry.put("v", JSONArray(cleaned.values.toList()))
                 }
+                key == LetterSwipeBindings.CHINESE_SCOPED -> {
+                    val arr = entry.optJSONArray("v") ?: continue
+                    val cleaned = LinkedHashMap<String, String>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "")
+                        val firstTab = item.indexOf('\t')
+                        if (firstTab <= 0) continue
+                        val scope = item.substring(0, firstTab).trim()
+                        if (scope.isEmpty()) continue
+                        val rest = item.substring(firstTab + 1)
+                        val slot = rest.substringBefore('\t')
+                        val value = rest.substringAfter('\t', "")
+                        if (isValidLetterSwipe(slot, value)) cleaned["$scope\t$slot"] = "$scope\t$slot\t$value"
+                    }
+                    entry.put("v", JSONArray(cleaned.values.toList()))
+                }
                 key == LetterSwipeBindings.T9 -> {
                     val arr = entry.optJSONArray("v") ?: continue
                     val cleaned = LinkedHashMap<String, String>()
@@ -235,10 +252,14 @@ internal object KeySettingsBackup {
         return root.toString()
     }
 
-    private fun isValidLetterSwipe(slot: String, value: String): Boolean =
-        slot.length > 2 && slot[0] in 'a'..'z' && slot[1] == '.' &&
-            slot.substring(2) in LetterSwipeBindings.directions &&
+    private fun isValidLetterSwipe(slot: String, value: String): Boolean {
+        val keyPart = slot.substringBefore('.')
+        val dirPart = slot.substringAfter('.', "")
+        val validKey = keyPart.length in 1..2 && keyPart.all { it in 'a'..'z' }
+        val validDir = if (keyPart.length == 2) dirPart == "up" || dirPart == "down" else dirPart in LetterSwipeBindings.directions
+        return validKey && validDir &&
             (value in LetterSwipeBindings.actions || (value.startsWith("text:") && value.length > 5))
+    }
 
     private fun isValidT9Swipe(slot: String, value: String): Boolean =
         slot.substringBefore('.') in LetterSwipeBindings.t9Digits &&
@@ -301,6 +322,22 @@ internal object KeySettingsBackup {
                             val action = item.substringAfter('\t', "")
                             require(isValidLetterSwipe(slot, action)) { "不支持的字母滑动动作：$item" }
                             require(seenSlots.add(slot)) { "重复的字母滑动槽位：$slot" }
+                        }
+                    }
+                    key == LetterSwipeBindings.CHINESE_SCOPED -> {
+                        val seenSlots = HashSet<String>()
+                        for (item in items) {
+                            val firstTab = item.indexOf('\t')
+                            val secondTab = if (firstTab >= 0) item.indexOf('\t', firstTab + 1) else -1
+                            require(firstTab > 0 && secondTab > firstTab && item.indexOf('\t', secondTab + 1) < 0) {
+                                "布局滑动动作格式错误：$item"
+                            }
+                            val scope = item.substring(0, firstTab).trim()
+                            require(scope.isNotEmpty()) { "布局滑动动作缺少作用域：$item" }
+                            val slot = item.substring(firstTab + 1, secondTab)
+                            val action = item.substring(secondTab + 1)
+                            require(isValidLetterSwipe(slot, action)) { "不支持的字母滑动动作：$item" }
+                            require(seenSlots.add("$scope\t$slot")) { "重复的布局滑动槽位：$scope\t$slot" }
                         }
                     }
                     key == LetterSwipeBindings.T9 -> {

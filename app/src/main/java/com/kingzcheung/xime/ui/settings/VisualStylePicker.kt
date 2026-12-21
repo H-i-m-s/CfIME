@@ -68,9 +68,9 @@ internal fun VisualStylePicker(selected: VisualStyle, onSelect: (VisualStyle) ->
                                 .padding(horizontal = 7.dp, vertical = 6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             listOf("A", "S", "D").forEach { label ->
-                                Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(keyRadius))
+                                Box(Modifier.weight(1f).height(42.dp).clip(com.kingzcheung.xime.ui.theme.keyCapShape(keyRadius))
                                     .background(key)
-                                    .visualMaterial(style, keyRadius), contentAlignment = Alignment.Center) {
+                                    .visualMaterial(style, com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyRadius)), contentAlignment = Alignment.Center) {
                                     Text(label, color = ink, fontSize = 16.sp)
                                 }
                             }
@@ -128,9 +128,9 @@ internal fun KeyShapePicker(selected: KeyShape, onSelect: (KeyShape) -> Unit) {
                     val keySurface = when {
                         shown.isBorderless -> Modifier
                         shown.hasDividerFrame -> Modifier.keyDividerFrame(candidateDividerColor(ink))
-                        else -> Modifier.visualMaterial(style, radius)
+                        else -> Modifier.visualMaterial(style, com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(radius))
                     }
-                    Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(radius))
+                    Box(Modifier.weight(1f).height(42.dp).clip(com.kingzcheung.xime.ui.theme.keyCapShape(radius))
                         .background(key)
                         .then(keySurface), contentAlignment = Alignment.Center) {
                         Text(label, color = ink, fontSize = 16.sp)

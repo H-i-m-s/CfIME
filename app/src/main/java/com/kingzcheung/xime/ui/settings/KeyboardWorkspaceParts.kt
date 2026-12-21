@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +81,7 @@ import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
 import com.kingzcheung.xime.ui.keyboard.spacePunctuationKeys
+import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -232,24 +234,79 @@ internal fun HideKeySwitchRow(
     }
 }
 
+@Composable
+internal fun RowScope.Row2GapEdgeChip(
+    mode: String,
+    isLeft: Boolean,
+    edgeKeyLabel: String,
+    selected: Boolean,
+    weight: Float,
+    heightDp: Int,
+    keepLabel: String = "留\n白",
+    onClick: () -> Unit,
+) {
+    val label = when (mode) {
+        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> if (isLeft) "←\n$edgeKeyLabel" else "$edgeKeyLabel\n→"
+        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
+        else -> keepLabel
+    }
+    val highlighted = selected || mode != KeyCustomStyleConfig.ROW2_GAP_KEEP
+    Surface(
+        modifier = Modifier
+            .weight(weight.coerceAtLeast(0.25f))
+            .height(heightDp.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = when {
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            mode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (edgeKeyLabel.length > 1 && mode == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 8.5.sp else 10.sp,
+                    lineHeight = 12.sp,
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = if (highlighted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 2,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Row2EdgeGapPanel(
     context: Context,
     isLeft: Boolean,
     customStyle: KeyCustomStyleConfig,
+    leftKeyLabel: String = "A",
+    rightKeyLabel: String = "L",
+    fallbackToGlobal: Boolean = true,
+    scopeHint: String = "仅对存在第二排留白的布局生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+    defaultKeepDesc: String? = null,
 ) {
-    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode() else customStyle.effectiveRow2RightGapMode()
+    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode(fallbackToGlobal) else customStyle.effectiveRow2RightGapMode(fallbackToGlobal)
     val sideName = if (isLeft) "左侧" else "右侧"
-    val neighborKey = if (isLeft) "A" else "L"
+    val neighborKey = if (isLeft) leftKeyLabel else rightKeyLabel
     val otherName = if (isLeft) "右侧" else "左侧"
     val options = listOf(
-        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", "保持标准 26 键第二排$sideName 的默认留白"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", defaultKeepDesc ?: "保持第二排$sideName 的默认留白"),
         Triple(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, "延伸 $neighborKey 键填满", "关闭$sideName 留白，仅拉宽 $neighborKey 键填满空白，其余字母位置不变"),
-        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部字母键共同拉宽填满该区域"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部按键按各自宽度比例拉宽填满该区域"),
     )
     Text(
-        text = "仅对标准 26 键第二排生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+        text = scopeHint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.settingsSearchAnchor("第二排两侧留白", bleed = 6.dp, bleedVertical = 4.dp),
@@ -263,9 +320,9 @@ internal fun Row2EdgeGapPanel(
                 selected = current == mode,
                 onClick = {
                     val updated = if (isLeft) {
-                        customStyle.withRow2GapMode(left = mode)
+                        customStyle.withRow2GapMode(left = mode, fallbackToGlobal = fallbackToGlobal)
                     } else {
-                        customStyle.withRow2GapMode(right = mode)
+                        customStyle.withRow2GapMode(right = mode, fallbackToGlobal = fallbackToGlobal)
                     }
                     KeyCustomStyleStore.save(context, updated)
                 },
@@ -280,11 +337,14 @@ internal fun Row2EdgeGapPanel(
             color = MaterialTheme.colorScheme.primary,
         )
     }
-    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode() else customStyle.effectiveRow2LeftGapMode()
+    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode(fallbackToGlobal) else customStyle.effectiveRow2LeftGapMode(fallbackToGlobal)
     if (otherCurrent != current) {
         OutlinedButton(
             onClick = {
-                KeyCustomStyleStore.save(context, customStyle.withRow2GapMode(left = current, right = current))
+                KeyCustomStyleStore.save(
+                    context,
+                    customStyle.withRow2GapMode(left = current, right = current, fallbackToGlobal = fallbackToGlobal),
+                )
             },
         ) {
             Text("同步到$otherName")
@@ -322,7 +382,7 @@ internal fun StudioSideBarPreview(
         modifier = modifier
             .height(heightDp.dp)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(radius),
+        shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
         color = resolvedBg,
         border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
@@ -405,7 +465,7 @@ internal fun StudioBoxKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
             color = if (unifiedImg != null) Color.Transparent else (customSkin?.first ?: defaultBg),
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -542,7 +602,7 @@ internal fun RowScope.StudioKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
             color = customSkin?.first ?: defaultBg,
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -738,7 +798,11 @@ internal fun StudioPreviewLetterKeyContent(
                 }
             }
         }
-        Box(modifier = Modifier.align(Alignment.Center)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = (customStyle.activeTypography().keyTextOffsetYDp ?: 0f).dp),
+        ) {
             if (label.length == 2 && mergedLetterColors != null) {
                 Text(
                     text = androidx.compose.ui.text.buildAnnotatedString {
@@ -867,7 +931,11 @@ internal fun PerKeyGeometryPanel(
 
     StudioSliderRow(
         title = "单键圆角弧度",
-        valueLabel = if (cornerDp == null) "跟随全局" else "${cornerDp.roundToInt()} dp",
+        valueLabel = when {
+            cornerDp == null -> "跟随全局"
+            cornerDp >= KeyCustomStyleConfig.MAX_CORNER_DP -> "胶囊"
+            else -> "${cornerDp.roundToInt()} dp"
+        },
         value = (cornerDp ?: customStyle.globalCornerRadiusDp ?: 8f).coerceIn(
             KeyCustomStyleConfig.MIN_CORNER_DP,
             KeyCustomStyleConfig.MAX_CORNER_DP,
@@ -1133,6 +1201,90 @@ internal fun SoundFormatPainterBanner(
     }
 }
 
+@Composable
+private fun CustomKeyLabelField(
+    fieldKey: String,
+    label: String,
+    placeholder: String,
+    resetText: String,
+    currentValue: String?,
+    maxLength: Int,
+    searchAnchor: String,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(fieldKey, currentValue) { mutableStateOf(currentValue.orEmpty()) }
+    key(fieldKey) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor(searchAnchor, bleed = 6.dp, bleedVertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(maxLength) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(placeholder, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { onSave(draft) }) { Text("保存") }
+        }
+    }
+    if (!currentValue.isNullOrEmpty()) {
+        TextButton(onClick = {
+            draft = ""
+            onSave("")
+        }) { Text(resetText) }
+    }
+}
+
+@Composable
+internal fun PerKeyCornerVisibilitySection(
+    context: Context,
+    keyId: String,
+    customStyle: KeyCustomStyleConfig,
+    globalUp: Boolean,
+    globalDown: Boolean,
+) {
+    val upOverride = customStyle.rawUpCornerVisibility(keyId)
+    val downOverride = customStyle.rawDownCornerVisibility(keyId)
+    val options = listOf(null to "跟随全局", true to "显示", false to "隐藏")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "上方角标显示（当前全局：${if (globalUp) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = upOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, up = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+        Text(
+            "下方角标显示（当前全局：${if (globalDown) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = downOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, down = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PerKeySkinPanel(
@@ -1164,7 +1316,8 @@ internal fun PerKeySkinPanel(
     val scope = rememberCoroutineScope()
     var editingBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var editingAnimatedUri by remember { mutableStateOf<android.net.Uri?>(null) }
-    var editingAnimatedFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingFileName by remember { mutableStateOf<String?>(null) }
+    var editingExistingIsAnimated by remember { mutableStateOf(false) }
     var editingInitialCrop by remember { mutableStateOf<com.kingzcheung.xime.settings.StudioImageCropTransform?>(null) }
     var savingImg by remember { mutableStateOf(false) }
 
@@ -1172,7 +1325,8 @@ internal fun PerKeySkinPanel(
         editingBmp?.recycle()
         editingBmp = null
         editingAnimatedUri = null
-        editingAnimatedFileName = null
+        editingExistingFileName = null
+        editingExistingIsAnimated = false
         editingInitialCrop = null
     }
 
@@ -1191,7 +1345,8 @@ internal fun PerKeySkinPanel(
                 editingBmp?.recycle()
                 editingBmp = bmp
                 editingAnimatedUri = if (isAnimated) uri else null
-                editingAnimatedFileName = null
+                editingExistingFileName = null
+                editingExistingIsAnimated = false
                 editingInitialCrop = null
             }.onFailure { err ->
                 android.widget.Toast.makeText(context, err.message ?: "读取图片失败", android.widget.Toast.LENGTH_LONG).show()
@@ -1206,17 +1361,19 @@ internal fun PerKeySkinPanel(
         scope.launch {
             val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val file = com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, fileName)
-                    ?: return@withContext Result.failure<android.graphics.Bitmap>(IllegalStateException("动图文件不存在"))
-                com.kingzcheung.xime.settings.StudioSkinImageManager.decodePreviewBitmap(file)
+                    ?: return@withContext Result.failure<Pair<android.graphics.Bitmap, Boolean>>(IllegalStateException("贴图文件不存在"))
+                val isAnim = com.kingzcheung.xime.settings.StudioSkinImageManager.detectAnimatedFile(file) != null
+                com.kingzcheung.xime.settings.StudioSkinImageManager.decodePreviewBitmap(file).map { it to isAnim }
             }
-            res.onSuccess { bmp ->
+            res.onSuccess { (bmp, isAnim) ->
                 editingBmp?.recycle()
                 editingBmp = bmp
                 editingAnimatedUri = null
-                editingAnimatedFileName = fileName
+                editingExistingFileName = fileName
+                editingExistingIsAnimated = isAnim
                 editingInitialCrop = initial
             }.onFailure { err ->
-                android.widget.Toast.makeText(context, err.message ?: "读取动图失败", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, err.message ?: "读取贴图失败", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1244,12 +1401,11 @@ internal fun PerKeySkinPanel(
                 customStyle = customStyle,
             )
         }
-        val (outW, outH) = remember(cropTarget, singleKeyAspectOverride) {
-            resolveCropOutputSize(cropTarget, singleKeyAspectOverride)
-        }
-        val isAnim = editingAnimatedUri != null || editingAnimatedFileName != null
-        val animFile = remember(editingAnimatedFileName) {
-            editingAnimatedFileName?.let { com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, it) }
+        val isAnim = editingAnimatedUri != null || editingExistingIsAnimated
+        val animFile = remember(editingExistingFileName, editingExistingIsAnimated) {
+            if (editingExistingIsAnimated) {
+                editingExistingFileName?.let { com.kingzcheung.xime.settings.StudioSkinImageManager.resolveFile(context, it) }
+            } else null
         }
         StudioSkinEditorDialog(
             target = cropTarget,
@@ -1257,7 +1413,7 @@ internal fun PerKeySkinPanel(
             isDarkPreview = isDark,
             saving = savingImg,
             isAnimated = isAnim,
-            isReAdjust = editingAnimatedFileName != null,
+            isReAdjust = editingExistingFileName != null,
             initialCrop = editingInitialCrop,
             animatedPreviewUri = editingAnimatedUri,
             animatedPreviewFile = animFile,
@@ -1265,26 +1421,27 @@ internal fun PerKeySkinPanel(
             onDismiss = { closeSingleKeyEditor() },
             onConfirm = { scale, panX, panY, _ ->
                 val crop = com.kingzcheung.xime.settings.StudioImageCropTransform(scale, panX, panY).normalized()
-                val reAdjustFile = editingAnimatedFileName
+                val reAdjustFile = editingExistingFileName
                 val animUri = editingAnimatedUri
                 if (reAdjustFile != null) {
                     KeyCustomStyleStore.save(
                         context,
                         customStyle.withSkin(keyId, isDark) { it.copy(imageCrop = crop) },
                     )
-                    android.widget.Toast.makeText(context, "已更新「$label」动图取景位置", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, "已更新「$label」取景位置", android.widget.Toast.LENGTH_SHORT).show()
                     closeSingleKeyEditor()
                     return@StudioSkinEditorDialog
                 }
                 savingImg = true
                 scope.launch {
                     val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val isWideKey = keyId == "space" || keyId == "enter"
+                        val bucket = if (isWideKey) {
+                            com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE
+                        } else {
+                            com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY
+                        }
                         if (animUri != null) {
-                            val bucket = if (keyId == "space" || keyId == "enter") {
-                                com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE
-                            } else {
-                                com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY
-                            }
                             com.kingzcheung.xime.settings.StudioSkinImageManager.importAnimatedImage(
                                 context = context,
                                 uri = animUri,
@@ -1293,29 +1450,24 @@ internal fun PerKeySkinPanel(
                                 bucket = bucket,
                             )
                         } else {
-                            com.kingzcheung.xime.settings.StudioSkinImageManager.renderAndSaveCropped(
+                            com.kingzcheung.xime.settings.StudioSkinImageManager.saveUncroppedStaticImage(
                                 context = context,
                                 source = activeBmp,
-                                targetWidth = outW,
-                                targetHeight = outH,
-                                scale = scale,
-                                panXFraction = panX,
-                                panYFraction = panY,
+                                maxSide = if (isWideKey) 960 else 720,
                                 prefix = "key_${keyId}",
                                 preserveTransparency = true,
+                                bucket = bucket,
                             )
                         }
                     }
                     savingImg = false
                     saved.onSuccess { fileName ->
                         val next = customStyle.withSkin(keyId, isDark) {
-                            it.copy(imageFile = fileName, imageCrop = if (animUri != null) crop else null)
+                            it.copy(imageFile = fileName, imageCrop = crop)
                         }
                         KeyCustomStyleStore.save(context, next)
-                        if (currentImage != null && currentImage != fileName &&
-                            currentImage !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-                        ) {
-                            com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, currentImage)
+                        if (currentImage != null && currentImage != fileName) {
+                            com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, currentImage)
                         }
                         val msg = if (animUri != null) "已设置「$label」动态贴图" else "已设置「$label」独立贴图"
                         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
@@ -1472,6 +1624,30 @@ internal fun PerKeySkinPanel(
             }) { Text("恢复默认「清空」") }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "symbol") {
+        CustomKeyLabelField(
+            fieldKey = "symbol-label",
+            label = "自定义符号键文字",
+            placeholder = "留空显示「!@#」，输空格留空",
+            resetText = "恢复默认「!@#」",
+            currentValue = customStyle.customSymbolLabel,
+            maxLength = 12,
+            searchAnchor = "自定义符号键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withSymbolLabel(value)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    } else if (keyId == "number") {
+        CustomKeyLabelField(
+            fieldKey = "number-label",
+            label = "自定义数字键文字",
+            placeholder = "留空显示「123」，输空格留空",
+            resetText = "恢复默认「123」",
+            currentValue = customStyle.customNumberLabel,
+            maxLength = 12,
+            searchAnchor = "自定义数字键文字",
+            onSave = { value -> KeyCustomStyleStore.save(context, customStyle.withNumberLabel(value)) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
     if (unifiedOverlayPaused) {
@@ -1578,12 +1754,12 @@ internal fun PerKeySkinPanel(
         SkinImageSlotRow(
             title = "「$label」独立图片贴图",
             subtitle = when {
-                currentImage == null -> "未设置（点击选图并裁剪）"
+                currentImage == null -> "未设置（点击选图）"
                 singleKeyAnimated -> "已设置动态贴图（可随时调位置）"
-                else -> "已设置单键贴图"
+                else -> "已设置单键贴图（可随时调位置）"
             },
             fileName = currentImage,
-            onAdjustCrop = if (singleKeyAnimated && currentImage != null) {
+            onAdjustCrop = if (currentImage != null) {
                 { launchAdjustSingleKey(currentImage, currentImageCrop) }
             } else null,
             onImport = {
@@ -1597,9 +1773,7 @@ internal fun PerKeySkinPanel(
                 val oldFile = currentImage
                 val next = customStyle.withSkin(keyId, isDark) { it.copy(imageFile = null, imageCrop = null) }
                 KeyCustomStyleStore.save(context, next)
-                if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
-                    com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, oldFile)
-                }
+                com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
             },
         )
         StudioSliderRow(
@@ -1612,12 +1786,14 @@ internal fun PerKeySkinPanel(
             KeyCustomStyleStore.save(context, customStyle.withSkin(keyId, isDark) { it.copy(imageAlpha = v) })
         }
     } else if (effectiveColorTarget == 0) {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val combinedBgArgb = currentBg?.let { rgb ->
             val a = (currentAlpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
             (a shl 24) or (rgb and 0x00FFFFFF)
         }
         val inheritedBg = customStyle.inheritedBgArgb(keyId, isDark)
-        val defaultBgArgb = inheritedBg ?: if (isDark) 0xFF2E323A.toInt() else 0xFFFFFFFF.toInt()
+        val defaultBgArgb = inheritedBg ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = false)
         val bgFallbackLabel = if (inheritedBg != null) {
             "当前继承外观配色（${formatArgbHex(inheritedBg, true)}）"
         } else {
@@ -1647,8 +1823,10 @@ internal fun PerKeySkinPanel(
             )
         }
     } else {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val inheritedText = customStyle.inheritedTextArgb(keyId, isDark)
-        val defaultTextArgb = inheritedText ?: if (isDark) 0xFFF5F5F5.toInt() else 0xFF1F1F1F.toInt()
+        val defaultTextArgb = inheritedText ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = true)
         val textFallbackLabel = if (inheritedText != null) {
             "当前继承外观配色（${formatArgbHex(inheritedText, true)}）"
         } else {
@@ -2294,7 +2472,7 @@ internal fun StudioPreviewBottomRow(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacingDp.dp)) {
         if (bottom.symbolVisible && bottom.symbol > 0f) {
             StudioKeyCap(
-                label = "!@#",
+                label = customStyle.resolvedSymbolLabel(),
                 weight = bottom.symbol,
                 selected = activeFn == KeyFunctionTarget.SYMBOL,
                 special = true,
@@ -2306,7 +2484,7 @@ internal fun StudioPreviewBottomRow(
         }
         if (bottom.numberVisible && bottom.number > 0f) {
             StudioKeyCap(
-                label = "123",
+                label = customStyle.resolvedNumberLabel(),
                 weight = bottom.number,
                 selected = activeFn == KeyFunctionTarget.NUMBER,
                 special = true,
@@ -2326,7 +2504,7 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "comma",
                 isDark = isDark,
-                upHint = defComma.alternate.takeIf { showUpHints && it.isNotEmpty() },
+                upHint = defComma.alternate.takeIf { customStyle.resolveUpCornerVisible("comma", showUpHints) && it.isNotEmpty() },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("comma", KeyFunctionTarget.COMMA) }
         }
@@ -2354,7 +2532,7 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "period",
                 isDark = isDark,
-                upHint = defPeriod.alternate.takeIf { showUpHints && it.isNotEmpty() },
+                upHint = defPeriod.alternate.takeIf { customStyle.resolveUpCornerVisible("period", showUpHints) && it.isNotEmpty() },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("period", KeyFunctionTarget.PERIOD) }
         }
@@ -2388,6 +2566,7 @@ internal fun StudioPreviewBottomRow(
 internal fun StudioHiddenBottomKeysBar(
     bottom: StudioBottomRowWeights,
     activeFn: KeyFunctionTarget?,
+    customStyle: KeyCustomStyleConfig,
     english: Boolean,
     onSelectFn: (keyId: String, target: KeyFunctionTarget) -> Unit,
 ) {
@@ -2395,8 +2574,8 @@ internal fun StudioHiddenBottomKeysBar(
         spacePunctuationKeys(true, true, fullWidth = true, english = english)
     }
     val hiddenEntries = buildList {
-        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, "!@#"))
-        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, "123"))
+        if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, customStyle.resolvedSymbolLabel()))
+        if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, customStyle.resolvedNumberLabel()))
         if (!bottom.commaVisible && defComma != null) add(Triple("comma", KeyFunctionTarget.COMMA, defComma.primary))
         if (!bottom.periodVisible && defPeriod != null) add(Triple("period", KeyFunctionTarget.PERIOD, defPeriod.primary))
         if (!bottom.languageVisible) add(Triple("language", KeyFunctionTarget.LANGUAGE, "🌐"))

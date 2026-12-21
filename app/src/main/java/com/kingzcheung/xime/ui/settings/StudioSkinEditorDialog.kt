@@ -210,10 +210,10 @@ internal fun StudioSkinEditorDialog(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            if (isAnimated) {
-                                "无损保留动图，支持缩小或放大后拖动自由摆放"
-                            } else {
-                                "支持缩小居中或自由摆放，导出 ${resolvedOutW}x${resolvedOutH} 适配文件"
+                            when {
+                                isReAdjust -> "拖动或缩放调整取景位置，无需重新选图"
+                                isAnimated -> "无损保留动图，支持缩小或放大后拖动自由摆放"
+                                else -> "支持缩小居中或自由摆放，导出 ${resolvedOutW}x${resolvedOutH} 适配文件"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -428,7 +428,7 @@ internal fun StudioSkinEditorDialog(
                         Text(
                             when {
                                 saving -> "处理中…"
-                                isAnimated && isReAdjust -> "保存位置"
+                                isReAdjust -> "保存位置"
                                 isAnimated -> "应用动图"
                                 else -> "裁剪并应用"
                             }

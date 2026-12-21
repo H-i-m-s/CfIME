@@ -168,16 +168,16 @@ internal fun KeyGestureActions.withLetterSwipes(
 }
 
 /**
- * 「按键符号」给单字母键设的上下滑动作，键面角标改写动作名（如 Z X C V 预设的撤销、剪切、复制、粘贴）。
- * 条件和 SwipeableKeyButton 套用 [withLetterSwipes] 时一样；返回（上方角标, 下方角标），没设的方向为 null。
+ * 「按键符号」给字母键（含 14 键与自定义合键）设的上下滑动作，键面角标改写动作名（如 Z X C V 预设的撤销、剪切、复制、粘贴）。
+ * 返回（上方角标, 下方角标），没设的方向为 null。
  */
 @androidx.compose.runtime.Composable
 internal fun letterSwipeCornerLabels(key: String): Pair<String?, String?> {
     val preferences = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
-    if (key.length != 1 || actions.onLetterSwipeAction == null || letterSwipeAvailable(LocalFourteenKeyLayout.current,
-            LocalCustomLayout.current?.mergedGroups?.isNotEmpty() == true)) return null to null
-    val bindings = if (actions.englishLetters) preferences.englishLetterSwipes else preferences.chineseLetterSwipes
+    if (key.length !in 1..2 || actions.onLetterSwipeAction == null) return null to null
+    val scope = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.geometryScope
+    val bindings = if (actions.englishLetters) preferences.englishLetterSwipes else preferences.chineseSwipesFor(scope)
     return com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(bindings, key, preferences.reverseSymbolSwipe)
 }
 

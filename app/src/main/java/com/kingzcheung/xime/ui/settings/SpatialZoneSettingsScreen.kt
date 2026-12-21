@@ -728,7 +728,8 @@ internal fun SpatialZoneSettingsScreen(
                         val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
                             "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
                         } else ""
-                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint", android.widget.Toast.LENGTH_LONG).show()
+                        val backupHint = if (applied.backupSlotName != null) "，已备份原皮肤" else ""
+                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint$backupHint", android.widget.Toast.LENGTH_LONG).show()
                     }.onFailure { err ->
                         android.widget.Toast.makeText(context, err.message ?: "套用配置包失败", android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -1772,7 +1773,15 @@ private fun KeyboardZoneBody(
         "keys" -> {
             val activeForm = remember(tick) { detectActiveFormChip(context) }
             var formIdx by rememberSaveable(subTabKey) { mutableIntStateOf(activeForm.ordinal) }
-            val extraSection = remember(tick) { detectActiveExtraSection(context) }
+            // 方案自带 / 导入的扩展布局（如乱序17键）单独成一个芯片，排在「自定义布局」之后
+            val extraSections = remember(tick) { KeysConfigHelper.availableExtraSectionLayouts(context) }
+            val defaultExtraSection = remember(tick, extraSections) {
+                detectActiveExtraSection(context)?.takeIf { sec -> extraSections.any { it.section == sec } }
+            }
+            var selectedExtraSection by rememberSaveable(subTabKey, defaultExtraSection) {
+                mutableStateOf(defaultExtraSection)
+            }
+            val activeExtra = selectedExtraSection?.let { sec -> extraSections.firstOrNull { it.section == sec } }
             ScrollableRowWithHint(
                 fadeColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.settingsSearchAnchor("键盘布局", bleed = 4.dp, bleedVertical = 4.dp),
@@ -1785,21 +1794,32 @@ private fun KeyboardZoneBody(
                         else -> chip.label
                     }
                     SettingsChoiceChip(
-                        selected = formIdx == idx,
-                        onClick = { formIdx = idx; onResetScroll() },
+                        selected = formIdx == idx && activeExtra == null,
+                        onClick = { selectedExtraSection = null; formIdx = idx; onResetScroll() },
                         label = chip.label,
                         modifier = Modifier.settingsSearchAnchor(chipAnchor, bleed = 4.dp, bleedVertical = 4.dp),
                     )
+                    if (chip == KeyboardFormChip.CUSTOM) {
+                        extraSections.forEach { ext ->
+                            SettingsChoiceChip(
+                                selected = activeExtra?.section == ext.section,
+                                onClick = { selectedExtraSection = ext.section; onResetScroll() },
+                                label = ext.displayName,
+                            )
+                        }
+                    }
                 }
             }
             val currentForm = KeyboardFormChip.entries.getOrElse(formIdx) { KeyboardFormChip.QWERTY }
-            if (extraSection != null) {
-                StudioComingSoonCard(
-                    title = "方案自带扩展布局段：$extraSection",
-                    detail = "扩展布局段的逐键编辑依赖 Cf 还没有的按布局段符号表与滑动动作作用域，本单未接入；可先用下面的布局管理与自定义按键编辑。",
+            if (activeExtra != null) {
+                SectionLayoutStudioTab(
+                    context = context,
+                    layout = activeExtra,
+                    tick = tick,
+                    inputSettings = inputSettings,
+                    isDark = isDark,
                 )
-            }
-            when (currentForm) {
+            } else when (currentForm) {
                 KeyboardFormChip.QWERTY -> QwertyStudioTab(
                     context = context,
                     tick = tick,
@@ -1808,7 +1828,7 @@ private fun KeyboardZoneBody(
                     isDark = isDark,
                     hintsUp = inputSettings.swipeUpHints,
                     hintsDown = inputSettings.swipeDownHints,
-                    onOpenCustomLayout = { formIdx = KeyboardFormChip.CUSTOM.ordinal },
+                    onOpenCustomLayout = { selectedExtraSection = null; formIdx = KeyboardFormChip.CUSTOM.ordinal },
                 )
                 KeyboardFormChip.T9 -> T9StudioTab(context, tick, inputSettings, isDark)
                 KeyboardFormChip.FOURTEEN -> FourteenStudioTab(context, tick, inputSettings, isDark)
@@ -2368,7 +2388,7 @@ private fun ZoneLocalPreviewStrip(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PreviewBottomRow(colors = colors, inputSettings = inputSettings, keyFont = keyFont, typo = typo)
+                    PreviewBottomRow(colors = colors, inputSettings = inputSettings, customStyle = customStyle, keyFont = keyFont, typo = typo)
                     if (liftHeightDp > 0) {
                         PreviewBottomLiftStrip(heightDp = liftHeightDp, colors = colors, inputSettings = inputSettings)
                     }
@@ -2549,6 +2569,7 @@ private const val BOTTOM_LIFT_PREVIEW_MAX_HEIGHT_DP = 56
 private fun PreviewBottomRow(
     colors: CanvasPalette,
     inputSettings: KeyboardInputPreferences,
+    customStyle: KeyCustomStyleConfig,
     keyFont: FontFamily?,
     typo: com.kingzcheung.xime.settings.StudioTypographyConfig,
 ) {
@@ -2560,8 +2581,8 @@ private fun PreviewBottomRow(
         val keyWeight = typo.keyWeightOr(FontWeight.Normal)
         data class Key(val label: String, val weight: Float, val special: Boolean = false, val enter: Boolean = false)
         val keys = buildList {
-            if (weights.modeCount > 1) add(Key("!@#", weights.mode, special = true))
-            add(Key("123", weights.mode, special = true))
+            if (weights.modeCount > 1) add(Key(customStyle.resolvedSymbolLabel(), weights.mode, special = true))
+            add(Key(customStyle.resolvedNumberLabel(), weights.mode, special = true))
             add(Key("，", weights.punctuation))
             add(Key("空格", weights.space))
             add(Key("。", weights.punctuation))
@@ -2677,7 +2698,7 @@ private fun StudioOutlineKeyboardPreview(
                 Box(
                     modifier = Modifier
                         .padding(inset / 2f)
-                        .clip(RoundedCornerShape(corner))
+                        .clip(com.kingzcheung.xime.ui.theme.keyCapShape(corner))
                         .background(bg)
                         .alpha(1f),
                     contentAlignment = Alignment.Center,
@@ -2846,7 +2867,12 @@ internal fun ZonePackageImportDialog(
     var applyKeySounds by remember(preview) { mutableStateOf(preview.hasKeySounds) }
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
+    var backupCurrent by remember(preview) { mutableStateOf(false) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
+    val willOverwriteLook = (applyStyle && preview.hasStyle) ||
+        (applyAppearance && preview.appearance != null) ||
+        (applyGeometry && preview.hasGeometry) ||
+        (applyFonts && (preview.fontFiles.isNotEmpty() || preview.hasTypography || preview.hasStyle || preview.appearance != null))
     val hasSelection = (applyStyle && preview.hasStyle) ||
         (applyAppearance && preview.appearance != null) ||
         (applyBottomLift && preview.appearance?.hasBottomLiftSettings == true) ||
@@ -2903,6 +2929,13 @@ internal fun ZonePackageImportDialog(
                         }
                     }
                 }
+                if (willOverwriteLook) {
+                    StudioSwitchRow(
+                        "导入前备份当前皮肤到本地保存位",
+                        "建议自调过皮肤时开启，避免覆盖后无法恢复",
+                        backupCurrent,
+                    ) { backupCurrent = it }
+                }
             }
         },
         confirmButton = {
@@ -2919,6 +2952,7 @@ internal fun ZonePackageImportDialog(
                             applyKeySounds = applyKeySounds && preview.hasKeySounds,
                             applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
                             selectedLayoutIndices = effectiveIndices,
+                            backupCurrentBeforeApply = backupCurrent && willOverwriteLook,
                         ),
                     )
                 },

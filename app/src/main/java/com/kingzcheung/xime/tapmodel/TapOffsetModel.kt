@@ -129,6 +129,7 @@ class TapOffsetModel(
         TapFieldSnapshot(
             offsets = snapshot,
             field = null,
+            geometry = null,
             layoutVersion = TapFieldSnapshot.NO_LAYOUT,
             fieldScaleX = 0f,
             globalSamples = 0L,
@@ -400,6 +401,7 @@ class TapOffsetModel(
         fieldSnapshot = TapFieldSnapshot(
             offsets = offsets,
             field = geometry?.let { rasterizeField(offsets, it) },
+            geometry = geometry,
             layoutVersion = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT,
             fieldScaleX = fullScaleX(geometry),
             // 样本数是衰减累加出来的小数，读的人要的是「攒了多少下」，取整即可。

@@ -59,15 +59,19 @@ import com.kingzcheung.xime.settings.tapFieldFingerprint
 import com.kingzcheung.xime.settings.tapFieldSourcePositions
 import com.kingzcheung.xime.settings.tapFieldSupported
 import com.kingzcheung.xime.tapmodel.TapField
+import com.kingzcheung.xime.tapmodel.TapFieldCenterOffset
 import com.kingzcheung.xime.tapmodel.TapFieldSnapshot
 import com.kingzcheung.xime.tapmodel.TapOffsetLearning
+import com.kingzcheung.xime.tapmodel.tapFieldCenterOffsets
 import com.kingzcheung.xime.ui.i18n.Text
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 按键落点校准学到了什么：这套键盘攒了多少样本（累计多少下、现在还记着多少）、每颗键学到的落点偏在哪、
- * 柔和度怎么调，以及清掉它。
+ * 按键落点校准学到了什么：这套键盘攒了多少样本（累计多少下、现在还记着多少）、判定实际给每颗键划了多大一块
+ * （键盘图上每颗键中间那个圆点是那块区域的中心）、柔和度怎么调，以及清掉它。
  *
  * 只读加两个动作（调柔和度、清除）：不改判定、不改记录与写盘的时机。
  * 数据来自 [TapOffsetLearning.panel]——模型刚发布的那份场快照，判定读的是同一份，所以这一页不加锁，
@@ -125,6 +129,14 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
         onDispose { TapOffsetLearning.exitPanel() }
     }
     val snapshot by TapOffsetLearning.panel
+    // 每颗键的判定区域中心（见 tapFieldCenterOffsets）：放到后台协程里算，算好之前先按 (0, 0) 画。
+    // remember 与 LaunchedEffect 都绑在快照上：新快照一发布（包括拖柔和度滑条时每动一下就换一份）
+    // 上一次计算立刻取消、圆点先回到正中再换上新值；放组合期同步算的话每铺一遍点都要在下一帧之前算完，
+    // 铺点加逐点判定会把拖动拖涩。
+    val keyCenters = remember(snapshot) { mutableStateOf(emptyMap<Int, TapFieldCenterOffset>()) }
+    LaunchedEffect(snapshot) {
+        keyCenters.value = withContext(Dispatchers.Default) { tapFieldCenterOffsets(snapshot) }
+    }
     var confirming by remember { mutableStateOf(false) }
 
     Scaffold(modifier = Modifier.testTag("tap-field-panel"), containerColor = MaterialTheme.colorScheme.surface,
@@ -147,7 +159,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             PanelSummary(snapshot, drawnPositions)
-            if (rows.isNotEmpty()) PanelKeys(snapshot, rows, positions)
+            if (rows.isNotEmpty()) PanelKeys(snapshot, rows, positions, keyCenters.value)
             PanelRange(editable = supported)
             PanelClear(enabled = supported) { confirming = true }
         }
@@ -221,14 +233,19 @@ private fun PanelStat(value: String, label: String, modifier: Modifier = Modifie
  * 整块区域铺一层场的底色（见 [PanelFieldLayer]），字键画在它上面。
  */
 @Composable
-private fun PanelKeys(snapshot: TapFieldSnapshot, rows: List<List<String>>, positions: Map<Char, Int>) {
+private fun PanelKeys(
+    snapshot: TapFieldSnapshot,
+    rows: List<List<String>>,
+    positions: Map<Char, Int>,
+    centers: Map<Int, TapFieldCenterOffset>,
+) {
     val field = snapshot.field
     SettingsSection(title = "各键落点") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.fillMaxWidth()) {
                 PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rows.forEach { row -> PanelKeyRow(row, snapshot, positions) }
+                    rows.forEach { row -> PanelKeyRow(row, snapshot, positions, centers) }
                 }
             }
             Text(
@@ -295,7 +312,12 @@ private fun DrawScope.drawFieldCell(step: Int, left: Float, top: Float, width: F
  * 二十六键十、九、七三排也是同一条算式，缩进仍是 0、半格、一格半。
  */
 @Composable
-private fun PanelKeyRow(ids: List<String>, snapshot: TapFieldSnapshot, positions: Map<Char, Int>) {
+private fun PanelKeyRow(
+    ids: List<String>,
+    snapshot: TapFieldSnapshot,
+    positions: Map<Char, Int>,
+    centers: Map<Int, TapFieldCenterOffset>,
+) {
     val inset = panelRowInset(ids)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (inset > 0f) Spacer(Modifier.weight(inset))
@@ -304,7 +326,7 @@ private fun PanelKeyRow(ids: List<String>, snapshot: TapFieldSnapshot, positions
             val letter = panelKeyLetter(id)
             val position = letter?.let { positions[it] }
             if (letter != null && position != null) {
-                PanelKeyCell(position, letter, snapshot, Modifier.weight(panelKeySpan(id)))
+                PanelKeyCell(position, letter, snapshot, centers, Modifier.weight(panelKeySpan(id)))
             }
         }
         if (inset > 0f) Spacer(Modifier.weight(inset))
@@ -323,14 +345,26 @@ internal fun panelKeyLetter(id: String): Char? =
     id.firstOrNull()?.lowercaseChar()?.takeIf { it in 'a'..'z' }
 
 /**
- * 一颗键：字母在左上，样本数在右下，中间那个点就是学到的期望落点——按这颗键自己的偏移在格子里挪，
- * 偏移为零就正正落在正中。没有数据的键整个淡下去、点画成空心圈，一眼能和有数据的分开。
+ * 一颗键：字母在左上，样本数在右下，中间那个点是判定实际划给这颗键的区域的中心——把那套键盘按采样间距
+ * 铺满点，逐点走与打字相同的判定，归到这颗键的点求平均，再相对键的几何中心换算成比例位移
+ * （见 tapFieldCenterOffsets）。点正正落在正中，就是区域中心与几何中心重合。
+ *
+ * 没有数据的键整个淡下去、点画成空心圈，一眼能和有数据的分开；位置照样按区域中心画——那块区域是
+ * 整个判定流程分给这颗键的，不由它自己攒下的样本决定，空键一样会跟着全区偏移到某个方向去。
  */
 @Composable
-private fun PanelKeyCell(position: Int, letter: Char, snapshot: TapFieldSnapshot, modifier: Modifier = Modifier) {
+private fun PanelKeyCell(
+    position: Int,
+    letter: Char,
+    snapshot: TapFieldSnapshot,
+    centers: Map<Int, TapFieldCenterOffset>,
+    modifier: Modifier = Modifier,
+) {
     val samples = snapshot.samples(position)
     val empty = samples <= 0f
     val faint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    // 判定区域中心还没算好（或几何里没有这颗键）时按 (0, 0) 画，点先留在正中。
+    val center = centers[position] ?: TapFieldCenterOffset.Zero
     BoxWithConstraints(
         modifier.height(44.dp)
             .clip(RoundedCornerShape(6.dp))
@@ -342,13 +376,10 @@ private fun PanelKeyCell(position: Int, letter: Char, snapshot: TapFieldSnapshot
             modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 2.dp))
         Text(samples.roundToInt().toString(), style = MaterialTheme.typography.labelSmall, color = faint,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 2.dp))
-        // 偏移以键宽、键高为 1（结算时截到 ±1/4 格，见 TapOffsetConfig.limit），乘格子尺寸就是这一格里的位置：
-        // 往右偏就落在右半边。没数据的键取 0、点留在正中——快照里这种键的偏移是「退回全区」的值（判定靠它），
-        // 不是「它自己的落点」，直接画上去会变成所有空键都往同一个方向偏。
-        val dx = if (empty) 0f else snapshot.offsets.offsetX(position)
-        val dy = if (empty) 0f else snapshot.offsets.offsetY(position)
+        // 位移以键宽、键高为 1（见 TapFieldCenterOffset），乘格子尺寸就是这一格里的位置：往右下偏就落在
+        // 右下半边。两轴都跟；超出格子的部分由上面这层裁剪切掉。
         val dot = Modifier.align(Alignment.Center)
-            .offset(x = maxWidth * dx, y = maxHeight * dy)
+            .offset(x = maxWidth * center.dx, y = maxHeight * center.dy)
             .size(6.dp)
         if (empty) {
             Box(dot.border(1.dp, faint, CircleShape))

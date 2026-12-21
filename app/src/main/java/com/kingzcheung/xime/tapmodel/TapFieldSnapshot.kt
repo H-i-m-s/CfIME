@@ -18,6 +18,12 @@ class TapFieldSnapshot internal constructor(
     val offsets: TapOffsetSnapshot,
     /** 位移场。还没收到几何、或者收到几何之后还没结算过时为 null，判定退回纯几何（也就是不改判）。 */
     val field: TapField?,
+    /**
+     * 与这张场同源的几何（见 [TapFieldGeometry]）。只供面板算每颗键的判定区域中心（[tapFieldCenterOffsets]），
+     * 判定路径不读它：判定用的几何是调用方另给的，这里只是把「这张场是按哪套键位量的」随快照带出去，
+     * 让面板不必再去问模型或布局。还没收到几何时为 null。
+     */
+    val geometry: TapFieldGeometry?,
     /** 这张场是按哪一版键位算的；没有场时是 [NO_LAYOUT]。 */
     val layoutVersion: Int,
     /**

@@ -1179,7 +1179,7 @@ internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
                     enabled = value < 80) { Text("抬高") }
                 TextButton(onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
                     modifier = Modifier.testTag("bottom-calibration-reset"),
-                    enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0 || systemHeight > 0) { Text("恢复默认") }
+                    enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0) { Text("恢复默认") }
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))

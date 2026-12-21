@@ -100,8 +100,7 @@ import kotlin.math.roundToInt
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
  * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation）、中英文角标同步、快捷功能图标
- *   （shortcutActionShowIcons）、数字行槽位绑定（NumberRowBindings）、按布局作用域保存的滑动动作
- *   （LetterSwipeBindings.save(scope=…)）；相应块跳过；
+ *   （shortcutActionShowIcons）、数字行槽位绑定（NumberRowBindings）；相应块跳过；
  * - Cf 没有 languageKeyOnLeft：语言键固定画在空格之后、回车之前；
  * - Cf 的 KeyboardInputPreferences 没有 update()：统一走 KeyboardWorkspaceParts.kt 的 updateInputPreferences；
  * - 九键 / 14 键的「拂动选字母」「九键滑行」「双字母左右滑」按 Cf 的键上手势（KeySlide）读写，
@@ -1996,8 +1995,8 @@ internal fun FourteenStudioTab(
                         }) { Text("保存此键") }
                         if (statusMsg.isNotBlank()) Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    // TODO(迁移第6A后续): Cj 的 14 键按键滑动动作（LetterSwipeBindings.save(scope=…)）与
-                    // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 数据层没有，本单不接。
+                    // TODO(迁移第6A后续): Cj 的 14 键按键滑动动作编辑面板与
+                    // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 还没有，本单不接。
                 }
             }
         }
@@ -2716,8 +2715,8 @@ internal fun CustomLayoutStudioTab(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
-                        // TODO(迁移第6A后续): Cj 的按键滑动动作（LetterSwipeBindings.save(scope=…)）与
-                        // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 数据层没有，本单不接。
+                        // TODO(迁移第6A后续): Cj 的按键滑动动作编辑面板与
+                        // 「快捷功能显示为图标」（shortcutActionShowIcons）Cf 还没有，本单不接。
                     } else {
                         Text("点上方示意图中的合并键或单字母键即可修改它的上下符号。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

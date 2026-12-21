@@ -4,6 +4,7 @@ import android.content.Context
 
 internal object LetterSwipeBindings {
     const val CHINESE = "letter_swipes_zh"
+    const val CHINESE_SCOPED = "letter_swipes_zh_scoped"
     const val ENGLISH = "letter_swipes_en"
     val directions = mapOf("left" to "左滑", "right" to "右滑", "up" to "上滑", "down" to "下滑")
     val actions = mapOf("undo" to "撤销", "select_all" to "全选", "copy" to "复制", "cut" to "剪切", "paste" to "粘贴",
@@ -55,6 +56,15 @@ internal object LetterSwipeBindings {
         return label(bindings["$lower.${upperDirection(reverse)}"]) to label(bindings["$lower.${lowerDirection(reverse)}"])
     }
 
+    /** 键面上方、下方角标位置绑定的内置快捷动作 ID（自定义 text: 返回 null，按文字渲染）。 */
+    fun cornerActionIds(bindings: Map<String, String>, letter: String, reverse: Boolean): Pair<String?, String?> {
+        if (bindings.isEmpty()) return null to null
+        val lower = letter.lowercase()
+        val up = bindings["$lower.${upperDirection(reverse)}"]?.takeIf { it in actions }
+        val down = bindings["$lower.${lowerDirection(reverse)}"]?.takeIf { it in actions }
+        return up to down
+    }
+
     /** 在 [current] 上套用 Z X C V 预设；这四个键在上方角标方向原来设的动作被替换，别的不动。 */
     fun withEditPreset(current: Map<String, String>, reverse: Boolean): Map<String, String> =
         current + editPresetActions.map { (letter, action) -> "$letter.${upperDirection(reverse)}" to action }
@@ -62,17 +72,65 @@ internal object LetterSwipeBindings {
     fun hasEditPreset(current: Map<String, String>, reverse: Boolean): Boolean =
         editPresetActions.all { (letter, action) -> current["$letter.${upperDirection(reverse)}"] == action }
 
-    fun load(context: Context, english: Boolean): Map<String, String> {
+    fun load(context: Context, english: Boolean, scope: String? = null): Map<String, String> {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         if (prefs.contains(LEGACY_ZXCV_KEY)) migrateLegacyZxcv(context)
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() }
+        if (!english && cleanScope != null) {
+            return loadAllScopedChinese(context)[cleanScope].orEmpty()
+        }
         return parse(prefs.getStringSet(key(english), null).orEmpty())
     }
 
-    private fun parse(entries: Set<String>): Map<String, String> = buildMap {
+    fun save(context: Context, english: Boolean, bindings: Map<String, String>, scope: String? = null) {
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() }
+        if (!english && cleanScope != null) {
+            val all = loadAllScopedChinese(context).toMutableMap()
+            val cleaned = bindings.filterValues { it.isNotEmpty() }
+            if (cleaned.isEmpty()) all.remove(cleanScope) else all[cleanScope] = cleaned
+            SettingsPreferences.getPrefsPublic(context).edit()
+                .putStringSet(CHINESE_SCOPED, encodeScoped(all))
+                .apply()
+            return
+        }
+        SettingsPreferences.getPrefsPublic(context).edit()
+            .putStringSet(key(english), encode(bindings.filterValues { it.isNotEmpty() }))
+            .apply()
+    }
+
+    fun loadAllScopedChinese(context: Context): Map<String, Map<String, String>> =
+        parseScoped(SettingsPreferences.getPrefsPublic(context).getStringSet(CHINESE_SCOPED, null).orEmpty())
+
+    internal fun parseScoped(entries: Set<String>): Map<String, Map<String, String>> {
+        if (entries.isEmpty()) return emptyMap()
+        val grouped = linkedMapOf<String, MutableSet<String>>()
+        for (entry in entries) {
+            val firstTab = entry.indexOf('\t')
+            if (firstTab <= 0) continue
+            val scope = entry.substring(0, firstTab).trim()
+            if (scope.isEmpty()) continue
+            grouped.getOrPut(scope) { linkedSetOf() }.add(entry.substring(firstTab + 1))
+        }
+        return grouped.mapValues { (_, raw) -> parse(raw) }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun encodeScoped(all: Map<String, Map<String, String>>): Set<String> = buildSet {
+        for ((scope, bindings) in all) {
+            for ((slot, value) in bindings) {
+                if (value.isNotEmpty()) add("$scope\t$slot\t$value")
+            }
+        }
+    }
+
+    internal fun parse(entries: Set<String>): Map<String, String> = buildMap {
         for (entry in entries) {
             val slot = entry.substringBefore('\t')
             val value = entry.substringAfter('\t', "")
-            if (slot.length > 2 && slot[0] in 'a'..'z' && slot[1] == '.' && slot.substring(2) in directions &&
+            val keyPart = slot.substringBefore('.')
+            val dirPart = slot.substringAfter('.', "")
+            val validKey = keyPart.length in 1..2 && keyPart.all { it in 'a'..'z' }
+            val validDir = if (keyPart.length == 2) (dirPart == "up" || dirPart == "down") else dirPart in directions
+            if (validKey && validDir &&
                 (value in actions || value.startsWith("text:") && value.length > 5)) put(slot, value)
         }
     }

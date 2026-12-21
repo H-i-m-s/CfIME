@@ -384,6 +384,33 @@ internal fun customSkinStateFill(
     else -> base
 }
 
+/**
+ * 这个键自己的字母滑动动作（Cj buildSwipeableKeyGestureActions 同款过滤）：竖向照常（撤销、复制这类不该被角标开关挡掉）；
+ * 横向只在单字母键且没给键上左右滑选字母时抢，双字母合并键和开着「双字母左右滑」的布局不抢。
+ */
+private fun activeLetterSwipeBindings(
+    bindings: Map<String, String>,
+    letterGroup: String?,
+    letterSwipeLayout: Boolean,
+): Map<String, String> {
+    if (letterGroup == null || letterGroup.length !in 1..2) return emptyMap()
+    val lower = letterGroup.lowercase()
+    return bindings.filterKeys { key ->
+        when (key) {
+            "$lower.up", "$lower.down" -> true
+            "$lower.left", "$lower.right" -> !(letterSwipeLayout || lower.length == 2)
+            else -> false
+        }
+    }
+}
+
+/** [bindings] 里有没有这个键的横向动作；有才把键自带的左右滑清掉让位（竖向动作不搜横向）。 */
+private fun hasHorizontalLetterSwipe(bindings: Map<String, String>, letterGroup: String?): Boolean {
+    if (letterGroup == null) return false
+    val lower = letterGroup.lowercase()
+    return "$lower.left" in bindings || "$lower.right" in bindings
+}
+
 // 由 SwipeableKeyButton 拆出来，免得组合函数把状态和手势拼装全压在一个方法里（R8 后寄存器超限）。
 @Composable
 private fun buildSwipeableKeyActions(
@@ -573,13 +600,16 @@ private fun buildSwipeableKeyActions(
     ).let { rawActions ->
         // 九键拂动键自己定好了四个方向的字母和长按（上面那一段），不再套角标那一套：以前这里把向上拂出的字母也当角标清掉了。
         if (flick != null) return@let rawActions
-        val rawBindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
-        val canBindLetterSwipes = rawBindings.isNotEmpty() && !letterSwipeLayout &&
-            flick == null && letterGroup?.length == 1 && inputActions.onLetterSwipeAction != null
+        val rawBindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+            else inputPreferences.chineseSwipesFor(
+                com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.geometryScope)
+        val letterBindings = activeLetterSwipeBindings(rawBindings, letterGroup, letterSwipeLayout)
+        val canBindLetterSwipes = letterBindings.isNotEmpty() &&
+            flick == null && inputActions.onLetterSwipeAction != null
         val boundMenuCorners = if (canBindLetterSwipes) letterSwipeCornerLabels(letterGroup!!.lowercase()) else (null to null)
         // 仅在滑动被接管（nonCornerSlide）时提前挂载自定义上下动作以收进两格长按菜单；未接管时仍在 withSymbolSwipeDirection 之后挂载，保持自定义物理方向不被反转。
         val actions = if (nonCornerSlide && canBindLetterSwipes) {
-            rawActions.withLetterSwipes(letterGroup!!.lowercase(), rawBindings, inputActions.onLetterSwipeAction!!)
+            rawActions.withLetterSwipes(letterGroup!!.lowercase(), letterBindings, inputActions.onLetterSwipeAction!!)
         } else rawActions
         val longPressSymbolInput = symbolInputText.takeUnless { accentLongPressPriority }
         val menuUpper = boundMenuCorners.first ?: symbolInputText ?: upMenuLabel
@@ -617,12 +647,12 @@ private fun buildSwipeableKeyActions(
         if (nonCornerSlide) adapted.copy(
             onUp = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.onUp,
             onDown = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.onDown,
-            onLeft = if (canBindLetterSwipes) null else adapted.onLeft,
-            onRight = if (canBindLetterSwipes) null else adapted.onRight,
+            onLeft = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.onLeft,
+            onRight = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.onRight,
             upText = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.upText,
             downText = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.downText,
-            leftText = if (canBindLetterSwipes) null else adapted.leftText,
-            rightText = if (canBindLetterSwipes) null else adapted.rightText,
+            leftText = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.leftText,
+            rightText = if (hasHorizontalLetterSwipe(letterBindings, letterGroup)) null else adapted.rightText,
             upPreviewText = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.upPreviewText,
             downPreviewText = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.downPreviewText,
             blockUpSwipe = adapted.blockUpSwipe || upMenuLabel != null || boundMenuCorners.first != null,
@@ -852,7 +882,7 @@ fun SwipeableKeyButton(
     val downSymbol = symbolInputDownText?.takeIf { it.isNotBlank() }
     // 滑不出来的角标也不画（用户 11-16：功能关了还显示上下角标）。用户给这个字母设了动作的那一角照画动作名。
     // 只是不画，「上方/下方角标提示」存的值不动，功能打开后照原来的显示。
-    val boundCorners = if (cornerSymbols || letterGroup?.length != 1) null to null
+    val boundCorners = if (cornerSymbols || letterGroup == null || letterGroup.length !in 1..2) null to null
         else letterSwipeCornerLabels(letterGroup.lowercase())
     val upCornerOff = !cornerSymbols && upSymbol != null && boundCorners.first == null
     val downCornerOff = !cornerSymbols && downSymbol != null && boundCorners.second == null
@@ -1042,10 +1072,11 @@ fun SwipeableKeyButton(
         followSymbolSwipeDirection = followSymbolSwipeDirection
     )
     val bindings = if (nonCornerSlide) emptyMap()
-        else if (inputActions.englishLetters) inputPreferences.englishLetterSwipes else inputPreferences.chineseLetterSwipes
-    val effectiveActions = if (bindings.isEmpty() || letterSwipeLayout ||
-        flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
-        else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
+        else if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+        else inputPreferences.chineseSwipesFor(customStyle.geometryScope)
+    val activeBindings = activeLetterSwipeBindings(bindings, letterGroup, letterSwipeLayout)
+    val effectiveActions = if (activeBindings.isEmpty() || flick != null || inputActions.onLetterSwipeAction == null) gestureActions
+        else gestureActions.withLetterSwipes(letterGroup!!.lowercase(), activeBindings, inputActions.onLetterSwipeAction)
     // 生效的手势与「滑出去按手指下的键」那一层改写收在子函数里：改写要把整份动作的字段摊成二十多个入参，
     // 收出去以后这一层不必在最深处为那次调用腾出一整段连续寄存器。
     val currentActions by rememberSwipeableKeyCurrentActions(

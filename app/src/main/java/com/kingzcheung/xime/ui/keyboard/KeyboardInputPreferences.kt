@@ -296,6 +296,8 @@ data class AppearancePrefs(
     val swipeDownHints: Boolean = true,
     /** 隐藏角标时同步关闭对应方向的滑动触发（默认关）：关着时隐藏角标仍可盲滑或长按输入；开着时哪一侧角标不显示，该侧滑动就停用。 */
     val hideCornerDisablesSwipe: Boolean = false,
+    /** 全局开关：开启后按键角标与数字行绑定的快捷功能以图标显示，关闭则显示文字（启动应用始终显示应用图标）。 */
+    val shortcutActionShowIcons: Boolean = false,
     val inputTextLocation: String = SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR,
     /** 「显示在候选栏」时拼音的位置，见 [SettingsPreferences.preeditStyle]。 */
     val preeditStyle: String = SettingsPreferences.PREEDIT_STYLE_BUBBLE,
@@ -630,6 +632,7 @@ data class KeyboardInputPreferences(
     val swipeUpHints: Boolean get() = appearance.swipeUpHints
     val swipeDownHints: Boolean get() = appearance.swipeDownHints
     val hideCornerDisablesSwipe: Boolean get() = appearance.hideCornerDisablesSwipe
+    val shortcutActionShowIcons: Boolean get() = appearance.shortcutActionShowIcons
     val doublePinyinSemicolonOnShift: Boolean get() = language.doublePinyinSemicolonOnShift
     val doublePinyinAuxCode: Boolean get() = language.doublePinyinAuxCode
     val mixedInput: Boolean get() = language.mixedInput
@@ -930,6 +933,8 @@ data class KeyboardInputPreferences(
         const val CORNER_SYMBOL_INPUT_KEY = "corner_symbol_input"
         /** 「隐藏角标时同步关闭对应滑动触发」（[hideCornerDisablesSwipe]）。新键，读不到就是关。 */
         const val HIDE_CORNER_DISABLES_SWIPE_KEY = "hide_corner_disables_swipe"
+        /** 「快捷功能显示为图标」（[shortcutActionShowIcons]）。新键，读不到就是关。 */
+        const val SHORTCUT_ACTION_SHOW_ICONS_KEY = "shortcut_action_show_icons"
         /** [otherPagesCorners]（12-18 起，换算前的值在 [CORNER_SYMBOL_INPUT_KEY]）。 */
         const val OTHER_PAGES_CORNERS_KEY = "other_pages_corners"
         /** [longOnlyBubble]。 */
@@ -1068,7 +1073,7 @@ data class KeyboardInputPreferences(
         /** 26 键分号键开关，见 [qwertySemicolonKey]。新键，读不到就是关。 */
         const val QWERTY_SEMICOLON_KEY = "qwerty_semicolon_key"
         internal val watchedKeys: Set<String> by lazy {
-            setOf(CORNER_SYMBOL_INPUT_KEY, HIDE_CORNER_DISABLES_SWIPE_KEY, KeyEffectPreferences.HIGHLIGHT, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, KeyEffectPreferences.CANDIDATE_MOTION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
+            setOf(CORNER_SYMBOL_INPUT_KEY, HIDE_CORNER_DISABLES_SWIPE_KEY, SHORTCUT_ACTION_SHOW_ICONS_KEY, KeyEffectPreferences.HIGHLIGHT, KeyEffectPreferences.GLOW, KeyEffectPreferences.ANIMATION, KeyEffectPreferences.CANDIDATE_MOTION, SettingsPreferences.KEY_SHOW_PRESS_BUBBLE,
                 SettingsPreferences.KEY_SHOW_PREEDIT_PREVIEW, SettingsPreferences.KEY_CANDIDATE_SWIPE_EXPAND, SettingsPreferences.KEY_SENTENCE_DRAG_EDIT, SettingsPreferences.KEY_INLINE_PREEDIT_PREVIEW, SettingsPreferences.KEY_PREEDIT_STYLE, SettingsPreferences.KEY_PREEDIT_ALIGN, SettingsPreferences.KEY_INPUT_TEXT_LOCATION,
                 SettingsPreferences.KEY_PREEDIT_BUBBLE_OPACITY, SettingsPreferences.KEY_PREEDIT_TONES,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE_SCOPED, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
@@ -1279,6 +1284,7 @@ data class KeyboardInputPreferences(
                     swipeUpHints = SettingsPreferences.isSwipeUpHintsEnabled(context),
                     swipeDownHints = SettingsPreferences.isSwipeDownHintsEnabled(context),
                     hideCornerDisablesSwipe = prefs.getBoolean(HIDE_CORNER_DISABLES_SWIPE_KEY, false),
+                    shortcutActionShowIcons = prefs.getBoolean(SHORTCUT_ACTION_SHOW_ICONS_KEY, false),
                     blindTyping = prefs.getBoolean(BLIND_TYPING_KEY, false),
                     keyHighlightEnabled = com.kingzcheung.xime.settings.KeyEffectPreferences.highlightEnabled(prefs),
                     letterLongPressMenu = prefs.getBoolean("letter_long_press_menu", false),
@@ -1527,6 +1533,7 @@ data class KeyboardInputPreferences(
             .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))
             .putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, hideFunctionKeyHints)
             .putBoolean(HIDE_CORNER_DISABLES_SWIPE_KEY, hideCornerDisablesSwipe)
+            .putBoolean(SHORTCUT_ACTION_SHOW_ICONS_KEY, shortcutActionShowIcons)
             .putBoolean(SPACE_NAME_FADE_KEY, spaceNameFade)
             .putBoolean(UPPERCASE_KEY_LABELS_KEY, uppercaseKeyLabels)
             .putBoolean(CHINESE_UPPERCASE_KEY_LABELS_KEY, chineseUppercaseKeyLabels)

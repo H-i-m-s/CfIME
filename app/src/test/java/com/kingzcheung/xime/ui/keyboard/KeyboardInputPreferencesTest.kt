@@ -907,6 +907,20 @@ class KeyboardInputPreferencesTest {
         }
     }
 
+    @Test fun `shortcut action icons default off, persist and are watched`() {
+        // 新开关默认关：角标还是写文字；开着才把绑定的内置快捷动作画成图标。
+        assertEquals(false, KeyboardInputPreferences().shortcutActionShowIcons)
+        val before = KeyboardInputPreferences.read(context)
+        assertEquals(false, before.shortcutActionShowIcons)
+        assertTrue(KeyboardInputPreferences.SHORTCUT_ACTION_SHOW_ICONS_KEY in KeyboardInputPreferences.watchedKeys)
+        for (enabled in listOf(true, false)) {
+            before.copy(appearance = before.appearance.copy(shortcutActionShowIcons = enabled)).save(context)
+            val after = KeyboardInputPreferences.read(context)
+            assertEquals(enabled, after.shortcutActionShowIcons)
+            assertEquals(before, after.copy(appearance = after.appearance.copy(shortcutActionShowIcons = false)))
+        }
+    }
+
     @Test fun `emoji display size defaults to original, persists and is bounded`() {
         assertEquals(1f, KeyboardInputPreferences().emojiSizeScale, 0f)
         assertEquals(1f, KeyboardInputPreferences.read(context).emojiSizeScale, 0f)

@@ -23,10 +23,13 @@ class T9SwipeActionTest {
         assertNull(bound.symbolInputDownText)
         assertEquals("复制", bound.swipeDownText)
         assertEquals("复制", bound.swipeDownKeyLabel)
+        assertEquals("copy", bound.lowerActionId)
         bound.onSwipeDown!!.invoke()
         assertEquals(listOf("copy"), ran)
         // 角标提示关着：键上不写，滑动照样执行。
-        assertNull(base.withLowerAction("copy", showKeyLabel = false) {}.swipeDownKeyLabel)
+        val hidden = base.withLowerAction("copy", showKeyLabel = false) {}
+        assertNull(hidden.swipeDownKeyLabel)
+        assertNull(hidden.lowerActionId)
     }
 
     @Test fun unboundKeyIsUnchanged() {

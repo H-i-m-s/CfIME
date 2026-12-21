@@ -92,7 +92,7 @@ import kotlin.math.roundToInt
  * 摘自 Cj KeyboardVisualStudioScreen.kt（每个函数注释里标 Cj 行号）。公共件（StudioPanelCard / StudioSwitchRow /
  * StudioSliderRow / StudioJumpLinkRow / SettingsChoiceChip / ScrollableRowWithHint）用同包 StudioComponents.kt。
  * 与 Cj 的差异：
- * - 数字行预览去掉 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig / ShortcutActionIcons），按固定键列表渲染；
+ * - 数字行预览去掉 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig），按固定键列表渲染；
  * - 底排预览与已隐藏底排键条不读 Cj 的底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation），直接用默认标点；
  * - Cf 没有 languageKeyOnLeft，语言键固定画在空格之后、回车之前（与 Cf 真实底排一致）；
  * - 功能键面板里 Cf 偏好层没有的项（Ctrl 快捷动作、删除键与回车键滑动动作可选表、语言键位置）跳过并注明。
@@ -104,6 +104,25 @@ internal fun updateInputPreferences(
     transform: (KeyboardInputPreferences) -> KeyboardInputPreferences,
 ) {
     transform(KeyboardInputPreferences.read(context)).save(context)
+}
+
+/** 「快捷功能显示为图标」开关行：全局生效，开启后按键角标与数字行绑定的快捷功能显示图标，关闭显示文字。 */
+@Composable
+internal fun ShortcutActionShowIconsSwitchRow(
+    context: Context,
+    inputSettings: KeyboardInputPreferences,
+    includeSearchAnchor: Boolean = false,
+) {
+    StudioSwitchRow(
+        title = "快捷功能显示为图标",
+        subtitle = "全局生效：开启后按键角标与数字行绑定的复制、粘贴、工具栏等快捷功能显示图标，关闭则显示文字（启动应用始终显示应用图标）",
+        checked = inputSettings.shortcutActionShowIcons,
+        searchAliases = if (includeSearchAnchor) listOf("角标图标", "数字行图标", "快捷功能图标", "图标与文字") else emptyList(),
+    ) { enabled ->
+        updateInputPreferences(context) { p ->
+            p.copy(appearance = p.appearance.copy(shortcutActionShowIcons = enabled))
+        }
+    }
 }
 
 /** 「去本页『功能』标签」的目标：分区屏的 LocalSettingsJump 负责切页并高亮锚点。 */

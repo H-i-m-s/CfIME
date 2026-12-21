@@ -6,8 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Assignment
-import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +23,7 @@ import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.i18n.tr
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 
 private val keyLabels = listOf("分词", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ")
@@ -88,17 +87,6 @@ internal fun T9SwipeKey(digit: String, direction: String?, actionId: String?, mo
     }
 }
 
-private fun actionIcon(id: String) = when (id) {
-    "select_all" -> Icons.Outlined.SelectAll
-    "copy" -> Icons.Outlined.ContentCopy
-    "cut" -> Icons.Outlined.ContentCut
-    "paste" -> Icons.Outlined.ContentPaste
-    "clipboard" -> Icons.AutoMirrored.Outlined.Assignment
-    "undo" -> Icons.AutoMirrored.Outlined.Undo
-    "home" -> Icons.Outlined.VerticalAlignTop
-    else -> Icons.Outlined.VerticalAlignBottom
-}
-
 @Composable
 internal fun T9SwipeActionPicker(
     digit: String, direction: String?, current: String?, onDismiss: () -> Unit, onPick: (String?) -> Unit,
@@ -124,7 +112,7 @@ internal fun T9SwipeActionPicker(
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface) {
                                     Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                        Icon(if (selected) Icons.Outlined.Check else actionIcon(id), null, Modifier.size(18.dp))
+                                        Icon(if (selected) Icons.Outlined.Check else ShortcutActionIcons.keyActionIcon(id) ?: Icons.Outlined.VerticalAlignBottom, null, Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                                     }

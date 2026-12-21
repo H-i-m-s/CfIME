@@ -22,6 +22,10 @@ internal fun showKeyHints(capWidthDp: Float, capHeightDp: Float, dpPerMm: Float?
 internal fun swipeHintFontSp(baseSp: Float, contentScale: Float): Float =
     baseSp * 0.9f * adaptiveHintScale(contentScale).coerceAtMost(1.45f)
 
+/** 角标快捷动作图标尺寸：随角标字号缩放，放开下限至 7.5dp 以便矮键帽或调小角标时图标同步变小。 */
+internal fun cornerActionIconSizeDp(hintFontSp: Float): Float =
+    (hintFontSp * 1.2f).coerceIn(7.5f, 16f)
+
 @Composable
 internal fun rememberDpPerMillimeter(): Float? {
     val context = LocalContext.current

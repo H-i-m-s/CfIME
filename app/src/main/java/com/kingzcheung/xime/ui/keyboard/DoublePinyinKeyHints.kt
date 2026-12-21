@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -246,6 +247,8 @@ internal fun DoublePinyinCornerFace(
     upColor: Color,
     downColor: Color,
     fontFamily: FontFamily?,
+    upCornerIcon: ImageVector? = null,
+    downCornerIcon: ImageVector? = null,
     initialWeight: FontWeight = FontWeight.Medium,
     finalsWeight: FontWeight = FontWeight.Normal,
     upWeight: FontWeight = FontWeight.Medium,
@@ -253,12 +256,12 @@ internal fun DoublePinyinCornerFace(
 ) {
     val side = CORNER_SIDE_PADDING_DP.dp
     Box(Modifier.fillMaxSize()) {
-        hint?.initial?.let { CornerText(it, layout.topSp, initialColor, initialWeight, fontFamily,
-            Modifier.align(Alignment.TopStart).padding(top = TOP_PADDING_DP.dp, start = side)) }
-        upCorner?.let { CornerText(it, layout.topSp, upColor, upWeight, fontFamily,
-            Modifier.align(Alignment.TopEnd).padding(top = TOP_PADDING_DP.dp, end = side)) }
-        downCorner?.let { CornerText(it, layout.downSp, downColor, downWeight, fontFamily,
-            Modifier.align(Alignment.BottomStart).padding(bottom = BOTTOM_PADDING_DP.dp, start = side)) }
+        hint?.initial?.let { CornerSlot(it, null, layout.topSp, initialColor, initialWeight, fontFamily,
+            Alignment.Start, Modifier.align(Alignment.TopStart).padding(top = TOP_PADDING_DP.dp, start = side)) }
+        upCorner?.let { CornerSlot(it, upCornerIcon, layout.topSp, upColor, upWeight, fontFamily,
+            Alignment.End, Modifier.align(Alignment.TopEnd).padding(top = TOP_PADDING_DP.dp, end = side)) }
+        downCorner?.let { CornerSlot(it, downCornerIcon, layout.downSp, downColor, downWeight, fontFamily,
+            Alignment.Start, Modifier.align(Alignment.BottomStart).padding(bottom = BOTTOM_PADDING_DP.dp, start = side)) }
         val finals = layout.finals
         if (finals != null) Column(
             Modifier.align(if (layout.finalsAtEnd) Alignment.BottomEnd else Alignment.BottomCenter)
@@ -274,13 +277,36 @@ internal fun DoublePinyinCornerFace(
 }
 
 @Composable
-private fun CornerText(text: String, size: Float, color: Color, weight: FontWeight, fontFamily: FontFamily?, modifier: Modifier) {
+private fun CornerSlot(
+    text: String,
+    icon: ImageVector?,
+    size: Float,
+    color: Color,
+    weight: FontWeight,
+    fontFamily: FontFamily?,
+    opticalAlign: Alignment.Horizontal,
+    modifier: Modifier,
+) {
     // 角标框固定为 1.2 倍字号高、超出的裁掉，字居中：～、全角符号和汉字会落到行高更大的备用字体上，
     // 文字框比 1.2 倍高出不少（10-31 出图测试：9sp 的「～」框高 14dp），不固定就会伸进字母那一层。
-    val lineDp = (size * 1.2f * LocalDensity.current.fontScale).dp
+    val fontScale = LocalDensity.current.fontScale
+    val lineDp = (size * 1.2f * fontScale).dp
+    val iconDp = (size * 1.15f * fontScale).coerceIn(8f, 15f).dp
     Box(modifier.height(lineDp).clipToBounds().testTag(DOUBLE_PINYIN_CORNER_TAG), contentAlignment = Alignment.Center) {
-        Text(text, color = color, fontSize = size.sp, lineHeight = (size * 1.2f).sp, fontWeight = weight,
-            maxLines = 1, softWrap = false, fontFamily = fontFamily, modifier = Modifier.wrapContentHeight(unbounded = true))
+        KeyCornerSlot(
+            text = text,
+            icon = icon,
+            color = color,
+            fontSize = size.sp,
+            lineHeight = (size * 1.2f).sp,
+            fontWeight = weight,
+            fontFamily = fontFamily,
+            opticalAlign = opticalAlign,
+            softWrap = false,
+            iconSize = iconDp,
+            opticalShift = false,
+            textModifier = Modifier.wrapContentHeight(unbounded = true),
+        )
     }
 }
 

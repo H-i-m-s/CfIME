@@ -72,6 +72,7 @@ import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.NineGridFrame
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
+import com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.copy
@@ -100,8 +101,8 @@ import kotlin.math.roundToInt
  * - 方案自带扩展布局页签（Cj SectionLayoutStudioTab）已迁入，差异见该函数上方注释；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
- * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation）、中英文角标同步、快捷功能图标
- *   （shortcutActionShowIcons）、数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation）、中英文角标同步、
+ *   数字行槽位绑定（NumberRowBindings）；相应块跳过；
  * - Cf 没有 languageKeyOnLeft：语言键固定画在空格之后、回车之前；
  * - Cf 的 KeyboardInputPreferences 没有 update()：统一走 KeyboardWorkspaceParts.kt 的 updateInputPreferences；
  * - 九键 / 14 键的「拂动选字母」「九键滑行」「双字母左右滑」按 Cf 的键上手势（KeySlide）读写，
@@ -476,6 +477,9 @@ internal fun QwertyStudioTab(
                 }
                 row.forEach { key ->
                     val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
+                    val (boundUpAct, boundDownAct) = LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
+                    val boundUpIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundUpAct) else null
+                    val boundDownIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundDownAct) else null
                     val isSel = selectedLetter == key && activeFn == null
                     val keyRadius = customStyle.resolveCornerRadius(key, 8.dp)
                     val customSkin = customStyle.resolveSkinColors(key, isDark, defaultKeyBg, defaultKeyText)
@@ -535,12 +539,12 @@ internal fun QwertyStudioTab(
                                     customStyle = customStyle,
                                     showUp = customStyle.resolveUpCornerVisible(key, hintsUp),
                                     upText = boundUp ?: values["up.$key"].orEmpty(),
-                                    upIcon = null,
+                                    upIcon = boundUpIcon,
                                     upTint = if (boundUp != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerPreviewColor,
                                     upUnderline = boundUp == null && "up.$key" in follows,
                                     showDown = customStyle.resolveDownCornerVisible(key, hintsDown),
                                     downText = boundDown ?: values["down.$key"].orEmpty(),
-                                    downIcon = null,
+                                    downIcon = boundDownIcon,
                                     downTint = if (boundDown != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerPreviewColor,
                                     downUnderline = boundDown == null && "down.$key" in follows,
                                 )
@@ -850,7 +854,8 @@ internal fun QwertyStudioTab(
         }
     }
 
-
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    ShortcutActionShowIconsSwitchRow(context, inputSettings, includeSearchAnchor = true)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1059,6 +1064,12 @@ internal fun T9StudioTab(
                 selectedT9StyleId = null
                 t9SubTab = 0
             }
+            "快捷功能显示为图标" in keys -> {
+                selectedFn = KeyFunctionTarget.T9_GRID.name
+                selectedT9StyleId = "2"
+                selectedT9Digit = "2"
+                t9SubTab = 0
+            }
         }
     }
     var t9Swipes by remember(tick) { mutableStateOf(LetterSwipeBindings.loadT9(context)) }
@@ -1185,7 +1196,9 @@ internal fun T9StudioTab(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t9Gap.dp)) {
                     row.forEach { (digit, label) ->
                         val gridSel = active == KeyFunctionTarget.T9_GRID && selectedT9StyleId == digit
-                        val boundAction = t9Swipes["$digit.lower"]?.let { LetterSwipeBindings.actions[it] }
+                        val boundActionId = t9Swipes["$digit.lower"]
+                        val boundAction = boundActionId?.let { LetterSwipeBindings.actions[it] }
+                        val boundActionIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundActionId) else null
                         val defBg = studioPreviewKeyBg(
                             t9CustomStyle, isDark, special = false, styleKeyId = digit,
                             fallback = if (gridSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -1251,12 +1264,21 @@ internal fun T9StudioTab(
                                             maxLines = 1,
                                         )
                                         if (boundAction != null && t9CustomStyle.resolveDownCornerVisible(digit, inputSettings.swipeDownHints)) {
-                                            Text(
-                                                boundAction,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = t9SubColor ?: MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                            )
+                                            if (boundActionIcon != null) {
+                                                Icon(
+                                                    imageVector = boundActionIcon,
+                                                    contentDescription = boundAction,
+                                                    tint = t9SubColor ?: MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                            } else {
+                                                Text(
+                                                    boundAction,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = t9SubColor ?: MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1503,6 +1525,8 @@ internal fun T9StudioTab(
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ShortcutActionShowIconsSwitchRow(context, inputSettings)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 StudioSliderRow(
                     title = "「下一项」拖选候选距离",
                     valueLabel = "${inputSettings.candidateDragPercent.roundToInt()}%",
@@ -1572,6 +1596,11 @@ internal fun FourteenStudioTab(
             }
             "单键音效" in keys -> {
                 keySubTab = 3
+            }
+            "快捷功能显示为图标" in keys -> {
+                selectedFn = null
+                if (selectedKey == null) selectedKey = "qw"
+                keySubTab = 0
             }
         }
     }
@@ -1737,6 +1766,9 @@ internal fun FourteenStudioTab(
                         val cornerColor14 = studioSubColor14
                             ?: (customSkin?.second ?: defaultText).copy(alpha = 0.72f)
                         val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
+                        val (boundUpAct, boundDownAct) = LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
+                        val boundUpIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundUpAct) else null
+                        val boundDownIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundDownAct) else null
                         StudioPreviewLetterKeyContent(
                             label = key.uppercase(),
                             labelColor = customSkin?.second ?: defaultText,
@@ -1744,11 +1776,11 @@ internal fun FourteenStudioTab(
                             customStyle = customStyle,
                             showUp = customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                             upText = boundUp ?: values["up.$key"].orEmpty(),
-                            upIcon = null,
+                            upIcon = boundUpIcon,
                             upTint = if (boundUp != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
                             showDown = customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints),
                             downText = boundDown ?: values["down.$key"].orEmpty(),
-                            downIcon = null,
+                            downIcon = boundDownIcon,
                             downTint = if (boundDown != null) (studioSubColor14 ?: MaterialTheme.colorScheme.primary) else cornerColor14,
                         )
                     }
@@ -2025,7 +2057,8 @@ internal fun FourteenStudioTab(
                             statusMsg = "已更新 ${key.uppercase()} 键上下滑动作"
                         },
                     )
-                    // TODO(迁移第6A后续): Cj 的「快捷功能显示为图标」（shortcutActionShowIcons）Cf 没有，不接。
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ShortcutActionShowIconsSwitchRow(context, inputSettings)
                 }
             }
         }
@@ -2040,7 +2073,6 @@ internal fun FourteenStudioTab(
  * 方案自带 / 导入扩展布局的按键编辑页签（Cj V2.3 KeyboardVisualStudioScreen.kt:3591-4002）。
  * 每个 section 独立作用域（[KeyCustomStyleConfig.sectionScope]），不与 26 键串色或串滑动动作。
  * 与 Cj 的差异：
- * - Cf 没有 shortcutActionShowIcons：角标只显示文字，不画快捷功能图标（upIcon / downIcon 传 null）；
  * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation），底排预览与隐藏键条不传该参数；
  * - Cf 没有 symbolKeyCtrlEnabled / numberKeyCtrlEnabled，符号键 / 数字键的「按住当 Ctrl」开关不搬；
  * - Shift 分支用 Cf 的 [ShiftKeyPanel]；删除键与逗号 / 句号分支用 Cf 的偏好层字段经 [updateInputPreferences] 写回。
@@ -2071,6 +2103,14 @@ internal fun SectionLayoutStudioTab(
     var keySubTab by rememberSaveable(layout.section) { mutableIntStateOf(0) }
     var statusMsg by remember(layout.section) { mutableStateOf("") }
     val reverseSwipe = inputSettings.reverseSymbolSwipe
+    LaunchedEffect(SettingsSearchFocus.request) {
+        val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("快捷功能显示为图标" in keys) {
+            selectedFn = null
+            if (selectedKey == null) selectedKey = sectionKeys.firstOrNull()
+            keySubTab = 0
+        }
+    }
 
     var skinBrush by remember { mutableStateOf<KeySkinBrush?>(null) }
     var soundBrush by remember { mutableStateOf<KeySoundBrush?>(null) }
@@ -2211,6 +2251,9 @@ internal fun SectionLayoutStudioTab(
                                         )
                                 ) {
                                     val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
+                                    val (boundUpAct, boundDownAct) = LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
+                                    val boundUpIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundUpAct) else null
+                                    val boundDownIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundDownAct) else null
                                     val studioSubColor = customStyle.paletteFor(isDark).keySubTextArgb?.let {
                                         val c = Color(it)
                                         c.copy(alpha = (c.alpha * inputSettings.cornerHintOpacity).coerceIn(0f, 1f))
@@ -2224,11 +2267,11 @@ internal fun SectionLayoutStudioTab(
                                         customStyle = customStyle,
                                         showUp = customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                                         upText = boundUp ?: values["up.$key"].orEmpty(),
-                                        upIcon = null,
+                                        upIcon = boundUpIcon,
                                         upTint = if (boundUp != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerColor,
                                         showDown = customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints),
                                         downText = boundDown ?: values["down.$key"].orEmpty(),
-                                        downIcon = null,
+                                        downIcon = boundDownIcon,
                                         downTint = if (boundDown != null) (studioSubColor ?: MaterialTheme.colorScheme.primary) else cornerColor,
                                     )
                                 }
@@ -2417,7 +2460,8 @@ internal fun SectionLayoutStudioTab(
                             statusMsg = "已更新 ${key.uppercase()} 键滑动动作"
                         },
                     )
-                    // Cj 末尾的「快捷功能显示为图标」（ShortcutActionShowIconsSwitchRow / shortcutActionShowIcons）Cf 没有，不搬。
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ShortcutActionShowIconsSwitchRow(context, inputSettings)
                 }
             }
         }
@@ -2469,6 +2513,11 @@ internal fun CustomLayoutStudioTab(
                     }
                     editTab = 4
                 }
+            }
+            "快捷功能显示为图标" in keys -> {
+                selectedFn = null
+                if (selectedKey == null) selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+                editTab = 1
             }
         }
     }
@@ -2669,6 +2718,9 @@ internal fun CustomLayoutStudioTab(
             val extraInset = (customStyle.geometryFor(key)?.visualInsetDp ?: 0f).coerceIn(0f, 6f).dp
             val isPaintedCustom = isBrushPaintedKey(key)
             val (boundUp, boundDown) = LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
+            val (boundUpAct, boundDownAct) = LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
+            val boundUpIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundUpAct) else null
+            val boundDownIcon = if (inputSettings.shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundDownAct) else null
             Box(
                 modifier = Modifier
                     .weight(keyWeight.coerceAtLeast(0.45f))
@@ -2739,11 +2791,11 @@ internal fun CustomLayoutStudioTab(
                             customStyle = customStyle,
                             showUp = (editTab == 1 || boundUp != null) && customStyle.resolveUpCornerVisible(key, inputSettings.swipeUpHints),
                             upText = boundUp ?: symbolValues["up.$key"].orEmpty(),
-                            upIcon = null,
+                            upIcon = boundUpIcon,
                             upTint = if (boundUp != null) (studioSubColorCustom ?: MaterialTheme.colorScheme.primary) else cornerColorCustom,
                             showDown = if (showDownSymbol) customStyle.resolveDownCornerVisible(key, inputSettings.swipeDownHints) else true,
                             downText = if (showDownSymbol) (boundDown ?: symbolValues["down.$key"].orEmpty()) else "${"%.1f".format(current.widthOf(key))}",
-                            downIcon = null,
+                            downIcon = if (showDownSymbol) boundDownIcon else null,
                             downTint = if (showDownSymbol) {
                                 if (boundDown != null) (studioSubColorCustom ?: MaterialTheme.colorScheme.primary) else cornerColorCustom
                             } else {
@@ -3172,8 +3224,8 @@ internal fun CustomLayoutStudioTab(
                                 },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            ShortcutActionShowIconsSwitchRow(context, inputSettings)
                         }
-                        // TODO(迁移第6A后续): Cj 末尾的「快捷功能显示为图标」（ShortcutActionShowIconsSwitchRow / shortcutActionShowIcons）Cf 没有，不接。
                     } else {
                         Text("点上方示意图中的合并键或单字母键即可修改它的上下符号和滑动动作。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

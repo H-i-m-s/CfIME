@@ -751,6 +751,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("底部留白与快捷栏", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key), "底部留白 快捷按钮", anchor = null),
         SettingsSearchEntry("外观标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "主题 材质 视觉样式 按键形状 调色板 贴图 字体 自由调色", anchor = null),
         SettingsSearchEntry("布局标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "布局 26键 九键 14键 自定义布局 数字键盘 笔画 符号 手写布局", anchor = null),
+        SettingsSearchEntry("快捷功能显示为图标", "$look › 主键盘按键区 › 布局", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "角标图标 数字行图标 快捷功能图标 图标与文字 快捷功能 图标 角标 滑动动作 复制 粘贴 剪切 撤销 全选 段首 段尾 九键", anchor = "快捷功能显示为图标", section = "键盘布局"),
         SettingsSearchEntry("尺寸标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), "尺寸 高度 宽度 悬浮锁定 面板高度", anchor = null),
         SettingsSearchEntry("功能标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), "手势 角标 长按 空格 光标 删除键 滑行 双拼", anchor = null),
         SettingsSearchEntry("音震光效标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键音 声音 音效 振动 震动 反馈 光效 动效", anchor = null),

@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.*
+import com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
@@ -274,6 +275,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
             follows = follows,
             variant = variant,
             cornerHintOpacity = inputSettings.cornerHintOpacity,
+            shortcutActionShowIcons = inputSettings.shortcutActionShowIcons,
             editing = editing,
             clickable = loaded && !busy,
             onSelectKey = { key -> editing = key; message = "" },
@@ -311,6 +313,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                 .takeUnless { inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS },
             lowerSlot = LetterSwipeBindings.lowerDirection(reverseSwipe),
             upShown = variant.showsUp, downShown = variant.showsDown,
+            shortcutActionShowIcons = inputSettings.shortcutActionShowIcons,
             followUp = ("up.$key" in follows).takeIf { merged == null && !english },
             followDown = ("down.$key" in follows).takeIf { merged == null && !english },
             onDismiss = { editing = null },
@@ -452,6 +455,7 @@ internal fun LetterSymbolBoardPreview(
     follows: Set<String>,
     variant: CornerVariant,
     cornerHintOpacity: Float,
+    shortcutActionShowIcons: Boolean,
     editing: String?,
     clickable: Boolean,
     onSelectKey: (String) -> Unit,
@@ -490,6 +494,10 @@ internal fun LetterSymbolBoardPreview(
                     // 设了上下滑动作的方向，预览和键盘一样写动作名（强调色）。
                     val (boundUp, boundDown) = if (merged == null) LetterSwipeBindings.cornerLabels(swipes, key, reverseSwipe)
                         else null to null
+                    val (boundUpAct, boundDownAct) = if (merged == null) LetterSwipeBindings.cornerActionIds(swipes, key, reverseSwipe)
+                        else null to null
+                    val boundUpIcon = if (shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundUpAct) else null
+                    val boundDownIcon = if (shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(boundDownAct) else null
                     val keyWeight = symbolBoardKeyWeight(key, custom, evenMergedKeys)
                     // 和键盘、选择卡片、点键面板同一种画法（12-04）：上方角标右上、下方角标左下，动作名强调色。
                     SettingsKeyFace(if (uppercaseKeyLabels) key.uppercase() else key,
@@ -499,6 +507,7 @@ internal fun LetterSymbolBoardPreview(
                         mainSize = 18.sp, cornerSize = 10.sp,
                         upperShown = variant.showsUp, lowerShown = variant.showsDown,
                         upperAction = boundUp != null, lowerAction = boundDown != null,
+                        upperIcon = boundUpIcon, lowerIcon = boundDownIcon,
                         upperUnderline = boundUp == null && "up.$key" in follows,
                         lowerUnderline = boundDown == null && "down.$key" in follows,
                         cornerOpacity = cornerHintOpacity, selected = editing == key)
@@ -521,6 +530,7 @@ internal fun LetterSymbolBoardPreview(
 private fun KeySymbolDialog(key: String, subtitle: String, up: String, down: String,
     swipes: Map<String, String>?, upperSlot: String?, lowerSlot: String, glideOwnsSwipes: Boolean = false,
     upShown: Boolean = true, downShown: Boolean = true, followUp: Boolean? = null, followDown: Boolean? = null,
+    shortcutActionShowIcons: Boolean = false,
     onDismiss: () -> Unit, onDone: (String, String, Map<String, String>?, Boolean?, Boolean?) -> Unit) {
     var upText by rememberSaveable(key) { mutableStateOf(up) }
     var downText by rememberSaveable(key) { mutableStateOf(down) }
@@ -559,12 +569,17 @@ private fun KeySymbolDialog(key: String, subtitle: String, up: String, down: Str
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // 和键盘上同一个规矩：上方那一滑设了动作，右上角写动作名；左右滑键面上不写。
                     val draft = swipeDraft.orEmpty()
-                    val upperBound = LetterSwipeBindings.label(draft["$letter.$upperDirection"])
-                    val lowerBound = LetterSwipeBindings.label(draft["$letter.$lowerSlot"])
+                    val upperRaw = draft["$letter.$upperDirection"]
+                    val lowerRaw = draft["$letter.$lowerSlot"]
+                    val upperBound = LetterSwipeBindings.label(upperRaw)
+                    val lowerBound = LetterSwipeBindings.label(lowerRaw)
+                    val upperIcon = if (shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(upperRaw?.takeIf { it in LetterSwipeBindings.actions }) else null
+                    val lowerIcon = if (shortcutActionShowIcons) ShortcutActionIcons.keyActionIcon(lowerRaw?.takeIf { it in LetterSwipeBindings.actions }) else null
                     SettingsKeyFace(key.uppercase(), upperBound ?: upText, lowerBound ?: downText,
                         Modifier.size(width = 72.dp, height = 84.dp).testTag("symbol-editor-keycap"),
                         mainSize = 26.sp, cornerSize = 13.sp, upperShown = upShown, lowerShown = downShown,
-                        upperAction = upperBound != null, lowerAction = lowerBound != null)
+                        upperAction = upperBound != null, lowerAction = lowerBound != null,
+                        upperIcon = upperIcon, lowerIcon = lowerIcon)
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("${key.uppercase()} 键", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

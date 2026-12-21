@@ -36,6 +36,15 @@ class LetterSwipeEditPresetTest {
         assertEquals("撤销", LetterSwipeBindings.actions["undo"])
     }
 
+    @Test fun cornerActionIdsSkipCustomTextAndUnknownValues() {
+        val bindings = mapOf("z.down" to "undo", "x.down" to "text:@", "c.up" to "copy")
+        assertEquals("undo" to null, LetterSwipeBindings.cornerActionIds(bindings, "Z", reverse = false))
+        assertEquals(null to "undo", LetterSwipeBindings.cornerActionIds(bindings, "z", reverse = true))
+        assertEquals(null to null, LetterSwipeBindings.cornerActionIds(bindings, "x", reverse = false))
+        assertEquals("copy" to null, LetterSwipeBindings.cornerActionIds(bindings, "c", reverse = true))
+        assertEquals(null to null, LetterSwipeBindings.cornerActionIds(emptyMap(), "z", reverse = false))
+    }
+
     @Test fun oldSwitchOnBecomesThePresetOnBothBoards() {
         prefs.edit().putBoolean(LetterSwipeBindings.LEGACY_ZXCV_KEY, true)
             .putStringSet(LetterSwipeBindings.ENGLISH, setOf("z.down\thome")).commit()

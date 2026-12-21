@@ -149,6 +149,8 @@ internal fun SettingsKeyFace(
     mainSize: androidx.compose.ui.unit.TextUnit = 20.sp, cornerSize: androidx.compose.ui.unit.TextUnit = 11.sp,
     upperShown: Boolean = true, lowerShown: Boolean = true,
     upperAction: Boolean = false, lowerAction: Boolean = false,
+    /** 开启「快捷功能显示为图标」时，绑定的内置快捷动作角标画成图标。 */
+    upperIcon: ImageVector? = null, lowerIcon: ImageVector? = null,
     upperUnderline: Boolean = false, lowerUnderline: Boolean = false,
     /** 角标不透明度（自定义按键 › 键上显示），乘在平常的淡色上。 */
     cornerOpacity: Float = 1f,
@@ -167,17 +169,24 @@ internal fun SettingsKeyFace(
                 RoundedCornerShape(7.dp)),
     ) {
         Text(main, Modifier.align(Alignment.Center), fontSize = mainSize, color = onSurface, maxLines = 1)
-        @Composable fun corner(text: String?, alignment: Alignment, padding: Modifier, shown: Boolean, action: Boolean,
+        val cornerIconSize = (cornerSize.value * 1.15f).coerceIn(8f, 15f).dp
+        @Composable fun corner(text: String?, icon: ImageVector?, alignment: Alignment, padding: Modifier, shown: Boolean, action: Boolean,
             underline: Boolean, weight: FontWeight? = null) {
-            if (text.isNullOrEmpty()) return
-            Text(text, Modifier.align(alignment).then(padding).alpha(if (shown) 1f else 0.38f),
-                fontSize = cornerSize, maxLines = 1, overflow = TextOverflow.Clip, fontWeight = weight,
-                color = highlight ?: if (action) primary else cornerColor,
-                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline.takeIf { underline })
+            if (icon == null && text.isNullOrEmpty()) return
+            val tint = highlight ?: if (action) primary else cornerColor
+            if (icon != null) {
+                Icon(icon, contentDescription = text, tint = tint,
+                    modifier = Modifier.align(alignment).then(padding).alpha(if (shown) 1f else 0.38f).size(cornerIconSize))
+            } else {
+                Text(text.orEmpty(), Modifier.align(alignment).then(padding).alpha(if (shown) 1f else 0.38f),
+                    fontSize = cornerSize, maxLines = 1, overflow = TextOverflow.Clip, fontWeight = weight,
+                    color = tint,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline.takeIf { underline })
+            }
         }
-        corner(upper, Alignment.TopEnd, Modifier.padding(top = 2.dp, end = 4.dp, start = 3.dp), upperShown, upperAction,
+        corner(upper, upperIcon, Alignment.TopEnd, Modifier.padding(top = 2.dp, end = 4.dp, start = 3.dp), upperShown, upperAction,
             upperUnderline, FontWeight.Medium)
-        corner(lower, Alignment.BottomStart, Modifier.padding(start = 4.dp, bottom = 2.dp, end = 3.dp), lowerShown, lowerAction,
+        corner(lower, lowerIcon, Alignment.BottomStart, Modifier.padding(start = 4.dp, bottom = 2.dp, end = 3.dp), lowerShown, lowerAction,
             lowerUnderline)
         if (!initial.isNullOrEmpty()) Text(initial, Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 2.dp),
             fontSize = cornerSize * 0.9f, color = primary, fontWeight = FontWeight.Medium)

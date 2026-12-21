@@ -1339,6 +1339,8 @@ internal data class T9KeySwipes(
     /** 上滑键面提示（空串 = 显式不印键面，bubble 模式用；null = 不显示） */
     val swipeUpKeyLabel: String? = null,
     val swipeDownKeyLabel: String? = null,
+    /** 下滑角标绑定的内置快捷动作 ID；图标模式下画成图标，没绑定时为 null。 */
+    val lowerActionId: String? = null,
 )
 
 /**
@@ -1349,7 +1351,8 @@ internal fun T9KeySwipes.withLowerAction(action: String?, showKeyLabel: Boolean,
     if (action == null || execute == null) return this
     val label = com.kingzcheung.xime.settings.LetterSwipeBindings.label(action) ?: return this
     return copy(symbolInputDownText = null, onSwipeDown = { execute(action) }, swipeDownText = label,
-        swipeDownKeyLabel = if (showKeyLabel) label else null)
+        swipeDownKeyLabel = if (showKeyLabel) label else null,
+        lowerActionId = if (showKeyLabel) action else null)
 }
 
 /**
@@ -1505,6 +1508,7 @@ internal fun T9DigitKey(
         swipeDownText = currentSwipes.swipeDownText,
         swipeUpKeyLabel = currentSwipes.swipeUpKeyLabel,
         swipeDownKeyLabel = currentSwipes.swipeDownKeyLabel,
+        swipeDownActionId = currentSwipes.lowerActionId,
         onSwipe = currentSwipes.onSwipeUp?.let { handler -> { _: String -> handler() } },
         onSwipeDown = currentSwipes.onSwipeDown?.let { handler -> { _: String -> handler() } },
         shadowEnabled = shadowEnabled,
@@ -1758,6 +1762,7 @@ internal fun NineKeyButton(
         swipeDownText = swipes.swipeDownText,
         swipeUpKeyLabel = swipes.swipeUpKeyLabel,
         swipeDownKeyLabel = swipes.swipeDownKeyLabel,
+        swipeDownActionId = swipes.lowerActionId,
         onSwipe = swipes.onSwipeUp?.let { handler -> { _: String -> handler() } },
         onSwipeDown = swipes.onSwipeDown?.let { handler -> { _: String -> handler() } },
         shadowEnabled = shadowEnabled,

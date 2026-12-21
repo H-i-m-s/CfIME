@@ -432,7 +432,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private val fixedMinimumInsetPxState = mutableStateOf(0)
     private val floatingMinimumInsetPxState = mutableStateOf(0)
     private var hasMeasuredBottomInsets = false
-    private val navigationUnderlay = ImeNavigationUnderlay()
 
     private fun floatingMinimumBottomDp() = imeBottomSpaceDp(floatingMinimumInsetPxState.value, resources.displayMetrics.density)
     private fun suggestedBottomDp() = imeBottomSpaceDp(bottomInsetPxState.value, resources.displayMetrics.density)
@@ -3493,7 +3492,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         cardBoundsAnchorOrigin = null
         splitGapAnchorOrigin = null
         fixedSideControlBounds = emptyList()
-        navigationUnderlay.setCard(null)
         keyboardContainer = VoiceKeyboardContainer(
             context = this,
             acceptTouchDown = { downTime ->
@@ -4799,7 +4797,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val cardHeightPx = bottom - top
         if (!handwritingExpanded && !state.isFloatingMode && !state.showKeyboardResize && cardHeightPx > 0) {
             val bounds = android.graphics.Rect(left, top, right, bottom)
-            navigationUnderlay.setCard(bounds)
             if (fixedCardBounds != bounds) {
                 fixedCardBounds = bounds
                 keyboardContainer.requestLayout()
@@ -4823,7 +4820,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /**
      * 状态栏显隐或挖孔避让变动会让输入法窗口上沿/左沿伸缩（如浏览器全屏视频后挂小窗 #1154），
      * 但键盘留在屏幕原处不动，ComposeView.getLocationOnScreen 未变，Compose 不会重发未重排节点的回调。
-     * 按 keyboardContainer 在窗口内的实时位移同步平移窗口坐标缓存，触摸区、导航底衬、分体中缝与柔化上沿立即对齐。
+     * 按 keyboardContainer 在窗口内的实时位移同步平移窗口坐标缓存，触摸区、分体中缝与柔化上沿立即对齐。
      */
     private fun syncKeyboardWindowOrigin() {
         val now = glassAnchorOrigin() ?: return
@@ -4833,7 +4830,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val dx = cardShift.x
             val dy = cardShift.y
             fixedCardBounds?.offset(dx, dy)
-            navigationUnderlay.setCard(fixedCardBounds)
             floatingCardBounds?.offset(dx, dy)
             if (floatingCornerHandleBounds.isNotEmpty()) {
                 floatingCornerHandleBounds = floatingCornerHandleBounds.map { android.graphics.Rect(it).apply { offset(dx, dy) } }

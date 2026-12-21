@@ -21,8 +21,8 @@ internal fun ToolbarButton.appliesTo(profile: InputProfile): Boolean {
     val kind = profile.layout.kind
     return when (this) {
         // 键盘手写：能力表要求拼音/双拼方案的字母键布局（26 键与 14/17 键合并键），且只在中文下出现。
+        // 「哪些布局有字母键」由能力表判（LayoutNeed.LETTER_KEYS 只在 26 键、合并键上成立），这里只补语言。
         ToolbarButton.KEYBOARD_HANDWRITING -> profile.language == InputLanguage.CHINESE &&
-            (kind == LayoutKind.ALPHABETIC || kind == LayoutKind.MERGED) &&
             LayoutFeatures.supports(LayoutFeature.KEYBOARD_HANDWRITING, profile)
         // 笔画输入：中文 26 键与九键；英文/其他语言及合并键、注音、假名不出现。
         ToolbarButton.STROKE_INPUT -> profile.language == InputLanguage.CHINESE &&

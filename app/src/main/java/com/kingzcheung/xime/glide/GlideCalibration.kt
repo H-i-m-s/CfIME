@@ -1,10 +1,12 @@
 package com.kingzcheung.xime.glide
 
-import android.content.Context
-import com.kingzcheung.xime.settings.IncognitoState
 import kotlin.math.abs
 
-/** Only the two contact points live until selection. No trajectory or committed text is persisted. */
+/**
+ * 一笔滑行的起止落点（只留这两个触点，选词之前不落盘轨迹与上屏文字）。
+ * 端点偏移的学习与排序（[learn]、[rank]）在此；本机自校准已统一走 [PersonalGlideCalibration]，
+ * 旧的按上下文存盘的校准对象已删除，`GlideAlternatives.Entry.contact` 仍引用本类。
+ */
 class GlideEndpoints(
     private val profile: String, private val keyboard: GlideKeyboard,
     private val x0: Float, private val y0: Float, private val x1: Float, private val y1: Float,
@@ -63,40 +65,5 @@ class GlideEndpoints(
         }
         if (best == 0) return items
         return items.toMutableList().apply { add(0, removeAt(best)) }
-    }
-}
-
-internal object GlideCalibration {
-    private const val FILE = "glide_endpoint_offsets"
-    private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-    @Volatile private var active = false
-
-    fun warm(context: Context) {
-        active = prefs(context).getBoolean("active", false)
-    }
-
-    fun enabled() = active && !IncognitoState.active
-
-    @Synchronized fun learn(context: Context, trace: GlideEndpoints, code: String) {
-        if (IncognitoState.active) return
-        val prefs = prefs(context)
-        val edit = prefs.edit()
-        var updated = false
-        trace.learn(code, { prefs.getString(it, null) }) { k, v ->
-            edit.putString(k, v)
-            updated = true
-        }
-        if (updated) {
-            // Keep the store bounded even if custom layouts are frequently resized.
-            val keys = prefs.all.keys
-            if (keys.size > 512) keys.filter { it != "active" }.take(64).forEach { edit.remove(it) }
-            edit.putBoolean("active", true).apply()
-            active = true
-        }
-    }
-    fun rank(context: Context, trace: GlideEndpoints, items: List<GlideCandidate>): List<GlideCandidate> {
-        if (!enabled() || items.size < 2) return items
-        val prefs = prefs(context)
-        return trace.rank(items) { prefs.getString(it, null) }
     }
 }

@@ -6,6 +6,7 @@ package com.kingzcheung.xime.ui.settings
  * 认的行：[SettingsToggleItem]、[SettingsItem]、[SettingsChoiceRow] 的标题（有 searchKey 用 searchKey），
  * 和直接写的 `.settingsSearchAnchor("…")`。页面里自己包一层的写法（如 `HardwareOption(title, …)` 里面把 title
  * 交给 settingsSearchAnchor）自动认出来：凡是把自己的某个参数原样交给上面这些的函数，也算一种行，调它时那个参数就是行名。
+ * 这种包装函数的名字要全仓唯一：识别按函数名做，两个文件里同名时只认先扫到的那一个，另一个文件里的内部调用会被错当一行。
  * 分组标题（SettingsSection）不算行：组里的行都能搜到，组自然能定位到。
  *
  * 只看源码文字，不编译、不跑界面，所以新加的设置页、新写的包装函数不用登记就会被扫到。

@@ -2184,8 +2184,10 @@ private fun SoundHapticVisualTabBody(
                         com.kingzcheung.xime.service.FeedbackManager(context.applicationContext).also { it.initialize() }
                     }
                     DisposableEffect(feedback) { onDispose { feedback.release() } }
+                    // 名字取唯一的：SettingsRowScanner 按函数名认包装行，两个设置页里同名的局部组件只会认先扫到的那一个，
+                    // 另一边的内部调用会被当成标题拼出来的行。
                     @Composable
-                    fun StrengthRow(title: String, detail: String, longPress: Boolean,
+                    fun VibrationStrengthRow(title: String, detail: String, longPress: Boolean,
                         duration: Int, amplitude: Int, tag: String, save: (Int, Int) -> Unit) {
                         val level = com.kingzcheung.xime.settings.VibrationStrength.levelOf(
                             duration, amplitude, uiState.hapticPrimitives)
@@ -2203,11 +2205,11 @@ private fun SoundHapticVisualTabBody(
                                 }, onCommit = {})
                         }
                     }
-                    StrengthRow("点按振动", "打字时每个键的振动", false, uiState.pressDuration,
+                    VibrationStrengthRow("点按振动", "打字时每个键的振动", false, uiState.pressDuration,
                         uiState.pressAmplitude, "vibration-press-strength") { d, a ->
                         vm.setPressDuration(d); vm.setPressAmplitude(a)
                     }
-                    StrengthRow("长按振动", "长按出符号、连删时的振动", true, uiState.longPressDuration,
+                    VibrationStrengthRow("长按振动", "长按出符号、连删时的振动", true, uiState.longPressDuration,
                         uiState.longPressAmplitude, "vibration-long-press-strength") { d, a ->
                         vm.setLongPressDuration(d); vm.setLongPressAmplitude(a)
                     }

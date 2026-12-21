@@ -72,10 +72,23 @@ class KeyboardSurfaceConsistencyTest {
 
     @Test fun symbolKeysUseTheSameLabelSizeAsLetterKeys() {
         // 用户 11-18：符号和按键字号不一样。符号面板、数字键盘左栏、旧版常用符号页的符号和字母键同一基准 LabelSize，
-        // 同样乘「按键字号」（keyTextScale）；九键、笔画左栏跟「候选字大小」走，不在此列。
+        // 同样乘「按键字号」（keyTextScale）和单键皮肤的排版字号倍率（字母键 KeyButton 的字号算法）；
+        // 九键、笔画左栏跟「候选字大小」走，不在此列。
+        // 字母键的算法：keyLabelSizeSp(…, 按键字号) * (皮肤排版字号倍率 ?: 1f)。两边分开按同一套可比的两项查，
+        // 不要求源码写成同一行。
+        val scaledKeyLabel = Regex(
+            """keyLabelSizeSp\([^()]*LocalKeyboardInputPreferences\.current\.keyTextScale\)\s*\*\s*\(\w+\.keyTextScale \?: 1f\)""")
+        assertTrue("字母键的字号算法变了，符号键的对照也要跟着改", scaledKeyLabel.containsMatchIn(source("ui/keyboard/KeyButton.kt")))
         val symbol = source("ui/keyboard/SymbolKeyboardLayout.kt")
-        assertTrue("符号面板没用字母键的字号", symbol.contains("keyLabelSizeSp(\"中\", KeyboardKeyMetrics.LabelSize.value") &&
-            symbol.contains("LocalKeyboardInputPreferences.current.keyTextScale).sp"))
+        // 符号键字号：keyLabelSizeSp(基准、按键字号) * (皮肤排版字号倍率 ?: 1f)，外面包成 sp。
+        val symbolSize = Regex("""keyLabelSizeSp\(([^()]*)\)\s*\*\s*\((.*?)\)\)\.sp""", RegexOption.DOT_MATCHES_ALL).find(symbol)
+        assertTrue("符号面板没按字母键的算法算字号：keyLabelSizeSp(…, 按键字号) * 皮肤排版字号倍率", symbolSize != null)
+        val args = symbolSize!!.groupValues[1]
+        for (ingredient in listOf("\"中\"", "KeyboardKeyMetrics.LabelSize.value", "LocalKeyboardInputPreferences.current.keyTextScale")) {
+            assertTrue("符号键的字号少了字母键算法里的 $ingredient", ingredient in args)
+        }
+        assertTrue("符号键没乘所在皮肤作用域的排版字号倍率",
+            Regex("""\w+\.activeTypography\(\)\.keyTextScale \?: 1f""").matches(symbolSize.groupValues[2].trim()))
         val number = source("ui/keyboard/NumberKeyboardLayout.kt")
         assertTrue("数字键盘左栏和数字键字号不一样", number.contains("val symFontSize = if (compactMode) 16.sp else KeyboardKeyMetrics.LabelSize") &&
             Regex("""keyLabelSizeSp\(text, fontSize\.value, maxWidth\.value, maxHeight\.value - 4f, density\.fontScale,\s*LocalKeyboardInputPreferences\.current\.keyTextScale\)""").containsMatchIn(number))

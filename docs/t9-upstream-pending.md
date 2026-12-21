@@ -4,6 +4,8 @@
 
 总数对得上：**29 = 4 块已接 + 8 块我们已有、不用动 + 12 块可独立成单 + 5 块与今天的拆分重叠**。
 
+12-21 核对：下面「二」里的第 1–7 项均已接上，第 8 项（类注释措词）未改；「三」里第 9 项按本地设计不搬、第 10 项本地已有拆分、第 11 项已接。
+
 ## 复现方法
 
 ```
@@ -32,6 +34,7 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 
 ### 1. 左栏面板不进手柄焦点（1 行）
 
+- 状态：已完成（12-21）——`T9LeftColumn` 左栏面板已是 `keyGapLightSource(GapLightKind.NONE, gamepad = false)`。
 - 改什么：`keyGapLightSource(GapLightKind.NONE)` → `keyGapLightSource(GapLightKind.NONE, gamepad = false)`。
 - 在哪：左栏那个 `Box` 的修饰符链（当前 `T9LeftColumn` 内，约第 654 行）。
 - 为什么：左栏面板不是键，不该被手柄选中。`gamepad` 参数已存在，数字键盘和笔画键盘都在用。
@@ -39,6 +42,7 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 
 ### 2. 左栏读音改用 `label`（1 行）
 
+- 状态：已完成（12-21）——左栏 `displayItems` 已是 `currentFirstOptions.map { it.label }`。
 - 改什么：`currentFirstOptions.map { it.pinyin }` → `currentFirstOptions.map { it.label }`。
 - 在哪：左栏 `displayItems`（约第 672 行）。
 - 为什么：同一音节有多种切分时 `pinyin` 相同、`label` 不同（`label` 是给左栏看的显示串，`aliases` 用 `/` 拼在后面），左栏才能区分。`highlightedT9Option` 已经在用 `label` 语义。
@@ -46,30 +50,35 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 
 ### 3. 左栏列表接手柄滚动（1 行）
 
+- 状态：已完成（12-21）——左栏 `LazyColumn` 已加 `.gamepadScrollRegion(railState, horizontal = false)`。
 - 改什么：`LazyColumn` 修饰符加 `.gamepadScrollRegion(railState, horizontal = false)`。
 - 在哪：同第 2 项那一段的 `LazyColumn`。
 - 与拆分冲突：无。`gamepadScrollRegion` 在 `GamepadFocus.kt` 里已有。
 
 ### 4. 数字 1 键的分词提交（1 处）
 
+- 状态：已完成（12-21）——中列 1 键已传 `controller.onDigitPressed("1", callbacks.onT9CommitIdleOne)`。
 - 改什么：`controller.onDigitPressed("1")` → `controller.onDigitPressed("1", callbacks.onT9CommitIdleOne)`。
 - 在哪：中列 1 键的 `onClick`（`T9CenterColumn`）。
 - 与拆分冲突：无。回调 `KeyboardCallbacks.onT9CommitIdleOne` 已存在。
 
 ### 5. 按键高亮开关（两个函数，4 块）
 
+- 状态：已完成（12-21）——`T9CandidateItem` 与 `ResetKey` 都已拆成 `keyDown` + `isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown`，`T9CandidateItem` 也加了 `gamepadTarget(GamepadTargetKind.RAIL)`。
 - 改什么：`T9CandidateItem` 和 `ResetKey` 里的 `var isPressed` 拆成 `var keyDown` + `val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown`，手势里改赋值 `keyDown`；`T9CandidateItem` 再加 `gamepadTarget(GamepadTargetKind.RAIL)`。
 - 在哪：这两个函数都在拆分之外，直接改函数体。
 - 与拆分冲突：无。注意 `T9CandidateItem` 里同时有第 6 项的调用点改动，可以合并成一单。
 
 ### 6. `NineKeyButton` 的 `isTypingKey`（2 处）
 
+- 状态：已完成（12-21）——`NineKeyButton` 已有 `isTypingKey` 参数并转给 `SwipeableKeyButton`，中列数字键传 `isTypingKey = true`。
 - 改什么：`NineKeyButton` 加参数 `isTypingKey: Boolean = false` 并转给 `SwipeableKeyButton`；中列数字键调用处传 `isTypingKey = true`。
 - 在哪：`NineKeyButton` 定义 + 中列数字键。
 - 与拆分冲突：无。`SwipeableKeyButton` 已经有 `isTypingKey`（默认 `letterGroup != null`），只差 `NineKeyButton` 这一层没传。
 
 ### 7. 滑动识别带上前文（1 处）
 
+- 状态：已完成（12-21）——`T9KeyboardSwipeOverlay` 已在主线程读 `callbacks.glideLeftContext()`，作为 `left = left` 传给 `GlideLexicon.t9Glide`。
 - 改什么：主线程读 `callbacks.glideLeftContext()`，作为 `left` 传给 `GlideLexicon.t9Glide(..., left = left)`。
 - 在哪：`T9KeyboardSwipeOverlay` 里那次 `t9Glide` 调用。
 - 与拆分冲突：无（这个函数本来就在拆分之外）。回调已存在。
@@ -85,6 +94,7 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 
 ### 9. 九键左下格的辅助码键（`T9ModeOrAuxKey`，2 块）
 
+- 状态：不搬（12-21 核对）——本地没有 `T9ModeOrAuxKey`，九键左下那格照旧直接用 `KeyboardModeKey`；按本计划结论不搬上游这一项。
 - 上游做了什么：把左下第一格抽成 `T9ModeOrAuxKey`——辅助码开着且正在打拼音时，这一格从「123/符」换成「辅」，点了进笔画 + 声调小键盘，补码时显示「辅✓」。
 - 冲突点：上游为此新抽了一个函数；我们这格现在在 `T9LeftColumn` 里直接调 `KeyboardModeKey`。
 - 做法建议：不搬上游的函数，把「什么时候换成辅键」的判断写进左列现有那一格（判据：`LocalKeyboardInputPreferences.auxCodeEnabled`、非英文、`AuxCodeController.layoutSupports(...)`、候选状态里正在组字）。
@@ -92,12 +102,14 @@ git diff <合并基> <上游那侧> -- <文件>        # 只看上游改了什�
 
 ### 10. 右列整块抽成 `T9RightColumn`（1 块，186 行）
 
+- 状态：本地已有拆分（12-21 核对）——`T9RightColumn` 已在树里（拆分早于本次合并），不搬上游的函数。
 - 上游做了什么：把右列（退格/重输/确定）整块抽成函数，理由是 `T9KeyboardContent` 的寄存器逼近 R8 的 256 上限（上游注释写到 253）。
 - 冲突点：今天的拆分已经做了同一件事（`T9RightColumn`）。
 - 做法建议：**不搬**。只核对右列里的按键参数是否和上游一致——即第 6 项的 `isTypingKey`、第 5 项的高亮开关。
 
 ### 11. 分体九键下的底排让位（2 块）
 
+- 状态：已完成（12-21）——`T9CenterColumn` 底排已有 `val centerModeHidden = LocalT9SplitHalf.current || …`（分体时去掉底排模式键、空格补宽）。
 - 上游做了什么：`LocalT9SplitHalf` 为真时去掉底排那一格模式键（「123」或换位后的「符」），空格补上它的宽。
 - 冲突点：位置在中列底排，今天的拆分把底排放进了 `T9CenterColumn`；`LocalT9SplitHalf` 已在树里（`T9SplitKeyboard.kt`）。
 - 做法建议：把判断写进中列现有底排，不搬上游的整段。

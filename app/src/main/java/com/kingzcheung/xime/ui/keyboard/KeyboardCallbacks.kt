@@ -243,7 +243,6 @@ class KeyboardCallbacks(
     val onFeedbackLog: (() -> Unit)? = system.onFeedbackLog
     val onCancelSchemePreparing: (() -> Unit)? = system.onCancelSchemePreparing
     val glideLeftContext: () -> String? = glide.glideLeftContext
-    val onCalibratedGlide: ((String, List<String>, Long?, com.kingzcheung.xime.glide.GlideEndpoints?) -> Unit)? = glide.onCalibratedGlide
     val onT9CommitIdleOne: (suspend () -> Boolean)? = t9.onT9CommitIdleOne
     val onT9ConsumeAuxDelete: (() -> Boolean)? = t9.onT9ConsumeAuxDelete
     val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = candidate.updatedTapIndex
@@ -315,7 +314,7 @@ data class CoreCallbacks(
     val onDismissVoiceNotice: (() -> Unit)? = null
 )
 
-/** 滑行（九键、中文 26 键、拆字、英文）（15 个）。 */
+/** 滑行（九键、中文 26 键、拆字、英文）（14 个）。 */
 data class GlideCallbacks(
     /**
      * 英文滑行：识别出的候选（去撇号的小写写法和轨迹代价）与按 Shift 改大小写的规则；
@@ -343,8 +342,7 @@ data class GlideCallbacks(
     val onEnglishGlidePreviewHold: (() -> Long?)? = null,
     val onGlidePreviewFinish: ((Long, Boolean) -> Unit)? = null,
     /** 滑行（九键、中文 26 键）按前文排序用的上文：光标前已上屏的字，正在组合时再接上组合里排第一的那句；null 表示未知。 */
-    val glideLeftContext: () -> String? = { null },
-    val onCalibratedGlide: ((String, List<String>, Long?, com.kingzcheung.xime.glide.GlideEndpoints?) -> Unit)? = null
+    val glideLeftContext: () -> String? = { null }
 )
 
 /** 九键（15 个）。 */

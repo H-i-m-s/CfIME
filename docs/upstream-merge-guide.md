@@ -145,11 +145,11 @@ HEAD=本地线 70ba7c07c，MERGE_HEAD=上游目标；共同基准=上游 X。
 
 - 编译失败会首先暴露跨文件签名、被删的旧测试调用、缺失 import。优先修生产代码，再改测试断言。
 - 编译通过后跑测试、`tools/dex_registers.py` 看寄存器。
-- 已知语义遗留：
+- 已知语义遗留（12-21 按当前 main 更新）：
   - 键盘手写和键盘用笔写字同时开启时，同一支笔的触摸可能被两套会话各识别一次（在 `KeyboardLayout.kt` / `KeyboardHandwriting.kt` 按指针类型让路）。
-  - `GlideCallbacks.onCalibratedGlide` 没有绑定：`ImeKeyRouter.typeGlideCode` 的签名与上游接口类型不同，且当前无调用者。
-  - 上游 `onStrokeFilterSpace`、`onConsumeStrokeDelete` 未赋值，因为本地保留 `CandidateStrokePick` / 本地笔画退格链路；两套只允许留一套。
-  - `navigationUnderlay` 已声明并被调用，但本地透明窗口背景方案没有使用它的绘制结果，当前无视觉作用。
+  - `GlideCallbacks.onCalibratedGlide` 已删除（12-21）：从来没人绑定也没人调用，连同旧的 `GlideCalibration` 对象一起清理；`GlideEndpoints` 及端点偏移的学习/排序测试保留。
+  - 上游 `onStrokeFilterSpace`、`onConsumeStrokeDelete` 已接线（12-21）：`KeyboardView` 在笔画筛选有结果时给 `onStrokeFilterSpace` 赋值（空格上屏栏里所见首选），在本地笔画串非空时挂上 `onConsumeStrokeDelete` 删除钩子。
+  - `navigationUnderlay`（`ImeNavigationUnderlay`）已删除（12-21）：它从没挂到窗口上，透明窗口背景方案用不上它的绘制结果。
   - `systemButtonsVisible`、`hostBottomGapPx` 未随上游恢复：它们属于 1.16.8 就存在而 Cf 线主动换掉的历史差异，不是 1.16.9–1.16.13 的新增件。
-  - `CandidateBar.kt` 的 `strokeFilterLabel` 非空分支按上游传空后成了死路；`CandidateBarCallbacks.allowSingleCharacterEdit` 与 `updatedTapIndex` 回调仍是本地缺项。
-  - 合并目前停在 `merge/upstream-1.16.13`，尚未合入 `main`，1.16.13 之后的两条词库提交也未带入。
+  - `CandidateBar.kt` 的 `strokeFilterLabel` 非空分支按上游传空后仍是死路；`CandidateBarCallbacks.allowSingleCharacterEdit` 与 `updatedTapIndex` 回调已在 `KeyboardView` / `ImeKeyboardCallbacks` 接上（12-21）。
+  - `merge/upstream-1.16.13`（`a16e40eef`）已合入 `main`；之后 `main` 又合入了十余个 hana 分支（语音并集、CJ V2.2 皮肤与扩展布局、笔画筛选、底部留白等，截至 `289cce248`）。1.16.13 之后上游的两条词库提交（`81768ddb0`、`0ff900359`）仍未带入。

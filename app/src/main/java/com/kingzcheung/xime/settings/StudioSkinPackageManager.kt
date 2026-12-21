@@ -1354,12 +1354,6 @@ object StudioSkinPackageManager {
 
     private val importLock = Any()
 
-    fun applyImportedPackage(
-        context: Context,
-        preview: SkinImportPreview,
-        options: SkinImportOptions,
-    ): Result<KeyCustomStyleConfig> = applyImportedPackageDetailed(context, preview, options).map { it.config }
-
     fun applyImportedPackageDetailed(
         context: Context,
         preview: SkinImportPreview,

@@ -15,34 +15,6 @@ import com.kingzcheung.xime.platform.DeviceVendor
 private const val INSETS_TAG = "ImeWindowInsets"
 private val imeRomLabel by lazy { AndroidPlatform.rom?.label }
 
-/** 只给固定键盘卡片正下方兜底。窗口其余位置必须透明，窄键盘两侧也不能挡住应用。 */
-internal class ImeNavigationUnderlay : android.graphics.drawable.Drawable() {
-    private val paint = android.graphics.Paint()
-    var color: Int
-        get() = paint.color
-        set(value) { paint.color = value; invalidateSelf() }
-
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
-    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter; invalidateSelf() }
-
-    private var card: android.graphics.Rect? = null
-
-    fun setCard(value: android.graphics.Rect?) {
-        if (card == value) return
-        card = value?.let { android.graphics.Rect(it) }
-        invalidateSelf()
-    }
-
-    override fun draw(canvas: android.graphics.Canvas) {
-        val area = card ?: return
-        if (area.isEmpty || area.bottom <= bounds.top || area.bottom >= bounds.bottom) return
-        canvas.drawRect(area.left.toFloat(), area.bottom.toFloat(), area.right.toFloat(), bounds.bottom.toFloat(), paint)
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
-}
-
 /** 获取导航栏高度（dp）。 */
 internal fun tryGetNavBarHeightDp(context: Context, imeWindow: Window?): Int {
     return try {

@@ -5762,3 +5762,21 @@ Qwen3-ASR 0.6B · 录音和字幕精修	Qwen3-ASR 0.6B · Refines recordings and
 标点表读不出来	the table can't be read
 标点表里没有 half_shape / full_shape	the table has no half_shape or full_shape
 {0} 的标点表	{0}'s punctuation table
+# 第 1–5 批设置修复（12-21）
+留白与快捷按钮	Bottom margin & quick buttons
+双拼方案与语言规则入口	Shuangpin schemes and language rules
+附带基础主题、玻璃、字号与留白预设	Include base theme, glass, text size and bottom margin presets
+含键盘背景图、底部留白、左右边距与快捷按钮配置	Includes keyboard background image, bottom margin, side margins and quick button settings
+套用底部留白与底栏快捷按钮	Apply bottom margin and bottom row quick buttons
+含高度、左右边距、底栏与左右快捷按钮	Includes height, side margins, bottom row and left/right quick buttons
+停顿或说完时把整句再认一遍，更准但稍慢；关掉后每 6 秒校正一次	Re-recognizes the whole sentence at pauses and when you finish: more accurate but slightly slower; when off, corrects every 6 seconds
+已关闭：每 6 秒校正一次，说完后不再整段重听	Off: corrects every 6 seconds and doesn't re-listen to the whole sentence when you finish
+已被调度器的 X-ASR 整句定稿锁定：当前中文定稿用 X-ASR，关不掉	Locked by the scheduler's X-ASR sentence finalizing: Chinese is currently finalized by X-ASR, so it can't be turned off
+停顿后出字，由 FireRedASR2 方言增强整句识别（支持普通话、英文及 20 多种中文方言）	Text after each pause, finalized by FireRedASR2 dialect-enhanced whole-sentence recognition (Mandarin, English and 20+ Chinese dialects)
+边说边出字，由 FireRedASR2 方言增强整句识别（支持普通话、英文及 20 多种中文方言）	Text as you speak, finalized by FireRedASR2 dialect-enhanced whole-sentence recognition (Mandarin, English and 20+ Chinese dialects)
+中英 · 20 多种方言 · 停顿后出字 · 740 MB	Chinese & English · 20+ dialects · text after each pause · 740 MB
+方言增强	Dialect enhanced
+锁屏与长时间后保持连续语音	Keep continuous voice after screen lock and long idle
+不限制 10 分钟与同一应用，锁屏解锁或后台重启后唤起键盘即自动续听，直到手动点停麦（密码框与通话中仍保护不开麦）	No 10-minute or same-app limit: after unlocking or a background restart, voice resumes as soon as the keyboard opens, until you tap stop; password fields and calls still keep the microphone off
+符号格整体与「!@#」符号键共用这份符号音效，未单独设置音效的标点、符号键也沿用它。	The symbol grid shares this sound with the “!@#” symbol key; punctuation and symbol keys without their own sound use it too.
+自定义 {0}	Custom {0}

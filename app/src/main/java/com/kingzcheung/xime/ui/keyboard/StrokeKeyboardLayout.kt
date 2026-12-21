@@ -362,6 +362,23 @@ internal fun strokeTapFor(def: StrokeKeyDef, tap: GestureDef?): StrokeTap {
 internal fun strokeTapIsLiteral(value: String): Boolean =
     value != "word_separator" && value != "*" && value.isNotEmpty() && value.none { it.isLetterOrDigit() || it == '_' }
 
+/**
+ * 笔画主键区按下时报给单键音效的键名。
+ * 设置里笔画键的 keyId 是 `stroke_h`…`stroke_split`、`comma`、`period`（见 KeyboardWorkspaceTabs.StrokeKeyboardStudioSection），
+ * 而 [StrokeTap.value] 是送进引擎的值（`h`…`z`、`*`、`word_separator`、`，`、`。`），直接报值就和面板存的 keyId 对不上号。
+ * 不用改名的（标点、数字、别的符号）原样报，由音效侧按 normalizeSoundKeyId 归一。
+ */
+internal fun strokeSoundKeyId(value: String): String = when (value) {
+    "h" -> "stroke_h"
+    "s" -> "stroke_s"
+    "p" -> "stroke_p"
+    "n" -> "stroke_n"
+    "z" -> "stroke_z"
+    "*" -> "stroke_star"
+    "word_separator" -> "stroke_split"
+    else -> value
+}
+
 /** 主键区这一刻的键面字（设置页画键盘草图用）。 */
 internal fun strokeMainLabels(): List<String> =
     strokeMainKeys.map { strokeTapFor(it, KeysConfigHelper.getStrokeKeyGesture(it.id)?.tap).label }
@@ -582,7 +599,7 @@ private fun StrokeKeyboardContent(
                                 else -> onGestureAction?.invoke(action, tap.value)
                             }
                         }
-                        val onPress: () -> Unit = { onKeyPressDown?.invoke(tap.value) }
+                        val onPress: () -> Unit = { onKeyPressDown?.invoke(strokeSoundKeyId(tap.value)) }
                         // 笔画单键宽倍率：按标签/键 id 推断皮肤键 id（Cj StrokeKeyboardLayout 580–583）。
                         val strokeStyleId = com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = tap.label)
                             ?: com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = key.id)

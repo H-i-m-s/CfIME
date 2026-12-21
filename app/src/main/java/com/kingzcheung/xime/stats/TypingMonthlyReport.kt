@@ -6,10 +6,7 @@ import java.time.YearMonth
 import kotlin.math.roundToInt
 
 /**
- * 纯本地打字月报汇总模型：由按日计数聚合，不含任何用户输入文字。
- *
- * 只做一层：总字数、每日节奏、星期分布、效率与省力账单。Cj 的二层画像（24 小时作息、输入方式占比、
- * 纠错类型、易错键对）读的是 Cj 统计层的按月分桶，Cf 的 [TypingStatsData] 没有这一层，月报不呈现这些。
+ * 纯本地打字月报汇总模型：由按日计数与轻量按月分桶聚合，不含任何用户输入文字。
  */
 data class TypingMonthlyReport(
     val year: Int,
@@ -36,6 +33,16 @@ data class TypingMonthlyReport(
     val weekdayChars: List<Long>,
     val busiestWeekdayIndex: Int?,
     val prevMonthChars: Long?,
+    /** 第二层：当月 24 小时时段字数（老月份无分桶时为空列表）。 */
+    val hourlyChars: List<Long> = emptyList(),
+    val peakHour: Int? = null,
+    val chronotypeLabel: String? = null,
+    /** 第二层：当月输入方式占比（按字数降序，无分桶时为空）。 */
+    val sourceBreakdown: List<Pair<TypingStatsData.Source, Long>> = emptyList(),
+    /** 第二层：当月 4 类纠错次数分布（无分桶时为空）。 */
+    val fixBreakdown: List<Pair<TypingStatsData.Fix, Long>> = emptyList(),
+    /** 第二层：当月最常按错的键对 (按成 typed, 想按 intended, 次数)，Top 3。 */
+    val topWrongPairs: List<Triple<Char, Char, Long>> = emptyList(),
 ) {
     val yearMonthCode: Int get() = year * 100 + month
 
@@ -48,6 +55,9 @@ data class TypingMonthlyReport(
     /** 省力账单估算：一次纠错约省 4 下回删重打，联想/粘贴每字约省 2 下按键。 */
     val savedKeystrokesEstimate: Long
         get() = corrections * 4L + assocChars * 2L + pastedChars * 2L
+
+    val hasLayer2Details: Boolean
+        get() = hourlyChars.isNotEmpty() || sourceBreakdown.isNotEmpty() || fixBreakdown.isNotEmpty() || topWrongPairs.isNotEmpty()
 }
 
 /** 月度组合人设与一句点评（纯本地计数推算）。 */
@@ -146,6 +156,26 @@ internal object TypingMonthlyReportCalculator {
         val prevYm = ym.minusMonths(1)
         val prevChars = sumMonthChars(stats, prevYm).takeIf { it > 0L }
 
+        // 第二层：按月扩展分桶（历史老月份无分桶时自然留空）
+        val ymCode = year * 100 + month
+        val bucket = stats.months[ymCode]?.takeIf { it.hasAnyData() }
+        val hourlyList = bucket?.hours?.takeIf { it.any { v -> v > 0L } }?.toList().orEmpty()
+        val peakHour = if (hourlyList.isNotEmpty()) hourlyList.indices.maxByOrNull { hourlyList[it] } else null
+        val chronotype = if (hourlyList.isNotEmpty()) classifyChronotype(hourlyList) else null
+        val sourceList = bucket?.let { b ->
+            TypingStatsData.Source.entries
+                .map { it to b.sources[it.ordinal] }
+                .filter { it.second > 0L }
+                .sortedByDescending { it.second }
+        }.orEmpty()
+        val fixList = bucket?.let { b ->
+            TypingStatsData.Fix.entries
+                .map { it to b.fixes[it.ordinal] }
+                .filter { it.second > 0L }
+                .sortedByDescending { it.second }
+        }.orEmpty()
+        val wrongPairs = bucket?.topWrongPairs(3).orEmpty()
+
         return TypingMonthlyReport(
             year = year,
             month = month,
@@ -170,6 +200,12 @@ internal object TypingMonthlyReportCalculator {
             weekdayChars = weekdayTotals.toList(),
             busiestWeekdayIndex = busiestWeekdayIndex,
             prevMonthChars = prevChars,
+            hourlyChars = hourlyList,
+            peakHour = peakHour,
+            chronotypeLabel = chronotype,
+            sourceBreakdown = sourceList,
+            fixBreakdown = fixList,
+            topWrongPairs = wrongPairs,
         )
     }
 
@@ -210,27 +246,36 @@ internal object TypingMonthlyReportCalculator {
         return report.takeIf { it.totalChars >= minChars }
     }
 
-    fun monthlyPersona(report: TypingMonthlyReport): MonthlyPersona = when {
-        report.totalChars <= 0L ->
-            MonthlyPersona("蓄力起步", "这一个月还没怎么聊，键盘随时等你开打")
-        (report.avgSpeed ?: 0L) >= 75L && report.corrections >= 60L ->
-            MonthlyPersona("手速快过大脑", "手指先冲出去，纠错在后面一路兜底")
-        (report.avgSpeed ?: 0L) >= 75L ->
-            MonthlyPersona("疾风快手", "字随心动，打起字来自带加速包")
-        (report.firstPickRate ?: 0.0) >= 0.88 && (report.deleteRate ?: 1.0) <= 0.08 && report.totalKeys >= 500L ->
-            MonthlyPersona("一击必中狙击手", "几乎不回头改字，你和词库很有默契")
-        report.totalChars >= 50_000L ->
-            MonthlyPersona("高产码字机", "这输出量，屏幕都快跟不上你的思绪了")
-        report.longestStreakInMonth >= 20 ->
-            MonthlyPersona("全勤键盘劳模", "几乎每天都来报到，手感稳得不行")
-        (report.firstPickRate ?: 0.0) >= 0.85 ->
-            MonthlyPersona("精准一选王", "第一候选几乎百发百中")
-        report.corrections >= 150L ->
-            MonthlyPersona("纠错护航党", "手滑不怕，每次都被悄悄拽了回来")
-        report.totalChars >= 15_000L ->
-            MonthlyPersona("主力输出手", "无论聊天还是干活，键盘都在稳稳出力")
-        else ->
-            MonthlyPersona("稳健表达者", "字句不慌不忙，刚刚好的节奏")
+    fun monthlyPersona(report: TypingMonthlyReport): MonthlyPersona {
+        val totalSourceChars = report.sourceBreakdown.sumOf { it.second }
+        val voiceChars = report.sourceBreakdown.firstOrNull { it.first == TypingStatsData.Source.VOICE }?.second ?: 0L
+        val voiceRatio = if (totalSourceChars > 0L) voiceChars.toDouble() / totalSourceChars.toDouble() else 0.0
+        return when {
+            report.totalChars <= 0L ->
+                MonthlyPersona("蓄力起步", "这一个月还没怎么聊，键盘随时等你开打")
+            report.chronotypeLabel == "深夜话痨" && report.totalChars >= 5_000L ->
+                MonthlyPersona("午夜键盘诗人", "别人睡了，你的表达欲才刚上班")
+            (report.avgSpeed ?: 0L) >= 75L && report.corrections >= 60L ->
+                MonthlyPersona("手速快过大脑", "手指先冲出去，纠错在后面一路兜底")
+            (report.avgSpeed ?: 0L) >= 75L ->
+                MonthlyPersona("疾风快手", "字随心动，打起字来自带加速包")
+            (report.firstPickRate ?: 0.0) >= 0.88 && (report.deleteRate ?: 1.0) <= 0.08 && report.totalKeys >= 500L ->
+                MonthlyPersona("一击必中狙击手", "几乎不回头改字，你和词库很有默契")
+            voiceRatio >= 0.25 && voiceChars >= 800L ->
+                MonthlyPersona("能说绝不手打", "动口不动手，把输入效率拉满")
+            report.totalChars >= 50_000L ->
+                MonthlyPersona("高产码字机", "这输出量，屏幕都快跟不上你的思绪了")
+            report.longestStreakInMonth >= 20 ->
+                MonthlyPersona("全勤键盘劳模", "几乎每天都来报到，手感稳得不行")
+            (report.firstPickRate ?: 0.0) >= 0.85 ->
+                MonthlyPersona("精准一选王", "第一候选几乎百发百中")
+            report.corrections >= 150L ->
+                MonthlyPersona("纠错护航党", "手滑不怕，每次都被悄悄拽了回来")
+            report.totalChars >= 15_000L ->
+                MonthlyPersona("主力输出手", "无论聊天还是干活，键盘都在稳稳出力")
+            else ->
+                MonthlyPersona("稳健表达者", "字句不慌不忙，刚刚好的节奏")
+        }
     }
 
     fun monthlyBadge(report: TypingMonthlyReport): String = monthlyPersona(report).badge
@@ -285,6 +330,32 @@ internal object TypingMonthlyReportCalculator {
             diff >= 300L -> "比上月多聊了 ${formatCount(diff)} 字，输出火力拉满"
             diff <= -300L -> "比上月少了 ${formatCount(-diff)} 字，大概都在专心忙正事"
             else -> "输出量和上个月基本持平，相当稳健"
+        }
+    }
+
+    fun topWrongPairStory(report: TypingMonthlyReport): String? {
+        val top = report.topWrongPairs.firstOrNull() ?: return null
+        val (typed, intended, count) = top
+        if (count <= 0L) return null
+        return if (typed == intended) {
+            "本月最爱手滑多按一下「${typed.uppercaseChar()}」键（$count 次），好在每次都被悄悄吞掉了"
+        } else {
+            "本月头号冤家键：「${intended.uppercaseChar()}」和「${typed.uppercaseChar()}」，把 ${intended.uppercaseChar()} 按成 ${typed.uppercaseChar()} 足足 $count 次，好在每次都被悄悄拽回来了"
+        }
+    }
+
+    fun classifyChronotype(hours: List<Long>): String {
+        val total = hours.sum().coerceAtLeast(1L)
+        val lateNight = (hours.getOrElse(23) { 0L } + hours.getOrElse(0) { 0L } + hours.getOrElse(1) { 0L } + hours.getOrElse(2) { 0L })
+        val morning = (6..9).sumOf { hours.getOrElse(it) { 0L } }
+        val noon = (12..14).sumOf { hours.getOrElse(it) { 0L } }
+        val evening = (19..22).sumOf { hours.getOrElse(it) { 0L } }
+        return when {
+            lateNight * 100 / total >= 20 -> "深夜话痨"
+            morning * 100 / total >= 25 -> "晨间高效党"
+            noon * 100 / total >= 25 -> "午休冲浪手"
+            evening * 100 / total >= 35 -> "夜间畅聊派"
+            else -> "全天均衡型"
         }
     }
 

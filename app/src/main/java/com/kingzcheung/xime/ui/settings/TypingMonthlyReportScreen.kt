@@ -17,6 +17,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.CalendarMonth
+import androidx.compose.material.icons.twotone.Schedule
 import androidx.compose.material.icons.twotone.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -61,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -335,6 +340,21 @@ private fun TypingMonthlyReportBody(
 
     // 效率、码长、专注时长与省力账单
     MonthlyEfficiencyAndSavingsSection(report)
+
+    // 第二层：本月 24 小时作息画像（老月份无分桶时自动隐藏）
+    if (report.hourlyChars.isNotEmpty()) {
+        MonthlyChronotypeCard(report)
+    }
+
+    // 第二层：本月输入方式占比条
+    if (report.sourceBreakdown.isNotEmpty()) {
+        MonthlySourceBreakdownCard(report)
+    }
+
+    // 第二层：本月最爱按错的键 & 纠错类型分布
+    if (report.fixBreakdown.isNotEmpty() || report.topWrongPairs.isNotEmpty()) {
+        MonthlyCorrectionDetailsCard(report)
+    }
 
     // 长图分享按钮
     FilledTonalButton(
@@ -740,6 +760,228 @@ private fun MonthlyEfficiencyAndSavingsSection(report: TypingMonthlyReport) {
 }
 
 @Composable
+private fun MonthlyChronotypeCard(report: TypingMonthlyReport) {
+    val accent = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.outlineVariant
+    val maxHour = remember(report.hourlyChars) { (report.hourlyChars.maxOrNull() ?: 0L).coerceAtLeast(1L) }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.TwoTone.Schedule, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    Text("24 小时作息画像", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
+                report.chronotypeLabel?.let { tag ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            Canvas(modifier = Modifier.fillMaxWidth().height(76.dp)) {
+                val n = 24
+                val gap = 3.dp.toPx()
+                val barW = ((size.width - gap * (n - 1)) / n).coerceAtLeast(2f)
+                report.hourlyChars.take(24).forEachIndexed { h, chars ->
+                    val ratio = chars.toFloat() / maxHour.toFloat()
+                    val bh = if (chars > 0L) (size.height * ratio).coerceAtLeast(5.dp.toPx()) else 2.dp.toPx()
+                    val x = h * (barW + gap)
+                    val isPeak = h == report.peakHour && chars > 0L
+                    drawRoundRect(
+                        color = when {
+                            isPeak -> accent
+                            chars > 0L -> accent.copy(alpha = 0.55f)
+                            else -> muted.copy(alpha = 0.4f)
+                        },
+                        topLeft = Offset(x, size.height - bh),
+                        size = Size(barW, bh),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                    )
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("0 点", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("6 点", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("12 点", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("18 点", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = report.peakHour?.let { "高峰 ${it} 点" } ?: "23 点",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthlySourceBreakdownCard(report: TypingMonthlyReport) {
+    val total = remember(report.sourceBreakdown) { report.sourceBreakdown.sumOf { it.second }.coerceAtLeast(1L) }
+    val palette = listOf(
+        Color(0xFF2563EB),
+        Color(0xFF059669),
+        Color(0xFFD97706),
+        Color(0xFF7C3AED),
+        Color(0xFFDB2777),
+        Color(0xFF0891B2),
+        Color(0xFF6B7280),
+    )
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("本月输入方式占比", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                report.sourceBreakdown.forEachIndexed { idx, (_, chars) ->
+                    val weight = (chars.toFloat() / total.toFloat()).coerceAtLeast(0.02f)
+                    Box(
+                        modifier = Modifier
+                            .weight(weight)
+                            .fillMaxSize()
+                            .background(palette[idx % palette.size]),
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                report.sourceBreakdown.forEachIndexed { idx, (source, chars) ->
+                    val pct = (chars * 100.0 / total).let { if (it < 1.0) "<1%" else "${it.toInt()}%" }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(palette[idx % palette.size]),
+                        )
+                        Text(
+                            text = "${source.label} $pct",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthlyCorrectionDetailsCard(report: TypingMonthlyReport) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("本月手滑与纠错记录", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            TypingMonthlyReportCalculator.topWrongPairStory(report)?.let { story ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = story,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
+            if (report.fixBreakdown.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    report.fixBreakdown.forEach { (fix, count) ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        ) {
+                            Text(
+                                text = "${fix.label} ${TypingMonthlyReportCalculator.formatCount(count)} 次",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (report.topWrongPairs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "最容易按错的键（都已被 CfIME 兜住）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    report.topWrongPairs.forEachIndexed { idx, (typed, intended, count) ->
+                        val desc = if (typed == intended) {
+                            "第 ${idx + 1} 名：多按了「${typed.uppercaseChar()}」键（$count 次）"
+                        } else {
+                            "第 ${idx + 1} 名：想按「${intended.uppercaseChar()}」按成「${typed.uppercaseChar()}」（$count 次）"
+                        }
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MonthlySavingsChip(
     label: String,
     value: String,
@@ -938,9 +1180,14 @@ internal object TypingMonthlyReportShare {
             canvas.drawText(value, left + 26f, top + 106f, if (highlight) accentValPaint else cardValPaint)
         }
 
-        // 页脚顺手补一句最忙的工作日
-        report.busiestWeekdayIndex?.let {
-            canvas.drawText("最忙：${TypingMonthlyReportCalculator.weekdayName(it)}", pad, height - pad - 54f, titlePaint)
+        // 页脚（若当月有作息/主输入方式分桶，顺手补一句亮点标签）
+        val highlightLine = buildList {
+            report.chronotypeLabel?.let { add("作息：$it") }
+            report.busiestWeekdayIndex?.let { add("最忙：${TypingMonthlyReportCalculator.weekdayName(it)}") }
+            report.sourceBreakdown.firstOrNull()?.let { add("主力：${it.first.label}") }
+        }.joinToString("  |  ")
+        if (highlightLine.isNotEmpty()) {
+            canvas.drawText(highlightLine, pad, height - pad - 54f, titlePaint)
         }
         canvas.drawText(
             "仅含本机统计数字，不含输入内容 | CfIME $version",

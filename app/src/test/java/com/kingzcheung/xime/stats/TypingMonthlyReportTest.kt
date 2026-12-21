@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.stats
 
 import com.kingzcheung.xime.stats.TypingStatsData.Day
+import com.kingzcheung.xime.stats.TypingStatsData.Fix
+import com.kingzcheung.xime.stats.TypingStatsData.Source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -131,6 +133,82 @@ class TypingMonthlyReportTest {
         assertEquals(202611, latest!!.yearMonthCode)
         // 标记看过 11 月后，不会回头补弹 10 月或 9 月
         assertNull(TypingMonthlyReportCalculator.autoPopupCandidate(data, dec5, lastAutoShownYearMonthCode = 202611))
+    }
+
+    @Test
+    fun layer2ProfileBuildsFromMonthBucketAndHidesForOldMonths() {
+        val data = TypingStatsData()
+        val nov5 = LocalDate.of(2026, 11, 5).toEpochDay().toInt()
+        val nov18 = LocalDate.of(2026, 11, 18).toEpochDay().toInt()
+        data.add(nov5, Day.CHARS, 600)
+        data.add(nov18, Day.CHARS, 100)
+        data.recordMonthCommit(nov5, hour = 23, source = Source.DOUBLE_PINYIN, chars = 400)
+        data.recordMonthCommit(nov5, hour = 0, source = Source.DOUBLE_PINYIN, chars = 200)
+        data.recordMonthCommit(nov18, hour = 10, source = Source.VOICE, chars = 100)
+        repeat(5) { data.recordPick(nov5, 0, "nu=ni hao") }
+        repeat(2) { data.recordPick(nov18, 1, "zhogn=zhong") }
+
+        val restored = TypingStatsData.decode(data.encode())
+        val today = LocalDate.of(2026, 12, 15).toEpochDay().toInt()
+        val nov = TypingMonthlyReportCalculator.build(restored, 2026, 11, today)
+
+        assertTrue(nov.hasLayer2Details)
+        assertEquals(23, nov.peakHour)
+        assertEquals("深夜话痨", nov.chronotypeLabel)
+        assertEquals(23, nov.hourlyChars.indexOf(400L))
+        assertEquals(Source.DOUBLE_PINYIN, nov.sourceBreakdown.first().first)
+        assertEquals(600L, nov.sourceBreakdown.first().second)
+        assertEquals(Source.VOICE, nov.sourceBreakdown.last().first)
+        assertEquals(100L, nov.sourceBreakdown.last().second)
+        assertEquals(Fix.REPLACE, nov.fixBreakdown.first().first)
+        assertEquals(5L, nov.fixBreakdown.first().second)
+        assertEquals(listOf(Triple('u', 'i', 5L)), nov.topWrongPairs)
+
+        // 没有月桶的月份不显示第二层
+        val oct = TypingMonthlyReportCalculator.build(restored, 2026, 10, today)
+        assertFalse(oct.hasLayer2Details)
+        assertTrue(oct.hourlyChars.isEmpty())
+        assertTrue(oct.sourceBreakdown.isEmpty())
+        assertTrue(oct.fixBreakdown.isEmpty())
+        assertTrue(oct.topWrongPairs.isEmpty())
+        assertNull(oct.chronotypeLabel)
+    }
+
+    @Test
+    fun chronotypeThresholdsMatchHourShares() {
+        fun hours(vararg pairs: Pair<Int, Long>): List<Long> = LongArray(24).also { arr ->
+            pairs.forEach { (h, v) -> arr[h] = v }
+        }.toList()
+        assertEquals("深夜话痨", TypingMonthlyReportCalculator.classifyChronotype(hours(23 to 20, 10 to 80)))
+        assertEquals("晨间高效党", TypingMonthlyReportCalculator.classifyChronotype(hours(7 to 25, 15 to 75)))
+        assertEquals("午休冲浪手", TypingMonthlyReportCalculator.classifyChronotype(hours(13 to 25, 18 to 75)))
+        assertEquals("夜间畅聊派", TypingMonthlyReportCalculator.classifyChronotype(hours(20 to 35, 10 to 65)))
+        assertEquals("全天均衡型", TypingMonthlyReportCalculator.classifyChronotype(hours(9 to 30, 15 to 30, 21 to 40)))
+    }
+
+    @Test
+    fun layer2PersonaBranchesAndWrongPairStories() {
+        val today = LocalDate.of(2026, 12, 1).toEpochDay().toInt()
+        val nov5 = LocalDate.of(2026, 11, 5).toEpochDay().toInt()
+
+        val night = TypingStatsData().apply {
+            add(nov5, Day.CHARS, 6_000)
+            recordMonthCommit(nov5, 23, Source.DOUBLE_PINYIN, 6_000)
+            repeat(8) { recordPick(nov5, 0, "nu=ni hao") }
+        }
+        val nightReport = TypingMonthlyReportCalculator.build(night, 2026, 11, today)
+        assertEquals("午夜键盘诗人", TypingMonthlyReportCalculator.monthlyPersona(nightReport).badge)
+        assertTrue(TypingMonthlyReportCalculator.topWrongPairStory(nightReport)!!.contains("冤家键"))
+
+        val voice = TypingStatsData().apply {
+            add(nov5, Day.CHARS, 1_000)
+            recordMonthCommit(nov5, 10, Source.VOICE, 800)
+            recordMonthCommit(nov5, 10, Source.PINYIN, 200)
+            recordPick(nov5, 0, "niii=ni")
+        }
+        val voiceReport = TypingMonthlyReportCalculator.build(voice, 2026, 11, today)
+        assertEquals("能说绝不手打", TypingMonthlyReportCalculator.monthlyPersona(voiceReport).badge)
+        assertTrue(TypingMonthlyReportCalculator.topWrongPairStory(voiceReport)!!.contains("多按一下"))
     }
 
     @Test

@@ -1,10 +1,13 @@
 package com.kingzcheung.xime.stats
 
 import com.kingzcheung.xime.stats.TypingStatsData.Day
+import com.kingzcheung.xime.stats.TypingStatsData.Fix
+import com.kingzcheung.xime.stats.TypingStatsData.Source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class TypingStatsDataTest {
     @Test
@@ -123,6 +126,80 @@ class TypingStatsDataTest {
         data.add(1, Day.TYPE_MS, 60_000); data.add(1, Day.TYPE_CHARS, 75)
         assertEquals(75L, data.speed(1))
         assertEquals(120_000L, data.typingMs())
+    }
+
+    @Test
+    fun monthBucketsEncodeDecodeAndPruneAcrossYears() {
+        val data = TypingStatsData()
+        val nov5 = LocalDate.of(2026, 11, 5).toEpochDay().toInt()
+        data.recordMonthCommit(nov5, hour = 23, source = Source.DOUBLE_PINYIN, chars = 400)
+        data.recordMonthCommit(nov5, hour = 9, source = Source.VOICE, chars = 100)
+        data.recordMonthCommit(nov5, hour = 5, source = Source.PINYIN, chars = 0) // 0 字不建
+        data.recordPick(nov5, 0, "nu=ni hao")
+        data.recordPick(nov5, 1, "zhng=zhong")
+        data.recordPick(nov5, 0, "niii=ni")
+
+        val encoded = data.encode()
+        assertTrue(encoded.contains("mh202611="))
+        assertTrue(encoded.contains("ms202611="))
+        assertTrue(encoded.contains("mf202611="))
+        assertTrue(encoded.contains("mp202611="))
+        val back = TypingStatsData.decode(encoded)
+        assertEquals(encoded, back.encode())
+        val mb = back.months.getValue(202611)
+        assertEquals(400L, mb.hours[23])
+        assertEquals(100L, mb.hours[9])
+        assertEquals(0L, mb.hours[5])
+        assertEquals(400L, mb.sources[Source.DOUBLE_PINYIN.ordinal])
+        assertEquals(100L, mb.sources[Source.VOICE.ordinal])
+        assertEquals(1L, mb.fixes[Fix.REPLACE.ordinal])
+        assertEquals(1L, mb.fixes[Fix.MISSING.ordinal])
+        assertEquals(2L, mb.fixes[Fix.EXTRA.ordinal])
+        assertEquals(listOf(Triple('i', 'i', 2L), Triple('u', 'i', 1L)), mb.topWrongPairs(3))
+        assertTrue(mb.hasAnyData())
+
+        // 老文件没有月桶行：月桶自然为空
+        assertTrue(TypingStatsData.decode("v=1\ntotal=5").months.isEmpty())
+
+        // prune 只留当前月往前数 14 个月（含下一个月），跨年按 YYYYMM 数值比较
+        val keep = TypingStatsData()
+        val old = LocalDate.of(2024, 10, 15).toEpochDay().toInt()
+        val first = LocalDate.of(2024, 11, 15).toEpochDay().toInt()
+        val newYear = LocalDate.of(2025, 1, 15).toEpochDay().toInt()
+        val todayDay = LocalDate.of(2026, 1, 20).toEpochDay().toInt()
+        keep.recordMonthCommit(old, 9, Source.PINYIN, 1)
+        keep.recordMonthCommit(first, 9, Source.PINYIN, 1)
+        keep.recordMonthCommit(newYear, 9, Source.PINYIN, 1)
+        keep.recordMonthCommit(todayDay, 9, Source.PINYIN, 1)
+        keep.prune(todayDay)
+        assertEquals(setOf(202411, 202501, 202601), keep.months.keys)
+    }
+
+    @Test
+    fun monthBucketsMergeBySumAndByMax() {
+        val day = LocalDate.of(2026, 11, 5).toEpochDay().toInt()
+        val a = TypingStatsData().apply {
+            recordMonthCommit(day, 9, Source.T9, 100)
+            recordPick(day, 0, "nu=ni hao")
+        }
+        val b = TypingStatsData().apply {
+            recordMonthCommit(day, 10, Source.T9, 30)
+            recordMonthCommit(day, 9, Source.PINYIN, 20)
+            recordPick(day, 0, "nu=ni hao")
+            recordPick(day, 0, "nu=ni hao")
+        }
+        val summed = a.plus(b).months.getValue(202611)
+        assertEquals(100L, summed.hours[9])
+        assertEquals(30L, summed.hours[10])
+        assertEquals(110L, summed.sources[Source.T9.ordinal])
+        assertEquals(20L, summed.sources[Source.PINYIN.ordinal])
+        assertEquals(3L, summed.fixes[Fix.REPLACE.ordinal])
+
+        val maxed = a.maxWith(b).months.getValue(202611)
+        assertEquals(100L, maxed.hours[9])
+        assertEquals(30L, maxed.hours[10])
+        assertEquals(100L, maxed.sources[Source.T9.ordinal])
+        assertEquals(2L, maxed.fixes[Fix.REPLACE.ordinal])
     }
 
     @Test

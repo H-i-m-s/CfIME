@@ -114,6 +114,32 @@ class TypingStatsBackupMergeTest {
     }
 
     @Test
+    fun backupMergeKeepsMonthBuckets() {
+        fun day(y: Int, m: Int, d: Int): Int = java.time.LocalDate.of(y, m, d).toEpochDay().toInt()
+        val old = TypingStatsData().apply {
+            lineage = "old"
+            add(day(2026, 11, 5), Day.CHARS, 100)
+            recordMonthCommit(day(2026, 11, 5), 9, TypingStatsData.Source.PINYIN, 100)
+        }
+        val fresh = TypingStatsData().apply {
+            lineage = "new"
+            add(day(2026, 12, 5), Day.CHARS, 30)
+            recordMonthCommit(day(2026, 12, 5), 10, TypingStatsData.Source.T9, 30)
+        }
+        val (merged, how) = fresh.mergeBackup(TypingStatsData.decode(old.encode()))
+        assertEquals(BackupMerge.ADDED, how)
+        assertEquals(100L, merged.months.getValue(202611).hours[9])
+        assertEquals(30L, merged.months.getValue(202612).hours[10])
+        assertEquals(100L, merged.months.getValue(202611).sources[TypingStatsData.Source.PINYIN.ordinal])
+
+        // 恢复自己的旧备份（取大）月桶也不翻倍
+        val ownBackup = old.copy().apply { add(day(2026, 11, 6), Day.CHARS, 20) }
+        val (same, how2) = ownBackup.mergeBackup(TypingStatsData.decode(old.encode()))
+        assertEquals(BackupMerge.SAME, how2)
+        assertEquals(100L, same.months.getValue(202611).hours[9])
+    }
+
+    @Test
     fun emptyBackupChangesNothing() {
         val me = stats("me", 20000, 7)
         val (merged, how) = me.mergeBackup(TypingStatsData())

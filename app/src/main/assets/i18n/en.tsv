@@ -5905,3 +5905,27 @@ Ctrl 触发时直接输入的文字	Text entered directly on Ctrl trigger
 已恢复全部注音默认角标	Restored all Zhuyin default corner hints
 注音角标符号	Zhuyin (Bopomofo) corner hints & swipe symbols
 注音 大千 角标 上滑 下滑 符号 自定义 ㄅㄆㄇ ㄦ	Zhuyin Dachen corner hints swipe up down symbols custom ㄅㄆㄇ ㄦ
+24 小时作息画像	24-hour activity profile
+0 点	0:00
+6 点	6:00
+12 点	12:00
+18 点	18:00
+23 点	23:00
+高峰 {0} 点	Peak {0}:00
+本月输入方式占比	Input methods this month
+本月手滑与纠错记录	Mistaps and corrections this month
+最容易按错的键（都已被 CfIME 兜住）	Easiest keys to mistype (all caught by CfIME)
+{0} {1} 次	{0} {1} times
+第 {0} 名：多按了「{1}」键（{2} 次）	No. {0}: pressed “{1}” extra ({2} times)
+第 {0} 名：想按「{1}」按成「{2}」（{3} 次）	No. {0}: meant “{1}” but pressed “{2}” ({3} times)
+本月最爱手滑多按一下「{0}」键（{1} 次），好在每次都被悄悄吞掉了	Most common slip this month: one extra press on “{0}” ({1} times), quietly swallowed every time
+本月头号冤家键：「{0}」和「{1}」，把 {0} 按成 {1} 足足 {2} 次，好在每次都被悄悄拽回来了	Top mistyped pair this month: “{0}” and “{1}” — pressed {1} instead of {0} {2} times, caught every time
+深夜话痨	Night-owl chatterbox
+晨间高效党	Morning go-getter
+午休冲浪手	Lunch-break surfer
+夜间畅聊派	Evening chatter
+全天均衡型	All-day balanced
+午夜键盘诗人	Midnight keyboard poet
+别人睡了，你的表达欲才刚上班	Others are asleep; your urge to write has just clocked in
+能说绝不手打	Speak rather than type
+动口不动手，把输入效率拉满	Talk, don't tap — max out your input efficiency

@@ -91,12 +91,14 @@ object TypingStats {
             }
             val speedChars = TypingSpeedClock.speedChars(chars, source, isPaste = false, softKeyboard = softKeyboard,
                 presses = presses)
+            val hour = hourOf(now)
             data.add(today, Day.CHARS, chars)
-            data.hours[hourOf(now)] += chars
+            data.hours[hour] += chars
             data.sources[source.ordinal] += chars
+            data.recordMonthCommit(today, hour, source, chars)
             // 语音专属的几列：当天/累计的字与时长、时段、来源。字数仍算在上面的 CHARS 里。
             if (source == TypingStatsData.Source.VOICE && !isPaste) {
-                data.addVoice(today, hourOf(now), chars, voiceRoute ?: VoiceStatsRoute.UNKNOWN, voiceMs)
+                data.addVoice(today, hour, chars, voiceRoute ?: VoiceStatsRoute.UNKNOWN, voiceMs)
             }
             val keyed = softKeyboard && source != TypingStatsData.Source.VOICE && source != TypingStatsData.Source.HANDWRITING
             if (keyed) data.add(today, Day.KEY_CHARS, chars)

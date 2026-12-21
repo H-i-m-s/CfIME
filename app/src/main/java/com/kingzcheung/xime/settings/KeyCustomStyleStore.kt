@@ -549,6 +549,13 @@ data class StudioStickerItem(
     }
 }
 
+data class Row2GapOverride(
+    val left: String? = null,
+    val right: String? = null,
+) {
+    val isEmpty: Boolean get() = left == null && right == null
+}
+
 /**
  * 独立隔离的单键样式与几何自定义配置。
  *
@@ -607,6 +614,8 @@ data class KeyCustomStyleConfig(
     val row2LeftGapMode: String? = null,
     /** 标准 26 键第二排右侧（L 键右）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
     val row2RightGapMode: String? = null,
+    /** 按布局作用域隔离的第二排留白覆盖（"k14" / "custom"）；未覆盖时 k14 保持留白，custom 仅 9 单字母键回退全局。 */
+    val scopedRow2Gaps: Map<String, Row2GapOverride> = emptyMap(),
     /** 运行时布局几何作用域（不落盘）：null=26 键默认，"custom"/"k14"/"t9"/"number"/"stroke" 各自隔离。 */
     val geometryScope: String? = null,
 ) {
@@ -634,7 +643,8 @@ data class KeyCustomStyleConfig(
             upCornerAlign != null ||
             downCornerAlign != null ||
             row2LeftGapMode != null ||
-            row2RightGapMode != null
+            row2RightGapMode != null ||
+            scopedRow2Gaps.isNotEmpty()
 
     /** 只有总开关开启且确实存在至少一项覆盖时才介入生产渲染。 */
     val isActive: Boolean get() = enabled && hasAnyOverride
@@ -681,23 +691,72 @@ data class KeyCustomStyleConfig(
         return copy(enabled = true, upCornerAlign = normUp, downCornerAlign = normDown)
     }
 
-    fun effectiveRow2LeftGapMode(): String =
-        if (isActive && (row2LeftGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2LeftGapMode == ROW2_GAP_STRETCH_ROW)) {
-            row2LeftGapMode
-        } else ROW2_GAP_KEEP
+    private fun normRow2Gap(value: String?, allowKeep: Boolean = false): String? =
+        value?.takeIf {
+            it == ROW2_GAP_EXTEND_NEIGHBOR ||
+                it == ROW2_GAP_STRETCH_ROW ||
+                (allowKeep && it == ROW2_GAP_KEEP)
+        }
 
-    fun effectiveRow2RightGapMode(): String =
-        if (isActive && (row2RightGapMode == ROW2_GAP_EXTEND_NEIGHBOR || row2RightGapMode == ROW2_GAP_STRETCH_ROW)) {
-            row2RightGapMode
-        } else ROW2_GAP_KEEP
+    fun effectiveRow2LeftGapMode(fallbackToGlobal: Boolean = true): String {
+        if (!isActive) return ROW2_GAP_KEEP
+        val raw = when (geometryScope) {
+            null -> row2LeftGapMode
+            SCOPE_FOURTEEN -> scopedRow2Gaps[SCOPE_FOURTEEN]?.left
+            SCOPE_CUSTOM -> scopedRow2Gaps[SCOPE_CUSTOM]?.left
+                ?: if (fallbackToGlobal) row2LeftGapMode else null
+            else -> null
+        }
+        return normRow2Gap(raw) ?: ROW2_GAP_KEEP
+    }
+
+    fun effectiveRow2RightGapMode(fallbackToGlobal: Boolean = true): String {
+        if (!isActive) return ROW2_GAP_KEEP
+        val raw = when (geometryScope) {
+            null -> row2RightGapMode
+            SCOPE_FOURTEEN -> scopedRow2Gaps[SCOPE_FOURTEEN]?.right
+            SCOPE_CUSTOM -> scopedRow2Gaps[SCOPE_CUSTOM]?.right
+                ?: if (fallbackToGlobal) row2RightGapMode else null
+            else -> null
+        }
+        return normRow2Gap(raw) ?: ROW2_GAP_KEEP
+    }
 
     fun withRow2GapMode(
-        left: String? = row2LeftGapMode,
-        right: String? = row2RightGapMode,
-    ): KeyCustomStyleConfig {
-        fun norm(v: String?): String? =
-            v?.takeIf { it == ROW2_GAP_EXTEND_NEIGHBOR || it == ROW2_GAP_STRETCH_ROW }
-        return copy(enabled = true, row2LeftGapMode = norm(left), row2RightGapMode = norm(right))
+        left: String? = null,
+        right: String? = null,
+        fallbackToGlobal: Boolean = true,
+    ): KeyCustomStyleConfig = when (geometryScope) {
+        SCOPE_FOURTEEN -> {
+            val cur = scopedRow2Gaps[SCOPE_FOURTEEN] ?: Row2GapOverride()
+            val next = Row2GapOverride(
+                left = if (left != null) normRow2Gap(left) else cur.left,
+                right = if (right != null) normRow2Gap(right) else cur.right,
+            )
+            val map = if (next.isEmpty) scopedRow2Gaps - SCOPE_FOURTEEN
+            else scopedRow2Gaps + (SCOPE_FOURTEEN to next)
+            copy(enabled = true, scopedRow2Gaps = map)
+        }
+        SCOPE_CUSTOM -> {
+            val cur = scopedRow2Gaps[SCOPE_CUSTOM] ?: Row2GapOverride()
+            fun resolve(incoming: String?, current: String?): String? {
+                if (incoming == null) return current
+                val normalized = normRow2Gap(incoming, allowKeep = fallbackToGlobal)
+                return if (normalized == ROW2_GAP_KEEP && !fallbackToGlobal) null else normalized
+            }
+            val next = Row2GapOverride(
+                left = resolve(left, cur.left),
+                right = resolve(right, cur.right),
+            )
+            val map = if (next.isEmpty) scopedRow2Gaps - SCOPE_CUSTOM
+            else scopedRow2Gaps + (SCOPE_CUSTOM to next)
+            copy(enabled = true, scopedRow2Gaps = map)
+        }
+        else -> copy(
+            enabled = true,
+            row2LeftGapMode = if (left != null) normRow2Gap(left) else row2LeftGapMode,
+            row2RightGapMode = if (right != null) normRow2Gap(right) else row2RightGapMode,
+        )
     }
 
     /** 贴边一体编码区当前生效的自定义配置。 */
@@ -1559,6 +1618,18 @@ object KeyCustomStyleStore {
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
         config.row2LeftGapMode?.let { root.put("row2LeftGap", it) }
         config.row2RightGapMode?.let { root.put("row2RightGap", it) }
+        if (config.scopedRow2Gaps.isNotEmpty()) {
+            val scopedGaps = JSONObject()
+            config.scopedRow2Gaps.forEach { (scopeKey, gap) ->
+                if (!gap.isEmpty) {
+                    val obj = JSONObject()
+                    gap.left?.let { obj.put("left", it) }
+                    gap.right?.let { obj.put("right", it) }
+                    scopedGaps.put(scopeKey, obj)
+                }
+            }
+            if (scopedGaps.length() > 0) root.put("scopedRow2Gaps", scopedGaps)
+        }
         config.globalCornerRadiusDp?.let { root.put("globalCorner", it.toDouble()) }
         if (config.rowHeightWeights.isNotEmpty()) {
             val rows = JSONObject()
@@ -1925,6 +1996,24 @@ object KeyCustomStyleStore {
                     it == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR || it == KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW
                 }
             } else null
+            val scopedRow2Gaps = buildMap {
+                val obj = root.optJSONObject("scopedRow2Gaps") ?: return@buildMap
+                val validValues = setOf(
+                    KeyCustomStyleConfig.ROW2_GAP_KEEP,
+                    KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR,
+                    KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW,
+                )
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val scopeKey = keys.next()
+                    if (scopeKey != KeyCustomStyleConfig.SCOPE_FOURTEEN && scopeKey != KeyCustomStyleConfig.SCOPE_CUSTOM) continue
+                    val item = obj.optJSONObject(scopeKey) ?: continue
+                    val left = if (item.has("left")) item.optString("left").takeIf { it in validValues } else null
+                    val right = if (item.has("right")) item.optString("right").takeIf { it in validValues } else null
+                    val entry = Row2GapOverride(left = left, right = right)
+                    if (!entry.isEmpty) put(scopeKey, entry)
+                }
+            }
             val stickers = buildList {
                 val arr = root.optJSONArray("stickers")
                 if (arr != null) {
@@ -1982,6 +2071,7 @@ object KeyCustomStyleStore {
                 downCornerAlign = downCornerAlign,
                 row2LeftGapMode = row2LeftGapMode,
                 row2RightGapMode = row2RightGapMode,
+                scopedRow2Gaps = scopedRow2Gaps,
             )
     }
 

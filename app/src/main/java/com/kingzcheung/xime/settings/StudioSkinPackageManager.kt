@@ -489,6 +489,7 @@ data class SkinImportPreview(
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
             style.row2LeftGapMode != null || style.row2RightGapMode != null ||
+            style.scopedRow2Gaps.isNotEmpty() ||
             style.upCornerAlign != null || style.downCornerAlign != null
     val hasVoicePadSkin: Boolean
         get() = voicePadSkin != null && !voicePadSkin.isEmpty
@@ -906,6 +907,11 @@ object StudioSkinPackageManager {
             rowHeightWeights = if (includeFullGeometry) style.rowHeightWeights else emptyMap(),
             row2LeftGapMode = if (includeFullGeometry) style.row2LeftGapMode else null,
             row2RightGapMode = if (includeFullGeometry) style.row2RightGapMode else null,
+            scopedRow2Gaps = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.scopedRow2Gaps.filterKeys { it == KeyCustomStyleConfig.SCOPE_CUSTOM }
+                else -> style.scopedRow2Gaps
+            },
             upCornerAlign = if (includeFullGeometry) style.upCornerAlign else null,
             downCornerAlign = if (includeFullGeometry) style.downCornerAlign else null,
             geometry = exportedGeometry,
@@ -1489,6 +1495,16 @@ object StudioSkinPackageManager {
                     else -> incoming.globalCornerRadiusDp ?: current.globalCornerRadiusDp
                 }
 
+                val (mergedRow2Left, mergedRow2Right, mergedScopedRow2Gaps) = if (shouldApplyGeometry) {
+                    mergeRow2GapSettings(
+                        current = current,
+                        incoming = incoming,
+                        replaceAll = shouldApplyStyle || !options.preserveLocalKeyHabits,
+                    )
+                } else {
+                    Triple(current.row2LeftGapMode, current.row2RightGapMode, current.scopedRow2Gaps)
+                }
+
                 finalConfig = if (shouldApplyStyle) {
                     incoming.copy(
                         enabled = true,
@@ -1515,8 +1531,9 @@ object StudioSkinPackageManager {
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
-                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
-                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
+                        row2LeftGapMode = mergedRow2Left,
+                        row2RightGapMode = mergedRow2Right,
+                        scopedRow2Gaps = mergedScopedRow2Gaps,
                     )
                 } else {
                     current.copy(
@@ -1531,8 +1548,9 @@ object StudioSkinPackageManager {
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
-                        row2LeftGapMode = if (shouldApplyGeometry) incoming.row2LeftGapMode else current.row2LeftGapMode,
-                        row2RightGapMode = if (shouldApplyGeometry) incoming.row2RightGapMode else current.row2RightGapMode,
+                        row2LeftGapMode = mergedRow2Left,
+                        row2RightGapMode = mergedRow2Right,
+                        scopedRow2Gaps = mergedScopedRow2Gaps,
                     )
                 }
 
@@ -1924,6 +1942,31 @@ object StudioSkinPackageManager {
         }.sortedByDescending { it.updatedAtMs }
         cachedSavedSlots = list
         return list
+    }
+
+    /** 合并第二排留白设置：增量几何导入按作用域与左右侧合并，完整换肤/槽位恢复按整表替换。 */
+    internal fun mergeRow2GapSettings(
+        current: KeyCustomStyleConfig,
+        incoming: KeyCustomStyleConfig,
+        replaceAll: Boolean,
+    ): Triple<String?, String?, Map<String, Row2GapOverride>> {
+        if (replaceAll) {
+            return Triple(incoming.row2LeftGapMode, incoming.row2RightGapMode, incoming.scopedRow2Gaps)
+        }
+        val mergedScoped = current.scopedRow2Gaps.toMutableMap()
+        incoming.scopedRow2Gaps.forEach { (scope, inc) ->
+            val prev = mergedScoped[scope]
+            val merged = Row2GapOverride(
+                left = inc.left ?: prev?.left,
+                right = inc.right ?: prev?.right,
+            )
+            if (!merged.isEmpty) mergedScoped[scope] = merged
+        }
+        return Triple(
+            incoming.row2LeftGapMode ?: current.row2LeftGapMode,
+            incoming.row2RightGapMode ?: current.row2RightGapMode,
+            mergedScoped,
+        )
     }
 
     /** 将当前键盘外观、配色、贴图、圆角与字体保存到本地皮肤槽位（支持新建或覆盖）。 */

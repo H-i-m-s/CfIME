@@ -136,6 +136,10 @@ fun SettingsMainContent(
     val skippedUpdate by com.kingzcheung.xime.update.AppUpdater.skipped.collectAsState()
     val updatePrompt = rememberAppUpdatePrompt()
     AppUpdatePromptDialogs(updatePrompt)
+    // 更新内容弹窗真弹出来了，就把该版本记成已看，键盘「设置」红点随之消掉（只记一次，不随重组重复写）。
+    LaunchedEffect(updatePrompt.notesFor?.version) {
+        updatePrompt.notesFor?.version?.let { com.kingzcheung.xime.update.AppUpdater.markUpdateBadgeSeen(context, it) }
+    }
     // 轻量版没装好整句模型时首页顶上一行进度。
     val sentenceModel by com.kingzcheung.xime.model.SentenceModelGuarantee.status.collectAsState()
     LaunchedEffect(Unit) { com.kingzcheung.xime.model.SentenceModelGuarantee.ensure(context) }
@@ -231,6 +235,10 @@ fun SettingsMainContent(
                     !com.kingzcheung.xime.update.AppUpdater.isSkipped(it, skippedUpdate) }
                 ?.let { release ->
                     item(key = "app_update") {
+                        // 首页真的展示了更新提示，就把该版本记成已看，键盘「设置」红点随之消掉。
+                        LaunchedEffect(release.version) {
+                            com.kingzcheung.xime.update.AppUpdater.markUpdateBadgeSeen(context, release.version)
+                        }
                         AppUpdateHomeNotice(updateState, release,
                             onShowNotes = { updatePrompt.notesFor = release },
                             onOpenAbout = onNavigateToAbout)

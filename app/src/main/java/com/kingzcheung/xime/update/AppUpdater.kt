@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,6 +54,10 @@ object AppUpdater {
     private const val KEY_LAST_CHECK = "last_check_ms"
     /** 用户点了「跳过此版本」的版本；不比它新的版本不在设置首页提示，关于页手动检查照常显示。 */
     private const val KEY_SKIPPED = "skipped_version"
+    /** 最近一次查到的、比装着的新且尚未安装的正式版版本号；升级后不再比当前版本新，自然不算未读。 */
+    private const val KEY_LATEST_VERSION = "latest_available_version"
+    /** 用户已经在设置里看过提示的版本号；不比它新的版本不再亮键盘设置红点。 */
+    private const val KEY_SEEN_BADGE_VERSION = "seen_update_badge_version"
     private const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
     /** 下载前至少留出的余量，免得把存储塞满。 */
     private const val SPACE_MARGIN = 64L * 1024 * 1024
@@ -88,18 +93,28 @@ object AppUpdater {
     /** 跳过的版本，见 [KEY_SKIPPED]。 */
     val skipped: StateFlow<String?> = _skipped
 
+    private val _badgeRevision = MutableStateFlow(0)
+    /** 未读更新状态可能变了的信号：检测、标记已看、跳过或恢复跳过、自动检查开关变化时递增。 */
+    val badgeRevision: StateFlow<Int> = _badgeRevision
+
+    private fun bumpBadgeRevision() {
+        _badgeRevision.update { it + 1 }
+    }
+
     fun isSkipped(release: AppRelease, skipped: String? = _skipped.value): Boolean =
         skipped != null && AppUpdateCatalog.compareVersions(release.version, skipped) <= 0
 
     fun skip(context: Context, version: String) {
         prefs(context).edit().putString(KEY_SKIPPED, version).apply()
         _skipped.value = version
+        bumpBadgeRevision()
     }
 
     fun clearSkip(context: Context) {
         if (_skipped.value == null) return
         prefs(context).edit().remove(KEY_SKIPPED).apply()
         _skipped.value = null
+        bumpBadgeRevision()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -117,7 +132,45 @@ object AppUpdater {
 
     fun setAutoCheckEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO, enabled).apply()
+        bumpBadgeRevision()
         if (enabled) checkIfDue(context)
+    }
+
+    /** 当前已知能更新到的正式版：内存里查到/在下/下好的新版优先，否则取上次检测存下的。 */
+    private fun availableVersion(context: Context): String? {
+        val inMemory = when (val state = _state.value) {
+            is AppUpdateState.Available -> state.release.version
+            is AppUpdateState.Downloading -> state.release.version
+            is AppUpdateState.ReadyToInstall -> state.release.version
+            else -> null
+        }
+        return inMemory ?: prefs(context).getString(KEY_LATEST_VERSION, null)
+    }
+
+    /** 键盘「设置」按钮红点：有未读新版本时为 true，见 [unreadUpdateBadge]。 */
+    fun hasUnreadUpdateBadge(context: Context): Boolean {
+        val p = prefs(context)
+        return unreadUpdateBadge(
+            supported = supported,
+            autoCheck = isAutoCheckEnabled(context),
+            currentVersion = BuildConfig.VERSION_NAME,
+            availableVersion = availableVersion(context),
+            seenVersion = p.getString(KEY_SEEN_BADGE_VERSION, null),
+            skippedVersion = _skipped.value ?: p.getString(KEY_SKIPPED, null),
+        )
+    }
+
+    /** 设置里已经展示了更新提示：把当前已知的最新版记为已看，红点随之消掉。 */
+    fun markUpdateBadgeSeen(context: Context) {
+        markUpdateBadgeSeen(context, availableVersion(context))
+    }
+
+    /** 把 [version] 记为已看；只往前记，不比已看版本新时不写也不通知。 */
+    fun markUpdateBadgeSeen(context: Context, version: String?) {
+        val seen = prefs(context).getString(KEY_SEEN_BADGE_VERSION, null)
+        val next = nextSeenUpdateBadgeVersion(seen, version.orEmpty()) ?: return
+        prefs(context).edit().putString(KEY_SEEN_BADGE_VERSION, next).apply()
+        bumpBadgeRevision()
     }
 
     /** 打开设置时调用：清掉已经装上的旧安装包；开了自动检查且离上次超过一天才去查。 */
@@ -127,7 +180,9 @@ object AppUpdater {
         if (!supported || !isAutoCheckEnabled(app)) return
         val last = prefs(app).getLong(KEY_LAST_CHECK, 0L)
         val elapsed = System.currentTimeMillis() - last
-        if (elapsed in 0 until AUTO_INTERVAL_MS) return
+        // 上次查到的新版还没看过，进程重启后内存里没有更新状态：不等冷却，这就去查，设置首页才拿得到要展示的版本。
+        val needsHydrate = _state.value == AppUpdateState.Idle && hasUnreadUpdateBadge(app)
+        if (!needsHydrate && elapsed in 0 until AUTO_INTERVAL_MS) return
         check(app, manual = false)
     }
 
@@ -139,11 +194,14 @@ object AppUpdater {
             if (manual) _state.value = AppUpdateState.Checking
             try {
                 val latest = fetchLatest(DownloadMirrors.prefersDomestic(app))
-                prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
-                _state.value = when {
-                    latest != null && AppUpdateCatalog.isNewer(latest.version, BuildConfig.VERSION_NAME) -> AppUpdateState.Available(latest)
-                    else -> AppUpdateState.UpToDate(latest?.version)
-                }
+                val available = latest?.takeIf { AppUpdateCatalog.isNewer(it.version, BuildConfig.VERSION_NAME) }
+                val editor = prefs(app).edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis())
+                if (available != null) editor.putString(KEY_LATEST_VERSION, available.version)
+                else editor.remove(KEY_LATEST_VERSION)
+                editor.apply()
+                _state.value = if (available != null) AppUpdateState.Available(available)
+                    else AppUpdateState.UpToDate(latest?.version)
+                bumpBadgeRevision()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

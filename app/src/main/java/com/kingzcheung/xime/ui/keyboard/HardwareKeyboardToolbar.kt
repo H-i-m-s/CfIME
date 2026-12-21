@@ -145,6 +145,8 @@ internal fun HardwareKeyboardToolbar(
     punctuationEnabled: Boolean = true,
     /** Windows 同款设置齿轮按钮；null 时隐藏。 */
     onOpenSettings: (() -> Unit)? = null,
+    /** 设置按钮右上角的未读红点（未读新版本或未读月报）。 */
+    showSettingsBadge: Boolean = false,
     /** 用户自定义的快捷符号列表，点按直接上屏。 */
     customSymbols: List<String> = emptyList(),
     /** 收起态仍保留显示自定义快捷符号。 */
@@ -461,9 +463,19 @@ internal fun HardwareKeyboardToolbar(
                 // 表情、剪贴板、语音、手写、设置：屏幕键盘工具栏同一张按钮表，名字、图标一样（12-14 查重复实现）
                 toolButtons.forEach { (item, action) ->
                     val voice = item == HardwareToolbarButton.VOICE
+                    val settingsBadge = item == HardwareToolbarButton.SETTINGS && showSettingsBadge
                     val readyMark = if (voice && !voiceActive && voiceModelReady()) voiceReadyMark(protectedContentColor, accentColor) else null
-                    HardwareToolbarAction(item.button.icon, item.button.label, item.tag, protectedContentColor, itemSize,
-                        active = voice && voiceActive, readyMark = readyMark, onClick = { moreExpanded = false; action() })
+                    HardwareToolbarAction(
+                        item.button.icon,
+                        if (settingsBadge) "${item.button.label}（有新动态）" else item.button.label,
+                        item.tag,
+                        protectedContentColor,
+                        itemSize,
+                        active = voice && voiceActive,
+                        readyMark = readyMark,
+                        showBadgeDot = settingsBadge,
+                        onClick = { moreExpanded = false; action() },
+                    )
                 }
             }
             val handleView: @Composable () -> Unit = {
@@ -738,6 +750,8 @@ internal fun HardwareToolbarAction(
     size: Dp = 48.dp,
     active: Boolean = false,
     readyMark: VoiceReadyMark? = null,
+    /** 右上角未读红点（设置按钮用）；与 [readyMark] 的语音绿点互不干扰。 */
+    showBadgeDot: Boolean = false,
     onClick: () -> Unit,
 ) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -755,6 +769,16 @@ internal fun HardwareToolbarAction(
             contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = readyMark?.iconTint ?: contentColor,
                 modifier = Modifier.size(minOf(19.dp, size)).voiceReadyDot(readyMark?.dot))
+        }
+        if (showBadgeDot) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(SettingsUnreadDotColor),
+            )
         }
     }
 }

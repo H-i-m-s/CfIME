@@ -24,6 +24,12 @@ import coil.request.ImageRequest
 import com.kingzcheung.xime.keyboard.ToolbarBlanks
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,6 +38,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+
+/** 键盘工具栏「设置」按钮是否有未读提醒（未读新版本或未读上月月报）；由键盘界面提供，默认不亮。 */
+val LocalToolbarSettingsBadge = compositionLocalOf { false }
+
+/** 设置按钮右上角未读红点的颜色。 */
+internal val SettingsUnreadDotColor = Color(0xFFE53935)
 
 /**
  * 工具栏按钮图标统一渲染：内置按钮用 ImageVector 图标（简繁是画成矢量图标的「简」「繁」字）；
@@ -60,12 +72,13 @@ fun ToolbarButtonIcon(
             tint = tint,
             modifier = modifier,
         )
-        item is ToolbarButtonItem.Builtin -> Icon(
-            imageVector = builtinStateIcon(item.button, active),
-            contentDescription = contentDescription ?: item.stateLabel(active),
-            tint = tint,
-            modifier = modifier,
-        )
+        item is ToolbarButtonItem.Builtin -> {
+            val vector = builtinStateIcon(item.button, active)
+            val description = contentDescription ?: item.stateLabel(active)
+            val unread = item.button == com.kingzcheung.xime.keyboard.ToolbarButton.SETTINGS && LocalToolbarSettingsBadge.current
+            if (unread) UnreadDotIcon(vector, description, tint, modifier)
+            else Icon(imageVector = vector, contentDescription = description, tint = tint, modifier = modifier)
+        }
         ownPluginIcon != null -> Icon(
             imageVector = ownPluginIcon,
             contentDescription = contentDescription ?: item.label,
@@ -97,6 +110,31 @@ fun ToolbarButtonIcon(
                 }
             }
         }
+    }
+}
+
+/** 图标右上角带一个未读小红点；图标本身照旧着色。 */
+@Composable
+private fun UnreadDotIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 3.dp, y = (-2.5).dp)
+                .size(6.dp)
+                .background(SettingsUnreadDotColor, CircleShape),
+        )
     }
 }
 

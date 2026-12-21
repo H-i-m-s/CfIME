@@ -527,6 +527,41 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
         return bounds.contains(x, y)
     }
+
+    /** 键盘「设置」按钮是否有未读提醒（未读新版本或未读上月月报）；只在主线程写，见 [refreshToolbarSettingsAlert]。 */
+    private val toolbarSettingsAlert = mutableStateOf(false)
+    private var toolbarAlertJob: Job? = null
+    private var toolbarAlertGeneration = 0
+
+    /**
+     * 重算「设置」按钮红点：优先看有无未读新版本；没有时，统计开着且存在可自动弹窗的上月完整月报才算未读。
+     * 读统计要碰磁盘，放 IO；结果回主线程写，代次保证晚到的旧结果不覆盖新结果。
+     */
+    private fun refreshToolbarSettingsAlert() {
+        toolbarAlertJob?.cancel()
+        toolbarAlertJob = serviceScope.launch {
+            val generation = ++toolbarAlertGeneration
+            if (settingsPreviewEditor) {
+                toolbarSettingsAlert.value = false
+                return@launch
+            }
+            val app = applicationContext
+            val alert = withContext(Dispatchers.IO) {
+                settingsButtonAlert(
+                    unreadUpdate = com.kingzcheung.xime.update.AppUpdater.hasUnreadUpdateBadge(app),
+                    statsEnabled = com.kingzcheung.xime.stats.TypingStats.isEnabled(app),
+                    hasMonthlyReport = {
+                        com.kingzcheung.xime.stats.TypingMonthlyReportCalculator.autoPopupCandidate(
+                            stats = com.kingzcheung.xime.stats.TypingStats.snapshot(app),
+                            todayEpochDay = com.kingzcheung.xime.stats.TypingStats.today(),
+                            lastAutoShownYearMonthCode = SettingsPreferences.lastMonthlyReportShownYm(app),
+                        ) != null
+                    },
+                )
+            }
+            if (generation == toolbarAlertGeneration) toolbarSettingsAlert.value = alert
+        }
+    }
     internal val hasHardwareKeyboard: Boolean get() = hardwareKeyboardDisplay.connected
     private val hardwareGamePackages = HardwareGamePackages { HardwareGamePassthrough.isGame(packageManager.getApplicationInfo(it, 0)) }
     /** 动态背景：当前输入框所在应用是游戏时不动（和游戏直通同一个判断，不管接没接实体键盘）。 */
@@ -2023,6 +2058,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         updateClipboardSync()
                     }
                 }
+                // 键盘「设置」红点：月报已读状态、打字统计开关一变就重算。
+                SettingsPreferences.KEY_MONTHLY_REPORT_SHOWN_YM,
+                com.kingzcheung.xime.stats.TypingStats.PREF_ENABLED -> refreshToolbarSettingsAlert()
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
@@ -2249,6 +2287,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         loadDarkModePreference()
         registerSharedPrefsListener()
+        refreshToolbarSettingsAlert()
         com.kingzcheung.xime.perf.StartupProbe.mark("偏好监听")
         
         serviceScope.launch {
@@ -3540,6 +3579,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
               androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val inputWindowWidthDp = maxWidth.value.roundToInt().coerceAtLeast(1)
                 val state = uiState.value
+                // 未读更新状态一变（检测到新版、已看、跳过/恢复、自动检查开关）就重算设置红点。
+                LaunchedEffect(Unit) {
+                    com.kingzcheung.xime.update.AppUpdater.badgeRevision.collect { refreshToolbarSettingsAlert() }
+                }
                 // Reloaded key gaps/rows and split changes affect automatic geometry even
                 // when the active input profile and stored dimensions remain unchanged.
                 KeysConfigHelper.configVersion.collectAsState().value
@@ -4138,6 +4181,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 fullWidthPunctuation = state.schemaSwitches.let { textCommit.isFullWidthPunctuation() } && !hardwareEnglish,
                                 punctuationEnabled = !hardwareEnglish,
                                 onOpenSettings = if (state.hardwareOptions.toolbarSettings) ({ startActivity(settingsActivityIntent(this@XimeInputMethodService)) }) else null,
+                                showSettingsBadge = toolbarSettingsAlert.value && !settingsPreviewEditor,
                                 customSymbols = state.hardwareOptions.toolbarSymbols,
                                 symbolsInCollapsed = state.hardwareOptions.toolbarSymbolsCollapsed,
                                 onCommitSymbol = { sym ->
@@ -4369,6 +4413,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             com.kingzcheung.xime.clipboard.LocalClipboardKeyboardNavigation provides clipboardKeyboard,
                             LocalStretchFactor provides state.stretchFactor,
                             LocalClipboardPanelExpansion provides clipboardExpansion,
+                            // 「设置」按钮未读红点：设置页里的键盘预览不亮。
+                            com.kingzcheung.xime.ui.keyboard.LocalToolbarSettingsBadge provides
+                                (toolbarSettingsAlert.value && !settingsPreviewEditor),
                         ) {
                             // 注意：kbState 只承载键盘按键/布局状态，不承载候选数据。
                             // 候选数据单独通过 candidateState 传给 KeyboardView。
@@ -6550,6 +6597,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 这里碰一次，让类初始化在后台线程上先跑完，切符号页时就只是读现成的表。
                 "符号页数据" to { com.kingzcheung.xime.data.SymbolData.warmUp() },
             ))
+        // 键盘侧轻量检查版本更新（24 小时冷却 + 尊重自动检查开关），并刷新「设置」按钮红点（未读新版本 / 未读月报）。
+        if (!settingsPreviewEditor) {
+            com.kingzcheung.xime.update.AppUpdater.checkIfDue(this)
+            refreshToolbarSettingsAlert()
+        }
     }
 
     /** 手写上次是全屏就直接全屏打开（11-05）；首次和上次半屏都照旧半屏。 */

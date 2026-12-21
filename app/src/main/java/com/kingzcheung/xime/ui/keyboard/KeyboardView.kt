@@ -299,11 +299,57 @@ private data class CandidateBarSources(
 )
 
 /**
- * 画完一笔：追加到与候选条、展开页共用的那一串（最多 8 笔，再多就是在猜字）。
- * 候选条和展开页都调这一个，不各写一份。
+ * 画完一笔的统一出口：键盘笔画输入手势、空格起笔、候选栏展开态画的那一笔、展开页底部笔画行点的，全都走这里。
+ *
+ * 正在打拼音（有组词、不在改句子里某个词、非英文、当前布局能用辅助码）时把这笔交给引擎：
+ * 发一个笔画条件键（[com.kingzcheung.xime.service.AuxCodeController.STROKE_FILTER_PREFIX]），
+ * 和「辅」小键盘里的笔画是同一条条件，整句候选一起筛，空格上屏的是筛过的，退格一笔一笔退；这时不写本地笔画串。
+ * 引擎收不了的情形（只剩联想词已上屏、在改句子里某个词、布局不支持辅助码、非中文）照旧记到本地笔画串上，
+ * 由界面层按候选首字筛眼前的候选（见 [CandidateStrokeTable]）。
  */
-private fun CandidateBarSources.addCandidateStroke(code: Char) {
+private fun CandidateBarSources.pushCandidateStroke(
+    code: Char,
+    callbacks: KeyboardCallbacks,
+    state: KeyboardUiState,
+) {
+    val current = candidateState.value
+    if (current.isComposing && sentence.editState.value == null && !state.isAsciiMode &&
+        com.kingzcheung.xime.service.AuxCodeController.layoutSupports(state.inputProfile)) {
+        callbacks.onKeyPress(
+            com.kingzcheung.xime.service.AuxCodeController.STROKE_FILTER_PREFIX + code.lowercaseChar(), false)
+        return
+    }
+    // 本地串最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
     candidateStrokeChars.value = (candidateStrokeChars.value + code).takeLast(8)
+    // 筛完候选变少了，栏里还是原来那么窄：撑开一点，让筛过的更多字看得到。
+    // 已经撑到最大、没有候选、展开页开着时不用撑（那几种情况下撑不开或没必要）。
+    if (!candidatePageExpandedState.value && !candidateStripExtendedState.value && current.candidates.isNotEmpty())
+        callbacks.onExtendCandidateStrip?.invoke()
+}
+
+/**
+ * 本地笔画串非空时把「删除键先删最后一笔」挂到 [KeyboardCallbacks.onConsumeStrokeDelete]，为空时摘掉：
+ * 26 键、九键的删除键先问 [LocalStrokeFilterBackspace]，发删除键之前还会再问这个钩子
+ * （`ImeKeyRouter.routeKeyPress` 与 [t9Delete]），钩子只在本地串非空时挂上、也只在那时真删，
+ * 不会和前者抢同一次删除。笔画交给引擎时不写本地串，这里挂的是 null，退格照旧由引擎删那一笔。
+ *
+ * 单独一个小组合块：只有它订阅本地串非空与否，画一笔不让整块键盘跟着重组。
+ */
+@Composable
+private fun ConsumeLocalStrokeDeleteEffect(callbacks: KeyboardCallbacks, candidateStrokeChars: State<String>) {
+    val hasStroke = candidateStrokeChars.value.isNotEmpty()
+    DisposableEffect(callbacks, hasStroke) {
+        callbacks.onConsumeStrokeDelete = if (hasStroke) ({
+            // 和键盘层那个 [LocalStrokeFilterBackspace] 钩子同一规矩：只在本地串非空时真删。
+            val chars = candidateStrokeChars.value
+            if (chars.isEmpty()) false
+            else {
+                candidateStrokeChars.value = chars.dropLast(1)
+                true
+            }
+        }) else null
+        onDispose { callbacks.onConsumeStrokeDelete = null }
+    }
 }
 
 /**
@@ -648,8 +694,8 @@ private fun KeyboardCandidateBar(
     // 已经画出的笔画串：收起态候选栏和展开页都拿它筛，先读出来（为空表示没画）。
     val strokePrefix = candidateStrokeChars.value
     androidx.compose.runtime.SideEffect { com.kingzcheung.xime.service.KeyLatencyProbe.composed() }
-    // 展开态 / 收起态同一份笔画筛开关：只在开启「笔画与声调辅助」或「键盘滑动 › 笔画辅助」时画笔才筛候选
-    // （1.16.13；关着时不再干扰双拼直接辅助与普通选词）。
+    // 展开态 / 收起态同一份笔画筛开关：四个笔画开关（笔画输入、空格键笔画筛选、候选页笔画按钮、打拼音时划笔画）
+    // 任一开着才画笔筛候选（1.16.13；四个都关着时不再干扰双拼直接辅助与普通选词）。
     val strokeFilterAllowed = expandedStrokeFilterShown(
         isAsciiMode = state.isAsciiMode,
         showHandwritingCandidates = showHandwritingCandidates,
@@ -657,6 +703,8 @@ private fun KeyboardCandidateBar(
         isChinese = state.inputProfile.language == InputLanguage.CHINESE,
         strokeToneEnabled = inputPreferences.auxCodeStroke,
         strokeAssistSlideEnabled = inputPreferences.strokeAssistSlideActive,
+        strokeInputEnabled = inputPreferences.strokeInput,
+        spaceStrokeFilterEnabled = inputPreferences.spaceStrokeFilter,
     )
     val strokeActive = strokeFilterAllowed && strokePrefix.isNotEmpty() && candidateStrokeTable != null
     // 展开态候选栏数据源：全量列表（筛选态取单字子列表，仍是同源关系）。
@@ -961,7 +1009,7 @@ private fun KeyboardCandidateBar(
     // 展开页开着、笔画筛开着（开关、码表、非英文、非手写候选，与筛候选同一个判据）。不满足时原样返回 Modifier，不接管触摸。
     val strokeGesture = if (onStrokeInk == null) Modifier else Modifier.candidateStrokeGesture(
         enabled = candidatePageExpanded && strokeFilterAllowed,
-        onStroke = { code -> sources.addCandidateStroke(code) },
+        onStroke = { code -> sources.pushCandidateStroke(code, callbacks, state) },
         onInk = onStrokeInk,
     )
     androidx.compose.runtime.CompositionLocalProvider(
@@ -2542,6 +2590,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             callbacks.onDismissPreeditEditor = null
             callbacks.onExitPreeditEditor = null
             callbacks.onPreeditKeyInput = null
+            callbacks.onConsumeStrokeDelete = null
             callbacks.onSentenceHorizontalDelete = null
             callbacks.onPreeditCursorMove = null
             preeditRequest++
@@ -3098,12 +3147,17 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 sentence.visibleBarAssociationsState.value = emptyList()
             }
         }
-        // 空格起笔累积的笔画串：每画完一笔追加一个笔形。候选栏拿它筛（见 strokeBarFilter），
-        // 空格手势拿它累加，两边都在这一层之下，所以放在这里。
+        // 界面层兜底的笔画串：引擎收不了这一笔时（只剩联想词、句内改局部、布局不支持辅助码、非中文）
+        // 才记在这里，候选栏和展开页拿它按候选首字筛（见 strokeBarFilter、pushCandidateStroke）。
+        // 四个笔画入口（键盘笔画输入、空格起笔、候选栏展开态画的、展开页底部笔画行点的）都往这里送，都在这一层之下。
         val candidateStrokeChars = remember { mutableStateOf("") }
-        // 候选码表四万多行：两个开关都关着就不去读，省一次 IO 和常驻内存。
-        val candidateStrokeTable = if (inputPreferences.spaceStrokeFilter || inputPreferences.strokeInput)
-            rememberCandidateStrokeTable() else null
+        // 本地串非空时把「删除键先删一笔」挂到回调上，详见 [ConsumeLocalStrokeDeleteEffect]。
+        ConsumeLocalStrokeDeleteEffect(callbacks, candidateStrokeChars)
+        // 四个笔画开关（笔画输入、空格键笔画筛选、候选页笔画按钮、打拼音时划笔画）任一开着，
+        // 候选栏与展开页的笔画显示和按笔画筛才可能用到码表；四个都关着就不去读，省一次 IO 和常驻内存。
+        val strokeFeatureOn = inputPreferences.strokeInput || inputPreferences.spaceStrokeFilter ||
+            inputPreferences.auxCodeStroke || inputPreferences.strokeAssistSlideActive
+        val candidateStrokeTable = if (strokeFeatureOn) rememberCandidateStrokeTable() else null
 
         // 空格起笔画的那一笔：只画不筛。点表按键盘本层坐标存（进来时减掉根偏移），
         // 所以键盘移动、换悬浮位置时手上这一笔不用重算。
@@ -3224,15 +3278,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             handwritingCandidatesShown = showHandwritingCandidates,
         )
         Box(Modifier.weight(1f).fillMaxWidth().testTag("keyboard-underlay")) {
-        // 画完一笔（空格起笔和键盘笔画输入共用这一串）：累加成串，筛掉的候选变少时顺手把栏撑开一点。
-        val triggerStroke: (Char) -> Unit = { ch ->
-            // 最多留 8 笔：再多就是在猜字，也没人会记得自己画了哪几笔。
-            candidateStrokeChars.value = (candidateStrokeChars.value + ch).takeLast(8)
-            // 筛完候选变少了，栏里还是原来那么窄：撑开一点，让筛过的更多字看得到。
-            // 已经撑到最大、没有候选、展开页开着时不用撑（那几种情况下撑不开或没必要）。
-            if (!candidatePageExpanded && !candidateStripExtended &&
-                candidateState.value.candidates.isNotEmpty()) callbacks.onExtendCandidateStrip?.invoke()
-        }
+        // 画完一笔（空格起笔和键盘笔画输入共用这一个出口）：打拼音时交给引擎，引擎收不了的才累加到本地串，
+        // 筛掉的候选变少时顺手把栏撑开一点（见 [CandidateBarSources.pushCandidateStroke]）。
+        val triggerStroke: (Char) -> Unit = { ch -> candidateBarSources.pushCandidateStroke(ch, callbacks, state) }
         // 这一笔画判定出来的笔形累加成串（见外层的 candidateStrokeChars），候选栏拿它筛。
         // 「是否在显示手写候选」不在 key 里：它是状态对象，值在 canTrigger 被调用的那一刻读，
         // 写成 key 只能拿对象自己比（不会变），还会把值读回这一层。
@@ -6095,15 +6143,22 @@ private fun ExpandedCandidatePage(
     val radicalReadingExpanded = shouldShowInExpanded(pageContext, isRadicalSession(cs.inputText, cs.isRadicalLookup))
     // 展开页和上面的候选栏是两个组合范围，笔画串得在这里单独读一次（为空表示没画）。
     val strokePagePrefix = candidateStrokeChars.value
-    // 笔画筛开关与候选栏同一份（1.16.13）：只在开启「笔画与声调辅助」或「键盘滑动 › 笔画辅助」时有效。
-    val strokePageActive = expandedStrokeFilterShown(
+    // 笔画筛开关与候选栏同一份（1.16.13）：四个笔画开关（笔画输入、空格键笔画筛选、候选页笔画按钮、打拼音时划笔画）
+    // 任一开着就允许显示。
+    val strokePageShown = expandedStrokeFilterShown(
         isAsciiMode = state.isAsciiMode,
         showHandwritingCandidates = showHandwritingCandidates,
         hasStrokeTable = candidateStrokeTable != null,
         isChinese = state.inputProfile.language == InputLanguage.CHINESE,
         strokeToneEnabled = inputPreferences.auxCodeStroke,
         strokeAssistSlideEnabled = inputPreferences.strokeAssistSlideActive,
-    ) && strokePagePrefix.isNotEmpty() && candidateStrokeTable != null
+        strokeInputEnabled = inputPreferences.strokeInput,
+        spaceStrokeFilterEnabled = inputPreferences.spaceStrokeFilter,
+    )
+    // 「允许显示」与「正在按本地串筛」的分别：底部笔画行、候选栏笔画手势只看允许（见 strokePageShown），
+    // 还没画过笔画、或者笔画已经交给引擎（本地串为空）时也要显示，点了才画得出第一笔。
+    // 而按本地串筛候选、藏联想、退格清笔画要有本地笔画串才算数：笔画交给引擎时是引擎那边在筛，不经这里。
+    val strokePageActive = strokePageShown && strokePagePrefix.isNotEmpty() && candidateStrokeTable != null
     val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded, glossExpandedJapanese,
         expandedGlossRevision, expandedJaRevision, japaneseKanjiRevision, expandedAuxRevision, expandedAuxActive,
         strokePagePrefix, strokePageActive, radicalReadingExpanded, candidateStrokeTable) {
@@ -6187,8 +6242,9 @@ private fun ExpandedCandidatePage(
             engineRevision = displayedExpandedRevision,
             associationCandidates = if (sentenceEdit != null || strokeHidesAssociations) emptyList()
                 else barAssociationWords.drop(barAssociationCount),
-            // 笔画筛选仅在开启了「笔画与声调辅助」或「笔画辅助」时显示，关闭后不干扰双拼直接辅助或普通展开选词。
-            onStroke = if (strokePageActive) ({ code: Char -> sources.addCandidateStroke(code) }) else null,
+            // 笔画行只要开关允许就给（见 strokePageShown）：四个笔画开关都关着、英文、手写候选、码表没读到时不给；
+            // 不要求已经有本地笔画串，笔画交给引擎时本地串一直是空的，点了才画得出第一笔。
+            onStroke = if (strokePageShown) ({ code: Char -> sources.pushCandidateStroke(code, callbacks, state) }) else null,
             strokeCode = strokePagePrefix,
             onClearStrokes = clearStrokeFilter,
             backgroundColor = keyboardBgColor,

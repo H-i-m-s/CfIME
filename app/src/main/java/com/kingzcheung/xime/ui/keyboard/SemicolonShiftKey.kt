@@ -42,7 +42,11 @@ internal fun auxCodeChipShown(
     return isComposing && inputText.isNotEmpty()
 }
 
-/** 展开候选页底部「笔画筛选」行仅在开启了「笔画与声调辅助」或「键盘滑动 › 笔画辅助」时显示，关闭后不出现。 */
+/**
+ * 笔画筛选是否允许显示与生效（候选栏笔画手势、候选栏与展开页按笔画筛、展开页底部笔画行）：
+ * 四个笔画开关（候选页笔画按钮、打拼音时划笔画、笔画输入、空格键笔画筛选）任一开着，
+ * 且不是英文、不显示手写候选、候选码表已读到、当前是中文方案时才允许；四个开关都关着时一律不出现。
+ */
 internal fun expandedStrokeFilterShown(
     isAsciiMode: Boolean,
     showHandwritingCandidates: Boolean,
@@ -50,8 +54,10 @@ internal fun expandedStrokeFilterShown(
     isChinese: Boolean,
     strokeToneEnabled: Boolean,
     strokeAssistSlideEnabled: Boolean,
+    strokeInputEnabled: Boolean,
+    spaceStrokeFilterEnabled: Boolean,
 ): Boolean = !isAsciiMode && !showHandwritingCandidates && hasStrokeTable &&
-    isChinese && (strokeToneEnabled || strokeAssistSlideEnabled)
+    isChinese && (strokeToneEnabled || strokeAssistSlideEnabled || strokeInputEnabled || spaceStrokeFilterEnabled)
 
 /**
  * 左下角那一格：[ingActive] 为真时是 ing 键（点按送分号，微软双拼的 ing）；否则是平常的 [shift]。

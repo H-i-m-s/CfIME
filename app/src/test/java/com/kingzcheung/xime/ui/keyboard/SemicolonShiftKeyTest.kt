@@ -93,15 +93,47 @@ class SemicolonShiftKeyTest {
         assertTrue(com.kingzcheung.xime.service.AuxCodeController.shouldUsePad(
             hardware = false, strokeToneEnabled = true, hasShapeSchema = true, canTypeShapeLetters = false))
 
-        // 展开候选页底部「笔画筛选」行：笔画与声调辅助和键盘笔画辅助都关闭时绝不出现。
+        // 展开候选页底部「笔画筛选」行与候选栏笔画手势：四个笔画开关全部关闭时绝不出现。
         assertFalse(expandedStrokeFilterShown(
             isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
-            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = false))
+            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = false,
+            strokeInputEnabled = false, spaceStrokeFilterEnabled = false))
+        // 四个开关任一开着就出现：笔画与声调辅助（候选页笔画按钮）。
         assertTrue(expandedStrokeFilterShown(
             isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
-            isChinese = true, strokeToneEnabled = true, strokeAssistSlideEnabled = false))
+            isChinese = true, strokeToneEnabled = true, strokeAssistSlideEnabled = false,
+            strokeInputEnabled = false, spaceStrokeFilterEnabled = false))
+        // 打拼音时划笔画。
         assertTrue(expandedStrokeFilterShown(
             isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
-            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = true))
+            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = true,
+            strokeInputEnabled = false, spaceStrokeFilterEnabled = false))
+        // 笔画输入。
+        assertTrue(expandedStrokeFilterShown(
+            isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
+            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = false,
+            strokeInputEnabled = true, spaceStrokeFilterEnabled = false))
+        // 空格键笔画筛选。
+        assertTrue(expandedStrokeFilterShown(
+            isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
+            isChinese = true, strokeToneEnabled = false, strokeAssistSlideEnabled = false,
+            strokeInputEnabled = false, spaceStrokeFilterEnabled = true))
+        // 开关开着，但码表没读到、英文、手写候选或非中文时都不出现。
+        assertFalse(expandedStrokeFilterShown(
+            isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = false,
+            isChinese = true, strokeToneEnabled = true, strokeAssistSlideEnabled = true,
+            strokeInputEnabled = true, spaceStrokeFilterEnabled = true))
+        assertFalse(expandedStrokeFilterShown(
+            isAsciiMode = true, showHandwritingCandidates = false, hasStrokeTable = true,
+            isChinese = true, strokeToneEnabled = true, strokeAssistSlideEnabled = true,
+            strokeInputEnabled = true, spaceStrokeFilterEnabled = true))
+        assertFalse(expandedStrokeFilterShown(
+            isAsciiMode = false, showHandwritingCandidates = true, hasStrokeTable = true,
+            isChinese = true, strokeToneEnabled = true, strokeAssistSlideEnabled = true,
+            strokeInputEnabled = true, spaceStrokeFilterEnabled = true))
+        assertFalse(expandedStrokeFilterShown(
+            isAsciiMode = false, showHandwritingCandidates = false, hasStrokeTable = true,
+            isChinese = false, strokeToneEnabled = true, strokeAssistSlideEnabled = true,
+            strokeInputEnabled = true, spaceStrokeFilterEnabled = true))
     }
 }

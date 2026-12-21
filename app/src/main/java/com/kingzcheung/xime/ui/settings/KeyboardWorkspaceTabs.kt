@@ -2304,17 +2304,13 @@ internal fun SectionLayoutStudioTab(
                     }
                     KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                         val isComma = activeFn == KeyFunctionTarget.COMMA
-                        StudioSwitchRow(
-                            if (isComma) "隐藏「，」逗号键" else "隐藏「。」句号键",
-                            "隐藏后由空格键自动补宽；可在上方「已隐藏底排键」中点击恢复显示",
-                            if (isComma) !inputSettings.qwertyCommaKey else !inputSettings.qwertyPeriodKey,
-                        ) { hidden ->
-                            if (isComma) {
-                                updateInputPreferences(context) { it.copy(layout = it.layout.copy(qwertyCommaKey = !hidden)) }
-                            } else {
-                                updateInputPreferences(context) { it.copy(layout = it.layout.copy(qwertyPeriodKey = !hidden)) }
-                            }
-                        }
+                        HideKeySwitchRow(
+                            context = context,
+                            keyId = if (isComma) "comma" else "period",
+                            label = if (isComma) "底排逗号" else "底排句号",
+                            customStyle = customStyle,
+                        )
+                        // TODO(迁移第6A后续): Cj 的底排标点字符与上下滑覆盖 Cf 没有，这里只留隐藏开关。
                     }
                     else -> {
                         // Cj 的 SYMBOL / NUMBER 分支是「按住当 Ctrl 快捷键」开关（symbolKeyCtrlEnabled / numberKeyCtrlEnabled），Cf 没有，不搬。

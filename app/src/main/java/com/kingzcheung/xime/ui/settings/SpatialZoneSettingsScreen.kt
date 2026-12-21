@@ -723,7 +723,8 @@ internal fun SpatialZoneSettingsScreen(
                         val layoutHint = if (applied.importedLayoutNames.isNotEmpty()) {
                             "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
                         } else ""
-                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint", android.widget.Toast.LENGTH_LONG).show()
+                        val backupHint = if (applied.backupSlotName != null) "，已备份原皮肤" else ""
+                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint$backupHint", android.widget.Toast.LENGTH_LONG).show()
                     }.onFailure { err ->
                         android.widget.Toast.makeText(context, err.message ?: "套用配置包失败", android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -2842,7 +2843,12 @@ internal fun ZonePackageImportDialog(
     var applyKeySounds by remember(preview) { mutableStateOf(preview.hasKeySounds) }
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
+    var backupCurrent by remember(preview) { mutableStateOf(false) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
+    val willOverwriteLook = (applyStyle && preview.hasStyle) ||
+        (applyAppearance && preview.appearance != null) ||
+        (applyGeometry && preview.hasGeometry) ||
+        (applyFonts && (preview.fontFiles.isNotEmpty() || preview.hasTypography || preview.hasStyle || preview.appearance != null))
     val hasSelection = (applyStyle && preview.hasStyle) ||
         (applyAppearance && preview.appearance != null) ||
         (applyBottomLift && preview.appearance?.hasBottomLiftSettings == true) ||
@@ -2899,6 +2905,13 @@ internal fun ZonePackageImportDialog(
                         }
                     }
                 }
+                if (willOverwriteLook) {
+                    StudioSwitchRow(
+                        "导入前备份当前皮肤到本地保存位",
+                        "建议自调过皮肤时开启，避免覆盖后无法恢复",
+                        backupCurrent,
+                    ) { backupCurrent = it }
+                }
             }
         },
         confirmButton = {
@@ -2915,6 +2928,7 @@ internal fun ZonePackageImportDialog(
                             applyKeySounds = applyKeySounds && preview.hasKeySounds,
                             applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
                             selectedLayoutIndices = effectiveIndices,
+                            backupCurrentBeforeApply = backupCurrent && willOverwriteLook,
                         ),
                     )
                 },

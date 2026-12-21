@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.SavedSkinSlot
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.SkinExportStats
 import com.kingzcheung.xime.settings.SkinImportOptions
 import com.kingzcheung.xime.settings.SkinImportPreview
@@ -398,8 +400,10 @@ internal fun SavedSkinSlotsCard(
     var renameTarget by remember { mutableStateOf<SavedSkinSlot?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<SavedSkinSlot?>(null) }
+    var resetDialogOpen by remember { mutableStateOf(false) }
+    val slotsRevision by StudioSkinPackageManager.savedSlotsRevision.collectAsState()
 
-    LaunchedEffect(slotsRev) {
+    LaunchedEffect(slotsRev, slotsRevision) {
         slots = withContext(Dispatchers.IO) { StudioSkinPackageManager.listSavedSlots(context) }
     }
     DisposableEffect(Unit) {
@@ -435,7 +439,18 @@ internal fun SavedSkinSlotsCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("皮肤包与本地保存位", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("皮肤包与本地保存位", style = MaterialTheme.typography.labelLarge)
+                    TextButton(
+                        enabled = !busy,
+                        onClick = { resetDialogOpen = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("还原默认外观", fontSize = 12.sp) }
+                }
                 Text(
                     "可将当前调色、贴图与圆角保存到本机槽位随时预览切换，或导出分享给他人。",
                     style = MaterialTheme.typography.bodySmall,
@@ -787,6 +802,52 @@ internal fun SavedSkinSlotsCard(
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+        )
+    }
+
+    if (resetDialogOpen) {
+        val unsavedCustomLook = StudioSkinPackageManager.getActiveSavedSlotId(context) == null &&
+            (customStyle.hasAnyOverride || SettingsPreferences.getKeyboardTheme(context) != SettingsPreferences.defaultKeyboardTheme)
+        AlertDialog(
+            onDismissRequest = { if (!busy) resetDialogOpen = false },
+            title = { Text("还原默认外观？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("将清除当前配色与调色、背景图、单键与整图贴图、贴纸、编码区外观、自定义字体、角标透明度及圆角，恢复默认外观。")
+                    Text(
+                        "已保存的本地皮肤槽位、按键宽窄与行高、隐藏键、自定义按键文字、底部留白、悬浮语音球皮肤与自定义布局均会保留。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (unsavedCustomLook) {
+                        Text(
+                            "当前外观尚未保存到本地槽位，还原后无法撤销。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { StudioSkinPackageManager.resetAppearanceToDefaults(context) }
+                            busy = false
+                            resetDialogOpen = false
+                            res.onSuccess {
+                                onAppliedSlot()
+                                Toast.makeText(context, "已还原默认外观", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "还原默认外观失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                ) { Text("还原", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { resetDialogOpen = false }) { Text("取消") } },
         )
     }
 }

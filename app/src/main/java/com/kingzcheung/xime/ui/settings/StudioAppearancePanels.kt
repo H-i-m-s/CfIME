@@ -970,10 +970,8 @@ internal fun StudioSkinImagesPanel(
             }
         }
         KeyCustomStyleStore.save(context, next)
-        if (oldFile != null && oldFile != fileName &&
-            oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-        ) {
-            StudioSkinImageManager.deleteFile(context, oldFile)
+        if (oldFile != null && oldFile != fileName) {
+            com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
         }
         Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
     }

@@ -399,6 +399,12 @@ fun SettingsScreen(
         composable(SettingsRoutes.KeyTips) {
             KeyTipsScreen(onBack = { navController.popBackStack() })
         }
+        composable(SettingsRoutes.FeatureHighlights) {
+            FeatureHighlightsScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToRoute = { route -> navController.navigate(route) },
+            )
+        }
         LayoutInputCategory.entries.forEach { category ->
             composable(category.route) {
                 LayoutInputSettingsContent(category, onBack = { navController.popBackStack() },
@@ -492,7 +498,8 @@ fun SettingsScreen(
                 onNavigateToReleaseNotes = { navController.navigate(SettingsRoutes.ReleaseNotes) },
                 onNavigateToLogViewer = { navController.navigate(SettingsRoutes.LogViewer) },
                 onNavigateToFeedback = { navController.navigate(SettingsRoutes.Feedback) },
-                onNavigateToStorageSpace = { navController.navigate(SettingsRoutes.StorageSpace) }
+                onNavigateToStorageSpace = { navController.navigate(SettingsRoutes.StorageSpace) },
+                onNavigateToFeatureHighlights = { navController.navigate(SettingsRoutes.FeatureHighlights) },
             )
         }
         composable(SettingsRoutes.SetupGuide) {

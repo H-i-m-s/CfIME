@@ -68,6 +68,8 @@ object SettingsRoutes {
     const val ToolbarArrange = "toolbar_arrange"
     /** 「按键技巧」页（原来挂在布局页 layout_display?page=key_tips）。 */
     const val KeyTips = "key_tips"
+    /** 功能亮点速览：安装后随时回看各功能卡片，点卡片可直达对应设置。 */
+    const val FeatureHighlights = "feature_highlights"
     const val TypingStats = "typing_stats"
     const val TypingMonthlyReport = "typing_monthly_report"
     /** 按键落点校准的学习情况：这套键盘的样本数、每颗键学到的落点、柔和度，以及清除。 */

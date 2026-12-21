@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.BugReport
 import androidx.compose.material.icons.twotone.Code
 import androidx.compose.material.icons.twotone.Description
@@ -171,6 +172,7 @@ fun AboutContent(
     onNavigateToFeedback: () -> Unit = {},
     onNavigateToHandwritingCapture: () -> Unit = {},
     onNavigateToStorageSpace: () -> Unit = {},
+    onNavigateToFeatureHighlights: () -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
@@ -367,6 +369,17 @@ fun AboutContent(
                     title = "日志查看器",
                     subtitle = "查看或导出本机运行与崩溃日志",
                     onClick = onNavigateToLogViewer
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+                AboutSettingsRow(
+                    icon = Icons.TwoTone.AutoAwesome,
+                    title = "功能亮点",
+                    subtitle = "新手速览与功能亮点卡片，点卡片可直达对应设置",
+                    onClick = onNavigateToFeatureHighlights
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(start = 56.dp),

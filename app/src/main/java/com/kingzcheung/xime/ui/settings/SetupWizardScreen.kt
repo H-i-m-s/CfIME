@@ -9,6 +9,7 @@ import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.platform.DeviceVendor
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -186,6 +187,7 @@ fun SetupWizardScreen(
             if (SettingsPreferences.getCurrentSchema(context) !in enabled)
                 SettingsPreferences.setCurrentSchema(context, enabled.first())
             SettingsPreferences.setSetupCompleted(context, true)
+            OnboardingShowcaseConfig.markFreshSetupCompleted(context)
             onCompleted()
         }
     }
@@ -310,6 +312,91 @@ internal fun SetupWizardContent(
     onSkipDetection: () -> Unit = {},
     showMigration: Boolean = false,
 ) {
+    var openedHighlightPage by remember { mutableStateOf<Int?>(null) }
+    var openedWhilePreparing by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        if (!com.kingzcheung.xime.BuildConfig.ELDER) {
+            SetupWizardPagerContent(
+                status = status,
+                onEnable = onEnable,
+                onSchemas = onSchemas,
+                onRetry = onRetry,
+                onSwitch = onSwitch,
+                onFinish = onFinish,
+                pickerFallbackHint = pickerFallbackHint,
+                onOpenImeSettings = onOpenImeSettings,
+                onOpenHighlights = { page ->
+                    openedWhilePreparing = status.preparing
+                    openedHighlightPage = page
+                },
+                progress = progress,
+                stepElapsedMs = stepElapsedMs,
+                stall = stall,
+                onExportLog = onExportLog,
+                onRestart = onRestart,
+                showSkipDetection = showSkipDetection,
+                onSkipDetection = onSkipDetection,
+                showMigration = showMigration,
+            )
+        } else {
+            ElderSetupWizardContent(
+                status = status,
+                onEnable = onEnable,
+                onSchemas = onSchemas,
+                onRetry = onRetry,
+                onSwitch = onSwitch,
+                onFinish = onFinish,
+                pickerFallbackHint = pickerFallbackHint,
+                onOpenImeSettings = onOpenImeSettings,
+                progress = progress,
+                stepElapsedMs = stepElapsedMs,
+                stall = stall,
+                onExportLog = onExportLog,
+                onRestart = onRestart,
+                showSkipDetection = showSkipDetection,
+                onSkipDetection = onSkipDetection,
+                showMigration = showMigration,
+            )
+        }
+        openedHighlightPage?.let { page ->
+            val closeOverlay = {
+                openedHighlightPage = null
+                openedWhilePreparing = false
+            }
+            BackHandler(onBack = closeOverlay)
+            FeatureHighlightsScreen(
+                onBack = closeOverlay,
+                onNavigateToRoute = null,
+                initialPage = page,
+                finishLabel = "返回向导",
+                readinessBanner = if (openedWhilePreparing && status.ready) "词库已就绪，点此返回继续设置" else null,
+                onReadinessClick = closeOverlay,
+                showTrialButton = status.complete,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ElderSetupWizardContent(
+    status: SetupStatus,
+    onEnable: () -> Unit,
+    onSchemas: () -> Unit,
+    onRetry: () -> Unit,
+    onSwitch: () -> Unit,
+    onFinish: () -> Unit,
+    pickerFallbackHint: String? = null,
+    onOpenImeSettings: () -> Unit = {},
+    progress: PreparationProgress.State = PreparationProgress.State(),
+    stepElapsedMs: Long = 0L,
+    stall: PreparationStall? = null,
+    onExportLog: () -> Unit = {},
+    onRestart: () -> Unit = {},
+    showSkipDetection: Boolean = false,
+    onSkipDetection: () -> Unit = {},
+    showMigration: Boolean = false,
+) {
     Scaffold(topBar = { TopAppBar(title = { Text("设置向导") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).settingsVerticalScroll()
             .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -352,9 +439,6 @@ internal fun SetupWizardContent(
                     }
                     else -> Text(status.schemas.joinToString(" · "))
                 }
-                // 老人包不出下一页（按设备推荐配置）。
-                if (!com.kingzcheung.xime.BuildConfig.ELDER) Text("用全拼、双拼还是五笔，26 键、14 键还是九键，完成后下一页会问你。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onSchemas, enabled = !status.preparing) { Text("选择其他方案(可选)") }
             }
             SetupCard(3, "切换到 CfIME", status.imeEnabled && status.imeSelected,
@@ -393,7 +477,7 @@ internal fun SetupWizardContent(
 }
 
 @Composable
-private fun PreparationStallNotice(stall: PreparationStall, onExportLog: () -> Unit, onRestart: () -> Unit) {
+internal fun PreparationStallNotice(stall: PreparationStall, onExportLog: () -> Unit, onRestart: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val minutes = stall.seconds / 60
@@ -456,7 +540,7 @@ private fun isCyimeInstalled(context: Context): Boolean = runCatching {
  * 备份包按 zip 内部条目标识（_xime_backup/settings.json），不看包名，所以 CyIME 导出的包直接能用。
  */
 @Composable
-private fun CyimeMigrationCard() {
+internal fun CyimeMigrationCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var done by rememberSaveable { mutableStateOf(false) }

@@ -708,6 +708,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("打字统计", smart, SettingsRoutes.TypingStats, "统计 字数 打字速度 码长 纠错 按错 首选率 称号 输入统计 统计备份 统计恢复 统计丢了"),
         SettingsSearchEntry("记录打字统计", "$smart › 打字统计", SettingsRoutes.TypingStats, "统计 记录 关闭统计 停止计数 字数 隐私"),
         page("打字月报", "$smart › 打字统计", SettingsRoutes.TypingMonthlyReport, "月报 月度报告 总结 打字回顾 统计 分享长图"),
+        page("功能亮点", about, SettingsRoutes.FeatureHighlights, "亮点 特色 卖点 新手引导 快速上手 悬浮语音 手势 留白 物理键盘 蓝牙键盘 外接键盘 介绍"),
     ) +
     listOf(
         // 分区屏（第 4 单设置壳重构）：四个分区整页与分区标签；锚点与 SpatialZoneSettingsScreen 里的标题一致

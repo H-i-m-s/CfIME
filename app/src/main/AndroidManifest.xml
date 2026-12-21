@@ -41,6 +41,11 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- 数字行绑定「启动应用」：列出已安装启动器应用并读取图标（Android 11+ 包可见性）。 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
     <!-- 本应用组件统一使用全限定类名：applicationId（com.sss.cfime）与 namespace
          （com.kingzcheung.xime）不同，相对类名的解析结果取决于 AGP 版本，

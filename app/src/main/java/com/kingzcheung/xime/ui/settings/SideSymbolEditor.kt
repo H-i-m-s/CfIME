@@ -54,6 +54,7 @@ import com.kingzcheung.xime.keyboard.KeyboardInputPage
 import com.kingzcheung.xime.keyboard.commonSymbolsFor
 import com.kingzcheung.xime.keyboard.modeSlotTarget
 import com.kingzcheung.xime.settings.LetterSwipeBindings
+import com.kingzcheung.xime.settings.NumberRowBindings
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.HandwritingFrame
@@ -127,6 +128,7 @@ internal fun SideSymbolEditor(target: SideSymbolTarget, onResetReady: ((() -> Un
             edit.putString("fixed_symbols", "")
         }
         targets.forEach { edit.remove(it.prefKey) }
+        if (SideSymbolTarget.NUMBER_ROW in targets) edit.remove(NumberRowBindings.PREF_KEY)
         edit.apply()
         if (page == SideSymbolTarget.T9) {
             LetterSwipeBindings.saveT9(context, emptyMap())
@@ -202,8 +204,19 @@ internal fun SideSymbolEditor(target: SideSymbolTarget, onResetReady: ((() -> Un
             editingKey = null
             // 不去空格：「, 」后面的空格是用户要的（11-22）。全是空格也算一格（上屏空格）。
             val value = SideSymbolTarget.cellText(draft)
-            if (adding) { if (value.isNotEmpty()) save(of, list + value) }
-            else if (value != list[index]) save(of, list.toMutableList().also { it[index] = value })
+            if (adding) {
+                if (value.isNotEmpty()) {
+                    if (of == SideSymbolTarget.NUMBER_ROW) {
+                        NumberRowBindings.addSlot(context, value)
+                        lists = lists + (of to (list + value))
+                    } else save(of, list + value)
+                }
+            } else if (value != list[index]) {
+                if (of == SideSymbolTarget.NUMBER_ROW) {
+                    NumberRowBindings.updateSlot(context, index, newSlotText = value) { it }
+                    lists = lists + (of to list.toMutableList().also { it[index] = value })
+                } else save(of, list.toMutableList().also { it[index] = value })
+            }
         }
         // 框里改了字还没点「完成」就点了框外或返回：先问，不直接丢（用户 11-19）。
         var leaving by remember(editingKey, index) { mutableStateOf(false) }
@@ -220,14 +233,26 @@ internal fun SideSymbolEditor(target: SideSymbolTarget, onResetReady: ((() -> Un
                     if (!adding) Row(verticalAlignment = Alignment.CenterVertically) {
                         val vertical = of.vertical
                         MoveButton(enabled = index > 0, vertical = vertical, earlier = true) {
-                            save(of, list.toMutableList().also { it.add(index - 1, it.removeAt(index)) }); editingIndex = index - 1
+                            if (of == SideSymbolTarget.NUMBER_ROW) {
+                                NumberRowBindings.moveSlot(context, index, index - 1)
+                                lists = lists + (of to list.toMutableList().also { it.add(index - 1, it.removeAt(index)) })
+                            } else save(of, list.toMutableList().also { it.add(index - 1, it.removeAt(index)) })
+                            editingIndex = index - 1
                         }
                         MoveButton(enabled = index < list.lastIndex, vertical = vertical, earlier = false) {
-                            save(of, list.toMutableList().also { it.add(index + 1, it.removeAt(index)) }); editingIndex = index + 1
+                            if (of == SideSymbolTarget.NUMBER_ROW) {
+                                NumberRowBindings.moveSlot(context, index, index + 1)
+                                lists = lists + (of to list.toMutableList().also { it.add(index + 1, it.removeAt(index)) })
+                            } else save(of, list.toMutableList().also { it.add(index + 1, it.removeAt(index)) })
+                            editingIndex = index + 1
                         }
                         // 常用符号栏可以删空（只剩默认符号）；其他栏删空会退回默认内容，至少留一格。
                         if (canGrow) IconButton(enabled = list.size > 1 || of == SideSymbolTarget.COMMON, onClick = {
-                            save(of, list.toMutableList().also { it.removeAt(index) }); editingKey = null
+                            if (of == SideSymbolTarget.NUMBER_ROW) {
+                                NumberRowBindings.deleteSlot(context, index)
+                                lists = lists + (of to list.toMutableList().also { it.removeAt(index) })
+                            } else save(of, list.toMutableList().also { it.removeAt(index) })
+                            editingKey = null
                         }, modifier = Modifier.testTag("side-symbol-delete")) { Icon(Icons.Default.Delete, "删除这一格") }
                     }
                 }

@@ -1755,6 +1755,10 @@ fun KeyboardView(
             onCommitText = callbacks.onCommitText,
             onKeyFeedbackEffect = callbacks.onKeyFeedbackEffect,
             onCommitExactText = callbacks.onCommitExactText,
+            onToolbarAction = { id -> toolbarActionInvoker[0]?.invoke(id) },
+            onLaunchApp = { pkg, label ->
+                com.kingzcheung.xime.settings.NumberRowBindings.launchCustomApp(keyboardContext, pkg, label)
+            },
             isVoiceMode = state.isVoiceMode,
             voiceSticky = state.voiceSticky,
         ),
@@ -1769,6 +1773,8 @@ fun KeyboardView(
     var bottomLiftLeftHint by bottomLiftLeftHintState
     val bottomLiftRightHintState = remember { mutableStateOf<String?>(null) }
     var bottomLiftRightHint by bottomLiftRightHintState
+    // 数字行绑定的工具栏/插件功能要调到场景里才算得出的 quickAction：场景每帧把当前实现填进来（同 Cj toolbarActionInvoker）。
+    val toolbarActionInvoker = remember { arrayOfNulls<(String) -> Unit>(1) }
     // 界面块整块搬进 [KeyboardViewSceneContent]：引用不变的对象装一次，块里不再逐层捕获几十个局部变量。
     val scene = KeyboardViewScene(
         viewModel = viewModel,
@@ -1816,6 +1822,7 @@ fun KeyboardView(
         inlineEditingEnabled = inlineEditingEnabled,
         spaceVoiceLock = spaceVoiceLock,
         topOverhangDp = topOverhangDp,
+        toolbarActionInvoker = toolbarActionInvoker,
     )
     // 调节态的坐标宿主。Service 在“悬浮 + 调节”时把这一层扩成整个可用 IME 区域；
     // 因而这里的 (0,0) 就是卡片与调节框共同使用的唯一坐标原点。
@@ -2221,6 +2228,8 @@ private class KeyboardViewScene(
     val spaceVoiceLock: SpaceVoiceLockState,
     /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp），贴纸层按它算超界带。 */
     val topOverhangDp: Int,
+    /** 场景里算出的 toolbar / 插件按钮动作执行器，供数字行绑定调用。 */
+    val toolbarActionInvoker: Array<((String) -> Unit)?>,
 ) {
     val pageKeyboardState by pageKeyboardLayoutState
     val sessionPage by sessionPageState
@@ -2839,6 +2848,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             onClick()
         }
     }
+    toolbarActionInvoker[0] = { id -> quickAction(id)?.onClick?.invoke() }
     // 无痕只在它自己的位置（工具栏或菜单）显示开启状态，不额外插入图标。
     // 工具栏上的剪贴板按钮长按进常用语（onLongPress）；菜单里那一条仍是长按进设置页（onLongClick）。
     fun toolbarAction(id: String): ToolbarAction? = quickAction(id)?.let { action ->

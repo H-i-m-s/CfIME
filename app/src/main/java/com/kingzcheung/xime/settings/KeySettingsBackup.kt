@@ -76,6 +76,7 @@ internal object KeySettingsBackup {
         }
         FourteenKeySymbols.slotIds.forEach { put("k14_symbols_zh_$it", "s") }
         SideSymbolTarget.entries.forEach { put(it.prefKey, "s") }
+        put(NumberRowBindings.PREF_KEY, "s")
         listOf(
             "qwerty_symbol_versions",
             "qwerty_symbol_versions_en",

@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.ui.theme.KeyShapes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -48,6 +49,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.painter.Painter
@@ -564,6 +566,8 @@ private fun buildSwipeableKeyActions(
     keyOnSwipeDown: ((String) -> Unit)?,
     onFlickLongPress: (() -> Unit)?,
     longPressTimeoutMillis: Long?,
+    onDirectLongPress: (() -> Unit)?,
+    directLongPressLabel: String?,
     inputPreferences: KeyboardInputPreferences,
     view: android.view.View,
     letterTap: LetterTapCalibration?,
@@ -706,11 +710,14 @@ private fun buildSwipeableKeyActions(
         longPressMenuGrid = longPressMenuGrid,
         longPressTextMenu = longPressTextMenu,
         onLongPressSelect = onLongPressSelect,
+        onLongPress = onDirectLongPress?.takeIf { longPressItems.isNullOrEmpty() },
+        longPressBubbleText = directLongPressLabel?.takeIf { longPressItems.isNullOrEmpty() && it.isNotEmpty() },
         longPressItemKinds = longPressItemKinds.orEmpty(),
         longPressGridShape = longPressGridShape,
         longPressCellWidth = longPressCellWidth,
         onLongPressCommitText = onLongPressCommitText,
-        longPressTimeoutMillis = longPressTimeoutMillis,
+        longPressTimeoutMillis = longPressTimeoutMillis
+            ?: inputPreferences.symbolLongPressMs.takeIf { !longPressItems.isNullOrEmpty() || onDirectLongPress != null },
         bubbleTimeoutMillis = inputPreferences.scaledLongPressMs(LETTER_BUBBLE_LONG_PRESS_MS),
         onLongPressFeedback = { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) },
     ).let { rawActions ->
@@ -845,6 +852,10 @@ fun SwipeableKeyButton(
     onPress: (() -> Unit)? = null,
     onRelease: (() -> Unit)? = null,
     onLongPressSelect: ((String) -> Unit)? = null,
+    /** 直接长按触发（不弹菜单，例如数字行自定义长按动作）；仅在 [longPressItems] 为空时生效。 */
+    onDirectLongPress: (() -> Unit)? = null,
+    /** 直接长按气泡显示的文字。 */
+    directLongPressLabel: String? = null,
     longPressItems: List<String>? = null,
     /**
      * 与 [longPressItems] 平行的语义（九键：字母进拼音、自定义字符直接上屏）。
@@ -897,6 +908,10 @@ fun SwipeableKeyButton(
     isTypingKey: Boolean = letterGroup != null,
     /** 调用方指定的皮肤键 id（数字行的 `numrow_<n>` 等）；为空时按文字/字母组推断（Cj KeyButton 167）。 */
     styleKeyIdOverride: String? = null,
+    /** 居中显示的矢量图标（数字行绑定的按键功能 / 工具栏功能）。 */
+    centerVectorIcon: ImageVector? = null,
+    /** 居中显示的位图图标（数字行绑定的启动应用 / 插件按钮，保留原色）。 */
+    centerBitmapIcon: ImageBitmap? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     val customLayout = LocalCustomLayout.current
@@ -1158,6 +1173,8 @@ fun SwipeableKeyButton(
         keyOnSwipeDown = keyOnSwipeDown,
         onFlickLongPress = onFlickLongPress,
         longPressTimeoutMillis = longPressTimeoutMillis,
+        onDirectLongPress = onDirectLongPress,
+        directLongPressLabel = directLongPressLabel,
         inputPreferences = inputPreferences,
         view = view,
         letterTap = letterTap,
@@ -1445,6 +1462,8 @@ fun SwipeableKeyButton(
             currentActions = currentActions,
             swipeLeftIcon = swipeLeftIcon,
             swipeRightIcon = swipeRightIcon,
+            centerVectorIcon = centerVectorIcon,
+            centerBitmapIcon = centerBitmapIcon,
         )
     }
 }
@@ -1519,6 +1538,8 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
     currentActions: KeyGestureActions,
     swipeLeftIcon: Painter?,
     swipeRightIcon: Painter?,
+    centerVectorIcon: ImageVector?,
+    centerBitmapIcon: ImageBitmap?,
 ) {
     val density = LocalDensity.current
     val inputPreferences = LocalKeyboardInputPreferences.current
@@ -1653,7 +1674,20 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
                 }
             }
         } else {
-            if (icon != null) {
+            if (centerBitmapIcon != null) {
+                Image(
+                    bitmap = centerBitmapIcon,
+                    contentDescription = text,
+                    modifier = Modifier.size(mainIconSize).clip(RoundedCornerShape(4.dp))
+                )
+            } else if (centerVectorIcon != null) {
+                Icon(
+                    imageVector = centerVectorIcon,
+                    contentDescription = text,
+                    tint = resolvedText,
+                    modifier = Modifier.size(mainIconSize)
+                )
+            } else if (icon != null) {
                 Icon(
                     painter = icon,
                     contentDescription = text,

@@ -8,6 +8,8 @@ import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.KeyEffectPreferences
 import com.kingzcheung.xime.settings.KeyFaceLight
+import com.kingzcheung.xime.settings.NumberRowBindings
+import com.kingzcheung.xime.settings.NumberRowSlotConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -919,6 +921,30 @@ class KeyboardInputPreferencesTest {
             assertEquals(enabled, after.shortcutActionShowIcons)
             assertEquals(before, after.copy(appearance = after.appearance.copy(shortcutActionShowIcons = false)))
         }
+    }
+
+    @Test fun `number row slot configs load save clear and are watched`() {
+        assertEquals(emptyList<NumberRowSlotConfig>(), KeyboardInputPreferences().numberRowSlotConfigs)
+        assertEquals(emptyList<NumberRowSlotConfig>(), KeyboardInputPreferences.read(context).numberRowSlotConfigs)
+        assertTrue(NumberRowBindings.PREF_KEY in KeyboardInputPreferences.watchedKeys)
+
+        val configs = listOf(
+            NumberRowSlotConfig(tapAction = "text:，", upSymbol = "", showCornerHints = true),
+            NumberRowSlotConfig(tapAction = "key:undo", longPressAction = "toolbar:schema", downSymbol = "↑"),
+        )
+        val before = KeyboardInputPreferences.read(context)
+        before.copy(layout = before.layout.copy(numberRowSlotConfigs = configs)).save(context)
+        assertEquals(NumberRowBindings.encodeConfigs(configs), values[NumberRowBindings.PREF_KEY])
+        assertEquals(configs, KeyboardInputPreferences.read(context).numberRowSlotConfigs)
+
+        KeyboardInputPreferences.read(context).let { next ->
+            next.copy(layout = next.layout.copy(numberRowSlotConfigs = emptyList())).save(context)
+        }
+        assertFalse(values.containsKey(NumberRowBindings.PREF_KEY))
+        assertEquals(emptyList<NumberRowSlotConfig>(), KeyboardInputPreferences.read(context).numberRowSlotConfigs)
+
+        values[NumberRowBindings.PREF_KEY] = "not-json"
+        assertEquals(emptyList<NumberRowSlotConfig>(), KeyboardInputPreferences.read(context).numberRowSlotConfigs)
     }
 
     @Test fun `emoji display size defaults to original, persists and is bounded`() {

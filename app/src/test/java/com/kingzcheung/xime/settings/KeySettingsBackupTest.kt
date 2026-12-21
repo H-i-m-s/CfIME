@@ -885,6 +885,33 @@ class KeySettingsBackupTest {
         assertEquals("LOCAL_SECTION", prefs.getString("section_symbols_other_section_up.q", null))
     }
 
+    /** 数字行槽位配置属于按键备份白名单，按字符串整体往返；恢复默认清掉的键导入后一并带回。 */
+    @Test
+    fun t24_numberRowSlotConfigsAreOwnedAndRoundTrip() {
+        assertEquals("s", KeySettingsBackup.typeOf(NumberRowBindings.PREF_KEY))
+        val configs = listOf(
+            NumberRowSlotConfig(
+                tapAction = "text:你好",
+                tapLabel = "问候",
+                longPressAction = "key:undo",
+                upSymbol = "",
+                downSymbol = "↑",
+                showCornerHints = true,
+            ),
+            NumberRowSlotConfig(tapAction = "toolbar:schema|输入方式"),
+            NumberRowSlotConfig(),
+        )
+        NumberRowBindings.saveSlots(app, listOf("1", "@", "0"), configs)
+        val exported = KeySettingsBackup.encode(app)
+
+        NumberRowBindings.resetAll(app)
+        assertTrue(NumberRowBindings.loadSlotConfigs(app).isEmpty())
+
+        KeySettingsBackup.apply(app, KeySettingsBackup.decode(exported))
+        assertEquals(listOf("1", "@", "0"), NumberRowBindings.loadSlots(app).first)
+        assertEquals(configs, NumberRowBindings.loadSlotConfigs(app))
+    }
+
     private fun restoreZipInJvm(bytes: ByteArray): Result<Unit> =
         BackupRestoreTransaction.restore(app.filesDir, BackupManager.preferenceStore(app), bytes)
 

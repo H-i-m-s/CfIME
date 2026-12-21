@@ -339,6 +339,8 @@ data class LayoutPrefs(
     val numberRow: Boolean = false,
     /** 数字行和字母一样高（#444，默认关，见 [numberRowHeightWeight]）。 */
     val numberRowFullHeight: Boolean = false,
+    /** 数字行每个槽位的绑定：点按/长按动作、角标、显示开关；由 [com.kingzcheung.xime.settings.NumberRowBindings] 维护。 */
+    val numberRowSlotConfigs: List<com.kingzcheung.xime.settings.NumberRowSlotConfig> = emptyList(),
     /** 数字键盘 7 8 9 在上（默认 1 2 3 在上），见 [numberPadRows]、[SettingsPreferences.isNumberPadTop789]。 */
     val numberPadTop789: Boolean = false,
     /** 分体中缝比例（竖屏/横屏），null 为自动。 */
@@ -608,6 +610,7 @@ data class KeyboardInputPreferences(
     val evenMergedKeys: Boolean get() = layout.evenMergedKeys
     val numberRow: Boolean get() = layout.numberRow
     val numberRowFullHeight: Boolean get() = layout.numberRowFullHeight
+    val numberRowSlotConfigs: List<com.kingzcheung.xime.settings.NumberRowSlotConfig> get() = layout.numberRowSlotConfigs
     val numberPadTop789: Boolean get() = layout.numberPadTop789
     val splitGapPortrait: Float? get() = layout.splitGapPortrait
     val splitGapLandscape: Float? get() = layout.splitGapLandscape
@@ -1100,6 +1103,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.service.AuxCodeController.CHIP_KEY,
                 SettingsPreferences.KEY_SWIPE_UP_HINTS_ENABLED, SettingsPreferences.KEY_SWIPE_DOWN_HINTS_ENABLED,
                 *SideSymbolTarget.entries.map { it.prefKey }.toTypedArray(),
+                com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
                 BOTTOM_LIFT_CURSOR_KEY, BOTTOM_LIFT_CURSOR_LONG_PRESS_SELECT_KEY, BOTTOM_LIFT_ACTIONS_KEY,
                 BOTTOM_LIFT_LEFT_ACTION_KEY, BOTTOM_LIFT_RIGHT_ACTION_KEY,
                 BOTTOM_LIFT_SIDE_PADDING_KEY, BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY,
@@ -1312,6 +1316,7 @@ data class KeyboardInputPreferences(
                     zhuyinAligned = prefs.getBoolean(com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, false),
                     numberRow = numberRow,
                     numberRowFullHeight = SettingsPreferences.isNumberRowFullHeight(context),
+                    numberRowSlotConfigs = com.kingzcheung.xime.settings.NumberRowBindings.loadSlotConfigs(context),
                     numberPadTop789 = SettingsPreferences.isNumberPadTop789(context),
                     splitGapPortrait = SettingsPreferences.getSplitGapFraction(context, false),
                     splitGapLandscape = SettingsPreferences.getSplitGapFraction(context, true),
@@ -1569,6 +1574,10 @@ data class KeyboardInputPreferences(
         // 跟随主题（null）存成没有这个键，读回来还是 null。
         val inkColor = handwritingInkColor
         if (inkColor == null) editor.remove(HANDWRITING_INK_COLOR_KEY) else editor.putLong(HANDWRITING_INK_COLOR_KEY, inkColor)
+        // 数字行槽位配置：没有自定义时不留键，重置清键后不会被下次保存写回旧内容。
+        if (numberRowSlotConfigs.isEmpty()) editor.remove(com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY)
+        else editor.putString(com.kingzcheung.xime.settings.NumberRowBindings.PREF_KEY,
+            com.kingzcheung.xime.settings.NumberRowBindings.encodeConfigs(numberRowSlotConfigs))
         editor.apply()
     }
 
@@ -1685,6 +1694,10 @@ data class KeyboardInputActions(
     val isVoiceMode: Boolean = false,
     val voiceSticky: Boolean = false,
     val onCommitExactText: ((String) -> Unit)? = null,
+    /** 数字行绑定的工具栏 / 插件功能（按 [com.kingzcheung.xime.keyboard.ToolbarButton.id]）；走当前键盘的工具栏动作。 */
+    val onToolbarAction: ((String) -> Unit)? = null,
+    /** 数字行绑定的「启动应用」。 */
+    val onLaunchApp: ((String, String) -> Unit)? = null,
 )
 
 val LocalKeyboardInputPreferences = staticCompositionLocalOf { KeyboardInputPreferences() }

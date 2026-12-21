@@ -8,6 +8,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.settings.NumberRowAction
+import com.kingzcheung.xime.settings.NumberRowBindings
 
 /**
  * 「数字行」（设置 → 键盘布局 → 数字键盘，默认关）：26 键、14 键字母上方加一排，键和顺序在「按键符号 → 数字行」里改。
@@ -55,10 +59,28 @@ internal fun numberRowLongPressItems(
 ): List<String>? = KeyLongPressCatalog.digitMenu(key, colIndex, colCount)?.items
 
 /**
- * 数字行的一排键：点按把键上写的原样上屏（[onInput]，和字母键上角标的数字同一条路，不按序号选候选）；
- * 打着中文时先上屏高亮的候选再接数字（11-21，见 ImeTextCommit.literalSubmission）。
- * 键上不画角标（用户 11-15）；数字键长按弹出 [KeyLongPressCatalog.digitMenu]，默认居中选中上标，挪到哪格松手输入哪格，
- * 按多久和「长按输入」设的一样。上滑、下滑照旧输入 [numberRowShiftSymbol]，只是不画出来。
+ * 数字行槽位动作分发：输入字符、普通按键快捷动作、工具栏/插件功能、启动自定义应用。
+ * 全部复用当前键盘已有的执行入口（[KeyboardInputActions]），不另建一套。
+ */
+internal fun dispatchNumberRowAction(
+    action: NumberRowAction,
+    onInput: (String) -> Unit,
+    inputActions: KeyboardInputActions,
+) {
+    when (action) {
+        NumberRowAction.None -> Unit
+        is NumberRowAction.Text -> if (action.text.isNotEmpty()) onInput(action.text)
+        is NumberRowAction.KeyAction -> inputActions.onLetterSwipeAction?.invoke(action.actionId)
+        is NumberRowAction.ToolbarAction -> inputActions.onToolbarAction?.invoke(action.buttonId)
+        is NumberRowAction.LaunchApp -> inputActions.onLaunchApp?.invoke(action.packageName, action.appLabel)
+    }
+}
+
+/**
+ * 数字行的一排键：
+ * - 每格按槽位配置决定点按 / 长按动作与键面文字；没有配置时和原来一样：点按输入键上的字，长按弹数字上标/分数菜单。
+ * - 上/下角标只在打开该格的「显示此键角标」时画出（默认不画）；上下滑照旧输入符号，除非「隐藏角标时同步关闭对应滑动触发」打开且该格不显示角标。
+ * - 快捷功能显示为图标开关打开且没有自定义键面文字时，按键功能 / 工具栏功能画图标；启动应用始终按配置画应用图标。
  */
 @Composable
 internal fun NumberKeyRow(
@@ -78,36 +100,79 @@ internal fun NumberKeyRow(
     onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
 ) {
     val prefs = LocalKeyboardInputPreferences.current
+    val inputActions = LocalKeyboardInputActions.current
     val longPressMs = prefs.symbolLongPressMs
-    val hideCornerDisablesSwipe = prefs.hideCornerDisablesSwipe
+    val slotConfigs = NumberRowBindings.alignConfigs(keys.size, prefs.numberRowSlotConfigs)
     val spans = numberRowSpans(keys.size, splitAt)
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     Row(modifier.fillMaxWidth().testTag("number-row")) {
         keys.forEachIndexed { index, key ->
             if (index == splitAt) SplitGapSpacer(NUMBER_ROW_SPLIT_ROW, splitGap)
-            // 数字行单键皮肤 id 与单键宽倍率（Cj NumberRow 84、102、144、150）。
             val numStyleId = com.kingzcheung.xime.settings.KeyCustomStyleConfig.numberRowKeyId(index, key)
-            val shift = numberRowShiftSymbol(key)
-            // 数字行本来就不画角标（用户 11-15）：开了「隐藏角标时同步关闭对应滑动触发」后上下滑也停用，点按和长按菜单不受影响。
-            val commitShift: ((String) -> Unit)? = if (hideCornerDisablesSwipe) null else shift?.let { symbol -> { _: String -> onInput(symbol) } }
-            val menu = KeyLongPressCatalog.digitMenu(key, index, keys.size)
+            val slotCfg = slotConfigs[index]
+            val tapAction = NumberRowBindings.resolvedTapAction(key, slotCfg)
+            val displayLabel = NumberRowBindings.resolvedTapDisplayLabel(key, slotCfg)
+            val longPressAction = NumberRowBindings.resolvedLongPressAction(slotCfg)
+            val hasLongPress = longPressAction != NumberRowAction.None
+            val longPressBubble = if (hasLongPress) NumberRowBindings.compactKeycapLabel(longPressAction, "") else null
+            val showCorners = slotCfg.showCornerHints
+            val disableHiddenCorners = prefs.hideCornerDisablesSwipe && !showCorners
+            val activeUpSymbol = NumberRowBindings.resolvedUpSymbol(key, slotCfg)
+                .takeIf { it.isNotEmpty() }?.takeUnless { disableHiddenCorners }
+            val activeDownSymbol = NumberRowBindings.resolvedDownSymbol(key, slotCfg)
+                .takeIf { it.isNotEmpty() }?.takeUnless { disableHiddenCorners }
+            val labelFontSize = when {
+                displayLabel.length >= 3 -> 11.sp
+                displayLabel.length == 2 -> 13.sp
+                else -> TextUnit.Unspecified
+            }
+            val hasCustomLabel = !slotCfg.tapLabel.isNullOrBlank()
+            val allowIcon = prefs.shortcutActionShowIcons && !hasCustomLabel
+            val centerVectorIcon = when (tapAction) {
+                is NumberRowAction.KeyAction -> if (allowIcon) ShortcutActionIcons.keyActionIcon(tapAction.actionId) else null
+                is NumberRowAction.ToolbarAction -> if (allowIcon) ShortcutActionIcons.toolbarActionIcon(tapAction.buttonId) else null
+                else -> null
+            }
+            val appBitmap = rememberAppIconBitmap(
+                (tapAction as? NumberRowAction.LaunchApp)?.packageName?.takeIf { !hasCustomLabel },
+            )
+            val pluginBitmap = rememberPluginToolbarIconBitmap(
+                (tapAction as? NumberRowAction.ToolbarAction)?.buttonId?.takeIf { allowIcon && centerVectorIcon == null },
+            )
+            val centerBitmapIcon = when (tapAction) {
+                is NumberRowAction.LaunchApp -> appBitmap
+                is NumberRowAction.ToolbarAction -> pluginBitmap
+                else -> null
+            }
+            val menu = if (hasLongPress) null else KeyLongPressCatalog.digitMenu(key, index, keys.size)
             SwipeableKeyButton(
-                text = key,
+                text = displayLabel,
                 isTypingKey = key.singleOrNull()?.isDigit() == true,
-                onClick = { onInput(key) },
-                onSwipe = commitShift,
-                onSwipeDown = commitShift,
-                // 右上角小字标长按默认出的上标（他 12-14 数字行设计「看得见」）；跟「上方角标提示」开关走。
+                onClick = { dispatchNumberRowAction(tapAction, onInput, inputActions) },
+                swipeText = activeUpSymbol.takeIf { showCorners },
+                swipeDownKeyLabel = activeDownSymbol.takeIf { showCorners },
+                swipeUpKeyLabel = activeUpSymbol.takeIf { showCorners },
+                onSwipe = activeUpSymbol?.let { symbol -> { _: String -> onInput(symbol) } },
+                onSwipeDown = activeDownSymbol?.let { symbol -> { _: String -> onInput(symbol) } },
+                followSymbolSwipeDirection = true,
                 badgeText = menu?.anchor,
-                longPressItems = menu?.items,
-                longPressCenterItems = menu?.centerItems.orEmpty(),
+                longPressItems = if (hasLongPress) emptyList() else menu?.items,
+                longPressCenterItems = if (hasLongPress) emptyList() else menu?.centerItems.orEmpty(),
                 longPressFixedOrder = true,
                 longPressMenuFirst = menu != null,
-                onLongPressSelect = onInput,
+                onLongPressSelect = if (hasLongPress) null else onInput,
+                onDirectLongPress = if (hasLongPress) {
+                    { dispatchNumberRowAction(longPressAction, onInput, inputActions) }
+                } else null,
+                directLongPressLabel = longPressBubble,
                 longPressTimeoutMillis = longPressMs,
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor,
                 textColor = keyTextColor,
+                fontSize = labelFontSize,
+                iconSizeDp = 18f,
+                centerVectorIcon = centerVectorIcon,
+                centerBitmapIcon = centerBitmapIcon,
                 modifier = Modifier.weight((spans[index] * customStyle.widthScaleFor(numStyleId)).coerceAtLeast(0.35f)).testTag("number-row-key:$index"),
                 onPress = { onKeyPressDown?.invoke(key) },
                 onRelease = { onKeyRelease?.invoke(key) },

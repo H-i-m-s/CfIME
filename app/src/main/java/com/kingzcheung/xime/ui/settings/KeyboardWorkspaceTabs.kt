@@ -101,7 +101,7 @@ import kotlin.math.roundToInt
  * - 方案自带扩展布局页签（Cj SectionLayoutStudioTab）已迁入，差异见该函数上方注释；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
- * - Cf 没有数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - 数字行槽位绑定（NumberRowBindings）已迁入：数字行单键面板与预览都按槽位配置显示；
  * - 中英文 26 键角标同步已迁入：英文 26 键可跟随中文角标（自动转半角），并可按当前 variant 一键同步；
  * - 底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation / saveBottomPunctuation）已迁入，
  *   四个字母布局页签的逗号/句号分支共用 BottomPunctuationKeyEditorPanel；
@@ -436,7 +436,10 @@ internal fun QwertyStudioTab(
         if (inputSettings.numberRow) {
             StudioNumberRowPreview(
                 keys = inputSettings.numberRowKeys(),
+                slotConfigs = inputSettings.numberRowSlotConfigs,
                 selectedIndex = if (activeFn == KeyFunctionTarget.NUMBER_ROW) selectedNumRowIndex else null,
+                shortcutActionShowIcons = inputSettings.shortcutActionShowIcons,
+                cornerHintOpacity = inputSettings.cornerHintOpacity,
                 customStyle = customStyle,
                 isDark = isDark,
                 onKeyClick = { idx, styleId, label ->
@@ -640,6 +643,18 @@ internal fun QwertyStudioTab(
         StudioPanelCard(
             title = activeFnTitle,
             scope = "功能键行为与单键外观",
+            headerActions = if (activeFn == KeyFunctionTarget.NUMBER_ROW) ({
+                NumberRowHeaderActions(
+                    context = context,
+                    slotIndex = selectedNumRowIndex,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndex = newIdx
+                        selectedNumRowId = newStyleId
+                        selectedNumRowLabel = newLabel
+                    },
+                )
+            }) else null,
         ) {
             if (activeStyleKeyId != null) {
                 ScrollableRowWithHint {
@@ -678,10 +693,15 @@ internal fun QwertyStudioTab(
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
-                KeyFunctionTarget.NUMBER_ROW -> StudioJumpLinkRow(
-                    title = "数字行按键内容",
-                    subtitle = "数字行的按键顺序与快捷功能在「$KEY_EDITOR_TITLE」里编辑",
-                    onClick = { openKeyEditor(context) },
+                KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
+                    context = context,
+                    slotIndex = selectedNumRowIndex,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndex = newIdx
+                        selectedNumRowId = newStyleId
+                        selectedNumRowLabel = newLabel
+                    },
                 )
                 KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(context, isLeft = true, customStyle = customStyle)
                 KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
@@ -1804,7 +1824,10 @@ internal fun FourteenStudioTab(
         if (inputSettings.numberRow) {
             StudioNumberRowPreview(
                 keys = inputSettings.numberRowKeys(),
+                slotConfigs = inputSettings.numberRowSlotConfigs,
                 selectedIndex = if (activeFn == KeyFunctionTarget.NUMBER_ROW) selectedNumRowIndex14 else null,
+                shortcutActionShowIcons = inputSettings.shortcutActionShowIcons,
+                cornerHintOpacity = inputSettings.cornerHintOpacity,
                 customStyle = customStyle,
                 isDark = isDark,
                 onKeyClick = { idx, styleId, label ->
@@ -2034,6 +2057,18 @@ internal fun FourteenStudioTab(
         StudioPanelCard(
             title = activeFnTitle14,
             scope = "14 键功能键行为与单键外观",
+            headerActions = if (activeFn == KeyFunctionTarget.NUMBER_ROW) ({
+                NumberRowHeaderActions(
+                    context = context,
+                    slotIndex = selectedNumRowIndex14,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndex14 = newIdx
+                        selectedNumRowId14 = newStyleId
+                        selectedNumRowLabel14 = newLabel
+                    },
+                )
+            }) else null,
         ) {
             if (activeStyleKeyId != null) {
                 ScrollableRowWithHint {
@@ -2063,10 +2098,15 @@ internal fun FourteenStudioTab(
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
-                KeyFunctionTarget.NUMBER_ROW -> StudioJumpLinkRow(
-                    title = "数字行按键内容",
-                    subtitle = "数字行的按键顺序与快捷功能在「$KEY_EDITOR_TITLE」里编辑",
-                    onClick = { openKeyEditor(context) },
+                KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
+                    context = context,
+                    slotIndex = selectedNumRowIndex14,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndex14 = newIdx
+                        selectedNumRowId14 = newStyleId
+                        selectedNumRowLabel14 = newLabel
+                    },
                 )
                 KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(
                     context = context,
@@ -2827,7 +2867,10 @@ internal fun CustomLayoutStudioTab(
         if (inputSettings.numberRow) {
             StudioNumberRowPreview(
                 keys = inputSettings.numberRowKeys(),
+                slotConfigs = inputSettings.numberRowSlotConfigs,
                 selectedIndex = if (activeFn == KeyFunctionTarget.NUMBER_ROW) selectedNumRowIndexCustom else null,
+                shortcutActionShowIcons = inputSettings.shortcutActionShowIcons,
+                cornerHintOpacity = inputSettings.cornerHintOpacity,
                 customStyle = customStyle,
                 isDark = isDark,
                 onKeyClick = { idx, styleId, label ->
@@ -3117,6 +3160,18 @@ internal fun CustomLayoutStudioTab(
         StudioPanelCard(
             title = activeFnTitleCustom,
             scope = "自定义布局功能键行为、隐藏与单键外观",
+            headerActions = if (activeFn == KeyFunctionTarget.NUMBER_ROW) ({
+                NumberRowHeaderActions(
+                    context = context,
+                    slotIndex = selectedNumRowIndexCustom,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndexCustom = newIdx
+                        selectedNumRowIdCustom = newStyleId
+                        selectedNumRowLabelCustom = newLabel
+                    },
+                )
+            }) else null,
         ) {
             if (activeFnStyleId != null) {
                 ScrollableRowWithHint {
@@ -3146,10 +3201,15 @@ internal fun CustomLayoutStudioTab(
                 KeyFunctionTarget.LANGUAGE -> LanguageKeyPanel(context, inputSettings, customStyle)
                 KeyFunctionTarget.SPACE -> SpaceKeyPanel(context, inputSettings)
                 KeyFunctionTarget.ENTER -> EnterKeyPanel(context, tick)
-                KeyFunctionTarget.NUMBER_ROW -> StudioJumpLinkRow(
-                    title = "数字行按键内容",
-                    subtitle = "数字行的按键顺序与快捷功能在「$KEY_EDITOR_TITLE」里编辑",
-                    onClick = { openKeyEditor(context) },
+                KeyFunctionTarget.NUMBER_ROW -> NumberRowSingleKeyPanel(
+                    context = context,
+                    slotIndex = selectedNumRowIndexCustom,
+                    inputSettings = inputSettings,
+                    onSelectionChange = { newIdx, newStyleId, newLabel ->
+                        selectedNumRowIndexCustom = newIdx
+                        selectedNumRowIdCustom = newStyleId
+                        selectedNumRowLabelCustom = newLabel
+                    },
                 )
                 KeyFunctionTarget.ROW2_LEFT_GAP, KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(
                     context = context,

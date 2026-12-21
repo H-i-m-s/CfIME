@@ -70,16 +70,21 @@ import com.kingzcheung.xime.settings.CustomKeySoundSlot
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeySkinOverride
+import com.kingzcheung.xime.settings.NumberRowAction
+import com.kingzcheung.xime.settings.NumberRowBindings
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
+import com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
+import com.kingzcheung.xime.ui.keyboard.rememberAppIconBitmap
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.rememberPluginToolbarIconBitmap
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
 import com.kingzcheung.xime.ui.keyboard.spacePunctuationKeys
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -93,7 +98,7 @@ import kotlin.math.roundToInt
  * 摘自 Cj KeyboardVisualStudioScreen.kt（每个函数注释里标 Cj 行号）。公共件（StudioPanelCard / StudioSwitchRow /
  * StudioSliderRow / StudioJumpLinkRow / SettingsChoiceChip / ScrollableRowWithHint）用同包 StudioComponents.kt。
  * 与 Cj 的差异：
- * - 数字行预览去掉 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig），按固定键列表渲染；
+ * - 数字行预览已接入槽位绑定（NumberRowBindings / NumberRowSlotConfig），与真键盘同样显示点按标签、图标与显示的角标；
  * - 底排预览与已隐藏底排键条读取当前作用域（由页面 [english] 决定中/英文）的底排标点覆盖，与真键盘一致；
  * - Cf 没有 languageKeyOnLeft，语言键固定画在空格之后、回车之前（与 Cf 真实底排一致）；
  * - 功能键面板里 Cf 偏好层没有的项（Ctrl 快捷动作、删除键与回车键滑动动作可选表、语言键位置）跳过并注明。
@@ -2445,23 +2450,51 @@ internal fun EnterKeyPanel(context: Context, tick: Int) {
     // Cj 的 KeyCtrlActionPicker("enter") 依赖 ctrlBindings 数据层，Cf 没有，不搬。
 }
 /**
- * 数字行预览（Cj :6668-6745 的 Cf 版）：Cf 的数字行键内容由旧按键编辑器（SideSymbolTarget.NUMBER_ROW）维护，
- * 没有 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig）与快捷动作图标（ShortcutActionIcons），
- * 这里按固定键列表渲染，只保留点选与样式键 id。
+ * 数字行预览（Cj :6668-6745 的 Cf 版）：按槽位配置显示解析后的点按标签、图标（与真键盘同一规则），
+ * 以及打开「显示此键角标」时的上下角标；键列表本身由按键编辑器（SideSymbolTarget.NUMBER_ROW）维护。
  */
 @Composable
 internal fun StudioNumberRowPreview(
     keys: List<String>,
+    slotConfigs: List<com.kingzcheung.xime.settings.NumberRowSlotConfig>,
     selectedIndex: Int?,
+    shortcutActionShowIcons: Boolean,
+    cornerHintOpacity: Float,
     customStyle: KeyCustomStyleConfig,
     isDark: Boolean,
     onKeyClick: (index: Int, styleId: String, label: String) -> Unit,
 ) {
+    val aligned = NumberRowBindings.alignConfigs(keys.size, slotConfigs)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         keys.forEachIndexed { idx, slotText ->
+            val cfg = aligned[idx]
             val styleId = KeyCustomStyleConfig.numberRowKeyId(idx, slotText)
+            val tapAction = NumberRowBindings.resolvedTapAction(slotText, cfg)
+            val displayLabel = NumberRowBindings.resolvedTapDisplayLabel(slotText, cfg)
+            val hasCustomLabel = !cfg.tapLabel.isNullOrBlank()
+            val allowIcon = shortcutActionShowIcons && !hasCustomLabel
+            val centerVectorIcon = when (tapAction) {
+                is NumberRowAction.KeyAction -> if (allowIcon) ShortcutActionIcons.keyActionIcon(tapAction.actionId) else null
+                is NumberRowAction.ToolbarAction -> if (allowIcon) ShortcutActionIcons.toolbarActionIcon(tapAction.buttonId) else null
+                else -> null
+            }
+            val appBmp = rememberAppIconBitmap(
+                (tapAction as? NumberRowAction.LaunchApp)?.packageName?.takeIf { !hasCustomLabel },
+            )
+            val pluginBmp = rememberPluginToolbarIconBitmap(
+                (tapAction as? NumberRowAction.ToolbarAction)?.buttonId?.takeIf { allowIcon && centerVectorIcon == null },
+            )
+            val centerBitmapIcon = when (tapAction) {
+                is NumberRowAction.LaunchApp -> appBmp
+                is NumberRowAction.ToolbarAction -> pluginBmp
+                else -> null
+            }
+            val upHint = NumberRowBindings.resolvedUpSymbol(slotText, cfg)
+                .takeIf { cfg.showCornerHints && it.isNotEmpty() }
+            val downHint = NumberRowBindings.resolvedDownSymbol(slotText, cfg)
+                .takeIf { cfg.showCornerHints && it.isNotEmpty() }
             StudioKeyCap(
-                label = slotText.ifEmpty { "·" },
+                label = displayLabel.ifEmpty { "·" },
                 weight = 1f * customStyle.widthScaleFor(styleId),
                 selected = selectedIndex == idx,
                 special = false,
@@ -2469,7 +2502,12 @@ internal fun StudioNumberRowPreview(
                 customStyle = customStyle,
                 styleKeyId = styleId,
                 isDark = isDark,
-            ) { onKeyClick(idx, styleId, slotText) }
+                upHint = upHint,
+                downHint = downHint,
+                cornerHintOpacity = cornerHintOpacity,
+                centerVectorIcon = centerVectorIcon,
+                centerBitmapIcon = centerBitmapIcon,
+            ) { onKeyClick(idx, styleId, displayLabel) }
         }
     }
 }

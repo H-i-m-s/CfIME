@@ -5815,3 +5815,49 @@ Emoji 显示大小	Emoji display size
 已将中文角标同步到英文（自动转半角）	Synced Chinese corner hints to English (auto half-width)
 已将中文角标原样同步到英文	Copied Chinese corner hints to English as-is
 同步失败：{0}	Sync failed: {0}
+# 数字行槽位绑定
+无	None
+输入字符	Type text
+按键功能	Key action
+工具栏功能	Toolbar action
+启动应用	Launch app
+数字行按键动作	Number row key actions
+数字行槽位	Number row slot
+恢复数字行默认设置	Restore default number row
+将恢复为 1 到 0 共 10 个按键，并清空所有数字行自定义点按、长按和角标设置。	Restores keys 1 to 0 (10 keys) and clears all custom tap, long-press and corner-hint settings for the number row.
+点按功能	Tap action
+可输入字符，或绑定按键功能、工具栏功能、启动手机应用	Type text, or bind a key action, toolbar action, or launch an app
+自定义键面文字（留空显示应用图标，填字则显示文字）	Custom key label (leave blank to show the app icon, or type text)
+自定义键面文字（留空显示图标，填字则显示文字）	Custom key label (leave blank to show the icon, or type text)
+自定义键面文字（选填，留空显示「{0}」）	Custom key label (optional; leave blank to show “{0}”)
+清除自定义键面文字	Clear custom key label
+长按功能	Long-press action
+长按此键直接触发所选功能（默认无，保留数字长按上标与分数菜单）	Trigger the selected action on long press (default None; keeps the digit's long-press hint and fraction menu)
+上下角标（仅符号）	Top/bottom hints (symbols only)
+显示此键角标	Show this key's hints
+开启后在键面上绘制上下角标（默认关闭，关闭时仍可上下盲滑输入）	Draw top and bottom hints on the key (off by default; you can still swipe up/down blindly when off)
+已隐藏，上下滑停用	Hidden; up/down swipe disabled
+已隐藏，可盲滑	Hidden; blind swipe still works
+上方角标（{0}）	Top hint ({0})
+清空上方角标	Clear top hint
+下方角标（{0}）	Bottom hint ({0})
+清空下方角标	Clear bottom hint
+点按输入的字符或短语	Text or phrase typed on tap
+长按输入的字符或短语	Text or phrase typed on long press
+尚未选择应用	No app selected
+选择应用	Choose app
+更换应用	Change app
+选择要启动的应用	Choose an app to launch
+搜索应用名称或包名	Search app name or package
+未找到可启动的应用	No launchable app found
+未找到应用「{0}」，可能已卸载	App “{0}” not found; it may have been uninstalled
+无法启动应用「{0}」	Couldn't launch app “{0}”
+方式	Mode
+调节	Adjust
+浮音	Voice pad
+拼字	Radical
+声振	Sound
+明暗	Light/dark
+全半	Full/half
+滑选	Swipe pick
+圆盘	Flick pad

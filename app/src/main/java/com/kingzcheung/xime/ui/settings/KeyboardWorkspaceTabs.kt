@@ -101,8 +101,9 @@ import kotlin.math.roundToInt
  * - 方案自带扩展布局页签（Cj SectionLayoutStudioTab）已迁入，差异见该函数上方注释；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
- * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation）、中英文角标同步、
- *   数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - Cf 没有中英文角标同步、数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - 底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation / saveBottomPunctuation）已迁入，
+ *   四个字母布局页签的逗号/句号分支共用 BottomPunctuationKeyEditorPanel；
  * - Cf 没有 languageKeyOnLeft：语言键固定画在空格之后、回车之前；
  * - Cf 的 KeyboardInputPreferences 没有 update()：统一走 KeyboardWorkspaceParts.kt 的 updateInputPreferences；
  * - 九键 / 14 键的「拂动选字母」「九键滑行」「双字母左右滑」按 Cf 的键上手势（KeySlide）读写，
@@ -245,7 +246,7 @@ internal fun QwertyStudioTab(
             "隐藏「语言键」" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.LANGUAGE.name; keySubTab = 0
             }
-            "空格左侧逗号键" in keys || "隐藏「，」逗号键" in keys || "空格两侧的标点" in keys -> {
+            "空格左侧逗号键" in keys || "隐藏「，」逗号键" in keys || "空格两侧的标点" in keys || "底排标点" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.COMMA.name; keySubTab = 0
             }
             "空格右侧句号键" in keys || "隐藏「。」句号键" in keys -> {
@@ -304,6 +305,10 @@ internal fun QwertyStudioTab(
     }
     var followOverrides by remember(english, variant, syncRev) {
         mutableStateOf(QwertySwipeSymbols.loadFollows(context, english, variant))
+    }
+    val bottomPunctScope = if (english) QwertySwipeSymbols.BottomPunctuationScope.EN else QwertySwipeSymbols.BottomPunctuationScope.ZH
+    var bottomPunctOverrides by remember(english, tick) {
+        mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, bottomPunctScope))
     }
     var statusMsg by remember { mutableStateOf("") }
     val persistMutex = remember { Mutex() }
@@ -590,6 +595,7 @@ internal fun QwertyStudioTab(
             inputSettings = inputSettings,
             isDark = isDark,
             english = english,
+            bottomPunctOverrides = bottomPunctOverrides,
             showUpHints = hintsUp,
             showDownHints = hintsDown,
             onSelectFn = { keyId, target ->
@@ -603,6 +609,7 @@ internal fun QwertyStudioTab(
         activeFn = activeFn,
         customStyle = customStyle,
         english = english,
+        bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
             paintOrSelect(keyId) { selectedLetter = null; selectedFn = target.name }
         },
@@ -681,8 +688,15 @@ internal fun QwertyStudioTab(
                         label = if (isComma) "底排逗号" else "底排句号",
                         customStyle = customStyle,
                     )
-                    // TODO(迁移第6A后续): Cj 的底排标点字符与上下滑覆盖（QwertySwipeSymbols.loadBottomPunctuation /
-                    // saveBottomPunctuation）Cf 没有，这里只留隐藏开关；字符内容在「$KEY_EDITOR_TITLE」里调整。
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = bottomPunctScope,
+                        inputSettings = inputSettings,
+                        onOverridesSaved = { savedScope, values ->
+                            if (savedScope == bottomPunctScope) bottomPunctOverrides = values
+                        },
+                    )
                 }
                 else -> Unit
             }
@@ -1586,12 +1600,20 @@ internal fun FourteenStudioTab(
     var selectedKey by rememberSaveable { mutableStateOf<String?>("qw") }
     var selectedFn by rememberSaveable { mutableStateOf<String?>(null) }
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
+    var bottomPunctOverrides by remember(tick) {
+        mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH))
+    }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
         when {
             "第二排两侧留白" in keys -> {
                 selectedKey = null
                 selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                keySubTab = 0
+            }
+            "底排标点" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.COMMA.name
                 keySubTab = 0
             }
             "单键音效" in keys -> {
@@ -1880,6 +1902,7 @@ internal fun FourteenStudioTab(
             inputSettings = inputSettings,
             isDark = isDark,
             english = false,
+            bottomPunctOverrides = bottomPunctOverrides,
             showUpHints = true,
             showDownHints = true,
             onSelectFn = { keyId, target ->
@@ -1893,6 +1916,7 @@ internal fun FourteenStudioTab(
         activeFn = activeFn,
         customStyle = customStyle,
         english = false,
+        bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
             paintOrSelect14(keyId) { selectedKey = null; selectedFn = target.name; statusMsg = "" }
         },
@@ -1983,7 +2007,15 @@ internal fun FourteenStudioTab(
                         label = if (isComma) "底排逗号" else "底排句号",
                         customStyle = customStyle,
                     )
-                    // TODO(迁移第6A后续): Cj 的底排标点字符与上下滑覆盖 Cf 没有，这里只留隐藏开关。
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                        inputSettings = inputSettings,
+                        onOverridesSaved = { savedScope, values ->
+                            if (savedScope == QwertySwipeSymbols.BottomPunctuationScope.ZH) bottomPunctOverrides = values
+                        },
+                    )
                 }
                 else -> Unit
             }
@@ -2073,7 +2105,6 @@ internal fun FourteenStudioTab(
  * 方案自带 / 导入扩展布局的按键编辑页签（Cj V2.3 KeyboardVisualStudioScreen.kt:3591-4002）。
  * 每个 section 独立作用域（[KeyCustomStyleConfig.sectionScope]），不与 26 键串色或串滑动动作。
  * 与 Cj 的差异：
- * - Cf 没有底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation），底排预览与隐藏键条不传该参数；
  * - Cf 没有 symbolKeyCtrlEnabled / numberKeyCtrlEnabled，符号键 / 数字键的「按住当 Ctrl」开关不搬；
  * - Shift 分支用 Cf 的 [ShiftKeyPanel]；删除键与逗号 / 句号分支用 Cf 的偏好层字段经 [updateInputPreferences] 写回。
  */
@@ -2102,9 +2133,17 @@ internal fun SectionLayoutStudioTab(
     var selectedFn by rememberSaveable(layout.section) { mutableStateOf<String?>(null) }
     var keySubTab by rememberSaveable(layout.section) { mutableIntStateOf(0) }
     var statusMsg by remember(layout.section) { mutableStateOf("") }
+    var bottomPunctOverrides by remember(tick) {
+        mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH))
+    }
     val reverseSwipe = inputSettings.reverseSymbolSwipe
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
+        if ("底排标点" in keys) {
+            selectedKey = null
+            selectedFn = KeyFunctionTarget.COMMA.name
+            keySubTab = 0
+        }
         if ("快捷功能显示为图标" in keys) {
             selectedFn = null
             if (selectedKey == null) selectedKey = sectionKeys.firstOrNull()
@@ -2301,6 +2340,7 @@ internal fun SectionLayoutStudioTab(
                 inputSettings = inputSettings,
                 isDark = isDark,
                 english = false,
+                bottomPunctOverrides = bottomPunctOverrides,
                 showUpHints = false,
                 showDownHints = false,
                 onSelectFn = { keyId, target ->
@@ -2314,6 +2354,7 @@ internal fun SectionLayoutStudioTab(
             activeFn = activeFn,
             customStyle = customStyle,
             english = false,
+            bottomPunctOverrides = bottomPunctOverrides,
             onSelectFn = { keyId, target ->
                 paintOrSelectSec(keyId) { selectedKey = null; selectedFn = target.name; statusMsg = "" }
             },
@@ -2365,7 +2406,15 @@ internal fun SectionLayoutStudioTab(
                             label = if (isComma) "底排逗号" else "底排句号",
                             customStyle = customStyle,
                         )
-                        // TODO(迁移第6A后续): Cj 的底排标点字符与上下滑覆盖 Cf 没有，这里只留隐藏开关。
+                        BottomPunctuationKeyEditorPanel(
+                            context = context,
+                            isComma = isComma,
+                            defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                            inputSettings = inputSettings,
+                            onOverridesSaved = { savedScope, values ->
+                                if (savedScope == QwertySwipeSymbols.BottomPunctuationScope.ZH) bottomPunctOverrides = values
+                            },
+                        )
                     }
                     else -> {
                         // Cj 的 SYMBOL / NUMBER 分支是「按住当 Ctrl 快捷键」开关（symbolKeyCtrlEnabled / numberKeyCtrlEnabled），Cf 没有，不搬。
@@ -2504,6 +2553,11 @@ internal fun CustomLayoutStudioTab(
                 selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
                 fnSubTab = 0
             }
+            "底排标点" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.COMMA.name
+                fnSubTab = 0
+            }
             "单键音效" in keys -> {
                 if (selectedFn != null) {
                     fnSubTab = 3
@@ -2531,6 +2585,9 @@ internal fun CustomLayoutStudioTab(
     }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
+    var bottomPunctOverrides by remember(tick) {
+        mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH))
+    }
     var swipes by remember(tick) {
         mutableStateOf(LetterSwipeBindings.load(context, english = false, scope = KeyCustomStyleConfig.SCOPE_CUSTOM))
     }
@@ -2919,6 +2976,7 @@ internal fun CustomLayoutStudioTab(
             inputSettings = inputSettings,
             isDark = isDark,
             english = false,
+            bottomPunctOverrides = bottomPunctOverrides,
             showUpHints = true,
             showDownHints = true,
             onSelectFn = { keyId, target ->
@@ -2932,6 +2990,7 @@ internal fun CustomLayoutStudioTab(
         activeFn = activeFn,
         customStyle = customStyle,
         english = false,
+        bottomPunctOverrides = bottomPunctOverrides,
         onSelectFn = { keyId, target ->
             paintOrSelectCustom(keyId) { selectedKey = null; selectedFn = target.name; swapSourceKey = null; msg = "" }
         },
@@ -3025,7 +3084,15 @@ internal fun CustomLayoutStudioTab(
                         label = if (isComma) "底排逗号" else "底排句号",
                         customStyle = customStyle,
                     )
-                    // TODO(迁移第6A后续): Cj 的底排标点字符与上下滑覆盖 Cf 没有，这里只留隐藏开关。
+                    BottomPunctuationKeyEditorPanel(
+                        context = context,
+                        isComma = isComma,
+                        defaultScope = QwertySwipeSymbols.BottomPunctuationScope.ZH,
+                        inputSettings = inputSettings,
+                        onOverridesSaved = { savedScope, values ->
+                            if (savedScope == QwertySwipeSymbols.BottomPunctuationScope.ZH) bottomPunctOverrides = values
+                        },
+                    )
                 }
                 else -> Unit
             }

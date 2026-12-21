@@ -1084,6 +1084,10 @@ object KeysConfigHelper {
     private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
     /** 方案自带 / 外部导入合并键 section（乱序17键、17/18键等）各自的角标修改。 */
     private var symbolOverridesSection: Map<String, Map<String, String>> = emptyMap()
+    /** 底排标点（逗号/句号）自定义，三个作用域各自一份；键形如 tap.comma/up.period，空串是显式关闭。 */
+    private var bottomPunctuationZh: Map<String, String> = emptyMap()
+    private var bottomPunctuationEn: Map<String, String> = emptyMap()
+    private var bottomPunctuationJa: Map<String, String> = emptyMap()
 
     private fun loadXimeConfig(context: Context) {
         try {
@@ -1119,6 +1123,9 @@ object KeysConfigHelper {
             longPressBubbleDroppedEn = LongPressBubbleSymbols.loadDroppedActions(context, true)
             symbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
+            bottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH)
+            bottomPunctuationEn = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.EN)
+            bottomPunctuationJa = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.JA)
             // 键盘手势（从原始 YAML 手动解析）
             val parsed = parseKeyboardFromAssets(context)
             _keyGestureConfigZhBase = parsed?.first ?: emptyMap()
@@ -2042,6 +2049,19 @@ object KeysConfigHelper {
     /** 获取笔画键手势配置（xime.yaml keyboard.stroke.keys，custom 键级覆盖）。
      *  键 id 为键面标签：一、丨、丿、丶、乛、*、分词、，、。 */
     fun getStrokeKeyGesture(key: String): KeyGestureConfig? = _strokeGestureConfigs[key]
+
+    /**
+     * 底排标点（[key] 为 comma/period）在 [english] / [japanese] 作用域里的三个槽位：
+     * 依次是点按、上方滑动、下方滑动。null = 未覆盖（走默认），空串 = 显式关闭/清空。
+     */
+    internal fun bottomPunctuationValues(key: String, english: Boolean, japanese: Boolean = false): Triple<String?, String?, String?> {
+        val map = when {
+            english -> bottomPunctuationEn
+            japanese -> bottomPunctuationJa
+            else -> bottomPunctuationZh
+        }
+        return Triple(map["tap.$key"], map["up.$key"], map["down.$key"])
+    }
 
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,
         variant: CornerVariant = cornerVariant): Map<String, String> {

@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream
 /**
  * 自定义按键独立备份与快照恢复：
  * - 覆盖中英文 26 键全部六种 [CornerVariant]（12 × 52 个角标位）及全角半角跟随、中英文符号预设、
+ *   中文/英文/日语底排逗号句号键的点按与上下滑覆盖、
  *   四向字母键滑动动作、九键数字滑动动作、中文 14 键角标、自建合并键布局角标、七类固定符号栏及必要的滑动/长按手势开关；
  * - 严格保留「键不存在 = 默认」「空串 "" = 用户显式清空」「非空字符串 = 用户显式符号」三态语义；
  * - 恢复时按本次备份范围精确删除源备份中不存在的覆盖键，不影响其他设置、词库、主题和未涉及的其他自建布局。
@@ -64,6 +65,13 @@ internal object KeySettingsBackup {
                     put("qwerty_symbols_${language}_$suffix$slot", "s")
                 }
                 put("qwerty_symbol_follow_${language}_${variant.id}", "ss")
+            }
+        }
+        for (scope in QwertySwipeSymbols.BottomPunctuationScope.entries) {
+            for (key in QwertySwipeSymbols.bottomPunctuationKeys) {
+                for (direction in listOf("tap", "up", "down")) {
+                    put(QwertySwipeSymbols.bottomPunctuationPrefKey(scope, "$direction.$key"), "s")
+                }
             }
         }
         FourteenKeySymbols.slotIds.forEach { put("k14_symbols_zh_$it", "s") }

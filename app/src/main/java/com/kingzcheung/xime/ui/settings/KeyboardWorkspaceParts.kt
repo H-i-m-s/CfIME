@@ -70,6 +70,7 @@ import com.kingzcheung.xime.settings.CustomKeySoundSlot
 import com.kingzcheung.xime.settings.KeyCustomStyleConfig
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeySkinOverride
+import com.kingzcheung.xime.settings.QwertySwipeSymbols
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
@@ -93,7 +94,7 @@ import kotlin.math.roundToInt
  * StudioSliderRow / StudioJumpLinkRow / SettingsChoiceChip / ScrollableRowWithHint）用同包 StudioComponents.kt。
  * 与 Cj 的差异：
  * - 数字行预览去掉 Cj 的槽位绑定（NumberRowBindings / NumberRowSlotConfig），按固定键列表渲染；
- * - 底排预览与已隐藏底排键条不读 Cj 的底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation），直接用默认标点；
+ * - 底排预览与已隐藏底排键条读取当前作用域（由页面 [english] 决定中/英文）的底排标点覆盖，与真键盘一致；
  * - Cf 没有 languageKeyOnLeft，语言键固定画在空格之后、回车之前（与 Cf 真实底排一致）；
  * - 功能键面板里 Cf 偏好层没有的项（Ctrl 快捷动作、删除键与回车键滑动动作可选表、语言键位置）跳过并注明。
  */
@@ -2472,7 +2473,7 @@ internal fun StudioNumberRowPreview(
         }
     }
 }
-/** 26 键 / 14 键 / 自定义布局共用的底排真实比例预览（Cj :6961-7093；去掉底排标点覆盖与语言键左右位）。 */
+/** 26 键 / 14 键 / 自定义布局共用的底排真实比例预览（Cj :6961-7093；去掉语言键左右位）。 */
 @Composable
 internal fun StudioPreviewBottomRow(
     bottom: StudioBottomRowWeights,
@@ -2483,6 +2484,7 @@ internal fun StudioPreviewBottomRow(
     inputSettings: KeyboardInputPreferences,
     isDark: Boolean,
     english: Boolean,
+    bottomPunctOverrides: Map<String, String> = emptyMap(),
     showUpHints: Boolean,
     showDownHints: Boolean,
     onSelectFn: (keyId: String, target: KeyFunctionTarget) -> Unit,
@@ -2490,6 +2492,16 @@ internal fun StudioPreviewBottomRow(
     val (defComma, defPeriod) = remember(english) {
         spacePunctuationKeys(true, true, fullWidth = true, english = english)
     }
+    val commaTap = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma?.primary
+    val commaUpHint = (bottomPunctOverrides["up.${QwertySwipeSymbols.COMMA_KEY}"] ?: defComma?.alternate.orEmpty())
+        .takeIf { showUpHints && it.isNotEmpty() }
+    val commaDownHint = bottomPunctOverrides["down.${QwertySwipeSymbols.COMMA_KEY}"].orEmpty()
+        .takeIf { showDownHints && it.isNotEmpty() }
+    val periodTap = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod?.primary
+    val periodUpHint = (bottomPunctOverrides["up.${QwertySwipeSymbols.PERIOD_KEY}"] ?: defPeriod?.alternate.orEmpty())
+        .takeIf { showUpHints && it.isNotEmpty() }
+    val periodDownHint = bottomPunctOverrides["down.${QwertySwipeSymbols.PERIOD_KEY}"].orEmpty()
+        .takeIf { showDownHints && it.isNotEmpty() }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacingDp.dp)) {
         if (bottom.symbolVisible && bottom.symbol > 0f) {
             StudioKeyCap(
@@ -2517,7 +2529,7 @@ internal fun StudioPreviewBottomRow(
         }
         if (bottom.commaVisible && bottom.comma > 0f && defComma != null) {
             StudioKeyCap(
-                label = defComma.primary,
+                label = commaTap.orEmpty(),
                 weight = bottom.comma,
                 selected = activeFn == KeyFunctionTarget.COMMA,
                 special = false,
@@ -2525,7 +2537,8 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "comma",
                 isDark = isDark,
-                upHint = defComma.alternate.takeIf { customStyle.resolveUpCornerVisible("comma", showUpHints) && it.isNotEmpty() },
+                upHint = commaUpHint?.takeIf { customStyle.resolveUpCornerVisible("comma", showUpHints) },
+                downHint = commaDownHint?.takeIf { customStyle.resolveDownCornerVisible("comma", showDownHints) },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("comma", KeyFunctionTarget.COMMA) }
         }
@@ -2545,7 +2558,7 @@ internal fun StudioPreviewBottomRow(
         ) { onSelectFn("space", KeyFunctionTarget.SPACE) }
         if (bottom.periodVisible && bottom.period > 0f && defPeriod != null) {
             StudioKeyCap(
-                label = defPeriod.primary,
+                label = periodTap.orEmpty(),
                 weight = bottom.period,
                 selected = activeFn == KeyFunctionTarget.PERIOD,
                 special = false,
@@ -2553,7 +2566,8 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "period",
                 isDark = isDark,
-                upHint = defPeriod.alternate.takeIf { customStyle.resolveUpCornerVisible("period", showUpHints) && it.isNotEmpty() },
+                upHint = periodUpHint?.takeIf { customStyle.resolveUpCornerVisible("period", showUpHints) },
+                downHint = periodDownHint?.takeIf { customStyle.resolveDownCornerVisible("period", showDownHints) },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("period", KeyFunctionTarget.PERIOD) }
         }
@@ -2581,7 +2595,7 @@ internal fun StudioPreviewBottomRow(
         ) { onSelectFn("enter", KeyFunctionTarget.ENTER) }
     }
 }
-/** 预览键盘外侧的已隐藏底排按键紧凑恢复条（Cj :7217-7272；去掉底排标点覆盖）。 */
+/** 预览键盘外侧的已隐藏底排按键紧凑恢复条（Cj :7217-7272）。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudioHiddenBottomKeysBar(
@@ -2589,6 +2603,7 @@ internal fun StudioHiddenBottomKeysBar(
     activeFn: KeyFunctionTarget?,
     customStyle: KeyCustomStyleConfig,
     english: Boolean,
+    bottomPunctOverrides: Map<String, String> = emptyMap(),
     onSelectFn: (keyId: String, target: KeyFunctionTarget) -> Unit,
 ) {
     val (defComma, defPeriod) = remember(english) {
@@ -2597,8 +2612,14 @@ internal fun StudioHiddenBottomKeysBar(
     val hiddenEntries = buildList {
         if (!bottom.symbolVisible) add(Triple("symbol", KeyFunctionTarget.SYMBOL, customStyle.resolvedSymbolLabel()))
         if (!bottom.numberVisible) add(Triple("number", KeyFunctionTarget.NUMBER, customStyle.resolvedNumberLabel()))
-        if (!bottom.commaVisible && defComma != null) add(Triple("comma", KeyFunctionTarget.COMMA, defComma.primary))
-        if (!bottom.periodVisible && defPeriod != null) add(Triple("period", KeyFunctionTarget.PERIOD, defPeriod.primary))
+        if (!bottom.commaVisible && defComma != null) {
+            val label = bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.ifEmpty { null } ?: defComma.primary
+            add(Triple("comma", KeyFunctionTarget.COMMA, label))
+        }
+        if (!bottom.periodVisible && defPeriod != null) {
+            val label = bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.ifEmpty { null } ?: defPeriod.primary
+            add(Triple("period", KeyFunctionTarget.PERIOD, label))
+        }
         if (!bottom.languageVisible) add(Triple("language", KeyFunctionTarget.LANGUAGE, "🌐"))
     }
     if (hiddenEntries.isEmpty()) return

@@ -5795,3 +5795,9 @@ Emoji 显示大小	Emoji display size
 键上只有主字，干净；上滑、下滑也不再输入角标	Keys show only the main label, clean; up and down swipes no longer type corner symbols either
 快捷功能显示为图标	Show shortcuts as icons
 全局生效：开启后按键角标与数字行绑定的复制、粘贴、工具栏等快捷功能显示图标，关闭则显示文字（启动应用始终显示应用图标）	Applies everywhere: when on, shortcut actions bound to key hints and the number row (copy, paste, toolbar, etc.) show icons instead of text (app launcher keys always show the app icon)
+# 底排标点覆盖（中文/英文/日语三个作用域）
+底排标点	Bottom-row punctuation
+点按字符	Tap character
+上方滑动	Up swipe
+下方滑动	Down swipe
+点按字符留空按默认；上方/下方滑动留空会关闭该方向；「恢复默认」清除当前作用域这个键的全部自定义。	Leave the tap character empty to use the default; an empty up/down swipe turns that direction off; “Restore defaults” clears all overrides for this key in the current scope.

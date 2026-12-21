@@ -109,6 +109,52 @@ internal object QwertySwipeSymbols {
         "!", "@", "#", "$", "%", "^", "&", "*", "(", ")",
         "~", "¥", "·", "_", "°", "！", "{", "}", "|",
         "+", "-", "×", "÷", ",", ".", "/")
+    const val COMMA_KEY = "comma"
+    const val PERIOD_KEY = "period"
+    val bottomPunctuationKeys = listOf(COMMA_KEY, PERIOD_KEY)
+
+    /** 底排标点（逗号/句号）自定义作用域：中文、英文、日语独立存储，互不串台。 */
+    enum class BottomPunctuationScope(val prefTag: String, val label: String) {
+        ZH("zh", "中文"),
+        EN("en", "英文"),
+        JA("ja", "日语"),
+    }
+
+    /** 一个底排标点槽位的存储键：键名与 Cj 相同，Cj 导出的按键备份可以直接导入。 */
+    internal fun bottomPunctuationPrefKey(scope: BottomPunctuationScope, id: String) =
+        "qwerty_bottom_punct_${scope.prefTag}_$id"
+
+    /** 读 [scope] 的底排标点覆盖：只含存过的槽位（例如 tap.comma/up.comma/down.comma），空串表示用户显式关闭。 */
+    fun loadBottomPunctuation(context: Context, scope: BottomPunctuationScope): Map<String, String> {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        return buildMap {
+            for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
+                val id = "$direction.$key"
+                val prefKey = bottomPunctuationPrefKey(scope, id)
+                if (prefs.contains(prefKey)) put(id, prefs.getString(prefKey, "").orEmpty())
+            }
+        }
+    }
+
+    fun loadBottomPunctuation(context: Context, english: Boolean): Map<String, String> =
+        loadBottomPunctuation(context, if (english) BottomPunctuationScope.EN else BottomPunctuationScope.ZH)
+
+    /** [values] 里 null 的槽位删键（回到默认），非 null（包括空串）写字符串；保存完重新加载配置，键盘即时重画。 */
+    fun saveBottomPunctuation(context: Context, scope: BottomPunctuationScope, values: Map<String, String>) {
+        val edit = SettingsPreferences.getPrefsPublic(context).edit()
+        for (key in bottomPunctuationKeys) for (direction in listOf("tap", "up", "down")) {
+            val id = "$direction.$key"
+            val prefKey = bottomPunctuationPrefKey(scope, id)
+            val value = values[id]
+            if (value == null) edit.remove(prefKey) else edit.putString(prefKey, value)
+        }
+        check(edit.commit()) { "无法保存底排标点符号设置" }
+        KeysConfigHelper.loadConfig(context)
+    }
+
+    fun saveBottomPunctuation(context: Context, english: Boolean, values: Map<String, String>) =
+        saveBottomPunctuation(context, if (english) BottomPunctuationScope.EN else BottomPunctuationScope.ZH, values)
+
     // 2026-10-12 之前的预设，只用于把升级前看到的布局另存为「旧布局」。
     private val legacyUp = keys.map(Char::toString).zip(listOf(
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",

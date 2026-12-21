@@ -1904,6 +1904,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 // 注音键盘长按逗号出配置里的标点气泡；其余所有字母/合并键盘的底排逗号、句号键长按弹出快捷标点条（收口 D25）。
                 val commaLongPress = zhuyinCommaLongPressItems(zhuyin, isAsciiMode, KeysConfigHelper.getKeyGesture("'", isAsciiMode))
                 val directEnglishPunct = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly
+                val japaneseBottomPunct = LocalKeyboardPunctuation.current?.japanese == true && !directEnglishPunct
                 @Composable
                 fun RowScope.PunctuationKey(
                     key: SpacePunctuationKey,
@@ -1917,29 +1918,55 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 ) =
                     // 主副字符已按全角/半角写定并原样上屏；键面不能再转一次，否则角标与副字符的宽度相反。
                     CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
+                    val punctCfgVer by KeysConfigHelper.configVersion.collectAsState()
+                    // 底排标点覆盖：英文键盘用英文作用域，日语且非英文用日语，其余中文。
+                    val (tapOverride, upOverride, downOverride) = remember(
+                        punctCfgVer, punctId, directEnglishPunct, japaneseBottomPunct,
+                    ) {
+                        KeysConfigHelper.bottomPunctuationValues(punctId, directEnglishPunct, japaneseBottomPunct)
+                    }
+                    // 点按空串按未覆盖处理，避免键上没主字；非空覆盖替换点按字符和上屏值。
+                    val primaryText = tapOverride?.takeIf { it.isNotEmpty() } ?: key.primary
+                    // 上方覆盖优先，空串显式关闭；没存覆盖时沿用默认副字符（旧行为）。
+                    val upText = (upOverride ?: key.alternate).ifEmpty { null }
+                    // 下方显式字符优先于分词；显式空串关掉该方向（含分词）；没存才沿用分词。
+                    val customDown = downOverride?.ifEmpty { null }
+                    val downIsSplit = downOverride == null && split
+                    val downText: String? = if (downIsSplit) SYLLABLE_SEPARATOR else customDown
+                    // 未自定义时保持旧的固定上滑/分词方向规则；显式自定义了上方或下方字符就按角标方向语义滑出。
+                    val followSymbolDirection = !upOverride.isNullOrEmpty() || customDown != null ||
+                        (!keyLabelPrefs.bottomPunctuationSwipeUp && !downIsSplit)
                     val keyUpHints = customKeyStyle.resolveUpCornerVisible(punctId, swipeUpHintsEnabled)
                     val keyDownHints = customKeyStyle.resolveDownCornerVisible(punctId, swipeDownHintsEnabled)
                     SwipeableKeyButton(
                         layoutMode = KeysConfigHelper.getButtonLayout(isAsciiMode),
                         // 带分词的标点键不跟角标方向翻：' 画在左下角就下滑分词、副标点上滑（11-24 反馈「中文逗号下滑分词失效」）。
-                        followSymbolSwipeDirection = !keyLabelPrefs.bottomPunctuationSwipeUp && !split,
+                        followSymbolSwipeDirection = followSymbolDirection,
                         keepSymbolSwipeOnLongPress = keyLabelPrefs.bottomPunctuationSwipeUp,
-                        text = key.primary,
-                        onClick = { commitPunctuation(key.primary) },
+                        text = primaryText,
+                        onClick = { commitPunctuation(primaryText) },
                         backgroundColor = keyBackgroundColor,
                         textColor = keyTextColor,
                         modifier = Modifier.weight(weight ?: bottom.punctuation).testTag(tag)
                             .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it },
-                        swipeText = key.alternate.ifEmpty { null }?.takeIf { keyUpHints },
-                        symbolInputText = key.alternate.ifEmpty { null },
-                        onSwipe = if (key.alternate.isEmpty()) null else { _ -> commitPunctuation(key.alternate) },
+                        swipeText = upText?.takeIf { keyUpHints },
+                        symbolInputText = upText,
+                        onSwipe = upText?.let { text -> { _ -> commitPunctuation(text) } },
                         // 分词占另一个方向；固定上滑副标点时，分词始终下滑。
-                        swipeDownText = if (split) SYLLABLE_SEPARATOR else null,
-                        swipeDownKeyLabel = if (split && keyDownHints) SYLLABLE_SEPARATOR else null,
-                        onSwipeDown = if (split) { _ -> onKeyPress(SYLLABLE_SEPARATOR) } else null,
+                        swipeDownText = downText,
+                        symbolInputDownText = if (downIsSplit) null else customDown,
+                        swipeDownKeyLabel = when {
+                            downIsSplit -> if (keyDownHints) SYLLABLE_SEPARATOR else null
+                            else -> downText?.takeIf { keyDownHints }
+                        },
+                        onSwipeDown = when {
+                            downIsSplit -> { _ -> onKeyPress(SYLLABLE_SEPARATOR) }
+                            customDown != null -> { _ -> commitPunctuation(customDown) }
+                            else -> null
+                        },
                         onSwipeStateChange = onSwipeStateChange,
-                        onPress = { onKeyPressDown?.invoke(key.primary) },
-                        onRelease = { onKeyRelease?.invoke(key.primary) },
+                        onPress = { onKeyPressDown?.invoke(primaryText) },
+                        onRelease = { onKeyRelease?.invoke(primaryText) },
                         onLongPressSelect = if (longPress == null) null else { label ->
                             if (zhuyin) (callbacks.onCommitExactText ?: onCommitText ?: onKeyPress)(label)
                             else commitPunctuation(label)

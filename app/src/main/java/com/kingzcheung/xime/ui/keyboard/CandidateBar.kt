@@ -516,7 +516,9 @@ fun CandidateBar(
     }
     // 终端里编码一律显示在候选栏（见 TerminalEditor）。
     // 超过 22sp 的部分由 ScaledCandidateBar 整条放大，这里写 22sp 那一档（见 candidateBarTextSp）。
-    val candidateTextSize = candidateBarTextSp(rememberCandidateTextSize())
+    // 皮肤的候选字号倍率（Cj CandidateBar 462–465）。
+    val studioTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+    val candidateTextSize = candidateBarTextSp(rememberCandidateTextSize()) * (studioTypo.candidateTextScale ?: 1f)
     val candidateItemPadding = rememberCandidateItemPadding(candidateTextSize.sp)
     val candidateFontFamily = AppFonts.candidateFontFamily
     val commentFontFamily = AppFonts.commentFontFamily
@@ -633,6 +635,10 @@ fun CandidateBar(
         animationSpec = tween(200, easing = FastOutSlowInEasing), label = "candidateExpansion",
     )
     val previewPrefs = LocalKeyboardInputPreferences.current
+    // 编码区皮肤（贴边一体）：整行、小签、方块读 dockedPreedit，悬浮气泡在 PreeditPreview/PreeditLabel 里读 floatingPreedit。
+    // 皮肤未启用时是 EMPTY，各字段按 Cf 原值回退。
+    val dockedPreeditSkin = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeDockedPreedit()
+    val preeditSkinDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val chineseCandidates = state as? CandidateBarState.ChineseCandidates
     val existingPreedit = if (previewPrefs.showCodeInCandidateBar) {
         chineseCandidates?.let {
@@ -729,9 +735,10 @@ fun CandidateBar(
             // 位置二是拆字读音时这一行归读音，编码不在这里画（读音自己降级成小签，见下面的 PreeditTab）。
             if (stripInRow && pinyinTabMode && !radicalAboveShown) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalPreeditToneText provides toneText) {
-                    val (label, corrected) = preeditLineLabel(state, preeditText, protectedVisuals.textColor, protectedVisuals.accentColor)
+                    val stripText = dockedPreeditSkin.preeditSkinTextColor(protectedVisuals.textColor, preeditSkinDark)
+                    val (label, corrected) = preeditLineLabel(state, preeditText, stripText, protectedVisuals.accentColor)
                     PreeditStripRow(LocalPreeditToneText.current?.let { label.withSameLengthText(it) } ?: label,
-                        protectedVisuals.textColor, previewPrefs.preeditAlign, horizontalPadding + 8.dp, onEditPreedit, corrected)
+                        stripText, previewPrefs.preeditAlign, horizontalPadding + 8.dp, onEditPreedit, corrected)
                 }
             }
         }
@@ -766,18 +773,22 @@ fun CandidateBar(
             PreeditBubbleHost(pinyinTabMode && !stripInRow && !radicalAboveShown) { hidden ->
                 // 首选是纠错来的：小签显示纠正后的读音，改动的字母标红。
                 val tabColor = preeditTabColor(themeSurface)
-                val tabText = readableThemeText(protectedVisuals.textColor, tabColor.copy(alpha = 1f))
+                val tabBg = dockedPreeditSkin.preeditSkinBgColor(tabColor, preeditSkinDark) ?: tabColor
+                val tabText = dockedPreeditSkin.preeditSkinTextColor(
+                    readableThemeText(protectedVisuals.textColor, tabBg.copy(alpha = 1f)), preeditSkinDark)
                 val (tabLabel, corrected) = preeditLineLabel(state, preeditText, tabText, protectedVisuals.accentColor)
                 PreeditTab(LocalPreeditToneText.current?.let { tabLabel.withSameLengthText(it) } ?: tabLabel,
-                    tabText, tabColor, previewPrefs.preeditStyle, previewPrefs.preeditAlign, horizontalPadding, cardTopCorner,
+                    tabText, tabBg, previewPrefs.preeditStyle, previewPrefs.preeditAlign, horizontalPadding, cardTopCorner,
                     with(LocalDensity.current) { barWidthPx.toDp() }, onEditPreedit, hidden, corrected)
             }
             // 位置二（候选行上方）：拆字读音的另一种落处，跟拼音小签同一支（[PreeditTab]）：小签就是小签、方块就是方块；
             // 「整行」降级成小签（[radicalAboveTabStyle]），不动键盘高度。读音带声调、本来就不是打的字母，不接拼音编辑。
             PreeditBubbleHost(radicalAboveActive && !radicalAboveInBubble) { hidden ->
                 val tabColor = preeditTabColor(themeSurface)
-                val tabText = readableThemeText(protectedVisuals.textColor, tabColor.copy(alpha = 1f))
-                PreeditTab(AnnotatedString(radicalAboveReading), tabText, tabColor,
+                val tabBg = dockedPreeditSkin.preeditSkinBgColor(tabColor, preeditSkinDark) ?: tabColor
+                val tabText = dockedPreeditSkin.preeditSkinTextColor(
+                    readableThemeText(protectedVisuals.textColor, tabBg.copy(alpha = 1f)), preeditSkinDark)
+                PreeditTab(AnnotatedString(radicalAboveReading), tabText, tabBg,
                     radicalAboveTabStyle, previewPrefs.preeditAlign, horizontalPadding, cardTopCorner,
                     with(LocalDensity.current) { barWidthPx.toDp() }, null, hidden, false)
             }
@@ -918,6 +929,7 @@ fun CandidateBar(
                     is CandidateBarState.Idle -> {
                         val panelHasToolbarBack = page is KeyboardPage.Overlay &&
                             (page.route is OverlayRoute.Menu || page.route is OverlayRoute.SchemaList || page.route is OverlayRoute.Edit ||
+                                page.route is OverlayRoute.SkinPicker ||
                                 page.route is OverlayRoute.Emoji || page.route is OverlayRoute.Clipboard)
                         if ((page is KeyboardPage.Main && page.type == MainType.HANDWRITING || panelHasToolbarBack) && callbacks.onBack != null) {
                             KeyboardBackButton(callbacks.onBack, iconButtonContainer, protectedVisuals.textColor,
@@ -1794,6 +1806,99 @@ internal fun preeditStripRowDp(prefs: KeyboardInputPreferences, available: Boole
 /** 键盘留给「整行」拼音的高度（真实 dp）；只有键盘本身的主候选栏读到非 0，别处的候选栏照旧。 */
 internal val LocalPreeditStripRow = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
 
+/**
+ * 编码区皮肤字段解析（docked / floating 共用）：未设皮肤或对应字段为空时返回 null / 基准值，
+ * 调用处回退 Cf 原来的颜色与字号。高度、圆角、内边距、对齐这些几何字段不在这里处理，保持 Cf 原样。
+ */
+private fun com.kingzcheung.xime.settings.StudioPreeditStyleConfig.preeditSkinBgColor(
+    baseline: Color,
+    isDark: Boolean,
+    defaultAlpha: Float = baseline.alpha,
+): Color? {
+    val argb = bgArgbFor(isDark)?.let(::Color)
+    val explicitAlpha = bgAlpha?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+    return when {
+        argb != null -> argb.copy(alpha = explicitAlpha ?: if (argb.alpha < 1f) argb.alpha else defaultAlpha)
+        explicitAlpha != null -> baseline.copy(alpha = explicitAlpha)
+        else -> null
+    }
+}
+
+private fun com.kingzcheung.xime.settings.StudioPreeditStyleConfig.preeditSkinTextColor(
+    baseline: Color,
+    isDark: Boolean,
+): Color = textArgbFor(isDark)?.let(::Color) ?: baseline
+
+private fun com.kingzcheung.xime.settings.StudioPreeditStyleConfig.preeditSkinTextScale(): Float =
+    textScale?.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+private fun com.kingzcheung.xime.settings.StudioPreeditStyleConfig.preeditSkinWeight(): FontWeight? =
+    textWeight
+        ?.coerceIn(
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MIN_WEIGHT,
+            com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_WEIGHT,
+        )
+        ?.let(::FontWeight)
+
+private data class PreeditSkinBackground(
+    val image: androidx.compose.ui.graphics.ImageBitmap,
+    val animated: StudioAnimatedSkin?,
+    val crop: com.kingzcheung.xime.settings.StudioImageCropTransform?,
+    val alpha: Float,
+)
+
+/** 编码区皮肤背景图（文件 / 裁剪 / 不透明度；动图按同一份裁剪取景）。未设图时返回 null。 */
+@Composable
+private fun rememberPreeditSkinBackground(
+    cfg: com.kingzcheung.xime.settings.StudioPreeditStyleConfig,
+    isDark: Boolean,
+): PreeditSkinBackground? {
+    val file = cfg.bgImageFileFor(isDark) ?: return null
+    val image = com.kingzcheung.xime.settings.rememberStudioSkinImage(file) ?: return null
+    val animated = rememberStudioAnimatedSkin(image)
+    val crop = cfg.bgImageCropFor(isDark)
+    val alpha = (cfg.bgImageAlpha ?: 1f).coerceIn(0.1f, 1f)
+    return remember(image, animated, crop, alpha) { PreeditSkinBackground(image, animated, crop, alpha) }
+}
+
+/** 在已有底色之上画皮肤背景图；配合 clip 使用，取景与裁剪弹窗、设置预览同一套算法。 */
+private fun Modifier.preeditSkinBackgroundImage(background: PreeditSkinBackground?): Modifier {
+    if (background == null) return this
+    return drawBehind {
+        val crop = background.crop ?: com.kingzcheung.xime.settings.StudioImageCropTransform.DEFAULT
+        val srcW = (background.animated?.width ?: background.image.width).toFloat().coerceAtLeast(1f)
+        val srcH = (background.animated?.height ?: background.image.height).toFloat().coerceAtLeast(1f)
+        val bounds = crop.computeDrawBounds(srcW, srcH, size.width, size.height)
+        val dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt())
+        val dstSize = IntSize(bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1))
+        val animated = background.animated
+        if (animated != null) {
+            drawStudioAnimatedSkin(animated, dstOffset, dstSize, background.alpha)
+        } else {
+            clipRect(0f, 0f, size.width, size.height) {
+                drawImage(background.image, dstOffset = dstOffset, dstSize = dstSize, alpha = background.alpha)
+            }
+        }
+    }
+}
+
+/** 整行皮肤边框：沿行四边内侧画闭合描边，不额外占高度。 */
+private fun Modifier.preeditSkinBorder(width: androidx.compose.ui.unit.Dp, color: Color): Modifier {
+    if (width <= 0.dp) return this
+    return drawBehind {
+        val stroke = width.toPx()
+        drawRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+            size = androidx.compose.ui.geometry.Size(
+                (size.width - stroke).coerceAtLeast(0f),
+                (size.height - stroke).coerceAtLeast(0f),
+            ),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+        )
+    }
+}
+
 /** 小签、整行里显示的拼音：首选是纠错来的就显示纠正后的读音（改动的字母标红），否则是拼音（拖选的那段标出来）。第二个值：是不是纠错。 */
 @Composable
 private fun preeditLineLabel(state: CandidateBarState, preeditText: String, textColor: Color,
@@ -1814,7 +1919,21 @@ private fun PreeditStripRow(text: androidx.compose.ui.text.AnnotatedString, text
     val bounds = remember { mutableStateOf<IntRect?>(null) }
     val tap = remember { PreeditTapPoint() }
     val slop = with(LocalDensity.current) { PreeditTapSlop.toPx() }
-    val sizeSp = PREEDIT_TAB_TEXT_SP * LocalCandidateSizeFactor.current
+    // 编码区皮肤（dockedPreedit）：字号、字重、字体、文字色、底色与背景图、边框；行高与留行逻辑不动。
+    val dockedSkin = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeDockedPreedit()
+    val skinDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val sizeSp = PREEDIT_TAB_TEXT_SP * LocalCandidateSizeFactor.current * dockedSkin.preeditSkinTextScale()
+    val skinTextColor = dockedSkin.preeditSkinTextColor(textColor, skinDark)
+    val skinFontFamily = rememberStudioPreeditFontFamily(dockedSkin.fontFile)
+    val skinWeight = dockedSkin.preeditSkinWeight()
+    // 整行默认没有自己的底色和描边（底就是键盘）；只在皮肤设了底色/背景图/边框时才叠加。
+    val skinBgColor = if (dockedSkin.bgArgbFor(skinDark) != null) {
+        dockedSkin.preeditSkinBgColor(Color.Transparent, skinDark, defaultAlpha = 1f)
+    } else null
+    val skinBgImage = rememberPreeditSkinBackground(dockedSkin, skinDark)
+    val borderWidth = (dockedSkin.borderWidthDp ?: 0f)
+        .coerceIn(0f, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_BORDER_DP).dp
+    val borderColor = dockedSkin.borderArgbFor(skinDark)?.let(::Color) ?: skinTextColor.copy(alpha = 0.25f)
     val barScale = LocalCandidateBarScale.current
     val origin = LocalPreeditOrigin.current
     val edit: (() -> Unit)? = onEdit?.let { open -> {
@@ -1830,6 +1949,9 @@ private fun PreeditStripRow(text: androidx.compose.ui.text.AnnotatedString, text
             val next = IntRect(r.left.roundToInt(), r.top.roundToInt(), r.right.roundToInt(), r.bottom.roundToInt())
             if (bounds.value != next) bounds.value = next
         }
+        .then(if (skinBgColor != null) Modifier.background(skinBgColor) else Modifier)
+        .then(if (skinBgImage != null) Modifier.preeditSkinBackgroundImage(skinBgImage) else Modifier)
+        .then(if (borderWidth > 0.dp) Modifier.preeditSkinBorder(borderWidth, borderColor) else Modifier)
         .then(if (edit != null) tap.record().clickable(role = Role.Button, onClickLabel = "编辑拼音", onClick = edit) else Modifier)
         .padding(horizontal = horizontalInset).testTag("preedit-strip")
         .then(if (placed != null) Modifier.semantics { this[PreeditPopupBoundsKey] = placed } else Modifier),
@@ -1838,8 +1960,9 @@ private fun PreeditStripRow(text: androidx.compose.ui.text.AnnotatedString, text
             SettingsPreferences.PREEDIT_ALIGN_CENTER -> Alignment.Center
             else -> Alignment.CenterStart
         }) {
-        Text(text, color = textColor, fontSize = sizeSp.sp, maxLines = 1, softWrap = false,
+        Text(text, color = skinTextColor, fontSize = sizeSp.sp, maxLines = 1, softWrap = false,
             overflow = TextOverflow.StartEllipsis, onTextLayout = tap::layout,
+            fontWeight = skinWeight, fontFamily = skinFontFamily,
             modifier = tap.textModifier().testTag(if (corrected) "preedit-tab-correction" else "preedit-tab-text"))
     }
 }
@@ -1978,7 +2101,9 @@ fun CandidateItem(
         val twoLineWidth = fit?.takeIf { it.twoLines }?.textWidth
         // 「突出显示选中词」开着选中才是中黑，关着只用底色：字色也得回到普通字色，
         // 不然同一套字体的 400 和 500 落到同一个中文字形时只剩一块底色、看不出选的是哪个（见 [CandidateWeightSetting]）。
-        val weight = if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal
+        // 皮肤的候选字重覆盖（Cj CandidateBar 1665、1773–1780）。
+        val itemTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val weight = itemTypo.candidateWeightOr(if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal, isSelected)
         val foreground = when {
             !isSelected -> textColor
             weight != FontWeight.Normal -> selectedTextColor
@@ -2137,7 +2262,7 @@ fun CandidateItem(
                     else androidx.compose.ui.text.AnnotatedString(comment),
                 modifier = Modifier.candidateBaseline(fontSize),
                 color = commentColor,
-                fontSize = (fontSize.value * 11f / 19f).sp,
+                fontSize = (fontSize.value * 11f / 19f * (itemTypo.commentTextScale ?: 1f)).sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 fontFamily = commentFontFamily,
@@ -2358,13 +2483,17 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     /** 浮在应用上的拼音编辑条：给了就换掉气泡里的内容，不另开窗口（同一个 Popup、同一块模糊）。 */
     floatingEditor: (@Composable (androidx.compose.ui.unit.Dp, Color, androidx.compose.ui.graphics.Shadow?) -> Unit)? = null) {
     val density = LocalDensity.current
+    // 悬浮编码区皮肤（floatingPreedit）：底色与不透明度、背景图、文字色与文字样式；模糊、圆角、稳定窗口、编辑条几何都不动。
+    val floatingSkin = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeFloatingPreedit()
+    val skinDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val resolvedBubbleColor = floatingSkin.preeditSkinBgColor(bubbleColor, skinDark) ?: bubbleColor
     // 放大后的候选栏里 dp 变大了，按屏宽限宽要换回同样的像素宽度。
     val screenWidth = (LocalConfiguration.current.screenWidthDp / LocalCandidateBarScale.current).dp
     val margin = with(density) { 4.dp.roundToPx() }
     val gap = with(density) { 2.dp.roundToPx() }
     val rotation = LocalFloatingKeyboardRotation.current
     if (isFloatingRotated(rotation)) {
-        RotatedPreeditPreview(text, visuals, onEdit.takeUnless { hidden }, rotation, gap, screenWidth, bubbleColor,
+        RotatedPreeditPreview(text, visuals, onEdit.takeUnless { hidden }, rotation, gap, screenWidth, resolvedBubbleColor,
             if (hidden) HiddenPreeditBubble else Modifier, hidden = hidden,
             floatingEditor = if (hidden) null else floatingEditor)
         return
@@ -2419,7 +2548,7 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
     val edit: ((Int?) -> Unit)? = onEdit?.let { open -> { letters: Int? ->
         // 编辑条从气泡的底色块处渐渐变长（用户 11-21：原来的样式只要逐渐变长）。
         origin?.value = bubbleBounds.value?.let {
-            PreeditOrigin(IntRect(it.left, it.top + vertical, it.right, it.bottom - vertical), bubbleColor, fontSp)
+            PreeditOrigin(IntRect(it.left, it.top + vertical, it.right, it.bottom - vertical), resolvedBubbleColor, fontSp)
         }
         open(letters)
     } }
@@ -2432,11 +2561,11 @@ private fun PreeditPreview(text: String, visuals: CandidateBarVisuals, onEdit: (
             with(popupDensity) { PREEDIT_WINDOW_STEP.roundToPx() }, labelRect) {
             if (floatingEditor != null && !hidden) {
                 // 同一个窗口里换内容：宽度用气泡的宽（屏宽去掉两边 8dp），底色、模糊都还是气泡那一块。
-                floatingEditor(screenWidth - 16.dp, bubbleColor, visuals.textShadow)
+                floatingEditor(screenWidth - 16.dp, resolvedBubbleColor, visuals.textShadow)
             } else {
                 PreeditLabel(text, visuals, edit.takeUnless { hidden }, Modifier.widthIn(max = maxWidth)
                     .heightIn(min = 44.dp).padding(vertical = 6.dp).then(if (hidden) HiddenPreeditBubble else Modifier),
-                    solidBackground = bubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES, hidden = hidden)
+                    solidBackground = resolvedBubbleColor, maxLines = PREEDIT_BUBBLE_MAX_LINES, hidden = hidden)
             }
         }
     }
@@ -2515,6 +2644,22 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
     val block = style == SettingsPreferences.PREEDIT_STYLE_BLOCK
     val left = align == SettingsPreferences.PREEDIT_ALIGN_LEFT
     val right = align == SettingsPreferences.PREEDIT_ALIGN_RIGHT
+    // 编码区皮肤（dockedPreedit）：line 只改字号与文字色、底色透明；block / strip 再叠底色、背景图、边框、字重与字体。
+    // 高度、圆角、缺口、对齐、留行都保持 Cf 原样。
+    val dockedSkin = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeDockedPreedit()
+    val skinDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val inlineLine = style == SettingsPreferences.PREEDIT_STYLE_LINE
+    val resolvedTextColor = dockedSkin.preeditSkinTextColor(textColor, skinDark)
+    val tabColor = when {
+        inlineLine && !dockedSkin.isEmpty -> Color.Transparent
+        else -> dockedSkin.preeditSkinBgColor(color, skinDark) ?: color
+    }
+    val skinBgImage = rememberPreeditSkinBackground(
+        if (inlineLine) com.kingzcheung.xime.settings.StudioPreeditStyleConfig.EMPTY else dockedSkin,
+        skinDark,
+    )
+    val skinFontFamily = rememberStudioPreeditFontFamily(if (inlineLine) null else dockedSkin.fontFile)
+    val skinWeight = if (inlineLine) null else dockedSkin.preeditSkinWeight()
     // 挂在候选栏内边距里面：往外退回内边距才是键盘卡片的边缘。
     val shift = with(density) { barPadding.roundToPx() }
     // 贴边时在下面补卡片圆角的缺口；这一块伸进栏顶下面，本身的底边仍正好贴着栏顶。
@@ -2564,7 +2709,8 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
             cornerRadiiPx = floatArrayOf(topLeftPx, topLeftPx, topRightPx, topRightPx, 0f, 0f, 0f, 0f),
         )
     }
-    val sizeSp = (if (block) 18f else PREEDIT_TAB_TEXT_SP) * LocalCandidateSizeFactor.current
+    val sizeSp = (if (block) 18f else PREEDIT_TAB_TEXT_SP) * LocalCandidateSizeFactor.current *
+        dockedSkin.preeditSkinTextScale()
     val size = sizeSp.sp
     val height = if (block) PREEDIT_BLOCK_HEIGHT else PREEDIT_TAB_HEIGHT
     val origin = LocalPreeditOrigin.current
@@ -2572,7 +2718,7 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
     val slop = with(density) { PreeditTapSlop.toPx() }
     val edit: (() -> Unit)? = onEdit?.let { open -> {
         // 记下拼音在哪、什么底色字号，编辑条从这里渐渐长成原来的样子。
-        origin?.value = tabBounds.value?.let { PreeditOrigin(it, color, sizeSp) }
+        origin?.value = tabBounds.value?.let { PreeditOrigin(it, tabColor, sizeSp) }
         // 点在哪个字母后面，打开后光标就在哪（纠错读音对不上打的字母，光标照旧）。
         open(if (corrected) null else tap.lettersBefore(slop))
     } }
@@ -2589,13 +2735,18 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
         val startCorner = if (strip || !left) corner else 0.dp
         val endCorner = if (strip || !right) corner else 0.dp
         val shape = RoundedCornerShape(topStart = startCorner, topEnd = endCorner)
+        val borderWidth = if (inlineLine) 0.dp else (dockedSkin.borderWidthDp ?: 0f)
+            .coerceIn(0f, com.kingzcheung.xime.settings.StudioPreeditStyleConfig.MAX_BORDER_DP).dp
+        val borderColor = dockedSkin.borderArgbFor(skinDark)?.let(::Color) ?: resolvedTextColor.copy(alpha = 0.25f)
         // 清空后透明的那几帧要整块透明：透明层放在最外面。以前放在底色、描边之后，只把字藏了，底色和描边照画，
         // 拼音一空小签缩成最小宽度的空壳；窗口拆掉时系统又拿这一帧放约半秒的退出动画（11-23 他：上屏、清空后
         // 「先清空内容、标签还在、最小宽度，等一会才消失」）。
         Column(Modifier.then(if (hidden) HiddenPreeditBubble else Modifier),
             horizontalAlignment = if (right && !strip) Alignment.End else Alignment.Start) {
         Box(Modifier.then(if (strip) Modifier.width(stripWidth) else Modifier.widthIn(max = popupScreenWidth))
-            .heightIn(min = height).clip(shape).background(color)
+            .heightIn(min = height).clip(shape).background(tabColor)
+            .then(if (skinBgImage != null) Modifier.preeditSkinBackgroundImage(skinBgImage) else Modifier)
+            .then(if (borderWidth > 0.dp) Modifier.preeditTabOutline(borderColor, startCorner, endCorner, borderWidth) else Modifier)
             .then(if (edit != null && !hidden) tap.record().clickable(role = Role.Button, onClickLabel = "编辑拼音", onClick = edit) else Modifier)
             // 藏起来（窗口留着等下一个词）时不挂标签：清空语义只管合并树，不合并的树里子节点照样在，测试和无障碍要当小签已经没了。
             .padding(horizontal = if (strip) 12.dp else 8.dp).then(if (hidden) Modifier else Modifier.testTag("preedit-tab"))
@@ -2606,17 +2757,18 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
                 else -> Alignment.Center
             }) {
             // 笔画编码自己画，粗细、大小统一（11-23，见 StrokeGlyphInline.kt）。
-            Text(text.withDrawnStrokes(LocalStrokeGlyphDrawing.current), color = textColor, fontSize = size, maxLines = 1, softWrap = false,
+            Text(text.withDrawnStrokes(LocalStrokeGlyphDrawing.current), color = resolvedTextColor, fontSize = size, maxLines = 1, softWrap = false,
                 // 长句只露出正在打的结尾。
-                overflow = TextOverflow.StartEllipsis, inlineContent = strokeInlineContent(textColor), onTextLayout = tap::layout,
+                overflow = TextOverflow.StartEllipsis, inlineContent = strokeInlineContent(resolvedTextColor), onTextLayout = tap::layout,
+                fontFamily = skinFontFamily, fontWeight = skinWeight,
                 modifier = tap.textModifier().testTag(if (corrected) "preedit-tab-correction" else "preedit-tab-text"))
         }
         if (notchDp > 0.dp) {
             if (strip) Row(Modifier.width(stripWidth)) {
-                PreeditTabCornerFill(notchDp, color, mirrored = false)
+                PreeditTabCornerFill(notchDp, tabColor, mirrored = false)
                 Spacer(Modifier.weight(1f))
-                PreeditTabCornerFill(notchDp, color, mirrored = true)
-            } else PreeditTabCornerFill(notchDp, color, mirrored = right)
+                PreeditTabCornerFill(notchDp, tabColor, mirrored = true)
+            } else PreeditTabCornerFill(notchDp, tabColor, mirrored = right)
         }
         }
     }
@@ -2624,11 +2776,11 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
 
 internal const val PREEDIT_TAB_OUTLINE_ALPHA = 0.28f
 
-/** 沿上边和两侧描 1dp 细线，上两角按 [startCorner]/[endCorner] 的圆角走；底边接着键盘，不描。 */
+/** 沿上边和两侧描线，上两角按 [startCorner]/[endCorner] 的圆角走；底边接着键盘，不描。 */
 internal fun Modifier.preeditTabOutline(color: Color, startCorner: androidx.compose.ui.unit.Dp,
-    endCorner: androidx.compose.ui.unit.Dp): Modifier = drawWithContent {
+    endCorner: androidx.compose.ui.unit.Dp, strokeWidth: androidx.compose.ui.unit.Dp = 1.dp): Modifier = drawWithContent {
     drawContent()
-    val stroke = 1.dp.toPx()
+    val stroke = strokeWidth.toPx()
     val half = stroke / 2f
     val w = size.width
     val h = size.height
@@ -2926,14 +3078,26 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
     }
     val background = if (visuals.preeditBackgroundColor != Color.Unspecified) visuals.preeditBackgroundColor
         else if (visuals.textColor.luminance() > 0.5f) Color(0xFF2D2F31) else Color(0xFFFAFAFA)
-    val surface = solidBackground?.let {
+    // 悬浮编码区皮肤（floatingPreedit）：只在气泡里生效（solidBackground 非空），硬件键盘等复用处保持原样。
+    // 只取颜色/透明度/背景图/字号/字重/字体；气泡最小高、圆角、模糊区、稳定窗口都不动。
+    val floatingSkin = if (solidBackground != null) {
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeFloatingPreedit()
+    } else com.kingzcheung.xime.settings.StudioPreeditStyleConfig.EMPTY
+    val skinDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val solidBg = solidBackground?.let { floatingSkin.preeditSkinBgColor(it, skinDark) ?: it }
+    val skinBgImage = rememberPreeditSkinBackground(floatingSkin, skinDark)
+    val surface = solidBg?.let {
         Modifier.heightIn(min = PreeditStyle.SurfaceHeight).clip(RoundedCornerShape(4.dp)).background(it)
+            .then(if (skinBgImage != null) Modifier.preeditSkinBackgroundImage(skinBgImage) else Modifier)
             .padding(horizontal = 8.dp)
     } ?: Modifier.preeditSurface(background)
-    val textColor = solidBackground?.let { readableThemeText(visuals.textColor, it.copy(alpha = 1f)) }
-        ?: visuals.textColor.copy(alpha = if (visuals.opaqueComments) 1f else 0.9f)
+    val textColor = floatingSkin.preeditSkinTextColor(
+        solidBg?.let { readableThemeText(visuals.textColor, it.copy(alpha = 1f)) }
+            ?: visuals.textColor.copy(alpha = if (visuals.opaqueComments) 1f else 0.9f),
+        skinDark,
+    )
     // 半透明的气泡：后面是白是黑都按最坏情况算，拼音不够 4.5:1 时垫和候选栏玻璃同一种柔光托底。
-    val halo = remember(textColor, solidBackground) { floatingPreeditHalo(textColor, solidBackground) }
+    val halo = remember(textColor, solidBg) { floatingPreeditHalo(textColor, solidBg) }
     val tap = remember { PreeditTapPoint() }
     val slop = with(LocalDensity.current) { PreeditTapSlop.toPx() }
     BoxWithConstraints(modifier.then(surface).glassTextHalo(halo)
@@ -2949,8 +3113,15 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(530); caretOn = !caretOn } }
         val caretAlpha = if (caretOn) 1f else 0f
         val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
-        val textStyle = LocalTextStyle.current.copy(shadow = visuals.textShadow)
-        val fontSize = PreeditStyle.FontSize
+        val baseTextStyle = LocalTextStyle.current
+        val skinFontFamily = rememberStudioPreeditFontFamily(floatingSkin.fontFile)
+        val skinWeight = floatingSkin.preeditSkinWeight()
+        val textStyle = baseTextStyle.copy(
+            shadow = visuals.textShadow,
+            fontFamily = skinFontFamily ?: baseTextStyle.fontFamily,
+            fontWeight = skinWeight ?: baseTextStyle.fontWeight,
+        )
+        val fontSize = (PreeditStyle.FontSize.value * floatingSkin.preeditSkinTextScale()).sp
         val lineHeight = fontSize * 1.35f
         // 量宽时去掉预览光标字符，它不占排版宽度。
         val measuredText = shownText.replace(com.kingzcheung.xime.service.PREEDIT_CARET.toString(), "")
@@ -2989,7 +3160,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
                 }
         }
         if (maxLines <= 1) {
-            Text(annotated, color = textColor, fontSize = PreeditStyle.FontSize, maxLines = 1,
+            Text(annotated, color = textColor, fontSize = fontSize, maxLines = 1,
                 softWrap = false, style = textStyle, inlineContent = strokeContent,
                 onTextLayout = { layout = it; tap.layout(it) },
                 modifier = Modifier.horizontalScroll(scrollState).then(drawCaret).then(tap.textModifier())
@@ -3014,7 +3185,7 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
                 }
                 lines.scrollTo(target.coerceIn(0, lines.maxValue))
             }
-            Text(annotated, color = textColor, fontSize = PreeditStyle.FontSize, lineHeight = lineHeight,
+            Text(annotated, color = textColor, fontSize = fontSize, lineHeight = lineHeight,
                 softWrap = true, style = textStyle, inlineContent = strokeContent, onTextLayout = { layout = it; tap.layout(it) },
                 modifier = Modifier.padding(vertical = 4.dp).heightIn(max = with(density) { viewportPx.toDp() })
                     .verticalScroll(lines).then(drawCaret).then(tap.textModifier()).testTag("candidate-preedit-text"))
@@ -3204,9 +3375,12 @@ internal fun FixedCandidateStrip(
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
         val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
         // 选中的候选按「突出显示选中词」的字重画，量宽度也得拿同一个字重量：两边不一致就会把候选栏最后一个算成放得下。
+        // 皮肤的候选字重/注释字号倍率同样要进宽度计算（Cj CandidateBar 3049–3053）。
         val selectedWeight = LocalSelectedCandidateWeight.current
-        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly) {
-            fun weightAt(index: Int) = if (index == selectedIndex) selectedWeight else FontWeight.Normal
+        val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
+        val commentScale = stripTypo.commentTextScale ?: 1f
+        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly, stripTypo.candidateTextWeight, commentScale) {
+            fun weightAt(index: Int) = stripTypo.candidateWeightOr(if (index == selectedIndex) selectedWeight else FontWeight.Normal, index == selectedIndex)
             val bodyWidths = HashMap<Int, Int>()
             fun bodyWidth(index: Int): Int = bodyWidths.getOrPut(index) {
                 val numbered = index < candidates.size
@@ -3224,7 +3398,7 @@ internal fun FixedCandidateStrip(
                 val secondaryText = candidateSecondaryText(shownComments.getOrElse(index) { "" },
                     if (index < candidates.size) correctedCandidates[all[index]].orEmpty() else "", fullCorrectionScheme)
                 val secondary = if (secondaryText.isEmpty()) 0 else textWidths.of(secondaryText,
-                    inheritedTextStyle.merge(TextStyle(fontSize = (fontSize.value * 11f / 19f).sp,
+                    inheritedTextStyle.merge(TextStyle(fontSize = (fontSize.value * 11f / 19f * commentScale).sp,
                         fontWeight = FontWeight.Normal, fontFamily = AppFonts.commentFontFamily))) + with(density) {
                         3.dp.roundToPx() }
                 bodyWidth(index) + markWidth(index, secondaryText.isNotEmpty()) + secondary

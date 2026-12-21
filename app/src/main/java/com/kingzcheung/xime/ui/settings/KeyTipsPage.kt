@@ -109,3 +109,17 @@ internal fun KeyTipsSettings() {
         }
     }
 }
+
+/** 「按键技巧」整页（原来挂在布局页的 key_tips 子页，分区重构后有自己的路由）。 */
+@Composable
+internal fun KeyTipsScreen(onBack: () -> Unit) {
+    KeyboardSettingsScaffold("按键技巧", onBack, preview = false) { modifier ->
+        Column(
+            modifier = modifier
+                .settingsVerticalScroll()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            KeyTipsSettings()
+        }
+    }
+}

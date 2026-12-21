@@ -20,7 +20,17 @@ object SettingsRoutes {
     const val ModelMarketDetail = "model_market_detail/{modelId}"
     const val PluginDetail = "plugin_detail/{pluginId}"
     const val Theme = "theme"
+    /**
+     * 「完整主题与外观设置」：分区屏的主题材质已接入深浅色、配色切换、视觉样式、按键形状与玻璃，
+     * 但配色方案预览卡、桌面图标（图标设置）与玻璃参数面板仍只在这页，因此保留出口与路由。
+     */
+    fun themeDetailed(): String = "$Theme?detailed=true"
+    const val KeyboardVisualStudio = "keyboard_visual_studio"
+    const val Zone = "zone/{zone}"
     const val KeyEffect = "key_effect"
+
+    fun zone(zone: String, tab: String? = null): String =
+        if (tab.isNullOrBlank()) "zone/$zone" else "zone/$zone?tab=$tab"
     const val Performance = "performance"
     const val LayoutDisplay = "layout_display"
     const val Dictionary = "dictionary"
@@ -56,7 +66,12 @@ object SettingsRoutes {
     /** 「面板高度」：手写、剪贴板、表情等页面各自比主体键盘高多少。 */
     const val PanelHeight = "panel_height"
     const val ToolbarArrange = "toolbar_arrange"
+    /** 「按键技巧」页（原来挂在布局页 layout_display?page=key_tips）。 */
+    const val KeyTips = "key_tips"
+    /** 功能亮点速览：安装后随时回看各功能卡片，点卡片可直达对应设置。 */
+    const val FeatureHighlights = "feature_highlights"
     const val TypingStats = "typing_stats"
+    const val TypingMonthlyReport = "typing_monthly_report"
     /** 按键落点校准的学习情况：这套键盘的样本数、每颗键学到的落点、柔和度，以及清除。 */
     const val TapFieldPanel = "tap_field_panel"
     const val Other = "other_settings"

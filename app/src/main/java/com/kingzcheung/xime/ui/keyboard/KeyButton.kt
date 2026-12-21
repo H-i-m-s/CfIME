@@ -200,11 +200,35 @@ fun KeyButton(
     val currentActions by rememberUpdatedState(keyActions)
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    // 单键皮肤：底色/字色/透明度/透明键帽/组批色/圆角/内距（Cj KeyButton 204–260）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val studioTypo = customStyle.activeTypography()
+    val styleKeyId = if (customStyle.isActive)
+        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = text) else null
+    val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, textColor)
+    // 键帽贴图与整图覆盖（Cj KeyButton 210–218）：单键贴图文件/透明度、整图覆盖、叠加时的单键底色。
+    val keySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
+    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        keySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
+    val unifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
+    val unifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val layeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, customStyleDark, backgroundColor)
+    val effectiveTextColor = customSkin?.second ?: textColor
+    val effectiveBgBase = customSkin?.first ?: backgroundColor
+    val hasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val keyPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveBgBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(effectiveBgBase)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -215,25 +239,41 @@ fun KeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
     
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth()
             .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
-            .padding(scaledKeyVisualPadding())
+            .padding(keyPadding)
             .keyGlow(Modifier.then(shadowModifier)
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
-            .pressableKeyFill(backgroundColor, textColor, isHighlighted, directFill) { ownPressed || externalPressed },
+            .then(if (hasCustomBg) Modifier.drawBehind {
+                drawRect(customSkinStateFill(effectiveBgBase, effectiveTextColor,
+                    isPressed = ownPressed || externalPressed, isHighlighted = isHighlighted))
+            } else pressableKeyFill(effectiveBgBase, effectiveTextColor, isHighlighted, directFill) { ownPressed || externalPressed })
+            // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj KeyButton 277–285）。
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = unifiedOverlayImage,
+                unifiedOverlayAlpha = unifiedOverlayAlpha,
+                singleKeyImage = keySkinImage,
+                singleKeyAlpha = keySkinImageAlpha,
+                isPressed = ownPressed || externalPressed,
+                singleKeyBgOverlay = layeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+            ),
                 // 键缝动效的长按进度：这个键有长按动作才画。
                 gapLightHoldMillis = keyActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis)),
         contentAlignment = Alignment.Center
     ) {
+        val cornerOpacity = LocalKeyboardInputPreferences.current.cornerHintOpacity
+        val studioSubColor = customStyle.paletteFor(customStyleDark).keySubTextArgb?.let {
+            val c = Color(it)
+            c.copy(alpha = (c.alpha * cornerOpacity).coerceIn(0f, 1f))
+        }
         val contentScale = keyContentScale(maxWidth.value, maxHeight.value)
         val hintScale = adaptiveHintScale(contentScale)
         val hintSize = 10f * hintScale
@@ -248,10 +288,19 @@ fun KeyButton(
         Box(Modifier.fillMaxSize().keyFace(hideFace).graphicsLayer {
             alpha = 1f - (flickPreview?.progress ?: 0f)
         }, contentAlignment = Alignment.Center) {
+            val keyColorFont = AppFonts.keyFontIsColor
+            val keyColorFontPreserve = keyColorFont && !studioTypo.overrideColorFont
+            val keyColorFontMonochrome = keyColorFont && studioTypo.overrideColorFont
+            val keyDrawColor = when {
+                keyColorFontPreserve -> textColor
+                keyColorFontMonochrome -> effectiveTextColor.copy(alpha = 1f)
+                else -> effectiveTextColor
+            }
             Text(
                 text = punctuationKeyLabel(text),
-                modifier = Modifier.fillMaxWidth().offset(y = if (!swipeText.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp),
-                color = textColor,
+                modifier = Modifier.fillMaxWidth().offset(y = if (!swipeText.isNullOrEmpty() && keyHeight >= 40.dp) 2.dp else 0.dp)
+                    .colorFontTint(effectiveTextColor, keyColorFontMonochrome),
+                color = keyDrawColor,
                 fontSize = labelSize.sp,
                 lineHeight = (labelSize * 1.2f).sp,
                 fontWeight = if (text.length > 2) FontWeight.Medium else FontWeight.Normal,
@@ -264,7 +313,7 @@ fun KeyButton(
                 val displayText = if (swipeText.length <= 4) swipeText else swipeText.take(4)
                 Text(
                     text = punctuationKeyLabel(displayText),
-                    color = keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                    color = studioSubColor ?: keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                     fontSize = hintSize.sp,
                     lineHeight = (hintSize * 1.2f).sp,
                     fontWeight = FontWeight.Normal,
@@ -280,7 +329,7 @@ fun KeyButton(
                 !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
                 Text(
                     text = badgeText,
-                    color = keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                    color = studioSubColor ?: keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                     fontSize = (10f * hintScale).sp,
                     lineHeight = (12f * hintScale).sp,
                     fontWeight = FontWeight.Normal,
@@ -293,8 +342,40 @@ fun KeyButton(
                 )
             }
         }
-        flickPreview?.let { KeyFlickLabel(it, textColor, maxWidth.value, maxHeight.value, hintSize, labelSize) }
+        flickPreview?.let { KeyFlickLabel(it, effectiveTextColor, maxWidth.value, maxHeight.value, hintSize, labelSize) }
     }
+}
+
+/**
+ * 自定义单键皮肤 / 全键透明键帽的按压与高亮底色：
+ * 当键帽静止底色为全透明（alpha < 0.05）时，按下给出柔和半透明文字色轻高亮，保持无边框手感且有清晰点按反馈。
+ * 同 Cj KeyButton.kt 2189–2214。
+ */
+internal fun customSkinStateFill(
+    base: Color,
+    ink: Color,
+    isPressed: Boolean,
+    isHighlighted: Boolean = false,
+    darkenFactor: Float = 0.2f,
+    useAlphaFade: Boolean = false,
+): Color = when {
+    base.alpha < 0.05f -> when {
+        isPressed -> ink.copy(alpha = 0.14f)
+        isHighlighted -> ink.copy(alpha = 0.09f)
+        else -> base
+    }
+    isPressed -> if (useAlphaFade) {
+        base.copy(alpha = (base.alpha * 0.72f).coerceIn(0f, 1f))
+    } else {
+        Color(
+            red = (base.red * (1f - darkenFactor)).coerceIn(0f, 1f),
+            green = (base.green * (1f - darkenFactor)).coerceIn(0f, 1f),
+            blue = (base.blue * (1f - darkenFactor)).coerceIn(0f, 1f),
+            alpha = base.alpha,
+        )
+    }
+    isHighlighted -> base.copy(alpha = (base.alpha * 0.85f).coerceIn(0f, 1f))
+    else -> base
 }
 
 // 由 SwipeableKeyButton 拆出来，免得组合函数把状态和手势拼装全压在一个方法里（R8 后寄存器超限）。
@@ -655,6 +736,8 @@ fun SwipeableKeyButton(
      */
     ctrlShortcutLetter: Char? = null,
     isTypingKey: Boolean = letterGroup != null,
+    /** 调用方指定的皮肤键 id（数字行的 `numrow_<n>` 等）；为空时按文字/字母组推断（Cj KeyButton 167）。 */
+    styleKeyIdOverride: String? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     val customLayout = LocalCustomLayout.current
@@ -665,8 +748,16 @@ fun SwipeableKeyButton(
     val glassLabelSurface = if (LocalKeyboardInputPreferences.current.frostedGlass.enabled)
         customLayoutGlassSurface(textColor) else null
     val resolvedColors = customLayoutKeyColors(customLayout, text, backgroundColor, textColor, customAccent, glassLabelSurface)
-    val resolvedBackground = resolvedColors.first
-    val resolvedText = resolvedColors.second
+    // 字母键皮肤：单键色/透明键帽/组批色/底色透明度（Cj KeyButton 468–479）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val styleKeyId = if (customStyle.isActive)
+        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(
+            explicitId = styleKeyIdOverride, letterGroup = letterGroup, text = text) else null
+    val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, resolvedColors.first, resolvedColors.second)
+    val swipeHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
+    val resolvedBackground = customSkin?.first ?: resolvedColors.first
+    val resolvedText = customSkin?.second ?: resolvedColors.second
     // 只有当前布局和当前语言确实由滑行、键盘手写、九键拂动或笔画辅助接管键上滑动时，角标与自定义字母滑动才让位（12-10）。
     val inputPreferences = LocalKeyboardInputPreferences.current
     val inputActions = LocalKeyboardInputActions.current
@@ -1065,11 +1156,24 @@ fun SwipeableKeyButton(
         LocalKeyboardInputPreferences.current.let { it.doublePinyinKeyHintsWithCorners || it.swipeUpHints || it.swipeDownHints }
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
+    // 键帽贴图与整图覆盖（Cj rememberSwipeKeyCapVisuals 1322–1331）：单键贴图文件/透明度、整图覆盖、叠加时的单键底色。
+    val swipeKeySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)
+    val swipeKeySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        swipeKeySkinImageFile,
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val swipeKeySkinImageAlpha = customStyle.resolveKeyImageAlpha(styleKeyId, customStyleDark)
+    val swipeUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, styleKeyId)
+    val swipeUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val swipeLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(styleKeyId, customStyleDark, backgroundColor)
     val hexagonal = LocalHoneycombKeys.current && (letterGroup ?: text).let { it.length == 1 && it[0].lowercaseChar() in 'a'..'z' }
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
-        if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless) {
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
+    val swipeVisualPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
+        if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
             val color = crispShadowColor(resolvedBackground)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1081,7 +1185,6 @@ fun SwipeableKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
     val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
     val keyLabelFontFamily = AppFonts.keyLabelFontFamily
     val keyFontFamily = AppFonts.keyFontFamily
@@ -1112,15 +1215,29 @@ fun SwipeableKeyButton(
                 // 滑行的键位与轨迹同在键盘卡片坐标里：悬浮键盘旋转后 boundsInRoot 是斜放键的外接框，滑行会落到别的键。
                 letterGeometry?.place(text, if (dragSpace.card == null) buttonBounds else dragSpace.bounds(coordinates), letterGroup)
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(swipeVisualPadding)
             .then(if (hexagonal) Modifier.honeycombCap() else Modifier)
             .keyGlow(Modifier.then(shadowModifier)
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(text) }
             .clip(keyClipShape)
-            .pressableKeyFill(resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, isHighlighted) {
+            .then(if (swipeHasCustomBg) Modifier.drawBehind {
+                val held = shiftHovered || slideHovered || (isPressed && !longPressShown && shiftTargets?.sliding != true)
+                drawRect(customSkinStateFill(resolvedBackground, resolvedText,
+                    isPressed = held, isHighlighted = isHighlighted, useAlphaFade = true))
+            } else pressableKeyFill(resolvedBackground, if (frostedGlass.enabled) textColor else resolvedText, isHighlighted) {
                 shiftHovered || slideHovered || (isPressed && !longPressShown && shiftTargets?.sliding != true)
-            },
+            })
+            // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj KeyButton 851–859）。
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = swipeUnifiedOverlayImage,
+                unifiedOverlayAlpha = swipeUnifiedOverlayAlpha,
+                singleKeyImage = swipeKeySkinImage,
+                singleKeyAlpha = swipeKeySkinImageAlpha,
+                isPressed = shiftHovered || slideHovered || (isPressed && !longPressShown && shiftTargets?.sliding != true),
+                singleKeyBgOverlay = swipeLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(styleKeyId, customStyleDark),
+            ),
                 // 键缝动效的长按进度：按这个键实际生效的那套手势算（角标长按、长按菜单、九键数字），没有长按就不画。
                 gapLightHoldMillis = effectiveActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis),
@@ -1392,11 +1509,32 @@ fun IconKeyButton(
     val density = LocalDensity.current
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    // 功能键皮肤：底色/图标色/透明度/圆角/内距（Cj KeyButton 1640–1684）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors(null, customStyleDark, backgroundColor, iconColor, isFunctionKey = true)
+    val effectiveIconBg = customSkin?.first ?: backgroundColor
+    val effectiveIconColor = customSkin?.second ?: iconColor
+    val iconHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(null, customStyleDark, isFunctionKey = true)
+    // 键帽贴图与整图覆盖（Cj IconKeyButton 1645–1653）。图标键不推单键 id（同 3A 的功能键取色），
+    // 单键贴图/叠加底色按 null 取不到，整图覆盖照画。
+    val iconSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile(null, customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val iconSkinImageAlpha = customStyle.resolveKeyImageAlpha(null, customStyleDark)
+    val iconUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, null)
+    val iconUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val iconLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(null, customStyleDark, backgroundColor)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius(null, LocalKeyCornerRadius.current)
+    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val iconPadding = customStyle.resolveVisualPadding(null, scaledKeyVisualPadding())
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -1407,8 +1545,6 @@ fun IconKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
     
     // 辅助函数：生成更深的颜色（混合黑色）
     fun darkenColor(color: Color, factor: Float = 0.15f): Color {
@@ -1442,12 +1578,13 @@ fun IconKeyButton(
                     }
                 )
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(iconPadding)
             .keyGlow(Modifier.then(shadowModifier)
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(contentDescription ?: "图标") }
             .clip(keyClipShape)
-            .background(frostedKeyColor(
+            .background(if (iconHasCustomBg) customSkinStateFill(effectiveIconBg, effectiveIconColor,
+                isPressed = isPressed, isHighlighted = isHighlighted) else frostedKeyColor(
                 backgroundColor, iconColor, frostedGlass,
                 legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.1f)
                 else if (isHighlighted) darkenColor(backgroundColor, 0.2f)
@@ -1455,7 +1592,17 @@ fun IconKeyButton(
                 pressed = isPressed, highlighted = isHighlighted,
                 opacityScale = glassFunctionKeyScale(backgroundColor),
                 functionDepth = glassFunctionKeyDepth(backgroundColor),
-            )), materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED, gapLight = gapLight,
+            ))
+            // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj IconKeyButton 1724–1732）。
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = iconUnifiedOverlayImage,
+                unifiedOverlayAlpha = iconUnifiedOverlayAlpha,
+                singleKeyImage = iconSkinImage,
+                singleKeyAlpha = iconSkinImageAlpha,
+                isPressed = isPressed,
+                singleKeyBgOverlay = iconLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(null, customStyleDark),
+            ), materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED, gapLight = gapLight,
                 gapLightTrigger = gapLightTrigger),
         contentAlignment = Alignment.Center
     ) {
@@ -1463,7 +1610,7 @@ fun IconKeyButton(
         CachedIcon(
             painter = icon,
             contentDescription = contentDescription,
-            tint = iconColor,
+            tint = effectiveIconColor,
             modifier = Modifier.size(keyIconSizeDp(maxWidth.value, maxHeight.value, iconSize.value).dp)
         )
 
@@ -1475,7 +1622,7 @@ fun IconKeyButton(
                     .padding(3.dp)
                     .size(6.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(iconColor)
+                    .background(effectiveIconColor)
             )
         }
     }
@@ -1549,11 +1696,31 @@ fun SwipeableIconKeyButton(
     val density = LocalDensity.current
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    // 可滑动功能键皮肤：底色/图标色/透明度/圆角/内距（Cj KeyButton 1901–1954）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors(null, customStyleDark, backgroundColor, iconColor, isFunctionKey = true)
+    val effectiveIconBg = customSkin?.first ?: backgroundColor
+    val effectiveIconColor = customSkin?.second ?: iconColor
+    val iconHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(null, customStyleDark, isFunctionKey = true)
+    // 键帽贴图与整图覆盖（Cj SwipeableIconKeyButton 1902–1910）。图标键不推单键 id（同 3A 的功能键取色），
+    // 单键贴图/叠加底色按 null 取不到，整图覆盖照画。
+    val keySkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile(null, customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val keySkinImageAlpha = customStyle.resolveKeyImageAlpha(null, customStyleDark)
+    val repeatUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, null)
+    val repeatUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val repeatLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(null, customStyleDark, backgroundColor)
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius(null, LocalKeyCornerRadius.current)
+    val effectivePadding = customStyle.resolveVisualPadding(null, visualPadding ?: scaledKeyVisualPadding())
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -1564,7 +1731,6 @@ fun SwipeableIconKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
     val honeycombEdge = LocalHoneycombEdge.current
     val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
         honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
@@ -1582,13 +1748,15 @@ fun SwipeableIconKeyButton(
     // 预览从原提示所在一侧移入（上方 = 原上滑动作），颜色按该动作取，与手指方向无关。
     val feedback = flickPreview?.let { if (it.fromTop) upFeedback else downFeedback }
         ?: KeyFlickFeedback.NORMAL
-    val baseFill = frostedKeyColor(backgroundColor, iconColor, frostedGlass,
+    val baseFill = if (iconHasCustomBg) {
+        customSkinStateFill(effectiveIconBg, effectiveIconColor, isPressed = isPressed, isHighlighted = isHighlighted, useAlphaFade = true)
+    } else frostedKeyColor(backgroundColor, iconColor, frostedGlass,
         legacyStateColor = if (isPressed) darkenColor(backgroundColor, .2f)
             else if (isHighlighted) backgroundColor.copy(alpha = .8f) else backgroundColor,
         pressed = isPressed, highlighted = isHighlighted,
         opacityScale = glassFunctionKeyScale(backgroundColor),
         functionDepth = glassFunctionKeyDepth(backgroundColor))
-    val feedbackColors = keyFlickFeedbackColors(baseFill, iconColor,
+    val feedbackColors = keyFlickFeedbackColors(baseFill, effectiveIconColor,
         com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.accent ?: androidx.compose.material3.MaterialTheme.colorScheme.primary,
         feedback, flickPreview?.progress ?: 0f, frostedGlass.enabled)
 
@@ -1627,13 +1795,23 @@ fun SwipeableIconKeyButton(
                 buttonBounds = coordinates.boundsInRoot()
                 liveBounds.coordinates = coordinates
             }
-            .padding(visualPadding ?: scaledKeyVisualPadding())
+            .padding(effectivePadding)
             .then(if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
             .keyGlow(Modifier.then(if (honeycombEdge != null) Modifier else shadowModifier)
             // 绘制探针：这个键每画一次记一笔，用来分辨「一次按键是只重画按下的那个键，还是整屏重画」。
             .drawBehind { com.kingzcheung.xime.perf.PerfProbe.markDraw(swipeText ?: "图标") }
             .clip(keyClipShape)
             .background(feedbackColors.background)
+            // 贴图与整图覆盖画在键帽底色之上、已裁成键帽形状之内（Cj SwipeableIconKeyButton 2017–2025）。
+            .drawKeyCapSkinImage(
+                unifiedOverlayImage = repeatUnifiedOverlayImage,
+                unifiedOverlayAlpha = repeatUnifiedOverlayAlpha,
+                singleKeyImage = keySkinImage,
+                singleKeyAlpha = keySkinImageAlpha,
+                isPressed = isPressed,
+                singleKeyBgOverlay = repeatLayeredSingleKeyBg,
+                singleKeyCrop = customStyle.resolveKeyImageCrop(null, customStyleDark),
+            )
             .keyHeldHighlight(isPressed && feedback == KeyFlickFeedback.NORMAL), materialLevel = com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED,
                 glowVisibility = if (feedback == KeyFlickFeedback.NORMAL) 1f else 1f - (flickPreview?.progress ?: 0f),
                 gapLight = gapLight)
@@ -1665,7 +1843,7 @@ fun SwipeableIconKeyButton(
             !LocalKeyboardInputPreferences.current.hideFunctionKeyHints) {
             Text(
                 text = punctuationKeyLabel(swipeText),
-                color = keyHintColor(iconColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
+                color = keyHintColor(effectiveIconColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
                 fontSize = hintSize.sp,
                 lineHeight = (hintSize * 1.2f).sp,
                 fontWeight = FontWeight.Normal,

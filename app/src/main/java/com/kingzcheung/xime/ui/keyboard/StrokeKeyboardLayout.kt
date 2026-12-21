@@ -198,7 +198,11 @@ onKeyPressDown: ((String) -> Unit)?,
     // 键缝动效的光层（默认关，关着时是 null）。
     val gapLight = rememberKeyGapLight()
 
+    // 笔画页的几何/皮肤作用域（Cj StrokeKeyboardLayout 200–204）。
+    val strokeScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_STROKE)
     CompositionLocalProvider(LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides strokeScopedCustomStyle,
         LocalKeyGapLight provides gapLight) {
     Box(
         modifier = modifier
@@ -406,14 +410,31 @@ private fun StrokeKeyboardContent(
     val strokeSideSymbols = customSymbols
         ?: remember(configVersion, fullWidth) { SideSymbolTarget.STROKE.defaults(fullWidth) }
 
-    // 符号面板统一阴影（与九键左栏候选面板同款样式）
+    // 符号面板统一阴影（与九键左栏候选面板同款样式），底色/圆角跟侧栏皮肤（Cj StrokeKeyboardLayout 414–440）。
     val density = LocalDensity.current
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, keyBackgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    val customStyleForRail = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDarkForRail = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val railSkin = customStyleForRail.resolveSideRailSkin("side_stroke", customStyleDarkForRail, keyBackgroundColor, keyTextColor)
+    val railSkinBg = railSkin?.first
+    val railTextColor = railSkin?.second ?: keyTextColor
+    // 侧栏贴图与整图覆盖（Cj StrokeKeyboardLayout 419–422）。
+    val railSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyleForRail.resolveKeyImageFile("side_stroke", customStyleDarkForRail))
+    val railSkinImageAlpha = customStyleForRail.resolveKeyImageAlpha("side_stroke", customStyleDarkForRail)
+    val railUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyleForRail, customStyleDarkForRail, "side_stroke")
+    val railUnifiedOverlayAlpha = customStyleForRail.resolveUnifiedKeyOverlayAlpha()
+    val railLayeredSingleKeyBg = customStyleForRail.resolveUnifiedLayeredSingleKeyBg("side_stroke", customStyleDarkForRail, keyBackgroundColor)
+    val railCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyleForRail.resolveCornerRadius("side_stroke", LocalKeyCornerRadius.current)
+    val effectiveRailShadowBase = railSkinBg ?: keyBackgroundColor
+    // 整块透明（无底色、无贴图、无整图）才当成无框面板：有贴图时照画阴影与分割框（Cj 498）。
+    val railBorderless = railUnifiedOverlayImage == null && railSkinImage == null &&
+        railSkinBg != null && railSkinBg.alpha < 0.05f
+    val symbolPanelShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(keyBackgroundColor)
+            val cornerPx = with(density) { railCorner.toPx() }
+            val color = crispShadowColor(effectiveRailShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -424,6 +445,10 @@ private fun StrokeKeyboardContent(
             }
         } else Modifier
     }
+    // 皮肤隐藏键：左栏底部的模式键、笔画区底排的模式键与语言键（Cj StrokeKeyboardLayout 483–485）。
+    val strokeSymbolHidden = customStyleForRail.isKeyHidden("symbol")
+    val strokeNumberHidden = customStyleForRail.isKeyHidden("number")
+    val strokeLanguageHidden = customStyleForRail.isKeyHidden("language")
 
     fun swipesFor(id: String, fallbackDigit: String): StrokeKeySwipes {
         val gesture = KeysConfigHelper.getStrokeKeyGesture(id)
@@ -471,18 +496,28 @@ private fun StrokeKeyboardContent(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.SIDE),
             verticalArrangement = Arrangement.Top
         ) {
+            val leftModeSlot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[0]
+            val leftModeHidden = if (leftModeSlot == 1) strokeSymbolHidden else strokeNumberHidden
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .weight(NineGridFrame.SIDE_PANEL_ROWS)
+                    .weight(if (leftModeHidden) 1f else NineGridFrame.SIDE_PANEL_ROWS)
                     .padding(scaledKeyVisualPadding())
                     // 键缝动效：左栏不是键，按它不画；登记位置是为了线能绕着它走。
                     .then(keyGapLightSource(GapLightKind.NONE, gamepad = false))
-                    .then(symbolPanelShadowModifier)
-                    .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
-                    .background(frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .then(if (railBorderless) Modifier else symbolPanelShadowModifier)
+                    .clip(RoundedCornerShape(railCorner))
+                    .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
+                    .drawKeyCapSkinImage(
+                        unifiedOverlayImage = railUnifiedOverlayImage,
+                        unifiedOverlayAlpha = railUnifiedOverlayAlpha,
+                        singleKeyImage = railSkinImage,
+                        singleKeyAlpha = railSkinImageAlpha,
+                        singleKeyBgOverlay = railLayeredSingleKeyBg,
+                        singleKeyCrop = customStyleForRail.resolveKeyImageCrop("side_stroke", customStyleDarkForRail),
+                    )
                     // 分割框：整块符号侧栏算一个键格，同样在它内侧画一圈细线。
-                    .then(if (KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(keyTextColor)) else Modifier)
+                    .then(if (!railBorderless && KeyShapes.current.hasDividerFrame) Modifier.keyDividerFrame(candidateDividerColor(railTextColor)) else Modifier)
             ) {
                 // 和九键左栏一样：一屏四格，多出的上下滑，右缘有滚动条；末尾一格「编辑」打开「按键符号 → 笔画侧栏」（11-18 贡献者）。
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -492,7 +527,7 @@ private fun StrokeKeyboardContent(
                         state = railState,
                         modifier = Modifier.fillMaxSize().testTag("stroke-side-symbols")
                             .gamepadScrollRegion(railState, horizontal = false)
-                            .railScrollIndicator(railState, keyTextColor.copy(alpha = 0.35f)),
+                            .railScrollIndicator(railState, railTextColor.copy(alpha = 0.35f)),
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         itemsIndexed(strokeSideSymbols) { index, symbol ->
@@ -502,22 +537,22 @@ private fun StrokeKeyboardContent(
                                 onClick = { commitSymbol(symbol) },
                                 onPress = { onKeyPressDown?.invoke(symbol) },
                                 backgroundColor = keyBackgroundColor,
-                                textColor = keyTextColor,
+                                textColor = railTextColor,
                                 fontSize = symbolFontSize,
                                 modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("stroke-side-symbol:$index")
                             )
                         }
                         item(key = "edit") {
-                            SideRailEditItem(SideSymbolTarget.STROKE, keyTextColor, keyBackgroundColor,
+                            SideRailEditItem(SideSymbolTarget.STROKE, railTextColor, railSkinBg ?: keyBackgroundColor,
                                 iconSize = (symbolFontSize.value * 1.1f).dp, onPress = { onKeyPressDown?.invoke("edit") },
                                 modifier = Modifier.fillMaxWidth().height(rowHeight).testTag("stroke-side-symbols-edit"))
                         }
                     }
                 }
             }
-            KeyboardModeKey(
+            if (!leftModeHidden) KeyboardModeKey(
                 // 「123 和 !@# 对调」：左列和底排两个模式键跟主键盘一样按 modeSlotOrder 排。
-                slot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[0],
+                slot = leftModeSlot,
                 onKeyPress = onKeyPress,
                 backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
                 modifier = Modifier.fillMaxWidth().weight(1f), onKeyPressDown = onKeyPressDown,
@@ -526,6 +561,7 @@ private fun StrokeKeyboardContent(
         }
 
         // ── 第2列：笔画键区 ──
+        val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
         Column(
             modifier = Modifier.fillMaxHeight().weight(NineGridFrame.MAIN),
         ) {
@@ -547,6 +583,11 @@ private fun StrokeKeyboardContent(
                             }
                         }
                         val onPress: () -> Unit = { onKeyPressDown?.invoke(tap.value) }
+                        // 笔画单键宽倍率：按标签/键 id 推断皮肤键 id（Cj StrokeKeyboardLayout 580–583）。
+                        val strokeStyleId = com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = tap.label)
+                            ?: com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = key.id)
+                            ?: tap.value
+                        val keyWeight = if (customKeyStyle.isActive) customKeyStyle.widthScaleFor(strokeStyleId) else 1f
                         if (key in strokeKeys) StrokeKeyItem(
                             mainLabel = tap.label,
                             swipeDigit = key.swipeDigit,
@@ -554,7 +595,7 @@ private fun StrokeKeyboardContent(
                             onPress = onPress,
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(1f).testTag("stroke-key:${key.id}"),
+                            modifier = Modifier.weight(keyWeight).testTag("stroke-key:${key.id}"),
                             shadowEnabled = shadowEnabled,
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
@@ -568,7 +609,7 @@ private fun StrokeKeyboardContent(
                             onPress = onPress,
                             backgroundColor = keyBackgroundColor,
                             textColor = keyTextColor,
-                            modifier = Modifier.weight(1f).testTag("stroke-key:${key.id}"),
+                            modifier = Modifier.weight(keyWeight).testTag("stroke-key:${key.id}"),
                             shadowEnabled = shadowEnabled,
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
@@ -582,11 +623,17 @@ private fun StrokeKeyboardContent(
             Row(
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                KeyboardModeKey(
-                    slot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[1],
+                val bottomModeSlot = com.kingzcheung.xime.keyboard.modeSlotOrder(LocalKeyboardInputPreferences.current.swapModeKeys)[1]
+                val bottomModeHidden = if (bottomModeSlot == 1) strokeSymbolHidden else strokeNumberHidden
+                val spaceBonusWeight = (if (bottomModeHidden) NineGridFrame.BOTTOM_MODE else 0f) +
+                    (if (strokeLanguageHidden) NineGridFrame.BOTTOM_LANGUAGE else 0f)
+                if (!bottomModeHidden) KeyboardModeKey(
+                    slot = bottomModeSlot,
                     onKeyPress = onKeyPress,
                     backgroundColor = specialKeyBackgroundColor, textColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE), onKeyPressDown = onKeyPressDown,
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_MODE *
+                        customKeyStyle.widthScaleFor(if (bottomModeSlot == 1) "symbol" else "number")),
+                    onKeyPressDown = onKeyPressDown,
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 )
                 StrokeSpaceButton(
@@ -595,17 +642,17 @@ private fun StrokeKeyboardContent(
                     onKeyPressDown = onKeyPressDown,
                     backgroundColor = keyBackgroundColor,
                     textColor = keyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE),
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_SPACE * customKeyStyle.widthScaleFor("space") + spaceBonusWeight),
                     shadowEnabled = shadowEnabled,
                     shadowElevation = shadowElevation,
                     shadowShapeRadius = shadowShapeRadius,
                 )
                 // 与九键底排同位：原来这里是半角「.」（上游遗留），语言键原在第 3 行占着 9 的位置。
-                LanguageKeyButton(
+                if (!strokeLanguageHidden) LanguageKeyButton(
                     icon = rememberVectorPainter(Icons.Default.Language),
                     onClick = { onKeyPress("ime_switch") },
                     backgroundColor = specialKeyBackgroundColor, iconColor = specialKeyTextColor,
-                    modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE),
+                    modifier = Modifier.weight(NineGridFrame.BOTTOM_LANGUAGE * customKeyStyle.widthScaleFor("language")),
                     onPress = { onKeyPressDown?.invoke("ime_switch") },
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                 )

@@ -163,11 +163,17 @@ fun MenuItemButton(
     // 玻璃键盘上一整块实心格子（用户 11-09）。
     // 开启的开关用文字色作底、取反色作字，任何主题下都能一眼看出；玻璃上也留一点透。
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    // 菜单卡片取皮肤色（Cj MenuBar 171–183）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customCardColors = customStyle.resolveSkinColors(null, customStyleDark, bgColor, textColor, isFunctionKey = false)
+    val cardBaseFill = customCardColors?.first ?: frostedKeyColor(bgColor, textColor, glass)
+    val cardBaseText = customCardColors?.second ?: textColor
     val fill = when {
         on -> if (glass.enabled) textColor.copy(alpha = MENU_ON_GLASS_ALPHA) else textColor
-        else -> frostedKeyColor(bgColor, textColor, glass)
+        else -> cardBaseFill
     }
-    val content = if (on) (if (textColor.luminance() > .5f) Color.Black else Color.White) else textColor
+    val content = if (on) (if (textColor.luminance() > .5f) Color.Black else Color.White) else cardBaseText
     Box(modifier.onGloballyPositioned { inlineEditor?.registerMenuSize(it.boundsInRoot()) }
         .then(if (item.toolbarItem != null && !item.hidden) Modifier.inlineQuickActionTarget(item.id) else Modifier)
         .combinedClickable(enabled = inlineEditor?.active != true, onLongClick = item.onLongClick) { item.action() }

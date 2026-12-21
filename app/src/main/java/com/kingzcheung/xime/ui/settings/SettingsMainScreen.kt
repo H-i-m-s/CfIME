@@ -1,83 +1,90 @@
 package com.kingzcheung.xime.ui.settings
 
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.automirrored.twotone.MenuBook
-import androidx.compose.material.icons.twotone.Draw
-import androidx.compose.material.icons.twotone.Swipe
-import androidx.compose.material.icons.twotone.Language
-import androidx.compose.material.icons.twotone.AppSettingsAlt
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.twotone.Speed
+import androidx.compose.material.icons.automirrored.twotone.MenuBook
+import androidx.compose.material.icons.twotone.AppSettingsAlt
 import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.Backup
-
-import androidx.compose.material.icons.twotone.Build
+import androidx.compose.material.icons.twotone.CalendarMonth
 import androidx.compose.material.icons.twotone.CloudDownload
-import androidx.compose.material.icons.twotone.Description
-import androidx.compose.material.icons.twotone.Extension
+import androidx.compose.material.icons.twotone.ContentPaste
+import androidx.compose.material.icons.twotone.Draw
 import androidx.compose.material.icons.twotone.GraphicEq
 import androidx.compose.material.icons.twotone.Info
-import androidx.compose.material.icons.twotone.Keyboard
-import androidx.compose.material.icons.twotone.MoreHoriz
 import androidx.compose.material.icons.twotone.KeyboardAlt
-import androidx.compose.material.icons.twotone.Palette
-import androidx.compose.material.icons.twotone.QueryStats
+import androidx.compose.material.icons.twotone.Language
+import androidx.compose.material.icons.twotone.MoreHoriz
+import androidx.compose.material.icons.twotone.Storage
 import androidx.compose.material.icons.twotone.Storefront
-import androidx.compose.material.icons.twotone.Straighten
-import androidx.compose.material.icons.twotone.ContentPaste
-import androidx.compose.material.icons.twotone.TableChart
 import androidx.compose.material.icons.twotone.ToggleOn
 import androidx.compose.material.icons.twotone.Tune
-import androidx.compose.material.icons.twotone.TypeSpecimen
-import androidx.compose.material.icons.twotone.Vibration
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.Scaffold
-import com.kingzcheung.xime.ui.i18n.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
+import com.kingzcheung.xime.stats.TypingMonthlyReport
+import com.kingzcheung.xime.stats.TypingMonthlyReportCalculator
+import com.kingzcheung.xime.stats.TypingStats
+import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsMainContent(
     onNavigateToSchema: () -> Unit,
@@ -101,31 +108,65 @@ fun SettingsMainContent(
     val context = LocalContext.current
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var entryStatus by remember { mutableStateOf(readMainEntryStatus(context)) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // 实时监听偏好与自定义皮肤变更，让首页键盘总览始终反映最新配置（摘 Cj 首页 :119-139）。
+    var prefRev by remember { mutableIntStateOf(0) }
+    // 每次回到首页（含冷启动与切页返回）自增：月报自动弹窗每次回前台只判断一次。
+    var resumeVisitTick by remember { mutableIntStateOf(0) }
+    var autoMonthlyReportPopup by remember { mutableStateOf<TypingMonthlyReport?>(null) }
+    val inputSettings = rememberKeyboardInputPreferences()
+    val customStyle = rememberKeyCustomStyleConfig()
+    DisposableEffect(context) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> prefRev++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     LaunchedEffect(lifecycle) {
         // 系统输入法选择框关闭、插拔键盘都不一定触发 resume，停留在本页时定时刷新。
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            while (true) { entryStatus = readMainEntryStatus(context); kotlinx.coroutines.delay(500) }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            prefRev++
+            resumeVisitTick++
+            while (true) {
+                entryStatus = readMainEntryStatus(context)
+                kotlinx.coroutines.delay(500)
+            }
         }
     }
+
     val waitingModelBytes by com.kingzcheung.xime.model.DefaultModelInstaller.waitingForWifiBytes.collectAsState()
     val updateState by com.kingzcheung.xime.update.AppUpdater.state.collectAsState()
     LaunchedEffect(Unit) { com.kingzcheung.xime.update.AppUpdater.checkIfDue(context) }
     val skippedUpdate by com.kingzcheung.xime.update.AppUpdater.skipped.collectAsState()
     val updatePrompt = rememberAppUpdatePrompt()
     AppUpdatePromptDialogs(updatePrompt)
-    // 轻量版没装好整句模型时首页顶上一行进度（12-14 他：必定装上，不再问「以后再说」）。
+    // 轻量版没装好整句模型时首页顶上一行进度。
     val sentenceModel by com.kingzcheung.xime.model.SentenceModelGuarantee.status.collectAsState()
     LaunchedEffect(Unit) { com.kingzcheung.xime.model.SentenceModelGuarantee.ensure(context) }
     var showReleaseNotesNotice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         showReleaseNotesNotice = withContext(Dispatchers.IO) { com.kingzcheung.xime.update.ReleaseNotes.shouldPromptNow(context) }
     }
+    // 每月 1 号起第一次回到设置首页时，弹出刚结束的上一个自然月的月报：打字量够且该月没弹过才弹，
+    // 弹过的年月记进偏好（SettingsPreferences.lastMonthlyReportShownYm），同一个月不会再弹。
+    LaunchedEffect(resumeVisitTick) {
+        if (resumeVisitTick <= 0) return@LaunchedEffect
+        val report = withContext(Dispatchers.IO) {
+            if (!TypingStats.isEnabled(context)) return@withContext null
+            TypingMonthlyReportCalculator.autoPopupCandidate(
+                stats = TypingStats.snapshot(context),
+                todayEpochDay = TypingStats.today(),
+                lastAutoShownYearMonthCode = SettingsPreferences.lastMonthlyReportShownYm(context),
+            )
+        } ?: return@LaunchedEffect
+        SettingsPreferences.markMonthlyReportShown(context, report.yearMonthCode)
+        autoMonthlyReportPopup = report
+    }
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val imeBottomDp = with(density) { imeBottomPx.toDp() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -160,9 +201,9 @@ fun SettingsMainContent(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item { SettingsSearchField(searchQuery, { searchQuery = it }) }
+            item(key = "search_bar") { SettingsSearchField(searchQuery, { searchQuery = it }) }
             com.kingzcheung.xime.model.SentenceModelGuarantee.noticeText(sentenceModel)?.let { notice ->
-                item {
+                item(key = "sentence_model_notice") {
                     SettingsSection(title = stringResource(R.string.section_model_download), searchKey = "模型下载", content = {
                         SettingsItem(
                             icon = Icons.TwoTone.CloudDownload,
@@ -171,12 +212,12 @@ fun SettingsMainContent(
                             status = if (sentenceModel is com.kingzcheung.xime.model.SentenceModelGuarantee.Status.Downloading) "下载中" else "自动重试",
                             statusTone = SettingsStatusTone.WARNING,
                             // 点进模型管理看进度，也可以在那里改下完整或精简（下好替换小模型）。
-                            onClick = { onNavigateToRoute(SettingsRoutes.ModelLocal) }
+                            onClick = onNavigateToModelLocal
                         )
                     })
                 }
             }
-            if (waitingModelBytes > 0) item {
+            if (waitingModelBytes > 0) item(key = "wifi_model") {
                 SettingsSection(title = stringResource(R.string.section_model_download), searchKey = "模型下载", content = {
                     SettingsItem(
                         icon = Icons.TwoTone.CloudDownload,
@@ -193,13 +234,13 @@ fun SettingsMainContent(
                 ?.takeIf { updateState !is com.kingzcheung.xime.update.AppUpdateState.Available ||
                     !com.kingzcheung.xime.update.AppUpdater.isSkipped(it, skippedUpdate) }
                 ?.let { release ->
-                    item {
+                    item(key = "app_update") {
                         AppUpdateHomeNotice(updateState, release,
                             onShowNotes = { updatePrompt.notesFor = release },
                             onOpenAbout = onNavigateToAbout)
                     }
                 }
-            if (showReleaseNotesNotice) item {
+            if (showReleaseNotesNotice) item(key = "release_notes_notice") {
                 ReleaseNotesHomeNotice(
                     onOpen = {
                         showReleaseNotesNotice = false
@@ -211,7 +252,7 @@ fun SettingsMainContent(
                     },
                 )
             }
-            if (searchQuery.isNotBlank()) item {
+            if (searchQuery.isNotBlank()) item(key = "search_results") {
                 SettingsSearchResults(searchQuery) { entry ->
                     if (entry.target == SEARCH_TARGET_CUSTOM_LAYOUT) {
                         context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java))
@@ -219,9 +260,8 @@ fun SettingsMainContent(
                     else onNavigateToRoute(entry.target)
                 }
             }
-            // 「配置选择」只在输入法还没启用或没选中时出现在最上面；两项都好了就让出第一屏（群友 12-16：引导不该常驻）。
-            // 系统里被关掉、被换成别的输入法时，0.5 秒一次的状态刷新会让它自己回来。「按设备推荐配置」常年在「系统」组。
-            if (!entryStatus.imeEnabled || !entryStatus.imeSelected) item {
+            // 「配置选择」只在输入法还没启用或没选中时出现在最上面。
+            if (!entryStatus.imeEnabled || !entryStatus.imeSelected) item(key = "ime_setup") {
                 SettingsSection(title = stringResource(R.string.section_setup), searchKey = "配置选择", content = {
                     SettingsItem(
                         icon = Icons.TwoTone.AppSettingsAlt,
@@ -246,215 +286,157 @@ fun SettingsMainContent(
                         status = if (entryStatus.imeSelected) stringResource(R.string.status_set) else stringResource(R.string.status_not_set),
                         statusTone = if (entryStatus.imeSelected) SettingsStatusTone.OK else SettingsStatusTone.WARNING,
                         onClick = {
-                            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) 
-                                as InputMethodManager
+                            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
                             imm.showInputMethodPicker()
                         }
                     )
                 })
             }
 
-            // 首页五组按用户 10-21 的分法：配置选择 / 输入 / 外观 / 智能 / 系统。
-            item {
-                SettingsSection(title = stringResource(R.string.section_input), searchKey = "输入", content = {
-                    SettingsItem(icon = Icons.TwoTone.Language, title = stringResource(R.string.item_languages_title), searchKey = "语言与方案",
-                        subtitle = stringResource(R.string.item_languages_summary), onClick = onNavigateToLanguages, showArrow = true)
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.Keyboard,
-                        title = stringResource(R.string.item_layouts_title), searchKey = "键盘布局",
-                        subtitle = stringResource(R.string.item_layouts_summary),
-                        onClick = onNavigateToLayoutDisplay,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.Swipe,
-                        title = stringResource(R.string.item_gestures_title), searchKey = "按键与手势",
-                        subtitle = stringResource(R.string.item_gestures_summary),
-                        onClick = { onNavigateToRoute("${SettingsRoutes.LayoutDisplay}?page=gestures") },
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(icon = Icons.TwoTone.KeyboardAlt, title = stringResource(R.string.item_hardware_title), searchKey = "物理键盘",
-                        subtitle = stringResource(R.string.item_hardware_summary), onClick = onNavigateToHardwareKeyboard,
-                        status = if (entryStatus.keyboardConnected) stringResource(R.string.status_connected) else stringResource(R.string.status_not_connected),
-                        statusTone = if (entryStatus.keyboardConnected) SettingsStatusTone.OK else SettingsStatusTone.NEUTRAL)
-                })
+            // 核心：交互式实时键盘预览画布（点四个真实分区直接进入对应分区设置页）
+            item(key = "spatial_canvas") {
+                SpatialHomeKeyboardCanvas(
+                    context = context,
+                    tick = prefRev,
+                    inputSettings = inputSettings,
+                    customStyle = customStyle,
+                    onOpenZone = { zone -> onNavigateToRoute(SettingsRoutes.zone(zone.key)) },
+                )
             }
 
-            item {
-                SettingsSection(title = stringResource(R.string.section_look), searchKey = "外观", content = {
-                    SettingsItem(
-                        icon = Icons.TwoTone.Palette,
-                        title = stringResource(R.string.item_theme_title), searchKey = "主题与外观",
-                        subtitle = stringResource(R.string.item_theme_summary),
-                        status = entryStatus.themeName,
-                        onClick = onNavigateToTheme,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.TableChart,
-                        title = stringResource(R.string.item_candidates_title), searchKey = "候选词",
-                        subtitle = stringResource(R.string.item_candidates_summary),
-                        onClick = { onNavigateToRoute("${SettingsRoutes.LayoutDisplay}?page=candidates") },
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.Vibration,
-                        title = stringResource(R.string.item_key_effect_title), searchKey = "按键效果",
-                        subtitle = stringResource(R.string.item_key_effect_summary),
-                        onClick = onNavigateToKeyEffect,
-                        showArrow = true
-                    )
-                })
+            // 键盘下方双列紧凑卡片入口（保留 Cf 自有入口：智能联想、手写、按设备推荐配置等）
+            item(key = "non_spatial_header") {
+                Text(
+                    text = "功能与系统",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+                )
             }
-
-            item {
-                SettingsSection(title = stringResource(R.string.section_smart), searchKey = "智能", content = {
-                    SettingsItem(
+            item(key = "module_grid") {
+                val availableRelease = pendingUpdate(updateState)
+                val modules = listOf(
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.Language,
+                        title = stringResource(R.string.item_languages_title),
+                        subtitle = "双拼与中英规则",
+                        onClick = onNavigateToLanguages,
+                    ),
+                    HomeModuleItem(
                         icon = Icons.AutoMirrored.TwoTone.MenuBook,
-                        title = stringResource(R.string.item_dictionary_title), searchKey = "词库",
-                        subtitle = stringResource(R.string.item_dictionary_summary),
+                        title = stringResource(R.string.item_dictionary_title),
+                        subtitle = "短语与查词",
                         onClick = onNavigateToDictionary,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.AutoAwesome,
-                        title = stringResource(R.string.item_prediction_title), searchKey = "智能联想",
-                        subtitle = stringResource(R.string.item_prediction_summary),
-                        onClick = onNavigateToSmartPrediction,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    // 首页这一行右边就是语音开关，点开关直接开关语音，点行进语音页（用户 10-20 要求恢复）。
-                    var sttEnabled by remember(entryStatus.sttEnabled) { mutableStateOf(entryStatus.sttEnabled) }
-                    SettingsToggleItem(
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.GraphicEq,
-                        title = stringResource(R.string.item_speech_title), searchKey = "语音转文本",
-                        subtitle = stringResource(R.string.item_speech_summary),
-                        checked = sttEnabled,
-                        showArrow = true,
+                        title = "语音输入",
+                        subtitle = if (entryStatus.sttEnabled) "已启用听写" else "离线与在线",
                         onClick = onNavigateToSpeechToText,
-                        onCheckedChange = { enabled ->
-                            sttEnabled = enabled
-                            SettingsPreferences.setSttEnabled(context, enabled)
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.AutoAwesome,
+                        title = stringResource(R.string.item_prediction_title),
+                        subtitle = "联想、纠错与学习数据",
+                        onClick = onNavigateToSmartPrediction,
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.CalendarMonth,
+                        title = "打字月报",
+                        subtitle = "月度回顾与分享长图",
+                        onClick = { onNavigateToRoute(SettingsRoutes.TypingMonthlyReport) },
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Draw,
-                        title = stringResource(R.string.item_handwriting_title), searchKey = "手写",
-                        subtitle = stringResource(R.string.item_handwriting_summary),
+                        title = stringResource(R.string.item_handwriting_title),
+                        subtitle = "手写输入与训练",
                         onClick = { onNavigateToRoute(SettingsRoutes.Handwriting) },
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    TypingStatsSmartRow { onNavigateToRoute(SettingsRoutes.TypingStats) }
-                })
-            }
-
-            item {
-                SettingsSection(title = stringResource(R.string.section_system), searchKey = "系统", content = {
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.ContentPaste,
-                        title = stringResource(R.string.item_clipboard_title), searchKey = "剪贴板",
-                        subtitle = stringResource(R.string.item_clipboard_summary),
+                        title = stringResource(R.string.item_clipboard_title),
+                        subtitle = "面板与同步",
                         onClick = onNavigateToClipboard,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.Storage,
+                        title = "存储空间",
+                        subtitle = "空间占用与清理",
+                        onClick = { onNavigateToRoute(SettingsRoutes.StorageSpace) },
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.KeyboardAlt,
+                        title = stringResource(R.string.item_hardware_title),
+                        subtitle = if (entryStatus.keyboardConnected) "实体键盘已连" else "外接与蓝牙",
+                        subtitleHighlightColor = if (entryStatus.keyboardConnected) {
+                            val dark = MaterialTheme.colorScheme.background.red * 0.299f +
+                                MaterialTheme.colorScheme.background.green * 0.587f +
+                                MaterialTheme.colorScheme.background.blue * 0.114f < 0.5f
+                            if (dark) Color(0xFF64B5F6) else Color(0xFF1976D2)
+                        } else null,
+                        onClick = onNavigateToHardwareKeyboard,
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Storefront,
-                        title = stringResource(R.string.item_extensions_title), searchKey = "扩展",
-                        subtitle = stringResource(R.string.item_extensions_summary),
+                        title = stringResource(R.string.item_extensions_title),
+                        subtitle = "方案与插件",
                         onClick = onNavigateToMarket,
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.Backup,
+                        title = "备份与配置包",
+                        subtitle = "整机与分享",
+                        onClick = onNavigateToBackup,
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Tune,
-                        title = stringResource(R.string.item_setup_guide_title), searchKey = "按设备推荐配置",
-                        subtitle = stringResource(R.string.item_setup_guide_summary),
+                        title = "按设备推荐配置",
+                        subtitle = "检测设备并选方案",
                         onClick = { onNavigateToRoute(SettingsRoutes.SetupGuide) },
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    // 备份、性能与省电、界面语言收进「其他设置」（11-02「系统塞得太多了」）。
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.MoreHoriz,
-                        title = stringResource(R.string.item_other_title), searchKey = "其他设置",
-                        subtitle = stringResource(if (com.kingzcheung.xime.BuildConfig.DEV_TOOLS || com.kingzcheung.xime.BuildConfig.DEBUG)
-                            R.string.item_other_summary_with_language else R.string.item_other_summary),
+                        title = stringResource(R.string.item_other_title),
+                        subtitle = "备份、性能与界面语言",
                         onClick = { onNavigateToRoute(SettingsRoutes.Other) },
-                        showArrow = true
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Info,
-                        title = stringResource(R.string.item_about_title), searchKey = "关于 CfIME",
-                        subtitle = stringResource(R.string.item_about_summary),
+                        title = stringResource(R.string.item_about_title),
+                        subtitle = when {
+                            availableRelease != null -> "发现 ${availableRelease.version}"
+                            else -> "版本与鸣谢"
+                        },
                         onClick = onNavigateToAbout,
-                        showArrow = true
-                    )
-                })
+                    ),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    modules.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { mod ->
+                                HomeModuleCard(item = mod, modifier = Modifier.weight(1f))
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
+    }
+
+    autoMonthlyReportPopup?.let { report ->
+        TypingMonthlyReportPopupDialog(
+            report = report,
+            onDismiss = { autoMonthlyReportPopup = null },
+            onOpenFullHistory = {
+                autoMonthlyReportPopup = null
+                onNavigateToRoute(SettingsRoutes.TypingMonthlyReport)
+            },
+        )
     }
 }
 
@@ -486,49 +468,80 @@ internal fun readMainEntryStatus(context: android.content.Context): MainEntrySta
 /** 下载提示里的大小：和模型管理里写的 MB 一样按 1024 × 1024 字节算，取整。 */
 internal fun formatModelMegabytes(bytes: Long): String = "${(bytes + 524_288) / 1_048_576} MB"
 
-/**
- * 智能组里的打字统计：开关一直在。标题栏那行小字关掉统计后就不显示了，原来关了只能靠搜索找回
- * （搜索又写着在「智能」里，智能里却没有，用户 11-13）。点行进统计页，点开关直接开关，同语音转文本那一行。
- */
-/** 首页上直接开关统计时让标题栏的小字跟着出现、消失（它平时只在回到前台时重读）。 */
-private val typingStatsSwitched = androidx.compose.runtime.mutableIntStateOf(0)
+/** 首页双列入口卡片的一项（摘 Cj SettingsMainScreen.kt:712-810，去掉赞助红标一类）。 */
+private data class HomeModuleItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val subtitleHighlightColor: Color? = null,
+    val onClick: () -> Unit,
+)
 
-@androidx.compose.runtime.Composable
-private fun TypingStatsSmartRow(onClick: () -> Unit) {
-    val context = LocalContext.current
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var enabled by remember { mutableStateOf(com.kingzcheung.xime.stats.TypingStats.isEnabled(context)) }
-    LaunchedEffect(lifecycle) {
-        // 在统计页里开关后回到首页要跟着变。
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            enabled = com.kingzcheung.xime.stats.TypingStats.isEnabled(context)
+@Composable
+private fun HomeModuleCard(
+    item: HomeModuleItem,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = item.onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (item.subtitleHighlightColor != null) FontWeight.Medium else FontWeight.Normal,
+                    color = item.subtitleHighlightColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
-    SettingsToggleItem(
-        icon = Icons.TwoTone.QueryStats,
-        title = "打字统计", searchKey = "打字统计",
-        subtitle = "只在本机记字数、速度和码长，不记内容",
-        checked = enabled,
-        showArrow = true,
-        onClick = onClick,
-        onCheckedChange = {
-            enabled = it
-            com.kingzcheung.xime.stats.TypingStats.setEnabled(context, it)
-            typingStatsSwitched.intValue++
-        },
-        costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.TYPING_STATS,
-    )
 }
 
-/** 标题栏右边一行小字：今天打了多少字，点进打字统计（11-02「标题栏右侧一个小字显示…不占空间」）。关掉统计后不显示。 */
+/** 标题栏右边一行小字：今天打了多少字，点进打字统计。关掉统计后不显示。 */
 @androidx.compose.runtime.Composable
 private fun TypingStatsTitleEntry(onClick: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var summary by remember { mutableStateOf<com.kingzcheung.xime.stats.TypingStatsData?>(null) }
-    LaunchedEffect(lifecycle, typingStatsSwitched.intValue) {
+    LaunchedEffect(lifecycle) {
         // 从统计页关掉后回到首页要跟着变，所以每次回到前台都重读一次。
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             summary = if (!com.kingzcheung.xime.stats.TypingStats.isEnabled(context)) null
                 else withContext(Dispatchers.IO) { com.kingzcheung.xime.stats.TypingStats.snapshot(context) }
         }

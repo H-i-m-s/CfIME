@@ -79,9 +79,12 @@ internal fun NumberKeyRow(
 ) {
     val longPressMs = LocalKeyboardInputPreferences.current.symbolLongPressMs
     val spans = numberRowSpans(keys.size, splitAt)
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     Row(modifier.fillMaxWidth().testTag("number-row")) {
         keys.forEachIndexed { index, key ->
             if (index == splitAt) SplitGapSpacer(NUMBER_ROW_SPLIT_ROW, splitGap)
+            // 数字行单键皮肤 id 与单键宽倍率（Cj NumberRow 84、102、144、150）。
+            val numStyleId = com.kingzcheung.xime.settings.KeyCustomStyleConfig.numberRowKeyId(index, key)
             val shift = numberRowShiftSymbol(key)
             val commitShift: ((String) -> Unit)? = shift?.let { symbol -> { _: String -> onInput(symbol) } }
             val menu = KeyLongPressCatalog.digitMenu(key, index, keys.size)
@@ -102,12 +105,13 @@ internal fun NumberKeyRow(
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor,
                 textColor = keyTextColor,
-                modifier = Modifier.weight(spans[index]).testTag("number-row-key:$index"),
+                modifier = Modifier.weight((spans[index] * customStyle.widthScaleFor(numStyleId)).coerceAtLeast(0.35f)).testTag("number-row-key:$index"),
                 onPress = { onKeyPressDown?.invoke(key) },
                 onRelease = { onKeyRelease?.invoke(key) },
                 shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius,
+                styleKeyIdOverride = numStyleId,
             )
         }
     }

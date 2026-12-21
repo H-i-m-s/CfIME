@@ -139,6 +139,7 @@ internal fun KeyboardBackdropHost(
     // 轮播：共用背景也换成现在轮到的那张（钟是这里提供给子项的，所以直接用参数）。
     @Suppress("NAME_SHADOWING") val background = background.withCurrentSlide(motion)
     val gif = rememberKeyboardGif(background, isDark, gifRunning)
+    val animatedSkinsRunning = gifRunning && rememberScreenInteractive() && rememberSystemAllowsBackgroundMotion(true)
     val backdropGlass = glass.forBackground(background)
     var origin by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -190,6 +191,7 @@ internal fun KeyboardBackdropHost(
     Box(modifier.then(positionModifier)) {
         CompositionLocalProvider(LocalSharedKeyboardBackdrop provides backdrop,
             LocalKeyboardGif provides gif,
+            com.kingzcheung.xime.ui.keyboard.LocalStudioAnimatedSkinsRunning provides animatedSkinsRunning,
             LocalClipboardBackdropMotion provides clipboardInMotion,
             LocalGlassTopFeather provides feather,
             LocalKeyboardBackgroundMotion provides motion) { content() }

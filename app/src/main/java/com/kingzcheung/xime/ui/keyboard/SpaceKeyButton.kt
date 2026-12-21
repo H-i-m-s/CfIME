@@ -80,6 +80,8 @@ fun SpaceKeyButton(
     swipeDownward: Boolean = false,
     /** 右上角的角标，如九键开了「空格上滑输入 0」时的「0」；null 时不画。 */
     cornerLabel: String? = null,
+    /** 英文键盘时用皮肤的英文空格文案；不传时按方案名推断（Cj SpaceKeyButton 70）。 */
+    isEnglish: Boolean = schemaName == "英文" || schemaName.equals("English", ignoreCase = true),
 ) {
     val settings = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
@@ -134,13 +136,33 @@ fun SpaceKeyButton(
     var swipeUpProgress by remember { mutableFloatStateOf(0f) }
     var swipeUpArmed by remember { mutableStateOf(false) }
     val frostedGlass = settings.frostedGlass
-    val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) Modifier.drawBehind {
-            drawRoundRect(crispShadowColor(backgroundColor), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(KeyShapes.current.radius(shadowShapeRadius).toPx()))
+    // 空格皮肤：底色/字色/透明度/圆角/内距（Cj SpaceKeyButton 127–146）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors("space", customStyleDark, backgroundColor, textColor)
+    val effectiveSpaceBase = customSkin?.first ?: backgroundColor
+    val effectiveSpaceText = customSkin?.second ?: textColor
+    val spaceCorner = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("space", LocalKeyCornerRadius.current)
+    val spacePadding = customStyle.resolveVisualPadding("space", scaledKeyVisualPadding())
+    // 空格贴图与整图覆盖（Cj SpaceKeyButton 209–217）：单键 id 为 space，宽键按 KEY_WIDE 档解码。
+    val spaceImg = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("space", customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY_WIDE,
+    )
+    val spaceImgAlpha = customStyle.resolveKeyImageAlpha("space", customStyleDark)
+    val spaceUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "space")
+    val spaceUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val spaceLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("space", customStyleDark, backgroundColor)
+    val shadow = remember(shadowEnabled, shadowElevation, spaceCorner, KeyShapes.current, density, effectiveSpaceBase, frostedGlass.enabled) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveSpaceBase.alpha > 0.01f) Modifier.drawBehind {
+            drawRoundRect(crispShadowColor(effectiveSpaceBase), topLeft = Offset(0f, shadowElevation.toPx()),
+                size = size, cornerRadius = CornerRadius(spaceCorner.toPx()))
         } else Modifier
     }
-    val keyFill = frostedKeyColor(
+    val spaceHasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride("space", customStyleDark)
+    val keyFill = if (spaceHasCustomBg) {
+        customSkinStateFill(effectiveSpaceBase, effectiveSpaceText, isPressed = pressed, useAlphaFade = true)
+    } else frostedKeyColor(
         backgroundColor, textColor, frostedGlass,
         legacyStateColor = if (pressed) backgroundColor.copy(alpha = 0.7f) else backgroundColor,
         pressed = pressed,
@@ -183,7 +205,7 @@ fun SpaceKeyButton(
         voiceCancelArmed -> VOICE_CANCEL_ARM_MS
         else -> VOICE_CANCEL_FOLLOW_MS
     }), label = "voiceCancel")
-    val cancelColors = if (cancelProgress > 0f) keyFlickFeedbackColors(keyFill, textColor,
+    val cancelColors = if (cancelProgress > 0f) keyFlickFeedbackColors(keyFill, effectiveSpaceText,
         accentColor, KeyFlickFeedback.DELETE, cancelProgress, frostedGlass.enabled) else null
     // 音量（0~1，没在听时 0）：只在绘制时读，音量变了只重画不重组。
     val voiceLevel = LocalKeyGapLightVoice.current
@@ -516,10 +538,22 @@ fun SpaceKeyButton(
                     }
                 }
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(spacePadding)
             .keyGlow(Modifier.then(shadow)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(RoundedCornerShape(spaceCorner))
             .background(cancelColors?.background ?: keyFill)
+            // 上滑删字变色时不再盖贴图，让删除色完整露出来（Cj SpaceKeyButton 514–524）。
+            .then(if (cancelColors == null) {
+                Modifier.drawKeyCapSkinImage(
+                    unifiedOverlayImage = spaceUnifiedOverlayImage,
+                    unifiedOverlayAlpha = spaceUnifiedOverlayAlpha,
+                    singleKeyImage = spaceImg,
+                    singleKeyAlpha = spaceImgAlpha,
+                    isPressed = pressed,
+                    singleKeyBgOverlay = spaceLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("space", customStyleDark),
+                )
+            } else Modifier)
             .drawBehind {
                 // 开始说话：强调色从按住的地方铺满整个空格，之后随音量轻轻变深；上滑时一点点让给删除色。
                 val spread = voiceSpread.value * (1f - cancelProgress)
@@ -532,12 +566,20 @@ fun SpaceKeyButton(
                 }
             },
                 // 键缝动效：空格真的输入了一下，一块光从空格往上走到顶边；按住移光标时色块跟着手指。
-                gapLight = GapLightKind.RISE, gapLightTrigger = gapLightTrigger),
+                gapLight = GapLightKind.RISE, gapLightTrigger = gapLightTrigger, gapLightPadding = spacePadding),
         contentAlignment = Alignment.Center
     ) {
+        // 空格自定义文案与图标开关（Cj SpaceKeyButton 532–547）。
+        val activeSpaceStyle = customStyle.isActive
+        val customLabel = if (activeSpaceStyle) {
+            (if (isEnglish) customStyle.customEnglishSpaceLabel else customStyle.customSpaceLabel)?.takeIf { it.isNotEmpty() }
+        } else null
+        val customBlankLabel = customLabel != null && customLabel.isBlank()
+        val effectiveLabelText = if (customBlankLabel) "" else (customLabel ?: displayName)
+        val showSpaceIcon = if (activeSpaceStyle) customStyle.showSpaceIcon else true
         val iconSize = keyIconSizeDp(maxWidth.value, maxHeight.value)
-        val labelHeight = (maxHeight.value - iconSize).coerceAtLeast(1f)
-        val labelSize = minOf(keyLabelSizeSp(schemaName, 10f,
+        val labelHeight = if (showSpaceIcon) (maxHeight.value - iconSize).coerceAtLeast(1f) else maxHeight.value.coerceAtLeast(1f)
+        val labelSize = minOf(keyLabelSizeSp(effectiveLabelText, 10f,
             maxWidth.value, maxHeight.value, density.fontScale, settings.keyTextScale),
             labelHeight / (density.fontScale * 1.4f)).coerceAtLeast(1f)
         // 闪示时语言名独占这块键，不用给图标让高度。
@@ -546,7 +588,7 @@ fun SpaceKeyButton(
             maxHeight.value / (density.fontScale * 1.4f)).coerceAtLeast(1f)
         if (showVoiceHold) {
             val hintSize = (maxHeight.value * 0.32f / density.fontScale).coerceIn(9f, 16f)
-            val color = cancelColors?.foreground ?: textColor
+            val color = cancelColors?.foreground ?: effectiveSpaceText
             Row(Modifier.graphicsLayer { alpha = voiceSpread.value }.semantics { contentDescription = "空格，正在语音输入" },
                 verticalAlignment = Alignment.CenterVertically) {
                 VoiceHoldMic(lerp(accentColor, color, cancelProgress), (hintSize * 1.3f).dp, voiceLevel)
@@ -578,28 +620,31 @@ fun SpaceKeyButton(
             val keyW = maxWidth.value
             val keyH = maxHeight.value
             Box(Modifier.matchParentSize().testTag("space-swipe-up-label").semantics { contentDescription = "空格" }) {
-                KeyFlickLabel(KeyFlickPreview(swipeUpLabel, swipeUpProgress, KeyFlickOrigin.TOP_END), textColor,
+                KeyFlickLabel(KeyFlickPreview(swipeUpLabel, swipeUpProgress, KeyFlickOrigin.TOP_END), effectiveSpaceText,
                     keyW, keyH, cornerSize, size)
             }
         } else if (cursorActive) {
-            SpaceCursorHint(textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
-        } else if (SpaceLanguageFlash.alwaysShowsName(settings.spaceNameFade) &&
+            SpaceCursorHint(effectiveSpaceText, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
+        } else if (!customBlankLabel && SpaceLanguageFlash.alwaysShowsName(settings.spaceNameFade) &&
             SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(displayName, color = textColor,
+                Text(effectiveLabelText, color = effectiveSpaceText,
                     fontSize = labelSize.sp, lineHeight = (labelSize * 1.2f).sp, maxLines = 1, softWrap = false,
                     fontFamily = AppFonts.keyFontFamily)
-                Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = textColor,
+                if (showSpaceIcon) Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveSpaceText,
                     modifier = Modifier.size(iconSize.dp))
             }
         } else Box(contentAlignment = Alignment.Center) {
             // 键太矮时方案名会被压成看不清的小点，这时只留空格图标。
             // 「空格上的布局名换布局后淡出」开着时空格只留图标（GitHub #11 #1115，他 12-13；12-17 起只归这一个开关管）；
             // 刚换语言/布局时名字占图标的位置，再淡回图标。
-            Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = textColor,
-                modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = 1f - flashAlpha.value })
-            if (flashVisible) {
-                Text(displayName, color = textColor,
+            // 用户关闭空格图标或输入空白自定义文字时不渲染文字（Cj SpaceKeyButton 641–645）。
+            if (showSpaceIcon) Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = effectiveSpaceText,
+                modifier = Modifier.size(iconSize.dp).graphicsLayer {
+                    alpha = if (customBlankLabel) 1f else 1f - flashAlpha.value
+                })
+            if (flashVisible && !customBlankLabel) {
+                Text(if (customLabel != null) effectiveLabelText else displayName, color = effectiveSpaceText,
                     fontSize = flashSize.sp, lineHeight = (flashSize * 1.2f).sp, maxLines = 1, softWrap = false,
                     fontFamily = AppFonts.keyFontFamily,
                     modifier = Modifier.testTag("space-language-flash").graphicsLayer { alpha = flashAlpha.value })
@@ -609,7 +654,7 @@ fun SpaceKeyButton(
         // 按住说话、上滑写出大字、按住移光标时让开。
         if (cornerLabel != null && !showVoiceHold && swipeUpProgress == 0f && !cursorActive) {
             val cornerSize = 10f * adaptiveHintScale(keyContentScale(maxWidth.value, maxHeight.value))
-            Text(cornerLabel, color = keyHintColor(textColor, frostedGlass, 0.5f, settings.cornerHintOpacity),
+            Text(cornerLabel, color = keyHintColor(effectiveSpaceText, frostedGlass, 0.5f, settings.cornerHintOpacity),
                 fontSize = cornerSize.sp, lineHeight = (cornerSize * 1.2f).sp, maxLines = 1, softWrap = false,
                 fontFamily = AppFonts.keyFontFamily,
                 modifier = Modifier.align(Alignment.TopEnd)

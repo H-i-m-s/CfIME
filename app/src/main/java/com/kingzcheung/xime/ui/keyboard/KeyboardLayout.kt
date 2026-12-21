@@ -394,14 +394,17 @@ fun KeyboardLayout(
     val context = LocalContext.current
     val kbColors = KeysConfigHelper.getKeyboardColors()
     val longToColor: (Long) -> Color = { if (it > 0xFFFFFF) Color(it) else Color(0xFF000000 or it) }
-    val keyboardBackgroundColor = KeyboardThemes.getKeyboardBackgroundColor(uiState.themeId, uiState.isDarkTheme)
+    val activePalette = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current
+    val keyboardBackgroundColor = activePalette?.background
+        ?: KeyboardThemes.getKeyboardBackgroundColor(uiState.themeId, uiState.isDarkTheme)
     val themeScheme = KeyboardThemes.getRenderingScheme(uiState.themeId)
-    val themeSpecialKeyColor = KeyboardThemes.getSpecialKeyColor(uiState.themeId, uiState.isDarkTheme)
-    val specialKeyBackgroundColor = com.kingzcheung.xime.ui.theme.resolvedSpecialKeyColor(
+    val themeSpecialKeyColor = activePalette?.function
+        ?: KeyboardThemes.getSpecialKeyColor(uiState.themeId, uiState.isDarkTheme)
+    val specialKeyBackgroundColor = activePalette?.function ?: com.kingzcheung.xime.ui.theme.resolvedSpecialKeyColor(
         themeScheme, uiState.isDarkTheme,
         (if (uiState.isDarkTheme) kbColors.specialKeyBgColorDark else kbColors.specialKeyBgColor)?.let(longToColor)
     )
-    val specialKeyTextColor = if (uiState.isDarkTheme) Color.White
+    val specialKeyTextColor = activePalette?.functionText ?: if (uiState.isDarkTheme) Color.White
         else KeyboardThemes.getSpecialKeyTextColor(uiState.themeId, false)
     val kbShadow = KeysConfigHelper.getKeyboardShadow()
     val kbKey = KeysConfigHelper.getKeyboardKeyConfig()
@@ -943,7 +946,18 @@ fun KeyboardLayout(
             com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.power(context))
     }
 
+    // 26 / 14 / 自建 / 扩展 section 各自独立的几何作用域，皮肤覆盖只在对应域内生效（Cj KeyboardLayout 693–703）。
+    val activeSection = if (!isAsciiMode) KeysConfigHelper.mergedSectionForSchema(uiState.currentSchemaId) else null
+    val layoutGeometryScope = when {
+        letterLayout != null -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_CUSTOM
+        fourteenKey -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_FOURTEEN
+        activeSection != null -> com.kingzcheung.xime.settings.KeyCustomStyleConfig.sectionScope(activeSection)
+        else -> null
+    }
+    val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(layoutGeometryScope)
     CompositionLocalProvider(
+        com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides customKeyStyle,
         LocalKeyGapLight provides gapLight,
         LocalFourteenKeyLayout provides fourteenKey,
         LocalLongVowelOnL provides (longVowelKey == JapaneseLongVowelKey.L_KEY),
@@ -961,13 +975,13 @@ fun KeyboardLayout(
         LocalLetterGlide provides (glideEnabled || keyboardHandwritingOn || LocalPenWritesOnKeyboard.current),
         LocalLetterDragClaimKeys provides (if (keyboardHandwritingOn || LocalPenWritesOnKeyboard.current)
             KEYBOARD_HANDWRITING_CLAIM_KEYS else com.kingzcheung.xime.glide.GlideTracker.MIN_SPAN_KEYS),
-        LocalKeyCornerRadius provides kbKey.cornerRadius.dp,
-        LocalEnterKeyColors provides KeyboardKeyColors(KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
+        LocalKeyCornerRadius provides customKeyStyle.resolveCornerRadius(null, kbKey.cornerRadius.dp),
+        LocalEnterKeyColors provides KeyboardKeyColors(activePalette?.enter ?: KeyboardThemes.getEnterKeyColor(uiState.themeId, uiState.isDarkTheme), specialKeyTextColor),
         LocalFunctionKeyColors provides KeyboardKeyColors(specialKeyBackgroundColor, specialKeyTextColor),
-        LocalKeyVisualPadding provides PaddingValues(
+        LocalKeyVisualPadding provides customKeyStyle.resolveVisualPadding(null, PaddingValues(
             horizontal = kbKey.spacingFor("qwerty").first?.dp ?: 2.dp,
             vertical = kbKey.spacingFor("qwerty").second?.dp ?: 2.dp,
-        ),
+        )),
     ) {
     // 界面块整块搬进 [KeyboardLayoutSceneContent]：界面块要的引用与取值在这里装一次，
     // 块里不再逐层捕获几十个局部变量，重复的派生值也只算这一遍。
@@ -1181,6 +1195,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
     // 界面块原本画在键盘那个 Box 里：铺满父容器的修饰符得在它的作用域里造，造好再带进来。
     val parentSize = with(boxScope) { Modifier.matchParentSize() }
     // 界面块自己用的派生值：从场景里的取值、状态与 CompositionLocal 重算，表达式与原来一字不差。
+    val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val choonpuOnShift = longVowelKey == JapaneseLongVowelKey.SHIFT && shiftKeyConfigured
     // 英文和西、德、法、意语：同一个开关让标点键多一个 ' 角标，打单词时它接进词里（what's），见 apostropheSplitActive。
     val apostropheKey = apostropheSplitActive(LocalKeyboardInputPreferences.current.syllableSplitKey, isAsciiMode, uiState.inputProfile)
@@ -1214,11 +1229,14 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
     // 「右半边也放 G 键」只在 26 键分体时生效；14 键、注音、蜂窝和不分体的键盘不受影响。
     val splitRightG = splitKeyboard && !fourteenKey && !zhuyin && !honeycomb &&
         LocalKeyboardInputPreferences.current.splitRightG
-    val keyBackgroundColor = KeyboardThemes.getKeyBgColorOverride(uiState.themeId, uiState.isDarkTheme)
+    val activePalette = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current
+    val keyBackgroundColor = activePalette?.key
+        ?: KeyboardThemes.getKeyBgColorOverride(uiState.themeId, uiState.isDarkTheme)
         ?: if (uiState.isDarkTheme) longToColor(kbColors.keyBgColorDark) else longToColor(kbColors.keyBgColor)
-    val keyTextColor = KeyboardThemes.getKeyTextColorOverride(uiState.themeId, uiState.isDarkTheme)
+    val keyTextColor = activePalette?.text
+        ?: KeyboardThemes.getKeyTextColorOverride(uiState.themeId, uiState.isDarkTheme)
         ?: if (uiState.isDarkTheme) longToColor(kbColors.keyTextColorDark) else longToColor(kbColors.keyTextColor)
-    val bubbleBgColor = if (uiState.isDarkTheme) themeScheme.specialKeyDark
+    val bubbleBgColor = activePalette?.function ?: if (uiState.isDarkTheme) themeScheme.specialKeyDark
         else themeScheme.specialKeyLight
     val shadowEnabled = kbShadow.enabled
     val shadowElevation = kbShadow.elevation.dp
@@ -1311,7 +1329,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 // 数字行：点按原样上屏，和字母键上角标的数字同一条路；分体时左右各占一半，中缝与字母行对齐。
                 if (numberKeys.isNotEmpty()) {
                     val numberSplitAt = numberRowSplitAt(numberKeys.size, splitKeyboard)
-                    Box(modifier = Modifier.weight(numberRowWeight)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_NUM, numberRowWeight))) {
                         if (isVoiceMode && !isVoiceSticky) {
                             DummyKeyboardRow(
                                 keys = numberKeys,
@@ -1342,7 +1361,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                 // 第一行
                 if (isVoiceMode && !isVoiceSticky) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_0, 1f))) {
                         DummyKeyboardRow(
                             keys = renderRows.getOrNull(0).orEmpty(),
                             keySpans = renderSpans?.getOrNull(0),
@@ -1353,7 +1373,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                     }
                 } else {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_0, 1f))) {
                         val row0 = renderRows.getOrElse(0) { listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p") }
                         KeyboardRowWithConfig(
                             keys = row0,
@@ -1388,7 +1409,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     // 右半补 G 时行尾留白交给这一行自己算（右半贴到行尾），与正常按键行一致。
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(customKeyStyle.rowHeightWeight(
+                                com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_1, 1f))
                             .padding(start = standardRowInset ?: 16.dp, end = if (splitRightG) 0.dp else standardRowEndInset ?: 16.dp)
                     ) {
                         DummyKeyboardRow(
@@ -1402,7 +1424,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                     }
                 } else {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_1, 1f))) {
                         val row1 = renderRows.getOrElse(1) { listOf("a", "s", "d", "f", "g", "h", "j", "k", "l") }
                         val row1Inset = if (zhuyin) (splitCellDp / 2f).dp else standardRowInset
                             ?: if ((if (LocalCustomLayout.current != null) row1.sumOf { it.length } else row1.size) > 9) 0.dp else 16.dp
@@ -1441,7 +1464,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                 // 第三行
                 if (isVoiceMode && !isVoiceSticky) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_2, 1f))) {
                         DummyBottomRow(
                             keys = renderRows.getOrNull(2).orEmpty(),
                             keySpans = renderSpans?.getOrNull(2),
@@ -1459,7 +1483,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     }
                 } else if (zhuyin) {
                     // 注音第三行同第二行：10 键缩进半键，没有 Shift 和删除键。
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(customKeyStyle.rowHeightWeight(
+                        com.kingzcheung.xime.settings.KeyCustomStyleConfig.ROW_2, 1f))) {
                         KeyboardRowWithConfig(
                             keys = renderRows.getOrNull(2).orEmpty(),
                             onKeyPress = onKeyPress,
@@ -1492,7 +1517,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             .fillMaxHeight(),
                     ) {
                         if (shiftKeyShown) CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.START else null) {
-                        val shiftSlot = Modifier.weight(letterSideKeyWeight)
+                        val shiftSlot = Modifier.weight(letterSideKeyWeight * customKeyStyle.widthScaleFor("shift"))
                             .onGloballyPositioned { handwritingAreas.functionKeys["shift"] = it }
                         SemicolonShiftKey(
                             ingActive = ingOnShift,
@@ -1653,9 +1678,10 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                     onClick = onClick,
                                     backgroundColor = keyBackgroundColor,
                                     textColor = keyTextColor,
-                                    modifier = Modifier.weight(if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeys.indexOf(key))
+                                    modifier = Modifier.weight((if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeys.indexOf(key))
                                         ?: bottomWeight(key)) +
                                         (if (key === bottomKeys.last()) fourteenMExtra else 0f) else 1f)
+                                        * customKeyStyle.widthScaleFor(key.lowercase()))
                                         .testTag("qwerty-key:$key"),
                                     swipeText = swipeUpText,
                                     accentLongPressPriority = longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty(),
@@ -1683,7 +1709,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         }
 
                         CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.END else null) {
-                        deleteKey(Modifier.weight(letterDeleteKeyWeight - fourteenMExtra))
+                        deleteKey(Modifier.weight((letterDeleteKeyWeight - fourteenMExtra) * customKeyStyle.widthScaleFor("delete")))
                         }
                     }
                 }
@@ -1731,18 +1757,103 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 // 「紧凑一行」：!@# 并入 123、不画语言切换键、空格居中加长；母开关关着时它存着也不生效。
                 val compactBottomRow = bottomPrefs.compactBottomRow
                 val bottom = letterKeyboardBottomRow(keyRows, fourteenKey || zhuyin, compact = compactBottomRow)
+                // 皮肤几何：隐藏键与单键宽度倍率。被隐藏的键不画，其权重补给空格，行总宽保持不变。
+                val symbolHidden = customKeyStyle.isKeyHidden("symbol")
+                val numberHidden = customKeyStyle.isKeyHidden("number")
+                val languageHidden = customKeyStyle.isKeyHidden("language")
+                val modeSlots = if (compactBottomRow) listOf(2)
+                    else com.kingzcheung.xime.keyboard.modeSlotOrder(numberRowPrefs.swapModeKeys)
+                fun modeSlotHidden(slot: Int): Boolean = if (slot == 1) symbolHidden else numberHidden
+                val hiddenBottomWeight = modeSlots.count { modeSlotHidden(it) } * bottom.mode +
+                    if (languageHidden && !compactBottomRow) bottom.language else 0f
+                val commaWeightScale = customKeyStyle.widthScaleFor("comma")
+                val periodWeightScale = customKeyStyle.widthScaleFor("period")
                 // 空格左侧逗号、右侧句号；只开逗号时沿用原配置的逗号键。
-                val commaOnLeft = bottomPrefs.qwertyCommaKey
+                val commaOnLeft = bottomPrefs.qwertyCommaKey && !customKeyStyle.isKeyHidden("comma")
                 // 注音对齐排列：空格右边放 ㄦ 和删除键，不放句号键（句号在逗号键上滑和长按里）。
-                val periodOnRight = bottomPrefs.qwertyPeriodKey && !zhuyinAligned
+                val periodOnRight = bottomPrefs.qwertyPeriodKey && !zhuyinAligned && !customKeyStyle.isKeyHidden("period")
                 val punctuationFull = LocalKeyboardPunctuation.current?.full ?: !isAsciiMode
                 val (leftPunctuation, rightPunctuation) = spacePunctuationKeys(commaOnLeft, periodOnRight,
                     punctuationFull, english = isAsciiMode || uiState.inputProfile.language.typesLettersDirectly,
                     japanese = LocalKeyboardPunctuation.current?.japanese == true)
                 val punctuationCount = (if (commaOnLeft) 1 else 0) + (if (periodOnRight) 1 else 0)
                 val zhuyinBottomKeyWeight = bottom.punctuation * com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_BOTTOM_KEY_WEIGHT
-                val bottomSpaceWeight = bottom.space + bottom.punctuation * (1 - punctuationCount) -
+                val defaultBottomSpaceWeight = bottom.space + bottom.punctuation * (1 - punctuationCount) + hiddenBottomWeight -
                     if (zhuyinAligned) zhuyinBottomKeyWeight * 2 else 0f
+                // 皮肤几何：底排的模式键/回车按数字与符号面板的列宽对齐；注音对齐排列、分体键盘不参与。
+                val symbolAligned = !splitKeyboard && !zhuyinAligned && !symbolHidden && customKeyStyle.isAlignedToPanelColumn("symbol")
+                val numberAligned = !splitKeyboard && !zhuyinAligned && !numberHidden && customKeyStyle.isAlignedToPanelColumn("number")
+                val enterAligned = !splitKeyboard && !zhuyinAligned && customKeyStyle.isAlignedToPanelColumn("enter")
+                val alignedBottom = if (symbolAligned || numberAligned || enterAligned) {
+                    val qwertyMetrics = LocalKeyboardKeyVisualMetrics.current
+                    val seamless = KeyShapes.current.isSeamless
+                    val widenedPanel = bottomPrefs.wideKeys
+                    val basePanelPolicy = if (widenedPanel) KeyVisualPolicy.Qwerty.widened() else KeyVisualPolicy.Qwerty
+                    val effectivePanelPolicy = when {
+                        LocalKeyboardExplicitWidth.current -> basePanelPolicy.copy(
+                            maxKeyWidth = Float.MAX_VALUE,
+                            minGutter = if (seamless) 0f else basePanelPolicy.minGutter,
+                        )
+                        seamless -> basePanelPolicy.copy(minGutter = 0f)
+                        else -> basePanelPolicy
+                    }
+                    val panelInsetFloor = when {
+                        seamless -> 0f
+                        widenedPanel -> minOf(8f, KeyVisualPolicy.WideKeysGutter)
+                        else -> 8f
+                    }
+                    val keyboardWidthDp = with(LocalDensity.current) { keyboardBounds.width.toDp().value }
+                    val panelMetrics = keyboardGridMetrics(
+                        policy = effectivePanelPolicy,
+                        availableWidthDp = keyboardWidthDp,
+                        availableHeightDp = keyboardHeight.value,
+                        columns = 10f,
+                        rows = 4f,
+                        verticalInsetDp = if (seamless) 0f else 8f,
+                        allowShrink = uiState.isFloatingMode,
+                        horizontalInsetDp = panelInsetFloor,
+                        applyGutter = true,
+                        widthFraction = 1f,
+                        growthSpacing = if (seamless) (0f to 0f) else KeysConfigHelper.getKeyboardKeyConfig().spacingFor("number"),
+                    )
+                    val panelTopSpace = if (seamless) 0f else panelMetrics.topSpaceDp
+                    val panelBottomSpace = if (seamless) 0f else panelMetrics.bottomSpaceDp
+                    val panelInnerW = (keyboardWidthDp - 2f * panelMetrics.gutterX).coerceAtLeast(1f)
+                    val panelInnerH = (keyboardHeight.value - panelTopSpace - panelBottomSpace - KeyboardGridBottomMargin.value)
+                        .coerceAtLeast(1f)
+                    val qwertyInnerW = (keyboardWidthDp - 2f * qwertyMetrics.gutterX).coerceAtLeast(1f)
+                    resolveAlignedBottomRowWeights(
+                        bottom = bottom,
+                        panelInnerWidthDp = panelInnerW,
+                        panelInnerHeightDp = panelInnerH,
+                        panelGutterDp = panelMetrics.gutterX,
+                        qwertyInnerWidthDp = qwertyInnerW,
+                        qwertyGutterDp = qwertyMetrics.gutterX,
+                        symbolVisible = !symbolHidden,
+                        numberVisible = !numberHidden,
+                        commaVisible = commaOnLeft,
+                        periodVisible = rightPunctuation != null,
+                        languageVisible = !languageHidden,
+                        symbolAligned = symbolAligned,
+                        numberAligned = numberAligned,
+                        enterAligned = enterAligned,
+                        symbolScale = customKeyStyle.widthScaleFor("symbol"),
+                        numberScale = customKeyStyle.widthScaleFor("number"),
+                        commaScale = commaWeightScale,
+                        periodScale = periodWeightScale,
+                        languageScale = customKeyStyle.widthScaleFor("language"),
+                        enterScale = customKeyStyle.widthScaleFor("enter"),
+                    )
+                } else null
+                val symbolKeyWeight = alignedBottom?.symbol
+                    ?: if (symbolHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("symbol")
+                val numberKeyWeight = alignedBottom?.number
+                    ?: if (numberHidden) 0f else bottom.mode * customKeyStyle.widthScaleFor("number")
+                val commaKeyWeight = alignedBottom?.comma ?: bottom.punctuation * commaWeightScale
+                val periodKeyWeight = alignedBottom?.period ?: bottom.punctuation * periodWeightScale
+                val languageKeyWeight = alignedBottom?.language ?: bottom.language * customKeyStyle.widthScaleFor("language")
+                val enterKeyWeight = alignedBottom?.enter ?: bottom.enter * customKeyStyle.widthScaleFor("enter")
+                val bottomSpaceWeight = alignedBottom?.space ?: defaultBottomSpaceWeight
                 // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                 // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                 val commitPunctuation: (String) -> Unit = { text ->
@@ -1762,6 +1873,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     longPress: List<String>? = null,
                     longPressCenter: List<String> = emptyList(),
                     longPressFixed: Boolean = false,
+                    weight: Float? = null,
                 ) =
                     // 主副字符已按全角/半角写定并原样上屏；键面不能再转一次，否则角标与副字符的宽度相反。
                     CompositionLocalProvider(LocalKeyboardPunctuation provides null) {
@@ -1774,7 +1886,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         onClick = { commitPunctuation(key.primary) },
                         backgroundColor = keyBackgroundColor,
                         textColor = keyTextColor,
-                        modifier = Modifier.weight(bottom.punctuation).testTag(tag)
+                        modifier = Modifier.weight(weight ?: bottom.punctuation).testTag(tag)
                             .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it },
                         swipeText = key.alternate.ifEmpty { null },
                         symbolInputText = key.alternate.ifEmpty { null },
@@ -1804,7 +1916,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .weight(customKeyStyle.rowHeightWeight(
+                            com.kingzcheung.xime.settings.KeyCustomStyleStore.ROW_BOTTOM, 1f))
                         // 控制行按键优先：判定要按这一行的矩形把阈值抬到 80dp。
                         .onGloballyPositioned { handwritingAreas.controlRow = it },
                 ) {
@@ -1819,14 +1932,13 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                     } else {
                         // 紧凑一行时 !@# 并入 123，只画一个模式键；按住照样当 Ctrl，见 allowMergedCtrlDrag。
-                        val modeSlots = if (compactBottomRow) listOf(2)
-                            else com.kingzcheung.xime.keyboard.modeSlotOrder(numberRowPrefs.swapModeKeys)
                         for (slot in modeSlots) {
+                            if (modeSlotHidden(slot)) continue
                             KeyboardModeKey(
                                 slot = slot, onKeyPress = onKeyPress,
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
-                                modifier = Modifier.weight(bottom.mode)
+                                modifier = Modifier.weight(if (slot == 1) symbolKeyWeight else numberKeyWeight)
                                     .onGloballyPositioned { handwritingAreas.functionKeys["mode$slot"] = it },
                                 onKeyPressDown = onKeyPressDown,
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
@@ -1841,7 +1953,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                         if (leftPunctuation != null) {
                             if (commaLongPress != null) {
-                                PunctuationKey(leftPunctuation, "qwerty-punctuation-key", leftSplit, commaLongPress)
+                                PunctuationKey(leftPunctuation, "qwerty-punctuation-key", leftSplit, commaLongPress,
+                                    weight = commaKeyWeight)
                             } else {
                                 val leftMenu = KeyLongPressCatalog.bottomPunctuationMenu(
                                     primary = leftPunctuation.primary,
@@ -1856,6 +1969,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                     longPress = leftMenu.items,
                                     longPressCenter = leftMenu.centerItems,
                                     longPressFixed = true,
+                                    weight = commaKeyWeight,
                                 )
                             }
                         }
@@ -1930,7 +2044,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k2OnClick,
                                 backgroundColor = specialKeyBackgroundColor,
                                 iconColor = specialKeyTextColor,
-                                modifier = Modifier.weight(bottom.punctuation).testTag("qwerty-punctuation-key"),
+                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
                                 onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                 onRelease = { onKeyRelease?.invoke(k2TapValue) },
                                 swipeText = k2SwipeUpLabel,
@@ -1951,7 +2065,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k2OnClick,
                                 backgroundColor = keyBackgroundColor,
                                 textColor = keyTextColor,
-                                modifier = Modifier.weight(bottom.punctuation).testTag("qwerty-punctuation-key"),
+                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
                                 swipeText = k2SwipeUpLabel,
                                 symbolInputText = symbolInputValue(k2SwipeUpCommitValue, k2SwipeUpRaw?.action),
                                 swipeDownText = k2SwipeDownBubbleText,
@@ -2016,6 +2130,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 longPress = rightMenu.items,
                                 longPressCenter = rightMenu.centerItems,
                                 longPressFixed = true,
+                                weight = periodKeyWeight,
                             )
                         }
                     }
@@ -2071,8 +2186,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             modifier = Modifier.weight(bottom.enter)
                         )
                     } else {
-                        // earth — 从配置读取（紧凑一行时不画键盘的语言切换键）
-                        if (!compactBottomRow) {
+                        // earth — 从配置读取（紧凑一行或皮肤隐藏语言键时不画）
+                        if (!compactBottomRow && !languageHidden) {
                         val k4KeyGesture = KeysConfigHelper.getKeyGesture("earth", isAsciiMode)
                         val k4TapAction = k4KeyGesture?.tap?.action
                         // 无 tap 手势配置时回退地球键默认语义：地球图标 + 中英切换。
@@ -2152,7 +2267,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k4OnClick,
                                 backgroundColor = specialKeyBackgroundColor,
                                 iconColor = specialKeyTextColor,
-                                modifier = Modifier.weight(bottom.language)
+                                modifier = Modifier.weight(languageKeyWeight)
                                     .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                 onPress = { onKeyPressDown?.invoke(k4TapValue) },
                                 onRelease = { onKeyRelease?.invoke(k4TapValue) },
@@ -2173,7 +2288,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k4OnClick,
                                 backgroundColor = specialKeyBackgroundColor,
                                 textColor = specialKeyTextColor,
-                                modifier = Modifier.weight(bottom.language)
+                                modifier = Modifier.weight(languageKeyWeight)
                                     .onGloballyPositioned { handwritingAreas.functionKeys["lang"] = it },
                                 icon = k4Icon,
                                 swipeText = k4SwipeUpLabel.takeIf { it.isNotEmpty() },
@@ -2220,7 +2335,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             },
                             backgroundColor = specialKeyBackgroundColor,
                             textColor = specialKeyTextColor,
-                            modifier = Modifier.weight(bottom.enter).testTag("qwerty-enter-key")
+                            modifier = Modifier.weight(enterKeyWeight).testTag("qwerty-enter-key")
                                 .onGloballyPositioned {
                                     enterBounds = dragSpace.bounds(it)
                                     handwritingAreas.functionKeys["enter"] = it
@@ -2414,8 +2529,12 @@ fun KeyboardRowWithConfig(
     // 「合并键均匀排布」打开时合并键少占、单字母键多占，整行宽度不变（见 [letterKeySpan]）；
     // 自建布局单独调过宽度的键优先按调过的格数。
     val evenMerged = LocalEvenMergedKeys.current
-    val spans = keySpans?.takeIf { it.size == keys.size }
+    val customKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val baseSpans = keySpans?.takeIf { it.size == keys.size }
         ?: keys.map { customLayout?.widths?.get(it) ?: letterKeySpan(it, weighted, evenMerged) }
+    // 皮肤几何：单键宽度倍率（键名按小写字母，与皮肤键 id 一致）；未开启自定义时仍用原份数。
+    val spans = if (!customKeyStyle.isActive) baseSpans
+        else keys.mapIndexed { idx, k -> baseSpans[idx] * customKeyStyle.widthScaleFor(k.lowercase()) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
     val totalWeight = spans.sum().coerceAtLeast(1f)
     // 无间距键帽：行首行尾的留空归零（它既是键帽内缩，也算在键的宽度里；留着会让行首尾两个键变宽）。
@@ -2615,11 +2734,66 @@ internal fun ShiftCapsKeyButton(
     var bounds by remember { mutableStateOf(Rect.Zero) }
 
     val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
-    val shadowModifier = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, backgroundColor, frostedGlass.enabled) {
-        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) {
+    // 皮肤：颜色、圆角、内距、单键贴图与整图覆盖（Cj KeyboardLayout 2449–2462）。
+    val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+    val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
+    val customSkin = customStyle.resolveSkinColors("shift", customStyleDark, backgroundColor, iconColor)
+    val shiftSkinImage = com.kingzcheung.xime.settings.rememberStudioSkinImage(
+        customStyle.resolveKeyImageFile("shift", customStyleDark),
+        com.kingzcheung.xime.settings.StudioSkinImageBucket.KEY,
+    )
+    val shiftSkinImageAlpha = customStyle.resolveKeyImageAlpha("shift", customStyleDark)
+    val shiftUnifiedOverlayImage = rememberUnifiedKeyOverlayImage(customStyle, customStyleDark, "shift")
+    val shiftUnifiedOverlayAlpha = customStyle.resolveUnifiedKeyOverlayAlpha()
+    val shiftLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg("shift", customStyleDark, backgroundColor)
+    val shiftPadding = customStyle.resolveVisualPadding("shift", scaledKeyVisualPadding())
+    val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
+        else customStyle.resolveCornerRadius("shift", LocalKeyCornerRadius.current)
+    val honeycombEdge = LocalHoneycombEdge.current
+    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
+        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+    }
+
+    fun darkenColor(color: Color, factor: Float = 0.15f): Color {
+        return Color(
+            red = (color.red * (1 - factor)).coerceIn(0f, 1f),
+            green = (color.green * (1 - factor)).coerceIn(0f, 1f),
+            blue = (color.blue * (1 - factor)).coerceIn(0f, 1f),
+            alpha = color.alpha)
+    }
+
+    val baseColors = shiftKeyColors(backgroundColor, iconColor, accentColor, panelColor,
+        frostedGlass, shiftMode, isPressed,
+        legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.1f)
+        else if (shiftMode == ShiftMode.CAPS) darkenColor(backgroundColor, 0.2f)
+        else if (shiftMode == ShiftMode.SINGLE) darkenColor(backgroundColor, 0.1f)
+        else backgroundColor,
+        opacityScale = glassFunctionKeyScale(backgroundColor),
+        functionDepth = glassFunctionKeyDepth(backgroundColor))
+    val colors = if (customSkin != null) {
+        val bg = customSkinStateFill(
+            base = customSkin.first,
+            ink = customSkin.second,
+            isPressed = isPressed,
+            darkenFactor = 0.12f,
+        )
+        // 透明键帽在大小写开启时用强调色写图标，除非皮肤另外指定了文字色（Cj 2491–2494）。
+        val fg = if (customSkin.first.alpha < 0.05f &&
+            (shiftMode == ShiftMode.SINGLE || shiftMode == ShiftMode.CAPS) &&
+            customStyle.skinFor("shift", customStyleDark)?.textColorArgb == null
+        ) accentColor else customSkin.second
+        baseColors.copy(background = bg, foreground = fg)
+    } else baseColors
+    // 键帽底色透明时，有单键贴图或整图覆盖照旧算可见（Cj 2497）。
+    val shiftCapVisible = shiftUnifiedOverlayImage != null || shiftSkinImage != null ||
+        (customSkin?.first ?: colors.background).alpha > 0.01f
+    val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density,
+        colors.background, frostedGlass.enabled, shiftCapVisible, shiftSkinImage, shiftUnifiedOverlayImage) {
+        if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && shiftCapVisible &&
+            shiftSkinImage == null && shiftUnifiedOverlayImage == null) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadowShapeRadius).toPx() }
-            val color = crispShadowColor(backgroundColor)
+            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val color = crispShadowColor(colors.background)
             Modifier.drawBehind {
                 drawRoundRect(
                     color = color,
@@ -2630,32 +2804,10 @@ internal fun ShiftCapsKeyButton(
             }
         } else Modifier
     }
-    val keyCornerRadius = LocalKeyCornerRadius.current
-    val honeycombEdge = LocalHoneycombEdge.current
-    val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
-    }
     // 液态玻璃：和字母键（keyGlow）同一条件，开着时 Shift 键帽也画玻璃亮边，不再只画视觉样式（11-19 用户「Shift 键还是没有液态玻璃」）。
-    // 以前 Shift 不经过 keyGlow，只改过底色，玻璃边从来没画上。蜂窝布局照旧不画。
-    val liquidCap = frostedGlass.enabled && honeycombEdge == null && !LocalHoneycombKeys.current &&
+    // 以前 Shift 不经过 keyGlow，只改过底色，玻璃边从来没画上。蜂窝布局照旧不画；键帽全透明且无贴图时不额外画玻璃框（Cj 2515）。
+    val liquidCap = shiftCapVisible && frostedGlass.enabled && honeycombEdge == null && !LocalHoneycombKeys.current &&
         com.kingzcheung.xime.ui.theme.LiquidGlass.enabled(androidx.compose.ui.platform.LocalContext.current)
-
-    fun darkenColor(color: Color, factor: Float = 0.15f): Color {
-        return Color(
-            red = (color.red * (1 - factor)).coerceIn(0f, 1f),
-            green = (color.green * (1 - factor)).coerceIn(0f, 1f),
-            blue = (color.blue * (1 - factor)).coerceIn(0f, 1f),
-            alpha = color.alpha)
-    }
-
-    val colors = shiftKeyColors(backgroundColor, iconColor, accentColor, panelColor,
-        frostedGlass, shiftMode, isPressed,
-        legacyStateColor = if (isPressed) darkenColor(backgroundColor, 0.1f)
-        else if (shiftMode == ShiftMode.CAPS) darkenColor(backgroundColor, 0.2f)
-        else if (shiftMode == ShiftMode.SINGLE) darkenColor(backgroundColor, 0.1f)
-        else backgroundColor,
-        opacityScale = glassFunctionKeyScale(backgroundColor),
-        functionDepth = glassFunctionKeyDepth(backgroundColor))
 
     Box(
         modifier = modifier
@@ -2755,24 +2907,36 @@ internal fun ShiftCapsKeyButton(
                     }
                 }
             }
-            .padding(scaledKeyVisualPadding())
+            .padding(shiftPadding)
             // 键缝动效：Shift 自己按下不画线，只登记位置，大写出现时从它扩开。
-            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true))
-            .then(when {
-                // 无框：不画材质描边（阴影已在 shadowModifier 里取消），只剩键底色。
-                KeyShapes.current.isBorderless ->
-                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
-                        .clip(keyClipShape).background(colors.background)
-                // 分割框：同样不画材质，改成每个键格内侧一圈细线。
-                KeyShapes.current.hasDividerFrame ->
-                    (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
-                        .clip(keyClipShape).background(colors.background)
-                        .keyDividerFrame(candidateDividerColor(
-                            com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
-                liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).background(colors.background), keyCornerRadius)
-                else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
-                    .clip(keyClipShape)
-                    .background(colors.background).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+            .then(keyGapLightSource(GapLightKind.NONE, caseAnchor = true, visualPadding = shiftPadding))
+            .then(run {
+                // 键底色与贴图/整图覆盖同一层（Cj KeyboardLayout 2599–2607）：贴图盖在底色之上，仍在键帽裁切内。
+                val capFill = Modifier.background(colors.background).drawKeyCapSkinImage(
+                    unifiedOverlayImage = shiftUnifiedOverlayImage,
+                    unifiedOverlayAlpha = shiftUnifiedOverlayAlpha,
+                    singleKeyImage = shiftSkinImage,
+                    singleKeyAlpha = shiftSkinImageAlpha,
+                    isPressed = isPressed,
+                    singleKeyBgOverlay = shiftLayeredSingleKeyBg,
+                    singleKeyCrop = customStyle.resolveKeyImageCrop("shift", customStyleDark),
+                )
+                when {
+                    // 无框、键帽全透明：不画材质描边（阴影已在 shadowModifier 里取消），只剩键底色与贴图。
+                    KeyShapes.current.isBorderless || !shiftCapVisible ->
+                        (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                            .clip(keyClipShape).then(capFill)
+                    // 分割框：同样不画材质，改成每个键格内侧一圈细线。
+                    KeyShapes.current.hasDividerFrame ->
+                        (if (honeycombEdge != null) Modifier.honeycombCap() else Modifier)
+                            .clip(keyClipShape).then(capFill)
+                            .keyDividerFrame(candidateDividerColor(
+                                com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.text ?: colors.foreground))
+                    liquidCap -> Modifier.liquidGlassCap(shadowModifier.clip(keyClipShape).then(capFill), keyCornerRadius)
+                    else -> (if (honeycombEdge != null) Modifier.honeycombCap() else shadowModifier)
+                        .clip(keyClipShape)
+                        .then(capFill).visualMaterial(VisualStyles.current, keyCornerRadius, com.kingzcheung.xime.ui.theme.MaterialLevel.RAISED)
+                }
             }),
         contentAlignment = Alignment.Center
     ) {

@@ -224,6 +224,9 @@ fun CandidatePage(
     }
     val spacing = com.kingzcheung.xime.settings.KeysConfigHelper.getKeyboardKeyConfig()
         .spacingFor(if (qwerty != null) "qwerty" else "t9")
+    // 与数字/符号键盘共用 SCOPE_NUMBER 几何作用域（Cj CandidatePage 325–341）。
+    val numberScopedCustomStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        .withGeometryScope(com.kingzcheung.xime.settings.KeyCustomStyleConfig.SCOPE_NUMBER)
     Column(modifier.fillMaxSize().keyboardPanelBackground(state.backgroundColor)) {
         KeyboardKeySpacingScope(Modifier.weight(1f).fillMaxWidth(), columns = qwerty?.columns ?: (5f * 3f / 3.4f),
             widthFraction = qwerty?.widthFraction ?: 1f,
@@ -232,8 +235,10 @@ fun CandidatePage(
             growthSpacing = spacing,
             // 和身后的键盘同一网格：分体时键盘不加宽，这里也不加宽。
             widenKeys = LocalKeyboardInputPreferences.current.wideKeys && qwerty?.split != true) { body ->
-            CompositionLocalProvider(LocalKeyVisualPadding provides PaddingValues(
-                horizontal = spacing.first?.dp ?: 2.dp, vertical = spacing.second?.dp ?: 2.dp)) {
+            CompositionLocalProvider(
+                com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig provides numberScopedCustomStyle,
+                LocalKeyVisualPadding provides PaddingValues(
+                    horizontal = spacing.first?.dp ?: 2.dp, vertical = spacing.second?.dp ?: 2.dp)) {
                 // 底色已由外层这一列画过（或开玻璃时沿用键盘底色），里面不再叠一层：
                 // 叠两层时玻璃中间厚、上面候选栏和两侧薄，像单独一条模糊条（用户 11-03）。
                 CandidatePageContent(state.copy(bottomPaddingDp = 0), callbacks,

@@ -61,6 +61,8 @@ internal fun Modifier.keyGlow(
      * 不在滑是 null（照旧只看手指按在这个键上）。变成 true 时像按下一样亮一次并保持，离开时淡出。
      */
     slideLit: Boolean? = null,
+    /** 键帽实际用的视觉内边距（Cj KeyGlow 70）：键缝动效按它算键帽内沿，和皮肤的单键内距一致。 */
+    gapLightPadding: androidx.compose.foundation.layout.PaddingValues? = null,
 ): Modifier = composed {
     val visibility by rememberUpdatedState(glowVisibility.coerceIn(0f, 1f))
     val preferences = LocalKeyboardInputPreferences.current
@@ -84,7 +86,7 @@ internal fun Modifier.keyGlow(
     val motionEnabled = preferences.keyAnimationEnabled && animateCap && !keyShape.isSeamless
     // 键缝动效：在键帽上登记位置、旁观按下；没开时是空的。放在键帽缩放之前，登记的是不缩放的位置。
     val gapSource = keyGapLightSource(gapLight, holdMillis = gapLightHoldMillis, trigger = gapLightTrigger,
-        slideLit = slideLit == true)
+        slideLit = slideLit == true, visualPadding = gapLightPadding)
     if (!glowEnabled && !motionEnabled) return@composed this.then(gapSource).then(paintedCap)
     // One coherent colour per press, as in the reference; overlapping squares
     // vary in brightness instead of mixing three unrelated theme colours.

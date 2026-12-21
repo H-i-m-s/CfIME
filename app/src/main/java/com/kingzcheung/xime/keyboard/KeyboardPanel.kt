@@ -59,6 +59,8 @@ fun KeyboardPage.panelForHeight(): KeyboardPanel? = when (this) {
         OverlayRoute.Ocr -> KeyboardPanel.ocr
         OverlayRoute.ToolbarCustomize -> KeyboardPanel.toolbar_arrange
         OverlayRoute.ToolPanel -> KeyboardPanel.plugin_panel
+        // 皮肤选择是铺满键区的格子面板，高度跟「菜单」同一档（格子变大）。
+        OverlayRoute.SkinPicker -> KeyboardPanel.menu
         is OverlayRoute.Clipboard -> KeyboardPanel.clipboard
         is OverlayRoute.ClipboardTranslate -> KeyboardPanel.plugin_panel
         is OverlayRoute.SplitWords -> KeyboardPanel.split_words

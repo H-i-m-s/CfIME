@@ -1057,7 +1057,7 @@ private fun LayoutDisplayPage(
 
 /** 普通 Activity 中的校准入口，底边手势被系统拦走时仍可点按。 */
 @Composable
-private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
+internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     val context = LocalContext.current
     var bottomPosition by remember(context) { mutableStateOf(SettingsPreferences.keyboardBottomPosition(context)) }
     var adjustment by remember(context) { mutableIntStateOf(SettingsPreferences.getKeyboardBottomAdjustmentDp(context)) }
@@ -1300,7 +1300,7 @@ private fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
 }
 
 /** 留白条左右两侧：气泡一次只开一边。 */
-private enum class BottomLiftSide { LEFT, RIGHT }
+internal enum class BottomLiftSide { LEFT, RIGHT }
 
 /** 预览条高度写死 56dp：设置页看不见真键盘，不跟用户实际拖出的留白高度走（那个可能只有几 dp）。 */
 private val BOTTOM_LIFT_PREVIEW_HEIGHT = 56.dp
@@ -1478,7 +1478,7 @@ private fun Rect.containsPoint(x: Float, y: Float): Boolean =
  * 底部留白气泡的状态：住在页面那一层。气泡本身画在列表项里，但关闭和那两枚圆的命中区
  * 挂在列表上，两边共用这一份状态。
  */
-private class BottomLiftBubbleState {
+internal class BottomLiftBubbleState {
     var openSide by mutableStateOf<BottomLiftSide?>(null)
     /** 两枚圆在窗口里的位置（圆的实测值）。 */
     var leftBounds by mutableStateOf(Rect.Zero)
@@ -1499,7 +1499,7 @@ private class BottomLiftBubbleState {
  * - 几乎没动就抬起：这是一次点击，收起气泡并吃掉抬起，免得顺手切换下面的开关
  * 气泡卡片在另一个窗口里，这里的判断碰不到它。
  */
-private fun Modifier.bottomLiftBubbleTouches(bubble: BottomLiftBubbleState): Modifier = this
+internal fun Modifier.bottomLiftBubbleTouches(bubble: BottomLiftBubbleState): Modifier = this
     // 记下列表在窗口里的原点：圆的矩形是窗口坐标，手势坐标是列表内的。
     .onGloballyPositioned { bubble.listOrigin = it.boundsInWindow().topLeft }
     .pointerInput(bubble) {

@@ -15,6 +15,7 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.OCR to "已安装的模型",
     ToolbarButton.FLOAT to "键盘尺寸与位置",
     ToolbarButton.FLOATING to "键盘尺寸与位置",
+    ToolbarButton.VOICE_PAD to "悬浮语音小键盘",
     ToolbarButton.ONE_HANDED to "键盘尺寸与位置",
     ToolbarButton.ARRANGE to "工具栏与菜单排列",
     ToolbarButton.HANDWRITING_LOOKUP to "手写",
@@ -25,6 +26,8 @@ internal val MenuSettingsTitles: Map<ToolbarButton, String> = mapOf(
     ToolbarButton.SOUND to "按键效果",
     ToolbarButton.GLASS to "玻璃效果",
     ToolbarButton.DAY_NIGHT to "显示模式",
+    // 本地皮肤保存位（SavedSkinSlotsCard）在「外观 › 贴图配置」里。
+    ToolbarButton.SKIN to "本地皮肤保存位",
     ToolbarButton.INCOGNITO to "无痕模式",
     ToolbarButton.TRADITIONAL to "繁体输出",
     ToolbarButton.KEYBOARD_HANDWRITING to "键盘手写",

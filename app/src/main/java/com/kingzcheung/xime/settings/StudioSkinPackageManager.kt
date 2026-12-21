@@ -490,7 +490,8 @@ data class SkinImportPreview(
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
             style.row2LeftGapMode != null || style.row2RightGapMode != null ||
             style.scopedRow2Gaps.isNotEmpty() ||
-            style.upCornerAlign != null || style.downCornerAlign != null
+            style.upCornerAlign != null || style.downCornerAlign != null ||
+            style.upCornerVisibility.isNotEmpty() || style.downCornerVisibility.isNotEmpty()
     val hasVoicePadSkin: Boolean
         get() = voicePadSkin != null && !voicePadSkin.isEmpty
     val hasKeySounds: Boolean
@@ -917,6 +918,16 @@ object StudioSkinPackageManager {
             },
             upCornerAlign = if (includeFullGeometry) style.upCornerAlign else null,
             downCornerAlign = if (includeFullGeometry) style.downCornerAlign else null,
+            upCornerVisibility = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.upCornerVisibility.filterKeys { it.startsWith("${KeyCustomStyleConfig.SCOPE_CUSTOM}:") }
+                else -> style.upCornerVisibility
+            },
+            downCornerVisibility = when {
+                !options.includeGeometry -> emptyMap()
+                options.customGeometryOnly -> style.downCornerVisibility.filterKeys { it.startsWith("${KeyCustomStyleConfig.SCOPE_CUSTOM}:") }
+                else -> style.downCornerVisibility
+            },
             geometry = exportedGeometry,
             typography = if (options.includeFonts) {
                 remapTypographyFonts(style.typography) { fontRenameMap[it] }
@@ -1508,6 +1519,15 @@ object StudioSkinPackageManager {
                     Triple(current.row2LeftGapMode, current.row2RightGapMode, current.scopedRow2Gaps)
                 }
 
+                val mergedUpCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.upCornerVisibility + incoming.upCornerVisibility
+                    else incoming.upCornerVisibility
+                } else current.upCornerVisibility
+                val mergedDownCornerVis = if (shouldApplyGeometry) {
+                    if (options.preserveLocalKeyHabits) current.downCornerVisibility + incoming.downCornerVisibility
+                    else incoming.downCornerVisibility
+                } else current.downCornerVisibility
+
                 finalConfig = if (shouldApplyStyle) {
                     incoming.copy(
                         enabled = true,
@@ -1536,6 +1556,8 @@ object StudioSkinPackageManager {
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
+                        upCornerVisibility = mergedUpCornerVis,
+                        downCornerVisibility = mergedDownCornerVis,
                         row2LeftGapMode = mergedRow2Left,
                         row2RightGapMode = mergedRow2Right,
                         scopedRow2Gaps = mergedScopedRow2Gaps,
@@ -1553,6 +1575,8 @@ object StudioSkinPackageManager {
                         downCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.downCornerAlign ?: current.downCornerAlign) else incoming.downCornerAlign
                         } else current.downCornerAlign,
+                        upCornerVisibility = mergedUpCornerVis,
+                        downCornerVisibility = mergedDownCornerVis,
                         row2LeftGapMode = mergedRow2Left,
                         row2RightGapMode = mergedRow2Right,
                         scopedRow2Gaps = mergedScopedRow2Gaps,

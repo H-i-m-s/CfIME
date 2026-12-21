@@ -551,6 +551,7 @@ private fun T9KeyboardContent(
     val configVersion by KeysConfigHelper.configVersion.collectAsState()
     val swipeHints = rememberSwipeHintsEnabled()
     val hintsActive = !compactMode
+    val t9CustomKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val commitDirect: (String) -> Unit =
         { text -> callbacks.onCommitText?.invoke(text) ?: onKeyPress(text) }
     // 按住 !@# 当 Ctrl：和 26 键同一条命令（用户 11-03）；没有手势回调时 !@# 照旧只开符号。
@@ -564,12 +565,14 @@ private fun T9KeyboardContent(
         val gesture = KeysConfigHelper.getT9KeyGesture(id) ?: return T9KeySwipes()
         val upHint = gesture.swipeUp?.let { it.label.ifEmpty { it.value } }
         val downHint = gesture.swipeDown?.let { it.label.ifEmpty { it.value } }
+        val keyUpHints = t9CustomKeyStyle.resolveUpCornerVisible(id, swipeHints.up)
+        val keyDownHints = t9CustomKeyStyle.resolveDownCornerVisible(id, swipeHints.down)
         // display 三态：key=仅键面提示（无气泡）、bubble=仅滑动气泡、both=键面+气泡。
         // 内置数字上滑默认 both：滑动显示预览，松手输入数字。
         // SwipeableKeyButton 键面提示取 swipeUpKeyLabel ?: swipeText（null 回退气泡文本），
         // bubble 模式传空串显式压制键面显示。手势回调独立于提示与 display。
         val swipeUpKeyLabel = when {
-            !swipeHints.up || !hintsActive -> ""
+            !keyUpHints || !hintsActive -> ""
             gesture.swipeUp?.display == DisplayMode.BUBBLE -> ""
             else -> upHint
         }
@@ -578,12 +581,12 @@ private fun T9KeyboardContent(
             symbolInputDownText = gesture.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
             onSwipeUp = swipeHandlerFor(gesture.swipeUp, commitDirect, onGestureAction),
             onSwipeDown = swipeHandlerFor(gesture.swipeDown, commitDirect, onGestureAction),
-            swipeUpText = if (swipeHints.up &&
+            swipeUpText = if (keyUpHints &&
                 gesture.swipeUp?.display != DisplayMode.KEY) upHint else null,
-            swipeDownText = if (swipeHints.down &&
+            swipeDownText = if (keyDownHints &&
                 gesture.swipeDown?.display != DisplayMode.KEY) downHint else null,
             swipeUpKeyLabel = swipeUpKeyLabel,
-            swipeDownKeyLabel = if (swipeHints.down && hintsActive &&
+            swipeDownKeyLabel = if (keyDownHints && hintsActive &&
                 gesture.swipeDown?.display != DisplayMode.BUBBLE) downHint else null,
         )
     }
@@ -598,12 +601,14 @@ private fun T9KeyboardContent(
         emptyMap()
     } else t9Prefs.t9Swipes
     val t9SwipeAction = LocalKeyboardInputActions.current.onLetterSwipeAction
-    fun swipesFor(id: String): T9KeySwipes = configSwipesFor(id)
-        .withLowerAction(t9SwipeBindings["$id.lower"], swipeHints.down && hintsActive, t9SwipeAction)
+    fun swipesFor(id: String): T9KeySwipes {
+        val keyDownHints = t9CustomKeyStyle.resolveDownCornerVisible(id, swipeHints.down)
+        return configSwipesFor(id)
+            .withLowerAction(t9SwipeBindings["$id.lower"], keyDownHints && hintsActive, t9SwipeAction)
+    }
 
     // 九键字母跟「键帽字母大小写」走，和 26/14 键同一条规则（用户 11-05：选小写九键仍是 ABC）。只改显示。
     val upperLetters = letterLabelsUppercase(LocalKeyboardInputPreferences.current, uiState.isAsciiMode, uiState.inputProfile)
-    val t9CustomKeyStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     val t9SymbolHidden = t9CustomKeyStyle.isKeyHidden("symbol")
     val t9NumberHidden = t9CustomKeyStyle.isKeyHidden("number")
     val density = LocalDensity.current

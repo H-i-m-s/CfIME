@@ -1236,6 +1236,51 @@ private fun CustomKeyLabelField(
     }
 }
 
+@Composable
+internal fun PerKeyCornerVisibilitySection(
+    context: Context,
+    keyId: String,
+    customStyle: KeyCustomStyleConfig,
+    globalUp: Boolean,
+    globalDown: Boolean,
+) {
+    val upOverride = customStyle.rawUpCornerVisibility(keyId)
+    val downOverride = customStyle.rawDownCornerVisibility(keyId)
+    val options = listOf(null to "跟随全局", true to "显示", false to "隐藏")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "上方角标显示（当前全局：${if (globalUp) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = upOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, up = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+        Text(
+            "下方角标显示（当前全局：${if (globalDown) "显示" else "隐藏"}）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        ScrollableRowWithHint {
+            options.forEach { (value, label) ->
+                SettingsChoiceChip(
+                    selected = downOverride == value,
+                    onClick = {
+                        KeyCustomStyleStore.save(context, customStyle.withCornerVisibility(keyId, down = value))
+                    },
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PerKeySkinPanel(
@@ -1417,10 +1462,8 @@ internal fun PerKeySkinPanel(
                             it.copy(imageFile = fileName, imageCrop = crop)
                         }
                         KeyCustomStyleStore.save(context, next)
-                        if (currentImage != null && currentImage != fileName &&
-                            currentImage !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)
-                        ) {
-                            com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, currentImage)
+                        if (currentImage != null && currentImage != fileName) {
+                            com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, currentImage)
                         }
                         val msg = if (animUri != null) "已设置「$label」动态贴图" else "已设置「$label」独立贴图"
                         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
@@ -1726,9 +1769,7 @@ internal fun PerKeySkinPanel(
                 val oldFile = currentImage
                 val next = customStyle.withSkin(keyId, isDark) { it.copy(imageFile = null, imageCrop = null) }
                 KeyCustomStyleStore.save(context, next)
-                if (oldFile != null && oldFile !in com.kingzcheung.xime.settings.StudioSkinPackageManager.referencedSkinImageNames(next)) {
-                    com.kingzcheung.xime.settings.StudioSkinImageManager.deleteFile(context, oldFile)
-                }
+                com.kingzcheung.xime.settings.StudioSkinPackageManager.deleteSkinImageIfUnused(context, next, oldFile)
             },
         )
         StudioSliderRow(
@@ -2459,7 +2500,7 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "comma",
                 isDark = isDark,
-                upHint = defComma.alternate.takeIf { showUpHints && it.isNotEmpty() },
+                upHint = defComma.alternate.takeIf { customStyle.resolveUpCornerVisible("comma", showUpHints) && it.isNotEmpty() },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("comma", KeyFunctionTarget.COMMA) }
         }
@@ -2487,7 +2528,7 @@ internal fun StudioPreviewBottomRow(
                 customStyle = customStyle,
                 styleKeyId = "period",
                 isDark = isDark,
-                upHint = defPeriod.alternate.takeIf { showUpHints && it.isNotEmpty() },
+                upHint = defPeriod.alternate.takeIf { customStyle.resolveUpCornerVisible("period", showUpHints) && it.isNotEmpty() },
                 cornerHintOpacity = inputSettings.cornerHintOpacity,
             ) { onSelectFn("period", KeyFunctionTarget.PERIOD) }
         }

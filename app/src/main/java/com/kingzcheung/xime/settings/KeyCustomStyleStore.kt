@@ -616,6 +616,10 @@ data class KeyCustomStyleConfig(
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
     val downCornerAlign: String? = null,
+    /** 单键上方角标显隐三态覆盖（scopedKeyId -> true=强制显示, false=强制隐藏；不在表内=跟随全局）。 */
+    val upCornerVisibility: Map<String, Boolean> = emptyMap(),
+    /** 单键下方角标显隐三态覆盖（scopedKeyId -> true=强制显示, false=强制隐藏；不在表内=跟随全局）。 */
+    val downCornerVisibility: Map<String, Boolean> = emptyMap(),
     /** 标准 26 键第二排左侧（A 键左）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
     val row2LeftGapMode: String? = null,
     /** 标准 26 键第二排右侧（L 键右）留白填充模式：null=保留留白，"neighbor"=延伸邻键填满，"stretch"=整排均分填满。 */
@@ -651,6 +655,8 @@ data class KeyCustomStyleConfig(
             !customNumberLabel.isNullOrEmpty() ||
             upCornerAlign != null ||
             downCornerAlign != null ||
+            upCornerVisibility.isNotEmpty() ||
+            downCornerVisibility.isNotEmpty() ||
             row2LeftGapMode != null ||
             row2RightGapMode != null ||
             scopedRow2Gaps.isNotEmpty()
@@ -706,6 +712,40 @@ data class KeyCustomStyleConfig(
 
     fun resolvedNumberLabel(defaultLabel: String = "123"): String =
         if (isActive) customNumberLabel?.takeIf { it.isNotEmpty() } ?: defaultLabel else defaultLabel
+
+    fun scopedCornerVisibilityKey(keyId: String, scope: String? = geometryScope): String {
+        val cleanKey = keyId.lowercase()
+        val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return cleanKey
+        return if (cleanKey.contains(':')) cleanKey else "$cleanScope:$cleanKey"
+    }
+
+    fun rawUpCornerVisibility(keyId: String, scope: String? = geometryScope): Boolean? =
+        upCornerVisibility[scopedCornerVisibilityKey(keyId, scope)]
+
+    fun rawDownCornerVisibility(keyId: String, scope: String? = geometryScope): Boolean? =
+        downCornerVisibility[scopedCornerVisibilityKey(keyId, scope)]
+
+    fun resolveUpCornerVisible(keyId: String, globalEnabled: Boolean, scope: String? = geometryScope): Boolean =
+        if (!isActive) globalEnabled else (rawUpCornerVisibility(keyId, scope) ?: globalEnabled)
+
+    fun resolveDownCornerVisible(keyId: String, globalEnabled: Boolean, scope: String? = geometryScope): Boolean =
+        if (!isActive) globalEnabled else (rawDownCornerVisibility(keyId, scope) ?: globalEnabled)
+
+    fun withCornerVisibility(
+        keyId: String,
+        up: Boolean? = rawUpCornerVisibility(keyId),
+        down: Boolean? = rawDownCornerVisibility(keyId),
+        scope: String? = geometryScope,
+    ): KeyCustomStyleConfig {
+        val storageKey = scopedCornerVisibilityKey(keyId, scope)
+        val nextUp = if (up == null) upCornerVisibility - storageKey else upCornerVisibility + (storageKey to up)
+        val nextDown = if (down == null) downCornerVisibility - storageKey else downCornerVisibility + (storageKey to down)
+        return copy(
+            enabled = if (up != null || down != null) true else enabled,
+            upCornerVisibility = nextUp,
+            downCornerVisibility = nextDown,
+        )
+    }
 
     fun withCornerAlign(
         up: String? = upCornerAlign,
@@ -1677,6 +1717,16 @@ object KeyCustomStyleStore {
         config.customNumberLabel?.takeIf { it.isNotEmpty() }?.let { root.put("numberLabel", it) }
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
+        if (config.upCornerVisibility.isNotEmpty()) {
+            val obj = JSONObject()
+            config.upCornerVisibility.toSortedMap().forEach { (k, v) -> obj.put(k, v) }
+            root.put("upCornerVis", obj)
+        }
+        if (config.downCornerVisibility.isNotEmpty()) {
+            val obj = JSONObject()
+            config.downCornerVisibility.toSortedMap().forEach { (k, v) -> obj.put(k, v) }
+            root.put("downCornerVis", obj)
+        }
         config.row2LeftGapMode?.let { root.put("row2LeftGap", it) }
         config.row2RightGapMode?.let { root.put("row2RightGap", it) }
         if (config.scopedRow2Gaps.isNotEmpty()) {
@@ -2054,6 +2104,18 @@ object KeyCustomStyleStore {
             val downCornerAlign = if (root.has("downCornerAlign")) {
                 root.optString("downCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "start" }
             } else null
+            fun decodeCornerVisibility(name: String): Map<String, Boolean> = buildMap {
+                val obj = root.optJSONObject(name) ?: return@buildMap
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next().trim().lowercase()
+                    if (key.isEmpty()) continue
+                    val value = obj.opt(key)
+                    if (value is Boolean) put(key, value)
+                }
+            }
+            val upCornerVisibility = decodeCornerVisibility("upCornerVis")
+            val downCornerVisibility = decodeCornerVisibility("downCornerVis")
             val row2LeftGapMode = if (root.has("row2LeftGap")) {
                 root.optString("row2LeftGap").takeIf {
                     it == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR || it == KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW
@@ -2140,6 +2202,8 @@ object KeyCustomStyleStore {
                 customNumberLabel = customNumberLabel,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
+                upCornerVisibility = upCornerVisibility,
+                downCornerVisibility = downCornerVisibility,
                 row2LeftGapMode = row2LeftGapMode,
                 row2RightGapMode = row2RightGapMode,
                 scopedRow2Gaps = scopedRow2Gaps,

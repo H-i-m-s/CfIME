@@ -357,6 +357,80 @@ internal object QwertySwipeSymbols {
         }
     }
 
+    /**
+     * 英文 26 键「跟随中文角标（自动转半角）」开关：开时英文的显示与输入都按当前中文 26 键角标换算，
+     * 不改写英文自己的覆盖；关掉后恢复读取英文自己的数据。
+     */
+    const val ENGLISH_FOLLOW_ZH_KEY = "qwerty_en_follow_zh_corners"
+
+    fun isEnglishFollowChinese(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_FOLLOW_ZH_KEY, false)
+
+    /** 保存后重载配置并递增版本，键盘与设置页预览立即按新口径刷新。 */
+    fun setEnglishFollowChinese(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(ENGLISH_FOLLOW_ZH_KEY, enabled).apply()
+        KeysConfigHelper.loadConfig(context)
+    }
+
+    /** 将中文角标符号转换为英文半角对应字符（保留无半角对应项与长横杠区别）。 */
+    fun toEnglishHalfWidth(text: String): String {
+        if (text.isEmpty()) return text
+        return buildString(text.length) {
+            for (c in text) {
+                when (c) {
+                    '，' -> append(',')
+                    '。' -> append('.')
+                    '！' -> append('!')
+                    '？' -> append('?')
+                    '：' -> append(':')
+                    '；' -> append(';')
+                    '（' -> append('(')
+                    '）' -> append(')')
+                    '【', '〔' -> append('[')
+                    '】', '〕' -> append(']')
+                    '《', '〈' -> append('<')
+                    '》', '〉' -> append('>')
+                    '、' -> append('/')
+                    '～' -> append('~')
+                    '｀' -> append('`')
+                    '｜' -> append('|')
+                    '“', '”' -> append('"')
+                    '‘', '’' -> append('\'')
+                    '＆' -> append('&')
+                    '￥' -> append('$')
+                    '「' -> append('{')
+                    '」' -> append('}')
+                    '‐', '－' -> append('-')
+                    else -> append(c)
+                }
+            }
+        }
+    }
+
+    /**
+     * 一键将当前中文 26 键角标、滑动功能动作与底排标点同步到英文 26 键。
+     * [convertToHalfWidth] 为 true 时自动将中文全角符号转为半角对应写法。
+     */
+    fun syncChineseToEnglish(context: Context, variant: CornerVariant, convertToHalfWidth: Boolean) {
+        val zhValues = KeysConfigHelper.qwertySymbolEditorValues(context, english = false, variant = variant)
+        val mappedValues = if (convertToHalfWidth) {
+            zhValues.mapValues { (_, v) -> toEnglishHalfWidth(v) }
+        } else {
+            zhValues
+        }
+        val zhSwipes = LetterSwipeBindings.load(context, english = false)
+        save(context, english = true, values = mappedValues, swipes = zhSwipes, variant = variant)
+        val zhBottom = loadBottomPunctuation(context, english = false)
+        if (zhBottom.isNotEmpty()) {
+            val mappedBottom = if (convertToHalfWidth) {
+                zhBottom.mapValues { (_, v) -> toEnglishHalfWidth(v) }
+            } else {
+                zhBottom
+            }
+            saveBottomPunctuation(context, english = true, values = mappedBottom)
+        }
+    }
+
     /** [follows] 不为 null 时一并写入这一套里改过的「跟随全角半角」（格子 → 开或关）。 */
     fun save(context: Context, english: Boolean, values: Map<String, String>, swipes: Map<String, String>? = null,
         variant: CornerVariant = CornerVariant.BOTH, follows: Map<String, Boolean>? = null) {

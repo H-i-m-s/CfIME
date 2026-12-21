@@ -101,7 +101,8 @@ import kotlin.math.roundToInt
  * - 方案自带扩展布局页签（Cj SectionLayoutStudioTab）已迁入，差异见该函数上方注释；
  * - Cf 没有 Ctrl 快捷动作数据层（ctrlBindings / t9CtrlShortcuts / CtrlShortcuts.quickActions），
  *   KeyCtrlActionPicker 与按键滑动动作里的「Ctrl 触发」不搬；
- * - Cf 没有中英文角标同步、数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - Cf 没有数字行槽位绑定（NumberRowBindings）；相应块跳过；
+ * - 中英文 26 键角标同步已迁入：英文 26 键可跟随中文角标（自动转半角），并可按当前 variant 一键同步；
  * - 底排标点覆盖（QwertySwipeSymbols.loadBottomPunctuation / saveBottomPunctuation）已迁入，
  *   四个字母布局页签的逗号/句号分支共用 BottomPunctuationKeyEditorPanel；
  * - Cf 没有 languageKeyOnLeft：语言键固定画在空格之后、回车之前；
@@ -311,6 +312,10 @@ internal fun QwertyStudioTab(
         mutableStateOf(QwertySwipeSymbols.loadBottomPunctuation(context, bottomPunctScope))
     }
     var statusMsg by remember { mutableStateOf("") }
+    var englishFollowZh by remember(tick, syncRev) {
+        mutableStateOf(QwertySwipeSymbols.isEnglishFollowChinese(context))
+    }
+    var showSyncDialog by remember { mutableStateOf(false) }
     val persistMutex = remember { Mutex() }
     val latestEnglish by rememberUpdatedState(english)
     val latestVariant by rememberUpdatedState(variant)
@@ -869,7 +874,90 @@ internal fun QwertyStudioTab(
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    ShortcutActionShowIconsSwitchRow(context, inputSettings, includeSearchAnchor = true)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("中英文 26 键角标同步", style = MaterialTheme.typography.labelLarge)
+        StudioSwitchRow(
+            title = "英文跟随中文角标（自动转半角）",
+            subtitle = "开启后英文 26 键实时复用中文角标并自动转为半角符号，无需两边分别维护",
+            checked = englishFollowZh,
+        ) { enabled ->
+            englishFollowZh = enabled
+            scope.launch {
+                runCatching {
+                    persistMutex.withLock {
+                        withContext(Dispatchers.IO) { QwertySwipeSymbols.setEnglishFollowChinese(context, enabled) }
+                    }
+                }.onSuccess {
+                    syncRev++
+                    statusMsg = if (enabled) "已开启：英文 26 键实时跟随中文角标（自动转半角）" else "已关闭实时跟随，英文 26 键独立维护"
+                }.onFailure { err ->
+                    englishFollowZh = !enabled
+                    statusMsg = "保存失败：${err.message}"
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .settingsSearchAnchor("一键同步中文角标到英文", bleed = 4.dp, bleedVertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(onClick = { showSyncDialog = true }) {
+                Text("一键同步中文角标到英文")
+            }
+        }
+        ShortcutActionShowIconsSwitchRow(context, inputSettings, includeSearchAnchor = true)
+    }
+
+    if (showSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showSyncDialog = false },
+            title = { Text("同步中文角标到英文") },
+            text = {
+                Text("会将中文 26 键当前角标方案的 52 个上下角标与滑动动作复制到英文 26 键，并覆盖英文 26 键现有的角标与滑动动作（只影响当前角标方案）；中文底排标点有自定义时一并同步。请选择同步方式：")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val targetVariant = variant
+                    showSyncDialog = false
+                    scope.launch {
+                        runCatching {
+                            persistMutex.withLock {
+                                withContext(Dispatchers.IO) {
+                                    QwertySwipeSymbols.syncChineseToEnglish(context, targetVariant, convertToHalfWidth = true)
+                                }
+                            }
+                        }.onSuccess {
+                            syncRev++
+                            statusMsg = "已将中文角标同步到英文（自动转半角）"
+                        }.onFailure { statusMsg = "同步失败：${it.message}" }
+                    }
+                }) { Text("自动转半角（推荐）") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        val targetVariant = variant
+                        showSyncDialog = false
+                        scope.launch {
+                            runCatching {
+                                persistMutex.withLock {
+                                    withContext(Dispatchers.IO) {
+                                        QwertySwipeSymbols.syncChineseToEnglish(context, targetVariant, convertToHalfWidth = false)
+                                    }
+                                }
+                            }.onSuccess {
+                                syncRev++
+                                statusMsg = "已将中文角标原样同步到英文"
+                            }.onFailure { statusMsg = "同步失败：${it.message}" }
+                        }
+                    }) { Text("原样复制") }
+                    TextButton(onClick = { showSyncDialog = false }) { Text("取消") }
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

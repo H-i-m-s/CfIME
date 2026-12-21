@@ -5801,3 +5801,17 @@ Emoji 显示大小	Emoji display size
 上方滑动	Up swipe
 下方滑动	Down swipe
 点按字符留空按默认；上方/下方滑动留空会关闭该方向；「恢复默认」清除当前作用域这个键的全部自定义。	Leave the tap character empty to use the default; an empty up/down swipe turns that direction off; “Restore defaults” clears all overrides for this key in the current scope.
+# 中英文 26 键角标同步（英文跟随中文、一键同步）
+中英文 26 键角标同步	Chinese/English 26-key corner hint sync
+英文跟随中文角标（自动转半角）	English follows Chinese corner hints (auto half-width)
+开启后英文 26 键实时复用中文角标并自动转为半角符号，无需两边分别维护	When on, the English 26-key keyboard reuses Chinese corner hints in real time and converts them to half-width symbols, so you don't maintain both sides
+一键同步中文角标到英文	Sync Chinese corner hints to English in one tap
+同步中文角标到英文	Sync Chinese corner hints to English
+会将中文 26 键当前角标方案的 52 个上下角标与滑动动作复制到英文 26 键，并覆盖英文 26 键现有的角标与滑动动作（只影响当前角标方案）；中文底排标点有自定义时一并同步。请选择同步方式：	Copies the 52 top and bottom corner hints and swipe actions of the current Chinese 26-key corner set to the English 26-key keyboard, overwriting its existing corner hints and swipe actions (only this corner set is affected). Custom Chinese bottom-row punctuation is copied too. Choose how to sync:
+自动转半角（推荐）	Auto half-width (recommended)
+原样复制	Copy as-is
+已开启：英文 26 键实时跟随中文角标（自动转半角）	On: the English 26-key keyboard now follows Chinese corner hints in real time (auto half-width)
+已关闭实时跟随，英文 26 键独立维护	Live following off; the English 26-key keyboard is maintained separately
+已将中文角标同步到英文（自动转半角）	Synced Chinese corner hints to English (auto half-width)
+已将中文角标原样同步到英文	Copied Chinese corner hints to English as-is
+同步失败：{0}	Sync failed: {0}

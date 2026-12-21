@@ -1069,6 +1069,8 @@ object KeysConfigHelper {
 
     private var symbolOverridesZh: Map<CornerVariant, Map<String, String>> = emptyMap()
     private var symbolOverridesEn: Map<CornerVariant, Map<String, String>> = emptyMap()
+    /** 英文 26 键是否跟随中文角标（自动转半角）；只改变读取口径，不改写英文数据。 */
+    @Volatile private var englishFollowChineseCorners = false
     /** 中文各套里跟随全角半角的格子（英文不分全角半角）。 */
     private var symbolFollowsZh: Map<CornerVariant, Set<String>> = emptyMap()
     private var symbolCustomZh: Map<String, KeyGestureConfig> = emptyMap()
@@ -1112,7 +1114,8 @@ object KeysConfigHelper {
                 .onFailure { Log.e(TAG, "无法分开保存各套角标", it) }
             refreshCornerVariant(context)
             symbolOverridesZh = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, false, it) }
-            // 英文26键有自己的半角预设，只用英文页的修改。
+            // 英文26键有自己的半角预设，只用英文页的修改；若开启「英文跟随中文角标」，运行期实时按中文角标转半角。
+            englishFollowChineseCorners = QwertySwipeSymbols.isEnglishFollowChinese(context)
             symbolOverridesEn = CornerVariant.entries.associateWith { QwertySwipeSymbols.load(context, true, it) }
             symbolFollowsZh = CornerVariant.entries.associateWith {
                 QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it)) }
@@ -2065,6 +2068,10 @@ object KeysConfigHelper {
 
     internal fun qwertySymbolEditorValues(context: Context, english: Boolean,
         variant: CornerVariant = cornerVariant): Map<String, String> {
+        if (english && QwertySwipeSymbols.isEnglishFollowChinese(context)) {
+            return qwertySymbolEditorValues(context, english = false, variant = variant)
+                .mapValues { (_, v) -> QwertySwipeSymbols.toEnglishHalfWidth(v) }
+        }
         val overrides = QwertySwipeSymbols.load(context, english, variant)
         val custom = if (english) symbolCustomEn else symbolCustomZh
         return buildMap {
@@ -2203,6 +2210,7 @@ object KeysConfigHelper {
     private var gestureCacheEn: Any? = null
     private var gestureCacheVariant: CornerVariant? = null
     private var gestureCacheFullWidth: Boolean = false
+    private var gestureCacheEnglishFollow: Boolean = false
     private val gestureCache = HashMap<String, KeyGestureConfig?>()
 
     /** 自定义布局或角标设置被改写后调用，让下一次按键重算一遍。 */
@@ -2230,14 +2238,17 @@ object KeysConfigHelper {
         val en = _keyGestureConfigEn.value
         val variant = cornerVariant
         val fullWidth = cornerFullWidth
+        val englishFollow = englishFollowChineseCorners
         if (gestureCacheSchema != _activeSchemaId || gestureCacheZh !== zh || gestureCacheEn !== en ||
-            gestureCacheVariant != variant || gestureCacheFullWidth != fullWidth) {
+            gestureCacheVariant != variant || gestureCacheFullWidth != fullWidth ||
+            gestureCacheEnglishFollow != englishFollow) {
             gestureCache.clear()
             gestureCacheSchema = _activeSchemaId
             gestureCacheZh = zh
             gestureCacheEn = en
             gestureCacheVariant = variant
             gestureCacheFullWidth = fullWidth
+            gestureCacheEnglishFollow = englishFollow
         }
         // getOrPut 存不了 null，而「这个键没有手势」正是要缓存的常见结果，所以用 containsKey 区分。
         val cacheKey = if (isAsciiMode) "a:" + key else "c:" + key
@@ -2302,6 +2313,23 @@ object KeysConfigHelper {
                     return config[normalized]?.copy(swipeUp = null, swipeDown = null)
                 val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode, zhRows) ?: normalized
                 val variant = cornerVariant
+                if (english && englishFollowChineseCorners) {
+                    val zhApplied = QwertySwipeSymbols.apply(
+                        owner, config[normalized], symbolOverridesZh[variant].orEmpty(),
+                        symbolCustomZh[owner], english = false, variant = variant,
+                        follows = emptySet(), fullWidth = null,
+                    )
+                    return zhApplied?.copy(
+                        swipeUp = zhApplied.swipeUp?.let { g ->
+                            val half = QwertySwipeSymbols.toEnglishHalfWidth(g.value)
+                            g.copy(label = half, value = half)
+                        },
+                        swipeDown = zhApplied.swipeDown?.let { g ->
+                            val half = QwertySwipeSymbols.toEnglishHalfWidth(g.value)
+                            g.copy(label = half, value = half)
+                        },
+                    )
+                }
                 QwertySwipeSymbols.apply(owner, config[normalized],
                     (if (english) symbolOverridesEn else symbolOverridesZh)[variant].orEmpty(),
                     (if (english) symbolCustomEn else symbolCustomZh)[owner], english, variant = variant,

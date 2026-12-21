@@ -108,6 +108,13 @@ class QwertySwipeSymbolsTest {
         assertEquals("!@#$%^&*()`~._'\"[]|-=:;<>/", keys.map { QwertySwipeSymbols.down.getValue(it.toString()) }.joinToString(""))
         assertEquals("1234567890`~…-()[]|!?:;<>\\", keys.map { QwertySwipeSymbols.englishUp.getValue(it.toString()) }.joinToString(""))
         assertEquals("!@#$%^&*()≈+_'=|{}/\"`×÷≤≥°", keys.map { QwertySwipeSymbols.englishDown.getValue(it.toString()) }.joinToString(""))
+        // 中文角标自动转英文半角
+        assertEquals("!", QwertySwipeSymbols.toEnglishHalfWidth("！"))
+        assertEquals("(", QwertySwipeSymbols.toEnglishHalfWidth("（"))
+        assertEquals("&", QwertySwipeSymbols.toEnglishHalfWidth("＆"))
+        assertEquals("-", QwertySwipeSymbols.toEnglishHalfWidth("‐"))
+        assertEquals("—", QwertySwipeSymbols.toEnglishHalfWidth("—"))
+        assertEquals("×", QwertySwipeSymbols.toEnglishHalfWidth("×"))
     }
     @Test fun editorOverridesYamlAndPreservesTapAndLongPress() {
         val original = KeyGestureConfig(tap = GestureDef(value = "a"), longPress = LongPressConfig())

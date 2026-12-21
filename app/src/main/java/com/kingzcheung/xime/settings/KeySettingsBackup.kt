@@ -120,6 +120,8 @@ internal object KeySettingsBackup {
             CornerModes.MIGRATED_KEY,
             KeyboardInputPreferences.OTHER_PAGES_CORNERS_KEY,
             KeyboardInputPreferences.LONG_ONLY_BUBBLE_KEY,
+            // 英文 26 键「跟随中文角标（自动转半角）」开关。
+            QwertySwipeSymbols.ENGLISH_FOLLOW_ZH_KEY,
         )).forEach { put(it, "b") }
         listOf(
             KeyboardInputPreferences.SYMBOL_SWIPE_DP_KEY,

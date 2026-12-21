@@ -262,6 +262,12 @@ class SettingsSearchTest {
         assertTrue("语音纠错" in titles("同音字"))
         assertTrue("数字后标点自动半角" in titles("数字 标点 半角"))
         assertTrue("左右滑展开距离" in titles("左右滑 灵敏度"))
+        assertTrue("英文跟随中文角标（自动转半角）" in titles("英文跟随中文角标"))
+        assertTrue("一键同步中文角标到英文" in titles("一键同步中文角标"))
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"),
+            SettingsSearchIndex.single { it.title == "英文跟随中文角标（自动转半角）" }.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"),
+            SettingsSearchIndex.single { it.title == "一键同步中文角标到英文" }.target)
     }
 
     /** 11-09 反馈：按「取消候选按钮」「关闭候选按钮」找候选栏最左边的取消键，排第一。 */

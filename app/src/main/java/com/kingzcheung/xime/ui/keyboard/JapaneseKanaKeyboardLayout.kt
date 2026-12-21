@@ -279,10 +279,11 @@ internal fun KanaFlickButton(
     val suppressCursorMove = LocalSuppressCursorMove.current
     val inputPreferences = LocalKeyboardInputPreferences.current
     val frostedGlass = inputPreferences.frostedGlass
+    val kanaCorner = if (KeyShapes.current.isSeamless) 0.dp else LocalKeyCornerRadius.current
     val shadow = remember(shadowEnabled, shadowElevation, shadowShapeRadius, KeyShapes.current, density, background, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless) Modifier.drawBehind {
             drawRoundRect(crispShadowColor(background), topLeft = Offset(0f, shadowElevation.toPx()),
-                size = size, cornerRadius = CornerRadius(KeyShapes.current.radius(shadowShapeRadius).toPx()))
+                size = size, cornerRadius = CornerRadius(com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(KeyShapes.current.radius(shadowShapeRadius)).toPx()))
         } else Modifier
     }
     val textScale = inputPreferences.keyTextScale
@@ -334,7 +335,7 @@ internal fun KanaFlickButton(
             .pointerInput(Unit) { detectExclusiveKeyGestures { currentActions } }
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadow)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(kanaCorner))
             .background(frostedKeyColor(
                 background, foreground, frostedGlass,
                 legacyStateColor = if (pressedLook) background.copy(alpha = 0.7f) else background,

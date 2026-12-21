@@ -745,7 +745,7 @@ private fun RowScope.T9LeftColumn(
     val candidateShadowModifier = remember(shadowEnabled, shadowElevation, railCorner, KeyShapes.current, density, effectiveRailShadowBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveRailShadowBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { railCorner.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(railCorner).toPx() }
             val color = crispShadowColor(effectiveRailShadowBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -776,7 +776,7 @@ private fun RowScope.T9LeftColumn(
                 // 键缝动效：左边这块面板不是键，按它不画；登记位置是为了线能绕着它走、半透明时光不从它底下透出来。
                 .then(keyGapLightSource(GapLightKind.NONE))
                 .then(if (railBorderless) Modifier else candidateShadowModifier)
-                .clip(RoundedCornerShape(railCorner))
+                .clip(com.kingzcheung.xime.ui.theme.keyCapShape(railCorner))
                 .background(railSkinBg ?: frostedKeyColor(keyBackgroundColor, keyTextColor, frostedGlass))
                 .drawKeyCapSkinImage(
                     unifiedOverlayImage = railUnifiedOverlayImage,
@@ -1804,12 +1804,12 @@ internal fun ResetKey(
     val effectiveResetBg = customSkin?.first ?: backgroundColor
     val effectiveResetText = customSkin?.second ?: textColor
     val resetCornerRadius = if (KeyShapes.current.isSeamless) 0.dp else customStyle.resolveCornerRadius("reset", LocalKeyCornerRadius.current)
-    val shape = RoundedCornerShape(resetCornerRadius)
+    val shape = com.kingzcheung.xime.ui.theme.keyCapShape(resetCornerRadius)
     val resetPadding = customStyle.resolveVisualPadding("reset", scaledKeyVisualPadding())
     val shadowModifier = remember(shadowEnabled, shadowElevation, resetCornerRadius, KeyShapes.current, density, effectiveResetBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveResetBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { resetCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(resetCornerRadius).toPx() }
             val color = crispShadowColor(effectiveResetBg)
             Modifier.drawBehind {
                 drawRoundRect(

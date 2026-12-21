@@ -382,7 +382,7 @@ internal fun StudioSideBarPreview(
         modifier = modifier
             .height(heightDp.dp)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(radius),
+        shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
         color = resolvedBg,
         border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
@@ -465,7 +465,7 @@ internal fun StudioBoxKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
             color = if (unifiedImg != null) Color.Transparent else (customSkin?.first ?: defaultBg),
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -602,7 +602,7 @@ internal fun RowScope.StudioKeyCap(
                 .fillMaxWidth()
                 .height(heightDp.dp)
                 .clickable(onClick = onClick),
-            shape = RoundedCornerShape(radius),
+            shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
             color = customSkin?.first ?: defaultBg,
             border = when {
                 isBrushPainted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -931,7 +931,11 @@ internal fun PerKeyGeometryPanel(
 
     StudioSliderRow(
         title = "单键圆角弧度",
-        valueLabel = if (cornerDp == null) "跟随全局" else "${cornerDp.roundToInt()} dp",
+        valueLabel = when {
+            cornerDp == null -> "跟随全局"
+            cornerDp >= KeyCustomStyleConfig.MAX_CORNER_DP -> "胶囊"
+            else -> "${cornerDp.roundToInt()} dp"
+        },
         value = (cornerDp ?: customStyle.globalCornerRadiusDp ?: 8f).coerceIn(
             KeyCustomStyleConfig.MIN_CORNER_DP,
             KeyCustomStyleConfig.MAX_CORNER_DP,

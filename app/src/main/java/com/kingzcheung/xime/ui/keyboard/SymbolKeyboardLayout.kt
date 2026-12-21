@@ -505,7 +505,7 @@ fun SymbolKeyboardLayout(
                 // 底色画在外面一层，渐隐只淡分类字，不把底色也淡掉。
                 Box(
                     Modifier.fillMaxSize().padding(categoryPadding)
-                        .clip(RoundedCornerShape(categoryCorner))
+                        .clip(com.kingzcheung.xime.ui.theme.keyCapShape(categoryCorner))
                         .background(categoryColor)
                         .drawKeyCapSkinImage(
                             unifiedOverlayImage = categoryUnifiedOverlayImage,
@@ -790,7 +790,7 @@ private fun SymbolButton(
                 onClick = onClick
             )
             .padding(cellPadding)
-            .keyGlow(Modifier.clip(RoundedCornerShape(cellCorner))
+            .keyGlow(Modifier.clip(com.kingzcheung.xime.ui.theme.keyCapShape(cellCorner))
                 .background(cellFill)
                 .drawKeyCapSkinImage(
                     unifiedOverlayImage = cellUnifiedOverlayImage,

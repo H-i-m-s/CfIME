@@ -521,7 +521,7 @@ private fun RowScope.PreviewKey(
     val shadowModifier = remember(shadow, KeyShapes.current, density, color, glass.enabled) {
         if (shadow.enabled && !glass.enabled && !KeyShapes.current.isSeamless) {
             val offsetPx = with(density) { shadow.elevation.dp.toPx() }
-            val cornerPx = with(density) { KeyShapes.current.radius(shadow.shapeRadius).dp.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(KeyShapes.current.radius(shadow.shapeRadius).dp).toPx() }
             Modifier.drawBehind {
                 drawRoundRect(
                     color = crispShadowColor(color),
@@ -539,7 +539,7 @@ private fun RowScope.PreviewKey(
             .fillMaxHeight()
             .fillMaxWidth()
             .then(shadowModifier)
-            .clip(RoundedCornerShape(LocalKeyCornerRadius.current))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(LocalKeyCornerRadius.current))
             .background(frostedKeyColor(color, textColor, glass))
             .then(if (KeyShapes.current.hasDividerFrame)
                 Modifier.keyDividerFrame(candidateDividerColor(textColor)) else Modifier),

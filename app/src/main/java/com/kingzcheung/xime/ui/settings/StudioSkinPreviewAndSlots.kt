@@ -142,7 +142,7 @@ internal fun SkinPackageVisualPreviewCard(
     )
     val unifiedOverlayAlpha = preview.style.resolveUnifiedKeyOverlayAlpha()
     val overlayHost = remember { UnifiedKeyOverlayHost() }
-    val keyCorner = (preview.style.globalCornerRadiusDp ?: 7f).coerceIn(0f, 14f).dp
+    val keyCorner = (preview.style.globalCornerRadiusDp ?: 7f).coerceIn(0f, KeyCustomStyleConfig.MAX_CORNER_DP).dp
     val transparentKeys = preview.style.isTransparentKeysActive
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,7 +357,7 @@ private fun MiniPreviewKey(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
+            .clip(com.kingzcheung.xime.ui.theme.keyCapShape(corner))
             .background(bg)
             .drawKeyCapSkinImage(
                 unifiedOverlayImage = unifiedOverlayImg,

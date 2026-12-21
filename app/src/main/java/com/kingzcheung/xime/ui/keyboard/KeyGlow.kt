@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -73,12 +74,15 @@ internal fun Modifier.keyGlow(
     // 液态玻璃（玻璃开着才生效）代替按键上的视觉样式；蜂窝布局的六边形键不画（高光按圆角矩形画）。
     val liquidCap = applyMaterial && liquid && preferences.frostedGlass.enabled && !LocalHoneycombKeys.current &&
         com.kingzcheung.xime.ui.theme.LiquidGlass.enabled(androidx.compose.ui.platform.LocalContext.current)
+    val effectiveCornerRadius = if (keyShape.isSeamless) 0.dp else com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(
+        LocalKeyCornerRadius.current,
+    )
     val paintedCap = when {
         // 无框：材质描边一并去掉，只剩键底色，键块之间不再有边。
         keyShape.isBorderless -> cap
         keyShape.hasDividerFrame -> if (applyMaterial && liquid) cap.keyDividerFrame(candidateDividerColor(dividerInk)) else cap
-        liquidCap -> Modifier.liquidGlassCap(cap, LocalKeyCornerRadius.current, preferences.keyHighlightEnabled)
-        applyMaterial -> cap.visualMaterial(VisualStyles.current, LocalKeyCornerRadius.current, materialLevel)
+        liquidCap -> Modifier.liquidGlassCap(cap, effectiveCornerRadius, preferences.keyHighlightEnabled)
+        applyMaterial -> cap.visualMaterial(VisualStyles.current, effectiveCornerRadius, materialLevel)
         else -> cap
     }
     val glowEnabled = preferences.keyGlowEnabled

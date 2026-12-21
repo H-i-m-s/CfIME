@@ -508,7 +508,7 @@ internal fun QwertyStudioTab(
                                 .clickable {
                                     paintOrSelect(key) { selectedLetter = key; selectedFn = null; statusMsg = "" }
                                 },
-                            shape = RoundedCornerShape(keyRadius),
+                            shape = com.kingzcheung.xime.ui.theme.keyCapShape(keyRadius),
                             color = capBg,
                             border = when {
                                 isPaintedKey -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -1203,7 +1203,7 @@ internal fun T9StudioTab(
                                             selectedFn = KeyFunctionTarget.T9_GRID.name
                                         }
                                     },
-                                shape = RoundedCornerShape(radius),
+                                shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
                                 color = customSkin?.first ?: defBg,
                                 border = when {
                                     isPaintedT9 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -1693,7 +1693,7 @@ internal fun FourteenStudioTab(
                         .fillMaxWidth()
                         .height(rowHeightDp.dp)
                         .clickable { paintOrSelect14(key) { selectedFn = null; selectedKey = key; statusMsg = "" } },
-                    shape = RoundedCornerShape(radius),
+                    shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
                     color = customSkin?.first ?: defaultBg,
                     border = when {
                         isPainted14 -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -2268,7 +2268,7 @@ internal fun CustomLayoutStudioTab(
                                 }
                             }
                         },
-                    shape = RoundedCornerShape(radius),
+                    shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
                     color = customSkin?.first ?: defaultBg,
                     border = when {
                         isPaintedCustom -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
@@ -3386,7 +3386,7 @@ internal fun StrokeKeyboardStudioSection(
                                     .fillMaxWidth()
                                     .height(strokeRowH.dp)
                                     .clickable { paintOrSelectStroke(id) },
-                                shape = RoundedCornerShape(radius),
+                                shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
                                 color = if (keyImg != null || resolvedStrokeUnified != null) Color.Transparent else (customSkin?.first ?: defaultBg),
                                 border = when {
                                     isPaintedStroke -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)

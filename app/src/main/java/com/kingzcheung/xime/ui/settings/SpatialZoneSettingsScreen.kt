@@ -2675,7 +2675,7 @@ private fun StudioOutlineKeyboardPreview(
                 Box(
                     modifier = Modifier
                         .padding(inset / 2f)
-                        .clip(RoundedCornerShape(corner))
+                        .clip(com.kingzcheung.xime.ui.theme.keyCapShape(corner))
                         .background(bg)
                         .alpha(1f),
                     contentAlignment = Alignment.Center,

@@ -228,12 +228,12 @@ fun KeyButton(
     val hasCustomBg = customSkin != null && customStyle.hasExplicitBgOverride(styleKeyId, customStyleDark)
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
         else customStyle.resolveCornerRadius(styleKeyId, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius) { com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
     val keyPadding = customStyle.resolveVisualPadding(styleKeyId, scaledKeyVisualPadding())
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveBgBase, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveBgBase.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveBgBase)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1181,7 +1181,7 @@ fun SwipeableKeyButton(
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, resolvedBackground, frostedGlass.enabled, hexagonal) {
         if (shadowEnabled && !frostedGlass.enabled && !hexagonal && !KeyShapes.current.isSeamless && resolvedBackground.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(resolvedBackground)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1193,7 +1193,7 @@ fun SwipeableKeyButton(
             }
         } else Modifier
     }
-    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius, hexagonal) { if (hexagonal) HexagonShape else com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -1650,12 +1650,12 @@ fun IconKeyButton(
     val iconLayeredSingleKeyBg = customStyle.resolveUnifiedLayeredSingleKeyBg(null, customStyleDark, backgroundColor)
     val keyCornerRadius = if (KeyShapes.current.isSeamless) 0.dp
         else customStyle.resolveCornerRadius(null, LocalKeyCornerRadius.current)
-    val keyClipShape = remember(keyCornerRadius) { RoundedCornerShape(keyCornerRadius) }
+    val keyClipShape = remember(keyCornerRadius) { com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius) }
     val iconPadding = customStyle.resolveVisualPadding(null, scaledKeyVisualPadding())
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1841,7 +1841,7 @@ fun SwipeableIconKeyButton(
     val shadowModifier = remember(shadowEnabled, shadowElevation, keyCornerRadius, KeyShapes.current, density, effectiveIconBg, frostedGlass.enabled) {
         if (shadowEnabled && !frostedGlass.enabled && !KeyShapes.current.isSeamless && effectiveIconBg.alpha > 0.01f) {
             val offsetPx = with(density) { shadowElevation.toPx() }
-            val cornerPx = with(density) { keyCornerRadius.toPx() }
+            val cornerPx = with(density) { com.kingzcheung.xime.ui.theme.keyCapEffectiveRadius(keyCornerRadius).toPx() }
             val color = crispShadowColor(effectiveIconBg)
             Modifier.drawBehind {
                 drawRoundRect(
@@ -1855,7 +1855,7 @@ fun SwipeableIconKeyButton(
     }
     val honeycombEdge = LocalHoneycombEdge.current
     val keyClipShape = remember(keyCornerRadius, honeycombEdge) {
-        honeycombEdge?.let(::HalfHexagonShape) ?: RoundedCornerShape(keyCornerRadius)
+        honeycombEdge?.let(::HalfHexagonShape) ?: com.kingzcheung.xime.ui.theme.keyCapShape(keyCornerRadius)
     }
     
     fun darkenColor(color: Color, factor: Float = 0.15f): Color {

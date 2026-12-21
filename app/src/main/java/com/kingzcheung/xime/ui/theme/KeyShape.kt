@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -54,6 +55,15 @@ enum class KeyShape(val id: String, val title: String, private val maxRadius: In
 }
 
 private const val ROUNDER_RADIUS = 12
+internal const val KEY_FULL_CAPSULE_THRESHOLD_DP = 24f
+
+/** 圆角拉到最大档（>= 24dp）时返回完整胶囊形状（50%），任意键高下都能拉成圆头胶囊（正方形自动成正圆）。 */
+fun keyCapShape(radius: Dp): RoundedCornerShape =
+    if (radius.value >= KEY_FULL_CAPSULE_THRESHOLD_DP) RoundedCornerShape(50) else RoundedCornerShape(radius)
+
+/** 供阴影、材质与液态玻璃着色器使用的有效圆角半径；>= 24dp 时取大值并交由绘制/着色器按短边一半钳制。 */
+fun keyCapEffectiveRadius(radius: Dp): Dp =
+    if (radius.value >= KEY_FULL_CAPSULE_THRESHOLD_DP) 999.dp else radius
 
 object KeyShapes {
     var current by mutableStateOf(KeyShape.ROUNDED)

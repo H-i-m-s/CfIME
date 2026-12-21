@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1056,6 +1058,7 @@ private fun LayoutDisplayPage(
 }
 
 /** 普通 Activity 中的校准入口，底边手势被系统拦走时仍可点按。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     val context = LocalContext.current
@@ -1164,15 +1167,20 @@ internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             Text(position, style = MaterialTheme.typography.titleSmall)
             Text("只调整键盘留白，系统导航按钮由手机设置控制",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 三个按钮先在一行里排，窄屏放不下时「恢复默认」整个换到下一行。
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 OutlinedButton(onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value - 2).coerceAtLeast(lowest)) },
                     enabled = value > lowest) { Text("调低") }
                 OutlinedButton(onClick = { SettingsPreferences.setKeyboardBottomAdjustmentDp(context, (value + 2).coerceAtMost(80)) },
                     enabled = value < 80) { Text("抬高") }
+                TextButton(onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
+                    modifier = Modifier.testTag("bottom-calibration-reset"),
+                    enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0 || systemHeight > 0) { Text("恢复默认") }
             }
-            TextButton(onClick = { SettingsPreferences.resetKeyboardBottomCalibration(context) },
-                modifier = Modifier.testTag("bottom-calibration-reset"),
-                enabled = bottomPosition != SettingsPreferences.KeyboardBottomPosition.AUTO || adjustment != 0 || systemHeight > 0) { Text("恢复默认") }
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         BottomSystemHeightSettings(

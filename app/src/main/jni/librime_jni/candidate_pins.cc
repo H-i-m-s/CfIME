@@ -197,7 +197,9 @@ std::vector<detail::Placed> PinsOf(const std::string& code) {
 
 // 候选里的附加条目（时间日期、希腊字母、表情）同类首栏最多一个、最早排第三（emoji_limit.h）：
 // - 普通词保前两位；同类首项在前面不够两个普通词时先压着，够了按时间日期→希腊字母→表情依次放出；
-// - 多余的表情不出，多余的时间日期与希腊字母包成 cyime_*_extra 延后到前 4 个普通词之后并仅在展开页显示；
+// - 多余的时间日期与希腊字母包成 cyime_*_extra 延后到前 4 个普通词之后并仅在展开页显示；
+// - 每个普通词只留它的第一个表情，其余表情包成 cyime_emoji_extra 同样延后；同词后续表情丢弃；
+//   不够两个普通词而进不了候选栏的主表情在流尽头也按仅展开项发出；
 // - 用户固定的候选（`pinned`）按普通词原样放过，固定的表情也算那一个。
 class ExtraLimitTranslation : public Translation {
  public:
@@ -303,12 +305,16 @@ class ExtraLimitTranslation : public Translation {
           break;
       }
     }
-    // Source exhausted: flush any held datetime/greek primary (for pure shortcuts like rqzh/rqen)
-    // and any deferred overflow items; emoji with fewer than two ordinary words is still dropped.
+    // Source exhausted: flush any held datetime/greek primary (for pure shortcuts like rqzh/rqen),
+    // keep a held emoji that never reached third place as an expanded-only extra, then any deferred items.
     if (const auto end_due = placement_.NextPrimaryAtEnd(); end_due != emoji_limit::ExtraKind::kNormal) {
-      current_ = TakeHeld(end_due);
+      auto held = TakeHeld(end_due);
       placement_.MarkPrimaryShown(end_due);
-      if (current_) return;
+      if (held) {
+        if (end_due == emoji_limit::ExtraKind::kEmoji) current_ = WrapOverflow(held, end_due);
+        else current_ = std::move(held);
+        return;
+      }
     }
     if (!deferred_overflow_.empty()) {
       current_ = std::move(deferred_overflow_.front());

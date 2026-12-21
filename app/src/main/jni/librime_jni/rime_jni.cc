@@ -1310,7 +1310,9 @@ public:
         if (!menu) return marks;
         for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
             auto cand = menu->GetCandidateAt(offset + i);
-            if (!cand || (cand->type() == "simplified" && cyime::emoji_limit::IsEmoji(cand->text()))) continue;
+            if (!cand) continue;
+            if (cyime::emoji_limit::IsEmoji(cand->text()) &&
+                (cand->type() == "simplified" || cand->type() == cyime::emoji_limit::kEmojiExtraType)) continue;
             auto genuine = rime::Candidate::GetGenuineCandidate(cand);
             const rime::DictEntry* entry = nullptr;
             if (auto sentence = rime::As<rime::Sentence>(genuine)) {
@@ -1327,7 +1329,7 @@ public:
         return marks;
     }
 
-    // 同类多余的扩展候选（cyime_datetime_extra / cyime_greek_extra）：不占候选栏顶条，只在展开页显示。
+    // 同类多余的扩展候选（cyime_datetime_extra / cyime_greek_extra / cyime_emoji_extra）：不占候选栏顶条，只在展开页显示。
     std::vector<bool> expandedOnlyMarks(size_t offset, size_t count) {
         std::vector<bool> marks(count, false);
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));

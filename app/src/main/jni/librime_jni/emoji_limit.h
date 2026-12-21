@@ -1,15 +1,19 @@
 #pragma once
 // 候选里的附加条目（表情、时间日期、希腊字母）在候选栏顶条上同类最多一个、最早排第三（保前两个普通词）；
-// 表情多余的不出（Cyletix 2026-12-07），时间日期和希腊字母多余的格式标记为仅展开页显示并延后到前 4 个普通词之后
-// （Cyletix 2026-12-18：「时间的条目占太多了，说好的第三个 同类只能有一个呢，打个事件还要展开找词，多余的都放到展开里」）。
+// 时间日期和希腊字母多余的格式标记为仅展开页显示并延后到前 4 个普通词之后
+// （Cyletix 2026-12-18：「时间的条目占太多了，说好的第三个 同类只能有一个呢，打个事件还要展开找词，多余的都放到展开里」）；
+// 表情同理（2026-12-20）：候选栏只留第一个表情，其余表情保留到展开页，每个普通候选词只留它的第一个表情。
 // 这里在每个方案自己的过滤器之后（cyime_pins 过滤器里，engine.cc 把它接在所有方案后面）统一处理，
 // 所以所有布局、所有方案（26 键、九键、14/17/18 键、双拼、注音、五笔、仓颉、自建和导入方案）都一样：
 // - 前面至少有两个普通候选（时间/日期/希腊字母互相不计入普通候选）：原来就排第三或更后，位置不变；排第一、第二的，
-//   挪到第二个普通候选后面。表情凑不满两个普通候选不出；时间日期和希腊字母在纯快捷码（如 rqzh/rqen）下仍保留在末尾。
+//   挪到第二个普通候选后面。表情凑不满两个普通候选进不了候选栏，按仅展开项保留在末尾；时间日期和希腊字母在纯快捷码
+//   （如 rqzh/rqen）下仍保留在末尾。
 // - 候选栏顶条里同类最多一个：时间日期首个（如 22:12、2026-12-18、星期五）排第三起，其余格式（22:12:56、2026年12月18日、
 //   周五、晚上 10:12 等）包成 cyime_datetime_extra（希腊字母大写包成 cyime_greek_extra），延后到第 4 个普通词之后并只在展开页显示。
-// - 表情只管 simplifier 转出来的（候选类型 simplified）。用户自己固定的候选（cyime_pins）不挪不删；
-//   符号方案里专门列表情的（/bq 这类 punct 候选）、我的短语里写的表情不受影响。
+// - 表情只管 simplifier 转出来的（候选类型 simplified）。每个普通候选词只留紧跟它的第一个表情，同词后续表情丢弃；
+//   进不了候选栏的那个（已有候选栏表情、固定了表情，或前面不足两个普通候选）和其余词的首表情都包成 cyime_emoji_extra，
+//   延后到第 4 个普通词之后并只在展开页显示，与时间日期、希腊字母的多余项按到达顺序共用一条队列。
+//   用户自己固定的候选（cyime_pins）不挪不删；符号方案里专门列表情的（/bq 这类 punct 候选）、我的短语里写的表情不受影响。
 // 肤色不在候选栏上一个个摆出来：长按（Windows 右键）这个表情选肤色（安卓 EmojiSkinTone、Windows emoji_tone.hpp）。
 // Shared by CyIME Android (app/src/main/jni/librime_jni) and CyIME Windows (third_party/cyime-engine/policy); keep both
 // copies identical. No librime types here, so the rules can be tested without the engine (test/emoji_limit_test.cc).
@@ -30,6 +34,7 @@ constexpr std::size_t kOverflowAfterWords = 4;
 // Candidate types emitted for overflow extras: hidden from the collapsed/top candidate bar, shown in the expanded grid.
 constexpr char kDatetimeExtraType[] = "cyime_datetime_extra";
 constexpr char kGreekExtraType[] = "cyime_greek_extra";
+constexpr char kEmojiExtraType[] = "cyime_emoji_extra";
 
 enum class ExtraKind {
   kNormal,
@@ -49,11 +54,13 @@ inline bool IsGreekType(const std::string& type) {
 }
 
 inline bool IsExpandedExtraType(const std::string& type) {
-  return type == kDatetimeExtraType || type == kGreekExtraType;
+  return type == kDatetimeExtraType || type == kGreekExtraType || type == kEmojiExtraType;
 }
 
 inline const char* OverflowTypeFor(ExtraKind kind) {
-  return kind == ExtraKind::kGreek ? kGreekExtraType : kDatetimeExtraType;
+  if (kind == ExtraKind::kGreek) return kGreekExtraType;
+  if (kind == ExtraKind::kEmoji) return kEmojiExtraType;
+  return kDatetimeExtraType;
 }
 
 namespace detail {
@@ -157,7 +164,7 @@ class ExtraPlacement {
     kHoldPrimary,   // Hold as this kind's one primary candidate until 2 ordinary words precede it
     kHoldOverflow,  // Hold as an expanded-only overflow item until kOverflowAfterWords ordinary words precede it
     kShowOverflow,  // Emit immediately as an expanded-only overflow item
-    kDrop,          // Discard (2nd+ emoji)
+    kDrop,          // Discard (2nd+ emoji of the same word)
   };
 
   explicit ExtraPlacement(bool pinned_emoji = false) : emoji_shown_(pinned_emoji) {}
@@ -166,9 +173,16 @@ class ExtraPlacement {
     switch (kind) {
       case ExtraKind::kNormal:
         ++others_;
+        emoji_in_word_ = false;
         return Action::kShow;
       case ExtraKind::kEmoji:
-        if (emoji_shown_ || emoji_held_) return Action::kDrop;
+        // A word keeps only its first emoji; the ones that follow it are dropped.
+        if (emoji_in_word_) return Action::kDrop;
+        emoji_in_word_ = true;
+        if (emoji_shown_ || emoji_held_) {
+          // Not the bar's one emoji: expanded-only, after the 4th ordinary word.
+          return (others_ >= kOverflowAfterWords && !emoji_held_) ? Action::kShowOverflow : Action::kHoldOverflow;
+        }
         if (others_ + 1 >= kEarliestPlace) {
           emoji_shown_ = true;
           return Action::kShow;
@@ -209,10 +223,12 @@ class ExtraPlacement {
   }
 
   // At end of stream (fewer than 2 ordinary words, e.g. pure shortcut rqzh/rqen): keep datetime and greek
-  // primaries, while still dropping emoji when fewer than 2 ordinary words exist.
+  // primaries in the bar; a held emoji that never reached third place is returned too, for the caller to emit
+  // as an expanded-only extra instead of dropping it.
   ExtraKind NextPrimaryAtEnd() const {
     if (datetime_held_) return ExtraKind::kDatetime;
     if (greek_held_) return ExtraKind::kGreek;
+    if (emoji_held_) return ExtraKind::kEmoji;
     return ExtraKind::kNormal;
   }
 
@@ -228,6 +244,7 @@ class ExtraPlacement {
 
  private:
   std::size_t others_ = 0;
+  bool emoji_in_word_ = false;
   bool emoji_shown_ = false;
   bool emoji_held_ = false;
   bool datetime_shown_ = false;

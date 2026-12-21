@@ -417,6 +417,7 @@ private fun StrokeKeyboardContent(
     // 上滑键面提示尊重 display: bubble（仅气泡不印键面）。
     val configVersion by KeysConfigHelper.configVersion.collectAsState()
     val swipeHints = rememberSwipeHintsEnabled()
+    val hideCornerDisablesSwipe = LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe
     val hintsActive = !compactMode
     // 左侧快捷符号列来自 xime.yaml keyboard.stroke.side_symbols（可自定义，>4 滚动显示）
     val customSymbols = LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.STROKE)
@@ -471,34 +472,37 @@ private fun StrokeKeyboardContent(
         val gesture = KeysConfigHelper.getStrokeKeyGesture(id)
         if (gesture == null || (gesture.swipeUp == null && gesture.swipeDown == null)) {
             // 回退行为与内置默认（display: "key"）一致：仅键面提示，无滑动气泡
+            val disableHiddenUpCorner = cornerSwipeDisabled(hideCornerDisablesSwipe, swipeHints.up, fallbackDigit.isNotEmpty())
             return StrokeKeySwipes(
-                symbolInputText = fallbackDigit,
-                onSwipeUp = { onKeyPress(fallbackDigit) },
-                swipeUpKeyLabel = if (swipeHints.up && hintsActive) fallbackDigit else null,
+                symbolInputText = if (disableHiddenUpCorner) null else fallbackDigit,
+                onSwipeUp = if (disableHiddenUpCorner) null else ({ onKeyPress(fallbackDigit) }),
+                swipeUpKeyLabel = if (!disableHiddenUpCorner && swipeHints.up && hintsActive) fallbackDigit else null,
             )
         }
         fun hint(def: GestureDef?): String? =
             def?.let { it.label.ifEmpty { it.value } }
+        val disableHiddenUpCorner = cornerSwipeDisabled(hideCornerDisablesSwipe, swipeHints.up, !hint(gesture.swipeUp).isNullOrEmpty())
+        val disableHiddenDownCorner = cornerSwipeDisabled(hideCornerDisablesSwipe, swipeHints.down, !hint(gesture.swipeDown).isNullOrEmpty())
         // display 三态：key=仅键面提示（无气泡）、bubble=仅滑动气泡、both=键面+气泡。
         // SwipeableKeyButton 键面提示取 swipeUpKeyLabel ?: swipeText（null 回退气泡文本），
         // bubble 模式传空串显式压制键面显示；气泡仅 bubble/both 时传（key 关闭气泡）。
         val swipeUpKeyLabel = when {
-            !swipeHints.up || !hintsActive -> null
+            disableHiddenUpCorner || !swipeHints.up || !hintsActive -> null
             gesture.swipeUp?.display == DisplayMode.BUBBLE -> ""
             else -> hint(gesture.swipeUp)
         }
         return StrokeKeySwipes(
-            symbolInputText = gesture.swipeUp?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
-            symbolInputDownText = gesture.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
-            onSwipeUp = swipeHandlerFor(gesture.swipeUp, onKeyPress, onGestureAction),
-            onSwipeDown = swipeHandlerFor(gesture.swipeDown, onKeyPress, onGestureAction),
-            swipeUpText = if (swipeHints.up && hintsActive &&
+            symbolInputText = if (disableHiddenUpCorner) null else gesture.swipeUp?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
+            symbolInputDownText = if (disableHiddenDownCorner) null else gesture.swipeDown?.let { symbolInputValue(it.value.ifEmpty { it.label }, it.action) },
+            onSwipeUp = if (disableHiddenUpCorner) null else swipeHandlerFor(gesture.swipeUp, onKeyPress, onGestureAction),
+            onSwipeDown = if (disableHiddenDownCorner) null else swipeHandlerFor(gesture.swipeDown, onKeyPress, onGestureAction),
+            swipeUpText = if (!disableHiddenUpCorner && swipeHints.up && hintsActive &&
                 gesture.swipeUp?.display != DisplayMode.KEY) hint(gesture.swipeUp) else null,
-            swipeDownText = if (swipeHints.down && hintsActive &&
+            swipeDownText = if (!disableHiddenDownCorner && swipeHints.down && hintsActive &&
                 gesture.swipeDown?.display != DisplayMode.KEY) hint(gesture.swipeDown) else null,
             swipeUpKeyLabel = swipeUpKeyLabel,
             swipeDownKeyLabel = gesture.swipeDown?.let { def ->
-                if (swipeHints.down && hintsActive && def.display != DisplayMode.BUBBLE)
+                if (!disableHiddenDownCorner && swipeHints.down && hintsActive && def.display != DisplayMode.BUBBLE)
                     def.label.ifEmpty { def.value } else null
             },
         )

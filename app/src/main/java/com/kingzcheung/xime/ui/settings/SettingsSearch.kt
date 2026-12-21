@@ -450,6 +450,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("角标与动作滑动距离", gestures, gesturePage, "上下滑输入符号的距离 上滑 下滑 符号 角标 动作 九键滑动距离 26键滑动距离 误触 灵敏 灵敏度 距离 滑动距离 打拼音 不小心", section = "所有键盘共用"),
         SettingsSearchEntry("选字母与拂动距离", gestures, gesturePage, "滑动触发距离 双字母键 14键 合并键 九键拂动 假名 选字母 左右滑 距离 灵敏度 误触 拂动 滑动 dp", section = "所有键盘共用"),
         SettingsSearchEntry("键上显示的角标", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "角标 提示 符号 显示 上方 下方 上方角标提示 下方角标提示 干净 干净模式 简洁 隐藏", section = "角标与气泡"),
+        SettingsSearchEntry("隐藏角标时同步关闭对应滑动触发", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "隐藏角标 关闭滑动 停用滑动 同步关闭 角标 盲滑 误触 上滑 下滑 数字行 按键符号", section = "角标与气泡"),
         SettingsSearchEntry("角标不透明度", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字", section = "角标与气泡"),
         SettingsSearchEntry("功能键不显示提示字", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "隐藏 不显示 删除键 清空 重输 移动光标 提示 小字 功能键 干净"),
         SettingsSearchEntry("空格上的布局名换布局后淡出", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "空格 布局名 方案名 方案名称 中文26键 中文14键 九键 英文 淡出 消失 隐藏 自动隐藏 一直显示 多余 切换布局 换布局 当前布局 空格键 文字"),

@@ -5790,3 +5790,6 @@ Emoji 显示大小	Emoji display size
 未设置（点击选图，留空则临时沿用主图）	Not set (tap to choose; leave empty to use the main image)
 清除深色背景图	Clear dark mode background image
 已应用深色专用背景图	Dark mode background image applied
+隐藏角标时同步关闭对应滑动触发	Turn off corner swipes when corner symbols are hidden
+关闭时只隐藏键面显示，仍可上下盲滑输入；开启后哪一侧角标不显示（含逐键隐藏和数字行），该侧上滑、下滑也不再输入符号或触发绑定动作	When off, only the key-face hints are hidden and swipes still type blindly; when on, a side whose corner symbol is not shown (including per-key hiding and the number row) no longer types or triggers bound actions on that swipe
+键上只有主字，干净；上滑、下滑也不再输入角标	Keys show only the main label, clean; up and down swipes no longer type corner symbols either

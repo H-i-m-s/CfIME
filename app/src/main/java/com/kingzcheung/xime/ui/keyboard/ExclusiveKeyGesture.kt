@@ -182,6 +182,27 @@ internal fun letterSwipeCornerLabels(key: String): Pair<String?, String?> {
 }
 
 /**
+ * 字母键上下滑绑定动作（「按键符号」里设的撤销、复制这类）：开了「隐藏角标时同步关闭对应滑动触发」后，
+ * 哪一侧角标当前不显示（全局或逐键隐藏），按实际角标位置对应的那一条绑定也去掉，滑动不再触发它。
+ * 左右滑绑定不看角标，原样保留；开关关着时原样返回。
+ */
+internal fun visibleLetterBindings(
+    bindings: Map<String, String>,
+    letterGroup: String?,
+    prefs: KeyboardInputPreferences,
+    style: com.kingzcheung.xime.settings.KeyCustomStyleConfig,
+): Map<String, String> {
+    if (!prefs.hideCornerDisablesSwipe || letterGroup == null || letterGroup.length !in 1..2) return bindings
+    val letter = letterGroup.lowercase()
+    val upperKey = "$letter.${com.kingzcheung.xime.settings.LetterSwipeBindings.upperDirection(prefs.reverseSymbolSwipe)}"
+    val lowerKey = "$letter.${com.kingzcheung.xime.settings.LetterSwipeBindings.lowerDirection(prefs.reverseSymbolSwipe)}"
+    val hideUpper = !style.resolveUpCornerVisible(letter, prefs.swipeUpHints)
+    val hideLower = !style.resolveDownCornerVisible(letter, prefs.swipeDownHints)
+    if (!hideUpper && !hideLower) return bindings
+    return bindings.filterKeys { key -> !((hideUpper && key == upperKey) || (hideLower && key == lowerKey)) }
+}
+
+/**
  * 这组手势按多少毫秒算长按；没有长按时是 null。[systemTimeoutMillis] 传系统的长按时限。
  * 手势本身和键缝动效的长按进度都用这一个数，进度走满正好是长按生效的那一刻。
  */

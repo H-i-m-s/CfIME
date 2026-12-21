@@ -734,8 +734,8 @@ internal fun QwertyStudioTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 var showHiddenCorners by rememberSaveable { mutableStateOf(false) }
                 val hasHiddenCorner = !keyHintsUp || !keyHintsDown
-                // Cf 没有「隐藏角标时同步关闭对应滑动触发」（hideCornerDisablesSwipe），隐藏角标仍可编辑（盲滑）
-                val canEditHidden = hasHiddenCorner
+                // 开了「隐藏角标时同步关闭对应滑动触发」时，隐藏的那一侧滑动已经停用，不给编辑（写了也滑不出来）。
+                val canEditHidden = hasHiddenCorner && !inputSettings.hideCornerDisablesSwipe
                 val showUpEditor = keyHintsUp || (canEditHidden && showHiddenCorners)
                 val showDownEditor = keyHintsDown || (canEditHidden && showHiddenCorners)
 

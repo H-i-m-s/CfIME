@@ -1616,8 +1616,10 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
                                 val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
                                 val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
+                                val disableHiddenUpCorner = cornerSwipeDisabled(
+                                    LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyUpHints, !rawSwipeUpLabel.isNullOrEmpty())
                                 val swipeUpText =
-                                    if (keyUpHints) rawSwipeUpLabel else null
+                                    if (keyUpHints && !disableHiddenUpCorner) rawSwipeUpLabel else null
                                 val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
                                 val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
                                 val swipeUpKeyLabel =
@@ -1631,6 +1633,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 val swipeDownValue = swipeDownRaw?.value
                                 val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
                                 val swipeDownBubbleText = if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
+                                val disableHiddenDownCorner = cornerSwipeDisabled(
+                                    LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyDownHints, swipeDownLabel != null || boundDownLabel != null)
                                 val longPressConfig =
                                     KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
                                 // 长按气泡的项、排在手下的项都按输入记忆一份：每次组合都新建列表，按键组件就会一直
@@ -1661,7 +1665,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
                                 val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
                                 val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-                                val onSwipeDown = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+                                val onSwipeDown = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                                     remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                                         val label = swipeDownLabel
                                         { _: String ->
@@ -1691,7 +1695,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
 
                                 // 上滑回调也缓存：其余几个回调都缓存了，只漏这一个，导致每次组合都是新对象，
                                 // 按键认为参数一直在变，跳过重算失效，整行十个键跟着全部重算。
-                                val onSwipe: ((String) -> Unit)? = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) {
+                                val onSwipe: ((String) -> Unit)? = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) {
                                     remember(key, swipeUpCommitValue, swipeUpAction, onCommitText, onKeyPress, onGestureAction) {
                                         { _: String ->
                                             if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
@@ -1720,9 +1724,9 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                         .testTag("qwerty-key:$key"),
                                     swipeText = swipeUpText,
                                     accentLongPressPriority = longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty(),
-                                    symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction),
-                                    symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
-                                    swipeDownText = swipeDownBubbleText,
+                                    symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction),
+                                    symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+                                    swipeDownText = if (disableHiddenDownCorner) null else swipeDownBubbleText,
                                     swipeUpKeyLabel = swipeUpKeyLabel,
                                     swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
                 ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
@@ -2033,6 +2037,11 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         val k2SwipeDownValue = k2SwipeDownRaw?.value
                         val k2SwipeDownDisplay = k2SwipeDownRaw?.display ?: DisplayMode.BOTH
                         val k2SwipeDownBubbleText = if (k2SwipeDownDisplay != DisplayMode.KEY) k2SwipeDownLabel else null
+                        val k2HideCornerSwipe = LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe
+                        val k2KeyUpHints = customKeyStyle.resolveUpCornerVisible("comma", swipeUpHintsEnabled)
+                        val k2KeyDownHints = customKeyStyle.resolveDownCornerVisible("comma", swipeDownHintsEnabled)
+                        val disableHiddenUpCorner = cornerSwipeDisabled(k2HideCornerSwipe, k2KeyUpHints, k2SwipeUpLabel.isNotEmpty())
+                        val disableHiddenDownCorner = cornerSwipeDisabled(k2HideCornerSwipe, k2KeyDownHints, k2SwipeDownLabel != null)
                         val k2LongPressConfig = k2KeyGesture?.longPress
                         val k2LongPressDisplay = k2LongPressConfig?.display ?: "key"
                         val k2LongPressLabels = if (k2LongPressDisplay == "bubble") {
@@ -2051,7 +2060,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 }
                             }
                         }
-                        val k2OnSwipeDown: ((String) -> Unit)? = if (k2SwipeDownAction != null && k2SwipeDownLabel != null) {
+                        val k2OnSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && k2SwipeDownAction != null && k2SwipeDownLabel != null) {
                             remember(k2SwipeDownAction, k2SwipeDownValue, k2SwipeDownLabel, onKeyPress, onGestureAction, onCommitText) {
                                 val label = k2SwipeDownLabel
                                 { _: String ->
@@ -2085,10 +2094,10 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
                                 onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                 onRelease = { onKeyRelease?.invoke(k2TapValue) },
-                                swipeText = k2SwipeUpLabel,
-                                swipeDownText = k2SwipeDownBubbleText,
-                                swipeDownKeyLabel = if (k2SwipeDownDisplay != DisplayMode.BUBBLE) k2SwipeDownLabel else null,
-                                onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
+                                swipeText = if (disableHiddenUpCorner) null else k2SwipeUpLabel,
+                                swipeDownText = if (disableHiddenDownCorner) null else k2SwipeDownBubbleText,
+                                swipeDownKeyLabel = if (!disableHiddenDownCorner && k2SwipeDownDisplay != DisplayMode.BUBBLE) k2SwipeDownLabel else null,
+                                onSwipe = if (!disableHiddenUpCorner && k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                 onSwipeDown = k2OnSwipeDown,
                                 onSwipeStateChange = onSwipeStateChange,
                                 shadowEnabled = shadowEnabled,
@@ -2104,11 +2113,11 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 backgroundColor = keyBackgroundColor,
                                 textColor = keyTextColor,
                                 modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
-                                swipeText = k2SwipeUpLabel,
-                                symbolInputText = symbolInputValue(k2SwipeUpCommitValue, k2SwipeUpRaw?.action),
-                                swipeDownText = k2SwipeDownBubbleText,
-                                swipeDownKeyLabel = if ((k2SwipeDownDisplay == DisplayMode.KEY || k2SwipeDownDisplay == DisplayMode.BOTH)) k2SwipeDownLabel else null,
-                                onSwipe = if (k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
+                                swipeText = if (disableHiddenUpCorner) null else k2SwipeUpLabel,
+                                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(k2SwipeUpCommitValue, k2SwipeUpRaw?.action),
+                                swipeDownText = if (disableHiddenDownCorner) null else k2SwipeDownBubbleText,
+                                swipeDownKeyLabel = if (!disableHiddenDownCorner && (k2SwipeDownDisplay == DisplayMode.KEY || k2SwipeDownDisplay == DisplayMode.BOTH)) k2SwipeDownLabel else null,
+                                onSwipe = if (!disableHiddenUpCorner && k2SwipeUpCommitValue != null) { { onKeyPress(k2SwipeUpCommitValue) } } else null,
                                 onSwipeDown = k2OnSwipeDown,
                                 onSwipeStateChange = onSwipeStateChange,
                                 onPress = { onKeyPressDown?.invoke(k2TapValue) },
@@ -2602,7 +2611,9 @@ fun KeyboardRowWithConfig(
             // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
             val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
             val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-            val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
+            val disableHiddenUpCorner = cornerSwipeDisabled(
+                LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyUpHints, !rawSwipeUpLabel.isNullOrEmpty())
+            val swipeUpText = if (keyUpHints && !disableHiddenUpCorner) rawSwipeUpLabel else null
             val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
             val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
             val swipeUpKeyLabel =
@@ -2615,6 +2626,8 @@ fun KeyboardRowWithConfig(
             val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
             val swipeDownBubbleText =
                 if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
+            val disableHiddenDownCorner = cornerSwipeDisabled(
+                LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyDownHints, swipeDownLabel != null || boundDownLabel != null)
 
             // 长按选项
             val longPressConfig = KeysConfigHelper.getKeyGesture(key, isAsciiMode)?.longPress
@@ -2647,7 +2660,7 @@ fun KeyboardRowWithConfig(
             val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
             val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
             val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val onSwipeDown: ((String) -> Unit)? = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+            val onSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                 remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                     val label = swipeDownLabel
                     { _: String ->
@@ -2695,13 +2708,13 @@ fun KeyboardRowWithConfig(
                 ),
                 swipeText = swipeUpText,
                 accentLongPressPriority = longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty(),
-                symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction),
-                symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
-                swipeDownText = swipeDownBubbleText,
+                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction),
+                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+                swipeDownText = if (disableHiddenDownCorner) null else swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,
                 swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
                     ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null,
-                onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                     } else {
@@ -3086,7 +3099,9 @@ fun CompactKeyboardRowWithConfig(
             // 「按键符号」给这个键设的上下滑动作（如 Z X C V 预设）：角标写动作名，动作由 SwipeableKeyButton 套用。
             val (boundUpLabel, boundDownLabel) = letterSwipeCornerLabels(key)
             val rawSwipeUpLabel = boundUpLabel ?: KeysConfigHelper.getSwipeUpLabel(key, isAsciiMode)
-            val swipeUpText = if (keyUpHints) rawSwipeUpLabel else null
+            val disableHiddenUpCorner = cornerSwipeDisabled(
+                LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyUpHints, !rawSwipeUpLabel.isNullOrEmpty())
+            val swipeUpText = if (keyUpHints && !disableHiddenUpCorner) rawSwipeUpLabel else null
             val swipeUpAction = KeysConfigHelper.getSwipeUpAction(key, isAsciiMode)
             val swipeUpDisplay = if (boundUpLabel != null) DisplayMode.BOTH else KeysConfigHelper.getSwipeUpDisplay(key, isAsciiMode)
             val swipeUpKeyLabel =
@@ -3099,6 +3114,8 @@ fun CompactKeyboardRowWithConfig(
             val swipeDownDisplay = swipeDownRaw?.display ?: DisplayMode.BOTH
             val swipeDownBubbleText =
                 if (swipeDownDisplay != DisplayMode.KEY && keyDownHints) swipeDownLabel else null
+            val disableHiddenDownCorner = cornerSwipeDisabled(
+                LocalKeyboardInputPreferences.current.hideCornerDisablesSwipe, keyDownHints, swipeDownLabel != null || boundDownLabel != null)
             val swipeDownKeyLabel = boundDownLabel?.takeIf { keyDownHints }
                 ?: if ((swipeDownDisplay == DisplayMode.KEY || swipeDownDisplay == DisplayMode.BOTH) && keyDownHints) swipeDownLabel else null
 
@@ -3130,7 +3147,7 @@ fun CompactKeyboardRowWithConfig(
             val compactOnClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
             val compactOnPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
             val compactOnRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
-            val compactOnSwipeDown: ((String) -> Unit)? = if (swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
+            val compactOnSwipeDown: ((String) -> Unit)? = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                 remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                     val label = swipeDownLabel
                     { _: String ->
@@ -3169,12 +3186,12 @@ fun CompactKeyboardRowWithConfig(
                     ?: if (LocalCustomLayout.current != null) key.length.toFloat() else 1f),
                 swipeText = swipeUpText,
                 accentLongPressPriority = longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty(),
-                symbolInputText = symbolInputValue(swipeUpCommitValue, swipeUpAction),
-                symbolInputDownText = symbolInputValue(swipeDownLabel, swipeDownAction),
-                swipeDownText = swipeDownBubbleText,
+                symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction),
+                symbolInputDownText = if (disableHiddenDownCorner) null else symbolInputValue(swipeDownLabel, swipeDownAction),
+                swipeDownText = if (disableHiddenDownCorner) null else swipeDownBubbleText,
                 swipeUpKeyLabel = swipeUpKeyLabel,
                 swipeDownKeyLabel = swipeDownKeyLabel,
-                onSwipe = if (swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
+                onSwipe = if (!disableHiddenUpCorner && swipeUpCommitValue != null && swipeUpAction != GestureAction.NONE) { {
                     if (swipeUpAction == null || swipeUpAction == GestureAction.COMMIT) {
                         (onCommitText ?: onKeyPress)(swipeUpCommitValue)
                     } else {

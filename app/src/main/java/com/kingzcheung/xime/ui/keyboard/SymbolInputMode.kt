@@ -33,6 +33,14 @@ internal fun RepeatingKeyActions.withSymbolSwipeDirection(reverse: Boolean): Rep
 internal fun symbolInputValue(value: String?, action: GestureAction?): String? =
     value?.takeIf { it.isNotBlank() && (action == null || action == GestureAction.COMMIT) }
 
+/**
+ * 「隐藏角标时同步关闭对应滑动触发」（[KeyboardInputPreferences.hideCornerDisablesSwipe]）：
+ * 开关开着、而这一侧角标当前没显示（全局或逐键隐藏，或这个键本来就没有角标内容）时，这一侧的滑动不再输入符号、
+ * 不触发绑定的动作、也不弹气泡；角标可见时照旧。开关关着时一律 false，所有布局行为和以前一样。
+ */
+internal fun cornerSwipeDisabled(hideCornerDisablesSwipe: Boolean, cornerVisible: Boolean, hasCorner: Boolean): Boolean =
+    hideCornerDisablesSwipe && !(cornerVisible && hasCorner)
+
 /** 「长按输入」的默认时长；设置项 [KeyboardInputPreferences.symbolLongPressSeconds] 的默认值（用户 11-15 定 0.5 秒，原来 0.3 秒）。 */
 internal const val DEFAULT_SYMBOL_LONG_PRESS_MS = 500L
 

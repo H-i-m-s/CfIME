@@ -692,13 +692,18 @@ private fun buildSwipeableKeyActions(
     ).let { rawActions ->
         // 九键拂动键自己定好了四个方向的字母和长按（上面那一段），不再套角标那一套：以前这里把向上拂出的字母也当角标清掉了。
         if (flick != null) return@let rawActions
-        val rawBindings = if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
-            else inputPreferences.chineseSwipesFor(
-                com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.geometryScope)
+        val style = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
+        val rawBindings = visibleLetterBindings(
+            if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+            else inputPreferences.chineseSwipesFor(style.geometryScope),
+            letterGroup, inputPreferences, style)
         val letterBindings = activeLetterSwipeBindings(rawBindings, letterGroup, letterSwipeLayout)
         val canBindLetterSwipes = letterBindings.isNotEmpty() &&
             flick == null && inputActions.onLetterSwipeAction != null
-        val boundMenuCorners = if (canBindLetterSwipes) letterSwipeCornerLabels(letterGroup!!.lowercase()) else (null to null)
+        val boundMenuCorners = if (canBindLetterSwipes)
+            com.kingzcheung.xime.settings.LetterSwipeBindings.cornerLabels(
+                letterBindings, letterGroup!!.lowercase(), inputPreferences.reverseSymbolSwipe)
+        else (null to null)
         // 仅在滑动被接管（nonCornerSlide）时提前挂载自定义上下动作以收进两格长按菜单；未接管时仍在 withSymbolSwipeDirection 之后挂载，保持自定义物理方向不被反转。
         val actions = if (nonCornerSlide && canBindLetterSwipes) {
             rawActions.withLetterSwipes(letterGroup!!.lowercase(), letterBindings, inputActions.onLetterSwipeAction!!)
@@ -1164,8 +1169,10 @@ fun SwipeableKeyButton(
         followSymbolSwipeDirection = followSymbolSwipeDirection
     )
     val bindings = if (nonCornerSlide) emptyMap()
-        else if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
-        else inputPreferences.chineseSwipesFor(customStyle.geometryScope)
+        else visibleLetterBindings(
+            if (inputActions.englishLetters) inputPreferences.englishLetterSwipes
+            else inputPreferences.chineseSwipesFor(customStyle.geometryScope),
+            letterGroup, inputPreferences, customStyle)
     val activeBindings = activeLetterSwipeBindings(bindings, letterGroup, letterSwipeLayout)
     val effectiveActions = if (activeBindings.isEmpty() || flick != null || inputActions.onLetterSwipeAction == null) gestureActions
         else gestureActions.withLetterSwipes(letterGroup!!.lowercase(), activeBindings, inputActions.onLetterSwipeAction)

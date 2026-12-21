@@ -893,6 +893,20 @@ class KeyboardInputPreferencesTest {
         }
     }
 
+    @Test fun `hide corner disables swipe defaults off, persists and is watched`() {
+        // 新开关默认关：隐藏角标时还是能盲滑输入；开着才把不显示角标那一侧的滑动停掉。
+        assertEquals(false, KeyboardInputPreferences().hideCornerDisablesSwipe)
+        val before = KeyboardInputPreferences.read(context)
+        assertEquals(false, before.hideCornerDisablesSwipe)
+        assertTrue(KeyboardInputPreferences.HIDE_CORNER_DISABLES_SWIPE_KEY in KeyboardInputPreferences.watchedKeys)
+        for (enabled in listOf(true, false)) {
+            before.copy(appearance = before.appearance.copy(hideCornerDisablesSwipe = enabled)).save(context)
+            val after = KeyboardInputPreferences.read(context)
+            assertEquals(enabled, after.hideCornerDisablesSwipe)
+            assertEquals(before, after.copy(appearance = after.appearance.copy(hideCornerDisablesSwipe = false)))
+        }
+    }
+
     @Test fun `emoji display size defaults to original, persists and is bounded`() {
         assertEquals(1f, KeyboardInputPreferences().emojiSizeScale, 0f)
         assertEquals(1f, KeyboardInputPreferences.read(context).emojiSizeScale, 0f)

@@ -77,7 +77,9 @@ internal fun NumberKeyRow(
     /** 长按菜单和按键气泡画在键盘上（[KeyboardLayout] 的 processSwipeState）；null 时不画。 */
     onSwipeStateChange: ((SwipeState, Rect) -> Unit)? = null,
 ) {
-    val longPressMs = LocalKeyboardInputPreferences.current.symbolLongPressMs
+    val prefs = LocalKeyboardInputPreferences.current
+    val longPressMs = prefs.symbolLongPressMs
+    val hideCornerDisablesSwipe = prefs.hideCornerDisablesSwipe
     val spans = numberRowSpans(keys.size, splitAt)
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
     Row(modifier.fillMaxWidth().testTag("number-row")) {
@@ -86,7 +88,8 @@ internal fun NumberKeyRow(
             // 数字行单键皮肤 id 与单键宽倍率（Cj NumberRow 84、102、144、150）。
             val numStyleId = com.kingzcheung.xime.settings.KeyCustomStyleConfig.numberRowKeyId(index, key)
             val shift = numberRowShiftSymbol(key)
-            val commitShift: ((String) -> Unit)? = shift?.let { symbol -> { _: String -> onInput(symbol) } }
+            // 数字行本来就不画角标（用户 11-15）：开了「隐藏角标时同步关闭对应滑动触发」后上下滑也停用，点按和长按菜单不受影响。
+            val commitShift: ((String) -> Unit)? = if (hideCornerDisablesSwipe) null else shift?.let { symbol -> { _: String -> onInput(symbol) } }
             val menu = KeyLongPressCatalog.digitMenu(key, index, keys.size)
             SwipeableKeyButton(
                 text = key,

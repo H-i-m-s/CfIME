@@ -98,7 +98,7 @@ class CornerVisibilitySettingsTest {
         rule.runOnIdle { appearance = false }
         rule.onNodeWithTag("corner-hints:up").performScrollTo().assertIsSelected()
         // 搜索直达原来的菜单（不改键的人找得到）：显示类去「主键盘按键区 › 外观」，触发方式去「主键盘按键区 › 功能」。
-        for (title in listOf("键上显示的角标", "角标不透明度")) {
+        for (title in listOf("键上显示的角标", "隐藏角标时同步关闭对应滑动触发", "角标不透明度")) {
             assertEquals(title, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), SettingsSearchIndex.single { it.title == title }.target)
         }
         for (title in listOf("输入角标", "角标输入方式", "长按时长", "角标滑动方向")) {

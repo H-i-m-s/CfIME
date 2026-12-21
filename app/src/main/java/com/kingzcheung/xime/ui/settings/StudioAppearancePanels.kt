@@ -72,7 +72,7 @@ import kotlin.math.roundToInt
  * 皮肤编辑器「外观」面板：自由调色、排版字体、贴图与整图覆盖、编码区样式。
  * 摘自 Cj StudioAppearancePanels.kt（全文件）。
  * 与 Cj 的差异：
- * - 字体面板含 Emoji 显示大小（emojiSizeScale），去掉 Cf 没有的 hideCornerDisablesSwipe；与 Cf 已有的 KeyboardAppearanceSettings 重样的行不再重复摆；
+ * - 字体面板含 Emoji 显示大小（emojiSizeScale），角标显示与「隐藏角标时同步关闭对应滑动触发」不在这里重复摆（在 CornerHintVisibilitySettings，KeyboardAppearanceSettings 等已有一份）；与 Cf 已有的 KeyboardAppearanceSettings 重样的行不再重复摆；
  * - 贴图面板接回第 6 单的 SavedSkinSlotsCard（皮肤包导出/导入与本地保存位，onExportSkin / onImportSkin）；
  * - 编码区样式：Cf 的 bubble 对应 Cj floating，line 对应 Cj 的 inline line，block / strip 共用 Cj 的 docked 配置。
  * 公共件（SettingsChoiceChip / StudioPanelCard / StudioSliderRow 等）直接用同包 StudioComponents.kt 的版本，不重复定义。
@@ -851,10 +851,10 @@ internal fun StudioTypographyAndFontPanel(
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
     // ── 3. 角标水平位置 ──
-    // Cf 的键面文字与角标开关（键帽字母大小写、功能键提示字、上下角标显示与不透明度、双拼键位提示）已在
-    // KeyboardAppearanceSettings（LayoutDisplaySettingsScreen.kt）里有一份，这里不再重复摆行；
+    // Cf 的键面文字与角标开关（键帽字母大小写、功能键提示字、上下角标显示与「隐藏角标时同步关闭对应滑动触发」、
+    // 角标不透明度、双拼键位提示）已在 KeyboardAppearanceSettings（LayoutDisplaySettingsScreen.kt）和
+    // CornerHintVisibilitySettings 里有一份，这里不再重复摆行；
     // 只留 Cf 别处没有入口的皮肤角标水平位置（KeyCustomStyleConfig.upCornerAlign/downCornerAlign）。
-    // Cj 的「隐藏角标时同步关闭对应滑动触发」（hideCornerDisablesSwipe）Cf 没有对应偏好，不搬。
     val cornerChanged = customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),

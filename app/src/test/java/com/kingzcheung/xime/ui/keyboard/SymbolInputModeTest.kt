@@ -222,6 +222,18 @@ class SymbolInputModeTest {
         assertNull(symbolInputValue("", GestureAction.COMMIT))
     }
 
+    @Test fun `hidden corner disables that side swipe only when the setting is on`() {
+        // 开关关着：不管角标显示还是隐藏、有没有角标内容，滑动都照旧。
+        for (visible in listOf(true, false)) for (hasCorner in listOf(true, false)) {
+            assertFalse(cornerSwipeDisabled(hideCornerDisablesSwipe = false, cornerVisible = visible, hasCorner = hasCorner))
+        }
+        // 开关开着：角标可见且有内容才放行；隐藏（全局/逐键）或这个键本就没有角标内容时这一侧滑动停用。
+        assertFalse(cornerSwipeDisabled(true, cornerVisible = true, hasCorner = true))
+        assertTrue(cornerSwipeDisabled(true, cornerVisible = false, hasCorner = true))
+        assertTrue(cornerSwipeDisabled(true, cornerVisible = true, hasCorner = false))
+        assertTrue(cornerSwipeDisabled(true, cornerVisible = false, hasCorner = false))
+    }
+
     @Test fun `five option T9 menu fits narrow keyboards at phone and tablet densities`() {
         for (density in listOf(1f, 1.875f, 3f)) {
             // Existing custom menus must still fit a resized keyboard.

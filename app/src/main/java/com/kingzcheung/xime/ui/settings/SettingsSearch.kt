@@ -148,7 +148,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val clipboard = "$system › 剪贴板"
     val clipboardSync = "$clipboard › 剪贴板同步"
     val other = "$system › 其他设置"
-    val backup = "$other › 备份与恢复"
+    val backup = "$system › 备份与恢复"
     val performance = "$other › 性能与省电"
     val about = "$system › 关于 CfIME"
     val qwerty = LayoutInputCategory.Qwerty.route
@@ -176,9 +176,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("手写", smart, SettingsRoutes.Handwriting, "手写 写字 笔迹 公式 手写模型"),
         page("剪贴板", system, SettingsRoutes.ClipboardPanel, "剪贴板 剪贴板面板 剪贴板与同步 菜单 更多 设置 面板 验证码 短信 复制"),
         page("扩展", system, SettingsRoutes.Market, "下载 输入方案 模型 插件 商店 扩展商店"),
-        page("其他设置", system, SettingsRoutes.Other, "其他 更多 备份 性能 省电 界面语言 显示语言 Language"),
+        page("其他设置", system, SettingsRoutes.Other, "其他 更多 性能 省电 界面语言 显示语言 Language"),
         SettingsSearchEntry("界面语言", other, SettingsRoutes.Other, "界面语言 显示语言 语言 中文 英文 English Language 设置语言 菜单语言"),
-        page("备份与恢复", other, SettingsRoutes.Backup, "备份 恢复 导出 导入 本地备份 换机 迁移"),
+        page("备份与恢复", system, SettingsRoutes.Backup, "备份 恢复 导出 导入 本地备份 换机 迁移"),
         page("WebDAV 同步与备份", backup, SettingsRoutes.WebDav, "WebDAV 坚果云 网盘 云端 云备份 云同步 上传备份 剪贴板同步 Nextcloud 群晖"),
         SettingsSearchEntry("云端备份包含剪贴板历史", "$backup › WebDAV 同步与备份", SettingsRoutes.WebDav, "包含剪贴板历史 剪贴板 历史 云端备份 WebDAV 没固定 记录", anchor = "包含剪贴板历史", section = "云端备份"),
         page("性能与省电", other, SettingsRoutes.Performance, "性能 省电 内存 卡顿 高配 中配 低配 自动 动效 炫光 语音常驻 释放 SenseVoice Paraformer"),

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.twotone.Backup
 import androidx.compose.material.icons.twotone.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -24,8 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.R
 
 /**
- * 首页「系统 › 其他设置」：用户 11-02 说系统一组「塞得东西太多了」，把不常点的备份与恢复、性能与省电、
- * 界面语言收到这里；剪贴板与同步、扩展、关于仍在首页。各页本身和搜索跳转不变。
+ * 首页「系统 › 其他设置」：只放性能与省电、界面语言两项。备份与恢复从首页「备份与配置包」直接进入，
+ * 不在这里重复出现。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,18 +55,6 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSection(title = stringResource(R.string.section_system), searchKey = "其他设置", content = {
-                SettingsItem(
-                    icon = Icons.TwoTone.Backup,
-                    title = stringResource(R.string.item_backup_title), searchKey = "备份与恢复",
-                    subtitle = stringResource(R.string.item_backup_summary),
-                    onClick = { onNavigateToRoute(SettingsRoutes.Backup) },
-                    showArrow = true
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
                 SettingsItem(
                     icon = Icons.TwoTone.Speed,
                     title = stringResource(R.string.item_performance_title), searchKey = "性能与省电",

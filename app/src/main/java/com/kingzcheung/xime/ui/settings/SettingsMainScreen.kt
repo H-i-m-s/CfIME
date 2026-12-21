@@ -8,11 +8,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -338,7 +340,7 @@ fun SettingsMainContent(
                     HomeModuleItem(
                         icon = Icons.TwoTone.AutoAwesome,
                         title = stringResource(R.string.item_prediction_title),
-                        subtitle = "联想、纠错与学习数据",
+                        subtitle = "联想、纠错与学习",
                         onClick = onNavigateToSmartPrediction,
                     ),
                     HomeModuleItem(
@@ -398,7 +400,7 @@ fun SettingsMainContent(
                     HomeModuleItem(
                         icon = Icons.TwoTone.MoreHoriz,
                         title = stringResource(R.string.item_other_title),
-                        subtitle = "备份、性能与界面语言",
+                        subtitle = "备份、性能与语言",
                         onClick = { onNavigateToRoute(SettingsRoutes.Other) },
                     ),
                     HomeModuleItem(
@@ -414,11 +416,13 @@ fun SettingsMainContent(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     modules.chunked(2).forEach { pair ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             pair.forEach { mod ->
-                                HomeModuleCard(item = mod, modifier = Modifier.weight(1f))
+                                HomeModuleCard(item = mod, modifier = Modifier.weight(1f).fillMaxHeight())
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -525,7 +529,7 @@ private fun HomeModuleCard(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (item.subtitleHighlightColor != null) FontWeight.Medium else FontWeight.Normal,
                     color = item.subtitleHighlightColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

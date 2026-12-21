@@ -108,10 +108,10 @@ internal fun keySwipeRoute(
     return KeySwipeRoute(nonCornerSlide, mode, strokeKeepsCorners, strokeSlideOwnsDrag)
 }
 
-/** [feature] 名字：设置页「上滑 → 滑行」这一类写什么。 */
-private fun SlideSet.verticalFeature(keyboard: SlideKeyboard, composing: Boolean): String? = when {
+/** [feature] 名字：设置页「上滑 → 滑行」这一类写什么。手写只在关掉「快速上下滑动出角标」时占上下滑。 */
+private fun SlideSet.verticalFeature(keyboard: SlideKeyboard, composing: Boolean, handwritingQuickCorner: Boolean): String? = when {
     KeySlide.GLIDE in this -> KeySlide.GLIDE.label
-    KeySlide.HANDWRITING in this && !composing -> KeySlide.HANDWRITING.label
+    KeySlide.HANDWRITING in this && !composing && !handwritingQuickCorner -> KeySlide.HANDWRITING.label
     keyboard == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in this -> null
     else -> null
 }
@@ -143,9 +143,9 @@ private fun KeyboardInputPreferences.planLeftToRight(
     val english = keyboard == SlideKeyboard.OTHER_LETTERS
     val t9 = keyboard == SlideKeyboard.T9
     val singleLetter = !t9 && !key.twoLetters
-    // KeyboardLayout 的 LocalLetterGlide：这个键盘开着滑行或键盘手写（字母键都打开长按气泡）；单个字母键的拖动才归它。
+    // KeyboardLayout 的 LocalLetterGlide：这个键盘开着滑行，或键盘手写且关掉了「快速上下滑动出角标」（字母键都打开长按气泡）；单个字母键的拖动才归它。
     val localLetterGlide = !t9 && (english && kp.glideTyping || keyboard == SlideKeyboard.CHINESE_LETTERS && kp.chineseGlideTyping ||
-        !english && kp.keyboardHandwriting)
+        !english && kp.keyboardHandwriting && !kp.keyboardHandwritingQuickCorner)
     val letterGlide = singleLetter && localLetterGlide
     val t9Glide = t9 && kp.t9GlideTyping
     val flick = t9 && kp.t9FlickLettersActive && key.flick.isNotEmpty()
@@ -160,7 +160,7 @@ private fun KeyboardInputPreferences.planLeftToRight(
     val pairRight = if (mergedLetters) key.pair?.second?.let { KeyOutcome.Commit(it) } else null
     // 打拼音时笔画在外层先接走所有方向的短划（KeyboardView 的 strokeSlideOn），角标只剩长按。
     val strokeTakes = composing && strokeOn
-    val feature = slides.verticalFeature(keyboard, composing)
+    val feature = slides.verticalFeature(keyboard, composing, kp.keyboardHandwritingQuickCorner)
     // 字母气泡：开「滑动＋字母气泡」或这个键盘开着滑行（26 键滑行时 LocalLetterGlide 也打开气泡；九键滑行另有一排）。
     val bubbleShown = key.bubble.isNotEmpty() && (kp.letterLongPressMenu || localLetterGlide || t9Glide || key.letterLongPress)
     val bubble = if (bubbleShown) key.bubble else emptyList()

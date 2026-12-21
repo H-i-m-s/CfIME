@@ -242,6 +242,16 @@ class KeyboardInputPreferencesTest {
         assertTrue(KeyboardInputPreferences.EDGE_GESTURE_EXCLUSION_KEY in KeyboardInputPreferences.watchedKeys)
     }
 
+    @Test fun `quick corner switch for keyboard handwriting defaults on and persists`() {
+        // 默认开：老用户升级后手写不占上下滑；关掉才恢复上游规则。
+        assertEquals(true, KeyboardInputPreferences().keyboardHandwritingQuickCorner)
+        assertEquals(true, KeyboardInputPreferences.read(context).keyboardHandwritingQuickCorner)
+        val before = KeyboardInputPreferences.read(context)
+        before.copy(handwriting = before.handwriting.copy(keyboardHandwritingQuickCorner = false)).save(context)
+        assertEquals(false, KeyboardInputPreferences.read(context).keyboardHandwritingQuickCorner)
+        assertTrue(KeyboardInputPreferences.KEYBOARD_HANDWRITING_QUICK_CORNER_KEY in KeyboardInputPreferences.watchedKeys)
+    }
+
     @Test fun `delete repeat speed defaults to the old feel and persists every step`() {
         val before = KeyboardInputPreferences.read(context)
         assertEquals(com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.STANDARD, before.deleteRepeatSpeed)

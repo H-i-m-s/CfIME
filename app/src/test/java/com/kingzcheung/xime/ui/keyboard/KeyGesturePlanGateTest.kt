@@ -114,9 +114,11 @@ class KeyGesturePlanGateTest {
     }
 
     /** 存着的一份（设置页那份）：照设置页改法写好再交给键盘。 */
-    private fun stored(keyboard: SlideKeyboard, set: SlideSet, mode: CornerMode, longOnlyBubble: Boolean, reverse: Boolean) =
-        KeyboardInputPreferences().copy(keySlides = KeySlides().set(keyboard, set),
-            cornerSettings = CornerSettings(longOnlyBubble = longOnlyBubble), reverseSymbolSwipe = reverse)
+    private fun stored(keyboard: SlideKeyboard, set: SlideSet, mode: CornerMode, longOnlyBubble: Boolean, reverse: Boolean,
+                       quickCorner: Boolean = true) =
+        KeyboardInputPreferences(handwriting = HandwritingPrefs(keyboardHandwritingQuickCorner = quickCorner))
+            .copy(keySlides = KeySlides().set(keyboard, set),
+                cornerSettings = CornerSettings(longOnlyBubble = longOnlyBubble), reverseSymbolSwipe = reverse)
             .withCornerMode(keyboard, mode).withLegacyFromSlides()
 
     /** 键盘这一刻挂着的手势触发一遍，换成和 [KeyGesturePlan] 一样的写法。 */
@@ -181,13 +183,14 @@ class KeyGesturePlanGateTest {
     }
 
     private fun check(keyboard: SlideKeyboard, probeKey: String, schemaId: String = keyboard.defaultSchema,
+                      quickCorners: List<Boolean> = listOf(true),
                       showRender: (KeyboardInputPreferences) -> Unit): Int {
         var cases = 0
         val failures = mutableListOf<String>()
         val supported = keyboard.featuresOn(InputProfiles.current(schemaId), schemaId == InputModes.ENGLISH)
         val modes = CornerMode.entries.map { it to false } + (CornerMode.LONG_ONLY to true)
-        for (set in legalSets(keyboard)) for ((mode, longOnlyBubble) in modes) for (reverse in listOf(false, true)) {
-            val stored = stored(keyboard, set, mode, longOnlyBubble, reverse)
+        for (quickCorner in quickCorners) for (set in legalSets(keyboard)) for ((mode, longOnlyBubble) in modes) for (reverse in listOf(false, true)) {
+            val stored = stored(keyboard, set, mode, longOnlyBubble, reverse, quickCorner)
             probed.clear()
             rule.runOnIdle { ink = if (KeySlide.HANDWRITING in set) pen else null }
             showRender(stored.forSlideKeyboard(keyboard))
@@ -199,7 +202,8 @@ class KeyGesturePlanGateTest {
             // 设置页先去掉这个布局做不到的手势再算（KeyGestureSettings 的 shown）；键盘拿到的是存着的整份。
             val page = stored.limitedTo(keyboard, supported)
             val name = "${keyboard.title} ${set.joinToString("+") { it.label }.ifEmpty { "全关" }} ${mode.label}" +
-                (if (longOnlyBubble) "(留气泡)" else "") + if (reverse) " 同向" else " 反向"
+                (if (longOnlyBubble) "(留气泡)" else "") + if (reverse) " 同向" else " 反向" +
+                if (quickCorner) "" else " 关快速角标"
             for (composing in listOf(false, true)) {
                 val plan = page.planKeyGestures(keyboard, sample, composing)
                 val case = name + if (composing) " 打拼音" else ""
@@ -233,7 +237,7 @@ class KeyGesturePlanGateTest {
 
     @Test fun chineseLettersPagesMatchTheKeyboard() {
         showLetters()
-        val cases = check(SlideKeyboard.CHINESE_LETTERS, "w") { p ->
+        val cases = check(SlideKeyboard.CHINESE_LETTERS, "w", quickCorners = listOf(true, false)) { p ->
             KeysConfigHelper.setActiveKeyboardSchema("rime_ice")
             rule.runOnIdle { schema = "rime_ice"; ascii = false; prefs = p }
             rule.waitForIdle()
@@ -252,7 +256,7 @@ class KeyGesturePlanGateTest {
 
     @Test fun mergedKeysPagesMatchTheKeyboard() {
         showLetters()
-        check(SlideKeyboard.MERGED, "qw") { p ->
+        check(SlideKeyboard.MERGED, "qw", quickCorners = listOf(true, false)) { p ->
             KeysConfigHelper.setActiveKeyboardSchema("pinyin_14jian")
             rule.runOnIdle { schema = "pinyin_14jian"; ascii = false; prefs = p }
             rule.waitForIdle()

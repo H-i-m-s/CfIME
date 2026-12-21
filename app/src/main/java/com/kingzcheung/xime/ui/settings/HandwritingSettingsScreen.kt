@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material.icons.twotone.Inventory
 import androidx.compose.material.icons.twotone.ModelTraining
+import androidx.compose.material.icons.twotone.Swipe
 import androidx.compose.material.icons.twotone.VolunteerActivism
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -110,8 +111,16 @@ fun HandwritingSettingsContent(
                         keyboardPrefs = keyboardPrefs.withKeyboardHandwriting(it)
                         keyboardPrefs.save(context)
                     })
-                // 手写只占“写字”：字母键长按回到原生气泡，不再按「长按输入」上屏角标（用户 11-25）。
-                SettingsNote("开着时，字母键长按弹出长按气泡，不受「长按输入」角标设置影响；上下角标靠快速上下滑动输入。")
+                SettingsToggleItem(Icons.TwoTone.Swipe, "快速上下滑动出角标",
+                    "开着：键盘手写不占用字母键的上下滑，快速上下滑动照常出角标，手写只在判定成立后接管；" +
+                        "关掉：按上游规则，手写占用上下滑，角标临时改成「仅长按」",
+                    checked = keyboardPrefs.keyboardHandwritingQuickCorner,
+                    onCheckedChange = {
+                        keyboardPrefs = keyboardPrefs.copy(handwriting = keyboardPrefs.handwriting.copy(keyboardHandwritingQuickCorner = it))
+                        keyboardPrefs.save(context)
+                    })
+                // 手写只占“写字”：默认开着「快速上下滑动出角标」，字母键的上下滑和长按照旧按「角标输入方式」走（用户 11-25）。
+                SettingsNote("「快速上下滑动出角标」开着时，字母键的上下滑和长按照旧按「角标输入方式」走，手写只在判定成立后接管；关掉后按上游规则，字母键上下滑归手写，角标临时只长按。")
             })
             SettingsSection(title = "手写模型", content = {
                 SettingsItem(Icons.TwoTone.Inventory, "已安装的手写模型",

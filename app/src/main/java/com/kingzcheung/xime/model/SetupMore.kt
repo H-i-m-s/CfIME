@@ -81,6 +81,8 @@ data class SetupMoreFacts(
     val cornerSymbolInput: Boolean = true,
     /** 每类键盘的「键上滑动」现在选的什么（[KeySlides]）：哪个键盘还在用角标，角标方式就在哪个键盘上生效。 */
     val keySlides: KeySlides = KeySlides(),
+    /** 「快速上下滑动出角标」（默认开）：开着时键上手写不占上下滑，手写键盘也照角标方式出；关掉时按上游规则占用。 */
+    val handwritingQuickCorner: Boolean = true,
     /** 候选栏右侧按键现在是哪种：「经典」时左边不放「‹」，「要不要左边的取消键」这题不问。 */
     val candidateRightKey: CandidateRightKey = CandidateRightKey.EXPAND,
 )
@@ -123,16 +125,16 @@ object SetupMore {
         return slides.toggle(SlideKeyboard.OTHER_LETTERS, glide.english).toggle(SlideKeyboard.CHINESE_LETTERS, glide.chinese)
     }
 
-    /** 角标方式在哪个键盘上管用：开着「输入角标」、上下滑也没被滑行、键上手写、九键拂动占着的键盘（12-18）。 */
-    fun cornerKeyboards(slides: KeySlides): List<SlideKeyboard> = SlideKeyboard.entries.filter { kb ->
+    /** 角标方式在哪个键盘上管用：开着「输入角标」的键盘，上下滑没被滑行、九键拂动占着；键上手写也算占，只在关掉「快速上下滑动出角标」时（默认开着，不占）。 */
+    fun cornerKeyboards(slides: KeySlides, handwritingQuickCorner: Boolean = true): List<SlideKeyboard> = SlideKeyboard.entries.filter { kb ->
         val set = slides[kb]
-        KeySlide.CORNER in set && KeySlide.GLIDE !in set && KeySlide.HANDWRITING !in set &&
+        KeySlide.CORNER in set && KeySlide.GLIDE !in set && (handwritingQuickCorner || KeySlide.HANDWRITING !in set) &&
             !(kb == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in set)
     }
 
     /** 选完这一页以后，还有没有哪个键盘照「角标输入方式」输入角标。 */
     fun cornerTakesEffect(facts: SetupMoreFacts, answers: SetupMoreChoices): Boolean =
-        facts.cornerSymbolInput && cornerKeyboards(slidesAfter(facts.keySlides, answers.glide)).isNotEmpty()
+        facts.cornerSymbolInput && cornerKeyboards(slidesAfter(facts.keySlides, answers.glide), facts.handwritingQuickCorner).isNotEmpty()
 
     /**
      * 这一页真正给人选的题：选了也不生效的题不问（12-13 他：新手页选了要真生效）。规则和设置页一样：

@@ -205,7 +205,7 @@ data class InputGesturePrefs(
     val keySlides: KeySlides = KeySlides(),
     /** 只在键盘上用的换算结果里为真（[forSlideKeyboard]）：存盘时不拿它的滑动开关，免得把别的键盘的选择改掉。 */
     val slideView: Boolean = false,
-    /** 键盘滑动 › 笔画辅助（12-08，默认关）：打拼音时在键盘上划横竖撇点折实时筛候选字，角标改为长按。 */
+    /** 键盘滑动 › 笔画辅助（12-08，默认关）：打拼音时在键盘上划横竖撇点折实时筛候选字（和角标一起开时长按另给上下两格）。 */
     val strokeAssistSlide: Boolean = false,
     /**
      * 角标方式和键盘上换算出的几项收成一个参数（[CornerSettings]，12-18）：每个键盘的角标方式（[CornerModes]）
@@ -400,6 +400,11 @@ data class HandwritingPrefs(
      * 14 键、九键、注音、日语假名不出；和滑行输入互斥（见 KeyboardLayout）。
      */
     val keyboardHandwriting: Boolean = false,
+    /**
+     * 快速上下滑动出角标（默认开）：开着 = 键盘手写不占字母键上下滑、快速上下滑照出角标（本地原有手感）；
+     * 关掉 = 上游规则，手写占用上下滑、角标临时仅长按。
+     */
+    val keyboardHandwritingQuickCorner: Boolean = true,
     /**
      * 笔画输入（默认关）：有候选时在按键区的字母键上画一笔，按这一笔的起笔笔形（横竖撇点折）把重码筛掉，
      * 画几笔筛几笔。它和键盘手写、三个滑行开关抢的是同一片按键区，偏好层互斥（见 [withStrokeInput]）。
@@ -636,6 +641,7 @@ data class KeyboardInputPreferences(
     val flickDirectionDisc: Boolean get() = gesture.flickDirectionDisc
     val glideTyping: Boolean get() = glide.glideTyping
     val keyboardHandwriting: Boolean get() = handwriting.keyboardHandwriting
+    val keyboardHandwritingQuickCorner: Boolean get() = handwriting.keyboardHandwritingQuickCorner
     val strokeInput: Boolean get() = handwriting.strokeInput
     val chineseGlideTyping: Boolean get() = glide.chineseGlideTyping
     val personalChineseGlideLearning: Boolean get() = glide.personalChineseGlideLearning
@@ -883,6 +889,8 @@ data class KeyboardInputPreferences(
         const val GLIDE_PREVIEW_KEY = "glide_preview"
         /** 键盘手写（整个字母键盘都能写字）；新键，读不到就是关。 */
         const val KEYBOARD_HANDWRITING_KEY = "keyboard_handwriting"
+        /** 快速上下滑动出角标（见 [keyboardHandwritingQuickCorner]）；新键，读不到就是开（老用户升级后恢复本地原有手感）。 */
+        const val KEYBOARD_HANDWRITING_QUICK_CORNER_KEY = "keyboard_handwriting_quick_corner"
         /** 笔画输入（有候选时在按键区画一笔按笔画筛），见 [strokeInput]。新键，读不到就是关。 */
         const val STROKE_INPUT_KEY = "keyboard_stroke_input"
         const val PERSONAL_CHINESE_GLIDE_LEARNING_KEY = "personal_chinese_glide_learning"
@@ -1026,7 +1034,7 @@ data class KeyboardInputPreferences(
                 SettingsPreferences.KEY_PREEDIT_BUBBLE_OPACITY, SettingsPreferences.KEY_PREEDIT_TONES,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
-                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
+                SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
                 *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
                 "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
@@ -1289,6 +1297,7 @@ data class KeyboardInputPreferences(
                 handwriting = HandwritingPrefs(
                     handwritingWubiHints = prefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false),
                     keyboardHandwriting = prefs.getBoolean(KEYBOARD_HANDWRITING_KEY, false),
+                    keyboardHandwritingQuickCorner = prefs.getBoolean(KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, true),
                     strokeInput = prefs.getBoolean(STROKE_INPUT_KEY, false),
                     handwritingPauseSeconds = normalizeHandwritingPause(pause),
                     handwritingRecognizeWhileWriting = prefs.getBoolean(HANDWRITING_RECOGNIZE_EARLY_KEY, false),
@@ -1479,6 +1488,7 @@ data class KeyboardInputPreferences(
             .putBoolean(STYLUS_FIELD_HANDWRITING_KEY, stylusFieldHandwriting)
             .putBoolean(PEN_KEYBOARD_INK_KEY, penKeyboardInk)
             .putBoolean(STROKE_INPUT_KEY, strokeInput)
+            .putBoolean(KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, keyboardHandwritingQuickCorner)
             .putBoolean(HANDWRITING_INK_FADE_KEY, handwritingInkFade)
             .putString(HANDWRITING_INK_STYLE_KEY, handwritingInkStyle.name)
             .putFloat(HANDWRITING_INK_WIDTH_KEY, normalizeHandwritingInkWidth(handwritingInkWidth))
@@ -1535,6 +1545,7 @@ fun KeyboardInputPreferences.copy(
     fourteenLetterSwipe: Boolean = this.fourteenLetterSwipe,
     strokeAssistSlide: Boolean = this.strokeAssistSlide,
     keyboardHandwriting: Boolean = this.keyboardHandwriting,
+    keyboardHandwritingQuickCorner: Boolean = this.keyboardHandwritingQuickCorner,
     cursorGesture: CursorGestureMode = this.cursorGesture,
     keySlideMode: KeySlideMode? = this.keySlideMode,
     symbolInputMode: SymbolInputMode = this.symbolInputMode,
@@ -1583,6 +1594,7 @@ fun KeyboardInputPreferences.copy(
     ),
     handwriting = handwriting.copy(
         keyboardHandwriting = keyboardHandwriting,
+        keyboardHandwritingQuickCorner = keyboardHandwritingQuickCorner,
     ),
     glide = glide.copy(
         glideTyping = glideTyping,

@@ -35,7 +35,8 @@ import com.kingzcheung.xime.settings.TapCode
  *
  * 角标（12-18 他批的规格）：「输入角标」是每个键盘的一个开关，和别的任何一项都能同时开；关掉 = 这个键盘完全没有角标
  * （键上不画，滑动、长按都不出）。开着时怎么出看这个键盘自己的 [CornerMode]（[CornerModes]，每个键盘单独存）。
- * 上下滑被滑行、键上手写、九键拂动占着时这个键盘临时按「仅长按」走（长按照旧弹气泡＋角标），存着的方式不改，冲突解除后自动恢复。
+ * 上下滑被滑行、九键拂动占着时，或键上手写且关掉了「快速上下滑动出角标」时（默认开着，手写不占上下滑），
+ * 这个键盘临时按「仅长按」走（长按照旧弹气泡＋角标），存着的方式不改，冲突解除后自动恢复。
  * 没有「上下滑输入符号」总开关了；旧版本的总开关、三选一、各键盘的「关」在读的时候换算一次（[migrateCornerModes]）。
  */
 /** [label]：这项功能在所有地方的名字（「键上手势」的开关、辅助码页、工具栏、新手页都用它，12-18 一件事一个名字）。 */
@@ -394,8 +395,8 @@ internal val KeyboardInputPreferences.legacySlideFlags: LegacySlideFlags get() =
 )
 
 /**
- * 角标怎么出（12-18 他批的规格，每个键盘单独存，[CornerModes]）。上下滑被滑行、键上手写、九键拂动占着时临时按 [LONG_ONLY] 走
- * （[KeySwipeRoute.nonCornerSlide]），存着的不改。
+ * 角标怎么出（12-18 他批的规格，每个键盘单独存，[CornerModes]）。上下滑被滑行、九键拂动占着时，
+ * 或键上手写且关掉了「快速上下滑动出角标」时，临时按 [LONG_ONLY] 走（[KeySwipeRoute.nonCornerSlide]），存着的不改。
  */
 enum class CornerMode(val label: String) {
     /** 上滑、下滑各出一个角标（方向看「角标滑动方向」），长按无。 */
@@ -537,10 +538,12 @@ fun KeyboardInputPreferences.toggleKeySlide(keyboard: SlideKeyboard, slide: KeyS
     return copy(keySlides = keySlides.without(keyboard, slide)).withLegacyFromSlides()
 }
 
-/** 这个键盘现在实际用的角标方式：上下滑被占着时临时是「仅长按」（[KeySwipeRoute]），否则是存着的。设置页卡片标「现在临时用」。 */
+/** 这个键盘现在实际用的角标方式：上下滑被占着时临时是「仅长按」（[KeySwipeRoute]），否则是存着的。设置页卡片标「现在临时用」。
+ * 手写占不占上下滑看「快速上下滑动出角标」，默认开着不占。 */
 fun KeyboardInputPreferences.effectiveCornerMode(keyboard: SlideKeyboard): CornerMode {
     val set = keySlides[keyboard]
-    val occupied = KeySlide.GLIDE in set || KeySlide.HANDWRITING in set || keyboard == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in set
+    val occupied = KeySlide.GLIDE in set || KeySlide.HANDWRITING in set && !keyboardHandwritingQuickCorner ||
+        keyboard == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in set
     return if (occupied) CornerMode.LONG_ONLY else cornerModes[keyboard]
 }
 

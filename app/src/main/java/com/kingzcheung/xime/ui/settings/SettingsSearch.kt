@@ -620,6 +620,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("笔迹颜色", handwriting, SettingsRoutes.Handwriting, "笔迹 颜色 墨色 墨水 手写颜色 手写笔蓝 S Pen 蓝 朱砂 赭石 松绿 靛青 白 自定义 色相 明度"),
         SettingsSearchEntry("笔迹粗细", handwriting, SettingsRoutes.Handwriting, "笔迹 粗细 笔画粗细 笔迹大小 笔画大小 倍率 百分比 手写粗细 键盘手写"),
         SettingsSearchEntry("键盘手写", handwriting, SettingsRoutes.Handwriting, "键盘手写 字母键手写 直接在键盘上写 键盘上写字 手写输入 手写开关 键盘里写字 关掉滑行 手写替代滑行"),
+        SettingsSearchEntry("快速上下滑动出角标", handwriting, SettingsRoutes.Handwriting, "快速上下滑动 出角标 上下滑 角标 键盘手写 手写 占用 上游 仅长按 长按"),
         SettingsSearchEntry("已安装的手写模型", handwriting, SettingsRoutes.Handwriting, "手写模型 公式 个人手写 下载 切换 删除"),
         SettingsSearchEntry("手写停顿识别", handwriting, SettingsRoutes.Handwriting, "手写 停顿 识别 延迟 时长 秒"),
         SettingsSearchEntry("手写边写边识别", handwriting, SettingsRoutes.Handwriting, "手写 边写边识别 提前 延迟 慢 等待 快"),

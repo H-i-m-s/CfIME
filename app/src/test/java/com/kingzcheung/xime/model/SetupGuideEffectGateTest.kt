@@ -67,7 +67,7 @@ class SetupGuideEffectGateTest {
         // 角标方式在哪些键盘上真的照它输入：开着输入角标、上下滑没被占着的键盘，各自存着的方式（12-18 每个键盘单独存）。
         // 一个都没有却问了这题，效果是空集合，失败。
         MoreQuestion.CORNER -> Probe<CornerInputChoice>({ CornerInputChoice.entries }, { c, v -> c.copy(corner = v) }, { it.corner },
-            { val k = keys(); SetupMore.cornerKeyboards(k.keySlides).map { kb -> when (k.effectiveCornerMode(kb)) {
+            { val k = keys(); SetupMore.cornerKeyboards(k.keySlides, k.keyboardHandwritingQuickCorner).map { kb -> when (k.effectiveCornerMode(kb)) {
                 com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE -> CornerInputChoice.SWIPE
                 com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_BUBBLE -> CornerInputChoice.SWIPE_BUBBLE
                 else -> CornerInputChoice.LONG_PRESS } }.toSet() },

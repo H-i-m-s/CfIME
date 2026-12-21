@@ -419,8 +419,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 val atKeyCentre = actions.freeDirection && moved &&
                     abs(change.position.x - size.width / 2f) <= slop && abs(change.position.y - size.height / 2f) <= slop
                 if (reserveDragForGlide) {
-                    // 留给滑行/手写的拖动不认方向：不上下滑、不拂动，只等接管或抬手。
-                    // 滑行已经纯滑行（角标走长按菜单）；手写不是一回事：它只在自己判定成立后遮断，按键的上下滑照旧。
+                    // 留给滑行（或关掉「快速上下滑动出角标」时的键盘手写）的拖动不认方向：不上下滑、不拂动，只等接管或抬手。
+                    // 默认开着「快速上下滑动出角标」时手写不算留拖动：它只在自己判定成立后遮断，按键的上下滑照旧。
                 } else if (actions.freeDirection) {
                     if (!longPressed) verticalDrag = when {
                         maxOf(abs(dx), abs(dy)) <= slop || atKeyCentre -> null

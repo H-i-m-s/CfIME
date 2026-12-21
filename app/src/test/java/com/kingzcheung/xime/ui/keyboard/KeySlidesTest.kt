@@ -109,12 +109,16 @@ class KeySlidesTest {
         // 别的键盘不受影响：英文键盘照旧只有角标。
         val english = prefs.forSlideKeyboard(SlideKeyboard.OTHER_LETTERS)
         assertFalse(english.cornersOnLongPress || english.strokeAssistSlide || english.cursorGesture == CursorGestureMode.KEYBOARD)
-        // 角标 + 笔画 + 手写：都开；上下滑被手写占着，角标临时只长按（存着的方式不改）。
+        // 角标 + 笔画 + 手写：都开；默认开着「快速上下滑动出角标」，手写不占上下滑，角标照存的「滑动输入」出（存着的方式不改）。
         val inkPrefs = KeyboardInputPreferences().copy(keySlides = KeySlides(chineseLetters = setOf(C, S, H))).withLegacyFromSlides()
         val ink = inkPrefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         assertTrue(ink.strokeAssistSlide && ink.keyboardHandwriting && ink.cornerSymbolInput)
-        assertEquals(CornerMode.LONG_ONLY, inkPrefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.SWIPE, inkPrefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
         assertEquals(CornerMode.SWIPE, inkPrefs.cornerModes.chineseLetters)
+        // 关掉「快速上下滑动出角标」恢复上游规则：手写占用上下滑，角标临时只长按（存着的方式不改）。
+        val upstream = inkPrefs.copy(handwriting = inkPrefs.handwriting.copy(keyboardHandwritingQuickCorner = false))
+        assertEquals(CornerMode.LONG_ONLY, upstream.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.SWIPE, upstream.cornerModes.chineseLetters)
         // 不开输入角标：这个键盘一个角标都没有。
         val noCorner = KeyboardInputPreferences().copy(keySlides = KeySlides(chineseLetters = setOf(S, H))).withLegacyFromSlides()
             .forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)

@@ -345,6 +345,18 @@ class SettingsSearchTest {
         assertEquals("字号", searchTextFor("字号", TextRange(1, 2)))
     }
 
+    @Test fun zhuyinCornerSymbolsEntryOpensZhuyinTab() {
+        val entry = SettingsSearchIndex.single { it.title == "注音角标符号" }
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:zhuyin"), entry.target)
+        assertEquals("注音", entry.anchor)
+        for (word in listOf("注音", "大千", "角标", "上滑", "下滑", "符号", "自定义", "ㄅㄆㄇ", "ㄦ")) {
+            assertTrue(word, word in entry.keywords)
+        }
+        assertTrue(searchSettings("注音角标").any { it.title == "注音角标符号" })
+        val english = com.kingzcheung.xime.ui.i18n.UiTranslations.parse(java.io.File("src/main/assets/i18n/en.tsv").readText())
+        assertTrue(searchSettings("bopomofo", english = english).any { it.title == "注音角标符号" })
+    }
+
     @Test fun `english screen finds settings by the English names it shows`() {
         val english = com.kingzcheung.xime.ui.i18n.UiTranslations.parse(java.io.File("src/main/assets/i18n/en.tsv").readText())
         assertTrue(searchSettings("theme", english = english).any { it.title == "主题与外观" })

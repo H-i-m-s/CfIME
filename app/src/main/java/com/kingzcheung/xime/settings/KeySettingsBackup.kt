@@ -42,6 +42,7 @@ internal object KeySettingsBackup {
     )
 
     private val validSlots: Set<String> by lazy { QwertySwipeSymbols.slotIds.toSet() }
+    private val zhuyinSlots: Set<String> by lazy { ZhuyinSwipeSymbols.slotIds.toSet() }
     private val symbolInputModes: Set<String> by lazy { SymbolInputMode.entries.map { it.name }.toSet() }
     private val cursorGestureModes: Set<String> by lazy { CursorGestureMode.entries.map { it.name }.toSet() }
     private val spaceHoldActions: Set<String> by lazy { SpaceHoldAction.entries.map { it.name }.toSet() }
@@ -161,7 +162,7 @@ internal object KeySettingsBackup {
     internal fun sectionOf(key: String): String? = sectionKeyParts(key)?.first
 
     internal fun typeOf(key: String): String? =
-        types[key] ?: if (layoutId(key) != null || sectionKeyParts(key) != null) "s" else null
+        types[key] ?: if (layoutId(key) != null || sectionKeyParts(key) != null || key in zhuyinSlots) "s" else null
 
     internal fun owns(key: String): Boolean = typeOf(key) != null
 

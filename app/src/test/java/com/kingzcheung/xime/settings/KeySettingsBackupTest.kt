@@ -942,6 +942,27 @@ class KeySettingsBackupTest {
         assertEquals(overrides, restored.t9CtrlShortcuts)
     }
 
+    /** 注音角标覆盖（zhuyin_symbols_*）属于按键备份白名单，按字符串三态（含空串）往返。 */
+    @Test
+    fun t26_zhuyinSymbolsAreOwnedAndRoundTrip() {
+        assertEquals("s", KeySettingsBackup.typeOf("zhuyin_symbols_up.ㄅ"))
+        assertEquals("s", KeySettingsBackup.typeOf("zhuyin_symbols_down.ㄥ"))
+        assertTrue(KeySettingsBackup.owns("zhuyin_symbols_up.ㄦ"))
+        assertFalse(KeySettingsBackup.owns("zhuyin_symbols_up.q"))
+        val overrides = mapOf("up.ㄅ" to "★", "down.ㄅ" to "", "up.ㄤ" to "：")
+        ZhuyinSwipeSymbols.save(app, overrides)
+
+        val exported = KeySettingsBackup.encode(app)
+        val settings = JSONObject(exported.toString(Charsets.UTF_8)).getJSONObject("settings")
+        assertEquals("s", settings.getJSONObject("zhuyin_symbols_up.ㄅ").getString("t"))
+        assertEquals("★", settings.getJSONObject("zhuyin_symbols_up.ㄅ").getString("v"))
+        assertEquals("", settings.getJSONObject("zhuyin_symbols_down.ㄅ").getString("v"))
+
+        ZhuyinSwipeSymbols.save(app, mapOf("up.ㄅ" to "WRONG"))
+        KeySettingsBackup.apply(app, KeySettingsBackup.decode(exported))
+        assertEquals(overrides, ZhuyinSwipeSymbols.load(app))
+    }
+
     private fun restoreZipInJvm(bytes: ByteArray): Result<Unit> =
         BackupRestoreTransaction.restore(app.filesDir, BackupManager.preferenceStore(app), bytes)
 

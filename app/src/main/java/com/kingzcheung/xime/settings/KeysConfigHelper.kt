@@ -1086,6 +1086,8 @@ object KeysConfigHelper {
     private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
     /** 方案自带 / 外部导入合并键 section（乱序17键、17/18键等）各自的角标修改。 */
     private var symbolOverridesSection: Map<String, Map<String, String>> = emptyMap()
+    /** 注音（大千 41 键）上下滑符号覆盖，只作用于注音布局。 */
+    private var symbolOverridesZhuyin: Map<String, String> = emptyMap()
     /** 底排标点（逗号/句号）自定义，三个作用域各自一份；键形如 tap.comma/up.period，空串是显式关闭。 */
     private var bottomPunctuationZh: Map<String, String> = emptyMap()
     private var bottomPunctuationEn: Map<String, String> = emptyMap()
@@ -1120,6 +1122,7 @@ object KeysConfigHelper {
             symbolFollowsZh = CornerVariant.entries.associateWith {
                 QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it)) }
             symbolOverridesK14 = FourteenKeySymbols.load(context)
+            symbolOverridesZhuyin = ZhuyinSwipeSymbols.load(context)
             longPressBubbleZh = LongPressBubbleSymbols.load(context, false)
             longPressBubbleEn = LongPressBubbleSymbols.load(context, true)
             longPressBubbleDroppedZh = LongPressBubbleSymbols.loadDroppedActions(context, false)
@@ -2108,6 +2111,22 @@ object KeysConfigHelper {
         }
     }
 
+    internal fun zhuyinSymbolEditorValues(context: Context): Map<String, String> {
+        val overrides = ZhuyinSwipeSymbols.load(context)
+        val configured = _mergedGestureConfigs["zhuyin"].orEmpty()
+        return buildMap {
+            for (key in ZhuyinSwipeSymbols.keys) {
+                val gesture = ZhuyinSwipeSymbols.apply(key, configured[key], overrides)
+                val up = gesture?.swipeUp?.takeUnless { it.action == GestureAction.NONE }
+                    ?.let { it.value.ifEmpty { it.label } }.orEmpty()
+                val down = gesture?.swipeDown?.takeUnless { it.action == GestureAction.NONE }
+                    ?.let { it.value.ifEmpty { it.label } }.orEmpty()
+                put("up.$key", up)
+                put("down.$key", down)
+            }
+        }
+    }
+
     /** 方案自带或外部导入的扩展键盘 section（如乱序17键 qwerty_lxsq17、17键、18键）。 */
     data class ExtraSectionLayout(
         val section: String,
@@ -2355,6 +2374,10 @@ object KeysConfigHelper {
                 val symbols = MergedKeySymbols.apply(keys, owner, configured, overrides)
                 if (owner == normalized) symbols
                 else (config[normalized] ?: KeyGestureConfig()).copy(swipeUp = symbols?.swipeUp, swipeDown = symbols?.swipeDown)
+            }
+            LayoutKind.ZHUYIN -> {
+                if (englishKeyboard) config[normalized]
+                else ZhuyinSwipeSymbols.apply(key, config[normalized], symbolOverridesZhuyin)
             }
             else -> config[normalized]
         }

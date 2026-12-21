@@ -5887,3 +5887,21 @@ Ctrl 触发时直接输入的文字	Text entered directly on Ctrl trigger
 回车键	Enter key
 九键数字「{0}」	T9 digit "{0}"
 「{0}」键	"{0}" key
+# 注音角标编辑页签
+注音键盘对齐排列	Zhuyin keyboard aligned layout
+注音键位角标预览	Zhuyin key corner hint preview
+点选任意注音键可自定义上滑 / 下滑角标符号（留空可关闭该方向角标）	Tap any Zhuyin key to customize its swipe-up / swipe-down corner symbol (leave blank to turn that direction off)
+底排功能键与空格（对齐模式下 ㄦ 位于右侧）	Bottom-row function keys and Space (ㄦ is on the right in aligned mode)
+退格 / 回车	Backspace / Enter
+注音键「{0}」	Zhuyin key “{0}”
+自定义该键上滑与下滑输入的角标符号（修改后自动同步到备份）	Customize this key's swipe-up and swipe-down corner symbols (changes sync to backups)
+上方符号	Top symbol
+下方符号	Bottom symbol
+保存此键	Save this key
+恢复此键	Restore this key
+恢复全部	Restore all
+已保存「{0}」	Saved “{0}”
+已恢复此键默认	Restored this key to default
+已恢复全部注音默认角标	Restored all Zhuyin default corner hints
+注音角标符号	Zhuyin (Bopomofo) corner hints & swipe symbols
+注音 大千 角标 上滑 下滑 符号 自定义 ㄅㄆㄇ ㄦ	Zhuyin Dachen corner hints swipe up down symbols custom ㄅㄆㄇ ㄦ

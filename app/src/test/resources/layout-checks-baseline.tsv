@@ -32,7 +32,7 @@ settings/CyimeInputDefaults.kt	1	编码换算	14 键双拼依赖的方案
 settings/DoublePinyinScheme.kt	1	布局专属	乱序十七自带的键盘段
 settings/DoublePinyinSchemes.kt	1	编码换算	只有小鹤模板 26 键双拼的字母表含大写
 settings/InputProfileSelection.kt	2	设置页	语言换用的字母键盘
-settings/KeysConfigHelper.kt	16	编码换算+设置页	读键盘配置本身（键送什么、合并键组）；方案自带/导入的扩展合并键 section（乱序17键、17/18键等）的角标覆盖表与设置页列表要认出合并键、排除 14 键 section（12-21 新增 4 处）
+settings/KeysConfigHelper.kt	17	编码换算+设置页	读键盘配置本身（键送什么、合并键组）；方案自带/导入的扩展合并键 section（乱序17键、17/18键等）的角标覆盖表与设置页列表要认出合并键、排除 14 键 section（12-21 新增 4 处）；注音角标覆盖只作用于注音布局（12-21 新增 1 处）
 settings/LetterLayouts.kt	1	设置页	语言换用的字母键盘
 settings/PerformanceCosts.kt	1	设置页	耗时标注（九键纠错）
 settings/PersonalDictManager.kt	2	编码换算+待迁移	我的短语按键换码（九键、14 键；自建合并键另有副本）；17/18 键没有换码副本

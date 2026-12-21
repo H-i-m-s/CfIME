@@ -9,6 +9,7 @@ import java.util.zip.ZipEntry
  * com.kingzcheung.xime.speech.SherpaLibrary.loadLibrary(String)（参数和返回一样，只换类）：
  * 常量池末尾加一个类名和一个类常量，把这些方法引用的类指过去，别的字节不动。
  */
+object SpeechAarPatcher {
 fun redirectSherpaLoads(jar: ByteArray): ByteArray {
     val out = java.io.ByteArrayOutputStream()
     ZipInputStream(jar.inputStream()).use { input ->
@@ -73,6 +74,7 @@ fun redirectLoadLibrary(b: ByteArray): ByteArray {
     out.write(b, pos, b.size - pos)
     return out.toByteArray()
 }
+}
 
 // Match ASRInput's runtime. Static ORT avoids replacing the IME/handwriting runtime.
 // 文件名带 redirect：以前生成的 AAR（没改加载调用）不会被当成最新的直接沿用。
@@ -109,7 +111,7 @@ val prepareSpeechRuntime = tasks.register("prepareSpeechRuntime") {
                         // 轻量版不带 libsherpa-onnx-jni.so，用到语音时下载（speech/SherpaLibrary.kt）：
                         // sherpa 各个类自己 System.loadLibrary，这里把这些调用改成 SherpaLibrary.loadLibrary。
                         output.putNextEntry(ZipEntry(entry.name).apply { time = 0 })
-                        output.write(redirectSherpaLoads(input.readBytes())); output.closeEntry()
+                        output.write(SpeechAarPatcher.redirectSherpaLoads(input.readBytes())); output.closeEntry()
                     } else if (entry.name != "jni/x86/libonnxruntime.so") {
                         output.putNextEntry(ZipEntry(entry.name).apply { time = 0 })
                         input.copyTo(output); output.closeEntry()

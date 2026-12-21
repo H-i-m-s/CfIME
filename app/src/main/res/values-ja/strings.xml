@@ -49,13 +49,9 @@
     <string name="item_clipboard_summary">パネル表示、履歴、認証コードの自動コピー、PC との同期</string>
     <string name="item_extensions_title">拡張機能</string>
     <string name="item_extensions_summary">入力方式、モデル、プラグイン：ダウンロード、インストール済み、インポート</string>
-    <string name="item_backup_title">バックアップと復元</string>
-    <string name="item_backup_summary">設定をローカルファイルに書き出す、またはバックアップから復元します</string>
     <string name="item_performance_title">パフォーマンスと省電力</string>
     <string name="item_performance_summary">性能レベル、音声モデルのメモリ使用量</string>
     <string name="item_other_title">その他の設定</string>
-    <string name="item_other_summary">バックアップ、パフォーマンスと省電力</string>
-    <string name="item_other_summary_with_language">バックアップ、パフォーマンス、表示言語</string>
     <string name="item_about_title">CfIME について</string>
     <string name="item_about_summary">バージョン、開発者、連絡先</string>
     <string name="settings_app_language">表示言語 · Language</string>

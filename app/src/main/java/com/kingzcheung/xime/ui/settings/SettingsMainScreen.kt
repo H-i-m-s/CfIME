@@ -8,11 +8,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -330,22 +332,16 @@ fun SettingsMainContent(
                         onClick = onNavigateToDictionary,
                     ),
                     HomeModuleItem(
+                        icon = Icons.TwoTone.AutoAwesome,
+                        title = stringResource(R.string.item_prediction_title),
+                        subtitle = "联想、纠错与学习",
+                        onClick = onNavigateToSmartPrediction,
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.GraphicEq,
                         title = "语音输入",
                         subtitle = if (entryStatus.sttEnabled) "已启用听写" else "离线与在线",
                         onClick = onNavigateToSpeechToText,
-                    ),
-                    HomeModuleItem(
-                        icon = Icons.TwoTone.AutoAwesome,
-                        title = stringResource(R.string.item_prediction_title),
-                        subtitle = "联想、纠错与学习数据",
-                        onClick = onNavigateToSmartPrediction,
-                    ),
-                    HomeModuleItem(
-                        icon = Icons.TwoTone.CalendarMonth,
-                        title = "打字月报",
-                        subtitle = "月度回顾与分享长图",
-                        onClick = { onNavigateToRoute(SettingsRoutes.TypingMonthlyReport) },
                     ),
                     HomeModuleItem(
                         icon = Icons.TwoTone.Draw,
@@ -358,12 +354,6 @@ fun SettingsMainContent(
                         title = stringResource(R.string.item_clipboard_title),
                         subtitle = "面板与同步",
                         onClick = onNavigateToClipboard,
-                    ),
-                    HomeModuleItem(
-                        icon = Icons.TwoTone.Storage,
-                        title = "存储空间",
-                        subtitle = "空间占用与清理",
-                        onClick = { onNavigateToRoute(SettingsRoutes.StorageSpace) },
                     ),
                     HomeModuleItem(
                         icon = Icons.TwoTone.KeyboardAlt,
@@ -384,6 +374,18 @@ fun SettingsMainContent(
                         onClick = onNavigateToMarket,
                     ),
                     HomeModuleItem(
+                        icon = Icons.TwoTone.CalendarMonth,
+                        title = "打字月报",
+                        subtitle = "月度回顾与分享长图",
+                        onClick = { onNavigateToRoute(SettingsRoutes.TypingMonthlyReport) },
+                    ),
+                    HomeModuleItem(
+                        icon = Icons.TwoTone.Storage,
+                        title = "存储空间",
+                        subtitle = "空间占用与清理",
+                        onClick = { onNavigateToRoute(SettingsRoutes.StorageSpace) },
+                    ),
+                    HomeModuleItem(
                         icon = Icons.TwoTone.Backup,
                         title = "备份与配置包",
                         subtitle = "整机与分享",
@@ -398,7 +400,7 @@ fun SettingsMainContent(
                     HomeModuleItem(
                         icon = Icons.TwoTone.MoreHoriz,
                         title = stringResource(R.string.item_other_title),
-                        subtitle = "备份、性能与界面语言",
+                        subtitle = "性能与语言",
                         onClick = { onNavigateToRoute(SettingsRoutes.Other) },
                     ),
                     HomeModuleItem(
@@ -414,11 +416,13 @@ fun SettingsMainContent(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     modules.chunked(2).forEach { pair ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             pair.forEach { mod ->
-                                HomeModuleCard(item = mod, modifier = Modifier.weight(1f))
+                                HomeModuleCard(item = mod, modifier = Modifier.weight(1f).fillMaxHeight())
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -525,7 +529,7 @@ private fun HomeModuleCard(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (item.subtitleHighlightColor != null) FontWeight.Medium else FontWeight.Normal,
                     color = item.subtitleHighlightColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

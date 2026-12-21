@@ -49,13 +49,9 @@
     <string name="item_clipboard_summary">面板顯示、歷史記錄、驗證碼自動複製、與電腦同步</string>
     <string name="item_extensions_title">擴充</string>
     <string name="item_extensions_summary">輸入方案、模型和外掛：下載、已安裝、匯入</string>
-    <string name="item_backup_title">備份與還原</string>
-    <string name="item_backup_summary">把設定匯出為本機檔案，或從備份檔案還原</string>
     <string name="item_performance_title">效能與省電</string>
     <string name="item_performance_summary">檔位、語音模型佔用記憶體</string>
     <string name="item_other_title">其他設定</string>
-    <string name="item_other_summary">備份與還原、效能與省電</string>
-    <string name="item_other_summary_with_language">備份、效能與省電、介面語言</string>
     <string name="item_about_title">關於 CfIME</string>
     <string name="item_about_summary">版本資訊、開發者、聯絡方式</string>
     <string name="settings_app_language">介面語言 · Language</string>

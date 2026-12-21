@@ -49,13 +49,9 @@
     <string name="item_clipboard_summary">Panel display, history, auto-copy verification codes, sync with your PC</string>
     <string name="item_extensions_title">Extensions</string>
     <string name="item_extensions_summary">Input methods, models and plugins: download, installed, import</string>
-    <string name="item_backup_title">Backup and restore</string>
-    <string name="item_backup_summary">Export settings to a local file, or restore from a backup file</string>
     <string name="item_performance_title">Performance and battery</string>
     <string name="item_performance_summary">Performance level, voice model memory use</string>
     <string name="item_other_title">More settings</string>
-    <string name="item_other_summary">Backup, performance and battery</string>
-    <string name="item_other_summary_with_language">Backup, performance, language</string>
     <string name="item_about_title">About CfIME</string>
     <string name="item_about_summary">Version, developer, contact</string>
     <string name="settings_app_language">Language · 语言</string>

@@ -401,7 +401,7 @@ fun SymbolKeyboardLayout(
                         returnAfterPick = !returnAfterPick
                         SettingsPreferences.setSymbolReturnAfterPickEnabled(context, returnAfterPick)
                     },
-                    onPress = { if (onKeyPressDown != null) onKeyPressDown("mode_change") else onHapticFeedback?.invoke() },
+                    onPress = { if (onKeyPressDown != null) onKeyPressDown("symbol_lock") else onHapticFeedback?.invoke() },
                     backgroundColor = specialKeyBackgroundColor,
                     // 打开（选完返回）时图标淡一点，锁着是正常颜色。
                     iconColor = if (returnAfterPick) specialKeyTextColor.copy(alpha = 0.55f) else specialKeyTextColor,
@@ -532,7 +532,8 @@ fun SymbolKeyboardLayout(
                             name = category.name,
                             isSelected = index == pagerState.currentPage,
                             onClick = {
-                                onHapticFeedback?.invoke()
+                                // 分类栏在设置里叫「符号分类栏」（keyId `_symbol_category`），按下反馈按同一个键报，单键音效才对得上。
+                                if (onKeyPressDown != null) onKeyPressDown("_symbol_category") else onHapticFeedback?.invoke()
                                 scope.launch { pagerState.animateScrollToPage(index) }
                             },
                             // 长按进编辑卡（前移、后移、隐藏、恢复默认）。横向滚动时用宽容点击的位移容差跳过长按，与候选栏同一套判定。

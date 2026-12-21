@@ -2135,6 +2135,8 @@ internal fun PerKeySoundPanel(
             if (activePack != null) append("（所属方案：${activePack.name}）")
             append("。单键音效仅在全局音色为「自定义音效」时生效，切回内置音色时自动暂停；未设置的按键沿用默认通用按键音。")
             if (normKeyId == "enter") append("剪贴板点击上屏也会同步使用此处设置的回车音效。")
+            // 符号格（`_symbol_cell`）与 `!@#` 符号键归一到同一个 `symbol` 角色，面板上说明一下共用关系。
+            if (normKeyId == "symbol") append("符号格整体与「!@#」符号键共用这份符号音效，未单独设置音效的标点、符号键也沿用它。")
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

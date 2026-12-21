@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.settings.BuiltinLetterLayouts
 import com.kingzcheung.xime.settings.CornerVariant
 import com.kingzcheung.xime.settings.CustomKeyboardLayout
 import com.kingzcheung.xime.settings.CustomKeyboardLayouts
@@ -1011,6 +1012,17 @@ private fun QwertyLetterSwipeActionSection(
     }
 }
 
+/**
+ * 设置搜索跳到九键「单键音效」时要选中的目标：(功能分组, 单键 keyId)。
+ * 停在左栏符号（没有单键音效）时切到九键数字键；keyId 用裸数字，与 T9KeyboardLayout 按下时传给 onKeyPressDown 的键一致。
+ */
+internal fun t9SoundSearchTarget(selectedFn: String, selectedT9StyleId: String?, selectedT9Digit: String): Pair<String, String?> =
+    if (selectedT9StyleId == null && selectedFn == KeyFunctionTarget.SIDE_T9.name) {
+        KeyFunctionTarget.T9_GRID.name to selectedT9Digit
+    } else {
+        selectedFn to selectedT9StyleId
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun T9StudioTab(
@@ -1037,9 +1049,9 @@ internal fun T9StudioTab(
                 selectedFn = KeyFunctionTarget.LANGUAGE.name; selectedT9StyleId = "language"; t9SubTab = 0
             }
             "单键音效" in keys -> {
-                if (selectedT9StyleId == null && selectedFn == KeyFunctionTarget.SIDE_T9.name) {
-                    selectedT9StyleId = "t9_$selectedT9Digit"
-                }
+                val target = t9SoundSearchTarget(selectedFn, selectedT9StyleId, selectedT9Digit)
+                selectedFn = target.first
+                selectedT9StyleId = target.second
                 t9SubTab = 3
             }
             "拖到候选选词的距离" in keys || "滑动触发距离" in keys -> {
@@ -2412,6 +2424,15 @@ internal fun SectionLayoutStudioTab(
     }
 }
 
+/**
+ * 「自定义布局」页签能选的布局：用户保存的在前，内置字母排列（Colemak、Typewise 等）在后；
+ * 已保存过调整版的内置排列以保存的那份为准，不重复列出。
+ * 内置排列与用户布局共用 `SCOPE_CUSTOM` 这一份单键几何、皮肤与滑动动作作用域（运行时 KeyboardLayout 按 letterLayout != null 取它），
+ * 所以在这里选到哪个就能直接编辑哪个。
+ */
+internal fun customLayoutStudioChoices(saved: List<CustomKeyboardLayout>): List<CustomKeyboardLayout> =
+    saved + BuiltinLetterLayouts.all.filter { builtin -> saved.none { it.id == builtin.id } }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CustomLayoutStudioTab(
@@ -2422,7 +2443,8 @@ internal fun CustomLayoutStudioTab(
 ) {
     val scope = rememberCoroutineScope()
     val customStyle = rememberKeyCustomStyleConfig().withGeometryScope(KeyCustomStyleConfig.SCOPE_CUSTOM)
-    var layouts by remember { mutableStateOf(CustomKeyboardLayouts.load(context)) }
+    var savedLayouts by remember { mutableStateOf(CustomKeyboardLayouts.load(context)) }
+    val layouts = remember(savedLayouts) { customLayoutStudioChoices(savedLayouts) }
     var activeId by rememberSaveable { mutableStateOf(layouts.firstOrNull()?.id) }
     var draft by remember { mutableStateOf(layouts.firstOrNull { it.id == activeId } ?: layouts.firstOrNull()) }
     // 0: 排布与键宽 1: 符号与滑动动作 2: 尺寸与圆角 3: 单键皮肤 4: 单键音效
@@ -2493,7 +2515,7 @@ internal fun CustomLayoutStudioTab(
         }
         OutlinedButton(
             onClick = {
-                val created = CustomKeyboardLayout.fresh().copy(name = "自定义 ${layouts.size + 1}")
+                val created = CustomKeyboardLayout.fresh().copy(name = "自定义 ${savedLayouts.size + 1}")
                 draft = created
                 activeId = created.id
                 selectedKey = null
@@ -3013,7 +3035,7 @@ internal fun CustomLayoutStudioTab(
                     StudioSwitchRow("强调改位字母", "移位后的字母高亮显示", current.redMoved) {
                         draft = current.copy(redMoved = it)
                     }
-                    val isSavedLayout = layouts.any { it.id == current.id }
+                    val isSavedLayout = savedLayouts.any { it.id == current.id }
                     var confirmDeleteLayout by remember(current.id) { mutableStateOf(false) }
                     if (confirmDeleteLayout) {
                         AlertDialog(
@@ -3033,8 +3055,8 @@ internal fun CustomLayoutStudioTab(
                                                     CustomKeyboardLayouts.load(context)
                                                 }
                                             }.onSuccess { reloaded ->
-                                                layouts = reloaded
-                                                val next = reloaded.firstOrNull()
+                                                savedLayouts = reloaded
+                                                val next = customLayoutStudioChoices(reloaded).firstOrNull()
                                                 activeId = next?.id
                                                 draft = next
                                                 selectedKey = null
@@ -3068,7 +3090,7 @@ internal fun CustomLayoutStudioTab(
                                             CustomKeyboardLayouts.load(context)
                                         }
                                     }.onSuccess { reloaded ->
-                                        layouts = reloaded
+                                        savedLayouts = reloaded
                                         draft = reloaded.firstOrNull { it.id == current.id } ?: current
                                         msg = "已保存并生效"
                                     }.onFailure { msg = "保存失败：${it.message}" }
@@ -3088,7 +3110,8 @@ internal fun CustomLayoutStudioTab(
                             TextButton(
                                 enabled = !busy,
                                 onClick = {
-                                    val fallback = layouts.firstOrNull()
+                                    val fallback = customLayoutStudioChoices(savedLayouts).firstOrNull { it.id == current.id }
+                                        ?: layouts.firstOrNull()
                                     activeId = fallback?.id
                                     draft = fallback
                                     selectedKey = null

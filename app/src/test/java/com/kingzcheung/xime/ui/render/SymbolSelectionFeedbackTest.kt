@@ -76,4 +76,25 @@ class SymbolSelectionFeedbackTest {
         assertTrue(feedback.count { it == "delete" } >= actions.size)
         assertTrue("extra" !in feedback)
     }
+
+    /** 第 5 批第 20 条：锁定键与分类栏按下时报的键名与设置页存单键音效的 keyId 一致（都是归一后原样保留的键）。 */
+    @Test fun lockKeyAndCategoryStripReportTheKeysTheStudioPanelStores() {
+        com.kingzcheung.xime.ui.keyboard.AppFonts.initialize(rule.activity)
+        val feedback = mutableListOf<String>()
+        rule.setContent {
+            MaterialTheme {
+                SymbolKeyboardLayout(onSelect = {}, onBack = {}, onNumber = {},
+                    onKeyPressDown = { feedback += it }, onHapticFeedback = { feedback += "extra" },
+                    backgroundColor = Color.Black, textColor = Color.White, accentColor = Color.Blue,
+                    keyBgColor = Color.Gray, modifier = Modifier.size(360.dp, 260.dp))
+            }
+        }
+        rule.onNodeWithTag("symbol-lock", useUnmergedTree = true).performTouchInput { down(center); up() }
+        assertEquals(listOf("symbol_lock"), feedback)
+        feedback.clear()
+        rule.onNodeWithTag("symbol-category:recentSymbols", useUnmergedTree = true).performTouchInput { down(center); up() }
+        assertEquals(listOf("_symbol_category"), feedback)
+        assertEquals("symbol_lock", com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId("symbol_lock"))
+        assertEquals("_symbol_category", com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId("_symbol_category"))
+    }
 }

@@ -183,6 +183,8 @@ object CustomKeySoundManager {
     /**
      * 将按键事件名、按钮标签或工作室 keyId 统一规范化为稳定的单键音效 keyId，
      * 保证在工作室「单键音效」里配置的键位与实盘敲击 `onKeyPressDown` 一一命中。
+     * 具体标点/符号（? ！ ℃ 等）没有别名时按码位生成 `sym_<hex>`（见 [symbolSoundKey]）；
+     * 符号页的「符号格」（`_symbol_cell`）按整体归到 `symbol` 角色，与 `!@#` 符号键、符号格按下时查同一个键。
      */
     fun normalizeSoundKeyId(rawKey: String?): String {
         val trimmed = rawKey?.trim().orEmpty()
@@ -195,7 +197,7 @@ object CustomKeySoundManager {
             ",", "，" -> "comma"
             ".", "。" -> "period"
             "@" -> "at"
-            "!@#", "符号", "mode_change" -> "symbol"
+            "!@#", "符号", "mode_change", "_symbol_cell", "符号格" -> "symbol"
             "123", "数字" -> "number"
             "ime_switch", "lang", "中/英", "中英", "语言", "切换语言" -> "language"
             "clear", "重输" -> "reset"
@@ -212,11 +214,39 @@ object CustomKeySoundManager {
                 if (lower.length in 1..24 && lower.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' || it == ';' }) {
                     lower
                 } else {
-                    lower.replace(Regex("[^a-z0-9_;-]"), "").take(24)
+                    symbolSoundKey(trimmed) ?: lower.replace(Regex("[^a-z0-9_;-]"), "").take(24)
                 }
             }
         }
     }
+
+    /**
+     * 标点/符号类按键的规范键：每个码位都不是字母、数字、空白或控制符（? ！ ℃ × → （） …… 等）时，
+     * 按码位拼成 `sym_<hex>[_<hex>...]`，保证非空且稳定；超过四个码位不认（键名限 24 字符）。
+     * 汉字、假名在 Unicode 里是字母，不会落到这里。
+     */
+    private fun symbolSoundKey(raw: String): String? {
+        val codePoints = ArrayList<Int>(4)
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            if (Character.isLetterOrDigit(cp) || Character.isWhitespace(cp) || Character.isISOControl(cp)) return null
+            if (codePoints.size == 4) return null
+            codePoints += cp
+            i += Character.charCount(cp)
+        }
+        if (codePoints.isEmpty()) return null
+        return codePoints.joinToString("_", prefix = "sym_") { Integer.toHexString(it) }
+    }
+
+    /** 符号字符归一出的命名键（`*` 在符号页和笔画通配键共用 `stroke_star`）。 */
+    private val SYMBOL_ROLE_FALLBACK_KEYS = setOf("comma", "period", "at", "stroke_star")
+
+    /**
+     * 是否为符号类按键的规范键：`sym_*`，以及由标点字符归一来的 `comma`、`period`、`at`、`stroke_star`。
+     * 这类键没单独设音效时按 `symbol` 角色播放：符号格整体设的音效对每个标点都生效，具体标点设了就用具体那条。
+     */
+    fun isSymbolSoundKey(normKey: String): Boolean = normKey.startsWith("sym_") || normKey in SYMBOL_ROLE_FALLBACK_KEYS
 
     internal fun defaultPackNameFromZip(displayName: String?): String {
         val base = displayName?.substringAfterLast('/')?.substringAfterLast('\\')
@@ -590,6 +620,7 @@ object CustomKeySoundManager {
         val (storedFileName, storedFile, durationMs) = writeValidatedDedupAudio(dir, displayName, bytes, validatedExt)
 
         val updatedKeys = JSONObject(latestState.packs[packIdx].keySounds.toString())
+        updatedKeys.removeNormalizedKeySounds(normKey)
         updatedKeys.put(
             normKey,
             JSONObject().apply {
@@ -630,6 +661,7 @@ object CustomKeySoundManager {
         for (raw in keyIds) {
             val norm = normalizeSoundKeyId(raw)
             if (norm.isEmpty()) continue
+            updatedKeys.removeNormalizedKeySounds(norm)
             updatedKeys.put(
                 norm,
                 JSONObject().apply {
@@ -659,10 +691,9 @@ object CustomKeySoundManager {
         val updatedKeys = JSONObject(state.packs[idx].keySounds.toString())
         val updatedSlots = JSONObject(state.packs[idx].slots.toString())
         val legacySlotKey = CustomKeySoundSlot.fromKey(norm)?.takeIf { it != CustomKeySoundSlot.STANDARD }?.key
-        val removedKey = updatedKeys.has(norm)
+        val removedKey = updatedKeys.removeNormalizedKeySounds(norm) > 0
         val removedLegacy = legacySlotKey != null && updatedSlots.has(legacySlotKey)
         if (!removedKey && !removedLegacy) return
-        if (removedKey) updatedKeys.remove(norm)
         if (removedLegacy && legacySlotKey != null) updatedSlots.remove(legacySlotKey)
         val updatedRecord = state.packs[idx].copy(slots = updatedSlots, keySounds = updatedKeys)
         val nextPacks = state.packs.toMutableList()
@@ -1188,9 +1219,12 @@ object CustomKeySoundManager {
             val fileName = sanitizeAudioLeafName(obj.optString("file")) ?: continue
             val file = resolveSafeAudioFile(dir, fileName) ?: continue
             if (!file.isFile || file.length() <= 0L) continue
+            // 存储里可能还留着旧写法的键名（如 `_symbol_cell`）：一律按规范键返回，面板与播放查的是同一个键。
+            val normKey = normalizeSoundKeyId(keyId)
+            if (normKey.isEmpty()) continue
             val displayName = obj.optString("name").ifBlank { fileName }
             val durationMs = if (obj.has("dur")) obj.optLong("dur").takeIf { it > 0L } else null
-            result[keyId] = CustomKeySoundEntry(
+            result[normKey] = CustomKeySoundEntry(
                 fileName = fileName,
                 displayName = displayName,
                 sizeBytes = file.length(),
@@ -1198,6 +1232,13 @@ object CustomKeySoundManager {
             )
         }
         return result
+    }
+
+    /** 删掉 JSON 里所有归一后等于 [normKey] 的键名（含旧写法），返回删掉的条数。 */
+    private fun JSONObject.removeNormalizedKeySounds(normKey: String): Int {
+        val stale = keys().asSequence().filter { normalizeSoundKeyId(it) == normKey }.toList()
+        stale.forEach { remove(it) }
+        return stale.size
     }
 
     private fun readOrMigrateState(context: Context): StoredPacksState {

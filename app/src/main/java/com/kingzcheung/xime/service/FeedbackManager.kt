@@ -126,7 +126,9 @@ class FeedbackManager(private val context: Context) {
 
         /**
          * 按键音色：default（原有）、mahjong（显示名「Rain75 紫薇轴」，用户实录）或 custom（用户自定义导入音频）。
-         * 只影响普通键、空格、回车、删除。未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或自定义时优先使用。
+         * 只影响普通键、空格、回车、删除。未选音色时软键盘和实体键盘都用 Rain75；
+         * 「经典音色」只作用于屏幕键盘（见 docs/usage.md「可给屏幕键盘选择经典音色」），实体键盘始终用 Rain75，
+         * 只有「自定义音效」对两种键盘都生效。
          */
         fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String = when {
             stored == com.kingzcheung.xime.settings.CustomKeySoundManager.STYLE_CUSTOM ->
@@ -140,6 +142,8 @@ class FeedbackManager(private val context: Context) {
          * - 内置音色（Rain75 紫薇轴 / 经典音色）：纯粹播放内置音色，不被自定义方案包中的单键音效拦截；
          * - 自定义音效（STYLE_CUSTOM）：优先单键独立音效 custom_key:<normKey>，其次功能角色单键音效
          *   custom_key:<keyType>（使剪贴板上屏的 "enter" 与实体键回车/空格/删除自动同步工作室单键音效），
+         *   符号类按键（`sym_*`、`comma`、`period`、`at`、`stroke_star`）没单独设音效时再回退到 `symbol` 角色音
+         *   （符号页「符号格」整体与 `!@#` 符号键共用这一条），
          *   再回退旧槽位 custom:<keyType> -> 全局默认 custom:standard -> 内置兜底。
          */
         internal fun selectSoundId(
@@ -154,6 +158,7 @@ class FeedbackManager(private val context: Context) {
             val perKeySoundId = normKey?.takeIf { it.isNotEmpty() }?.let { k ->
                 soundIds["custom_key:$k"]
                     ?: if (k.length == 1 && k[0] in '0'..'9') soundIds["custom_key:numrow_$k"] else null
+                    ?: if (com.kingzcheung.xime.settings.CustomKeySoundManager.isSymbolSoundKey(k)) soundIds["custom_key:symbol"] else null
             }
             val roleKeySoundId = if (keyType == "enter" || keyType == "space" || keyType == "delete") {
                 soundIds["custom_key:$keyType"]

@@ -59,7 +59,8 @@ internal fun KeyboardModeKey(
         holdMillis = LocalKeyboardInputPreferences.current.symbolKeyHoldMs,
         onOpenSymbols = { onKeyPress(target.action) },
         onShortcut = onCtrlShortcut,
-        onPressDown = { onKeyPressDown?.invoke("mode_change") },
+        // 按下反馈按这个模式键实际代表的动作（!@# / 123 / 返回）报，单键音效才与设置面板的 keyId 对得上。
+        onPressDown = { onKeyPressDown?.invoke(target.action) },
         backgroundColor = backgroundColor,
         textColor = textColor,
         modifier = modifier.testTag("mode-slot-$slot"),
@@ -72,7 +73,7 @@ internal fun KeyboardModeKey(
         text = resolvedLabel,
         fontSize = 16.sp,
         onClick = { onKeyPress(target.action) },
-        onPress = { onKeyPressDown?.invoke("mode_change") },
+        onPress = { onKeyPressDown?.invoke(target.action) },
         backgroundColor = backgroundColor,
         textColor = textColor,
         modifier = modifier.testTag("mode-slot-$slot").semantics { if (target.action == "abc") contentDescription = "返回键盘" },

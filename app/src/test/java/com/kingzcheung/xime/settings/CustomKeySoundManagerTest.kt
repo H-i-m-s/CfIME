@@ -133,6 +133,40 @@ class CustomKeySoundManagerTest {
     }
 
     @Test
+    fun normalizeSoundKeyIdGivesPunctuationAndSymbolCellsLegalKeys() {
+        // 常见标点不再归一成空串：按码位生成稳定的 sym_<hex> 键。
+        assertEquals("sym_3f", CustomKeySoundManager.normalizeSoundKeyId("?"))
+        assertEquals("sym_21", CustomKeySoundManager.normalizeSoundKeyId("!"))
+        assertEquals("sym_ff1f", CustomKeySoundManager.normalizeSoundKeyId("？"))
+        assertEquals("sym_ff01", CustomKeySoundManager.normalizeSoundKeyId("！"))
+        assertEquals("sym_2103", CustomKeySoundManager.normalizeSoundKeyId("℃"))
+        assertEquals("sym_ff08_ff09", CustomKeySoundManager.normalizeSoundKeyId("（）"))
+        // 汉字是字母，不当符号键。
+        assertEquals("", CustomKeySoundManager.normalizeSoundKeyId("好"))
+        // 符号页面板的伪键与按下时传入的键归一后相遇：符号格整体归到 symbol 角色，分类栏/锁定键保留自己的键。
+        assertEquals("symbol", CustomKeySoundManager.normalizeSoundKeyId("_symbol_cell"))
+        assertEquals("symbol", CustomKeySoundManager.normalizeSoundKeyId("!@#"))
+        assertEquals("symbol", CustomKeySoundManager.normalizeSoundKeyId("mode_change"))
+        assertEquals("_symbol_category", CustomKeySoundManager.normalizeSoundKeyId("_symbol_category"))
+        assertEquals("symbol_lock", CustomKeySoundManager.normalizeSoundKeyId("symbol_lock"))
+        // 符号页模式键按下时传的动作与面板 keyId 对得上：返回键 = back，数字键 = number。
+        assertEquals("back", CustomKeySoundManager.normalizeSoundKeyId("abc"))
+        assertEquals("number", CustomKeySoundManager.normalizeSoundKeyId("number"))
+        assertEquals("at", CustomKeySoundManager.normalizeSoundKeyId("@"))
+        assertEquals("stroke_star", CustomKeySoundManager.normalizeSoundKeyId("*"))
+    }
+
+    @Test
+    fun symbolSoundKeysFallBackToSymbolRole() {
+        for (key in listOf("sym_3f", "sym_ff01", "comma", "period", "at", "stroke_star")) {
+            assertTrue(key, CustomKeySoundManager.isSymbolSoundKey(key))
+        }
+        for (key in listOf("a", "2", "delete", "enter", "space", "back", "number", "symbol", "_symbol_category", "symbol_lock")) {
+            assertFalse(key, CustomKeySoundManager.isSymbolSoundKey(key))
+        }
+    }
+
+    @Test
     fun buildPackZipBytesAndReadZipPackageContentsRoundTripManifestAndDedupAudio() {
         val tempRoot = java.nio.file.Files.createTempDirectory("cjime_sound_pkg_test_").toFile()
         try {

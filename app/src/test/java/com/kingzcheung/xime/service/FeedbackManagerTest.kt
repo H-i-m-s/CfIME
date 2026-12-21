@@ -101,6 +101,8 @@ class FeedbackManagerTest {
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle(null, hardware = true))
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle(null, hardware = false))
         org.junit.Assert.assertEquals("default", FeedbackManager.resolveKeySoundStyle("default", hardware = false))
+        // 「经典音色」只给屏幕键盘选（docs/usage.md），实体键盘选它仍用 Rain75。
+        org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle("default", hardware = true))
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle("mahjong", hardware = false))
         org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = false))
         org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = true))
@@ -332,6 +334,31 @@ class FeedbackManagerTest {
         val standardOnly = withoutPerKeyEnter - "custom:enter"
         org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "enter", null))
         org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(standardOnly, "custom", "standard", "toolbar"))
+    }
+
+    @Test fun `symbol keys hit their own sound then fall back to the symbol role`() {
+        val ids = mapOf(
+            "custom:standard" to 21,
+            "custom_key:symbol" to 41,
+            "custom_key:sym_ff1f" to 42,
+            "custom_key:comma" to 43,
+        )
+        fun norm(raw: String) = com.kingzcheung.xime.settings.CustomKeySoundManager.normalizeSoundKeyId(raw)
+        // 具体符号键（？）设了音效就用它。
+        org.junit.Assert.assertEquals(42, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("？")))
+        // 没单独设音效的符号键（！）回退到符号格/符号键的 symbol 角色音。
+        org.junit.Assert.assertEquals(41, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("！")))
+        // 具体标点（，）设了用自己那条，没设则回退 symbol 角色。
+        org.junit.Assert.assertEquals(43, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("，")))
+        org.junit.Assert.assertEquals(41, FeedbackManager.selectSoundId(ids - "custom_key:comma", "custom", "standard", norm("，")))
+        // 符号格整体（_symbol_cell）与 !@# 符号键归到同一个键，按下符号键就命中。
+        org.junit.Assert.assertEquals(41, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("_symbol_cell")))
+        org.junit.Assert.assertEquals(41, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("!@#")))
+        // 普通键不受符号回退影响。
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("a")))
+        org.junit.Assert.assertEquals(21, FeedbackManager.selectSoundId(ids, "custom", "standard", norm("2")))
+        // 内置音色不被单键音效拦截，符号键也一样。
+        org.junit.Assert.assertEquals(1, FeedbackManager.selectSoundId(ids + ("standard" to 1), "default", "standard", norm("？")))
     }
 
     // 以下两条只测抽出来的纯函数：JVM 上不真发振动，也不 mock Vibrator 去数调用次数。

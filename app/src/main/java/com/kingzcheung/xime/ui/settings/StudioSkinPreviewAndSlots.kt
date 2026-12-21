@@ -89,8 +89,7 @@ import java.util.Locale
 
 /**
  * 皮肤包的导入前预览、本地皮肤保存位卡片（摘自 Cj ui/settings/StudioSkinPreviewAndSlots.kt，全文件）。
- *
- * 与 Cj 的差异：Cf 没有深色独立背景图（customBgDarkFile / customBgDarkSeparate），预览只用皮肤包里的主背景图；
+ * 深色预览时若包内启用了深色独立背景图且带图，则取深色图，否则沿用主背景图；
  * 深浅共用皮肤集时遮罩仍按生效的那一套取 light / dark。
  */
 @Composable
@@ -131,7 +130,10 @@ internal fun SkinPackageVisualPreviewCard(
     val candSelectedTextColor = palette.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
 
     val effectiveDark = preview.style.effectiveSkinDark(previewDark)
-    val bgFile = preview.appearance?.customBgLightFile
+    val bgFile = preview.appearance?.let { app ->
+        if (effectiveDark && app.customBgDarkSeparate == true) app.customBgDarkFile ?: app.customBgLightFile
+        else app.customBgLightFile
+    }
     val bgImg = rememberStagedSkinBitmap(preview.stagingDir, bgFile)
     val bgVeil = preview.appearance?.let { app ->
         (if (effectiveDark) app.customBgVeilDark else app.customBgVeilLight)?.coerceIn(0f, 0.9f)

@@ -33,9 +33,17 @@ class CustomImageThemeTest {
         return file
     }
 
+    private fun darkFile(name: String = "custom-keyboard-bg-dark-1.jpg"): File {
+        val file = File(SchemaManager.getRimeDir(context), "themes/$name")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(byteArrayOf(2))
+        return file
+    }
+
     @After fun clear() {
         SettingsPreferences.getPrefsPublic(context).edit()
             .remove("custom_theme_image_src").remove("custom_theme_image_base")
+            .remove("custom_theme_image_src_dark").remove("custom_theme_image_dark_separate")
             .remove("custom_theme_image_placement")
             .remove("custom_theme_image_veil_light").remove("custom_theme_image_veil_dark")
             .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDES).commit()
@@ -189,5 +197,114 @@ class CustomImageThemeTest {
     @Test fun iosGradientCannotSitUnderTheImage() {
         assertFalse(CustomImageTheme.canUnderlay(themes.first { it.id == TransparentGlassTheme.ID }))
         assertTrue(CustomImageTheme.canUnderlay(themes.first { it.id == SoftBlueTheme.ID }))
+    }
+
+    @Test fun darkSeparateImageIsBuiltOnlyWhenEnabled() {
+        val main = choose("mint_green")
+        val dark = darkFile()
+        CustomImageTheme.commitDark(context, "themes/${dark.name}")
+        CustomImageTheme.setDarkSeparateEnabled(context, false)
+        val shared = CustomImageTheme.build(context, themes)!!.keyboardBackground!!
+        assertEquals("themes/${main.name}", shared.src)
+        assertNull(shared.srcDark)
+        assertEquals(main, CustomImageTheme.activeDisplayFile(context, true))
+
+        CustomImageTheme.setDarkSeparateEnabled(context, true)
+        val separate = CustomImageTheme.build(context, themes)!!.keyboardBackground!!
+        assertEquals("themes/${main.name}", separate.src)
+        assertEquals("themes/${dark.name}", separate.srcDark)
+        assertEquals(dark, CustomImageTheme.activeDisplayFile(context, true))
+        assertEquals(main, CustomImageTheme.activeDisplayFile(context, false))
+    }
+
+    @Test fun commitKeepsTheDarkImageWhileCommitDarkClearsOldDarkImages() {
+        val main = choose("mint_green")
+        val dark1 = darkFile("custom-keyboard-bg-dark-1.jpg")
+        CustomImageTheme.commitDark(context, "themes/${dark1.name}")
+        val dark2 = darkFile("custom-keyboard-bg-dark-2.jpg")
+        CustomImageTheme.commitDark(context, "themes/${dark2.name}")
+        assertFalse(dark1.exists())
+        assertTrue(dark2.exists())
+
+        val freshMain = File(main.parentFile, "custom-keyboard-bg-2.jpg").apply { writeBytes(byteArrayOf(3)) }
+        CustomImageTheme.commit(context, "themes/${freshMain.name}", "mint_green", ThemeImagePlacement.DEFAULT)
+        assertFalse(main.exists())
+        assertTrue(freshMain.exists())
+        assertTrue(dark2.exists())
+        assertEquals("themes/${dark2.name}", CustomImageTheme.darkImageSource(context))
+        assertTrue(CustomImageTheme.isDarkSeparateEnabled(context))
+    }
+
+    @Test fun discardClearAndDeleteHandleTheDarkImage() {
+        val main = choose("mint_green")
+        val dark = darkFile()
+        CustomImageTheme.commitDark(context, "themes/${dark.name}")
+        val picked = darkFile("custom-keyboard-bg-dark-3.jpg")
+        CustomImageTheme.discard(context, "themes/${picked.name}")
+        assertFalse(picked.exists())
+        CustomImageTheme.discard(context, "themes/${dark.name}")
+        assertTrue(dark.exists())
+
+        CustomImageTheme.clearDarkImage(context)
+        assertFalse(dark.exists())
+        assertNull(CustomImageTheme.darkImageSource(context))
+        assertTrue(CustomImageTheme.isDarkSeparateEnabled(context))
+
+        val dark2 = darkFile("custom-keyboard-bg-dark-4.jpg")
+        CustomImageTheme.commitDark(context, "themes/${dark2.name}")
+        assertEquals("mint_green", CustomImageTheme.delete(context))
+        assertFalse(main.exists())
+        assertFalse(dark2.exists())
+        assertNull(CustomImageTheme.darkImageSource(context))
+        assertFalse(CustomImageTheme.isDarkSeparateEnabled(context))
+        assertNull(SettingsPreferences.getPrefsPublic(context).getString("custom_theme_image_src_dark", null))
+    }
+
+    @Test fun rollbackSnapshotRestoresTheDarkImageAndKeys() {
+        val main = choose("mint_green")
+        val dark = darkFile()
+        CustomImageTheme.commitDark(context, "themes/${dark.name}")
+        val snapshot = CustomImageTheme.captureRollbackSnapshot(context)
+        try {
+            val freshMain = File(main.parentFile, "custom-keyboard-bg-9.jpg").apply { writeBytes(byteArrayOf(9)) }
+            CustomImageTheme.commit(context, "themes/${freshMain.name}", "mint_green", ThemeImagePlacement.DEFAULT)
+            CustomImageTheme.clearDarkImage(context)
+            assertNull(CustomImageTheme.darkImageSource(context))
+            assertFalse(dark.exists())
+
+            CustomImageTheme.restoreRollbackSnapshot(context, snapshot)
+            assertEquals("themes/${main.name}", CustomImageTheme.imageSource(context))
+            assertEquals("themes/${dark.name}", CustomImageTheme.darkImageSource(context))
+            assertTrue(CustomImageTheme.isDarkSeparateEnabled(context))
+            assertTrue("原主图与深色图都恢复", main.exists() && dark.exists())
+            assertFalse("本次新增的主图被清理", freshMain.exists())
+        } finally {
+            snapshot.cleanup()
+        }
+    }
+
+    @Test fun restoreFromPackageHandlesDarkFieldsAndPreservesLocalDarkForOldPackages() {
+        val main = choose("mint_green")
+        val oldDark = darkFile("custom-keyboard-bg-dark-1.jpg")
+        CustomImageTheme.commitDark(context, "themes/${oldDark.name}")
+
+        val pkgMain = File(main.parentFile, "custom-keyboard-bg-pkg-main.jpg").apply { writeBytes(byteArrayOf(4)) }
+        assertTrue(CustomImageTheme.restoreFromPackage(context, pkgMain, null, false, null, null, null, null, preserveLocalDark = true))
+        assertEquals("themes/${oldDark.name}", CustomImageTheme.darkImageSource(context))
+        assertTrue(CustomImageTheme.isDarkSeparateEnabled(context))
+        assertTrue(oldDark.exists())
+
+        val pkgMain2 = File(main.parentFile, "custom-keyboard-bg-pkg-main2.jpg").apply { writeBytes(byteArrayOf(5)) }
+        val pkgDark = File(main.parentFile, "custom-keyboard-bg-dark-pkg.jpg").apply { writeBytes(byteArrayOf(6)) }
+        assertTrue(CustomImageTheme.restoreFromPackage(context, pkgMain2, pkgDark, true, null, null, null, null))
+        val newDark = CustomImageTheme.darkImageSource(context)!!
+        assertTrue(newDark.startsWith("themes/custom-keyboard-bg-dark-"))
+        assertTrue(CustomImageTheme.isDarkSeparateEnabled(context))
+        assertTrue(CustomImageTheme.resolveFile(context, newDark)!!.isFile)
+
+        val pkgMain3 = File(main.parentFile, "custom-keyboard-bg-pkg-main3.jpg").apply { writeBytes(byteArrayOf(7)) }
+        assertTrue(CustomImageTheme.restoreFromPackage(context, pkgMain3, null, false, null, null, null, null, preserveLocalDark = false))
+        assertNull(CustomImageTheme.darkImageSource(context))
+        assertFalse(CustomImageTheme.isDarkSeparateEnabled(context))
     }
 }

@@ -15,6 +15,7 @@ import java.io.File
  *
  * 配色沿用选图时正在用的主题，图片上压一层该主题的底色（与大漠流金同一做法），
  * 按键、候选字与原主题的对比度相近；深浅色、玻璃都按原主题走。
+ * 深色模式可选单独使用另一张图，与主图共用摆放；浅深共用皮肤时不启用独立深色图。
  * 普通图片转成 JPEG，GIF 保留原始帧，存在 rime/themes/，备份恢复一并带上；换图用新文件名，键盘按文件名重新解码。
  * 选图后先进调整页（拖动、缩放、吸附边缘），确认才存；摆放存成与键盘尺寸无关的 [ThemeImagePlacement]。
  */
@@ -22,11 +23,15 @@ object CustomImageTheme {
     const val ID = "custom_image"
     private const val NAME = "我的图片"
     private const val KEY_SRC = "custom_theme_image_src"
+    private const val KEY_SRC_DARK = "custom_theme_image_src_dark"
+    private const val KEY_DARK_SEPARATE = "custom_theme_image_dark_separate"
     private const val KEY_BASE = "custom_theme_image_base"
     private const val KEY_PLACEMENT = "custom_theme_image_placement"
     // 最多 1 张主图 + 8 张轮播，备份整体上限为 256 MiB。
     private const val MAX_GIF_BYTES = 24 * 1024 * 1024
     private const val FILE_PREFIX = "custom-keyboard-bg-"
+    /** 深色模式专用图：同一前缀，换主图或轮播时不误删。 */
+    private const val DARK_PREFIX = FILE_PREFIX + "dark-"
     /** 动态背景的轮播图片：同一前缀（[isCustomImage] 照样认、删除图片时一起删），换主图时留着。 */
     private const val SLIDE_PREFIX = FILE_PREFIX + "slide-"
     /**
@@ -62,6 +67,20 @@ object CustomImageTheme {
         return src.takeIf { File(themesDir(context), src.removePrefix("themes/")).isFile }
     }
 
+    /** 是否开启「深色模式单独使用另一张背景图」（默认关，浅/深共用主图）。 */
+    fun isDarkSeparateEnabled(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_DARK_SEPARATE, false)
+
+    fun setDarkSeparateEnabled(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(KEY_DARK_SEPARATE, enabled).apply()
+    }
+
+    /** 已存的深色专用背景图（themes/…），未单独设置时为 null。 */
+    fun darkImageSource(context: Context): String? {
+        val src = SettingsPreferences.getPrefsPublic(context).getString(KEY_SRC_DARK, null) ?: return null
+        return src.takeIf { File(themesDir(context), src.removePrefix("themes/")).isFile }
+    }
+
     /** 将 `themes/...` 相对路径解析为本地真实文件（Cj CustomImageTheme 71–77）。 */
     fun resolveFile(context: Context, src: String?): File? {
         val clean = src?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -71,12 +90,18 @@ object CustomImageTheme {
     }
 
     /**
-     * 当前实际生效的自定义背景图文件（仅当主题已启用「我的图片」时返回；供皮肤预览绘底图，Cj 92–98）。
-     * Cf 没有「深色模式单独用另一张背景图」，深浅共用皮肤只影响遮罩，图片始终是主图。
+     * 当前实际生效的自定义背景图文件（仅当主题已启用「我的图片」时返回；供皮肤预览绘底图）。
+     * 开启「深色模式单独使用另一张图」且当前按深色生效时取深色专用图，未设置则沿用主图。
      */
     fun activeDisplayFile(context: Context, isDark: Boolean): File? {
         if (SettingsPreferences.getKeyboardTheme(context) != ID) return null
-        return resolveFile(context, imageSource(context))
+        val effectiveDark = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context).effectiveSkinDark(isDark)
+        val src = if (effectiveDark && isDarkSeparateEnabled(context)) {
+            darkImageSource(context) ?: imageSource(context)
+        } else {
+            imageSource(context)
+        }
+        return resolveFile(context, src)
     }
 
     /**
@@ -131,13 +156,23 @@ object CustomImageTheme {
         val baseId = SettingsPreferences.getPrefsPublic(context).getString(KEY_BASE, null)
         val base = resolveBase(themes, baseId) ?: return null
         baseThemeId = base.id
-        return scheme(base, src, placement(context), veil(context, false), veil(context, true))
+        val style = com.kingzcheung.xime.settings.KeyCustomStyleStore.load(context)
+        val darkSrcRaw = if (isDarkSeparateEnabled(context)) darkImageSource(context) else null
+        val veilLight = veil(context, false)
+        val veilDark = veil(context, true)
+        return if (style.shareLightDarkSkin) {
+            val sharedSrc = if (style.sharedSkinBaseDark) darkSrcRaw ?: src else src
+            val sharedVeil = if (style.sharedSkinBaseDark) veilDark else veilLight
+            scheme(base, sharedSrc, sharedSrc, placement(context), sharedVeil, sharedVeil)
+        } else {
+            scheme(base, src, darkSrcRaw, placement(context), veilLight, veilDark)
+        }
     }
 
     /** 调整页预览用：[baseId] 的配色加上还没存的 [src] 与 [placement]，遮罩用已存的 [veilLight]/[veilDark]。 */
     internal fun preview(themes: List<KeyboardColorScheme>, baseId: String, src: String, placement: ThemeImagePlacement,
         veilLight: Float = OVERLAY_ALPHA, veilDark: Float = OVERLAY_ALPHA) =
-        resolveBase(themes, baseId)?.let { scheme(it, src, placement, veilLight, veilDark) }
+        resolveBase(themes, baseId)?.let { scheme(it, src, null, placement, veilLight, veilDark) }
 
     /**
      * 调整页预览取键色、字色用的主题 id：预览主题还没存进主题表，按 [ID] 取色会落到全局默认色；
@@ -149,7 +184,7 @@ object CustomImageTheme {
     private fun resolveBase(themes: List<KeyboardColorScheme>, baseId: String?) =
         themes.firstOrNull { it.id == baseId && usableBase(it) } ?: themes.firstOrNull { it.id == SoftBlueTheme.ID }
 
-    private fun scheme(base: KeyboardColorScheme, src: String, placement: ThemeImagePlacement,
+    private fun scheme(base: KeyboardColorScheme, src: String, srcDark: String?, placement: ThemeImagePlacement,
         veilLight: Float, veilDark: Float): KeyboardColorScheme {
         fun Color.rgb() = (toArgb() and 0xFFFFFF).toLong()
         return base.copy(
@@ -157,7 +192,7 @@ object CustomImageTheme {
             // 莫奈取色做底时，「我的图片」本身只是这一刻壁纸色的快照：不能再被当成动态主题按壁纸整体重建
             // （那样会丢掉图片），但取色规则仍按完整主题走。
             isDynamic = false, useThemeColors = base.useThemeColors || base.isDynamic,
-            keyboardBackground = BackgroundConfig(type = "image", src = src, fit = placement.fit,
+            keyboardBackground = BackgroundConfig(type = "image", src = src, srcDark = srcDark, fit = placement.fit,
                 zoom = placement.zoom, alignX = placement.alignX, alignY = placement.alignY,
                 overlayAlpha = veilLight, overlayAlphaDark = veilDark,
                 overlayColor = base.keyboardBgLight.rgb(), overlayColorDark = base.keyboardBgDark.rgb()),
@@ -171,6 +206,9 @@ object CustomImageTheme {
      * 在 IO 线程调用；读不出图片时抛异常，原来的图片和设置不变。
      */
     fun importImage(context: Context, uri: Uri): String = importAs(context, uri, FILE_PREFIX)
+
+    /** 导入深色模式专用背景图（与主图独立存储，支持静态图或 GIF）。在 IO 线程调用。 */
+    fun importDarkImage(context: Context, uri: Uri): String = importAs(context, uri, DARK_PREFIX)
 
     private fun importAs(context: Context, uri: Uri, prefix: String): String {
         val dir = themesDir(context).apply { mkdirs() }
@@ -224,14 +262,35 @@ object CustomImageTheme {
         return "themes/$name"
     }
 
-    /** 启用 [src] 和它的摆放，记下沿用的主题，删掉其他旧图。在 IO 线程调用。 */
+    /** 启用 [src] 和它的摆放，记下沿用的主题，删掉其他旧主图（保留轮播与深色专用图）。在 IO 线程调用。 */
     internal fun commit(context: Context, src: String, baseThemeId: String, placement: ThemeImagePlacement) {
         check(SettingsPreferences.getPrefsPublic(context).edit()
             .putString(KEY_SRC, src).putString(KEY_BASE, baseThemeId)
             .putString(KEY_PLACEMENT, placement.encode()).commit()) { "无法保存设置" }
         val keep = src.removePrefix("themes/")
-        themesDir(context).listFiles()?.filter { it.name.startsWith(FILE_PREFIX) && !it.name.startsWith(SLIDE_PREFIX) && it.name != keep }
+        themesDir(context).listFiles()?.filter {
+            it.name.startsWith(FILE_PREFIX) &&
+                !it.name.startsWith(SLIDE_PREFIX) &&
+                !it.name.startsWith(DARK_PREFIX) &&
+                it.name != keep
+        }?.forEach { it.delete() }
+    }
+
+    /** 启用深色模式专用背景图 [src]，删掉旧的深色专用图（保留主图与轮播图）。在 IO 线程调用。 */
+    internal fun commitDark(context: Context, src: String) {
+        check(SettingsPreferences.getPrefsPublic(context).edit()
+            .putString(KEY_SRC_DARK, src)
+            .putBoolean(KEY_DARK_SEPARATE, true)
+            .commit()) { "无法保存设置" }
+        val keep = src.removePrefix("themes/")
+        themesDir(context).listFiles()?.filter { it.name.startsWith(DARK_PREFIX) && it.name != keep }
             ?.forEach { it.delete() }
+    }
+
+    /** 清除深色模式专用背景图（主图与轮播不动）。在 IO 线程调用。 */
+    fun clearDarkImage(context: Context) {
+        SettingsPreferences.getPrefsPublic(context).edit().remove(KEY_SRC_DARK).apply()
+        themesDir(context).listFiles()?.filter { it.name.startsWith(DARK_PREFIX) }?.forEach { it.delete() }
     }
 
     /** 这张轮播图片调过的摆放；没调过是铺满居中。 */
@@ -310,9 +369,10 @@ object CustomImageTheme {
             android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
-    /** 调整页取消：删掉刚导入、没启用的图片；已在用的那张不动。 */
+    /** 调整页取消：删掉刚导入、没启用的图片；已在用的主图与深色图不动。 */
     fun discard(context: Context, src: String) {
-        if (src == SettingsPreferences.getPrefsPublic(context).getString(KEY_SRC, null)) return
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        if (src == prefs.getString(KEY_SRC, null) || src == prefs.getString(KEY_SRC_DARK, null)) return
         File(themesDir(context), src.removePrefix("themes/")).takeIf { it.name.startsWith(FILE_PREFIX) }?.delete()
     }
 
@@ -323,30 +383,48 @@ object CustomImageTheme {
     fun delete(context: Context): String {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val base = prefs.getString(KEY_BASE, null) ?: SoftBlueTheme.ID
-        check(prefs.edit().remove(KEY_SRC).remove(KEY_BASE).remove(KEY_PLACEMENT)
+        check(prefs.edit().remove(KEY_SRC).remove(KEY_SRC_DARK).remove(KEY_DARK_SEPARATE)
+            .remove(KEY_BASE).remove(KEY_PLACEMENT)
             .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDES)
             .remove(com.kingzcheung.xime.settings.BackgroundMotionPreferences.KEY_SLIDE_PLACEMENTS).commit()) { "无法保存设置" }
         themesDir(context).listFiles()?.filter { it.name.startsWith(FILE_PREFIX) }?.forEach { it.delete() }
         return base
     }
 
-    /** 从皮肤包/本地保存槽位还原背景图配置（只有主图，深浅共用），并写入主题目录。在 IO 线程调用。 */
+    /**
+     * 从皮肤包/本地保存槽位还原统一背景图配置，并写入主题目录。
+     * [preserveLocalDark] 为 true 时（旧包缺深色字段）保留本机深色专用图与开关。在 IO 线程调用。
+     */
     internal fun restoreFromPackage(
         context: Context,
         mainImageFile: File?,
+        darkImageFile: File?,
+        darkSeparateEnabled: Boolean,
         placementEncoded: String?,
         veilLight: Float?,
         veilDark: Float?,
         baseThemeId: String?,
+        preserveLocalDark: Boolean = false,
     ): Boolean {
         if (mainImageFile == null || !mainImageFile.isFile) return false
         val dir = themesDir(context).apply { mkdirs() }
+        val stamp = System.currentTimeMillis()
         val mainExt = mainImageFile.extension.lowercase()
             .takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
-        val mainName = "${FILE_PREFIX}${System.currentTimeMillis()}.$mainExt"
+        val mainName = "${FILE_PREFIX}${stamp}.$mainExt"
         mainImageFile.copyTo(File(dir, mainName), overwrite = true)
 
+        var darkSrc: String? = null
+        if (!preserveLocalDark && darkImageFile != null && darkImageFile.isFile) {
+            val darkExt = darkImageFile.extension.lowercase()
+                .takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+            val darkName = "${DARK_PREFIX}${stamp}.$darkExt"
+            darkImageFile.copyTo(File(dir, darkName), overwrite = true)
+            darkSrc = "themes/$darkName"
+        }
+
         val prefs = SettingsPreferences.getPrefsPublic(context)
+        val existingDarkSrc = prefs.getString(KEY_SRC_DARK, null)
         val resolvedBase = baseThemeId?.takeIf { it.isNotBlank() && it != ID }
             ?: prefs.getString(KEY_BASE, null)
             ?: SoftBlueTheme.ID
@@ -354,13 +432,19 @@ object CustomImageTheme {
             .putString(KEY_SRC, "themes/$mainName")
             .putString(KEY_BASE, resolvedBase)
             .putString(KEY_PLACEMENT, ThemeImagePlacement.decode(placementEncoded).encode())
+        if (!preserveLocalDark) {
+            editor.putBoolean(KEY_DARK_SEPARATE, darkSeparateEnabled && darkSrc != null)
+            if (darkSrc != null) editor.putString(KEY_SRC_DARK, darkSrc) else editor.remove(KEY_SRC_DARK)
+        }
         veilLight?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_LIGHT, it.coerceIn(0f, MAX_VEIL)) }
         veilDark?.takeIf { it.isFinite() }?.let { editor.putFloat(KEY_VEIL_DARK, it.coerceIn(0f, MAX_VEIL)) }
         check(editor.commit()) { "无法保存背景图设置" }
 
+        val keepMain = mainName
+        val keepDark = if (preserveLocalDark) existingDarkSrc?.removePrefix("themes/") else darkSrc?.removePrefix("themes/")
         dir.listFiles()?.forEach { f ->
             if (!f.name.startsWith(FILE_PREFIX) || f.name.startsWith(SLIDE_PREFIX)) return@forEach
-            if (f.name == mainName) return@forEach
+            if (f.name == keepMain || f.name == keepDark) return@forEach
             f.delete()
         }
         return true
@@ -369,8 +453,10 @@ object CustomImageTheme {
     /** 皮肤包导入事务前像：备份背景图偏好与非轮播背景文件（记录精确字节长度），供失败时无损回滚。 */
     internal data class RollbackSnapshot(
         val src: String?,
+        val srcDark: String?,
         val base: String?,
         val placement: String?,
+        val darkSeparate: Boolean,
         val hasVeilLight: Boolean,
         val veilLight: Float,
         val hasVeilDark: Boolean,
@@ -406,8 +492,10 @@ object CustomImageTheme {
         }
         return RollbackSnapshot(
             src = prefs.getString(KEY_SRC, null),
+            srcDark = prefs.getString(KEY_SRC_DARK, null),
             base = prefs.getString(KEY_BASE, null),
             placement = prefs.getString(KEY_PLACEMENT, null),
+            darkSeparate = prefs.getBoolean(KEY_DARK_SEPARATE, false),
             hasVeilLight = prefs.contains(KEY_VEIL_LIGHT),
             veilLight = prefs.getFloat(KEY_VEIL_LIGHT, 0f),
             hasVeilDark = prefs.contains(KEY_VEIL_DARK),
@@ -443,8 +531,10 @@ object CustomImageTheme {
         // 3. 原图全部核对完好后，再恢复偏好并删除不属于原集合的新背景图
         val editor = SettingsPreferences.getPrefsPublic(context).edit()
         if (snapshot.src != null) editor.putString(KEY_SRC, snapshot.src) else editor.remove(KEY_SRC)
+        if (snapshot.srcDark != null) editor.putString(KEY_SRC_DARK, snapshot.srcDark) else editor.remove(KEY_SRC_DARK)
         if (snapshot.base != null) editor.putString(KEY_BASE, snapshot.base) else editor.remove(KEY_BASE)
         if (snapshot.placement != null) editor.putString(KEY_PLACEMENT, snapshot.placement) else editor.remove(KEY_PLACEMENT)
+        editor.putBoolean(KEY_DARK_SEPARATE, snapshot.darkSeparate)
         if (snapshot.hasVeilLight) editor.putFloat(KEY_VEIL_LIGHT, snapshot.veilLight) else editor.remove(KEY_VEIL_LIGHT)
         if (snapshot.hasVeilDark) editor.putFloat(KEY_VEIL_DARK, snapshot.veilDark) else editor.remove(KEY_VEIL_DARK)
         check(editor.commit()) { "无法回滚背景图偏好" }

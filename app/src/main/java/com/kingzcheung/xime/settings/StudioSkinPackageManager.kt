@@ -34,8 +34,8 @@ import java.util.zip.ZipOutputStream
  * 皮肤包管理（摘自 Cj settings/StudioSkinPackageManager.kt，全文件）。
  *
  * 与 Cj 的差异（Cf 当前版本的取舍）：
- * - `appearance.json` 含 `emojiSizeScale`（Emoji 显示大小，缺省保留本机值）；不含 `customBgDarkFile` / `customBgDarkSeparate`
- *   （Cf 没有深色独立背景图，深浅共用主图）；
+ * - `appearance.json` 含 `emojiSizeScale`（Emoji 显示大小，缺省保留本机值）与可选深色独立背景图
+ *   `customBgDarkFile` / `customBgDarkSeparate`（缺省 null 保留本机值；格式版本不变）；
  * - `preeditStyle`：Cj 取 `docked` / `bubble` / `line`，Cf 取 `bubble` / `line` / `block` / `strip`，导入导出按
  *   [StudioSkinPackageManager.importedPreeditStyle] / [StudioSkinPackageManager.exportedPreeditStyle] 互转；
  * - `visualStyle`：导出写 Cf 当前真实的样式名（ORIGINAL / NEON / GLASS / FACET，已废弃的 FROST 归 ORIGINAL）；
@@ -174,6 +174,8 @@ data class SkinPackageAppearance(
     val bottomLiftCursor: Boolean? = null,
     val bottomLiftCursorLongPressSelect: Boolean? = null,
     val customBgLightFile: String? = null,
+    val customBgDarkFile: String? = null,
+    val customBgDarkSeparate: Boolean? = null,
     val customBgBaseThemeId: String? = null,
     val customBgPlacement: String? = null,
     val customBgVeilLight: Float? = null,
@@ -231,6 +233,8 @@ data class SkinPackageAppearance(
         bottomLiftCursor?.let { put("bottomLiftCursor", it) }
         bottomLiftCursorLongPressSelect?.let { put("bottomLiftCursorLongPressSelect", it) }
         customBgLightFile?.let { put("customBgLightFile", it) }
+        customBgDarkFile?.let { put("customBgDarkFile", it) }
+        customBgDarkSeparate?.let { put("customBgDarkSeparate", it) }
         customBgBaseThemeId?.let { put("customBgBaseThemeId", it) }
         customBgPlacement?.let { put("customBgPlacement", it) }
         customBgVeilLight?.let { put("customBgVeilLight", it.toDouble()) }
@@ -244,7 +248,6 @@ data class SkinPackageAppearance(
             fun optBool(k: String) = if (obj.has(k)) obj.optBoolean(k) else null
             fun optFloat(k: String) = if (obj.has(k)) obj.optDouble(k).toFloat().takeIf { it.isFinite() } else null
             fun optInt(k: String) = if (obj.has(k)) obj.optInt(k) else null
-            // Cj 包里的 customBgDarkFile、customBgDarkSeparate 在 Cf 没有对应偏好，读时忽略。
             return SkinPackageAppearance(
                 themeId = optStr("themeId"),
                 visualStyle = optStr("visualStyle"),
@@ -277,6 +280,8 @@ data class SkinPackageAppearance(
                 bottomLiftCursor = optBool("bottomLiftCursor"),
                 bottomLiftCursorLongPressSelect = optBool("bottomLiftCursorLongPressSelect"),
                 customBgLightFile = optStr("customBgLightFile"),
+                customBgDarkFile = optStr("customBgDarkFile"),
+                customBgDarkSeparate = optBool("customBgDarkSeparate"),
                 customBgBaseThemeId = optStr("customBgBaseThemeId"),
                 customBgPlacement = optStr("customBgPlacement"),
                 customBgVeilLight = optFloat("customBgVeilLight"),
@@ -301,6 +306,17 @@ data class SkinPackageAppearance(
                 }
             if (requireCompleteCustomBg && isCustomBgActive && rawMainBgFile != null && mainBgFile == null) {
                 throw IllegalArgumentException("当前动态背景超过皮肤包 16 MB 上限，无法完整备份，已中止操作")
+            }
+            val darkRequested = isCustomBgActive && mainBgFile != null && CustomImageTheme.isDarkSeparateEnabled(context)
+            val darkSrc = if (darkRequested) CustomImageTheme.darkImageSource(context) else null
+            val rawDarkBgFile = darkSrc?.let { CustomImageTheme.resolveFile(context, it) }
+            val darkBgFile = rawDarkBgFile
+                ?.takeIf {
+                    it.length() <= StudioSkinPackageManager.MAX_PACKAGE_ANIMATED_BG_BYTES ||
+                        !StudioSkinPackageManager.isAnimatedImageFile(it)
+                }
+            if (requireCompleteCustomBg && darkRequested && rawDarkBgFile != null && darkBgFile == null) {
+                throw IllegalArgumentException("当前深色动态背景超过皮肤包 16 MB 上限，无法完整备份，已中止操作")
             }
             val effectiveThemeId = if (isCustomBgActive && mainBgFile == null) {
                 CustomImageTheme.baseFor(context, currentThemeId)
@@ -337,6 +353,8 @@ data class SkinPackageAppearance(
                 bottomLiftCursor = input.bottomLiftCursor,
                 bottomLiftCursorLongPressSelect = input.bottomLiftCursorLongPressSelect,
                 customBgLightFile = mainBgFile?.name,
+                customBgDarkFile = darkBgFile?.name,
+                customBgDarkSeparate = if (darkRequested && darkBgFile != null) true else null,
                 customBgBaseThemeId = if (mainBgFile != null) CustomImageTheme.baseFor(context, currentThemeId) else null,
                 customBgPlacement = if (mainBgFile != null) CustomImageTheme.placement(context).encode() else null,
                 customBgVeilLight = if (mainBgFile != null) CustomImageTheme.veil(context, false) else null,
@@ -724,6 +742,17 @@ object StudioSkinPackageManager {
                     imgs.add(mainFile)
                 }
             }
+            if (CustomImageTheme.isDarkSeparateEnabled(context)) {
+                val darkSrc = CustomImageTheme.darkImageSource(context)
+                val darkFile = CustomImageTheme.resolveFile(context, darkSrc)
+                if (darkFile != null) {
+                    if (isAnimatedImageFile(darkFile) && darkFile.length() > MAX_PACKAGE_ANIMATED_BG_BYTES) {
+                        skippedGif = true
+                    } else {
+                        imgs.add(darkFile)
+                    }
+                }
+            }
             skippedSlides = CustomImageTheme.slides(context, BackgroundMotionPreferences.read(context).slides).size
         }
         val fonts = referencedFontNames(style).mapNotNull { StudioFontManager.resolveFile(context, it) }
@@ -894,7 +923,13 @@ object StudioSkinPackageManager {
             val mappedLight = appearance.customBgLightFile?.let { rawName ->
                 resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
             }
-            effectiveAppearance = appearance.copy(customBgLightFile = mappedLight)
+            val mappedDark = appearance.customBgDarkFile?.let { rawName ->
+                resolveSkinFile(rawName)?.let(::registerSkinAsset) ?: rawName
+            }
+            effectiveAppearance = appearance.copy(
+                customBgLightFile = mappedLight,
+                customBgDarkFile = mappedDark,
+            )
         }
 
         val fontRenameMap = linkedMapOf<String, String>()
@@ -1246,6 +1281,9 @@ object StudioSkinPackageManager {
         if (appearance != null) {
             appearance.customBgLightFile?.let { bg ->
                 require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法背景图引用：$bg" }
+            }
+            appearance.customBgDarkFile?.let { bg ->
+                require(sanitizeLeafName(bg) != null) { "appearance.json 包含非法深色背景图引用：$bg" }
             }
         }
         val parsedVoicePadSkin = voicePadSkinRaw?.let { raw ->
@@ -1655,15 +1693,19 @@ object StudioSkinPackageManager {
                         return File(stagedSkins, leaf).takeIf { it.isFile }
                     }
                     val mainBgFile = resolveVerifiedBg(app.customBgLightFile)
+                    val darkBgFile = resolveVerifiedBg(app.customBgDarkFile)
                     if (mainBgFile != null) {
                         customBgRollback = CustomImageTheme.captureRollbackSnapshot(context)
                         CustomImageTheme.restoreFromPackage(
                             context = context,
                             mainImageFile = mainBgFile,
+                            darkImageFile = darkBgFile,
+                            darkSeparateEnabled = app.customBgDarkSeparate == true,
                             placementEncoded = app.customBgPlacement,
                             veilLight = app.customBgVeilLight,
                             veilDark = app.customBgVeilDark,
                             baseThemeId = app.customBgBaseThemeId,
+                            preserveLocalDark = app.customBgDarkSeparate == null,
                         )
                     }
                     app.themeId?.let { id ->
@@ -2161,8 +2203,9 @@ object StudioSkinPackageManager {
             val prevLiquidStrength = SettingsPreferences.glassLiquidStrength(context)
             val prevActiveSlotId = getActiveSavedSlotId(context)
             val prevCornerHintOpacity = KeyboardInputPreferences.read(context).cornerHintOpacity
-            // Cf 没有深色独立背景图：主背景图存在或当前主题就是自定义背景即需要备份回滚快照。
-            val hasCustomBg = CustomImageTheme.hasImage(context) || prevThemeId == CustomImageTheme.ID
+            val hasCustomBg = CustomImageTheme.hasImage(context) ||
+                CustomImageTheme.darkImageSource(context) != null ||
+                prevThemeId == CustomImageTheme.ID
             val bgRollback = if (hasCustomBg) {
                 CustomImageTheme.captureRollbackSnapshot(context)
             } else {

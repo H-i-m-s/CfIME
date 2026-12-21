@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.kingzcheung.xime.ui.keyboard.DEFAULT_BOTTOM_LIFT_SIDE_PADDING
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.theme.CustomImageTheme
+import com.kingzcheung.xime.ui.theme.ThemeImagePlacement
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -23,6 +27,13 @@ class SkinPackageAppearanceTest {
     @Before
     fun clean() {
         SettingsPreferences.getPrefsPublic(app).edit().clear().commit()
+    }
+
+    @After
+    fun cleanBackgroundFiles() {
+        File(SchemaManager.getRimeDir(app), "themes").listFiles()
+            ?.filter { it.name.startsWith("custom-keyboard-bg-") }
+            ?.forEach { it.delete() }
     }
 
     @Test
@@ -93,5 +104,34 @@ class SkinPackageAppearanceTest {
         val old = SkinPackageAppearance.fromJson(JSONObject("""{"bottomLiftActions":true}"""))!!
         assertNull(old.emojiSizeScale)
         assertEquals(1.45f, KeyboardInputPreferences.read(app).emojiSizeScale, 0f)
+    }
+
+    @Test
+    fun darkBackgroundFieldsTravelThroughAppearanceJsonAndOldPackageKeepsThemNull() {
+        val themes = File(SchemaManager.getRimeDir(app), "themes").apply { mkdirs() }
+        val main = File(themes, "custom-keyboard-bg-101.jpg").apply { writeBytes(byteArrayOf(1)) }
+        val dark = File(themes, "custom-keyboard-bg-dark-101.jpg").apply { writeBytes(byteArrayOf(2)) }
+        CustomImageTheme.commit(app, "themes/${main.name}", "mint_green", ThemeImagePlacement.DEFAULT)
+        CustomImageTheme.commitDark(app, "themes/${dark.name}")
+        SettingsPreferences.setKeyboardTheme(app, CustomImageTheme.ID)
+
+        val captured = SkinPackageAppearance.captureCurrent(app)
+        assertEquals(main.name, captured.customBgLightFile)
+        assertEquals(dark.name, captured.customBgDarkFile)
+        assertEquals(true, captured.customBgDarkSeparate)
+
+        val decoded = SkinPackageAppearance.fromJson(JSONObject(captured.toJson().toString()))!!
+        assertEquals(main.name, decoded.customBgLightFile)
+        assertEquals(dark.name, decoded.customBgDarkFile)
+        assertEquals(true, decoded.customBgDarkSeparate)
+
+        CustomImageTheme.setDarkSeparateEnabled(app, false)
+        val off = SkinPackageAppearance.captureCurrent(app)
+        assertNull(off.customBgDarkFile)
+        assertNull(off.customBgDarkSeparate)
+
+        val old = SkinPackageAppearance.fromJson(JSONObject("""{"customBgLightFile":"custom-keyboard-bg-1.jpg"}"""))!!
+        assertNull(old.customBgDarkFile)
+        assertNull(old.customBgDarkSeparate)
     }
 }

@@ -74,7 +74,6 @@ import kotlin.math.roundToInt
  * 与 Cj 的差异：
  * - 字体面板含 Emoji 显示大小（emojiSizeScale），去掉 Cf 没有的 hideCornerDisablesSwipe；与 Cf 已有的 KeyboardAppearanceSettings 重样的行不再重复摆；
  * - 贴图面板接回第 6 单的 SavedSkinSlotsCard（皮肤包导出/导入与本地保存位，onExportSkin / onImportSkin）；
- * - 自定义背景卡片去掉 Cf 没有的深色独立背景图；
  * - 编码区样式：Cf 的 bubble 对应 Cj floating，line 对应 Cj 的 inline line，block / strip 共用 Cj 的 docked 配置。
  * 公共件（SettingsChoiceChip / StudioPanelCard / StudioSliderRow 等）直接用同包 StudioComponents.kt 的版本，不重复定义。
  */
@@ -2676,7 +2675,8 @@ private fun StudioCustomBackgroundAndMotionCard(
     val scope = rememberCoroutineScope()
     var themeTick by remember { mutableIntStateOf(0) }
     var hasImage by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.hasImage(context)) }
-    // Cf 的 CustomImageTheme 没有 Cj 的「深色模式单独另一张背景图」（customBgDarkSeparate），浅/深共用主图，这里不搬那段开关与深色图槽。
+    var darkSeparateEnabled by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)) }
+    var darkSrc by remember { mutableStateOf(com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context)) }
     var editing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingSlide by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -2693,8 +2693,31 @@ private fun StudioCustomBackgroundAndMotionCard(
 
     fun notifyThemeUpdated() {
         hasImage = com.kingzcheung.xime.ui.theme.CustomImageTheme.hasImage(context)
+        darkSeparateEnabled = com.kingzcheung.xime.ui.theme.CustomImageTheme.isDarkSeparateEnabled(context)
+        darkSrc = com.kingzcheung.xime.ui.theme.CustomImageTheme.darkImageSource(context)
         themeTick++
         onThemeChanged()
+    }
+
+    val darkBgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = com.kingzcheung.xime.ui.theme.CustomImageTheme.importDarkImage(context, uri)
+                    com.kingzcheung.xime.ui.theme.CustomImageTheme.commitDark(context, src)
+                    src
+                }
+            }
+            saved.onSuccess {
+                com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                notifyThemeUpdated()
+                Toast.makeText(context, "已应用深色专用背景图", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                com.kingzcheung.xime.util.FileLogger.e("Appearance", "Custom dark background failed", it)
+                com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "这张图片读不出来，换一张试试", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -2868,6 +2891,102 @@ private fun StudioCustomBackgroundAndMotionCard(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .settingsSearchAnchor("深色专用背景图", bleed = 6.dp, bleedVertical = 4.dp)
+                                .clickable {
+                                    val next = !darkSeparateEnabled
+                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.setDarkSeparateEnabled(context, next)
+                                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                    notifyThemeUpdated()
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("深色模式单独使用另一张图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (darkSeparateEnabled) "深色模式下将优先使用下方单独指定的背景图" else "关闭时浅色与深色模式共用主背景图",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = darkSeparateEnabled,
+                                onCheckedChange = { on ->
+                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.setDarkSeparateEnabled(context, on)
+                                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                    notifyThemeUpdated()
+                                },
+                            )
+                        }
+                        if (darkSeparateEnabled) {
+                            val darkFile = remember(darkSrc, themeTick) {
+                                com.kingzcheung.xime.ui.theme.CustomImageTheme.resolveFile(context, darkSrc)
+                            }
+                            val darkThumb = rememberUnifiedBgFileBitmap(darkFile)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(44.dp).padding(1.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (darkThumb != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = darkThumb,
+                                                contentDescription = "深色专用背景图",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
+                                            )
+                                        } else {
+                                            ColorSwatchPreview(color = Color.Transparent, modifier = Modifier.fillMaxSize())
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("深色专用背景图", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (darkSrc != null) "已设置深色专用图片" else "未设置（点击选图，留空则临时沿用主图）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (darkSrc != null) {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    com.kingzcheung.xime.ui.theme.CustomImageTheme.clearDarkImage(context)
+                                                    withContext(Dispatchers.Main) {
+                                                        com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+                                                        notifyThemeUpdated()
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "清除深色背景图", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { darkBgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(if (darkSrc != null) "换图" else "选图", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
                         Text("遮罩", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
                             "越高图片越淡、字越清楚",

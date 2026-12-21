@@ -183,7 +183,8 @@ class PluginAsrBackendAdapter(
         stopFailure = null
         val pcm = audio.takeAndReset()
         if (failure == null) {
-            // 插件 stop() 只发出结束信号，最终结果由服务端异步回调（正常 1~2 秒）。
+            // 插件 stop() 只发出结束信号，最终结果由服务端异步回调
+            // （正常 1~2 秒，开启二遍/三遍精修或弱网时 2~5 秒）。
             // 以前这里立刻返回，靠宿主 3.5 秒后释放后端兜底：回程慢一点结果就被丢掉，
             // 而且不报错、也不走本地，用户看到的是说完话什么都没有。
             // 现在等一个有界窗口：等到就正常结束，等不到或等待期间报错，整段交本地。
@@ -237,12 +238,14 @@ class PluginAsrBackendAdapter(
     }
 
     /**
-     * 收尾时等最终结果的上限。流式插件正常 1~2 秒就回，给 3 秒（用户接受「最多等两三秒」）；
+     * 收尾时等最终结果的上限。流式插件正常 1~2 秒就回，开启二遍/三遍精修或弱网时
+     * 服务端异步回调需要 2~5 秒，给 6 秒，与宿主收尾窗口（该常量再加 0.8 秒余量）
+     * 对齐，让桥接层在宿主看门狗之前先判超时并转本地兜底；
      * 整段上传（batch）本来就慢，按 [finishTimeoutMs] 留 1 秒余量，
      * 避免和宿主的收尾看门狗（读同一个值）刚好撞在一起。
      */
     private val resultWaitMs: Long
-        get() = if (capabilities.isBatch) (finishTimeoutMs - 1_000L).coerceAtLeast(3_000L) else 3_000L
+        get() = if (capabilities.isBatch) (finishTimeoutMs - 1_000L).coerceAtLeast(3_000L) else 6_000L
 
     /**
      * 插件废了：这段录音交给本地模型补识别（[runLocalSpeechFallback]）。

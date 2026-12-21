@@ -97,9 +97,11 @@ class VoiceRecognitionHandler(
         /**
          * 松手后等待 ASR 引擎最终结果的超时。在线插件 stop() 只发送结束信号
          * （finish-task/最后一包标记），服务端处理完尾点才经 WebSocket 异步回调
-         * 最终结果，通常 1~2s；超时仍未收到则回退提交已收到的部分结果。
+         * 最终结果。正常 1~2 秒；弱网，或插件开启二遍/三遍精修时，服务端异步回调
+         * 可能需要 2~5 秒，这里放宽到 6 秒，避免把精修定稿截断。
+         * 超时仍未收到则按原逻辑回退提交已收到的部分结果。
          */
-        private const val FINISH_TIMEOUT_MS = 3000L
+        private const val FINISH_TIMEOUT_MS = 6000L
     }
 
     private lateinit var speechRecognitionManager: SpeechRecognitionManager

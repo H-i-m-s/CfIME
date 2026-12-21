@@ -81,6 +81,7 @@ import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
 import com.kingzcheung.xime.ui.keyboard.spacePunctuationKeys
+import com.kingzcheung.xime.ui.theme.KeyboardThemes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1738,12 +1739,14 @@ internal fun PerKeySkinPanel(
             KeyCustomStyleStore.save(context, customStyle.withSkin(keyId, isDark) { it.copy(imageAlpha = v) })
         }
     } else if (effectiveColorTarget == 0) {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val combinedBgArgb = currentBg?.let { rgb ->
             val a = (currentAlpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
             (a shl 24) or (rgb and 0x00FFFFFF)
         }
         val inheritedBg = customStyle.inheritedBgArgb(keyId, isDark)
-        val defaultBgArgb = inheritedBg ?: if (isDark) 0xFF2E323A.toInt() else 0xFFFFFFFF.toInt()
+        val defaultBgArgb = inheritedBg ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = false)
         val bgFallbackLabel = if (inheritedBg != null) {
             "当前继承外观配色（${formatArgbHex(inheritedBg, true)}）"
         } else {
@@ -1773,8 +1776,10 @@ internal fun PerKeySkinPanel(
             )
         }
     } else {
+        val activeThemeId = SettingsPreferences.getKeyboardTheme(context)
+        val activeScheme = remember(activeThemeId) { KeyboardThemes.getThemeById(activeThemeId) }
         val inheritedText = customStyle.inheritedTextArgb(keyId, isDark)
-        val defaultTextArgb = inheritedText ?: if (isDark) 0xFFF5F5F5.toInt() else 0xFF1F1F1F.toInt()
+        val defaultTextArgb = inheritedText ?: themeFallbackArgbForKey(activeScheme, keyId, isDark, isText = true)
         val textFallbackLabel = if (inheritedText != null) {
             "当前继承外观配色（${formatArgbHex(inheritedText, true)}）"
         } else {

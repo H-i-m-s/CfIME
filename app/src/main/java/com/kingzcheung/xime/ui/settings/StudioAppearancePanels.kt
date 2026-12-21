@@ -147,6 +147,29 @@ internal fun fallbackArgbForSlot(slot: PaletteColorSlot, scheme: KeyboardColorSc
     return c.toArgb()
 }
 
+private val STUDIO_SPECIAL_THEME_KEYS = setOf(
+    "shift", "delete", "symbol", "number", "language", "back", "reset",
+    "expand", "lock", "more", "symbol_lock",
+)
+
+/**
+ * 解析单键在当前真实主题下默认使用的背景色或文字色，供单键取色器在「跟随主题默认」时
+ * 准确展示当前主题原色取值并作为微调起点（替代写死的纯白/纯黑）。
+ */
+internal fun themeFallbackArgbForKey(
+    scheme: KeyboardColorScheme,
+    keyId: String,
+    isDark: Boolean,
+    isText: Boolean,
+): Int {
+    val slot = when {
+        keyId == "enter" -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.ENTER_BG
+        keyId in STUDIO_SPECIAL_THEME_KEYS -> if (isText) PaletteColorSlot.FUNCTION_TEXT else PaletteColorSlot.FUNCTION_BG
+        else -> if (isText) PaletteColorSlot.KEY_TEXT else PaletteColorSlot.KEY_BG
+    }
+    return fallbackArgbForSlot(slot, scheme, isDark)
+}
+
 /**
  * 全自由 HSVA 滑块调色板面板：浅/深两套分开编辑，覆盖键盘、底栏、候选、强调色与全部按键类别。
  */
@@ -496,7 +519,7 @@ internal fun StudioTypographyAndFontPanel(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -515,20 +538,17 @@ internal fun StudioTypographyAndFontPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (activeSlotFile != null) {
-                    TextButton(
-                        onClick = {
-                            applyTypography { cur ->
-                                when (fontTargetSlot) {
-                                    "key" -> cur.copy(keyFontFile = null)
-                                    "keyLabel" -> cur.copy(keyLabelFontFile = null)
-                                    "candidate" -> cur.copy(candidateFontFile = null)
-                                    "comment" -> cur.copy(commentFontFile = null)
-                                    else -> cur.copy(globalFontFile = null)
-                                }
+                    StudioCompactResetButton("恢复默认") {
+                        applyTypography { cur ->
+                            when (fontTargetSlot) {
+                                "key" -> cur.copy(keyFontFile = null)
+                                "keyLabel" -> cur.copy(keyLabelFontFile = null)
+                                "candidate" -> cur.copy(candidateFontFile = null)
+                                "comment" -> cur.copy(commentFontFile = null)
+                                else -> cur.copy(globalFontFile = null)
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) { Text("恢复默认", fontSize = 12.sp) }
+                        }
+                    }
                 }
             }
 
@@ -703,20 +723,17 @@ internal fun StudioTypographyAndFontPanel(
         typo.t9KeySubTextScale != null || typo.t9KeySubTextWeight != null
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text("各处文字大小与粗细", style = MaterialTheme.typography.labelLarge)
         if (!typo.isEmpty) {
-            TextButton(
-                onClick = {
-                    val next = customStyle.resetTypography()
-                    KeyCustomStyleStore.save(context, next)
-                    AppFonts.setStudioFontOverride(null, null, null)
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("全部恢复默认", fontSize = 12.sp) }
+            StudioCompactResetButton("全部恢复默认") {
+                val next = customStyle.resetTypography()
+                KeyCustomStyleStore.save(context, next)
+                AppFonts.setStudioFontOverride(null, null, null)
+            }
         }
     }
     Text(
@@ -792,18 +809,15 @@ internal fun StudioTypographyAndFontPanel(
     // Cj 的 Emoji 大小（emojiSizeScale）、「隐藏角标时同步关闭对应滑动触发」（hideCornerDisablesSwipe）Cf 没有对应偏好，不搬。
     val cornerChanged = customStyle.upCornerAlign != null || customStyle.downCornerAlign != null
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("角标水平位置", style = MaterialTheme.typography.labelLarge)
         if (cornerChanged) {
-            TextButton(
-                onClick = {
-                    KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("恢复默认", fontSize = 12.sp) }
+            StudioCompactResetButton("恢复默认") {
+                KeyCustomStyleStore.save(context, customStyle.copy(upCornerAlign = null, downCornerAlign = null))
+            }
         }
     }
 
@@ -838,6 +852,27 @@ internal fun StudioTypographyAndFontPanel(
             )
         }
     }
+}
+
+/** 紧凑型标题行重置按钮：不触发 Material 3 TextButton 的 48dp 最小占位高度，防止显隐时画面上下跳动。 */
+@Composable
+private fun StudioCompactResetButton(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.primary,
+        fontSize = fontSize,
+        lineHeight = (fontSize.value + 4f).sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -875,16 +910,13 @@ private fun TypographyScaleAndWeightBlock(
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 if (scale != null || weight != null || (onOffsetYChange != null && offsetYDp != null)) {
-                    TextButton(
-                        onClick = onReset,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) { Text("默认", fontSize = 11.sp) }
+                    StudioCompactResetButton("默认", fontSize = 11.sp, onClick = onReset)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -3679,11 +3679,47 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         val auxPad by remember(candidateState) {
                             derivedStateOf { candidateState.value.auxCodePad }
                         }
+                        // 「打拼音时划笔画」（键上滑动选「笔画筛选」，KeySlide.STROKE）：打拼音时在键区短划一笔，
+                        // 判出的笔形走笔画统一出口 [CandidateBarSources.pushCandidateStroke]（打拼音时交给引擎，
+                        // 引擎收不了的才回落本地串）。
+                        // 只看当前键盘投影过的偏好：strokeAssistSlideActive 只在当前键盘选了 STROKE 时为真，与它冲突的滑行、
+                        // 九键滑动/拂动、合并键选字母在设置层已互斥，不用逐个判。这里只守几条：
+                        // - 笔画输入手势（strokeInputEnabled）开着时这一笔归 keyboardStrokeInput，否则同一次触摸会被两套笔画手势各判一遍、发出两笔；
+                        // - 辅小键盘盖在键区上（auxPad）时点的是小键盘的键，不接；键盘预览态不接；手写候选在屏时不接（同上游）；
+                        // - 只在正在组词（isComposing）时接，只剩联想词与空闲时都不接，键上滑动照旧出角标。
+                        val strokeSlideOn by remember(
+                            candidateState,
+                            inputPreferences.strokeAssistSlideActive,
+                            state.isAsciiMode,
+                            state.inputProfile,
+                            auxPad,
+                            candidateStrokeTable,
+                            showHandwritingCandidates,
+                            strokeInputEnabled,
+                            previewLetterLayout,
+                        ) {
+                            derivedStateOf {
+                                inputPreferences.strokeAssistSlideActive && !state.isAsciiMode && !auxPad &&
+                                    com.kingzcheung.xime.settings.LayoutFeatures.supports(
+                                        com.kingzcheung.xime.settings.LayoutFeature.KEY_SLIDE_STROKE, state.inputProfile) &&
+                                    candidateStrokeTable != null && !showHandwritingCandidates.value &&
+                                    candidateState.value.isComposing && !previewLetterLayout && !strokeInputEnabled
+                            }
+                        }
+                        // 键区此刻是否由「打拼音时划笔画」接管，按上游约定提供给键帽（[LocalStrokeAssistSlideActive]）：
+                        // compositionLocalOf 跟着「在不在组词」变，只有读它的地方重组。目前键帽不读它（见 KeyButton 注释）。
+                        CompositionLocalProvider(LocalStrokeAssistSlideActive provides strokeSlideOn) {
                         // weight 从键区提到这层 Box：键区原来就是这一格的唯一占用者，权重改挂在盒子上，
                         // 辅助码关着时盒子只装键区一个孩子，键区的尺寸、位置与点击区域与改动前一致。
                         // 笔写字、防手掌放在最外面：先于笔画滑动、滑行和按键看到触摸。
+                        // 键区短划挂在 Box 上：只在键区这一格接笔，不碰候选栏与底栏；它与 [keyboardStrokeInput] 二选一（见 strokeSlideOn）。
                         Box(Modifier.weight(1f).registerUnifiedKeyOverlayHost(unifiedKeyOverlayHost)
-                            .penKeyboardInk(inputPreferences.penKeyboardInk, keyboardInk, keyboardPalm)) {
+                            .penKeyboardInk(inputPreferences.penKeyboardInk, keyboardInk, keyboardPalm)
+                            .keyboardStrokeAssistGesture(
+                                enabled = strokeSlideOn,
+                                onStroke = { code -> candidateBarSources.pushCandidateStroke(code, callbacks, state) },
+                                onInk = ::updateCandidateStrokeInk,
+                            )) {
                         KeyboardLayoutScreen(
                             keyboardState = keyboardState,
                             uiState = stableUnderlayState,
@@ -3765,6 +3801,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                         )
                         // 笔写的字画在键帽上面，不接触摸。
                         if (keyboardInk?.pen == true) KeyboardInkOverlay(keyboardInk, Modifier.matchParentSize())
+                        }
                         }
                         KeyboardBottomLiftStrip(
                             state = state, viewModel = viewModel, callbacks = callbacks, inputPreferences = inputPreferences,

@@ -75,6 +75,7 @@ import com.kingzcheung.xime.ui.keyboard.UnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.copy
 import com.kingzcheung.xime.ui.keyboard.drawKeyCapSkinImage
 import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
+import com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1
 import com.kingzcheung.xime.ui.keyboard.letterKeySpan
 import com.kingzcheung.xime.ui.keyboard.letterKeyboardFrame
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
@@ -442,47 +443,17 @@ internal fun QwertyStudioTab(
             val rowH = qwertyRowHeights.getOrElse(rowIdx) { 50 }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (rowIdx == 1) {
-                    val leftMode = customStyle.effectiveRow2LeftGapMode()
-                    val leftSel = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP
-                    val leftLabel = when (leftMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "←\nA"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
-                        else -> "留\n白"
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .height(rowH.dp)
-                            .clickable {
-                                selectedLetter = null
-                                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
-                                statusMsg = ""
-                            },
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            leftSel -> MaterialTheme.colorScheme.secondaryContainer
-                            leftMode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                        },
-                        border = BorderStroke(
-                            width = if (leftSel) 2.dp else 1.dp,
-                            color = if (leftSel) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                        ),
+                    Row2GapEdgeChip(
+                        mode = customStyle.effectiveRow2LeftGapMode(),
+                        isLeft = true,
+                        edgeKeyLabel = "A",
+                        selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                        weight = 0.5f,
+                        heightDp = rowH,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = leftLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (leftSel || leftMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                },
-                                maxLines = 2,
-                            )
-                        }
+                        selectedLetter = null
+                        selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                        statusMsg = ""
                     }
                 }
                 if (rowIdx == 2) {
@@ -572,47 +543,17 @@ internal fun QwertyStudioTab(
                     }
                 }
                 if (rowIdx == 1) {
-                    val rightMode = customStyle.effectiveRow2RightGapMode()
-                    val rightSel = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP
-                    val rightLabel = when (rightMode) {
-                        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> "L\n→"
-                        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
-                        else -> "留\n白"
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .height(rowH.dp)
-                            .clickable {
-                                selectedLetter = null
-                                selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
-                                statusMsg = ""
-                            },
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            rightSel -> MaterialTheme.colorScheme.secondaryContainer
-                            rightMode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                        },
-                        border = BorderStroke(
-                            width = if (rightSel) 2.dp else 1.dp,
-                            color = if (rightSel) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                        ),
+                    Row2GapEdgeChip(
+                        mode = customStyle.effectiveRow2RightGapMode(),
+                        isLeft = false,
+                        edgeKeyLabel = "L",
+                        selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                        weight = 0.5f,
+                        heightDp = rowH,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = rightLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (rightSel || rightMode != KeyCustomStyleConfig.ROW2_GAP_KEEP) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                },
-                                maxLines = 2,
-                            )
-                        }
+                        selectedLetter = null
+                        selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                        statusMsg = ""
                     }
                 }
                 if (rowIdx == 2) {
@@ -1580,8 +1521,15 @@ internal fun FourteenStudioTab(
     var keySubTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
-        if ("单键音效" in keys) {
-            keySubTab = 3
+        when {
+            "第二排两侧留白" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                keySubTab = 0
+            }
+            "单键音效" in keys -> {
+                keySubTab = 3
+            }
         }
     }
     var statusMsg by remember { mutableStateOf("") }
@@ -1764,31 +1712,49 @@ internal fun FourteenStudioTab(
         }
 
         // 与真机 KeyboardLayout + LetterKeyboardFrame 对齐：
-        // 第 1 行 10 格铺满；第 2 行 9 字母左右各半格缩进（含合并键均匀排布 4/3:1 与 L 延伸对齐行尾及两侧留白模式）；
+        // 第 1 行 10 格铺满；第 2 行 9 字母左右各半格占位（可独立切换保留留白 / 延伸邻键 / 整排均分，默认保留 14 键 L 延伸规则）；
         // 第 3 行 Shift(1.5) + 字母区(7.0) + 删除(1.5)。
         FourteenKeySymbols.rows.forEachIndexed { rowIdx, row ->
             val rowH = k14RowHeights.getOrElse(rowIdx) { 50 }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (rowIdx) {
                     1 -> {
-                        val extendRight = fourteenHomeRowLastKeyToEdge(true, row, inputSettings.evenMergedKeys)
-                        val leftInset = 0.5f
-                        val rightInset = if (extendRight) 0f else 0.5f
-                        Spacer(Modifier.weight(leftInset))
+                        val extendRightDefault = fourteenHomeRowLastKeyToEdge(true, row, inputSettings.evenMergedKeys)
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2LeftGapMode(fallbackToGlobal = false),
+                            isLeft = true,
+                            edgeKeyLabel = row.first().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                            weight = 0.5f,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                            statusMsg = ""
+                        }
                         val rawSpans = row.map { k ->
                             (letterKeySpan(k, true, inputSettings.evenMergedKeys) * customStyle.widthScaleFor(k)).coerceAtLeast(0.45f)
                         }
                         val rawSum = rawSpans.sum().coerceAtLeast(0.01f)
-                        val innerWeight = (10f - leftInset - rightInset).coerceAtLeast(1f)
                         val baseTarget = 9f
-                        Row(Modifier.weight(innerWeight), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.weight(baseTarget), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             row.forEachIndexed { idx, key ->
-                                val scaled = rawSpans[idx] / rawSum * baseTarget +
-                                    (if (idx == row.lastIndex && extendRight) 0.5f else 0f)
-                                K14PreviewKeyCap(key, scaled, rowH)
+                                K14PreviewKeyCap(key, rawSpans[idx] / rawSum * baseTarget, rowH)
                             }
                         }
-                        if (rightInset > 0f) Spacer(Modifier.weight(rightInset))
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2RightGapMode(fallbackToGlobal = false),
+                            isLeft = false,
+                            edgeKeyLabel = row.last().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                            weight = 0.5f,
+                            heightDp = rowH,
+                            keepLabel = if (extendRightDefault) "贴\n边" else "留\n白",
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                            statusMsg = ""
+                        }
                     }
                     2 -> {
                         StudioKeyCap(
@@ -1867,7 +1833,12 @@ internal fun FourteenStudioTab(
         KeyFunctionTarget.NUMBER_ROW -> selectedNumRowId14
         else -> if (activeFn == null) selectedKey else null
     }
-    val activeFnTitle14 = if (activeFn == KeyFunctionTarget.NUMBER_ROW) "数字行「$selectedNumRowLabel14」" else activeFn?.title.orEmpty()
+    val activeFnTitle14 = when (activeFn) {
+        KeyFunctionTarget.NUMBER_ROW -> "数字行「$selectedNumRowLabel14」"
+        KeyFunctionTarget.ROW2_LEFT_GAP -> "第二排左侧留白 (AS 键左)"
+        KeyFunctionTarget.ROW2_RIGHT_GAP -> "第二排右侧留白 (L 键右)"
+        else -> activeFn?.title.orEmpty()
+    }
 
     if (activeFn != null) {
         StudioPanelCard(
@@ -1907,8 +1878,25 @@ internal fun FourteenStudioTab(
                     subtitle = "数字行的按键顺序与快捷功能在「$KEY_EDITOR_TITLE」里编辑",
                     onClick = { openKeyEditor(context) },
                 )
-                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(context, isLeft = true, customStyle = customStyle)
-                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
+                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = true,
+                    customStyle = customStyle,
+                    leftKeyLabel = "AS",
+                    rightKeyLabel = "L",
+                    fallbackToGlobal = false,
+                    scopeHint = "仅对内置 14 键第二排生效，与 26 键独立保存；选择「整排均分填满」并同步到另一侧后，再将 L 键宽调至 2.0x 即可对齐第一排。上方预览中的占位格保持常驻，方便随时切换。",
+                )
+                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = false,
+                    customStyle = customStyle,
+                    leftKeyLabel = "AS",
+                    rightKeyLabel = "L",
+                    fallbackToGlobal = false,
+                    scopeHint = "仅对内置 14 键第二排生效，与 26 键独立保存；选择「整排均分填满」并同步到另一侧后，再将 L 键宽调至 2.0x 即可对齐第一排。上方预览中的占位格保持常驻，方便随时切换。",
+                    defaultKeepDesc = if (!inputSettings.evenMergedKeys) "关闭「合键均匀排布」时，L 键默认向右延伸贴齐 OP 边缘" else null,
+                )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
                     HideKeySwitchRow(
@@ -1998,14 +1986,21 @@ internal fun CustomLayoutStudioTab(
     var fnSubTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(SettingsSearchFocus.request) {
         val keys = SettingsSearchFocus.request?.keys ?: return@LaunchedEffect
-        if ("单键音效" in keys) {
-            if (selectedFn != null) {
-                fnSubTab = 3
-            } else {
-                if (selectedKey == null) {
-                    selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+        when {
+            "第二排两侧留白" in keys -> {
+                selectedKey = null
+                selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                fnSubTab = 0
+            }
+            "单键音效" in keys -> {
+                if (selectedFn != null) {
+                    fnSubTab = 3
+                } else {
+                    if (selectedKey == null) {
+                        selectedKey = draft?.rows?.firstOrNull()?.firstOrNull()
+                    }
+                    editTab = 4
                 }
-                editTab = 4
             }
         }
     }
@@ -2322,13 +2317,36 @@ internal fun CustomLayoutStudioTab(
                         isDark = isDark,
                     ) { paintOrSelectCustom("delete") { selectedKey = null; selectedFn = KeyFunctionTarget.DELETE.name; swapSourceKey = null; msg = "" } }
                 } else {
-                    // 实盘 KeyboardLayout 对自建布局（LocalCustomLayout != null）不套用 26 键第二排留白拉伸，预览严格对齐。
+                    // 第二排有留白时（非蜂窝、非 10 键满宽），两侧占位格常驻便于直接切换留白模式，与实盘对齐。
                     val halfGap = if (rowIdx == 1 && customFrame != null) {
                         ((10f - customFrame.rowUnits[1]) * 0.5f).coerceAtLeast(0f)
                     } else if (units < rowUnitsMax - 1e-3) {
                         ((rowUnitsMax - units) / 2.0).toFloat()
                     } else 0f
-                    if (halfGap > 0f) Spacer(Modifier.weight(halfGap))
+                    val showRow2GapChips = rowIdx == 1 && !current.honeycomb && halfGap > 0f && visibleKeys.size >= 2
+                    val row2FallbackGlobal = isStandardNineKeyRow1(
+                        visibleKeys,
+                        customWidths = visibleKeys.associateWith { key ->
+                            (current.widths[key] ?: 1f) * customStyle.widthScaleFor(key.lowercase())
+                        },
+                    )
+                    if (showRow2GapChips) {
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2LeftGapMode(row2FallbackGlobal),
+                            isLeft = true,
+                            edgeKeyLabel = visibleKeys.first().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                            weight = halfGap,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_LEFT_GAP.name
+                            swapSourceKey = null
+                            msg = ""
+                        }
+                    } else if (halfGap > 0f) {
+                        Spacer(Modifier.weight(halfGap))
+                    }
                     val rawSpans = visibleKeys.map { (previewBaseWidth(it) * customStyle.widthScaleFor(it)).coerceAtLeast(0.45f) }
                     val rawSum = rawSpans.sum().coerceAtLeast(0.01f)
                     val targetRowTotal = if (rowIdx == 1 && customFrame != null) {
@@ -2342,7 +2360,23 @@ internal fun CustomLayoutStudioTab(
                             CustomPreviewKeyCap(key, w, rowH)
                         }
                     }
-                    if (halfGap > 0f) Spacer(Modifier.weight(halfGap))
+                    if (showRow2GapChips) {
+                        Row2GapEdgeChip(
+                            mode = customStyle.effectiveRow2RightGapMode(row2FallbackGlobal),
+                            isLeft = false,
+                            edgeKeyLabel = visibleKeys.last().uppercase(),
+                            selected = activeFn == KeyFunctionTarget.ROW2_RIGHT_GAP,
+                            weight = halfGap,
+                            heightDp = rowH,
+                        ) {
+                            selectedKey = null
+                            selectedFn = KeyFunctionTarget.ROW2_RIGHT_GAP.name
+                            swapSourceKey = null
+                            msg = ""
+                        }
+                    } else if (halfGap > 0f) {
+                        Spacer(Modifier.weight(halfGap))
+                    }
                 }
             }
         }
@@ -2386,7 +2420,21 @@ internal fun CustomLayoutStudioTab(
         KeyFunctionTarget.NUMBER_ROW -> selectedNumRowIdCustom
         else -> null
     }
-    val activeFnTitleCustom = if (activeFn == KeyFunctionTarget.NUMBER_ROW) "数字行「$selectedNumRowLabelCustom」" else activeFn?.title.orEmpty()
+    val customRow1Keys = current.rows.getOrNull(1)?.filter { it != CustomKeyboardLayout.EMPTY_SLOT }.orEmpty()
+    val customLeftKeyLabel = customRow1Keys.firstOrNull()?.uppercase() ?: "首键"
+    val customRightKeyLabel = customRow1Keys.lastOrNull()?.uppercase() ?: "尾键"
+    val customRow2FallbackGlobal = isStandardNineKeyRow1(
+        customRow1Keys,
+        customWidths = customRow1Keys.associateWith { key ->
+            (current.widths[key] ?: 1f) * customStyle.widthScaleFor(key.lowercase())
+        },
+    )
+    val activeFnTitleCustom = when (activeFn) {
+        KeyFunctionTarget.NUMBER_ROW -> "数字行「$selectedNumRowLabelCustom」"
+        KeyFunctionTarget.ROW2_LEFT_GAP -> "第二排左侧留白 ($customLeftKeyLabel 键左)"
+        KeyFunctionTarget.ROW2_RIGHT_GAP -> "第二排右侧留白 ($customRightKeyLabel 键右)"
+        else -> activeFn?.title.orEmpty()
+    }
 
     if (activeFn != null) {
         StudioPanelCard(
@@ -2426,8 +2474,19 @@ internal fun CustomLayoutStudioTab(
                     subtitle = "数字行的按键顺序与快捷功能在「$KEY_EDITOR_TITLE」里编辑",
                     onClick = { openKeyEditor(context) },
                 )
-                KeyFunctionTarget.ROW2_LEFT_GAP -> Row2EdgeGapPanel(context, isLeft = true, customStyle = customStyle)
-                KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(context, isLeft = false, customStyle = customStyle)
+                KeyFunctionTarget.ROW2_LEFT_GAP, KeyFunctionTarget.ROW2_RIGHT_GAP -> Row2EdgeGapPanel(
+                    context = context,
+                    isLeft = activeFn == KeyFunctionTarget.ROW2_LEFT_GAP,
+                    customStyle = customStyle,
+                    leftKeyLabel = customLeftKeyLabel,
+                    rightKeyLabel = customRightKeyLabel,
+                    fallbackToGlobal = customRow2FallbackGlobal,
+                    scopeHint = if (customRow2FallbackGlobal) {
+                        "自定义布局独立保存；当前第二排为 9 个单字母且未改宽，未单独修改时沿用 26 键设置。上方预览中的占位格保持常驻，方便随时切换。"
+                    } else {
+                        "自定义布局独立保存，与 26 键互不影响；选择「整排均分填满」并同步到另一侧后，再调整首尾或单键宽度即可自然对齐。上方预览中的占位格保持常驻，方便随时切换。"
+                    },
+                )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
                     HideKeySwitchRow(

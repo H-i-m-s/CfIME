@@ -233,24 +233,79 @@ internal fun HideKeySwitchRow(
     }
 }
 
+@Composable
+internal fun RowScope.Row2GapEdgeChip(
+    mode: String,
+    isLeft: Boolean,
+    edgeKeyLabel: String,
+    selected: Boolean,
+    weight: Float,
+    heightDp: Int,
+    keepLabel: String = "留\n白",
+    onClick: () -> Unit,
+) {
+    val label = when (mode) {
+        KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR -> if (isLeft) "←\n$edgeKeyLabel" else "$edgeKeyLabel\n→"
+        KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW -> "整\n排"
+        else -> keepLabel
+    }
+    val highlighted = selected || mode != KeyCustomStyleConfig.ROW2_GAP_KEEP
+    Surface(
+        modifier = Modifier
+            .weight(weight.coerceAtLeast(0.25f))
+            .height(heightDp.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = when {
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            mode != KeyCustomStyleConfig.ROW2_GAP_KEEP -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (edgeKeyLabel.length > 1 && mode == KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR) 8.5.sp else 10.sp,
+                    lineHeight = 12.sp,
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = if (highlighted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 2,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Row2EdgeGapPanel(
     context: Context,
     isLeft: Boolean,
     customStyle: KeyCustomStyleConfig,
+    leftKeyLabel: String = "A",
+    rightKeyLabel: String = "L",
+    fallbackToGlobal: Boolean = true,
+    scopeHint: String = "仅对存在第二排留白的布局生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+    defaultKeepDesc: String? = null,
 ) {
-    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode() else customStyle.effectiveRow2RightGapMode()
+    val current = if (isLeft) customStyle.effectiveRow2LeftGapMode(fallbackToGlobal) else customStyle.effectiveRow2RightGapMode(fallbackToGlobal)
     val sideName = if (isLeft) "左侧" else "右侧"
-    val neighborKey = if (isLeft) "A" else "L"
+    val neighborKey = if (isLeft) leftKeyLabel else rightKeyLabel
     val otherName = if (isLeft) "右侧" else "左侧"
     val options = listOf(
-        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", "保持标准 26 键第二排$sideName 的默认留白"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_KEEP, "保留留白", defaultKeepDesc ?: "保持第二排$sideName 的默认留白"),
         Triple(KeyCustomStyleConfig.ROW2_GAP_EXTEND_NEIGHBOR, "延伸 $neighborKey 键填满", "关闭$sideName 留白，仅拉宽 $neighborKey 键填满空白，其余字母位置不变"),
-        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部字母键共同拉宽填满该区域"),
+        Triple(KeyCustomStyleConfig.ROW2_GAP_STRETCH_ROW, "整排均分填满", "关闭$sideName 留白，由第二排全部按键按各自宽度比例拉宽填满该区域"),
     )
     Text(
-        text = "仅对标准 26 键第二排生效；分体键盘与带分号 10 键排布自动忽略。上方预览中的占位格保持常驻，方便随时切换。",
+        text = scopeHint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.settingsSearchAnchor("第二排两侧留白", bleed = 6.dp, bleedVertical = 4.dp),
@@ -264,9 +319,9 @@ internal fun Row2EdgeGapPanel(
                 selected = current == mode,
                 onClick = {
                     val updated = if (isLeft) {
-                        customStyle.withRow2GapMode(left = mode)
+                        customStyle.withRow2GapMode(left = mode, fallbackToGlobal = fallbackToGlobal)
                     } else {
-                        customStyle.withRow2GapMode(right = mode)
+                        customStyle.withRow2GapMode(right = mode, fallbackToGlobal = fallbackToGlobal)
                     }
                     KeyCustomStyleStore.save(context, updated)
                 },
@@ -281,11 +336,14 @@ internal fun Row2EdgeGapPanel(
             color = MaterialTheme.colorScheme.primary,
         )
     }
-    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode() else customStyle.effectiveRow2LeftGapMode()
+    val otherCurrent = if (isLeft) customStyle.effectiveRow2RightGapMode(fallbackToGlobal) else customStyle.effectiveRow2LeftGapMode(fallbackToGlobal)
     if (otherCurrent != current) {
         OutlinedButton(
             onClick = {
-                KeyCustomStyleStore.save(context, customStyle.withRow2GapMode(left = current, right = current))
+                KeyCustomStyleStore.save(
+                    context,
+                    customStyle.withRow2GapMode(left = current, right = current, fallbackToGlobal = fallbackToGlobal),
+                )
             },
         ) {
             Text("同步到$otherName")

@@ -502,7 +502,9 @@ data class SkinImportPreview(
             style.shareLightDarkSkin ||
             !style.dockedPreedit.isEmpty || !style.floatingPreedit.isEmpty ||
             !style.customSpaceLabel.isNullOrEmpty() || !style.customEnglishSpaceLabel.isNullOrEmpty() || !style.showSpaceIcon ||
-            !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon || hasVoicePadSkin
+            !style.customDeleteLabel.isNullOrEmpty() || !style.showDeleteIcon ||
+            !style.customSymbolLabel.isNullOrEmpty() || !style.customNumberLabel.isNullOrEmpty() ||
+            hasVoicePadSkin
     val hasTypography: Boolean
         get() = !style.typography.isEmpty
     val hasStyle: Boolean
@@ -1525,6 +1527,8 @@ object StudioSkinPackageManager {
                         showSpaceIcon = incoming.showSpaceIcon,
                         customDeleteLabel = if (options.preserveLocalKeyHabits) (incoming.customDeleteLabel ?: current.customDeleteLabel) else incoming.customDeleteLabel,
                         showDeleteIcon = incoming.showDeleteIcon,
+                        customSymbolLabel = if (options.preserveLocalKeyHabits) (incoming.customSymbolLabel ?: current.customSymbolLabel) else incoming.customSymbolLabel,
+                        customNumberLabel = if (options.preserveLocalKeyHabits) (incoming.customNumberLabel ?: current.customNumberLabel) else incoming.customNumberLabel,
                         upCornerAlign = if (shouldApplyGeometry) {
                             if (options.preserveLocalKeyHabits) (incoming.upCornerAlign ?: current.upCornerAlign) else incoming.upCornerAlign
                         } else current.upCornerAlign,

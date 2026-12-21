@@ -167,6 +167,7 @@ internal fun CtrlSymbolKeyButton(
     shadowShapeRadius: androidx.compose.ui.unit.Dp,
     /** 合并数字与符号键时：按住超过当 Ctrl 的时限、没拖动、没用过 Ctrl，松手打开符号键盘。 */
     onLongPress: (() -> Unit)? = null,
+    styleKeyIdOverride: String = "symbol",
 ) {
     var pressed by remember { mutableStateOf(false) }
     // 键帽的 KeyButton 不接手势（由 ctrlSymbolKeyGesture 接），松手的「按键抬起震动」在这里给（用户 11-23）。
@@ -185,5 +186,6 @@ internal fun CtrlSymbolKeyButton(
         shadowElevation = shadowElevation,
         shadowShapeRadius = shadowShapeRadius,
         externalPressed = pressed,
+        styleKeyIdOverride = styleKeyIdOverride,
     )
 }

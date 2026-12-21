@@ -606,6 +606,10 @@ data class KeyCustomStyleConfig(
     val customDeleteLabel: String? = null,
     /** 是否显示删除键上的退格图标（默认 true）。 */
     val showDeleteIcon: Boolean = true,
+    /** 自定义符号切换键文字（非空时替代默认「!@#」）。 */
+    val customSymbolLabel: String? = null,
+    /** 自定义数字切换键文字（非空时替代默认「123」）。 */
+    val customNumberLabel: String? = null,
     /** 按键上方角标水平对齐："start" / "center" / "end"（null 默认靠右 end）。 */
     val upCornerAlign: String? = null,
     /** 按键下方角标水平对齐："start" / "center" / "end"（null 默认靠左 start）。 */
@@ -640,6 +644,8 @@ data class KeyCustomStyleConfig(
             !showSpaceIcon ||
             !customDeleteLabel.isNullOrEmpty() ||
             !showDeleteIcon ||
+            !customSymbolLabel.isNullOrEmpty() ||
+            !customNumberLabel.isNullOrEmpty() ||
             upCornerAlign != null ||
             downCornerAlign != null ||
             row2LeftGapMode != null ||
@@ -681,6 +687,22 @@ data class KeyCustomStyleConfig(
         customDeleteLabel = label?.take(24)?.takeIf { it.isNotEmpty() },
         showDeleteIcon = showIcon,
     )
+
+    fun withSymbolLabel(label: String?): KeyCustomStyleConfig = copy(
+        enabled = true,
+        customSymbolLabel = label?.takeCodePoints(12)?.takeIf { it.isNotEmpty() },
+    )
+
+    fun withNumberLabel(label: String?): KeyCustomStyleConfig = copy(
+        enabled = true,
+        customNumberLabel = label?.takeCodePoints(12)?.takeIf { it.isNotEmpty() },
+    )
+
+    fun resolvedSymbolLabel(defaultLabel: String = "!@#"): String =
+        if (isActive) customSymbolLabel?.takeIf { it.isNotEmpty() } ?: defaultLabel else defaultLabel
+
+    fun resolvedNumberLabel(defaultLabel: String = "123"): String =
+        if (isActive) customNumberLabel?.takeIf { it.isNotEmpty() } ?: defaultLabel else defaultLabel
 
     fun withCornerAlign(
         up: String? = upCornerAlign,
@@ -1614,6 +1636,8 @@ object KeyCustomStyleStore {
         if (!config.showSpaceIcon) root.put("showSpaceIcon", false)
         config.customDeleteLabel?.takeIf { it.isNotEmpty() }?.let { root.put("deleteLabel", it) }
         if (!config.showDeleteIcon) root.put("showDeleteIcon", false)
+        config.customSymbolLabel?.takeIf { it.isNotEmpty() }?.let { root.put("symbolLabel", it) }
+        config.customNumberLabel?.takeIf { it.isNotEmpty() }?.let { root.put("numberLabel", it) }
         config.upCornerAlign?.let { root.put("upCornerAlign", it) }
         config.downCornerAlign?.let { root.put("downCornerAlign", it) }
         config.row2LeftGapMode?.let { root.put("row2LeftGap", it) }
@@ -1980,6 +2004,12 @@ object KeyCustomStyleStore {
                 root.optString("deleteLabel").take(24).takeIf { it.isNotEmpty() }
             } else null
             val showDeleteIcon = root.optBoolean("showDeleteIcon", true)
+            val customSymbolLabel = if (root.has("symbolLabel")) {
+                root.optString("symbolLabel").takeCodePoints(12).takeIf { it.isNotEmpty() }
+            } else null
+            val customNumberLabel = if (root.has("numberLabel")) {
+                root.optString("numberLabel").takeCodePoints(12).takeIf { it.isNotEmpty() }
+            } else null
             val upCornerAlign = if (root.has("upCornerAlign")) {
                 root.optString("upCornerAlign").takeIf { it in setOf("start", "center", "end") && it != "end" }
             } else null
@@ -2067,6 +2097,8 @@ object KeyCustomStyleStore {
                 showSpaceIcon = showSpaceIcon,
                 customDeleteLabel = customDeleteLabel,
                 showDeleteIcon = showDeleteIcon,
+                customSymbolLabel = customSymbolLabel,
+                customNumberLabel = customNumberLabel,
                 upCornerAlign = upCornerAlign,
                 downCornerAlign = downCornerAlign,
                 row2LeftGapMode = row2LeftGapMode,
@@ -2119,6 +2151,13 @@ object KeyCustomStyleStore {
             else -> null
         }
     }
+}
+
+private fun String.takeCodePoints(maxCodePoints: Int): String {
+    if (maxCodePoints <= 0 || isEmpty()) return ""
+    val total = codePointCount(0, length)
+    if (total <= maxCodePoints) return this
+    return substring(0, offsetByCodePoints(0, maxCodePoints))
 }
 
 @Composable

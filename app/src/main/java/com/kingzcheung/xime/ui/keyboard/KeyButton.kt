@@ -177,6 +177,7 @@ fun KeyButton(
     isTypingKey: Boolean = false,
     /** 已由调用方算好含毛玻璃在内的最终底色（如表情/颜文字选中态），不再经 frostedKeyColor 二次改色。 */
     directFill: Boolean = false,
+    styleKeyIdOverride: String? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recomposeKey(text)
     var ownPressed by remember { mutableStateOf(false) }
@@ -209,7 +210,8 @@ fun KeyButton(
     val customStyleDark = com.kingzcheung.xime.settings.LocalKeyCustomStyleDark.current
     val studioTypo = customStyle.activeTypography()
     val styleKeyId = if (customStyle.isActive)
-        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(text = text) else null
+        com.kingzcheung.xime.settings.KeyCustomStyleStore.inferStyleKeyId(
+            explicitId = styleKeyIdOverride, text = text) else null
     val customSkin = customStyle.resolveSkinColors(styleKeyId, customStyleDark, backgroundColor, textColor)
     // 键帽贴图与整图覆盖（Cj KeyButton 210–218）：单键贴图文件/透明度、整图覆盖、叠加时的单键底色。
     val keySkinImageFile = customStyle.resolveKeyImageFile(styleKeyId, customStyleDark)

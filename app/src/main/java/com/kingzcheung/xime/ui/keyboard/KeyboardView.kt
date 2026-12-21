@@ -336,7 +336,7 @@ private fun CandidateBarSources.pushCandidateStroke(
  * 单独一个小组合块：只有它订阅本地串非空与否，画一笔不让整块键盘跟着重组。
  */
 @Composable
-private fun ConsumeLocalStrokeDeleteEffect(callbacks: KeyboardCallbacks, candidateStrokeChars: State<String>) {
+private fun ConsumeLocalStrokeDeleteEffect(callbacks: KeyboardCallbacks, candidateStrokeChars: MutableState<String>) {
     val hasStroke = candidateStrokeChars.value.isNotEmpty()
     DisposableEffect(callbacks, hasStroke) {
         callbacks.onConsumeStrokeDelete = if (hasStroke) ({

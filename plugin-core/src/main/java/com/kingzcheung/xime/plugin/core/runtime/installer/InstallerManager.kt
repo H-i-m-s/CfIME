@@ -428,7 +428,7 @@ class InstallerManager(
         val staging = File(pluginsDir, ".$pluginId.installing")
         val previous = File(pluginsDir, ".$pluginId.previous")
         return try {
-            if (previous.exists() && !pluginDir.exists()) check(previous.renameTo(pluginDir))
+            if (previous.exists() && !pluginDir.exists()) check(renameWithRetry(previous, pluginDir))
             check(staging.deleteRecursively() && staging.mkdirs())
             extractPluginArchive(pluginFile, staging)
             val entryFile = File(pluginDir, entryScript)
@@ -436,9 +436,9 @@ class InstallerManager(
                 throw IllegalArgumentException("Lua 入口脚本不存在: $entryScript")
             }
             check(previous.deleteRecursively())
-            if (pluginDir.exists()) check(pluginDir.renameTo(previous))
-            if (!staging.renameTo(pluginDir)) {
-                if (previous.exists()) check(previous.renameTo(pluginDir))
+            if (pluginDir.exists()) check(renameWithRetry(pluginDir, previous))
+            if (!renameWithRetry(staging, pluginDir)) {
+                if (previous.exists()) check(renameWithRetry(previous, pluginDir))
                 throw IllegalStateException("无法写入插件目录")
             }
 
@@ -524,6 +524,16 @@ class InstallerManager(
     internal fun getPluginDirectory(pluginId: String): File {
         require(isValidPluginId(pluginId)) { "非法插件 id: $pluginId" }
         return File(pluginsDir, pluginId)
+    }
+
+    /** Windows 上目录改名遇到杀软/索引短暂占用会直接返回 false（不抛异常）；改用系统 API 仍可能撞上，所以短暂重试。 */
+    private fun renameWithRetry(source: File, target: File): Boolean {
+        if (source.renameTo(target)) return true
+        repeat(5) { attempt ->
+            Thread.sleep(50L * (attempt + 1))
+            if (!target.exists() && source.renameTo(target)) return true
+        }
+        return false
     }
 
     /** 解压 Lua 插件包到插件目录（防 zip-slip 路径穿越与 zip bomb 解压膨胀）。 */

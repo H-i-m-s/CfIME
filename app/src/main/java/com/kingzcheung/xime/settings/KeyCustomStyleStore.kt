@@ -892,13 +892,19 @@ data class KeyCustomStyleConfig(
             bare == "at"
     }
 
+    private fun usesNumberScopedSkin(keyId: String, scope: String?): Boolean =
+        scope == SCOPE_NUMBER && !keyId.contains(':') && keyId in NUMBER_SCOPED_SHARED_KEYS
+
     /**
      * 按布局作用域隔离跨布局会重名的单键皮肤：
-     * - 跨布局共享的功能键/数字行，以及自身已带面板命名空间的专用键（side_* / stroke_* / _symbol_* / at）统一使用裸 key；
+     * - 数字键盘（SCOPE_NUMBER）内的功能键/共享键独立按 `number:<keyId>` 存储，未覆写时回退读取全局裸键；
+     * - 其他布局共享的功能键/数字行，以及自身已带面板命名空间的专用键（side_* / stroke_* / _symbol_* / at）统一使用裸 key；
      * - 字母/合并键（26 键裸键，14 键/自建/扩展 section 各自隔离）与数字键（t9 / number 各自隔离）按 `<scope>:<keyId>` 存储。
      */
     fun scopedSkinKey(keyId: String, scope: String? = geometryScope): String {
-        if (keyId.contains(':') || isUnscopedSkinKey(keyId)) return keyId
+        if (keyId.contains(':')) return keyId
+        if (usesNumberScopedSkin(keyId, scope)) return "$SCOPE_NUMBER:$keyId"
+        if (isUnscopedSkinKey(keyId)) return keyId
         val cleanScope = scope?.trim()?.takeIf { it.isNotEmpty() } ?: return keyId
         return "$cleanScope:$keyId"
     }
@@ -1037,7 +1043,7 @@ data class KeyCustomStyleConfig(
         if (effectiveSkinDark(isDark)) darkSkins else lightSkins
 
     private fun isMergedKeyId(keyId: String?): Boolean =
-        keyId != null && keyId.length in 2..3 && keyId.all { it in 'a'..'z' || it == ';' }
+        keyId != null && keyId != "at" && keyId.length in 2..3 && keyId.all { it in 'a'..'z' || it == ';' }
 
     private fun mergedFallbackId(keyId: String?, contains: (String) -> Boolean): String? {
         if (keyId == null) return null
@@ -1059,6 +1065,9 @@ data class KeyCustomStyleConfig(
     fun skinFor(keyId: String?, isDark: Boolean): KeySkinOverride? {
         if (!isActive || keyId == null) return null
         rawSkinFor(keyId, isDark)?.let { return it }
+        if (usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.let { return it }
+        }
         if (isMergedKeyId(keyId)) {
             for (ch in keyId) {
                 rawSkinFor(ch.toString(), isDark)?.let { return it }
@@ -1285,10 +1294,19 @@ data class KeyCustomStyleConfig(
     }
 
     /**
-     * 解析该键在未设置单键覆写时实际继承到的背景色 ARGB（组批量色 > 外层外观调色板），
+     * 解析该键在未设置单键覆写时实际继承到的背景色 ARGB（数字键盘未覆写时优先回退全局同名键 > 组批量色 > 外层外观调色板），
      * 均未配置时返回 null（表示跟随主题默认）。
      */
     fun inheritedBgArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        if (keyId != null && usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.let { fallback ->
+                val rgb = fallback.bgColorArgb
+                if (rgb != null) {
+                    val a = ((fallback.bgAlpha ?: 1f).coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    return (a shl 24) or (rgb and 0x00FFFFFF)
+                }
+            }
+        }
         val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
         val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
         if (uncataloguedKey) {
@@ -1309,10 +1327,13 @@ data class KeyCustomStyleConfig(
     }
 
     /**
-     * 解析该键在未设置单键覆写时实际继承到的文字/图标色 ARGB（组批量色 > 外层外观调色板），
+     * 解析该键在未设置单键覆写时实际继承到的文字/图标色 ARGB（数字键盘未覆写时优先回退全局同名键 > 组批量色 > 外层外观调色板），
      * 均未配置时返回 null（表示跟随主题默认）。
      */
     fun inheritedTextArgb(keyId: String?, isDark: Boolean, isFunctionKey: Boolean = false): Int? {
+        if (keyId != null && usesNumberScopedSkin(keyId, geometryScope)) {
+            skinsFor(isDark)[keyId]?.textColorArgb?.let { return it }
+        }
         val fnKey = isFunctionKey || (keyId != null && (keyId in ALL_FUNCTION_IDS || keyId in EXTRA_FUNCTION_IDS))
         val uncataloguedKey = keyId == null || (keyId !in ALL_LETTER_IDS && keyId !in ALL_FUNCTION_IDS)
         if (uncataloguedKey) {
@@ -1455,6 +1476,8 @@ data class KeyCustomStyleConfig(
         val ALL_NUMBER_ROW_IDS: List<String> = (1..9).map { "numrow_$it" } + "numrow_0"
         val ALL_FUNCTION_IDS: List<String> = listOf("shift", "delete", "symbol", "number", "comma", "space", "period", "language", "enter", "reset")
         val EXTRA_FUNCTION_IDS: Set<String> = setOf("back", "expand", "lock", "more")
+        /** 数字键盘支持独立覆写涂色（与 26 键等布局互不串色、未设时自动回退全局裸键）的功能/共享键。 */
+        val NUMBER_SCOPED_SHARED_KEYS: Set<String> = setOf("space", "period", "delete", "enter", "symbol", "back", "at")
         /** 实盘接收 specialKeyTextColor（功能键字/图标色）而非 keyTextColor（按键主字色）的键位集合。 */
         private val SPECIAL_TEXT_FUNCTION_IDS: Set<String> = setOf("shift", "delete", "symbol", "number", "language", "enter", "reset", "back", "expand", "lock", "more")
         const val GROUP_LETTER_SKIN_ID = "_group_letter"
@@ -1521,7 +1544,9 @@ object KeyCustomStyleStore {
 
     fun save(context: Context, config: KeyCustomStyleConfig) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        // 剥离运行时 geometryScope 再写入全局缓存，防止九键/数字/14键等子页保存后污染 26 键默认作用域。
+        val unscoped = config.withGeometryScope(null)
+        val effective = if (!unscoped.hasAnyOverride && !unscoped.enabled) KeyCustomStyleConfig.EMPTY else unscoped
         val encoded = encode(effective)
         cachedRawJson = encoded
         cachedConfig = effective
@@ -1532,7 +1557,8 @@ object KeyCustomStyleStore {
     /** 事务型同步落盘：仅当 SharedPreferences commit() 确已写入磁盘后才更新内存缓存并返回 true。 */
     internal fun saveSync(context: Context, config: KeyCustomStyleConfig): Boolean {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        val effective = if (!config.hasAnyOverride && !config.enabled) KeyCustomStyleConfig.EMPTY else config
+        val unscoped = config.withGeometryScope(null)
+        val effective = if (!unscoped.hasAnyOverride && !unscoped.enabled) KeyCustomStyleConfig.EMPTY else unscoped
         val encoded = encode(effective)
         val committed = prefs.edit().putString(PREF_KEY, encoded).commit()
         if (committed) {

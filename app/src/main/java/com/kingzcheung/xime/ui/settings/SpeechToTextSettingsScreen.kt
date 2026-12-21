@@ -332,6 +332,14 @@ fun SpeechToTextSettingsContent(
                     SettingsToggleItem(icon = Icons.TwoTone.RecordVoiceOver, title = "连续语音",
                         subtitle = "发完消息后在同一个输入框里接着听",
                         checked = pillResume, onCheckedChange = { pillResume = it; SettingsPreferences.setSttPillResume(context, it) })
+                    // 不限时长/锁屏后台续听：只在连续语音开着时生效（VoicePillResume 同样要求语音、连续语音、本开关三者都开）。
+                    if (pillResume) {
+                        var pillResumeUnlimited by remember { mutableStateOf(SettingsPreferences.isSttPillResumeUnlimited(context)) }
+                        SettingsToggleItem(icon = Icons.TwoTone.RecordVoiceOver, title = "锁屏与长时间后保持连续语音",
+                            subtitle = "不限制 10 分钟与同一应用，锁屏解锁或后台重启后唤起键盘即自动续听，直到手动点停麦（密码框与通话中仍保护不开麦）",
+                            checked = pillResumeUnlimited,
+                            onCheckedChange = { pillResumeUnlimited = it; SettingsPreferences.setSttPillResumeUnlimited(context, it) })
+                    }
                     // #309：骑车等手不方便时戴蓝牙耳机说话。默认关，用手机麦克风。
                     var bluetoothMic by remember { mutableStateOf(SettingsPreferences.isSttBluetoothMic(context)) }
                     SettingsToggleItem(icon = Icons.TwoTone.RecordVoiceOver, title = "用蓝牙耳机的麦克风",

@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.twotone.Tune
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.*
@@ -106,6 +108,12 @@ internal fun OfflineModelCard() {
                 if (missing.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     missing.forEach { id -> ModelDownloadAction(id, downloads) { download(id) } }
                 }
+                // 整句定稿（旧偏好 stt_whole_sentence，默认开）：只在中文语音里有效，调度器安排 X-ASR 定稿时强制开着。
+                if (language == InputLanguage.CHINESE) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    WholeSentenceToggle(lockedByXasr = plans[language]?.finalModel == "xasr")
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -170,10 +178,26 @@ private fun ChoiceRadio(title: String, detail: String, selected: Boolean, tag: S
     }
 }
 
-/** 这种语言能用上的语音包（下载后调度器会用到）。 */
+/** 整句定稿：停顿或说完时把整句再认一遍（默认开）；调度器把 X-ASR 排作定稿模型时它必须开，开关锁住。 */
+@Composable
+private fun WholeSentenceToggle(lockedByXasr: Boolean) {
+    val context = LocalContext.current
+    var wholeSentence by remember { mutableStateOf(SettingsPreferences.isSttWholeSentence(context)) }
+    SettingsToggleItem(
+        icon = Icons.TwoTone.Tune,
+        title = "整句定稿",
+        subtitle = if (wholeSentence || lockedByXasr) "停顿或说完时把整句再认一遍，更准但稍慢；关掉后每 6 秒校正一次"
+            else "已关闭：每 6 秒校正一次，说完后不再整段重听",
+        checked = wholeSentence || lockedByXasr,
+        onCheckedChange = { wholeSentence = it; SettingsPreferences.setSttWholeSentence(context, it) },
+        lockMessage = if (lockedByXasr) "已被调度器的 X-ASR 整句定稿锁定：当前中文定稿用 X-ASR，关不掉" else null,
+    )
+}
+
+/** 这种语言能用上的语音包（下载后可在上面手动指定，或由调度器按实测选用）。 */
 internal fun speechPacks(language: InputLanguage): List<String> = when (language) {
-    InputLanguage.CHINESE -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.XASR)
-    InputLanguage.ENGLISH -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE)
+    InputLanguage.CHINESE -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.XASR, SpeechModelCatalog.FIRERED_ASR2)
+    InputLanguage.ENGLISH -> listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.FIRERED_ASR2)
     InputLanguage.JAPANESE -> listOf(SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.SENSEVOICE)
     else -> listOf(SpeechModelCatalog.SENSEVOICE)
 }
@@ -186,6 +210,7 @@ internal fun speechPlanSummary(language: InputLanguage, plan: com.kingzcheung.xi
         val after = when {
             plan.steps.isEmpty() -> ""
             plan.finalModel == "xasr" -> "，每次停顿和说完后整句再认一遍"
+            plan.finalModel == "firered" -> "，由 FireRedASR2 方言增强整句识别（支持普通话、英文及 20 多种中文方言）"
             else -> "，每次停顿后再认一遍，逐字对照着改"
         }
         return live + after
@@ -207,6 +232,7 @@ internal fun speechModelFacts(id: String): String = when (id) {
     SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "日语 · 说话中先出预览 · 153 MB"
     SpeechModelCatalog.ZIPFORMER_JA -> "日语 · 说话中先出预览 · 586 MB"
     SpeechModelCatalog.XASR -> "中英 · 说完整句定稿 · 136 MB"
+    SpeechModelCatalog.FIRERED_ASR2 -> "中英 · 20 多种方言 · 停顿后出字 · 740 MB"
     SpeechModelCatalog.QWEN3_ASR_06B -> "录音转文字精修 · 838 MB"
     else -> ""
 }
@@ -218,6 +244,7 @@ internal fun speechPackName(id: String): String = when (id) {
     SpeechModelCatalog.XASR -> "中文定稿更准"
     SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "日语识别"
     SpeechModelCatalog.ZIPFORMER -> "边说边出字（旧版）"
+    SpeechModelCatalog.FIRERED_ASR2 -> "方言增强"
     SpeechModelCatalog.QWEN3_ASR_06B -> "精修"
     else -> "语音包"
 }

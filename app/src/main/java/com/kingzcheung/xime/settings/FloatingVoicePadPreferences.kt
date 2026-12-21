@@ -363,7 +363,8 @@ data class FloatingVoicePadConfig(
 
 object FloatingVoicePadPreferences {
     private const val KEY_STYLE = "floating_voice_pad_style"
-    private const val KEY_STYLE_LANDSCAPE = "floating_voice_pad_style_landscape"
+    /** 旧版横屏单独存的形态（只在面板横屏里切过才会写入）：现在横竖屏与设置页统一用 [KEY_STYLE]，保存时顺手清掉遗留值。 */
+    private const val LEGACY_KEY_STYLE_LANDSCAPE = "floating_voice_pad_style_landscape"
     private const val KEY_ACTIVE_PORTRAIT = "floating_voice_pad_active_portrait"
     private const val KEY_ACTIVE_LANDSCAPE = "floating_voice_pad_active_landscape"
     private const val KEY_RELEASE_AUTO_SEND = "floating_voice_pad_release_auto_send"
@@ -430,6 +431,11 @@ object FloatingVoicePadPreferences {
 
     internal fun notifyChanged() {
         revision++
+    }
+
+    /** 整机备份恢复直接改写了设置文件（没走 [save]）：让键盘和设置页重新读到恢复后的配置。 */
+    fun notifyRestored() {
+        notifyChanged()
     }
 
     fun defaultPosition(isLandscape: Boolean): FloatingVoicePadPosition =
@@ -569,6 +575,7 @@ object FloatingVoicePadPreferences {
         val cleanAutoSend = if (cleanHoldSwipe) false else config.releaseAutoSend
         val editor = SettingsPreferences.getPrefsPublic(context).edit()
             .putString(KEY_STYLE, config.style.id)
+            .remove(LEGACY_KEY_STYLE_LANDSCAPE)
             .putBoolean(KEY_RELEASE_AUTO_SEND, cleanAutoSend)
             .putBoolean(KEY_HOLD_SWIPE_SEND_CANCEL, cleanHoldSwipe)
             .putBoolean(KEY_HOLD_SWIPE_REVERSE, config.holdSwipeReverse)
@@ -639,21 +646,14 @@ object FloatingVoicePadPreferences {
         revision++
     }
 
-    /** 横竖屏独立记忆悬浮语音形态（语音条 / 单钮语音球）；横屏未单独设置过时沿用竖屏默认。 */
-    fun getStyle(context: Context, isLandscape: Boolean): FloatingVoicePadStyle {
-        val prefs = SettingsPreferences.getPrefsPublic(context)
-        val raw = if (isLandscape && prefs.contains(KEY_STYLE_LANDSCAPE)) {
-            prefs.getString(KEY_STYLE_LANDSCAPE, null)
-        } else {
-            prefs.getString(KEY_STYLE, null)
-        }
-        return FloatingVoicePadStyle.fromId(raw)
-    }
+    /** 悬浮语音形态（语音条 / 单钮语音球）：横竖屏与设置页共用 [KEY_STYLE] 一个键，面板里横屏切过也体现在设置页。 */
+    fun getStyle(context: Context): FloatingVoicePadStyle =
+        FloatingVoicePadStyle.fromId(SettingsPreferences.getPrefsPublic(context).getString(KEY_STYLE, null))
 
-    fun setStyle(context: Context, isLandscape: Boolean, style: FloatingVoicePadStyle) {
-        val key = if (isLandscape) KEY_STYLE_LANDSCAPE else KEY_STYLE
+    fun setStyle(context: Context, style: FloatingVoicePadStyle) {
         SettingsPreferences.getPrefsPublic(context).edit()
-            .putString(key, style.id)
+            .putString(KEY_STYLE, style.id)
+            .remove(LEGACY_KEY_STYLE_LANDSCAPE)
             .apply()
         revision++
     }

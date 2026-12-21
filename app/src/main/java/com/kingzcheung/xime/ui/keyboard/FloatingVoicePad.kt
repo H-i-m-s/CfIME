@@ -203,10 +203,8 @@ internal fun FloatingVoicePad(
     val isLandscape = configOrientation == Configuration.ORIENTATION_LANDSCAPE
 
     val prefRevision = FloatingVoicePadPreferences.revision
-    val config = remember(context, prefRevision, isLandscape) {
-        FloatingVoicePadPreferences.read(context).copy(
-            style = FloatingVoicePadPreferences.getStyle(context, isLandscape),
-        )
+    val config = remember(context, prefRevision) {
+        FloatingVoicePadPreferences.read(context)
     }
     val savedPosition = remember(context, isLandscape, prefRevision) {
         FloatingVoicePadPreferences.getPosition(context, isLandscape)
@@ -712,7 +710,7 @@ internal fun FloatingVoicePad(
                                 onSwitchToOrb = {
                                     phrasesOpen = false
                                     resizing = false
-                                    FloatingVoicePadPreferences.setStyle(context, isLandscape, FloatingVoicePadStyle.ORB)
+                                    FloatingVoicePadPreferences.setStyle(context, FloatingVoicePadStyle.ORB)
                                 },
                                 onExitToKeyboard = onExitToKeyboard,
                                 onHideKeyboard = onHideKeyboard,
@@ -757,7 +755,7 @@ internal fun FloatingVoicePad(
                                 onExpandToBar = {
                                     phrasesOpen = false
                                     resizing = false
-                                    FloatingVoicePadPreferences.setStyle(context, isLandscape, FloatingVoicePadStyle.BAR)
+                                    FloatingVoicePadPreferences.setStyle(context, FloatingVoicePadStyle.BAR)
                                 },
                                 onTogglePhrases = {
                                     resizing = false

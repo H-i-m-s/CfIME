@@ -141,6 +141,7 @@ class SettingsEffectGateTest {
             "zhuyin_simplified" to "旧版注音简繁开关，已并进「繁体输出」，save() 只删它",
             "flick_direction_disc" to "旧键，现在读 flick_direction_disc_v2；save() 同时写旧键给降级用",
             "glide_typing" to "旧键，键上滑动只存 key_slide_*；save() 只删它，读到时（旧备份）换算一次",
+            "floating_voice_pad_style_landscape" to "旧键，旧版横屏单独存的悬浮语音形态：现在横竖屏与设置页统一读写 floating_voice_pad_style，save()/setStyle() 只删它（不再读）",
             "handwriting_external_engine" to "旧键，save() 只删它",
             "qwerty_period_key" to "旧键，现在读 qwerty_period_key_v2；save() 同时写旧键给降级用",
             "custom_keyboard_layout_status" to "自建布局页的结果提示文字（键盘那边写、布局页读），不是开关",

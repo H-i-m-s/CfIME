@@ -579,6 +579,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 智能 › 语音转文本
         SettingsSearchEntry("屏蔽外放音", speech, SettingsRoutes.SpeechToText, "屏蔽 外放 压低音量 暂停播放 不屏蔽 静音 音乐 视频 媒体 声音 其他声音 音频焦点 录音 语音", section = "语音输入"),
         SettingsSearchEntry("连续语音", speech, SettingsRoutes.SpeechToText, "连续语音 开车连续语音 开车 驾驶 免手 连续 自动 接着听 悬浮条 浮窗 发送 语音", section = "语音输入"),
+        SettingsSearchEntry("锁屏与长时间后保持连续语音", speech, SettingsRoutes.SpeechToText, "锁屏 熄屏 后台 长时间 连续语音 语音保持 不断开 不限时长 10 分钟 同一应用 续听 停麦", section = "语音输入"),
         SettingsSearchEntry("隔空输入", speech, SettingsRoutes.SpeechToText, "隔空输入 电脑 Windows 发到电脑 手机说话 电脑打字 远程 光标 微信", section = "语音输入"),
         SettingsSearchEntry("用蓝牙耳机的麦克风", speech, SettingsRoutes.SpeechToText, "蓝牙 耳机 麦克风 蓝牙耳机 蓝牙麦 收音 说话 录音 语音输入 外接 设备 话筒 airpods 通话音质 音乐变差", section = "语音输入"),
         SettingsSearchEntry("本地模型空闲释放", speech, SettingsRoutes.SpeechToText, "本地模型 释放 卸载 常驻 内存 省电 闲置 分钟 语音模型", section = "本地模型内存管理"),
@@ -592,8 +593,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("闲置自动半透明", "$speech › 悬浮语音键盘", SettingsRoutes.SpeechToText, "闲置 自动半透明 淡化 隐身 透明度 单钮球 语音球 遮挡 游戏", section = "悬浮语音小键盘"),
         SettingsSearchEntry("单钮球四向滑动", "$speech › 悬浮语音键盘", SettingsRoutes.SpeechToText, "单钮球 语音球 四向滑动 左滑 右滑 上滑 下滑 防误触锁定 滑动删除 自定义", section = "悬浮语音小键盘"),
         SettingsSearchEntry("保存语音调优录音", speech, SettingsRoutes.SpeechToText, "录音 保存 调优 回放 分析", section = "本地识别"),
-        // 用户不选模型（speech-arch-1214）：旧的模型名、「整句定稿」「说完后」都搜到语音包这一组。
-        SettingsSearchEntry("语音包", speech, SettingsRoutes.SpeechToText, "语音包 语音模型 下载 准确 错字 自动 说话时 主模型 边说边出字 整句 定稿 整句定稿 校正 二次校正 不校正 说完后 本地识别 本地 离线 无需网络 Paraformer SenseVoice Zipformer X-ASR XASR 日语 英文 选模型 手动 指定 换模型 试模型 错字率 速度 实测", anchor = null, section = "中文语音"),
+        // 用户不选模型（speech-arch-1214）：旧的模型名、「说完后」都搜到语音包这一组；「整句定稿」开关另有一条。
+        SettingsSearchEntry("语音包", speech, SettingsRoutes.SpeechToText, "语音包 语音模型 下载 准确 错字 自动 说话时 主模型 边说边出字 整句 定稿 整句定稿 校正 二次校正 不校正 说完后 本地识别 本地 离线 无需网络 Paraformer SenseVoice FireRed FireRedASR2 方言增强 方言 四川话 粤语 上海话 河南话 Zipformer X-ASR XASR 日语 英文 选模型 手动 指定 换模型 试模型 错字率 速度 实测", anchor = null, section = "中文语音"),
+        SettingsSearchEntry("整句定稿", speech, SettingsRoutes.SpeechToText, "整句定稿 整句 定稿 校正 二次校正 不校正 说完后 断句 分段 准确 6 秒 6秒 SenseVoice X-ASR 说完 整段再认", section = "中文语音"),
         SettingsSearchEntry("自动加标点", speech, SettingsRoutes.SpeechToText, "标点 逗号 句号 问号 感叹号 顿号 分号 自动标点 去掉标点 不加标点 部分标点 只要逗号 不要句号 末尾标点 句末标点 最后不带标点 空格 在线接口 语音", section = "语音标点"),
         SettingsSearchEntry("停顿处加空格", speech, SettingsRoutes.SpeechToText, "空格 不加空格 去掉空格 没有空格 不要空格 停顿 断句 中文空格 语音", section = "语音标点"),
         SettingsSearchEntry("数字转阿拉伯数字", speech, SettingsRoutes.SpeechToText, "数字 阿拉伯数字 中文数字 大写数字 小写数字 ITN 金额 年份 电话 百分比 小数 时间 语音", section = "数字"),

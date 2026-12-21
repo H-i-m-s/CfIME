@@ -498,8 +498,10 @@ object BackupManager {
         else -> "恢复失败（$why），已退回恢复前的设置，但输入方案重新部署未完成，请重启输入法或手动重新部署"
     }
 
-    private fun reloadAfterRestore(context: Context) {
+    internal fun reloadAfterRestore(context: Context) {
         com.kingzcheung.xime.association.DirectWordLearning.clearCache()
+        // 悬浮语音小键盘的配置靠内存版本号刷新：备份里可能换了形态、皮肤，先通知键盘与设置页重读。
+        FloatingVoicePadPreferences.notifyRestored()
         CustomKeyboardLayouts.load(context)
         // 自定义双拼只备份键位表，方案文件按它重新生成。
         DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context))

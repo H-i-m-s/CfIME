@@ -1768,7 +1768,15 @@ private fun KeyboardZoneBody(
         "keys" -> {
             val activeForm = remember(tick) { detectActiveFormChip(context) }
             var formIdx by rememberSaveable(subTabKey) { mutableIntStateOf(activeForm.ordinal) }
-            val extraSection = remember(tick) { detectActiveExtraSection(context) }
+            // 方案自带 / 导入的扩展布局（如乱序17键）单独成一个芯片，排在「自定义布局」之后
+            val extraSections = remember(tick) { KeysConfigHelper.availableExtraSectionLayouts(context) }
+            val defaultExtraSection = remember(tick, extraSections) {
+                detectActiveExtraSection(context)?.takeIf { sec -> extraSections.any { it.section == sec } }
+            }
+            var selectedExtraSection by rememberSaveable(subTabKey, defaultExtraSection) {
+                mutableStateOf(defaultExtraSection)
+            }
+            val activeExtra = selectedExtraSection?.let { sec -> extraSections.firstOrNull { it.section == sec } }
             ScrollableRowWithHint(
                 fadeColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.settingsSearchAnchor("键盘布局", bleed = 4.dp, bleedVertical = 4.dp),
@@ -1781,21 +1789,32 @@ private fun KeyboardZoneBody(
                         else -> chip.label
                     }
                     SettingsChoiceChip(
-                        selected = formIdx == idx,
-                        onClick = { formIdx = idx; onResetScroll() },
+                        selected = formIdx == idx && activeExtra == null,
+                        onClick = { selectedExtraSection = null; formIdx = idx; onResetScroll() },
                         label = chip.label,
                         modifier = Modifier.settingsSearchAnchor(chipAnchor, bleed = 4.dp, bleedVertical = 4.dp),
                     )
+                    if (chip == KeyboardFormChip.CUSTOM) {
+                        extraSections.forEach { ext ->
+                            SettingsChoiceChip(
+                                selected = activeExtra?.section == ext.section,
+                                onClick = { selectedExtraSection = ext.section; onResetScroll() },
+                                label = ext.displayName,
+                            )
+                        }
+                    }
                 }
             }
             val currentForm = KeyboardFormChip.entries.getOrElse(formIdx) { KeyboardFormChip.QWERTY }
-            if (extraSection != null) {
-                StudioComingSoonCard(
-                    title = "方案自带扩展布局段：$extraSection",
-                    detail = "扩展布局段的逐键编辑依赖 Cf 还没有的按布局段符号表与滑动动作作用域，本单未接入；可先用下面的布局管理与自定义按键编辑。",
+            if (activeExtra != null) {
+                SectionLayoutStudioTab(
+                    context = context,
+                    layout = activeExtra,
+                    tick = tick,
+                    inputSettings = inputSettings,
+                    isDark = isDark,
                 )
-            }
-            when (currentForm) {
+            } else when (currentForm) {
                 KeyboardFormChip.QWERTY -> QwertyStudioTab(
                     context = context,
                     tick = tick,
@@ -1804,7 +1823,7 @@ private fun KeyboardZoneBody(
                     isDark = isDark,
                     hintsUp = inputSettings.swipeUpHints,
                     hintsDown = inputSettings.swipeDownHints,
-                    onOpenCustomLayout = { formIdx = KeyboardFormChip.CUSTOM.ordinal },
+                    onOpenCustomLayout = { selectedExtraSection = null; formIdx = KeyboardFormChip.CUSTOM.ordinal },
                 )
                 KeyboardFormChip.T9 -> T9StudioTab(context, tick, inputSettings, isDark)
                 KeyboardFormChip.FOURTEEN -> FourteenStudioTab(context, tick, inputSettings, isDark)

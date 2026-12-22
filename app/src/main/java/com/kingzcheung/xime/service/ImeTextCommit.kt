@@ -297,12 +297,13 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 DigitSeparatorGuess.collapsedCaret(digitEditor)
             } else null
             // 智能标点（[SmartPunctuation]，默认关）：光标前一个字是数字或英文字母时这个标点转半角，接着打汉字再改回全角。
+            // 它只管这一笔按全角还是半角写：成对符号算好的成对文本与光标回退照旧传下去（见 [commitCompositionAndLiteral]）。
             // 光标前是数字、键又是「。」「，」「、」时上面那条先认得它，这里让位，同一个标点因此只过一道手。
             val smartPunctuation = digitEditor == null && !hardware && !emailDomain && smartPunctuationApplies(literal)
             val committed = commitCompositionAndLiteral(
-                if (smartPunctuation) literal else smartHalf?.half?.toString() ?: output,
+                smartHalf?.half?.toString() ?: output,
                 asTyped = true,
-                caret = if (smartPunctuation) CommitCaret.NONE else caret,
+                caret = caret,
                 smartPunctuation = smartPunctuation)
             if (committed && digitEditor != null && digitSpec != null) withContext(Dispatchers.Main) {
                 if (service.currentInputConnection !== digitEditor || service.uiState.value.inputSessionId != owner) return@withContext
@@ -350,7 +351,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
 
     /** One editor transaction for prefix + literal, reused when leaving a typing panel.
      * [asTyped]: symbols, panels and the language key keep the letters, not the first candidate.
-     * [smartPunctuation]: [literal] 是中文键盘上刚点的标点，按光标前一个字定宽（见 [SmartPunctuation]）。 */
+     * [smartPunctuation]: [literal] 是中文键盘上刚点的标点（已带上成对符号的结果与 [caret]），按光标前一个字定宽（见 [SmartPunctuation]）；
+     * 转半角只改文字，成对与光标回退不变，[caret] 里要跳过的结尾文字一并转半角。 */
     internal suspend fun commitCompositionAndLiteral(literal: String = "", asTyped: Boolean = false,
         caret: CommitCaret = CommitCaret.NONE, smartPunctuation: Boolean = false): Boolean {
         InputCommandOwner.requireOwner().validate()
@@ -370,9 +372,11 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             if (action?.isPluginCandidate == true && !t9) action.commitText
             else engine.conversionPreview().ifEmpty { input }
         }
-        // 智能标点：光标前一个字是数字或英文字母时，这个标点按半角写、并按半角重新配对成对符号，同时记下待回改——
+        // 智能标点：光标前一个字是数字或英文字母时，这个标点按半角写，同时记下待回改——
         // 下一个上屏的内容以汉字开头时改回全角。前一个字这一笔自己写着（打着的拼音、九键部分上屏的字）就看它的末字，
-        // 否则看输入框光标前那一个字。
+        // 否则看输入框光标前那一个字。前一个字不是英数字时原样采用传入的标点与 [caret]。
+        // 转半角不改变成对与否：只把已经算好的 [literal] 转半角，[caret] 的回退数不变（成对符号都转成单字），
+        // 要跳过的结尾文字也转半角，不再按半角重新配对（那样会丢掉整对键与光标回退）。
         var outputLiteral = literal
         var outputCaret = caret
         var revertPunctuation: SmartPunctuation.PendingRevert? = null
@@ -382,14 +386,12 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
                 runCatching { service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull() }.getOrNull()
             }
             if (half != literal && SmartPunctuation.isDigitOrEnglish(preceding)) {
-                val (halfOutput, halfCaret) = if (!service.isTerminalEditor() &&
-                    com.kingzcheung.xime.settings.SettingsPreferences.isPairedSymbolsEnabled(service))
-                    PairedSymbols.commitFor(half) else half to CommitCaret.NONE
-                outputLiteral = halfOutput
-                outputCaret = halfCaret
-                // 补了结尾、光标要退回中间的成对符号不记待回改：下一个字落在光标之外，改不回来。
-                if (halfOutput == half && halfCaret == CommitCaret.NONE)
-                    revertPunctuation = SmartPunctuation.PendingRevert(half, literal)
+                outputLiteral = half
+                outputCaret = caret.overtype?.let { caret.copy(overtype = SmartPunctuation.toHalfWidth(it)) } ?: caret
+                // 只有没被成对符号处理（没补结尾、没跳过已有结尾）且转成了半角的这一笔才记待回改（如「，」→ ","、
+                // 「…」→ "..."）：补了结尾或要跳过已有结尾时下一个字落在光标之外，改不回来。
+                if (caret == CommitCaret.NONE && PairedSymbols.wholePairCaret(literal) == null)
+                    revertPunctuation = SmartPunctuation.PendingRevert(outputLiteral, literal)
             }
         }
         val text = prefix + outputLiteral

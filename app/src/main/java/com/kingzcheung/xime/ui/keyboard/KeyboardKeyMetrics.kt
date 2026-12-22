@@ -77,15 +77,24 @@ internal object KeyboardKeyMetrics {
         shape: Pair<Int, Int>? = null, cellWidthPx: Float? = null): LongPressMenuGrid {
         val n = count.coerceAtLeast(1)
         val (columns, rows) = shape ?: longPressGridShape(n)
+        val maxWidth = ((keyboardWidth ?: Float.MAX_VALUE) - 2f * margin).coerceAtLeast(1f)
         if (shape == null && n <= 4) {
             // 单行：位置和每格宽还是原来那一份（[longPressMenuCells]），只是多带了行高和高度。
             val cells = longPressMenuCells(keyLeft, keyWidth, n, iconMenu, keyboardWidth, margin)
             val height = cellHeightPx
-            return LongPressMenuGrid(cells.left, -(height + gapPx), cells.width, height, cells.cellWidth,
-                cellHeightPx, columns, 1)
+            // 文字项按内容量出的格宽比原来宽时撑开整排；原来按键宽度的下限不动，整排仍不超出键盘可用宽。
+            val contentCell = (cellWidthPx ?: cells.cellWidth).coerceAtMost(maxWidth / n)
+            if (contentCell <= cells.cellWidth) {
+                return LongPressMenuGrid(cells.left, -(height + gapPx), cells.width, height, cells.cellWidth,
+                    cellHeightPx, columns, 1)
+            }
+            val width = contentCell * n
+            val centered = keyLeft + keyWidth / 2f - width / 2f
+            val left = if (keyboardWidth == null) centered
+                else centered.coerceIn(margin, maxOf(margin, keyboardWidth - width - margin))
+            return LongPressMenuGrid(left, -(height + gapPx), width, height, contentCell, cellHeightPx, columns, 1)
         }
-        val maxWidth = ((keyboardWidth ?: Float.MAX_VALUE) - 2f * margin).coerceAtLeast(1f)
-        // [cellWidthPx] 给了就按它（九键格宽按内容实测），封顶仍是键盘宽。
+        // [cellWidthPx] 给了就按它（文字菜单按内容实测），封顶仍是键盘宽。
         val width = ((cellWidthPx ?: keyWidth).coerceAtLeast(1f) * columns).coerceAtMost(maxWidth)
         val height = rows * cellHeightPx
         val centered = keyLeft + keyWidth / 2f - width / 2f

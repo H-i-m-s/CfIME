@@ -1064,23 +1064,26 @@ fun SwipeableKeyButton(
     val bubbleReferenceHeight = bubbleReferenceHeightDp()
     fun bubbleBodyHeight(keyHeightPx: Float) = bubbleBodyHeightPx(density, keyHeightPx, bubbleReferenceHeight)
     fun bubbleGap(keyHeightPx: Float) = bubbleGapPx(density, keyHeightPx, bubbleReferenceHeight)
-    // 九键的格宽按内容实测：一格 = 该行最宽那一项 + 左右内边距，下限取「接近 26 键一格」（40dp），
-    // 上限不超过键宽（九键键宽是 26 键的两三倍，直接用会拉得很稀）。26 键没有 shape，不进这里。
-    val longPressCellWidth: Float? = if (longPressGridShape == null) null else run {
+    // 长按菜单的格宽按内容实测：最宽一项加左右内边距，文字不会挤到隔壁格。
+    // 九键（显式给了列行）下限是 40dp，其余沿用原来的下限（一个键宽，两格时 1.5 键宽）；
+    // 短内容维持现在的紧凑样子，放不下才撑宽。上限不在这里卡，由网格按键盘可用宽收住。
+    // 字号和气泡绘制用同一份（随键帽缩放与字号倍率）；图标菜单没有文字，不测。
+    val longPressCellWidth: Float? = run {
         val items = longPressItems.orEmpty()
-        if (items.isEmpty()) null else {
+        if (items.isEmpty() || longPressDrawableIds?.isNotEmpty() == true) null else {
             val keyHeight = buttonBounds.height.coerceAtLeast(1f)
             val scale = bubbleScaleFor(density, keyHeight, bubbleReferenceHeight)
+            val textScale = (inputPreferences.keyTextScale * (customStyle.activeTypography().keyTextScale ?: 1f))
+                .coerceIn(0.8f, 1.5f)
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = with(density) { 16.sp.toPx() } * scale
+                textSize = with(density) { 16.sp.toPx() } * scale * textScale
                 typeface = AppFonts.keyLabelTypeface
             }
             val widest = items.maxOf { paint.measureText(it) }
             val padding = with(density) { 12.dp.toPx() } * scale
-            // 键比 40dp 还窄时不能让下限超过上限（coerceIn 会抛），直接把上限当下限。
-            val maxWidth = buttonBounds.width.coerceAtLeast(1f)
-            val minWidth = minOf(with(density) { 40.dp.toPx() } * scale, maxWidth)
-            (widest + 2f * padding).coerceIn(minWidth, maxWidth)
+            val contentWidth = widest + 2f * padding
+            if (longPressGridShape != null) maxOf(contentWidth, with(density) { 40.dp.toPx() } * scale)
+            else maxOf(contentWidth, buttonBounds.width.coerceAtLeast(1f))
         }
     }
     // 长按菜单的格子在键本地坐标里的位置，和气泡按同样的键、键盘位置算（见 processSwipeState 换成键盘坐标那一步）。

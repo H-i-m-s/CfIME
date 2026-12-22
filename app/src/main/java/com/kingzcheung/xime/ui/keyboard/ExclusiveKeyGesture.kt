@@ -307,18 +307,13 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid, actions.longPressItemKinds)
             else KeyboardKeyMetrics.nearestFilledIndex(items,
                 KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size), grid.columns)
-        // 文字长按菜单（[KeyGestureActions.longPressTextMenu]）：默认项第几格、每格多宽、长按按下点在哪。
-        var menuAnchor = 0
-        var menuCellWidth = 0f
-        var menuAnchorX = 0f
-        // 长按气泡的预览：格子与文字菜单两条路共用；文字菜单的格宽是回调按这一键实测的，格子菜单用按键给的。
+        // 长按气泡的预览：格子菜单；格宽是按键给的（九键按内容实测）。
         fun longPressPreview(index: Int) = SwipeState(isPressed = true, isLongPress = true,
             longPressItems = items, selectedLongPressIndex = index,
             longPressDrawableIds = actions.longPressDrawableIds,
             longPressItemKinds = actions.longPressItemKinds,
             longPressGridShape = actions.longPressGridShape,
-            longPressCellWidth = if (menuCellWidth > 0f) menuCellWidth else actions.longPressCellWidth,
-            longPressAnchorIndex = menuAnchor)
+            longPressCellWidth = actions.longPressCellWidth)
         // 最近一次手指位置：提前出字、抬手结算、落点统计都要用（上游 11-24 多指顺序）。
         var lastX = down.position.x
         var lastY = down.position.y
@@ -329,35 +324,23 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             longPressed = true
             actions.onLongPressFeedback()
             if (items.isNotEmpty()) {
-                val textMenu = actions.longPressTextMenu
-                    ?.takeIf { items.size > 1 && actions.longPressDrawableIds.isEmpty() && actions.longPressGridShape == null }
-                    ?.invoke(items, actions.longPressCenterItems, actions.longPressFixedOrder)
-                if (textMenu != null) {
-                    // 默认项正对按键、先选中；之后按手指离按下点横着挪了几格选（11-24 长按方案）。
-                    items = textMenu.items
-                    menuAnchor = textMenu.anchor
-                    menuCellWidth = textMenu.cellWidth
-                    menuAnchorX = down.position.x
-                    selectedIndex = menuAnchor
-                } else {
-                    menuGrid = gridFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
-                    menuGrid?.let { grid ->
-                        anchorColumn = KeyboardKeyMetrics.longPressAnchorColumn(down.position.x, grid)
-                        anchorColumnF = if (grid.cellWidth > 0f)
-                            (down.position.x - grid.left) / grid.cellWidth else 0f
-                        // 位移是 0：锚在最下面一行、按下那一列，和改之前「手指下方那格」看到的一样。
-                        // 空位（字母行两边、自定义行末尾）就近取有效项。
-                        selectedIndex = indexInGrid(grid, 0f, 0f)
-                        if (actions.longPressBubbleHeightPx > 0f) {
-                            editDragThreshold = KeyboardKeyMetrics.longPressEditThresholdPx(
-                                actions.longPressBubbleHeightPx, grid)
-                        }
+                menuGrid = gridFor?.invoke(items.size, actions.longPressDrawableIds.isNotEmpty())
+                menuGrid?.let { grid ->
+                    anchorColumn = KeyboardKeyMetrics.longPressAnchorColumn(down.position.x, grid)
+                    anchorColumnF = if (grid.cellWidth > 0f)
+                        (down.position.x - grid.left) / grid.cellWidth else 0f
+                    // 位移是 0：锚在最下面一行、按下那一列，和改之前「手指下方那格」看到的一样。
+                    // 空位（字母行两边、自定义行末尾）就近取有效项。
+                    selectedIndex = indexInGrid(grid, 0f, 0f)
+                    if (actions.longPressBubbleHeightPx > 0f) {
+                        editDragThreshold = KeyboardKeyMetrics.longPressEditThresholdPx(
+                            actions.longPressBubbleHeightPx, grid)
                     }
-                    if (actions.longPressCenterItems.isNotEmpty()) {
-                        // 两项（[k, K]）没有分格、从第一项起选：大写排第一就是默认选中，往右滑选小写。
-                        items = arrangeLongPressMenu(items, actions.longPressCenterItems, selectedIndex)
-                        selectedIndex = items.indexOf(actions.longPressCenterItems.first()).coerceAtLeast(0)
-                    }
+                }
+                if (actions.longPressCenterItems.isNotEmpty()) {
+                    // 两项（[k, K]）没有分格、从第一项起选：大写排第一就是默认选中，往右滑选小写。
+                    items = arrangeLongPressMenu(items, actions.longPressCenterItems, selectedIndex)
+                    selectedIndex = items.indexOf(actions.longPressCenterItems.first()).coerceAtLeast(0)
                 }
                 actions.onPreview(longPressPreview(selectedIndex))
             } else {
@@ -485,8 +468,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         actions.onPreview(longPressPreview(-1))
                     }
                 } else if (longPressed && items.isNotEmpty()) {
-                    // 气泡已经出来了：往上推到位就是去编辑（不是选候选），往下拉到位是动作态，推不到位照旧选。
-                    // 文字菜单按锚点与格宽步进（[KeyboardKeyMetrics.longPressMenuStep]），格子菜单按位移在网格里选。
+                    // 气泡已经出来了：往上推到位就是去编辑（不是选候选），往下拉到位是动作态，推不到位照旧按位移选。
+                    // 格子菜单按横纵位移在网格里选（横一格换一列、往上一格换一行）。
                     if (editOpened) {
                         // 已经叫过面板：这一根手指剩下的事都不算（不换选中、不上屏）。
                     } else if (actions.onLongPressEdit != null && editDragThreshold > 0f &&
@@ -506,10 +489,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                         }
                     } else {
                         downAction = false
-                        selectedIndex = if (menuCellWidth > 0f)
-                            KeyboardKeyMetrics.longPressMenuStep(menuAnchor, change.position.x - menuAnchorX,
-                                menuCellWidth, items.size)
-                        else menuGrid?.let { grid -> indexInGrid(grid, dx, dy) }
+                        selectedIndex = menuGrid?.let { grid -> indexInGrid(grid, dx, dy) }
                             ?: longPressIndexByKeyWidth(dx, actions.keyWidth, items.size)
                         actions.onPreview(longPressPreview(selectedIndex))
                     }

@@ -1682,6 +1682,9 @@ fun KeyboardView(
     val reportToolbarBounds: (String, Rect) -> Unit = { id, rect ->
         if (id == ToolbarButton.CLIPBOARD.id && toolbarClipboardBounds != rect) toolbarClipboardBounds = rect
     }
+    // 数字行绑定的工具栏/插件功能要调到场景里才算得出的 quickAction：场景每帧把当前实现填进来（同 Cj toolbarActionInvoker）。
+    // 在 provider 之前取：下面 LocalKeyboardInputActions 的作用域回调里就引用了它。
+    val toolbarActionInvoker = remember { arrayOfNulls<(String) -> Unit>(1) }
     CompositionLocalProvider(
         LocalInlineQuickActionEditor provides inlineEditor,
         LocalToolbarActionBounds provides reportToolbarBounds,
@@ -1790,8 +1793,6 @@ fun KeyboardView(
     var bottomLiftLeftHint by bottomLiftLeftHintState
     val bottomLiftRightHintState = remember { mutableStateOf<String?>(null) }
     var bottomLiftRightHint by bottomLiftRightHintState
-    // 数字行绑定的工具栏/插件功能要调到场景里才算得出的 quickAction：场景每帧把当前实现填进来（同 Cj toolbarActionInvoker）。
-    val toolbarActionInvoker = remember { arrayOfNulls<(String) -> Unit>(1) }
     // 界面块整块搬进 [KeyboardViewSceneContent]：引用不变的对象装一次，块里不再逐层捕获几十个局部变量。
     val scene = KeyboardViewScene(
         viewModel = viewModel,

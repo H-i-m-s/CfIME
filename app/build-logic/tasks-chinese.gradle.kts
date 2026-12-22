@@ -59,6 +59,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("symbolNames", 1)
     inputs.property("chemicalFormulas", 1)
     inputs.property("greekLetters", 1)
+    inputs.property("symbolShort", 1)
     inputs.property("unicodeCodes", 2)
     inputs.property("doublePinyinSentences", 3)
     inputs.property("doublePinyinCandidatePolicy", 1)
@@ -115,6 +116,11 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.file(cantoneseChars)
     val greekLetters = file("data/cyime_greek_letters.lua")
     inputs.file(greekLetters)
+    // 符号名短叫法（jia → +、jj → ±、jh → 。 +）：过滤器读上一张触发键数据表，同一个符号名开关。
+    val symbolShort = file("data/cyime_symbol_short.lua")
+    inputs.file(symbolShort)
+    val symbolShortTriggers = file("data/cyime_symbol_short_triggers.lua")
+    inputs.file(symbolShortTriggers)
     val shortcutOrder = file("data/cyime_shortcut_order.lua")
     inputs.file(shortcutOrder)
     val finalParticles = file("data/sentence_final_particles.txt")
@@ -424,6 +430,10 @@ val prepareChineseDictionaries by tasks.registering {
         rareOrder.copyTo(File(root, "lua/cyime_rare_order.lua"), overwrite = true)
         // 打希腊字母名出希腊字母（xita → θ），Rime 选项 cyime_greek_letters 打开才插入；设置默认关。
         greekLetters.copyTo(File(root, "lua/cyime_greek_letters.lua"), overwrite = true)
+        // 打符号名短叫法出符号（jia → +、jj → ±、jh → 。 +，同符号名开关 cyime_symbol_names）：过滤器读
+        // lua/cyime_symbol_short_triggers.lua，触发键表由 tools/symbols/build_symbol_short_triggers.py 生成。
+        symbolShort.copyTo(File(root, "lua/cyime_symbol_short.lua"), overwrite = true)
+        symbolShortTriggers.copyTo(File(root, "lua/cyime_symbol_short_triggers.lua"), overwrite = true)
         // 时间日期快捷码（sj rq xq dt nl）不再占满第一屏：保前 2 个词，第一个格式第 3 位，其余格式仅在展开页显示。
         shortcutOrder.copyTo(File(root, "lua/cyime_shortcut_order.lua"), overwrite = true)
         val dateLua = File(root, "lua/date_translator.lua")
@@ -743,9 +753,12 @@ val prepareChineseDictionaries by tasks.registering {
         // 打符号名出符号 (default off, Rime option cyime_symbol_names): 加号 is followed by +, 问号 by ？ and ?.
         // Table assets/rime_chinese/opencc/cyime_symbols.json, shared with the nine-key and 14-key schemas; after
         // the emoji filter so the symbols come right after the word, before traditionalize like datetime.
+        // 符号名短叫法（app/data/cyime_symbol_short.lua，同一个开关）紧跟其后：认 OpenCC 刚补的同字形符号，
+        // 首屏两个挪到第 3、4 位，其余放到流末尾当展开页项。
         fun withSymbolNames(schema: String) = schema.replace("\n    - simplifier@traditionalize",
-            "\n    - simplifier@cyime_symbols\n    - simplifier@traditionalize")
-            .also { check(it.split("\n    - simplifier@cyime_symbols\n").size == 2) { "Upstream traditionalize filter changed" } } +
+            "\n    - simplifier@cyime_symbols\n    - lua_filter@*cyime_symbol_short\n    - simplifier@traditionalize")
+            .also { check(it.split("\n    - simplifier@cyime_symbols\n").size == 2) { "Upstream traditionalize filter changed" } }
+            .also { check(it.split("\n    - lua_filter@*cyime_symbol_short\n").size == 2) { "Upstream traditionalize filter changed" } } +
             "\ncyime_symbols:\n  option_name: cyime_symbol_names\n  opencc_config: cyime_symbols.json\n  inherit_comment: false\n"
         // 化学式 (default off, Rime option cyime_chemical_formulas): 硫酸亚铁 is followed by FeSO₄, 高锰酸钾 by KMnO₄.
         // Table assets/rime_chinese/opencc/cyime_chemistry.json, shared with the nine-key, 14-key and Zhuyin schemas.

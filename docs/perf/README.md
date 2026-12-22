@@ -65,4 +65,4 @@ adb shell setprop log.tag.CyIMELatency INFO
 ## 相关但不在这
 
 探针源码在 `app/src/probe/java/.../perf/`，空实现在 `app/src/noprobe/java/`，
-两份必须同时改，正式包编译的是空实现。构建命令与寄存器上限写在仓库根的 `AGENTS.md` 里，这里不重复。
+两份必须同时改，默认编译的是空实现，量性能时显式传 `-Pcyime.perfProbe=true` 才编入探针。构建命令与寄存器上限写在仓库根的 `AGENTS.md` 里，这里不重复。

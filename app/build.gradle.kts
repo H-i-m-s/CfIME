@@ -162,11 +162,11 @@ val movedOutUiRenderTests = listOf(
 
 android {
     namespace = "com.kingzcheung.xime"
-    // 性能探针的源码二选一：不传属性时带真实实现（src/probe），-Pcyime.perfProbe=false 时换成空实现（src/noprobe）。
+    // 性能探针的源码二选一：默认用空实现（src/noprobe），显式传 -Pcyime.perfProbe=true 时才用真实实现（src/probe）。
     // 两边对外成员一一对应，调用点不用改；空实现里开关是常量 false，R8 会把调用整段去掉。
-    // 打包器出公开版、老人包、朋友包时自动带上这个属性，装到自己设备的包不带。
+    // 打包器只在「装到我的设备」预设显式传入 true，公开版、老人包、朋友包及日常构建都不带探针。
     sourceSets.getByName("main").java.srcDir(
-        if (providers.gradleProperty("cyime.perfProbe").orNull == "false") "src/noprobe/java" else "src/probe/java"
+        if (providers.gradleProperty("cyime.perfProbe").orNull == "true") "src/probe/java" else "src/noprobe/java"
     )
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/plugin-market-assets").get().asFile)
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/release-notes-assets").get().asFile)
@@ -283,7 +283,7 @@ android {
             )
             // 探针类名的保留规则只给带真实实现的包：无探针包里那些类应当被整个删掉，
             // 带上这条规则 R8 会留着它们不删。判断口径与下面选源码目录那一处一致。
-            if (providers.gradleProperty("cyime.perfProbe").orNull != "false") {
+            if (providers.gradleProperty("cyime.perfProbe").orNull == "true") {
                 proguardFiles("proguard-probe-rules.pro")
             }
             // 只在本地有 keystore.properties 时才使用签名配置

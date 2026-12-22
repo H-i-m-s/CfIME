@@ -6,8 +6,8 @@ package com.kingzcheung.xime.perf
  * 量延迟对比时要同一份注入脚本跑两遍、只切「预输入」一项（见 docs/perf/measurement.md）：
  * `adb shell setprop log.tag.CyIMENoSpec DEBUG` 跳过按下时的提前计算，把该属性设回 INFO 就恢复。
  *
- * 这条通路只编进带 `src/probe/java` 的包。打包器出正式包、老人包、朋友包时用 -Pcyime.perfProbe=false
- * 换成 src/noprobe 里的同名对象，那份 [available] 是编译期常量 false、[speculationDisabled] 恒返回 false，
+ * 这条通路只在显式传 `-Pcyime.perfProbe=true`（或打包器「装到我的设备」）时编进带 `src/probe/java` 的包；默认构建、老人包、朋友包与正式发布
+ * 编的是 src/noprobe 里的同名对象，那份 [available] 是编译期常量 false、[speculationDisabled] 恒返回 false，
  * 调用点因此成常量分支，R8 会把这段判断连同这个对象一起去掉：用户手里的正式包没有这条 adb 通路，
  * 关预输入只能走设置里那个开关。
  */

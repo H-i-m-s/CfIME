@@ -8,7 +8,7 @@ import android.view.Choreographer
 /**
  * 测试包专用的性能探针。
  *
- * 只编进带 `src/probe/java` 的那个包（打包器出正式包时用 -Pcyime.perfProbe=false 换成 src/noprobe 的空实现），
+ * 只在显式传 `-Pcyime.perfProbe=true`（或打包器「装到我的设备」）时编进带 `src/probe/java` 的那个包（默认构建是 src/noprobe 的空实现），
  * 调用点在两种实现下都能编译，正式包里是空函数与常量分支，R8 会把整段去掉。
  *
  * 三件事：

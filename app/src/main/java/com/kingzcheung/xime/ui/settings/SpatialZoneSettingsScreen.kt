@@ -739,7 +739,6 @@ internal fun SpatialZoneSettingsScreen(
     }
 
     val currentTabKey = zoneTabs.getOrNull(activeTabIdx)?.first ?: zoneTabs.first().first
-    val hideTopPreview = zone == SettingsZone.KEYBOARD && currentTabKey == "keys"
     val previewExample = when (zone) {
         SettingsZone.CANDIDATE, SettingsZone.PREEDIT -> KeyboardPanelLaunch.Example.Candidates
         else -> KeyboardPanelLaunch.Example.Keyboard
@@ -776,15 +775,13 @@ internal fun SpatialZoneSettingsScreen(
             preview = true,
             example = previewExample,
             actions = {
-                if (!hideTopPreview) {
-                    TextButton(onClick = { previewExpanded = !previewExpanded }) {
-                        Text(if (previewExpanded) "收起预览" else "展开预览")
-                    }
+                TextButton(onClick = { previewExpanded = !previewExpanded }) {
+                    Text(if (previewExpanded) "收起预览" else "展开预览")
                 }
             },
         ) { contentMod ->
             Column(modifier = contentMod) {
-                if (!hideTopPreview && previewExpanded) {
+                if (previewExpanded) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         ZoneLocalPreviewStrip(
                             zone = zone,

@@ -199,7 +199,7 @@ class UnifiedLongPressRenderTest {
         val cellPx = with(rule.density) { 34.dp.toPx() }
         val key3 = rule.onNodeWithTag("number-row-key:2", true)
 
-        // 1) 深色模式长按 3：验证键盘压暗遮罩生效、弹出 ⅗ [³] ¾ ⅜，右滑一格切到 [¾] 并提交 ¾。
+        // 1) 深色模式长按 3：验证键盘压暗遮罩生效、弹出 ⅗ ¾ ³ ⅜，右滑一格切到 [⅜] 并提交 ⅜。
         rule.mainClock.autoAdvance = false
         holdUntilSettled(key3)
         rule.onNodeWithTag("key-choice-popup", true).assertExists()
@@ -221,7 +221,7 @@ class UnifiedLongPressRenderTest {
         rule.mainClock.advanceTimeBy(200L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        assertEquals(listOf("¾"), committed)
+        assertEquals(listOf("⅜"), committed)
 
         // 2) 深色模式长按 1（10 项全屏宽）与底排句号键（收口 D25）。
         committed.clear()
@@ -241,15 +241,12 @@ class UnifiedLongPressRenderTest {
         holdUntilSettled(periodKey)
         rule.onNodeWithTag("key-choice-popup", true).assertExists()
         captureAllWindows("04_dark_period_strip")
-        // 左滑 1 格选中最高频问号「？」
-        periodKey.performTouchInput { moveTo(center + Offset(-cellPx, 0f)) }
-        rule.mainClock.advanceTimeByFrame()
-        rule.mainClock.advanceTimeBy(240L)
+        // 回到网格实现后句号键长按菜单的锚点（默认项）就是 .，原地松手提交它。
         periodKey.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(200L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        assertEquals(listOf("？"), committed)
+        assertEquals(listOf("."), committed)
 
         // 3) 浅色模式渲染核验：白底胶囊 + 实心主题蓝圆盘 + 浅灰压暗遮罩。
         committed.clear()
@@ -314,7 +311,7 @@ class UnifiedLongPressRenderTest {
 
         val cellPx = with(rule.density) { 34.dp.toPx() }
 
-        // 123 数字键盘：长按 3 → ³，长按 0 右滑 1 格 → ↉。
+        // 123 数字键盘：长按 3 → ³；长按 0 的两项菜单 [⁰, ↉] 里锚点 ⁰ 在第 1 格（格宽按整盘宽度算），右滑一格以上选中 ↉。
         val num3 = rule.onNodeWithTag("number-digit:3", true)
         rule.mainClock.autoAdvance = false
         holdUntilSettled(num3)
@@ -325,7 +322,7 @@ class UnifiedLongPressRenderTest {
 
         val num0 = rule.onNodeWithTag("number-zero", true)
         holdUntilSettled(num0)
-        num0.performTouchInput { moveTo(center + Offset(cellPx, 0f)) }
+        num0.performTouchInput { moveTo(center + Offset(cellPx * 4, 0f)) }
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(220L)
         num0.performTouchInput { up() }

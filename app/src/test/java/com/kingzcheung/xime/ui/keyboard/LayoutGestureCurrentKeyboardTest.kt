@@ -55,10 +55,13 @@ class LayoutGestureCurrentKeyboardTest {
     @Test fun strokeToggleOnlyClearsKeyboardsWhereStrokeInputApplies() {
         store(KeyboardInputPreferences().withKeyboardHandwriting(true)
             .toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true)
+            .toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true)
             .toggleKeySlide(SlideKeyboard.T9, KeySlide.GLIDE, true))
-        assertTrue(KeySlide.HANDWRITING in now().keySlides.chineseLetters)
+        // 这里不测「手写与滑行互斥」的细节，只确认下面几个前提：合并键开着 Keyboard 手写，三类键盘开着滑行。
+        // （中文 26 键开滑行会按冲突表关掉同一键盘上的手写，所以不要求它上面同时留着 Keyboard 手写。）
         assertTrue(KeySlide.HANDWRITING in now().keySlides.merged)
         assertTrue(KeySlide.GLIDE in now().keySlides.otherLetters)
+        assertTrue(KeySlide.GLIDE in now().keySlides.chineseLetters)
         assertTrue(KeySlide.GLIDE in now().keySlides.t9)
 
         ToolbarButton.STROKE_INPUT.flipGesture(app, chinese = true, keyboard = SlideKeyboard.CHINESE_LETTERS)

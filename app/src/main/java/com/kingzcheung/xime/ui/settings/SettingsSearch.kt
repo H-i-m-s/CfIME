@@ -1042,7 +1042,14 @@ internal fun SettingsSearchResults(query: String, onOpen: (SettingsSearchEntry) 
     })
 }
 
-private fun nowMs() = System.nanoTime() / 1_000_000
+/**
+ * 定位用的毫秒时钟；默认跟真实时间走。
+ *
+ * 只在进程内比较（请求过期、页面创建时刻），不跨进程保存。测试可以替换成受控时钟，
+ * 免得切页与等待 360ms 依赖机器快慢而时快时慢（行为门禁里逐条打开页面时）。
+ */
+internal var settingsSearchClockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+private fun nowMs() = settingsSearchClockMillis()
 
 /** 页面切换动画（[SettingsPageMotion] 300 ms）结束后再滚动、高亮，用户看得到是哪一项。 */
 private const val SEARCH_SETTLE_MS = 360L

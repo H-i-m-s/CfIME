@@ -499,7 +499,11 @@ class KeyboardInputPreferencesTest {
 
     /** 从英文滑行视图上开笔画输入：手写关掉、strokeInput 存得住；三个滑行和笔画辅助不误伤。 */
     @Test fun `keyboard view stroke change updates key slides before save`() {
-        KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true).save(context)
+        // 三个滑行先都开着，才能验证笔画输入不再把它们顶掉（用户 12-22）。
+        KeyboardInputPreferences.read(context)
+            .toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true)
+            .toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true)
+            .toggleKeySlide(SlideKeyboard.T9, KeySlide.GLIDE, true).save(context)
         assertTrue(KeyboardInputPreferences.read(context).glideTyping)
         val view = KeyboardInputPreferences.read(context)
             .forSlideKeyboard(SlideKeyboard.OTHER_LETTERS).copy(slideView = true)

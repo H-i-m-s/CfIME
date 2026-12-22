@@ -20,7 +20,7 @@ import com.kingzcheung.xime.settings.TapCode
  * - 手写：任意形状，只在没打拼音时起笔（[KeyboardInk.canStart]）。
  * - 滑行：一笔划过几个键，任何时候。
  * - 选字母：合并键左右短滑出左右字母；九键上下左右拂出字母。都是打字本身，任何时候。
- * 能同时开的：输入角标和任何一项（12-18）、光标+笔画、笔画+手写；其余都冲突。
+ * 能同时开的：输入角标和任何一项（12-18）、光标+笔画、笔画+手写、笔画+滑行（12-22：没候选时那一笔归滑行）；其余都冲突。
  *
  * 12-13 他「不同语言、不同键盘被一起锁住是纯纯的 bug」：仍是每类键盘各一组选择，键盘之间互不影响。
  * 键盘按「键上长什么」分（[SlideKeyboard.of]，从 [LayoutTraits] 推，不看布局名字）：新建布局自动归到其中一类。
@@ -96,6 +96,7 @@ enum class SlideKeyboard(val title: String, val prefKey: String, val options: Li
     /**
      * 两样能不能在这个键盘上同时开（他 12-17 要的冲突表；12-18 起「输入角标」和任何一项都不冲突）。
      * 不冲突：输入角标+任何一项（上下滑被占着时角标临时只长按）、笔画+手写（打拼音时 / 没打拼音时）、
+     * 笔画+滑行（笔画只在有候选时接管那一笔，没候选时那一笔归滑行，12-22）、
      * 光标+笔画（只在打拼音时重叠，那时归笔画）。其余都冲突。
      */
     fun compatible(a: KeySlide, b: KeySlide): Boolean {
@@ -126,6 +127,8 @@ enum class SlideKeyboard(val title: String, val prefKey: String, val options: Li
         private val ALWAYS_COMPATIBLE = setOf(
             setOf(KeySlide.CURSOR, KeySlide.STROKE),
             setOf(KeySlide.STROKE, KeySlide.HANDWRITING),
+            // 笔画输入只在有候选时接管那一笔，没候选时那一笔归滑行（用户 12-22）：两者可以同开。
+            setOf(KeySlide.STROKE, KeySlide.GLIDE),
         )
 
         /**

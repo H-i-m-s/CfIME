@@ -152,13 +152,13 @@ class NumberRowLongPressTest {
         show(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"))
         val cellPx = with(rule.density) { 34.dp.toPx() }
 
-        // 3 原地长按松手 → ³，菜单顺序严格为 ⅗ [³] ¾ ⅜。
+        // 3 原地长按松手 → ³，网格里默认项按着按键所在列排：订单为 ⅗ ¾ ³ ⅜（格宽回归默认一键宽）。
         rule.onNodeWithTag("number-row-key:2", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 700L) }
         rule.waitForIdle()
-        assertTrue("长按 3 弹出 ⅗ ³ ¾ ⅜：$menus", menus.any { it == listOf("⅗", "³", "¾", "⅜") })
+        assertTrue("长按 3 弹出 ⅗ ¾ ³ ⅜：$menus", menus.any { it == listOf("⅗", "¾", "³", "⅜") })
         assertEquals(listOf("³"), typed)
 
-        // 3 长按后右滑 1 格 → ¾；左滑 1 格 → ⅗。
+        // 3 长按后右滑 1 格 → ⅜；左滑 1 格 → ¾。
         typed.clear()
         rule.mainClock.autoAdvance = false
         val key3 = rule.onNodeWithTag("number-row-key:2", useUnmergedTree = true)
@@ -170,7 +170,7 @@ class NumberRowLongPressTest {
         rule.mainClock.advanceTimeBy(100L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        assertEquals(listOf("¾"), typed)
+        assertEquals(listOf("⅜"), typed)
 
         typed.clear()
         rule.mainClock.autoAdvance = false
@@ -182,9 +182,9 @@ class NumberRowLongPressTest {
         rule.mainClock.advanceTimeBy(100L)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        assertEquals(listOf("⅗"), typed)
+        assertEquals(listOf("¾"), typed)
 
-        // 1 原地松手 → ¹；0 原地松手 → ⁰，左滑 1 格 → ↉。
+        // 1 原地松手 → ¹；0 原地松手 → ⁰。长按 0 的 2 项菜单在网格里排成 [⁰, ↉]，锚点 ⁰ 在第 1 格，右滑 1 格 → ↉。
         typed.clear()
         rule.onNodeWithTag("number-row-key:0", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 700L) }
         rule.onNodeWithTag("number-row-key:9", useUnmergedTree = true).performTouchInput { longClick(durationMillis = 700L) }
@@ -196,7 +196,7 @@ class NumberRowLongPressTest {
         rule.mainClock.autoAdvance = false
         key0.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(500L)
-        key0.performTouchInput { moveTo(center + Offset(-cellPx, 0f)) }
+        key0.performTouchInput { moveTo(center + Offset(cellPx, 0f)) }
         rule.mainClock.advanceTimeBy(50L)
         key0.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(100L)

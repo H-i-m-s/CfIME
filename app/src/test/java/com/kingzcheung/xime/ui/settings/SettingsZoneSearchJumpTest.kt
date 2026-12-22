@@ -15,6 +15,7 @@ import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
@@ -52,6 +53,9 @@ class SettingsZoneSearchJumpTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
+    /** 定位用的受控时钟（[settingsSearchClockMillis]）：每条打开请求后直接推进到 360ms 等待之后，不靠真实时间跑够缝。 */
+    private var fakeNow = 0L
+
     companion object {
         /** 点开结果后推进的主时钟：跨过 360ms 等待（SEARCH_SETTLE_MS）+ 一帧认领 + 切标签/展开折叠组的重组，远小于 8s 过期。 */
         private const val SETTLE_MS = 1_000L
@@ -84,6 +88,10 @@ class SettingsZoneSearchJumpTest {
 
     @Before fun fixtures() {
         resetSearchRequest()
+        fakeNow = 0L
+        settingsSearchClockMillis = { fakeNow }
+        // 与渲染测试一致：先初始化字体（AppFonts 是进程内单例，单独跑本类时 assetManager 还没装过）。
+        AppFonts.initialize(context)
         KeyboardThemes.initFromConfig(context)
         // 编码显示：默认显示在候选栏、开编码预览、样式保持默认气泡（拼音位置/靠哪边/声调/气泡不透明度都在这一态下渲染）。
         SettingsPreferences.setInputTextLocation(context, SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR)
@@ -123,6 +131,7 @@ class SettingsZoneSearchJumpTest {
 
     @After fun clearFixtures() {
         resetSearchRequest()
+        settingsSearchClockMillis = { System.nanoTime() / 1_000_000L }
         File(SchemaManager.getRimeDir(context), "themes").listFiles()
             ?.filter { it.name.startsWith("custom-keyboard-bg-") }?.forEach { it.delete() }
         SettingsPreferences.getPrefsPublic(context).edit().clear().commit()
@@ -205,19 +214,26 @@ class SettingsZoneSearchJumpTest {
             rule.runOnIdle {
                 SettingsSearchFocus.open(entry)
                 opened = SettingsSearchFocus.request != null
+                // 打开后把受控时钟推进 SETTLE_MS：本页是在请求之后的时刻创建，锚点不用真的等 360ms；
+                // 仍远小于 SEARCH_EXPIRE_MS。
+                fakeNow += SETTLE_MS
                 shown.intValue = index
             }
             assertTrue("「${entry.title}」open 后应当登记了请求", opened)
+            // 先让换页后的组合落地（收件箱里的整页刚换 key），再推时钟跑完锚点的等待帧；反过来做时第一条换页可能还没组合。
+            rule.waitForIdle()
             rule.mainClock.advanceTimeBy(SETTLE_MS)
             rule.waitForIdle()
             val claimed = SettingsSearchFocus.request == null
+            // 等于『请求被目标项认领』即算落对：多锚点挂在同一个节点上时只有一个 testTag 留在语义树里，
+            // 不能拿节点 tag 不在反推没认领（认领异常时请求不会清）。presentKey 只用来写进失败信息。
             val presentKey = presentClaimKey(entry)
-            if (!claimed || presentKey == null) {
+            if (!claimed) {
                 val place = entry.place!!
                 val placeLabel = listOfNotNull(place.zone.key, place.primary, place.sub).joinToString("/")
                 failures += "「${entry.title}」落点 $placeLabel（anchor=${entry.anchor}, section=${entry.section}）：" +
-                    "请求${if (claimed) "已清" else "未清（没人认领）"}，" +
-                    if (presentKey != null) "锚点 settings-search-anchor:$presentKey 存在"
+                    "请求未清（没人认领），" +
+                    if (presentKey != null) "页面上有锚点 settings-search-anchor:$presentKey"
                     else "anchor/section 的锚点都不在页面上"
             }
         }

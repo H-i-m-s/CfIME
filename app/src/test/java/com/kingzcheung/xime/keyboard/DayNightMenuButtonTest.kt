@@ -57,7 +57,7 @@ class DayNightMenuButtonTest {
     @Test fun longPressOpensDisplayModeAndSearchFindsIt() {
         val entry = menuSettingsEntry(ToolbarButtonItem.Builtin(ToolbarButton.DAY_NIGHT))
         assertEquals("显示模式", entry?.anchor)
-        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), entry?.target)
+        assertEquals(SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:theme"), entry?.target)
         assertEquals("显示模式", searchSettings("深色模式").first().title)
         assertEquals("显示模式", searchSettings("夜间模式").first().title)
     }

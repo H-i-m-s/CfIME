@@ -43,7 +43,7 @@ class SettingsSearchTest {
     }
 
     @Test fun oldKeyLightNamesPointToTheSingleLightingControl() {
-        val effectTarget = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound")
+        val effectTarget = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound:visual")
         for (query in listOf("按下亮起", "键内炫光", "仅亮灭", "按键反馈")) {
             val entry = searchSettings(query).single { it.target == effectTarget && it.title == "键面光效" }
             assertEquals("键面光效", entry.anchor)
@@ -128,7 +128,14 @@ class SettingsSearchTest {
     @Test fun layoutSubPagesExistAndEveryPageIsSearchable() {
         val pages = LayoutDisplayPages.map { it.first }
         val targets = SettingsSearchIndex.map { it.target }.toSet()
-        val missing = pages.filter { layoutPage(it) !in targets }
+        fun targetOf(page: String) = when (page) {
+            "bottom_gap" -> SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift").route()
+            "candidates" -> SettingsPlace(SettingsZone.CANDIDATE, "display").route()
+            "gestures" -> SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture").route()
+            "key_tips" -> SettingsRoutes.KeyTips
+            else -> SettingsPlace(SettingsZone.KEYBOARD, "keys").route()
+        }
+        val missing = pages.filter { targetOf(it) !in targets }
         assertTrue("这些布局子页没有搜索入口能到：$missing", missing.isEmpty())
     }
 

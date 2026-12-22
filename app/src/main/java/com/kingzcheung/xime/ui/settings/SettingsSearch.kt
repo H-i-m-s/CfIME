@@ -27,6 +27,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -72,6 +74,29 @@ internal data class SettingsSearchEntry(
     val keywords: String = "",
     val anchor: String? = title,
     val section: String? = null,
+    /** 目标是分区屏时的显式落点；和 [target] 一起由 [settingsPlaceEntry] 生成，普通页面为 null。 */
+    val place: SettingsPlace? = null,
+)
+
+/**
+ * 目标是分区屏的一条索引：落点同时决定路由 [SettingsSearchEntry.target]，
+ * 落点与 target 不可能各写一份而对不上。非分区页仍用 [SettingsSearchEntry] 的普通构造。
+ */
+internal fun settingsPlaceEntry(
+    title: String,
+    path: String,
+    place: SettingsPlace,
+    keywords: String = "",
+    anchor: String? = title,
+    section: String? = null,
+): SettingsSearchEntry = SettingsSearchEntry(
+    title = title,
+    path = path,
+    target = place.route(),
+    keywords = keywords,
+    anchor = anchor,
+    section = section,
+    place = place,
 )
 
 /** 字幕插件的那一页（字幕的设置都在这里）。 */
@@ -107,14 +132,6 @@ internal const val SEARCH_TARGET_CUSTOM_LAYOUT = "activity:custom_layout"
 /** 按键符号编辑器也是独立的 Activity（[openKeyEditor]），不在导航图里。 */
 internal const val SEARCH_TARGET_KEY_EDITOR = "activity:key_editor"
 internal const val SEARCH_TARGET_KEY_EDITOR_T9 = "${SEARCH_TARGET_KEY_EDITOR_PREFIX}t9"
-
-internal fun layoutPage(page: String) = when (page) {
-    "gestures" -> SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function")
-    "candidates" -> SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "display")
-    "bottom_gap" -> SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift")
-    "key_tips" -> SettingsRoutes.KeyTips
-    else -> SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys")
-}
 
 internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val input = "输入"
@@ -154,23 +171,21 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     val qwerty = LayoutInputCategory.Qwerty.route
     val nine = LayoutInputCategory.Nine.route
     val glide = LayoutInputCategory.Glide.route
-    val layoutIndex = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys")
-    val keysZhuyin = SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys:zhuyin")
-    val gesturePage = layoutPage("gestures")
-    val candidatePage = layoutPage("candidates")
     fun page(title: String, path: String, target: String, keywords: String) =
         SettingsSearchEntry(title, path, target, keywords, anchor = null)
+    fun zonePage(title: String, path: String, place: SettingsPlace, keywords: String) =
+        settingsPlaceEntry(title, path, place, keywords, anchor = null)
     // 整串先相加成一个列表再统一过滤（之前直接后接 .filter，只作用到了最后一段清单上）。
     val entries = listOf(
         // 首页入口（整页）
         page("语言与方案", input, "languages", "语言 输入方案 键盘布局 切换方式 双拼 五笔 形码 笔画 仓颉 速成 注音 大千 日语 英语 九键 26键 14键 语言管理 中文 日文 英文 拼音 导入方案的语言 未标注语言 方案语言"),
-        page("键盘布局", input, layoutIndex, "布局 26键 九键 14键 布局与显示 自定义布局 按键符号 分体"),
-        page("按键与手势", input, gesturePage, "手势 角标 光标 空格 长按 上滑 下滑 滑动"),
-        page("按键技巧", gestures, layoutPage("key_tips"), "技巧 说明 教程 帮助 Shift Ctrl 大写 锁定 快捷键 复制 粘贴 隐藏 功能 拖动 九键 数字键"),
+        zonePage("键盘布局", input, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "布局 26键 九键 14键 布局与显示 自定义布局 按键符号 分体"),
+        zonePage("按键与手势", input, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "手势 角标 光标 空格 长按 上滑 下滑 滑动"),
+        page("按键技巧", gestures, SettingsRoutes.KeyTips, "技巧 说明 教程 帮助 Shift Ctrl 大写 锁定 快捷键 复制 粘贴 隐藏 功能 拖动 九键 数字键"),
         page("物理键盘", input, SettingsRoutes.HardwareKeyboard, "实体键盘 蓝牙键盘 外接键盘 硬键盘 语言切换快捷键 候选跟随 浮条 浮窗"),
-        page("主题与外观", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "主题 皮肤 颜色 配色 深色 浅色 夜间 玻璃 背景 外观 视觉样式 定制"),
-        page("候选词", look, candidatePage, "候选 候选栏 字号 候选注释 每页候选数"),
-        page("按键效果", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键音 声音 音效 振动 震动 反馈 发光 动画 炫光"),
+        zonePage("主题与外观", look, SettingsPlace(SettingsZone.KEYBOARD, "skin"), "主题 皮肤 颜色 配色 深色 浅色 夜间 玻璃 背景 外观 视觉样式 定制"),
+        zonePage("候选词", look, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 候选栏 字号 候选注释 每页候选数"),
+        zonePage("按键效果", look, SettingsPlace(SettingsZone.KEYBOARD, "sound"), "按键音 声音 音效 振动 震动 反馈 发光 动画 炫光"),
         page("词库", smart, SettingsRoutes.Dictionary, "我的短语 导入的词库 分类词库 删掉的候选 查词 个人词库 用户词 自定义短语 方案词库 词典 词库管理 导入词库"),
         page("智能联想", smart, SettingsRoutes.SmartPrediction, "联想 预测 个人学习 模型增强 下一个词"),
         page("语音转文本", smart, SettingsRoutes.SpeechToText, "语音 识别 麦克风 说话 听写 在线 本地 语音输入 开关 字幕 语音在哪 语音输入在哪 怎么说话"),
@@ -223,7 +238,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("已安装的方案", languages, SettingsRoutes.Schema, "下载 导入 启停 方案 部署 输入资源 排序 方案资源 启用14键 中文14键"),
         page("双拼方案", languages, SettingsRoutes.DoublePinyin, "双拼 自定义双拼 首道双拼 小鹤双拼 自然码 智能ABC 拼音加加 微软双拼 分号 九键双拼 14键双拼 键位 韵母 零声母 新建 编辑 小鹤14 小鹤14键 双拼14键"),
         // 锚点在「外观 › 字体显示」里的 KeyboardAppearanceSettings（现有键面与角标设置），不在皮肤排版面板里。
-        SettingsSearchEntry("双拼键位提示", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "双拼 键位 提示 键位图 记不住 韵母 声母 显示 键盘上 主题 双拼主题 小鹤 自然码 角标 一起显示 和角标一起显示", section = "角标与气泡"),
+        settingsPlaceEntry("双拼键位提示", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "双拼 键位 提示 键位图 记不住 韵母 声母 显示 键盘上 主题 双拼主题 小鹤 自然码 角标 一起显示 和角标一起显示", section = "角标与气泡"),
         SettingsSearchEntry("ing 放在 Shift 键上", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "微软双拼 分号 ing Shift 大写键 分词键 L 最右边 布局 搜狗 讯飞 微信"),
         SettingsSearchEntry("双拼简拼", "$languages › 双拼方案", SettingsRoutes.DoublePinyin, "简拼 双拼简拼 首字母 声母 缩写 只打声母 全拼简拼 小鹤 自然码 微软双拼 zgrm", section = "通用"),
         page("辅助码", languages, SettingsRoutes.AuxCode, "辅助码 辅码 形码 音形 自然码辅助码 小鹤形码 鹤形 双拼辅助码 声调 笔画 横竖撇点折 1234 67890 整句 万象 筛选 选字 分号 大写"),
@@ -245,49 +260,49 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 英文、中文、九键滑行 11-09 合到一页（原来分在 26 键、九键两页）。
         page("滑行输入", layouts, glide, "滑行 划词 划选输入 滑选输入 滑动输入 手势输入 swype 英文滑行 中文滑行 九键滑行 26键 九键"),
         SettingsSearchEntry("布局管理", layouts, SEARCH_TARGET_CUSTOM_LAYOUT, "自定义布局 自定义按键布局 切换栏 隐藏布局 布局排序 新建布局 复制 编辑按键排列", anchor = null),
-        SettingsSearchEntry("横竖屏分开记布局", layouts, layoutIndex, "横屏 竖屏 转屏 旋转 方向 横屏26键 竖屏九键 不同布局 分别 各自 记住布局"),
+        settingsPlaceEntry("横竖屏分开记布局", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "横屏 竖屏 转屏 旋转 方向 横屏26键 竖屏九键 不同布局 分别 各自 记住布局"),
         SettingsSearchEntry(KEY_EDITOR_TITLE, layouts, SEARCH_TARGET_KEY_EDITOR, "按键符号 自定义按键 改键 角标 符号编辑 字母键符号 上下角标 下滑符号 14键符号 自定义布局符号 侧栏 笔画 短语 常用符号栏 手写符号 数字行 数字侧栏 数字键盘 滑动动作 zxcv 撤销 剪切 复制 粘贴 全选 段首 段尾 保存符号预设 载入符号预设 符号预设 存为版本 载入版本"),
-        SettingsSearchEntry("标点上屏首选", layouts, layoutIndex, "标点 逗号 句号 问号 首选 第一个候选 上屏 候选上屏 打逗号 选词 搜狗"),
-        SettingsSearchEntry("输入成对符号", layouts, layoutIndex, "成对 配对 括号 引号 书名号 自动补全 闭合 光标中间"),
-        SettingsSearchEntry("数字后标点自动半角", layouts, layoutIndex, "数字 标点 句号 逗号 冒号 顿号 小数点 千分位 半角 全角 自动半角 日语 退格"),
-        SettingsSearchEntry("智能标点", layouts, layoutIndex, "标点 智能 全角 半角 英文 字母 数字 iPhone 引号 括号 问号 感叹号 逗号 句号 半角标点"),
-        SettingsSearchEntry("选完符号自动返回", layouts, layoutIndex, "符号页 符号面板 自动返回 回到打字 回到键盘 选完 点完 退出符号 锁定符号"),
-        SettingsSearchEntry("选完 Emoji 自动返回", layouts, layoutIndex, "表情 表情页 表情面板 自动返回 表情锁定 锁定表情 非锁定 解锁 回到打字 输入界面"),
-        SettingsSearchEntry("回车发送", layouts, layoutIndex, "回车 发送 换行 enter 回车键发送消息 微信 QQ 直接发送 Ctrl+回车 Ctrl+Enter !@# 发不出去 发送不了 回车变空格 换行变空格 表情面板 颜文字 表情包"),
-        SettingsSearchEntry("分体键盘", layouts, layoutIndex, "分体 分离 拆分 平板 两手 双手 间距"),
-        SettingsSearchEntry("右半边也放 G 键", layouts, layoutIndex, "分体 右边 右手 G键 g 重复 两个G 双G 中排 对齐"),
-        SettingsSearchEntry("填满留空处", layouts, layoutIndex, "一体 一体式 镂空 中缝 两侧 空白 留空 透明 遮住 背景 连起来 分体"),
-        SettingsSearchEntry("加宽按键", layouts, layoutIndex, "按键宽度 键宽 宽键 按键间距 键间距 间隙 缝 留白 边距 误触 按错 手机"),
-        SettingsSearchEntry("合并键均匀排布", layouts, layoutIndex, "合并键 合并 14键 17键 18键 20键 自定义布局 键宽 均匀 等宽 单键 放宽 对齐 小屏 窄屏"),
-        SettingsSearchEntry("注音键盘对齐排列", layouts, layoutIndex, "注音 大千 交错 交錯 对齐 對齊 直线型 直線 標準 标准 排列 ㄅㄆㄇㄈ ㄦ Gboard 台湾 注音键盘"),
-        SettingsSearchEntry("注音角标符号", layouts, keysZhuyin, "注音 大千 角标 上滑 下滑 符号 自定义 ㄅㄆㄇ ㄦ", anchor = "注音"),
-        SettingsSearchEntry("数字框自动数字键盘", layouts, layoutIndex, "数字 验证码 号码 电话 数字键盘 自动弹出"),
-        SettingsSearchEntry("记住上次停在的数字/符号页", layouts, layoutIndex, "记住 上次 停留 数字键盘 数字页 符号页 符号面板 收起 再打开 恢复 保持 回到字母"),
-        SettingsSearchEntry("数字出短语", layouts, layoutIndex, "数字 短语 我的短语 自定义短语 邮箱 网址 号码 数字串 数字键盘 候选"),
-        SettingsSearchEntry("英文出短语", layouts, layoutIndex, "英文 字母 短语 我的短语 自定义短语 编码 英文状态 候选"),
-        SettingsSearchEntry("联想常用数字", layouts, layoutIndex, "数字 常用数字 号码 电话 联想 学习 数字键盘 候选"),
-        SettingsSearchEntry("数字位置", layouts, layoutIndex, "数字键盘 数字位置 数字顺序 789 123 789在上 123在上 电脑 笔记本 小键盘 计算器 倒过来 上下颠倒 反过来 拨号"),
-        SettingsSearchEntry("数字键盘左栏符号", layouts, layoutIndex, "数字键盘 左栏 侧栏 符号 运算符 加减乘除 + - * / 冒号 自定义 顺序 上下滑 数字侧栏"),
-        SettingsSearchEntry("数字行", layouts, layoutIndex, "数字行 数字栏 一排数字 顶部数字 第五行 平板 1234567890 数字顺序 数字位置 自定义数字 数字行一样高 数字键太小 数字行太矮"),
-        SettingsSearchEntry("数字行按键动作", layouts, layoutIndex, "数字行 按键动作 点按功能 长按功能 输入字符 按键功能 工具栏功能 插件 启动应用 选择应用 图标 快捷功能显示为图标 自定义键面文字", anchor = "数字行按键动作", section = "数字行"),
-        SettingsSearchEntry("数字行槽位", layouts, layoutIndex, "数字行 槽位 单键 显示此键角标 上下角标 上方角标 下方角标 角标符号 删除 恢复默认 数字行默认 盲滑", anchor = "数字行槽位", section = "数字行"),
-        SettingsSearchEntry("数字行和字母一样高", layouts, layoutIndex, "数字行 高度 一样高 矮 太矮 太小 数字键太小 键盘总高", section = "数字键盘"),
+        settingsPlaceEntry("标点上屏首选", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "标点 逗号 句号 问号 首选 第一个候选 上屏 候选上屏 打逗号 选词 搜狗"),
+        settingsPlaceEntry("输入成对符号", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "成对 配对 括号 引号 书名号 自动补全 闭合 光标中间"),
+        settingsPlaceEntry("数字后标点自动半角", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字 标点 句号 逗号 冒号 顿号 小数点 千分位 半角 全角 自动半角 日语 退格"),
+        settingsPlaceEntry("智能标点", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "标点 智能 全角 半角 英文 字母 数字 iPhone 引号 括号 问号 感叹号 逗号 句号 半角标点"),
+        settingsPlaceEntry("选完符号自动返回", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "符号页 符号面板 自动返回 回到打字 回到键盘 选完 点完 退出符号 锁定符号"),
+        settingsPlaceEntry("选完 Emoji 自动返回", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "表情 表情页 表情面板 自动返回 表情锁定 锁定表情 非锁定 解锁 回到打字 输入界面"),
+        settingsPlaceEntry("回车发送", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "回车 发送 换行 enter 回车键发送消息 微信 QQ 直接发送 Ctrl+回车 Ctrl+Enter !@# 发不出去 发送不了 回车变空格 换行变空格 表情面板 颜文字 表情包"),
+        settingsPlaceEntry("分体键盘", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "分体 分离 拆分 平板 两手 双手 间距"),
+        settingsPlaceEntry("右半边也放 G 键", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "分体 右边 右手 G键 g 重复 两个G 双G 中排 对齐"),
+        settingsPlaceEntry("填满留空处", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "一体 一体式 镂空 中缝 两侧 空白 留空 透明 遮住 背景 连起来 分体"),
+        settingsPlaceEntry("加宽按键", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "按键宽度 键宽 宽键 按键间距 键间距 间隙 缝 留白 边距 误触 按错 手机"),
+        settingsPlaceEntry("合并键均匀排布", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "合并键 合并 14键 17键 18键 20键 自定义布局 键宽 均匀 等宽 单键 放宽 对齐 小屏 窄屏"),
+        settingsPlaceEntry("注音键盘对齐排列", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys", "zhuyin"), "注音 大千 交错 交錯 对齐 對齊 直线型 直線 標準 标准 排列 ㄅㄆㄇㄈ ㄦ Gboard 台湾 注音键盘"),
+        settingsPlaceEntry("注音角标符号", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys", "zhuyin"), "注音 大千 角标 上滑 下滑 符号 自定义 ㄅㄆㄇ ㄦ", anchor = "注音"),
+        settingsPlaceEntry("数字框自动数字键盘", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字 验证码 号码 电话 数字键盘 自动弹出"),
+        settingsPlaceEntry("记住上次停在的数字/符号页", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "记住 上次 停留 数字键盘 数字页 符号页 符号面板 收起 再打开 恢复 保持 回到字母"),
+        settingsPlaceEntry("数字出短语", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字 短语 我的短语 自定义短语 邮箱 网址 号码 数字串 数字键盘 候选"),
+        settingsPlaceEntry("英文出短语", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "英文 字母 短语 我的短语 自定义短语 编码 英文状态 候选"),
+        settingsPlaceEntry("联想常用数字", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字 常用数字 号码 电话 联想 学习 数字键盘 候选"),
+        settingsPlaceEntry("数字位置", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字键盘 数字位置 数字顺序 789 123 789在上 123在上 电脑 笔记本 小键盘 计算器 倒过来 上下颠倒 反过来 拨号"),
+        settingsPlaceEntry("数字键盘左栏符号", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字键盘 左栏 侧栏 符号 运算符 加减乘除 + - * / 冒号 自定义 顺序 上下滑 数字侧栏"),
+        settingsPlaceEntry("数字行", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字行 数字栏 一排数字 顶部数字 第五行 平板 1234567890 数字顺序 数字位置 自定义数字 数字行一样高 数字键太小 数字行太矮"),
+        settingsPlaceEntry("数字行按键动作", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字行 按键动作 点按功能 长按功能 输入字符 按键功能 工具栏功能 插件 启动应用 选择应用 图标 快捷功能显示为图标 自定义键面文字", anchor = "数字行按键动作", section = "数字行"),
+        settingsPlaceEntry("数字行槽位", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字行 槽位 单键 显示此键角标 上下角标 上方角标 下方角标 角标符号 删除 恢复默认 数字行默认 盲滑", anchor = "数字行槽位", section = "数字行"),
+        settingsPlaceEntry("数字行和字母一样高", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字行 高度 一样高 矮 太矮 太小 数字键太小 键盘总高", section = "数字键盘"),
         page("键盘尺寸与位置", layouts, SettingsRoutes.KeyboardResize, "尺寸 大小 高度 宽度 调整尺寸 键盘调节 悬浮 浮动 分体 透明度 底部留白 单手 单手模式 位置 旋转"),
         page("锁定悬浮键盘位置和大小", layouts, SettingsRoutes.KeyboardResize, "固定悬浮键盘 防误拖 锁住 解锁 底部短横条 底部小锁 长按 宽高 四角"),
-        SettingsSearchEntry("单键音效", layouts, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "单键音效 自定义音效 独立音效 音效格式刷 格式刷 单个按键 声音 音频 钢琴音", anchor = "单键音效"),
-        SettingsSearchEntry("单键皮肤", layouts, layoutIndex, "单键皮肤 单个按键 按键皮肤 键帽 贴图 底色 文字色 透明度 圆角 内距 每个键 单键背景", anchor = "单键皮肤"),
-        SettingsSearchEntry("自定义符号键文字", layouts, layoutIndex, "符号键 !@# 符 自定义文字 显示文字 切换键", anchor = "自定义符号键文字"),
-        SettingsSearchEntry("自定义数字键文字", layouts, layoutIndex, "数字键 123 自定义文字 显示文字 切换键", anchor = "自定义数字键文字"),
-        SettingsSearchEntry("第二排两侧留白", layouts, layoutIndex, "第二排 两侧 留白 空白 间隙 26键 字母键 左侧 右侧 填满 延伸", anchor = "第二排两侧留白"),
-        SettingsSearchEntry("空格键长按与手势行为", layouts, layoutIndex, "空格 空格键 长按 手势 按住说话 光标 连续空格 语音", anchor = "空格键长按与手势行为"),
-        SettingsSearchEntry("删除键其他行为", layouts, layoutIndex, "删除键 退格 连删 清空 距离 撤回 联想", anchor = "删除键其他行为"),
-        SettingsSearchEntry("Shift 锁定与分词行为", layouts, layoutIndex, "Shift 上档 大写 锁定 分词 双拼 分号", anchor = "Shift 锁定与分词行为"),
-        SettingsSearchEntry("长按语言键行为与触发时长", layouts, layoutIndex, "长按语言键 语言键 地球键 长按 时长 切系统输入法 语言列表", anchor = "长按语言键行为与触发时长"),
-        SettingsSearchEntry("回车键发送与换行行为", layouts, layoutIndex, "回车 回车键 发送 换行 换行变空格", anchor = "回车键发送与换行行为"),
-        SettingsSearchEntry("Ctrl 触发绑定", layouts, layoutIndex, "Ctrl 控制键 触发 绑定 符号键 !@# 123 数字键 空格键 删除键 回车键 字母键 Ctrl 快捷动作 自定义文字 不触发 恢复默认 t9 ctrl", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
-        SettingsSearchEntry("按键快捷动作（Ctrl 触发）", layouts, layoutIndex, "按键快捷动作 Ctrl 触发 绑定 符号键 数字键 空格 删除 回车 字母 快捷动作 自定义文字 不触发 恢复默认", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
-        SettingsSearchEntry("左右滑动选字母", layouts, layoutIndex, "左右滑动选字母 双字母键 14键 合并键 滑动选字母 自建布局", anchor = "左右滑动选字母"),
-        SettingsSearchEntry("笔画去掉 0 键，回车加高", layouts, layoutIndex, "笔画 笔画键盘 去掉 0 键 0键 零键 大回车 回车加高", anchor = "笔画去掉 0 键，回车加高"),
+        settingsPlaceEntry("单键音效", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "单键音效 自定义音效 独立音效 音效格式刷 格式刷 单个按键 声音 音频 钢琴音", anchor = "单键音效"),
+        settingsPlaceEntry("单键皮肤", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "单键皮肤 单个按键 按键皮肤 键帽 贴图 底色 文字色 透明度 圆角 内距 每个键 单键背景", anchor = "单键皮肤"),
+        settingsPlaceEntry("自定义符号键文字", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "符号键 !@# 符 自定义文字 显示文字 切换键", anchor = "自定义符号键文字"),
+        settingsPlaceEntry("自定义数字键文字", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "数字键 123 自定义文字 显示文字 切换键", anchor = "自定义数字键文字"),
+        settingsPlaceEntry("第二排两侧留白", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "第二排 两侧 留白 空白 间隙 26键 字母键 左侧 右侧 填满 延伸", anchor = "第二排两侧留白"),
+        settingsPlaceEntry("空格键长按与手势行为", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "空格 空格键 长按 手势 按住说话 光标 连续空格 语音", anchor = "空格键长按与手势行为"),
+        settingsPlaceEntry("删除键其他行为", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "删除键 退格 连删 清空 距离 撤回 联想", anchor = "删除键其他行为"),
+        settingsPlaceEntry("Shift 锁定与分词行为", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "Shift 上档 大写 锁定 分词 双拼 分号", anchor = "Shift 锁定与分词行为"),
+        settingsPlaceEntry("长按语言键行为与触发时长", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "长按语言键 语言键 地球键 长按 时长 切系统输入法 语言列表", anchor = "长按语言键行为与触发时长"),
+        settingsPlaceEntry("回车键发送与换行行为", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "回车 回车键 发送 换行 换行变空格", anchor = "回车键发送与换行行为"),
+        settingsPlaceEntry("Ctrl 触发绑定", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "Ctrl 控制键 触发 绑定 符号键 !@# 123 数字键 空格键 删除键 回车键 字母键 Ctrl 快捷动作 自定义文字 不触发 恢复默认 t9 ctrl", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
+        settingsPlaceEntry("按键快捷动作（Ctrl 触发）", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "按键快捷动作 Ctrl 触发 绑定 符号键 数字键 空格 删除 回车 字母 快捷动作 自定义文字 不触发 恢复默认", anchor = "按键快捷动作（Ctrl 触发）", section = "键盘布局"),
+        settingsPlaceEntry("左右滑动选字母", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "左右滑动选字母 双字母键 14键 合并键 滑动选字母 自建布局", anchor = "左右滑动选字母"),
+        settingsPlaceEntry("笔画去掉 0 键，回车加高", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "笔画 笔画键盘 去掉 0 键 0键 零键 大回车 回车加高", anchor = "笔画去掉 0 键，回车加高"),
         page("数字行按键内容", layouts, SEARCH_TARGET_KEY_EDITOR, "数字行 数字键 数字顺序 按键内容 自定义按键 改键"),
     ) +
     listOf(
@@ -296,20 +311,20 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
             "面板高度 手写板高度 手写太矮 写字区太矮 手写高度 剪贴板高度 剪贴板太矮 表情面板 表情高度 面板大小 面板矮 面板太高 统一高度"),
         SettingsSearchEntry("所有面板统一高度", layouts, SettingsRoutes.PanelHeight,
             "统一高度 统一 所有面板 高度一样 高度一致 一起调 联动 总控 一个值 跟随"),
-        SettingsSearchEntry("底部诊断", layouts, layoutPage("bottom_gap"), "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
-        SettingsSearchEntry("底部留白快捷按钮", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("底部诊断", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"), "诊断 机型 导航方式 反馈 底部 被挡 有缝 复制"),
+        settingsPlaceEntry("底部留白快捷按钮", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "底部留白 快捷按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义 开关"),
-        SettingsSearchEntry("紧凑一行", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("紧凑一行", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "紧凑 一行 底排 单行 合并 123 !@# 符号 数字 语言切换键 隐藏 空格 加长 居中 省高度"),
-        SettingsSearchEntry("底部留白左侧按钮功能", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("底部留白左侧按钮功能", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "底部留白 左侧按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
-        SettingsSearchEntry("底部留白右侧按钮功能", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("底部留白右侧按钮功能", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "底部留白 右侧按钮 左右按钮 底部按钮 语言切换 剪贴板 语音 收起键盘 自定义"),
-        SettingsSearchEntry("两侧边距", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("两侧边距", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "边距 间距 左右 位置 按钮间距 底部留白 留白条 圆按钮 左右边距 两边 靠边 靠中间"),
-        SettingsSearchEntry("底部位置", layouts, layoutPage("bottom_gap"), "手势导航时键盘贴底 贴到最底 留出导航按钮 切换输入法按钮 收起键盘按钮 键盘底部留白 下边距 底部空白 贴到底 手势导航栏 忽略窗口边衬区 忽略系统窗口边衬区 边衬区 insets 全面屏手势 底部高度"),
-        page("底部留白校准", layouts, layoutPage("bottom_gap"), "底部空白 多一行 全面屏手势 导航栏 挡住 按键重叠 底边拖不动 调低 抬高 恢复系统建议"),
-        SettingsSearchEntry("系统手势条高度", layouts, layoutPage("bottom_gap"),
+        settingsPlaceEntry("底部位置", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"), "手势导航时键盘贴底 贴到最底 留出导航按钮 切换输入法按钮 收起键盘按钮 键盘底部留白 下边距 底部空白 贴到底 手势导航栏 忽略窗口边衬区 忽略系统窗口边衬区 边衬区 insets 全面屏手势 底部高度"),
+        zonePage("底部留白校准", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"), "底部空白 多一行 全面屏手势 导航栏 挡住 按键重叠 底边拖不动 调低 抬高 恢复系统建议"),
+        settingsPlaceEntry("系统手势条高度", layouts, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"),
             "系统手势条 手势条 手势条高度 系统导航 导航条 底部 留白 不够 挡住 被挡 手动 校准 高度 切换输入法 收起键盘"),
         page("工具栏与菜单排列", layouts, SettingsRoutes.ToolbarArrange, "工具栏 菜单 排列 顺序 入口 图标 按钮 自定义工具栏 键盘底部按钮 下方按钮 空位 占位 靠左 靠右 居中 靠边 按钮少"),
         SettingsSearchEntry("在菜单里直接编辑", layouts, SettingsRoutes.ToolbarArrange, "菜单 工具栏 编辑 排序 拖动 调整顺序 显示隐藏 展开的菜单 直接改 直接编辑 排列 入口 就地编辑", anchor = null),
@@ -347,9 +362,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("首字母大写", qwertyPath, qwerty, "英文句首自动大写 英文键盘 首句大写 句首大写 自动大写 大小写 西班牙语 德语 法语 意大利语 俄语 越南语 马来语"),
         SettingsSearchEntry("123 和 !@# 对调", qwertyPath, qwerty, "123 !@# 对调 互换 交换 位置 数字键 符号键 左边 底排 模式键"),
         SettingsSearchEntry("底排标点固定上滑", qwertyPath, qwerty, "逗号 句号 半角 点号 向上拖 上拉 长按 符号 屏幕边缘 数字键盘 点键 冒号 端口 IP"),
-        SettingsSearchEntry("底排标点", layouts, layoutIndex, "底排标点 底排标点自定义 逗号 句号 点按字符 上方滑动 下方滑动 标点键 中文 英文 日语 作用域 自定义标点", anchor = "底排标点"),
-        SettingsSearchEntry("英文跟随中文角标（自动转半角）", "$look › 主键盘按键区 › 布局", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "英文 角标 跟随中文 同步 半角 按键符号 26键 自动转半角", section = "键盘布局"),
-        SettingsSearchEntry("一键同步中文角标到英文", "$look › 主键盘按键区 › 布局", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "英文 中文 角标 同步 半角 原样复制 26键 一键同步", section = "键盘布局"),
+        settingsPlaceEntry("底排标点", layouts, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "底排标点 底排标点自定义 逗号 句号 点按字符 上方滑动 下方滑动 标点键 中文 英文 日语 作用域 自定义标点", anchor = "底排标点"),
+        settingsPlaceEntry("英文跟随中文角标（自动转半角）", "$look › 主键盘按键区 › 布局", SettingsPlace(SettingsZone.KEYBOARD, "keys"), "英文 角标 跟随中文 同步 半角 按键符号 26键 自动转半角", section = "键盘布局"),
+        settingsPlaceEntry("一键同步中文角标到英文", "$look › 主键盘按键区 › 布局", SettingsPlace(SettingsZone.KEYBOARD, "keys"), "英文 中文 角标 同步 半角 原样复制 26键 一键同步", section = "键盘布局"),
         SettingsSearchEntry("空格右侧句号键", qwertyPath, qwerty, "句号 空格 标点"),
         SettingsSearchEntry("逗号键分词", qwertyPath, qwerty, "分词 分词键 隔音符 分隔符 单引号 撇号 音节 西安 xian 逗号 英文 缩写 what's"),
         SettingsSearchEntry("Shift 键分词", qwertyPath, qwerty, "分词 分词键 隔音符 分隔符 Shift 大小写 大写键 音节 西安 xian 撇号 单引号 英文 缩写 what's"),
@@ -366,41 +381,41 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("拂动与假名提示", ninePath, nine, "拂动 假名 提示 圆盘 方向 日语 日文 九键"),
         // 输入 › 按键与手势
         // 12-08：预输入（按下先算、抬手取用），在「按键与手势」最上面的「共通输入」一节。
-        SettingsSearchEntry("预输入", gestures, gesturePage, "预输入 按下 先算 提前计算 提前算 预计算 预先算 抬手 取用 直接上屏 出字 延迟 慢 卡 卡顿 打字 反应 关掉 关闭 暂时关", section = "共通输入"),
+        settingsPlaceEntry("预输入", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "预输入 按下 先算 提前计算 提前算 预计算 预先算 抬手 取用 直接上屏 出字 延迟 慢 卡 卡顿 打字 反应 关掉 关闭 暂时关", section = "共通输入"),
         // 角标怎么输入、键上显示 12-14 放回原菜单（用户：不改键的人在「自定义按键」里找不到），搜索直达原菜单；「自定义按键」里同一组件照留，搜「怎么输入」去那边。
-        SettingsSearchEntry("角标输入方式", gestures, gesturePage, "角标 按键角标的符号和数字 角标输入方式 滑动输入 滑动＋气泡 滑动＋长按 仅长按 长按输入 长按弹出字母气泡 字母气泡 大写 小写 音调 符号 数字 上滑 下滑 输入方式 触发方式 每个键盘 临时"),
+        settingsPlaceEntry("角标输入方式", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "角标 按键角标的符号和数字 角标输入方式 滑动输入 滑动＋气泡 滑动＋长按 仅长按 长按输入 长按弹出字母气泡 字母气泡 大写 小写 音调 符号 数字 上滑 下滑 输入方式 触发方式 每个键盘 临时"),
         SettingsSearchEntry("怎么输入", keyEditor, SEARCH_TARGET_KEY_EDITOR, "角标 符号 输入方式 上滑 下滑 长按 怎么打符号 符号怎么输入"),
-        SettingsSearchEntry("长按时长", gestures, gesturePage, "长按时间 长按时长 长按触发 触发时间 长按快慢 长按速度 长按多久 长按列表 长按气泡 九键数字 长按输入角标", section = "所有键盘共用"),
+        settingsPlaceEntry("长按时长", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "长按时间 长按时长 长按触发 触发时间 长按快慢 长按速度 长按多久 长按列表 长按气泡 九键数字 长按输入角标", section = "所有键盘共用"),
         // 12-14 英文长按弹出哪些分类（他：上下角标、数字、各种西欧字母，分类选）。
-        SettingsSearchEntry("英文长按弹出", gestures, gesturePage, "英文 长按 弹出 气泡 字母 数字 上标 下标 上下标 角标 平方 西欧 法语 德语 西班牙语 变音 重音 带音调 é ñ ç ß ü ø œ 拼音 声调 四声 ā 拉丁 分类 英文键盘长按"),
-        SettingsSearchEntry("角标滑动方向", gestures, gesturePage, "反转上下滑方向 反转 方向 同向 反向 上滑 下滑 上拉 下拉 上角标 下角标", section = "所有键盘共用"),
-        SettingsSearchEntry("左右滑动删除", gestures, gesturePage, "删除键 左滑 右滑 滑动删除 按距离 向后删 Delete 光标后 连删 长按 误触 撤回 恢复", section = "删除键"),
-        SettingsSearchEntry("长按删除速度", gestures, gesturePage, "删除键 长按 按住 连删 连续删除 速度 快慢 振动 震动 退格 回删", section = "删除键"),
-        SettingsSearchEntry("删除键单独反向", gestures, gesturePage, "删除键 反向 反转 对调 上滑 下滑 清空 撤回 撤销 方向", section = "删除键"),
-        SettingsSearchEntry("清空滑动距离", gestures, gesturePage, "删除键 清空 撤回 撤销 上滑 下滑 距离 灵敏度 滑不到 屏幕边缘", section = "删除键"),
-        SettingsSearchEntry("打字中清空整个输入框", gestures, gesturePage, "清空 删除键 上滑 拼音 候选 输入框 全部 一次 跳过候选", section = "删除键"),
-        SettingsSearchEntry("只清空光标前的内容", gestures, gesturePage, "清空 删除键 上滑 下滑 光标前 光标后 保留 部分 一半", section = "删除键"),
+        settingsPlaceEntry("英文长按弹出", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "英文 长按 弹出 气泡 字母 数字 上标 下标 上下标 角标 平方 西欧 法语 德语 西班牙语 变音 重音 带音调 é ñ ç ß ü ø œ 拼音 声调 四声 ā 拉丁 分类 英文键盘长按"),
+        settingsPlaceEntry("角标滑动方向", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "反转上下滑方向 反转 方向 同向 反向 上滑 下滑 上拉 下拉 上角标 下角标", section = "所有键盘共用"),
+        settingsPlaceEntry("左右滑动删除", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "删除键 左滑 右滑 滑动删除 按距离 向后删 Delete 光标后 连删 长按 误触 撤回 恢复", section = "删除键"),
+        settingsPlaceEntry("长按删除速度", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "删除键 长按 按住 连删 连续删除 速度 快慢 振动 震动 退格 回删", section = "删除键"),
+        settingsPlaceEntry("删除键单独反向", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "删除键 反向 反转 对调 上滑 下滑 清空 撤回 撤销 方向", section = "删除键"),
+        settingsPlaceEntry("清空滑动距离", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "删除键 清空 撤回 撤销 上滑 下滑 距离 灵敏度 滑不到 屏幕边缘", section = "删除键"),
+        settingsPlaceEntry("打字中清空整个输入框", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "清空 删除键 上滑 拼音 候选 输入框 全部 一次 跳过候选", section = "删除键"),
+        settingsPlaceEntry("只清空光标前的内容", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "清空 删除键 上滑 下滑 光标前 光标后 保留 部分 一半", section = "删除键"),
     ) +
     listOf(
         // 12-07：「长按语言键切换输入法」「长按语言键弹出列表」合成一行。
-        SettingsSearchEntry("长按语言键", gestures, gesturePage, "语言键 地球键 长按 切换输入法 选择输入法 其他输入法 系统输入法 KeePassDX 密码键盘 长按语言键切换输入法 长按语言键弹出列表 切换语言 时长 语言列表 秒", section = "时长与距离"),
-        SettingsSearchEntry("符号键变 Ctrl 的时长", gestures, gesturePage, "符号键 !@# Ctrl 控制键 快捷键 复制 粘贴 剪切 撤销 全选 长按 时长 时限 过期 秒", section = "时长与距离"),
-        SettingsSearchEntry("左右滑移动光标", gestures, gesturePage, "键盘面板滑动光标 光标 移动 滑动 整个键盘 键盘滑动 滑动移动光标 横扫 左右滑 关闭 空格滑动 空格横滑 选择 选中 扩选 Shift", section = "光标与空格"),
-        SettingsSearchEntry("底部留白滑动移动光标", gestures, gesturePage, "光标 移动 滑动 底部 留白 抬高 键盘下面 空白 选择 选中 扩选 Shift", section = "光标与空格"),
-        SettingsSearchEntry("底部留白长按进入选字", gestures, gesturePage, "底部 留白 长按 1秒 一秒 拖选 选字 选中 文字 扩选 按住不动 震动 振动 光标 关闭 关掉", section = "光标与空格"),
-        SettingsSearchEntry("贴边按键不触发返回手势", gestures, gesturePage, "边缘 侧滑 返回 手势 防误触 误触 丢字 吞字 侧边栏 分屏 荣耀 华为 贴边 a键", section = "屏幕边缘"),
-        SettingsSearchEntry("长按空格多久开始", gestures, gesturePage, "长按空格 时长 秒 延迟 移动光标 连续输入空格 开关语音 说话", section = "时长与距离"),
-        SettingsSearchEntry("从中间滑到边缘走几行", gestures, gesturePage, "光标 一行 行数 灵敏 灵敏度 速度 平板 大屏 滑到边缘", section = "时长与距离"),
-        SettingsSearchEntry("光标每移动一字所需距离", gestures, gesturePage, "光标 距离 灵敏 灵敏度 速度 dp 毫米", section = "时长与距离"),
-        SettingsSearchEntry("移动光标时振动", gestures, gesturePage, "光标 振动 震动 触感", section = "光标与空格"),
-        SettingsSearchEntry("移动光标时播放按键音", gestures, gesturePage, "光标 声音 按键音", section = "光标与空格"),
-        SettingsSearchEntry("长按空格", gestures, gesturePage, "空格 长按 移动光标 连续空格 语音 语音开关 按住说话 麦克风 上滑取消 松手取消 取消语音", section = "光标与空格"),
+        settingsPlaceEntry("长按语言键", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "语言键 地球键 长按 切换输入法 选择输入法 其他输入法 系统输入法 KeePassDX 密码键盘 长按语言键切换输入法 长按语言键弹出列表 切换语言 时长 语言列表 秒", section = "时长与距离"),
+        settingsPlaceEntry("符号键变 Ctrl 的时长", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "符号键 !@# Ctrl 控制键 快捷键 复制 粘贴 剪切 撤销 全选 长按 时长 时限 过期 秒", section = "时长与距离"),
+        settingsPlaceEntry("左右滑移动光标", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "键盘面板滑动光标 光标 移动 滑动 整个键盘 键盘滑动 滑动移动光标 横扫 左右滑 关闭 空格滑动 空格横滑 选择 选中 扩选 Shift", section = "光标与空格"),
+        settingsPlaceEntry("底部留白滑动移动光标", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "光标 移动 滑动 底部 留白 抬高 键盘下面 空白 选择 选中 扩选 Shift", section = "光标与空格"),
+        settingsPlaceEntry("底部留白长按进入选字", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "底部 留白 长按 1秒 一秒 拖选 选字 选中 文字 扩选 按住不动 震动 振动 光标 关闭 关掉", section = "光标与空格"),
+        settingsPlaceEntry("贴边按键不触发返回手势", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "边缘 侧滑 返回 手势 防误触 误触 丢字 吞字 侧边栏 分屏 荣耀 华为 贴边 a键", section = "屏幕边缘"),
+        settingsPlaceEntry("长按空格多久开始", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "长按空格 时长 秒 延迟 移动光标 连续输入空格 开关语音 说话", section = "时长与距离"),
+        settingsPlaceEntry("从中间滑到边缘走几行", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "光标 一行 行数 灵敏 灵敏度 速度 平板 大屏 滑到边缘", section = "时长与距离"),
+        settingsPlaceEntry("光标每移动一字所需距离", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "光标 距离 灵敏 灵敏度 速度 dp 毫米", section = "时长与距离"),
+        settingsPlaceEntry("移动光标时振动", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "光标 振动 震动 触感", section = "光标与空格"),
+        settingsPlaceEntry("移动光标时播放按键音", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "光标 声音 按键音", section = "光标与空格"),
+        settingsPlaceEntry("长按空格", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "空格 长按 移动光标 连续空格 语音 语音开关 按住说话 麦克风 上滑取消 松手取消 取消语音", section = "光标与空格"),
         // 只在长按空格选了语音时显示；不显示时亮「光标与空格」那一组。
-        SettingsSearchEntry("上滑取消", gestures, gesturePage, "空格 按住说话 语音 上滑 松手取消 取消语音 不上屏", section = "光标与空格"),
+        settingsPlaceEntry("上滑取消", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "空格 按住说话 语音 上滑 松手取消 取消语音 不上屏", section = "光标与空格"),
         // 起笔笔画筛选：打字时在空格上滑画一笔筛重码字，说明跟着「长按空格」当前动作变（见 InputExperienceSettings）。
-        SettingsSearchEntry("空格键笔画筛选", gestures, gesturePage, "空格 笔画 筛选 筛字 起笔 笔顺 重码 重码字 空格上滑 画一笔 筛掉 笔画筛选 候选", section = "光标与空格"),
+        settingsPlaceEntry("空格键笔画筛选", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "空格 笔画 筛选 筛字 起笔 笔顺 重码 重码字 空格上滑 画一笔 筛掉 笔画筛选 候选", section = "光标与空格"),
         // 笔画输入：在按键区画一笔按笔画筛候选，和键盘手写、滑行输入只能开一个；和空格起笔是两条独立入口。
-        SettingsSearchEntry("笔画输入", gestures, gesturePage, "笔画 笔画输入 筛选 手势 画一笔 起笔 笔形 横竖 横竖撇点折 重码 筛掉 键盘上画 26键 九键 手写 滑行 互斥 只能开一个", section = "光标与空格"),
+        settingsPlaceEntry("笔画输入", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "笔画 笔画输入 筛选 手势 画一笔 起笔 笔形 横竖 横竖撇点折 重码 筛掉 键盘上画 26键 九键 手写 滑行 互斥 只能开一个", section = "光标与空格"),
         // 输入 › 物理键盘
         SettingsSearchEntry("Ctrl + 空格", hardware, SettingsRoutes.HardwareKeyboard, "ctrl 空格 语言切换 快捷键 循环切换"),
         SettingsSearchEntry("单独轻按 Shift", hardware, SettingsRoutes.HardwareKeyboard, "shift 中英切换 快捷键 语言切换"),
@@ -433,111 +448,111 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("游戏直通", hardware, SettingsRoutes.HardwareKeyboard, "游戏 打游戏 玩游戏 wasd 按键被吞 收不到 不弹键盘 蓝牙键盘 otg 外接键盘 实体键盘"),
         SettingsSearchEntry("按应用直通", hardware, SettingsRoutes.HardwareKeyboard, "直通 应用 远程桌面 投屏 模拟器 方向键 按键被吞 实体键盘"),
         // 外观 › 主题与外观
-        SettingsSearchEntry("显示模式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "深色 浅色 跟随系统 夜间 暗色 黑色 白色 明暗 日间 深色模式 浅色模式 暗黑模式 夜间模式 dark mode light mode"),
+        settingsPlaceEntry("显示模式", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "深色 浅色 跟随系统 夜间 暗色 黑色 白色 明暗 日间 深色模式 浅色模式 暗黑模式 夜间模式 dark mode light mode"),
         // 12-07：「液态玻璃」开关并进「玻璃效果」三选一（不透明 / 玻璃 / 液态玻璃）。
-        SettingsSearchEntry("玻璃效果", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "玻璃 毛玻璃 透明 材质 磨砂 不透明 液态玻璃 液态 液体 高光 亮边 反光 iOS 苹果 Liquid Glass", section = "材质效果"),
-        SettingsSearchEntry("透明度与模糊", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "透明度 模糊 模糊强度 背景不透明度 按键不透明度 玻璃", section = "材质效果"),
-        SettingsSearchEntry("液态玻璃强度", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "液态 液体 玻璃 强度 加强 最强 标准 更强 更明显 折射 厚度 高光 亮边 色散 透镜 彩虹", section = "材质效果"),
-        SettingsSearchEntry("浅色遮罩", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "遮罩 变暗 暗度 压暗 变淡 发白 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 白天", section = "背景图片"),
-        SettingsSearchEntry("深色遮罩", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "遮罩 变暗 暗度 压暗 变淡 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 黑夜 夜间", section = "背景图片"),
-        SettingsSearchEntry("深色专用背景图", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "深色 夜间 另一张 单独使用 深色背景 深色背景图 深色专用 背景图片 换图", anchor = "深色专用背景图", section = "背景图片"),
-        SettingsSearchEntry("配色方案", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "配色 颜色 主题色 皮肤 预览"),
-        SettingsSearchEntry("用自己的图片", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "背景图 背景图片 自定义背景 图片 照片 GIF 动图 相册 壁纸 我的图片 换背景 换一张 调整图片 调整位置 裁剪 缩放 对齐 留白 删除图片 使用背景图片 关掉图片", section = "背景图片"),
-        SettingsSearchEntry("动态背景", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "动图 动态壁纸 背景动 会动 缓动 放大 缩小 推远 拉近 平移 左右移动 轮换 组合 速度 ken burns 背景动画", section = "背景图片"),
-        SettingsSearchEntry("动态效果", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "动态背景 动效 缓动 推远 拉近 平移 轮换 背景动画 效果", section = "动态背景"),
-        SettingsSearchEntry("轮播图片", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "轮播 多张图片 多图 幻灯片 图片切换 换图 相册 背景图 加图片 清空轮播 删除轮播 删掉一张", section = "背景图片"),
-        SettingsSearchEntry("视觉样式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "样式 圆角 扁平 立体 材质"),
-        SettingsSearchEntry("按键形状", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "形状 圆角 方形 方角 直角 方块 键帽 按键外形 iOS 无框 无边框 无间距 无缝 连成一片 分割框 分割线 格线 网格"),
-        SettingsSearchEntry("按键阴影", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "阴影 去除阴影 去掉阴影 投影 扁平 边界颜色 按键边框 按键阴影"),
-        SettingsSearchEntry("按键字号", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "字号 字体 文字大小 按键文字 字体大小"),
-        SettingsSearchEntry("键帽字母大小写", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "大写 小写 大小写 字母 键帽 按键文字 显示 干净 简洁 中英 中文 英文 分辨 区分 搜狗 盲打 大写QWER 字母键显示大写 中文键盘字母显示大写"),
-        SettingsSearchEntry("键盘上显示的字", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "按键文字 键帽文字 字母 显示 键上 字"),
-        SettingsSearchEntry("盲打模式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "盲打 空白键帽 隐藏字母 数字 角标 按键文字 无字键盘"),
-        SettingsSearchEntry("选键盘", gestures, gesturePage, "选键盘 26键 中文26键 14键 17键 18键 合并键 九键 英文 其他语言 键盘 按键与手势"),
-        SettingsSearchEntry("键上手势", gestures, gesturePage, "键上滑动 键盘滑动 键上手势 输入角标 角标 左右滑移动光标 移动光标 打拼音时划笔画 笔画 键上手写 键盘手写 滑行输入 滑行 左右滑选字母 拂动选字母 选字母 拂动 冲突 同时开"),
-        SettingsSearchEntry("输入角标", gestures, gesturePage, "输入角标 角标 上下滑输入符号 关闭角标 不要角标 上角标 下角标 符号 数字 滑到哪个键 三星", anchor = "键上手势", section = "键上手势"),
-        SettingsSearchEntry("试一下", gestures, gesturePage, "试一下 试用 示例键 模拟 按一下 上滑 下滑 长按 出什么"),
-        SettingsSearchEntry("角标与动作滑动距离", gestures, gesturePage, "上下滑输入符号的距离 上滑 下滑 符号 角标 动作 九键滑动距离 26键滑动距离 误触 灵敏 灵敏度 距离 滑动距离 打拼音 不小心", section = "所有键盘共用"),
-        SettingsSearchEntry("选字母与拂动距离", gestures, gesturePage, "滑动触发距离 双字母键 14键 合并键 九键拂动 假名 选字母 左右滑 距离 灵敏度 误触 拂动 滑动 dp", section = "所有键盘共用"),
-        SettingsSearchEntry("键上显示的角标", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "角标 提示 符号 显示 上方 下方 上方角标提示 下方角标提示 干净 干净模式 简洁 隐藏", section = "角标与气泡"),
-        SettingsSearchEntry("隐藏角标时同步关闭对应滑动触发", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "隐藏角标 关闭滑动 停用滑动 同步关闭 角标 盲滑 误触 上滑 下滑 数字行 按键符号", section = "角标与气泡"),
-        SettingsSearchEntry("角标不透明度", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字", section = "角标与气泡"),
-        SettingsSearchEntry("功能键不显示提示字", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "隐藏 不显示 删除键 清空 重输 移动光标 提示 小字 功能键 干净"),
-        SettingsSearchEntry("空格上的布局名换布局后淡出", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "空格 布局名 方案名 方案名称 中文26键 中文14键 九键 英文 淡出 消失 隐藏 自动隐藏 一直显示 多余 切换布局 换布局 当前布局 空格键 文字"),
-        SettingsSearchEntry("点按弹出气泡", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "气泡 预览 弹出 按键放大"),
-        SettingsSearchEntry("键盘顶部样式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "圆角 顶部 顶部圆角 上圆角 直角 方角 关圆角 关闭圆角 柔化 柔化顶部边缘 羽化 渐变 边缘 上沿 割裂 衔接 玻璃 毛玻璃"),
+        settingsPlaceEntry("玻璃效果", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "玻璃 毛玻璃 透明 材质 磨砂 不透明 液态玻璃 液态 液体 高光 亮边 反光 iOS 苹果 Liquid Glass", section = "材质效果"),
+        settingsPlaceEntry("透明度与模糊", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "透明度 模糊 模糊强度 背景不透明度 按键不透明度 玻璃", section = "材质效果"),
+        settingsPlaceEntry("液态玻璃强度", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "液态 液体 玻璃 强度 加强 最强 标准 更强 更明显 折射 厚度 高光 亮边 色散 透镜 彩虹", section = "材质效果"),
+        settingsPlaceEntry("浅色遮罩", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "遮罩 变暗 暗度 压暗 变淡 发白 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 白天", section = "背景图片"),
+        settingsPlaceEntry("深色遮罩", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "遮罩 变暗 暗度 压暗 变淡 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 黑夜 夜间", section = "背景图片"),
+        settingsPlaceEntry("深色专用背景图", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "深色 夜间 另一张 单独使用 深色背景 深色背景图 深色专用 背景图片 换图", anchor = "深色专用背景图", section = "背景图片"),
+        settingsPlaceEntry("配色方案", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "配色 颜色 主题色 皮肤 预览"),
+        settingsPlaceEntry("用自己的图片", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "背景图 背景图片 自定义背景 图片 照片 GIF 动图 相册 壁纸 我的图片 换背景 换一张 调整图片 调整位置 裁剪 缩放 对齐 留白 删除图片 使用背景图片 关掉图片", section = "背景图片"),
+        settingsPlaceEntry("动态背景", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "动图 动态壁纸 背景动 会动 缓动 放大 缩小 推远 拉近 平移 左右移动 轮换 组合 速度 ken burns 背景动画", section = "背景图片"),
+        settingsPlaceEntry("动态效果", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "动态背景 动效 缓动 推远 拉近 平移 轮换 背景动画 效果", section = "动态背景"),
+        settingsPlaceEntry("轮播图片", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "轮播 多张图片 多图 幻灯片 图片切换 换图 相册 背景图 加图片 清空轮播 删除轮播 删掉一张", section = "背景图片"),
+        settingsPlaceEntry("视觉样式", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "样式 圆角 扁平 立体 材质"),
+        settingsPlaceEntry("按键形状", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "形状 圆角 方形 方角 直角 方块 键帽 按键外形 iOS 无框 无边框 无间距 无缝 连成一片 分割框 分割线 格线 网格"),
+        settingsPlaceEntry("按键阴影", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "theme"), "阴影 去除阴影 去掉阴影 投影 扁平 边界颜色 按键边框 按键阴影"),
+        settingsPlaceEntry("按键字号", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "字号 字体 文字大小 按键文字 字体大小"),
+        settingsPlaceEntry("键帽字母大小写", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "大写 小写 大小写 字母 键帽 按键文字 显示 干净 简洁 中英 中文 英文 分辨 区分 搜狗 盲打 大写QWER 字母键显示大写 中文键盘字母显示大写"),
+        settingsPlaceEntry("键盘上显示的字", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "按键文字 键帽文字 字母 显示 键上 字"),
+        settingsPlaceEntry("盲打模式", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "盲打 空白键帽 隐藏字母 数字 角标 按键文字 无字键盘"),
+        settingsPlaceEntry("选键盘", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "选键盘 26键 中文26键 14键 17键 18键 合并键 九键 英文 其他语言 键盘 按键与手势"),
+        settingsPlaceEntry("键上手势", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "键上滑动 键盘滑动 键上手势 输入角标 角标 左右滑移动光标 移动光标 打拼音时划笔画 笔画 键上手写 键盘手写 滑行输入 滑行 左右滑选字母 拂动选字母 选字母 拂动 冲突 同时开"),
+        settingsPlaceEntry("输入角标", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "输入角标 角标 上下滑输入符号 关闭角标 不要角标 上角标 下角标 符号 数字 滑到哪个键 三星", anchor = "键上手势", section = "键上手势"),
+        settingsPlaceEntry("试一下", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "试一下 试用 示例键 模拟 按一下 上滑 下滑 长按 出什么"),
+        settingsPlaceEntry("角标与动作滑动距离", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "上下滑输入符号的距离 上滑 下滑 符号 角标 动作 九键滑动距离 26键滑动距离 误触 灵敏 灵敏度 距离 滑动距离 打拼音 不小心", section = "所有键盘共用"),
+        settingsPlaceEntry("选字母与拂动距离", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "滑动触发距离 双字母键 14键 合并键 九键拂动 假名 选字母 左右滑 距离 灵敏度 误触 拂动 滑动 dp", section = "所有键盘共用"),
+        settingsPlaceEntry("键上显示的角标", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "角标 提示 符号 显示 上方 下方 上方角标提示 下方角标提示 干净 干净模式 简洁 隐藏", section = "角标与气泡"),
+        settingsPlaceEntry("隐藏角标时同步关闭对应滑动触发", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "隐藏角标 关闭滑动 停用滑动 同步关闭 角标 盲滑 误触 上滑 下滑 数字行 按键符号", section = "角标与气泡"),
+        settingsPlaceEntry("角标不透明度", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "角标 透明度 不透明度 淡 变淡 减淡 颜色 灰 玻璃 层次 突出 主字", section = "角标与气泡"),
+        settingsPlaceEntry("功能键不显示提示字", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "隐藏 不显示 删除键 清空 重输 移动光标 提示 小字 功能键 干净"),
+        settingsPlaceEntry("空格上的布局名换布局后淡出", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "空格 布局名 方案名 方案名称 中文26键 中文14键 九键 英文 淡出 消失 隐藏 自动隐藏 一直显示 多余 切换布局 换布局 当前布局 空格键 文字"),
+        settingsPlaceEntry("点按弹出气泡", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "气泡 预览 弹出 按键放大"),
+        settingsPlaceEntry("键盘顶部样式", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "圆角 顶部 顶部圆角 上圆角 直角 方角 关圆角 关闭圆角 柔化 柔化顶部边缘 羽化 渐变 边缘 上沿 割裂 衔接 玻璃 毛玻璃"),
     ) +
     listOf(
-        SettingsSearchEntry("键盘底部圆角", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "底部圆角与透明导航栏 圆角 导航栏 底部 直角 键盘底部样式"),
+        settingsPlaceEntry("键盘底部圆角", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "底部圆角与透明导航栏 圆角 导航栏 底部 直角 键盘底部样式"),
         // 「图标设置」只在完整主题页（theme?detailed=true）里有入口（桌面图标子页），分区屏的主题材质不覆盖它。
         SettingsSearchEntry("图标设置", theme, SettingsRoutes.themeDetailed(), "桌面图标 应用图标 底板 图标样式 图标联动 跟随主题色 跟随视觉样式 自己选 同步图标 恢复原有图标"),
         // 外观 › 候选词
-        SettingsSearchEntry("候选字大小", candidates, candidatePage, "候选 字号 字体大小 文字大小", anchor = "候选字号"),
-        SettingsSearchEntry("突出显示选中词", candidates, candidatePage, "首选词 首选字 候选字 选中 高亮 字重 加粗 太黑 太粗 粗细 浓度"),
-        SettingsSearchEntry("候选词间距加宽", candidates, candidatePage, "候选 间距 间隔 太挤 密度 单字 宽松 分隔线 竖线"),
+        settingsPlaceEntry("候选字大小", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 字号 字体大小 文字大小", anchor = "候选字号"),
+        settingsPlaceEntry("突出显示选中词", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "首选词 首选字 候选字 选中 高亮 字重 加粗 太黑 太粗 粗细 浓度"),
+        settingsPlaceEntry("候选词间距加宽", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 间距 间隔 太挤 密度 单字 宽松 分隔线 竖线"),
         // 11-09 反馈：有人按「取消候选按钮」「关闭候选按钮」找，记不住「候选栏」在前。
         // 11-24 照效果图改名「显示 ‹ 取消键」「关联想用 ⊗」，原来的名字留作关键词；两个开关各管各的。
-        SettingsSearchEntry("显示 ‹ 取消键", candidates, candidatePage, "候选栏取消按钮 取消键 显示取消键 取消 左箭头 取消输入 取消候选 关闭候选 取消候选按钮 关闭候选按钮 候选时取消按钮 关闭按钮 返回按钮 返回键 退出输入 取消联想 关闭联想"),
-        SettingsSearchEntry("关联想用 ⊗", candidates, candidatePage, "联想关闭键用叉号 关联想用叉号 联想 关闭联想 取消联想 关闭键 关闭按钮 叉 叉号 圆叉 左箭头"),
+        settingsPlaceEntry("显示 ‹ 取消键", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选栏取消按钮 取消键 显示取消键 取消 左箭头 取消输入 取消候选 关闭候选 取消候选按钮 关闭候选按钮 候选时取消按钮 关闭按钮 返回按钮 返回键 退出输入 取消联想 关闭联想"),
+        settingsPlaceEntry("关联想用 ⊗", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "联想关闭键用叉号 关联想用叉号 联想 关闭联想 取消联想 关闭键 关闭按钮 叉 叉号 圆叉 左箭头"),
         // 11-24 他定名：两张卡「默认」「经典」（没有小标题），开关「左右滑展开候选」；以前的名字留作关键词。
         // 「经典」这一条也是「左右滑展开候选」锁定说明里「经典」的跳转目标。
-        SettingsSearchEntry("经典", candidates, candidatePage, "候选栏右边的键 默认 右边 展开 关闭 关闭键 关闭键位置 叉 叉号 箭头 展开箭头 收起键盘 全面屏手势 关闭联想 右边一处关",
+        settingsPlaceEntry("经典", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选栏右边的键 默认 右边 展开 关闭 关闭键 关闭键位置 叉 叉号 箭头 展开箭头 收起键盘 全面屏手势 关闭联想 右边一处关",
             anchor = "候选栏右边的键"),
         // 12-06 他：「经典」卡里的开关，右端的关闭键连候选一起关。
-        SettingsSearchEntry("× 连候选一起关", candidates, candidatePage, "经典 关闭键 取消 取消输入 清空候选 关候选 连候选 一起关 上游 叉 叉号 右边 只关联想 联想 关闭 候选",
+        settingsPlaceEntry("× 连候选一起关", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "经典 关闭键 取消 取消输入 清空候选 关候选 连候选 一起关 上游 叉 叉号 右边 只关联想 联想 关闭 候选",
             anchor = "× 连候选一起关"),
         // 11-24 第三张卡「收键盘」（= 1.15.103）：右边一直收起键盘。
-        SettingsSearchEntry("右侧收起", candidates, candidatePage, "候选栏右边的键 收键盘 103 右边 收起键盘 关闭键盘 隐藏键盘 下箭头 左右滑 取消",
+        settingsPlaceEntry("右侧收起", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选栏右边的键 收键盘 103 右边 收起键盘 关闭键盘 隐藏键盘 下箭头 左右滑 取消",
             anchor = "候选栏右边的键"),
-        SettingsSearchEntry("左右滑展开候选", candidates, candidatePage, "候选 滑动展开 左滑 右滑 拉 回弹 弹回 滑到头 候选滑到头回弹展开 展开候选 收起候选 收回候选 手势展开"),
-        SettingsSearchEntry("左右滑展开距离", candidates, candidatePage, "左右滑 灵敏 灵敏度 距离 阈值 滑动距离 拉开距离 展开候选 滑动展开 调短 误触"),
+        settingsPlaceEntry("左右滑展开候选", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 滑动展开 左滑 右滑 拉 回弹 弹回 滑到头 候选滑到头回弹展开 展开候选 收起候选 收回候选 手势展开"),
+        settingsPlaceEntry("左右滑展开距离", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "左右滑 灵敏 灵敏度 距离 阈值 滑动距离 拉开距离 展开候选 滑动展开 调短 误触"),
         // 11-24 他：局部修改默认开，只给长句（5 个字以上）。
-        SettingsSearchEntry("拖选长句片段重新选词", candidates, candidatePage, "局部修改 改局部 拖选 拖动选择 改一段 重选 长按首选 长句 句子编辑"),
-        SettingsSearchEntry("候选注释", candidates, candidatePage, "注释 显示 自动 隐藏 候选显示"),
-        SettingsSearchEntry("候选注释内容", candidates, candidatePage, "注释 拼音 释义 辅助码 形码 编码提示 双拼辅助码 自然码 小鹤形码 helpcode hint 翻译 编码 中英 英文意思 词典 英文 单词 英文单词 选英文 出英文 上屏英文 打英文 中译英 下一项 长按下一项 shift"),
-        SettingsSearchEntry("手写候选显示五笔编码", candidates, candidatePage, "手写 五笔 编码 注释 拆字 学五笔 字根", section = "注释"),
+        settingsPlaceEntry("拖选长句片段重新选词", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "局部修改 改局部 拖选 拖动选择 改一段 重选 长按首选 长句 句子编辑"),
+        settingsPlaceEntry("候选注释", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "注释 显示 自动 隐藏 候选显示"),
+        settingsPlaceEntry("候选注释内容", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "注释 拼音 释义 辅助码 形码 编码提示 双拼辅助码 自然码 小鹤形码 helpcode hint 翻译 编码 中英 英文意思 词典 英文 单词 英文单词 选英文 出英文 上屏英文 打英文 中译英 下一项 长按下一项 shift"),
+        settingsPlaceEntry("手写候选显示五笔编码", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "手写 五笔 编码 注释 拆字 学五笔 字根", section = "注释"),
         SettingsSearchEntry("英文补全建议", englishPath, english, "英语 英文补全单词 字母前缀 单词补全 联想 字词建议 prefix completion Gboard"),
         // 拆字注音：只影响 uU 拆字时的读音，和「候选注释」两回事。
-        SettingsSearchEntry("拆字注音", candidates, candidatePage, "拆字 读音 注音 拼音 候选 显示"),
-        SettingsSearchEntry("拆字时显示读音", candidates, candidatePage, "拆字 读音 注音 拼音 声调 候选 显示 uU 拆开", section = "拆字注音"),
+        settingsPlaceEntry("拆字注音", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "拆字 读音 注音 拼音 候选 显示"),
+        settingsPlaceEntry("拆字时显示读音", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "拆字 读音 注音 拼音 声调 候选 显示 uU 拆开", section = "拆字注音"),
         // 九键的「下一项」键：搜「下一项」时排在上面「候选注释内容」后面（同分按先后）
         SettingsSearchEntry("去掉 0 键，回车加高", ninePath, nine, "九键 笔画 笔画去掉 0 键 0键 零键 数字0 去掉0 大回车 回车加高 合并 下一项 上一项 回车键 确定键"),
         SettingsSearchEntry("空格上滑输入 0", ninePath, nine, "九键 空格 上滑 0 零 数字0 0键 零键 下一项 箭头 光标"),
         SettingsSearchEntry("笔画编码显示成 一丨丿丶乛", ninePath, nine, "笔画 编码 输入串 hspnz 字母 横竖撇点折 一丨丿丶乛 笔画显示 部首 乛 乙"),
-        SettingsSearchEntry("显示纠错标记", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function"), "纠错 拼音 标注 红字 隐藏", section = "拼音显示"),
-        SettingsSearchEntry("编码显示", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "预编辑 输入框 候选栏 编码位置 拼音显示 拼音框 拼音浮框 拼音气泡"),
-        SettingsSearchEntry("双拼编码显示全拼", candidates, candidatePage, "编码 显示 双拼键 原始按键 按键 字母 全拼 拼音 ul pb 小鹤 九键", section = "拼音显示"),
-        SettingsSearchEntry("显示拼音编辑栏", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "关闭 隐藏 顶部 拼音浮条 编码"),
-        SettingsSearchEntry("拼音位置", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "拼音放在键盘内 候选上方 紧贴 小签 小标签 标签 气泡 浮在上方 贴边 方块 顶上一行 整行 微信 拼音 编辑 遮挡 挡住 输入框 底栏 抢戏"),
-        SettingsSearchEntry("拼音靠哪边", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "拼音 小签 气泡 方块 靠左 居中 靠右 左边 中间 右边 位置 光标"),
-        SettingsSearchEntry("拼音显示声调", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "声调 标调 调号 读音 四声 注音 拼音"),
-        SettingsSearchEntry("拼音显示改正后的读音", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "纠错 纠正 标红 红字 原始 打的字母 小标签 方块 整行 拼音"),
-        SettingsSearchEntry("拼音气泡不透明度", candidates, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "display"), "拼音 气泡 透明度 不透明度 透明 看不清 实底 浮条"),
-        SettingsSearchEntry("每页候选词数", candidates, candidatePage, "候选数量 分页 每页 个数"),
+        settingsPlaceEntry("显示纠错标记", candidates, SettingsPlace(SettingsZone.PREEDIT, "function"), "纠错 拼音 标注 红字 隐藏", section = "拼音纠错与双拼编码"),
+        settingsPlaceEntry("编码显示", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "预编辑 输入框 候选栏 编码位置 拼音显示 拼音框 拼音浮框 拼音气泡"),
+        settingsPlaceEntry("双拼编码显示全拼", candidates, SettingsPlace(SettingsZone.PREEDIT, "function"), "编码 显示 双拼键 原始按键 按键 字母 全拼 拼音 ul pb 小鹤 九键", section = "拼音纠错与双拼编码"),
+        settingsPlaceEntry("显示拼音编辑栏", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "关闭 隐藏 顶部 拼音浮条 编码"),
+        settingsPlaceEntry("拼音位置", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "拼音放在键盘内 候选上方 紧贴 小签 小标签 标签 气泡 浮在上方 贴边 方块 顶上一行 整行 微信 拼音 编辑 遮挡 挡住 输入框 底栏 抢戏"),
+        settingsPlaceEntry("拼音靠哪边", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "拼音 小签 气泡 方块 靠左 居中 靠右 左边 中间 右边 位置 光标"),
+        settingsPlaceEntry("拼音显示声调", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "声调 标调 调号 读音 四声 注音 拼音"),
+        settingsPlaceEntry("拼音显示改正后的读音", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "纠错 纠正 标红 红字 原始 打的字母 小标签 方块 整行 拼音"),
+        settingsPlaceEntry("拼音气泡不透明度", candidates, SettingsPlace(SettingsZone.PREEDIT, "display"), "拼音 气泡 透明度 不透明度 透明 看不清 实底 浮条"),
+        settingsPlaceEntry("每页候选词数", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选数量 分页 每页 个数"),
     ) +
     listOf(
         // 外观 › 按键效果
-        SettingsSearchEntry("启用按键音", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键音 声音 音效 静音 打字声"),
-        SettingsSearchEntry("按键音色", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "音色 Rain75 紫薇轴 线性轴 机械键盘 实体键盘 按键声音 音效", section = "按键音效"),
-        SettingsSearchEntry("音量大小", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "音量 声音大小 按键音", section = "按键音效"),
-        SettingsSearchEntry("录屏时包含按键音", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "录屏 录制 屏幕录制 按键音 媒体音量 声音", section = "按键音效"),
-        SettingsSearchEntry("触觉反馈模式", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "振动 震动 触感 触觉 跟随系统 关闭振动 马达"),
-        SettingsSearchEntry("按键抬起振动", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "抬起 松手 振动 震动", section = "振动反馈"),
+        settingsPlaceEntry("启用按键音", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "click"), "按键音 声音 音效 静音 打字声"),
+        settingsPlaceEntry("按键音色", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "click"), "音色 Rain75 紫薇轴 线性轴 机械键盘 实体键盘 按键声音 音效", section = "按键音效"),
+        settingsPlaceEntry("音量大小", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "click"), "音量 声音大小 按键音", section = "按键音效"),
+        settingsPlaceEntry("录屏时包含按键音", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "click"), "录屏 录制 屏幕录制 按键音 媒体音量 声音", section = "按键音效"),
+        settingsPlaceEntry("触觉反馈模式", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "振动 震动 触感 触觉 跟随系统 关闭振动 马达"),
+        settingsPlaceEntry("按键抬起振动", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "抬起 松手 振动 震动", section = "振动反馈"),
         // 12-07：时长、振幅四条滑条合成两条强度滑条，旧名字照样搜得到。
-        SettingsSearchEntry("点按振动", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"),
+        settingsPlaceEntry("点按振动", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"),
             "振动 震动 强度 力度 马达 按键振动时长 按键振动振幅 时长 振幅", section = "振动反馈"),
-        SettingsSearchEntry("长按振动", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"),
+        settingsPlaceEntry("长按振动", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"),
             "长按 振动 震动 强度 长按振动时长 长按振动振幅 时长 振幅 连删", section = "振动反馈"),
         // 厂商通道机型上没有毫秒和振幅滑条，只有档位，这两个条目也得能被搜到。
-        SettingsSearchEntry("按键振动档位", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "振动 震动 档位 强度 力度 手感 波形 马达", section = "振动反馈"),
-        SettingsSearchEntry("长按振动档位", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "长按 振动 震动 档位 强度 手感", section = "振动反馈"),
+        settingsPlaceEntry("按键振动档位", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "振动 震动 档位 强度 力度 手感 波形 马达", section = "振动反馈"),
+        settingsPlaceEntry("长按振动档位", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "长按 振动 震动 档位 强度 手感", section = "振动反馈"),
         // 能连续调振幅的机型上还是单独两条 0–255 的滑条。
-        SettingsSearchEntry("按键振动振幅", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
-        SettingsSearchEntry("长按振动振幅", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "长按 振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
-        SettingsSearchEntry("键面光效", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键反馈 按下亮起 键内炫光 按键高亮 仅亮灭 熄灭 按键变色 关闭 发光 光效 炫光 渐变 彩虹"),
-        SettingsSearchEntry("键帽回弹", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键动效 动效 动画 缩放 回弹 键帽"),
-        SettingsSearchEntry("键缝动效", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "键缝 动效 动画 光线 线路 流光 扩散 特效"),
-        SettingsSearchEntry("候选出现动效", effect, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "候选 晃动 抖动 跳动 弹出 动画 动效 滑上来 淡入 候选栏 候选条 实体键盘"),
+        settingsPlaceEntry("按键振动振幅", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
+        settingsPlaceEntry("长按振动振幅", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "haptic"), "长按 振动 震动 振幅 强度 力度 马达 0 255 系统默认", section = "振动反馈"),
+        settingsPlaceEntry("键面光效", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "visual"), "按键反馈 按下亮起 键内炫光 按键高亮 仅亮灭 熄灭 按键变色 关闭 发光 光效 炫光 渐变 彩虹"),
+        settingsPlaceEntry("键帽回弹", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "visual"), "按键动效 动效 动画 缩放 回弹 键帽"),
+        settingsPlaceEntry("键缝动效", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "visual"), "键缝 动效 动画 光线 线路 流光 扩散 特效"),
+        settingsPlaceEntry("候选出现动效", effect, SettingsPlace(SettingsZone.KEYBOARD, "sound", "visual"), "候选 晃动 抖动 跳动 弹出 动画 动效 滑上来 淡入 候选栏 候选条 实体键盘"),
         // 智能 › 词库
         page("导入的词库", dictionary, SettingsRoutes.CellDictionaries, "分类词库 细胞词库 搜狗 scel txt json 导入词库 下载词库 本地导入 删除词库 自动更新词库 词库更新 在线词库 新词 导出词库 导出 QQ 百度 Gboard 微软拼音 dctx 电脑版"),
         SettingsSearchEntry("自动更新词库", "$dictionary › 导入的词库", SettingsRoutes.CellDictionaries, "词库 自动更新 新词 每天 下载 热词 更新词库"),
@@ -559,11 +574,11 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("短语匹配长度", prediction, SettingsRoutes.SmartPrediction,
             "短语 匹配 长度 编码 候选 打全 我的短语", anchor = "统一设定", section = "短语匹配长度"),
         SettingsSearchEntry("空格上屏联想候选", prediction, SettingsRoutes.SmartPrediction, "空格 联想 上屏", section = "功能开关"),
-        SettingsSearchEntry("退格直接删字", gestures, gesturePage, "退格 删除 删除键 删字 联想 收起联想 按两下 清空 正文 上滑 下滑 滑动清空时跳过联想 跳过联想", section = "删除键"),
-        SettingsSearchEntry("删字后给同音字", gestures, gesturePage, "退格 删除 删除键 删错 恢复 撤销 同音字 纠错", section = "删除键"),
+        settingsPlaceEntry("退格直接删字", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "退格 删除 删除键 删字 联想 收起联想 按两下 清空 正文 上滑 下滑 滑动清空时跳过联想 跳过联想", section = "删除键"),
+        settingsPlaceEntry("删字后给同音字", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "退格 删除 删除键 删错 恢复 撤销 同音字 纠错", section = "删除键"),
         SettingsSearchEntry("联想方式", prediction, SettingsRoutes.SmartPrediction, "连续联想 单次联想 连续 单次 联想 推理 停止",
             anchor = "连续联想", section = "功能开关"),
-        SettingsSearchEntry("单次联想", candidates, SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"),
+        settingsPlaceEntry("单次联想", candidates, SettingsPlace(SettingsZone.CANDIDATE, "smart"),
             "连续联想 单次联想 联想方式 单次 联想 只联想一次", anchor = "单次联想"),
         page("无痕、词频学习与短语候选", prediction, SettingsRoutes.SmartPrediction, "无痕模式 词频 学习 个人学习 短语候选 数字出短语 英文出短语 联想"),
         page("智能联想与学习数据", prediction, SettingsRoutes.SmartPrediction, "个人词频 滑行自学习 学习数据 词库 复位 智能联想"),
@@ -574,10 +589,10 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         page("滑行贡献", glidePath, SettingsRoutes.GlideContribute, "滑行 样本 贡献 上传 改进识别 练习"),
         page("落点校准", gestures, SettingsRoutes.TapFieldPanel, "按键落点 学到的落点 校准 样本 清除 恢复默认"),
         page("更多中英文输入与纠错规则", languages, "languages", "中英文 混输 邻键纠错 模糊音 英文自动空格 句首大写 纠错规则 语言与方案"),
-        SettingsSearchEntry("彩色字体配色模式", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "彩色字体 彩色 字体 配色模式 字体颜色 键帽字体", anchor = "彩色字体配色模式"),
-        SettingsSearchEntry("整图覆盖按键皮肤", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "整图覆盖 按键皮肤 键帽皮肤 贴图 叠图 覆盖整张键盘", anchor = "整图覆盖按键皮肤"),
-        SettingsSearchEntry("键盘装饰贴纸", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "贴纸 装饰 键盘装饰 贴纸位置 上沿贴纸 探出", anchor = "键盘装饰贴纸"),
-        SettingsSearchEntry("底部位置与底部留白校准", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key, "lift"), "底部位置 底部留白 留白校准 系统手势条 手势导航 贴底", anchor = "底部位置"),
+        settingsPlaceEntry("彩色字体配色模式", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "彩色字体 彩色 字体 配色模式 字体颜色 键帽字体", anchor = "彩色字体配色模式"),
+        settingsPlaceEntry("整图覆盖按键皮肤", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "整图覆盖 按键皮肤 键帽皮肤 贴图 叠图 覆盖整张键盘", anchor = "整图覆盖按键皮肤"),
+        settingsPlaceEntry("键盘装饰贴纸", theme, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "贴纸 装饰 键盘装饰 贴纸位置 上沿贴纸 探出", anchor = "键盘装饰贴纸"),
+        settingsPlaceEntry("底部位置与底部留白校准", look, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"), "底部位置 底部留白 留白校准 系统手势条 手势导航 贴底", anchor = "底部位置"),
         SettingsSearchEntry("无痕模式", prediction, SettingsRoutes.SmartPrediction, "无痕 隐私 不学习 不记录 剪贴板 私密 密码"),
         SettingsSearchEntry("删掉刚打的词不学习", prediction, SettingsRoutes.SmartPrediction, "自学习 学习 误触 怪词 删除 退格 删掉 不记 词库 联想 调频", section = "无痕"),
         SettingsSearchEntry("锁定词序", prediction, SettingsRoutes.SmartPrediction, "锁定词权 词权 词频 调频 固定 顺序 盲打 专业 不学习 候选顺序", section = "无痕"),
@@ -755,31 +770,31 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
     ) +
     listOf(
         // 分区屏（第 4 单设置壳重构）：四个分区整页与分区标签；锚点与 SpatialZoneSettingsScreen 里的标题一致
-        SettingsSearchEntry("编码显示区", look, SettingsRoutes.zone(SettingsZone.PREEDIT.key), "编码 预编辑 拼音 气泡 浮条 编码显示 编码外观 显示区", anchor = null),
-        SettingsSearchEntry("候选栏与工具栏", look, SettingsRoutes.zone(SettingsZone.CANDIDATE.key), "候选栏 候选词 工具栏 联想 纠错 快捷按钮 排列", anchor = null),
-        SettingsSearchEntry("主键盘按键区", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key), "键盘 按键 功能 尺寸 皮肤 贴图 单键 音震光效 声音 振动 视觉工坊 外观 布局", anchor = null),
-        SettingsSearchEntry("底部留白与快捷栏", look, SettingsRoutes.zone(SettingsZone.BOTTOM_LIFT.key), "底部留白 快捷按钮", anchor = null),
-        SettingsSearchEntry("外观标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "主题 材质 视觉样式 按键形状 调色板 贴图 字体 自由调色", anchor = null),
-        SettingsSearchEntry("布局标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "布局 26键 九键 14键 自定义布局 数字键盘 笔画 符号 手写布局", anchor = null),
-        SettingsSearchEntry("快捷功能显示为图标", "$look › 主键盘按键区 › 布局", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"), "角标图标 数字行图标 快捷功能图标 图标与文字 快捷功能 图标 角标 滑动动作 复制 粘贴 剪切 撤销 全选 段首 段尾 九键", anchor = "快捷功能显示为图标", section = "键盘布局"),
-        SettingsSearchEntry("尺寸标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "size"), "尺寸 高度 宽度 悬浮锁定 面板高度", anchor = null),
-        SettingsSearchEntry("功能标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), "手势 角标 长按 空格 光标 删除键 滑行 双拼", anchor = null),
-        SettingsSearchEntry("音震光效标签", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "sound"), "按键音 声音 音效 振动 震动 反馈 光效 动效", anchor = null),
-        SettingsSearchEntry("显示编码预览", look, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function"), "编码预览 隐藏编码 关闭编码 拼音预览 编码开关", anchor = "显示编码预览"),
-        SettingsSearchEntry("中文 26 键滑行输入", "$look › 主键盘按键区 › 功能", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide"), "中文滑行 滑行输入 连续滑过 组词 26 键", anchor = "中文 26 键滑行输入"),
-        SettingsSearchEntry("英文 26 键滑行输入", "$look › 主键盘按键区 › 功能", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide"), "英文滑行 滑行输入 单词 swipe", anchor = "英文 26 键滑行输入"),
-        SettingsSearchEntry("九键滑行输入", "$look › 主键盘按键区 › 功能", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide"), "九键滑行 九宫格 滑行 组词", anchor = "九键滑行输入"),
-        SettingsSearchEntry("滑行实时预览", "$look › 主键盘按键区 › 功能", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function:glide"), "滑行 预览 实时 显示词", anchor = "滑行实时预览"),
-        SettingsSearchEntry("顶部工具栏快捷按钮", look, SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "toolbar"), "工具栏 快捷按钮 排序 隐藏 图标 剪贴板 语音 表情 翻译 菜单", anchor = null),
-        SettingsSearchEntry("智能联想 · 纠错", "$look › 候选栏与工具栏", SettingsRoutes.zone(SettingsZone.CANDIDATE.key, "smart"), "联想 纠错 同音字 连续联想 单次联想", anchor = null),
-        SettingsSearchEntry("拼音纠错与双拼编码", look, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function"), "双拼 原始编码 全拼 编码显示 纠错标记", anchor = null),
-        SettingsSearchEntry("语言与辅助码", look, SettingsRoutes.zone(SettingsZone.PREEDIT.key, "function"), "辅助码 日语输入 语言与方案", anchor = null),
-        SettingsSearchEntry("自由调色板", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:color"), "调色板 自定义颜色 取色器 配色", anchor = null),
-        SettingsSearchEntry("贴图与配置包", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:image"), "贴图 整图 单键贴图 皮肤包 导入 导出", anchor = null),
+        settingsPlaceEntry("编码显示区", look, SettingsPlace(SettingsZone.PREEDIT, "display"), "编码 预编辑 拼音 气泡 浮条 编码显示 编码外观 显示区", anchor = null),
+        settingsPlaceEntry("候选栏与工具栏", look, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选栏 候选词 工具栏 联想 纠错 快捷按钮 排列", anchor = null),
+        settingsPlaceEntry("主键盘按键区", look, SettingsPlace(SettingsZone.KEYBOARD, "skin"), "键盘 按键 功能 尺寸 皮肤 贴图 单键 音震光效 声音 振动 视觉工坊 外观 布局", anchor = null),
+        settingsPlaceEntry("底部留白与快捷栏", look, SettingsPlace(SettingsZone.BOTTOM_LIFT, "lift"), "底部留白 快捷按钮", anchor = null),
+        settingsPlaceEntry("外观标签", look, SettingsPlace(SettingsZone.KEYBOARD, "skin"), "主题 材质 视觉样式 按键形状 调色板 贴图 字体 自由调色", anchor = null),
+        settingsPlaceEntry("布局标签", look, SettingsPlace(SettingsZone.KEYBOARD, "keys"), "布局 26键 九键 14键 自定义布局 数字键盘 笔画 符号 手写布局", anchor = null),
+        settingsPlaceEntry("快捷功能显示为图标", "$look › 主键盘按键区 › 布局", SettingsPlace(SettingsZone.KEYBOARD, "keys"), "角标图标 数字行图标 快捷功能图标 图标与文字 快捷功能 图标 角标 滑动动作 复制 粘贴 剪切 撤销 全选 段首 段尾 九键", anchor = "快捷功能显示为图标", section = "键盘布局"),
+        settingsPlaceEntry("尺寸标签", look, SettingsPlace(SettingsZone.KEYBOARD, "size"), "尺寸 高度 宽度 悬浮锁定 面板高度", anchor = null),
+        settingsPlaceEntry("功能标签", look, SettingsPlace(SettingsZone.KEYBOARD, "function"), "手势 角标 长按 空格 光标 删除键 滑行 双拼", anchor = null),
+        settingsPlaceEntry("音震光效标签", look, SettingsPlace(SettingsZone.KEYBOARD, "sound"), "按键音 声音 音效 振动 震动 反馈 光效 动效", anchor = null),
+        settingsPlaceEntry("显示编码预览", look, SettingsPlace(SettingsZone.PREEDIT, "function"), "编码预览 隐藏编码 关闭编码 拼音预览 编码开关", anchor = "显示编码预览"),
+        settingsPlaceEntry("中文 26 键滑行输入", "$look › 主键盘按键区 › 功能", SettingsPlace(SettingsZone.KEYBOARD, "function", "glide"), "中文滑行 滑行输入 连续滑过 组词 26 键", anchor = "中文 26 键滑行输入"),
+        settingsPlaceEntry("英文 26 键滑行输入", "$look › 主键盘按键区 › 功能", SettingsPlace(SettingsZone.KEYBOARD, "function", "glide"), "英文滑行 滑行输入 单词 swipe", anchor = "英文 26 键滑行输入"),
+        settingsPlaceEntry("九键滑行输入", "$look › 主键盘按键区 › 功能", SettingsPlace(SettingsZone.KEYBOARD, "function", "glide"), "九键滑行 九宫格 滑行 组词", anchor = "九键滑行输入"),
+        settingsPlaceEntry("滑行实时预览", "$look › 主键盘按键区 › 功能", SettingsPlace(SettingsZone.KEYBOARD, "function", "glide"), "滑行 预览 实时 显示词", anchor = "滑行实时预览"),
+        settingsPlaceEntry("顶部工具栏快捷按钮", look, SettingsPlace(SettingsZone.CANDIDATE, "toolbar"), "工具栏 快捷按钮 排序 隐藏 图标 剪贴板 语音 表情 翻译 菜单", anchor = null),
+        settingsPlaceEntry("智能联想 · 纠错", "$look › 候选栏与工具栏", SettingsPlace(SettingsZone.CANDIDATE, "smart"), "联想 纠错 同音字 连续联想 单次联想", anchor = null),
+        settingsPlaceEntry("拼音纠错与双拼编码", look, SettingsPlace(SettingsZone.PREEDIT, "function"), "双拼 原始编码 全拼 编码显示 纠错标记", anchor = null),
+        settingsPlaceEntry("语言与辅助码", look, SettingsPlace(SettingsZone.PREEDIT, "function"), "辅助码 日语输入 语言与方案", anchor = null),
+        settingsPlaceEntry("自由调色板", look, SettingsPlace(SettingsZone.KEYBOARD, "skin", "color"), "调色板 自定义颜色 取色器 配色", anchor = null),
+        settingsPlaceEntry("贴图与配置包", look, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "贴图 整图 单键贴图 皮肤包 导入 导出", anchor = null),
         // 「皮肤」工具栏按钮的菜单长按与皮肤选择面板的「管理皮肤」都跳到这一条（锚点在 SavedSkinSlotsCard 上）。
-        SettingsSearchEntry("本地皮肤保存位", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:image"), "皮肤包 保存位 槽位 皮肤预览 切换皮肤 收藏皮肤 导出 导入"),
-        SettingsSearchEntry("字体与排版", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "字体 排版 自定义字体 键帽文字", anchor = null),
-        SettingsSearchEntry("Emoji 显示大小", look, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin:font"), "emoji 表情 表情大小 显示大小 缩放 倍率 字号 大小 表情字号", anchor = "Emoji 显示大小"),
+        settingsPlaceEntry("本地皮肤保存位", look, SettingsPlace(SettingsZone.KEYBOARD, "skin", "image"), "皮肤包 保存位 槽位 皮肤预览 切换皮肤 收藏皮肤 导出 导入"),
+        settingsPlaceEntry("字体与排版", look, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "字体 排版 自定义字体 键帽文字", anchor = null),
+        settingsPlaceEntry("Emoji 显示大小", look, SettingsPlace(SettingsZone.KEYBOARD, "skin", "font"), "emoji 表情 表情大小 显示大小 缩放 倍率 字号 大小 表情字号", anchor = "Emoji 显示大小"),
     )
     entries.filter {
         // Developer-only tools (handwriting training, speech tuning recordings, raw Rime file manager)
@@ -1039,7 +1054,37 @@ private const val SEARCH_EXPIRE_MS = 8_000L
  * 按请求里的先后（先具体那一行，再它所在的组）选一个滚到可见处并渐变高亮一次，然后清掉请求。
  */
 internal object SettingsSearchFocus {
-    internal class Request(val keys: List<String>, val at: Long)
+    /**
+     * 一次定位请求：[keys] 是要定位的名字（先具体项 anchor，再它所在的组 section），
+     * [target] 是目标页的路由，[place] 是目标的分区落点（非分区页为 null）。
+     */
+    internal class Request(
+        val keys: List<String>,
+        val at: Long,
+        val target: String = "",
+        val place: SettingsPlace? = null,
+    ) {
+        /** 这次请求归哪一页认领（页面所在导航条目的 id）；null 表示还没归给某一页。 */
+        private var owner: String? = null
+
+        /**
+         * 这个请求是不是该由 [zone] 分区里路由主标签为 [routePrimary]、创建于 [createdAt] 的那一页处理：
+         * 要有分区落点，分区和主标签都要对上，而且这一页创建不早于请求登记。
+         * 同一路由的新旧两页路由一样，靠创建时刻分开：请求登记后新创建的页接住，更早创建的旧页不处理。
+         */
+        internal fun targetsPage(zone: SettingsZone, routePrimary: String?, createdAt: Long): Boolean {
+            val p = place ?: return false
+            return p.zone == zone && p.primary == routePrimary && createdAt >= at
+        }
+
+        /** 把这次请求归给 [pageId] 这一页认领（导航条目的 id），别的页上的锚点就不能再认领。 */
+        internal fun bind(pageId: String) {
+            owner = pageId
+        }
+
+        /** [pageId] 这一页上的锚点能不能认领这次请求：还没归给某一页，或者就归给这一页。 */
+        internal fun claimableBy(pageId: String?): Boolean = owner == null || owner == pageId
+    }
 
     var request by mutableStateOf<Request?>(null)
         private set
@@ -1048,8 +1093,11 @@ internal object SettingsSearchFocus {
 
     fun open(entry: SettingsSearchEntry) {
         val keys = listOfNotNull(entry.anchor, entry.section)
-        request = if (keys.isEmpty()) null else Request(keys, nowMs())
+        request = if (keys.isEmpty()) null else Request(keys, nowMs(), entry.target, entry.place)
     }
+
+    /** 这一页实例的创建时刻，与请求登记时刻 [Request.at] 用同一个时钟。 */
+    internal fun pageCreatedAt(): Long = nowMs()
 
     internal fun register(key: String) { shown[key] = (shown[key] ?: 0) + 1 }
 
@@ -1064,14 +1112,21 @@ internal object SettingsSearchFocus {
     internal fun anyShown(r: Request) = r.keys.any { it in shown }
 
     /** [key] 是不是该亮的那一项：排在它前面的项已在页面上就让给那一项。认领后清掉请求，只亮一次。 */
-    internal fun claim(key: String, r: Request): Boolean {
-        if (!isLive(r)) return false
+    internal fun claim(key: String, r: Request, pageId: String? = null): Boolean {
+        if (!isLive(r) || !r.claimableBy(pageId)) return false
         val rank = r.keys.indexOf(key)
         if (rank < 0 || r.keys.take(rank).any { it in shown }) return false
         request = null
         return true
     }
 }
+
+/**
+ * 当前组合所在的设置页面（设置导航图里的一个条目）的唯一标识：取导航条目的 id。
+ * 同一路由的新旧两个条目 id 不同，认领高亮时据此分开；不在设置导航图里（单测直接组合页面、独立 Activity）时为 null。
+ */
+@Composable
+internal fun settingsPageId(): String? = (LocalViewModelStoreOwner.current as? NavBackStackEntry)?.id
 
 /** 设置首页本身不作为定位目标：它和子页面有同名项，切页动画期间首页还在，不能抢先亮。 */
 internal val LocalSettingsSearchAnchors = staticCompositionLocalOf { true }
@@ -1092,6 +1147,7 @@ internal fun Modifier.settingsSearchAnchor(key: String, bleed: Dp = 0.dp, bleedV
         SettingsSearchFocus.register(key)
         onDispose { SettingsSearchFocus.unregister(key) }
     }
+    val pageId = settingsPageId()
     val request = SettingsSearchFocus.request
     LaunchedEffect(request, key) {
         val r = request ?: return@LaunchedEffect
@@ -1099,7 +1155,7 @@ internal fun Modifier.settingsSearchAnchor(key: String, bleed: Dp = 0.dp, bleedV
         val wait = r.at + SEARCH_SETTLE_MS - nowMs()
         if (wait > 0) delay(wait)
         withFrameNanos { }
-        if (!SettingsSearchFocus.claim(key, r)) return@LaunchedEffect
+        if (!SettingsSearchFocus.claim(key, r, pageId)) return@LaunchedEffect
         // 认领后请求清空会让本 effect 重启，动画放到不随它取消的作用域里。
         scope.launch {
             val margin = with(density) { 96.dp.toPx() }

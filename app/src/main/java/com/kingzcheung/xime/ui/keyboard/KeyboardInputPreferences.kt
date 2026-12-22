@@ -429,7 +429,7 @@ data class HandwritingPrefs(
     val keyboardHandwritingQuickCorner: Boolean = true,
     /**
      * 笔画输入（默认关）：有候选时在按键区的字母键上画一笔，按这一笔的起笔笔形（横竖撇点折）把重码筛掉，
-     * 画几笔筛几笔。它和键盘手写、三个滑行开关抢的是同一片按键区，偏好层互斥（见 [withStrokeInput]）。
+     * 画几笔筛几笔。它和键盘手写抢同一片按键区，偏好层互斥；和滑行不互斥（见 [withStrokeInput]）。
      */
     val strokeInput: Boolean = false,
 )
@@ -782,8 +782,10 @@ data class KeyboardInputPreferences(
             cursorGesture = if (cursorGesture == CursorGestureMode.SPACE) cursorGestureAfterLeavingSpace else cursorGesture))
 
     /**
-     * 键盘手写、笔画输入和三个滑行开关抢的都是字母区的同一条轨迹，同时开着实际只有一个能用（键盘上还留着最后一道
-     * `!keyboardHandwritingOn` 判据）；偏好层从而互斥（用户 11-28）：打开一个就关掉另一个，关掉哪个都不影响另一个。
+     * 键盘手写和滑行抢的是同一片字母区轨迹，同时开着实际只有一个能用（键盘上还留着最后一道 `!keyboardHandwritingOn`
+     * 判据）；偏好层从而互斥（用户 11-28）：打开一个就关掉另一个，关掉哪个都不影响另一个。
+     * 笔画输入和滑行**不**互斥（用户 12-22）：笔画输入只在有候选时接管那一笔，没候选时那一笔归滑行，
+     * 两个一起开就是「无候选滑行出词、有候选画一笔筛重码字」，所以开任何一个都不动另一个。
      * 改这几个开关一律走下面五个函数：设置页（手写页、输入体验 › 笔画输入、键盘布局 › 滑行输入）、工具栏与菜单的开关、
      * 引导页、滑行练习页都是它们的调用方。这五个函数当场用 [KeySlides.reconcile] 把键上滑动集合 [keySlides] 改成同一结果，
      * 再用 [withLegacyFromSlides] 写齐旧开关（以集合的 [KeySlides.legacy] 为底，从键盘视图那份窄开关上改也对），
@@ -800,41 +802,42 @@ data class KeyboardInputPreferences(
         ).withLegacyFromSlides()
     }
 
-    /** 笔画输入：打开时关掉键盘手写和三个滑行，关掉时不动它们。 */
+    /**
+     * 笔画输入：打开时只关掉键盘手写（两者真抢同一片字母区），三个滑行照旧留着——笔画输入只在有候选时接管，
+     * 没候选时那一笔归滑行（用户 12-22）。关掉时不动它们。
+     */
     fun withStrokeInput(on: Boolean): KeyboardInputPreferences {
         val before = keySlides.legacy()
-        val after = if (on) before.copy(handwriting = false, chineseGlide = false, englishGlide = false, t9Glide = false)
-            else before
+        val after = if (on) before.copy(handwriting = false) else before
         return copy(
             gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
             handwriting = handwriting.copy(strokeInput = on),
         ).withLegacyFromSlides()
     }
 
-    /** 英文 26 键滑行；打开时关掉键盘手写和笔画输入，关掉时不动它们。 */
+    /** 英文 26 键滑行；打开时关掉键盘手写（真抢同一笔），笔画输入照旧留着（见 [withStrokeInput]），关掉时不动它们。 */
     fun withGlideTyping(on: Boolean): KeyboardInputPreferences {
         val before = keySlides.legacy()
         val after = if (on) before.copy(englishGlide = true, handwriting = false)
             else before.copy(englishGlide = false)
         return copy(
             gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
-            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
         ).withLegacyFromSlides()
     }
 
-    /** 中文全拼、双拼 26 键滑行；同英文，打开时关掉键盘手写和笔画输入。 */
+    /** 中文全拼、双拼 26 键滑行；同英文，打开时关掉键盘手写，笔画输入照旧留着（见 [withStrokeInput]）。 */
     fun withChineseGlideTyping(on: Boolean): KeyboardInputPreferences {
         val before = keySlides.legacy()
         val after = if (on) before.copy(chineseGlide = true, handwriting = false)
             else before.copy(chineseGlide = false)
         return copy(
             gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
-            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
         ).withLegacyFromSlides()
     }
 
     /**
-     * 九键滑行：键盘手写在九键上不生效，两者不抢同一笔；笔画输入在九键上同样画在按键区，打开它就关掉。
+     * 九键滑行：键盘手写在九键上不生效，两者不抢同一笔；笔画输入在九键上只在有候选时接管那一笔，
+     * 没候选时那一笔归滑行，所以两者不互斥（见 [withStrokeInput]）。
      */
     fun withT9GlideTyping(on: Boolean): KeyboardInputPreferences {
         val before = keySlides.legacy()
@@ -842,7 +845,6 @@ data class KeyboardInputPreferences(
             else before.copy(t9Glide = false)
         return copy(
             gesture = gesture.copy(keySlides = KeySlides.reconcile(keySlides, after, true)),
-            handwriting = if (on) handwriting.copy(strokeInput = false) else handwriting,
         ).withLegacyFromSlides()
     }
 

@@ -421,28 +421,36 @@ class KeyboardInputPreferencesTest {
         assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(view))
     }
 
-    @Test fun `toolbar stroke switch persists and turns off glide and handwriting`() {
+    /** 工具栏的笔画输入开关：打开后键盘手写让位，滑行留着（笔画输入只在有候选时接管那一笔，用户 12-22）。 */
+    @Test fun `toolbar stroke switch persists and turns off handwriting but keeps glide`() {
         KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
         ToolbarButton.STROKE_INPUT.flipGesture(context, chinese = true)
         val on = KeyboardInputPreferences.read(context)
         assertTrue(on.strokeInput)
-        assertFalse(on.chineseGlideTyping)
         assertFalse(on.keyboardHandwriting)
-        assertFalse(KeySlide.GLIDE in on.keySlides.chineseLetters)
         assertFalse(KeySlide.HANDWRITING in on.keySlides.chineseLetters)
+        // 滑行不再被笔画输入顶掉：没候选时那一笔归滑行。
+        assertTrue(on.chineseGlideTyping)
+        assertTrue(KeySlide.GLIDE in on.keySlides.chineseLetters)
         val view = on.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).copy(slideView = true)
         assertTrue(ToolbarButton.STROKE_INPUT.gestureOn(view))
+        assertTrue(ToolbarButton.GLIDE.gestureOn(view, chinese = true))
         ToolbarButton.STROKE_INPUT.flipGesture(context, chinese = true)
         assertFalse(KeyboardInputPreferences.read(context).strokeInput)
+        // 关掉笔画输入不动滑行。
+        assertTrue(KeyboardInputPreferences.read(context).chineseGlideTyping)
     }
 
+    /** 设置页的笔画输入开关与工具栏同规则：只与键盘手写互斥，滑行照旧留着。 */
     @Test fun `settings screen stroke input and handwriting switches persist and exclude each other`() {
         KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE, true).save(context)
         KeyboardInputPreferences.read(context).withStrokeInput(true).save(context)
         val stroke = KeyboardInputPreferences.read(context)
         assertTrue(stroke.strokeInput)
-        assertFalse(stroke.chineseGlideTyping)
-        assertFalse(KeySlide.GLIDE in stroke.keySlides.chineseLetters)
+        // 笔画输入和滑行不互斥：两个可以同时开着。
+        assertTrue(stroke.chineseGlideTyping)
+        assertTrue(KeySlide.GLIDE in stroke.keySlides.chineseLetters)
+        // 键盘手写和笔画输入是真抢同一片按键区，仍然互斥。
         KeyboardInputPreferences.read(context).withKeyboardHandwriting(true).save(context)
         val handwriting = KeyboardInputPreferences.read(context)
         assertTrue(handwriting.keyboardHandwriting)
@@ -489,7 +497,7 @@ class KeyboardInputPreferencesTest {
         assertEquals(afterStroke.keySlides.legacy(), afterStroke.legacySlideFlags)
     }
 
-    /** 从英文滑行视图上开笔画输入：三个滑行和手写关掉、strokeInput 存得住；笔画辅助不误伤。 */
+    /** 从英文滑行视图上开笔画输入：手写关掉、strokeInput 存得住；三个滑行和笔画辅助不误伤。 */
     @Test fun `keyboard view stroke change updates key slides before save`() {
         KeyboardInputPreferences.read(context).toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true).save(context)
         assertTrue(KeyboardInputPreferences.read(context).glideTyping)
@@ -501,11 +509,12 @@ class KeyboardInputPreferencesTest {
         updated.save(context)
         val saved = KeyboardInputPreferences.read(context)
         assertTrue(saved.strokeInput)
-        assertFalse(saved.glideTyping)
-        assertFalse(saved.chineseGlideTyping)
-        assertFalse(saved.t9GlideTyping)
         assertFalse(saved.keyboardHandwriting)
-        assertFalse(KeySlide.GLIDE in saved.keySlides.chineseLetters)
+        // 滑行不再被笔画输入顶掉（用户 12-22）。
+        assertTrue(saved.glideTyping)
+        assertTrue(saved.chineseGlideTyping)
+        assertTrue(saved.t9GlideTyping)
+        assertTrue(KeySlide.GLIDE in saved.keySlides.otherLetters)
         assertFalse(KeySlide.HANDWRITING in saved.keySlides.chineseLetters)
         assertEquals(saved.keySlides.legacy(), saved.legacySlideFlags)
 
@@ -522,7 +531,6 @@ class KeyboardInputPreferencesTest {
         assertTrue(afterStroke.strokeInput)
         assertTrue(KeySlide.STROKE in afterStroke.keySlides.chineseLetters)
         assertTrue(afterStroke.strokeAssistSlide)
-        assertFalse(KeySlide.GLIDE in afterStroke.keySlides.chineseLetters)
         assertFalse(KeySlide.HANDWRITING in afterStroke.keySlides.chineseLetters)
         assertEquals(afterStroke.keySlides.legacy(), afterStroke.legacySlideFlags)
     }

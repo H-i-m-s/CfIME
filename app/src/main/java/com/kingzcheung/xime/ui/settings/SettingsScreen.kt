@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -95,6 +96,7 @@ fun SettingsScreen(
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalSettingsJump provides jump) {
+    SettingsSearchPageBinder(entry)
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -556,6 +558,53 @@ fun SettingsScreen(
             ReleaseNotesContent(onBack = { navController.popBackStack() })
         }
     }
+    }
+}
+
+/**
+ * 把定位请求归给设置导航图当前这一页认领：每个页面是导航图里的一个条目，条目 id 唯一，
+ * 同一路由的新旧两个条目 id 不同（退场中的旧页锚点据此放弃认领）。
+ * 目标路由能被当前条目匹配上时才绑定；不在导航图里的页面（独立 Activity、单测直接组合）保持无归属。
+ */
+@Composable
+private fun SettingsSearchPageBinder(entry: NavBackStackEntry?) {
+    val request = SettingsSearchFocus.request
+    LaunchedEffect(request, entry?.id) {
+        val r = request ?: return@LaunchedEffect
+        val e = entry ?: return@LaunchedEffect
+        if (settingsEntryMatchesTarget(e, r.target)) r.bind(e.id)
+    }
+}
+
+/**
+ * 导航条目 [entry] 是不是请求目标路由 [target] 那一页：路由串按分段和参数拆开比，
+ * 带 `{参数}` 的段靠条目自己的参数补成实参比；带 `?` 的再逐个查询参数比。
+ */
+private fun settingsEntryMatchesTarget(entry: NavBackStackEntry, target: String): Boolean {
+    val pattern = entry.destination.route ?: return false
+    val patternParts = pattern.substringBefore('?').split('/')
+    val targetParts = target.substringBefore('?').split('/')
+    if (patternParts.size != targetParts.size) return false
+    for (i in patternParts.indices) {
+        val part = patternParts[i]
+        if (part.startsWith("{") && part.endsWith("}")) {
+            if (entry.arguments?.get(part.substring(1, part.length - 1))?.toString() != targetParts[i]) return false
+        } else if (part != targetParts[i]) {
+            return false
+        }
+    }
+    val wanted = target.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+    if (wanted.isEmpty()) return true
+    val patternQuery = pattern.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+        .associate { it.substringBefore('=') to it.substringAfter('=', "") }
+    return wanted.all { pair ->
+        val spec = patternQuery[pair.substringBefore('=')] ?: return@all false
+        val value = pair.substringAfter('=', "")
+        if (spec.startsWith("{") && spec.endsWith("}")) {
+            entry.arguments?.get(spec.substring(1, spec.length - 1))?.toString() == value
+        } else {
+            spec == value
+        }
     }
 }
 

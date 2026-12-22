@@ -283,6 +283,21 @@ internal fun QwertyStudioTab(
             "符号键松手打开符号的时限" in keys -> {
                 selectedLetter = null; selectedFn = KeyFunctionTarget.SYMBOL.name; keySubTab = 0
             }
+            "空格键长按与手势行为" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.SPACE.name; keySubTab = 0
+            }
+            "删除键其他行为" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.DELETE.name; keySubTab = 0
+            }
+            "Shift 锁定与分词行为" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.SHIFT.name; keySubTab = 0
+            }
+            "长按语言键行为与触发时长" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.LANGUAGE.name; keySubTab = 0
+            }
+            "回车键发送与换行行为" in keys -> {
+                selectedLetter = null; selectedFn = KeyFunctionTarget.ENTER.name; keySubTab = 0
+            }
             "单键宽窄与内缩圆角" in keys -> {
                 keySubTab = 1
             }

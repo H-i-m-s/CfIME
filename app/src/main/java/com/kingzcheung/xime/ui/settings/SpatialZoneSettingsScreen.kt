@@ -584,31 +584,43 @@ internal fun SpatialZoneSettingsScreen(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    val zoneTabs = remember(zone) {
-        when (zone) {
-            SettingsZone.PREEDIT -> listOf("display" to "显示", "function" to "功能")
-            SettingsZone.CANDIDATE -> listOf("display" to "候选显示", "smart" to "联想与纠错", "toolbar" to "工具栏")
-            SettingsZone.KEYBOARD -> listOf(
-                "skin" to "外观",
-                "keys" to "布局",
-                "size" to "尺寸",
-                "function" to "功能",
-                "sound" to "音震光效",
-            )
-            SettingsZone.BOTTOM_LIFT -> listOf("lift" to "留白与快捷按钮")
-        }
-    }
-    val primaryTabKey = initialTabKey?.substringBefore(':')
-    val initialSubTabKey = initialTabKey?.substringAfter(':', "")?.ifEmpty { null }
-    val defaultTabIdx = remember(zone, primaryTabKey) {
-        zoneTabs.indexOfFirst { it.first == primaryTabKey }.takeIf { it >= 0 } ?: 0
-    }
-    var activeTabIdx by rememberSaveable(zone.key, initialTabKey) { mutableIntStateOf(defaultTabIdx) }
-    var activeSubTabKey by rememberSaveable(zone.key, initialTabKey) { mutableStateOf(initialSubTabKey) }
+    val zoneTabs = remember(zone) { SettingsZoneStructure.tabs(zone) }
+    val initialSelection = remember(zone, initialTabKey) { SettingsZoneStructure.resolve(zone, initialTabKey) }
+    // 这一页实例在路由里写的主标签（tab 里写的那个，不是用户点芯片后临时换到的）：
+    // 路由没带主标签或不认识时为 null，不接外部来的定位请求。
+    val routePrimaryKey = remember(zone, initialTabKey) { SettingsZoneStructure.routePrimary(zone, initialTabKey) }
+    // 本页在设置导航图里的条目 id（认领高亮时区分同一路由的新旧两页）；不在导航图里时为 null。
+    val pageId = settingsPageId()
+    // 这一页实例的创建时刻（与请求登记同一个时钟）：同一路由的新旧两页路由一样，只能靠时刻分开。
+    val pageCreatedAt = remember { SettingsSearchFocus.pageCreatedAt() }
+    var activePrimaryKey by rememberSaveable(zone.key, initialTabKey) { mutableStateOf(initialSelection.primaryKey) }
+    var activeSubTabKey by rememberSaveable(zone.key, initialTabKey) { mutableStateOf(initialSelection.subKey) }
     var previewExpanded by rememberSaveable(zone.key) { mutableStateOf(true) }
     val contentScrollState = rememberScrollState()
-    var jumpToken by remember { mutableIntStateOf(0) }
-    LaunchedEffect(activeTabIdx) {
+
+    /** 按落点切到对应主标签与子标签；调用方已核对落点属于本分区。 */
+    fun applyPlace(place: SettingsPlace) {
+        activePrimaryKey = place.primary
+        activeSubTabKey = SettingsZoneStructure.resolvedSubKey(place)
+    }
+
+    fun selectPrimary(key: String) {
+        val primary = SettingsZoneStructure.primary(zone, key) ?: return
+        activePrimaryKey = primary.key
+        activeSubTabKey = primary.defaultSubKey
+    }
+
+    // 搜索点开结果后请求已经在手上（点结果时就登记了），新页按落点切到目标页并接管请求；
+    // 落点是别的分区、没有落点，或本页比请求创建更早（同路由旧页、同分区另页）都不动本页。
+    val searchFocusRequest = SettingsSearchFocus.request
+    LaunchedEffect(searchFocusRequest, pageId, zone, routePrimaryKey) {
+        val r = searchFocusRequest ?: return@LaunchedEffect
+        val place = r.place ?: return@LaunchedEffect
+        if (!r.targetsPage(zone, routePrimaryKey, pageCreatedAt)) return@LaunchedEffect
+        applyPlace(place)
+        pageId?.let { r.bind(it) }
+    }
+    LaunchedEffect(activePrimaryKey) {
         if (SettingsSearchFocus.request == null && contentScrollState.value != 0) {
             contentScrollState.scrollTo(0)
         }
@@ -738,28 +750,26 @@ internal fun SpatialZoneSettingsScreen(
         )
     }
 
-    val currentTabKey = zoneTabs.getOrNull(activeTabIdx)?.first ?: zoneTabs.first().first
+    val currentTabKey = activePrimaryKey
+    val selectedPrimaryIdx = zoneTabs.indexOfFirst { it.key == activePrimaryKey }.coerceAtLeast(0)
     val hideTopPreview = zone == SettingsZone.KEYBOARD && currentTabKey == "keys"
     val previewExample = when (zone) {
         SettingsZone.CANDIDATE, SettingsZone.PREEDIT -> KeyboardPanelLaunch.Example.Candidates
         else -> KeyboardPanelLaunch.Example.Keyboard
     }
 
-    // 说明里的「」指路：目标在本分区就切到对应标签并高亮，不在就交给外层页面跳转
+    // 说明里的「」指路：有落点且就是本分区，就按落点切页并高亮；落点在别的分区或没有落点（别页设置），
+    // 交给外层页面跳转。不再按锚点名猜子标签，落点合法性由类型与索引测试保证。
     val parentJump = LocalSettingsJump.current
-    val zoneJump: (SettingsSearchEntry) -> Unit = { target ->
-        val prefix = "zone/${zone.key}"
-        if (target.target == prefix || target.target.startsWith("$prefix?")) {
-            val tabSpec = target.target.substringAfter("tab=", "")
-            val targetPrimary = tabSpec.substringBefore(':').ifEmpty { null }
-            val targetSub = tabSpec.substringAfter(':', "").ifEmpty { null }
-            val idx = targetPrimary?.let { key -> zoneTabs.indexOfFirst { it.first == key } } ?: -1
-            if (idx >= 0) activeTabIdx = idx
-            activeSubTabKey = targetSub
-            jumpToken++
-            SettingsSearchFocus.open(target)
+    val zoneJump: (SettingsSearchEntry) -> Unit = { entry ->
+        val place = entry.place
+        if (place != null && place.zone == zone) {
+            applyPlace(place)
+            SettingsSearchFocus.open(entry)
+            // 页内指路是本实例自己切的（创建早于请求），直接把请求归给本页，旧页锚点不抢。
+            pageId?.let { SettingsSearchFocus.request?.bind(it) }
         } else {
-            parentJump?.invoke(target)
+            parentJump?.invoke(entry)
         }
     }
 
@@ -802,59 +812,59 @@ internal fun SpatialZoneSettingsScreen(
                 if (zoneTabs.size > 1) {
                     if (zoneTabs.size >= 5) {
                         PrimaryScrollableTabRow(
-                            selectedTabIndex = activeTabIdx,
+                            selectedTabIndex = selectedPrimaryIdx,
                             edgePadding = 12.dp,
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.primary,
                             indicator = {
                                 TabRowDefaults.PrimaryIndicator(
-                                    modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                    modifier = Modifier.tabIndicatorOffset(selectedPrimaryIdx, matchContentSize = true),
                                     color = MaterialTheme.colorScheme.primary,
                                     height = 3.dp,
                                 )
                             },
                         ) {
-                            zoneTabs.forEachIndexed { idx, (_, label) ->
-                                val selected = activeTabIdx == idx
+                            zoneTabs.forEach { tab ->
+                                val selected = tab.key == activePrimaryKey
                                 Tab(
                                     selected = selected,
                                     onClick = {
-                                        activeTabIdx = idx
+                                        selectPrimary(tab.key)
                                         resetScrollToTop()
                                     },
                                     selectedContentColor = MaterialTheme.colorScheme.primary,
                                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     text = {
-                                        Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                        Text(tab.label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                                     },
                                 )
                             }
                         }
                     } else {
                         PrimaryTabRow(
-                            selectedTabIndex = activeTabIdx,
+                            selectedTabIndex = selectedPrimaryIdx,
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.primary,
                             indicator = {
                                 TabRowDefaults.PrimaryIndicator(
-                                    modifier = Modifier.tabIndicatorOffset(activeTabIdx, matchContentSize = true),
+                                    modifier = Modifier.tabIndicatorOffset(selectedPrimaryIdx, matchContentSize = true),
                                     color = MaterialTheme.colorScheme.primary,
                                     height = 3.dp,
                                 )
                             },
                         ) {
-                            zoneTabs.forEachIndexed { idx, (_, label) ->
-                                val selected = activeTabIdx == idx
+                            zoneTabs.forEach { tab ->
+                                val selected = tab.key == activePrimaryKey
                                 Tab(
                                     selected = selected,
                                     onClick = {
-                                        activeTabIdx = idx
+                                        selectPrimary(tab.key)
                                         resetScrollToTop()
                                     },
                                     selectedContentColor = MaterialTheme.colorScheme.primary,
                                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     text = {
-                                        Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                        Text(tab.label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                                     },
                                 )
                             }
@@ -907,16 +917,16 @@ internal fun SpatialZoneSettingsScreen(
                             onNavigate = onNavigate,
                             onOpenSingleKeySound = {
                                 zoneJump(
-                                    SettingsSearchEntry(
+                                    settingsPlaceEntry(
                                         "单键音效",
                                         "",
-                                        SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "keys"),
+                                        SettingsPlace(SettingsZone.KEYBOARD, "keys"),
                                         anchor = "单键音效",
                                     ),
                                 )
                             },
+                            onSelectSubTab = { key -> activeSubTabKey = key },
                             onResetScroll = resetScrollToTop,
-                            jumpToken = jumpToken,
                         )
                         SettingsZone.BOTTOM_LIFT -> FixedBottomCalibrationSettings(bottomBubble)
                     }
@@ -1589,6 +1599,20 @@ private fun CandidateDisplayTab(context: Context, tick: Int) {
                     }
                 }
             }
+            // 手写候选只在注释内容显示时才有意义：从旧页 LayoutDisplaySettingsScreen 的注释设置同步过来，
+            // 让「手写候选显示五笔编码」在分区页也有自己的锚点（此前只在旧页，分区页只能靠「注释」分组兜底定位）。
+            val wubiPrefs = SettingsPreferences.getPrefsPublic(context)
+            var wubiHints by remember(tick) {
+                mutableStateOf(wubiPrefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false))
+            }
+            StudioSwitchRow(
+                title = "手写候选显示五笔编码",
+                subtitle = "用五笔方案时，手写候选显示五笔编码",
+                checked = wubiHints,
+            ) { enabled ->
+                wubiHints = enabled
+                wubiPrefs.edit().putBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, enabled).apply()
+            }
         }
     }
 
@@ -1663,17 +1687,17 @@ private fun KeyboardZoneBody(
     onImportSkin: () -> Unit,
     onNavigate: (String) -> Unit,
     onOpenSingleKeySound: () -> Unit,
+    onSelectSubTab: (String) -> Unit,
     onResetScroll: () -> Unit,
-    jumpToken: Int,
 ) {
     when (tabKey) {
         "function" -> KeyboardFunctionTabBody(
             context = context,
             inputSettings = inputSettings,
-            initialSubKey = subTabKey,
+            subTabKey = subTabKey,
             onNavigate = onNavigate,
+            onSelectSubTab = onSelectSubTab,
             onResetScroll = onResetScroll,
-            jumpToken = jumpToken,
         )
         "size" -> {
             StudioPanelCard(
@@ -1697,31 +1721,24 @@ private fun KeyboardZoneBody(
             }
         }
         "skin" -> {
-            val defaultSkinSub = when (subTabKey) {
-                "theme" -> 1
-                "image" -> 2
-                "font" -> 3
-                "color" -> 0
-                else -> 0
-            }
-            var skinSub by rememberSaveable(subTabKey) { mutableIntStateOf(defaultSkinSub) }
+            val skinTabs = SettingsZoneStructure.subTabs(SettingsZone.KEYBOARD, "skin")
             ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-                listOf(0 to "自由调色", 1 to "主题材质", 2 to "贴图配置", 3 to "字体显示").forEach { (idx, label) ->
+                skinTabs.forEach { sub ->
                     SettingsChoiceChip(
-                        selected = skinSub == idx,
-                        onClick = { skinSub = idx; onResetScroll() },
-                        label = label,
+                        selected = subTabKey == sub.key,
+                        onClick = { onSelectSubTab(sub.key); onResetScroll() },
+                        label = sub.label,
                     )
                 }
             }
-            when (skinSub) {
-                0 -> StudioPanelCard(
+            when (subTabKey) {
+                "color" -> StudioPanelCard(
                     title = "全自由调色板",
                     scope = "逐区域调节背景、键帽、候选与强调色",
                 ) {
                     StudioFullColorPalettePanel(context, scheme, isDark, customStyle)
                 }
-                2 -> StudioPanelCard(
+                "image" -> StudioPanelCard(
                     title = "背景图、键帽贴图与配置包",
                     scope = "键盘背景图与动态背景、整图覆盖、单键贴图与装饰贴纸",
                     searchKeys = listOf("背景图片"),
@@ -1735,7 +1752,7 @@ private fun KeyboardZoneBody(
                         onAppliedSlot = onThemeChanged,
                     )
                 }
-                3 -> StudioPanelCard(
+                "font" -> StudioPanelCard(
                     title = "字体库、键帽文字与角标",
                     scope = "自定义字体导入分配、各处文字大小与粗细、键帽文字与角标",
                 ) {
@@ -1947,8 +1964,9 @@ private fun KeyboardZoneBody(
             context = context,
             tick = tick,
             inputSettings = inputSettings,
-            initialSubKey = subTabKey,
+            subTabKey = subTabKey,
             onOpenSingleKeySound = onOpenSingleKeySound,
+            onSelectSubTab = onSelectSubTab,
             onResetScroll = onResetScroll,
         )
     }
@@ -1958,28 +1976,24 @@ private fun KeyboardZoneBody(
 private fun KeyboardFunctionTabBody(
     context: Context,
     inputSettings: KeyboardInputPreferences,
-    initialSubKey: String? = null,
+    subTabKey: String?,
     onNavigate: (String) -> Unit,
+    onSelectSubTab: (String) -> Unit = {},
     onResetScroll: () -> Unit = {},
-    jumpToken: Int = 0,
 ) {
-    val defaultFnSub = when (initialSubKey) {
-        "glide" -> 1
-        "qwerty" -> 2
-        else -> 0
-    }
-    var fnSub by rememberSaveable(initialSubKey) { mutableIntStateOf(defaultFnSub) }
-    LaunchedEffect(jumpToken, initialSubKey) {
-        if (jumpToken > 0) fnSub = defaultFnSub
-    }
-    val safeFnSub = fnSub.coerceIn(0, 2)
+    val fnTabs = SettingsZoneStructure.subTabs(SettingsZone.KEYBOARD, "function")
+    val activeSub = subTabKey ?: fnTabs.first().key
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-        listOf(0 to "通用手势", 1 to "滑行输入", 2 to "26 键与双拼").forEach { (idx, label) ->
-            SettingsChoiceChip(selected = safeFnSub == idx, onClick = { fnSub = idx; onResetScroll() }, label = label)
+        fnTabs.forEach { sub ->
+            SettingsChoiceChip(
+                selected = activeSub == sub.key,
+                onClick = { onSelectSubTab(sub.key); onResetScroll() },
+                label = sub.label,
+            )
         }
     }
-    when (safeFnSub) {
-        0 -> {
+    when (activeSub) {
+        "gesture" -> {
             // 沿用 Cf 现有的「按键与手势」页组件（原 LayoutDisplaySettingsScreen 的 gestures 页），内容不重写
             InputExperienceSettings(setOf(InputExperiencePart.SPECULATION), "共通输入")
             KeyGestureSettingsSections(trailing = {
@@ -2003,7 +2017,7 @@ private fun KeyboardFunctionTabBody(
                 StudioJumpLinkRow("工具栏与菜单排列", "工具栏和菜单里放什么、怎么排", onClick = { onNavigate(SettingsRoutes.ToolbarArrange) })
             }
         }
-        1 -> {
+        "glide" -> {
             val kb = rememberKeyboardInputPreferences()
             StudioPanelCard(
                 title = "滑行输入开关",
@@ -2087,25 +2101,26 @@ private fun SoundHapticVisualTabBody(
     context: Context,
     tick: Int,
     inputSettings: KeyboardInputPreferences,
-    initialSubKey: String? = null,
+    subTabKey: String?,
     onOpenSingleKeySound: () -> Unit = {},
+    onSelectSubTab: (String) -> Unit = {},
     onResetScroll: () -> Unit = {},
 ) {
-    val defaultSub = when (initialSubKey) {
-        "haptic" -> 1
-        "visual" -> 2
-        else -> 0
-    }
-    var sub by rememberSaveable(initialSubKey) { mutableIntStateOf(defaultSub) }
+    val soundTabs = SettingsZoneStructure.subTabs(SettingsZone.KEYBOARD, "sound")
+    val activeSub = subTabKey ?: soundTabs.first().key
     val vm: KeyEffectSettingsViewModel = viewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     ScrollableRowWithHint(fadeColor = MaterialTheme.colorScheme.surface) {
-        SettingsChoiceChip(selected = sub == 0, onClick = { sub = 0; onResetScroll() }, label = "按键音")
-        SettingsChoiceChip(selected = sub == 1, onClick = { sub = 1; onResetScroll() }, label = "振动反馈")
-        SettingsChoiceChip(selected = sub == 2, onClick = { sub = 2; onResetScroll() }, label = "动效与光效")
+        soundTabs.forEach { sub ->
+            SettingsChoiceChip(
+                selected = activeSub == sub.key,
+                onClick = { onSelectSubTab(sub.key); onResetScroll() },
+                label = sub.label,
+            )
+        }
     }
-    when (sub) {
-        0 -> StudioPanelCard(
+    when (activeSub) {
+        "click" -> StudioPanelCard(
             title = "按键音效",
             scope = "按键音开关与音量；内置音色、自定义音色与自定义音效方案包、单键独立音效",
             searchKeys = listOf("按键音效"),
@@ -2129,7 +2144,7 @@ private fun SoundHapticVisualTabBody(
                 KeySoundCapturableSetting(embedded = true)
             }
         }
-        1 -> StudioPanelCard(
+        "haptic" -> StudioPanelCard(
             title = "振动反馈",
             scope = "系统默认或自定义线性马达强度/时长",
             searchKeys = listOf("振动反馈", "触觉反馈模式"),

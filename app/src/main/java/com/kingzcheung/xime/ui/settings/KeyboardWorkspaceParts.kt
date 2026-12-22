@@ -131,9 +131,9 @@ internal fun ShortcutActionShowIconsSwitchRow(
     }
 }
 
-/** 「去本页『功能』标签」的目标：分区屏的 LocalSettingsJump 负责切页并高亮锚点。 */
+/** 「去本页『功能』标签」的目标：落点写明在功能›通用手势，分区屏的 LocalSettingsJump 按落点切页并高亮锚点。 */
 private fun keyboardFunctionTabEntry(anchor: String): SettingsSearchEntry =
-    SettingsSearchEntry(anchor, "", SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "function"), anchor = anchor)
+    settingsPlaceEntry(anchor, "", SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), anchor = anchor)
 internal data class KeySkinBrush(
     val sourceKeyId: String,
     val sourceLabel: String,

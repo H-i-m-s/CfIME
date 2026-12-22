@@ -76,7 +76,7 @@ internal fun ZhuyinCornerStudioTab(
                 inputSettings.copy(layout = inputSettings.layout.copy(zhuyinAligned = !aligned)).save(context)
             },
             label = "注音键盘对齐排列",
-            modifier = Modifier.settingsSearchAnchor("注音角标符号", bleed = 4.dp, bleedVertical = 4.dp),
+            modifier = Modifier.settingsSearchAnchor("注音键盘对齐排列", bleed = 4.dp, bleedVertical = 4.dp),
         )
     }
 

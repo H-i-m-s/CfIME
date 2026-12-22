@@ -8,10 +8,14 @@
   - 原流里 OpenCC 符号名滤镜补出的同字形符号（如 jh 时 加号 后面的 +）由这里接手，不留两份：首屏的挪到第 3、4 位，
     其余的在末尾以展开页项出现一次；只收这种符号候选，普通词本身不删，候选文字就是符号字形本身。
   怎么认触发键（只查整键，没命中就原样放行所有候选）：
-  - 26 键全拼：纯小写字母输入去掉空格、分号、撇号后直接查（jia、jiajian、zhengfu、jh）；
-  - 双拼（方案带 cyime_rare_double_pinyin，字母是键码，jj 读 jian）：不按输入查，改用第一个候选的读法：
-    comment，或 preedit（preedit_format 换成全拼；编码显示双拼键时按抄出的 cyime_double_pinyin_reading 换），同 cyime_greek_letters.lua；
-  - 其他方案（九键、14 键的数字或合并键）的输入不是小写字母，也走第一个候选的 comment / preedit。
+  - 输入就是拼音字母的方案按输入查（去掉空格、分号、撇号）：26 键全拼 rime_ice、14 键全拼侧滑的精确字母（小写就是精确读音）、
+    五笔拼音的拼音那半边（同 cyime_greek_letters.lua）；
+  - 双拼（方案标了 cyime_rare_double_pinyin，或 schema/input_scheme 是 double_pinyin，或九键双拼的 t9/double_pinyin）
+    的字母是键码（jj 是 jian），不按输入查，改用第一个候选的读法：26 键双拼看 preedit（preedit_format 换成全拼；
+    编码显示双拼键时按抄出的 cyime_double_pinyin_reading 投影换回），14 键双拼、九键双拼、自建合并键布局看 comment；
+  - 九键全拼（数字）、14 键合并键（大写）、双拼：输入不是小写全拼，按第一个候选的 comment（词库读音，各方案 spelling_hints
+    给出，如 jia jian）；comment 带括号、数字、英文词或为空时不是全拼，放过；
+  - 14 键全拼、九键的 preedit 是键码（大写合并键或数字），不当全拼读。
 --]]
 local OPTION = "cyime_symbol_names"
 local POSITION = 3
@@ -34,7 +38,11 @@ end
 
 local function init(env)
   local config = env.engine.schema.config
+  -- 双拼：26 键双拼标 cyime_rare_double_pinyin，14 键双拼和九键双拼模板标 schema/input_scheme: double_pinyin，
+  -- 九键双拼另有 t9/double_pinyin。字母是键码（jj 是 jian），不按输入查表。
   env.symbol_short_double_pinyin = config:get_bool("cyime_rare_double_pinyin") == true
+    or config:get_bool("t9/double_pinyin") == true
+    or config:get_string("schema/input_scheme") == "double_pinyin"
   -- 「编码显示双拼键」开着时编码显示规则是空的，候选的 preedit 就是双拼键；设置把原来的规则抄在
   -- cyime_double_pinyin_reading，按它换回全拼再比对（SpellingPatches.rawPreeditLines）。
   local rules = env.symbol_short_double_pinyin and config:get_list("cyime_double_pinyin_reading")
@@ -42,11 +50,25 @@ local function init(env)
     env.symbol_short_reading = Projection()
     env.symbol_short_reading:load(rules)
   end
+  -- 候选的 preedit 能当全拼读的只有 26 键双拼（preedit_format 换成全拼，或上面投影换回）；14 键（合并键）、九键（数字）
+  -- 和自建合并键布局（preedit_format 为空）的 preedit 是键码，不拿来查，这些方案靠候选注释（comment，词库读音）。
+  local preedit_format = env.symbol_short_double_pinyin and config:get_list("translator/preedit_format") or nil
+  env.symbol_short_preedit = env.symbol_short_reading ~= nil
+    or (preedit_format ~= nil and preedit_format.size > 0 and config:get_bool("cyime_rare_merged_keys") ~= true
+        and config:get_bool("t9/double_pinyin") ~= true)
 end
 
 local function reading(env, preedit)
   if env.symbol_short_reading and preedit and preedit ~= "" then return env.symbol_short_reading:apply(preedit, true) end
   return preedit
+end
+
+-- 第一个候选的读法：comment（词库读音，全拼小写、音节用空格隔开）优先，26 键双拼再看 preedit。
+local function candidate_lookup(env, cand)
+  local row = lookup(cand.comment)
+  if row then return row end
+  if env.symbol_short_preedit then return lookup(reading(env, cand.preedit)) end
+  return nil
 end
 
 -- 命中项分成首屏（前两个符号名的第一个写法）和流末尾的展开页项（其余写法与靠后的命中项），以及这个键下的全部字形。
@@ -74,7 +96,8 @@ local function filter(input, env)
     return
   end
   local typed = context.input:sub(seg.start + 1, seg._end)
-  -- 26 键全拼按输入查；双拼的字母是键码（jj 是 jian），不按输入查，等第一个候选的读法。
+  -- 26 键全拼、14 键侧滑的精确字母、五笔拼音按输入查；双拼的字母是键码（jj 是 jian），九键是数字，14 键合并键是大写，
+  -- 不按输入查，等第一个候选的读法。
   local entries = not env.symbol_short_double_pinyin and lookup(typed) or nil
   local visible, extras, glyphs
   if entries then visible, extras, glyphs = split(entries) end
@@ -90,7 +113,7 @@ local function filter(input, env)
   for cand in input:iter() do
     index = index + 1
     if not entries and index == 1 and cand._end == seg._end then
-      entries = lookup(cand.comment) or lookup(reading(env, cand.preedit))
+      entries = candidate_lookup(env, cand)
       if entries then visible, extras, glyphs = split(entries) end
     end
     if not entries then

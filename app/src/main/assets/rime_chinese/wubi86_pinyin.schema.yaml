@@ -51,6 +51,8 @@ engine:
     - cyime_datetime
     - simplifier@emoji
     - simplifier@cyime_symbols
+    # 符号名短叫法（同一个开关，拼音那半边）：打 jia 第 3 个候选是 +，打 jh 是 。 +，见 lua/cyime_symbol_short.lua。
+    - lua_filter@*cyime_symbol_short
     - simplifier@cyime_chemistry
     # 打希腊字母名出希腊字母（默认关）：拼音那半边打 xita 第 3 个候选是 θ Θ，同 26 键、14 键，见 lua/cyime_greek_letters.lua。
     - lua_filter@*cyime_greek_letters

@@ -31,7 +31,7 @@ class SymbolNameSchemaTest {
     @Test fun generatedNineKeyDoublePinyinUsesTheSameSymbolNamesSwitch() {
         for (scheme in DoublePinyinScheme.BUILTINS) {
             val text = scheme.t9Schema()
-            assertTrue(scheme.id, text.contains("    - simplifier@emoji\n    - simplifier@cyime_symbols\n    - simplifier@cyime_chemistry\n"))
+            assertTrue(scheme.id, text.contains("    - simplifier@emoji\n    - simplifier@cyime_symbols\n    - lua_filter@*cyime_symbol_short\n    - simplifier@cyime_chemistry\n"))
             assertTrue(scheme.id, text.contains("\ncyime_symbols:\n  option_name: cyime_symbol_names\n" +
                 "  opencc_config: cyime_symbols.json\n  inherit_comment: false\n"))
             assertTrue(scheme.id, !text.contains("- name: cyime_symbol_names"))

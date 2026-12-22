@@ -124,7 +124,16 @@ internal object SettingsPlaceScanner {
     private val BODY = Regex("""\s*(:\s*[^{=]+)?\s*([{=])""")
     private val NEXT_DECL = Regex("""\n\s*(?:@|internal |private |fun |val |class |object )""")
     private val DECL_BEFORE = Regex("""fun\s+(?:[\w.<>]+\.)?${'$'}""")
-    private val NAMED_ARG = Regex("""^([a-zA-Z]\w*)\s*=(?!=)\s*(.*)${'$'}""", RegexOption.DOT_MATCHES_ALL)
+    /** 命名参数 `名 = 表达式`。手写扫描，不用带 .* 的正则：表达式是长 lambda 时正则递归会爆栈。 */
+    private fun namedArg(a: String): Pair<String, String>? {
+        if (a.isEmpty() || !(a[0].isLetter() || a[0] == '_')) return null
+        var j = 1
+        while (j < a.length && (a[j].isLetterOrDigit() || a[j] == '_')) j++
+        val name = a.substring(0, j)
+        while (j < a.length && a[j].isWhitespace()) j++
+        if (j >= a.length || a[j] != '=' || a.getOrNull(j + 1) == '=') return null
+        return name to a.substring(j + 1).trim()
+    }
     private val IDENT = Regex("""^[A-Za-z_]\w*${'$'}""")
 
     private fun functions(file: String, s: String): List<Fn> {
@@ -272,8 +281,8 @@ internal object SettingsPlaceScanner {
             val named = mutableMapOf<String, String>()
             val positional = mutableListOf<String>()
             for (a in splitArgs(s.substring(open + 1, close))) {
-                val nm = NAMED_ARG.matchEntire(a)
-                if (nm != null) named[nm.groupValues[1]] = nm.groupValues[2].trim() else positional += a
+                val nm = namedArg(a)
+                if (nm != null) named[nm.first] = nm.second else positional += a
             }
             out += ArgCall(m.range.first, named, positional)
         }
@@ -290,6 +299,8 @@ internal object SettingsPlaceScanner {
     /** 写死的字：一个字符串，或 `if (…) "甲" else "乙"`；拼出来的（含 `$` 模板）返回 null。 */
     private fun literalSingle(expr: String): List<String>? {
         val e = expr.trim()
+        // 带重复组的正则遇到很长的表达式会递归爆栈；标题/分组名不可能这么长。
+        if (e.length > 400) return null
         LITERAL.matchEntire(e)?.let { return listOf(unescape(it.groupValues[1])) }
         IF_LITERALS.matchEntire(e)?.let { return listOf(unescape(it.groupValues[1]), unescape(it.groupValues[2])) }
         return null
@@ -302,6 +313,7 @@ internal object SettingsPlaceScanner {
     private fun literalList(expr: String): List<String>? {
         val e = expr.trim()
         if (EMPTY_LIST.matchEntire(e) != null) return emptyList()
+        if (e.length > 2000) return null
         val m = LIST_OF.matchEntire(e) ?: return null
         val out = mutableListOf<String>()
         for (a in splitArgs(m.groupValues[1])) {
@@ -458,8 +470,8 @@ internal object SettingsPlaceScanner {
             val named = mutableMapOf<String, String>()
             val positional = mutableListOf<String>()
             for (a in splitArgs(text.substring(open + 1, close))) {
-                val nm = NAMED_ARG.matchEntire(a)
-                if (nm != null) named[nm.groupValues[1]] = nm.groupValues[2].trim() else positional += a
+                val nm = namedArg(a)
+                if (nm != null) named[nm.first] = nm.second else positional += a
             }
             out += name to ArgCall(m.range.first, named, positional)
         }

@@ -86,6 +86,8 @@ internal object SettingsRowScanner {
 
     /** 写死的字：一个字符串，或 `if (…) "甲" else "乙"` 两个都算；拼出来的返回 null。 */
     private fun literalKeys(expr: String): List<String>? {
+        // 带重复组的正则遇到很长的表达式会递归爆栈；标题不可能这么长。
+        if (expr.length > 400) return null
         LITERAL.matchEntire(expr)?.let { return listOf(unescape(it.groupValues[1])) }
         IF_LITERALS.matchEntire(expr)?.let { return listOf(unescape(it.groupValues[1]), unescape(it.groupValues[2])) }
         return null
@@ -109,15 +111,25 @@ internal object SettingsRowScanner {
             val named = mutableMapOf<String, String>()
             val positional = mutableListOf<String>()
             for (a in splitArgs(s.substring(open + 1, close))) {
-                val nm = NAMED_ARG.matchEntire(a)
-                if (nm != null) named[nm.groupValues[1]] = nm.groupValues[2].trim() else positional += a
+                val nm = namedArg(a)
+                if (nm != null) named[nm.first] = nm.second else positional += a
             }
             out += Call(m.range.first, named, positional)
         }
         return out
     }
     private val DECL_BEFORE = Regex("fun\\s+(?:[\\w.<>]+\\.)?$")
-    private val NAMED_ARG = Regex("^([a-zA-Z]\\w*)\\s*=(?!=)\\s*(.*)$", RegexOption.DOT_MATCHES_ALL)
+
+    /** 命名参数 `名 = 表达式`。手写扫描，不用带 .* 的正则：表达式是长 lambda 时正则递归会爆栈。 */
+    private fun namedArg(a: String): Pair<String, String>? {
+        if (a.isEmpty() || !(a[0].isLetter() || a[0] == '_')) return null
+        var j = 1
+        while (j < a.length && (a[j].isLetterOrDigit() || a[j] == '_')) j++
+        val name = a.substring(0, j)
+        while (j < a.length && a[j].isWhitespace()) j++
+        if (j >= a.length || a[j] != '=' || a.getOrNull(j + 1) == '=') return null
+        return name to a.substring(j + 1).trim()
+    }
 
     private fun functions(file: String, s: String): List<Fn> {
         val out = mutableListOf<Fn>()

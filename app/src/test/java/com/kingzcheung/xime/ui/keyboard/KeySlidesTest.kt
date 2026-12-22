@@ -47,10 +47,11 @@ class KeySlidesTest {
     }
 
     /**
-     * 12-18 他批的规格：「输入角标」和哪样都不冲突（上下滑被占着时角标临时只长按）；其余只有光标+笔画、笔画+手写能同时开。
+     * 12-18 他批的规格：「输入角标」和哪样都不冲突（上下滑被占着时角标临时只长按）；
+     * 其余只有光标+笔画、笔画+手写、笔画+滑行（12-22）能同时开。
      */
     @Test fun conflictTableIsTheOneHeApproved() {
-        val ok = setOf(setOf(U, S), setOf(S, H))
+        val ok = setOf(setOf(U, S), setOf(S, H), setOf(S, G))
         for (kb in SlideKeyboard.entries) for (a in kb.features) for (b in kb.features) if (a != b) {
             val expected = a == C || b == C || setOf(a, b) in ok
             assertEquals("$kb $a+$b", expected, kb.compatible(a, b))
@@ -60,20 +61,21 @@ class KeySlidesTest {
         assertFalse(SlideKeyboard.CHINESE_LETTERS.compatible(G, U))
     }
 
-    /** 每类键盘能选的组合数（含全关）：别的几样合法的组合 × 输入角标开/关。26 键 14、合并键 14、九键 12、英文 6。 */
+    /** 每类键盘能选的组合数（含全关）：别的几样合法的组合 × 输入角标开/关。26 键 16、合并键 14、九键 14、英文 6。 */
     @Test fun everyKeyboardOffersExactlyTheListedCombinations() {
         fun combos(kb: SlideKeyboard): List<Set<KeySlide>> {
             val f = kb.features
             return (0 until (1 shl f.size)).map { mask -> f.filterIndexed { i, _ -> mask and (1 shl i) != 0 }.toSet() }
                 .filter { kb.legal(it) }
         }
-        assertEquals(14, combos(SlideKeyboard.CHINESE_LETTERS).size)
+        assertEquals(16, combos(SlideKeyboard.CHINESE_LETTERS).size)
         assertEquals(14, combos(SlideKeyboard.MERGED).size)
-        assertEquals(12, combos(SlideKeyboard.T9).size)
+        assertEquals(14, combos(SlideKeyboard.T9).size)
         assertEquals(6, combos(SlideKeyboard.OTHER_LETTERS).size)
         assertTrue(setOf(C, U, S) in combos(SlideKeyboard.CHINESE_LETTERS))
         assertTrue(setOf(S, H) in combos(SlideKeyboard.MERGED))
-        assertFalse(combos(SlideKeyboard.CHINESE_LETTERS).any { G in it && (it - C).size > 1 })
+        assertTrue(setOf(C, S, G) in combos(SlideKeyboard.CHINESE_LETTERS))
+        assertFalse(combos(SlideKeyboard.CHINESE_LETTERS).any { G in it && U in it })
     }
 
     @Test fun turningOneOnTurnsOffOnlyWhatClashes() {
@@ -85,8 +87,8 @@ class KeySlidesTest {
         // 手写和光标冲突，和笔画、角标不冲突。
         s = s.with(SlideKeyboard.CHINESE_LETTERS, H)
         assertEquals(setOf(C, S, H), s.chineseLetters)
-        // 滑行和角标以外的都冲突。
-        assertEquals(setOf(C, G), s.with(SlideKeyboard.CHINESE_LETTERS, G).chineseLetters)
+        // 滑行和笔画（12-22 起可同开）、角标不冲突，光标、手写让位。
+        assertEquals(setOf(C, S, G), s.with(SlideKeyboard.CHINESE_LETTERS, G).chineseLetters)
         // 「关」全关；点开着的开关是关掉它。
         assertEquals(emptySet<KeySlide>(), s.with(SlideKeyboard.CHINESE_LETTERS, KeySlide.OFF).chineseLetters)
         assertEquals(setOf(C, H), s.toggle(SlideKeyboard.CHINESE_LETTERS, S).chineseLetters)

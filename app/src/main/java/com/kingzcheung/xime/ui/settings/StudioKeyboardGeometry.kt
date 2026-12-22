@@ -217,13 +217,14 @@ internal fun resolveStudioBottomRowWeights(
         periodScale = customStyle.widthScaleFor("period"),
         languageScale = customStyle.widthScaleFor("language"),
         enterScale = customStyle.widthScaleFor("enter"),
+        spaceScale = customStyle.widthScaleFor("space"),
     )
     val total = bottomWeights.total
     return StudioBottomRowWeights(
         symbol = if (symbolVisible) resolved.symbol * total else 0f,
         number = if (numberVisible) resolved.number * total else 0f,
         comma = if (commaVisible) resolved.comma * total else 0f,
-        space = resolved.space * total * customStyle.widthScaleFor("space"),
+        space = resolved.space * total,
         period = if (periodVisible) resolved.period * total else 0f,
         language = if (languageVisible) resolved.language * total else 0f,
         enter = resolved.enter * total,

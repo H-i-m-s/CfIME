@@ -286,6 +286,19 @@ int main() {
   Expect(std::string(OverflowTypeFor(ExtraKind::kEmoji)) == "cyime_emoji_extra", "emoji extra type name");
   Expect(!IsExpandedExtraType("cyime_datetime"), "primary datetime not expanded-only");
   Expect(!IsExpandedExtraType("phrase"), "phrase not expanded-only");
+  // 符号名短叫法：同一个键其余符号标成 cyime_symbol_extra，只在展开页；首屏两个（cyime_symbol）按普通候选，不从展开页来。
+  Expect(IsExpandedExtraType(cyime::emoji_limit::kSymbolExtraType), "symbol extra type");
+  Expect(std::string(cyime::emoji_limit::kSymbolExtraType) == "cyime_symbol_extra", "symbol extra type name");
+  Expect(!IsExpandedExtraType("cyime_symbol"), "primary symbol not expanded-only");
+  // 两种符号类型都不是时间日期、希腊字母或表情：这一层不挪它们，保持过滤器摆好的先后（第 3、4 位是首屏两个）。
+  {
+    auto out = ExtraMenu({
+        {"句号", "phrase"}, {"加号", "phrase"}, {"。", "cyime_symbol"}, {"+", "cyime_symbol"},
+        {"井号", "phrase"}, {"#", "cyime_symbol_extra"},
+    });
+    const auto got = JoinOut(out);
+    Expect(got == "句号 加号 。 + 井号 #", ("symbols: " + got).c_str());
+  }
 
   if (failures) return 1;
   std::printf("emoji_limit_test: all passed\n");

@@ -291,6 +291,7 @@ data class DoublePinyinScheme(
             |    - t9_filter
             |    - simplifier@emoji
             |    - simplifier@cyime_symbols
+            |    - lua_filter@*cyime_symbol_short
             |    - simplifier@cyime_chemistry
             |    - lua_filter@*cyime_rare_chars*standard
             |    - simplifier@traditionalize

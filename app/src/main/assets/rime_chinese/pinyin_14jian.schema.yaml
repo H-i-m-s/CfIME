@@ -70,6 +70,8 @@ engine:
     - simplifier@emoji
     # 打符号名出符号（设置 › 语言与方案 › 中文输出，默认关）：加号后面多出 +。
     - simplifier@cyime_symbols
+    # 符号名短叫法（同一个开关）：打 jia 第 3 个候选是 +，打 jh 是 。 +，见 lua/cyime_symbol_short.lua。
+    - lua_filter@*cyime_symbol_short
     # 化学式（设置 › 语言与方案 › 中文输入，默认关）：硫酸亚铁后面多出 FeSO₄。
     - simplifier@cyime_chemistry
     # 打希腊字母名出希腊字母（设置 › 语言与方案 › 中文输出，默认关）：xita 第 3 个候选是 θ Θ，见 lua/cyime_greek_letters.lua。

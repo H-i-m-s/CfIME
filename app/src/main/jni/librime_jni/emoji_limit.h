@@ -3,6 +3,8 @@
 // 时间日期和希腊字母多余的格式标记为仅展开页显示并延后到前 4 个普通词之后
 // （Cyletix 2026-12-18：「时间的条目占太多了，说好的第三个 同类只能有一个呢，打个事件还要展开找词，多余的都放到展开里」）；
 // 表情同理（2026-12-20）：候选栏只留第一个表情，其余表情保留到展开页，每个普通候选词只留它的第一个表情。
+// 符号名短叫法（cyime_symbol_short.lua，同一个「打符号名出符号」开关）：首屏的两个符号是 cyime_symbol，按普通候选显示、
+// 不在这一层挪动；同一个键其余符号由过滤器自己放到流末尾并标成 cyime_symbol_extra，这里只登记为仅展开页。
 // 这里在每个方案自己的过滤器之后（cyime_pins 过滤器里，engine.cc 把它接在所有方案后面）统一处理，
 // 所以所有布局、所有方案（26 键、九键、14/17/18 键、双拼、注音、五笔、仓颉、自建和导入方案）都一样：
 // - 前面至少有两个普通候选（时间/日期/希腊字母互相不计入普通候选）：原来就排第三或更后，位置不变；排第一、第二的，
@@ -35,6 +37,7 @@ constexpr std::size_t kOverflowAfterWords = 4;
 constexpr char kDatetimeExtraType[] = "cyime_datetime_extra";
 constexpr char kGreekExtraType[] = "cyime_greek_extra";
 constexpr char kEmojiExtraType[] = "cyime_emoji_extra";
+constexpr char kSymbolExtraType[] = "cyime_symbol_extra";
 
 enum class ExtraKind {
   kNormal,
@@ -54,7 +57,8 @@ inline bool IsGreekType(const std::string& type) {
 }
 
 inline bool IsExpandedExtraType(const std::string& type) {
-  return type == kDatetimeExtraType || type == kGreekExtraType || type == kEmojiExtraType;
+  return type == kDatetimeExtraType || type == kGreekExtraType || type == kEmojiExtraType ||
+         type == kSymbolExtraType;
 }
 
 inline const char* OverflowTypeFor(ExtraKind kind) {

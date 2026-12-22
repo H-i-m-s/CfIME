@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.BottomLiftAction
@@ -533,6 +534,8 @@ data class SkinImportPreview(
     val keySoundPackName: String? = null,
     val manifestHasStyle: Boolean? = null,
     val manifestHasVoicePadSkin: Boolean? = null,
+    /** 导入成功后保存为本地皮肤槽位时的默认名称（取压缩包文件名去 .zip，缺省回退包内名称）；非外部导入的预览为 null。 */
+    val defaultSlotName: String? = null,
 ) {
     val hasGeometry: Boolean
         get() = style.globalCornerRadiusDp != null || style.rowHeightWeights.isNotEmpty() || style.geometry.isNotEmpty() ||
@@ -577,12 +580,16 @@ data class SkinImportOptions(
     val selectedLayoutIndices: Set<Int>? = null,
     /** 为 true 且本次导入会修改当前外观/样式/几何/字体时，先将当前皮肤备份到本地保存位。 */
     val backupCurrentBeforeApply: Boolean = false,
+    /** 为 true 且本次导入持久化成功后，把导入后的当前皮肤保存为本地皮肤槽位，同名槽位覆盖更新。 */
+    val saveImportedToSlot: Boolean = false,
 )
 
 data class SkinApplyResult(
     val config: KeyCustomStyleConfig,
     val importedLayoutNames: List<String> = emptyList(),
     val backupSlotName: String? = null,
+    /** 本次导入后保存到的本地皮肤槽位名；未开启保存时为 null。 */
+    val savedSlotName: String? = null,
 )
 
 /** 应用内本地保存的皮肤槽位元数据（对应 files/studio_saved_skins/slot_<id>.zip）。 */
@@ -1102,6 +1109,22 @@ object StudioSkinPackageManager {
         )
     }
 
+    /** 读取所选文档的显示文件名；查询失败或缺失时返回 null，不影响导入。 */
+    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+        }
+    }.getOrNull()
+
+    /** 由压缩包文件名（去 .zip）得出本地槽位默认名称；文件名为空时返回 null 交给调用方回退。 */
+    private fun slotNameFromFileName(displayName: String?): String? {
+        val raw = displayName?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val base = if (raw.endsWith(".zip", ignoreCase = true)) raw.dropLast(4) else raw
+        return base.trim().take(32).ifEmpty { null }
+    }
+
     /** 解包到临时目录并校验所有 JSON、贴图与字体，供导入二次确认弹窗预览。 */
     fun inspectUri(context: Context, uri: Uri): Result<SkinImportPreview> = runCatching {
         val stagingRoot = File(context.cacheDir, "studio_skin_import").apply { mkdirs() }
@@ -1109,7 +1132,7 @@ object StudioSkinPackageManager {
         stagingRoot.listFiles()?.filter { it.isDirectory && System.currentTimeMillis() - it.lastModified() > 30 * 60_000L }
             ?.forEach { it.deleteRecursively() }
         val staging = File(stagingRoot, "pkg_${System.nanoTime()}").apply { mkdirs() }
-        try {
+        val inspected = try {
             val stream = context.contentResolver.openInputStream(uri) ?: error("无法读取所选皮肤包")
             stream.use { input ->
                 inspectPackageZip(
@@ -1129,6 +1152,9 @@ object StudioSkinPackageManager {
             staging.deleteRecursively()
             throw e
         }
+        // 默认槽位名优先取压缩包文件名，取不到时回退包内 skinName（其缺省已是「导入的配置包」）。
+        val slotName = slotNameFromFileName(queryDisplayName(context, uri)) ?: inspected.skinName
+        inspected.copy(defaultSlotName = slotName)
     }
 
     internal fun inspectPackageZip(
@@ -1441,6 +1467,8 @@ object StudioSkinPackageManager {
             var touchedBottomLiftInputPrefs = false
             var customBgRollback: CustomImageTheme.RollbackSnapshot? = null
             var obsoleteOldSkins: Set<String> = emptySet()
+            var savedSlotName: String? = null
+            var createdSavedSlotId: String? = null
 
             // 事务前像快照：任意阶段抛错时按逆序补偿回滚，杜绝半套换肤残留。
             // 事务前快照：导入失败时回滚悬浮语音皮肤。
@@ -1898,10 +1926,27 @@ object StudioSkinPackageManager {
             if (options.preserveLocalKeyHabits && (shouldApplyStyle || options.applyAppearance || shouldApplyGeometry || options.applyFonts)) {
                 setActiveSavedSlotId(context, null)
             }
+            if (options.saveImportedToSlot) {
+                val targetName = (preview.defaultSlotName?.trim()?.takeIf { it.isNotEmpty() } ?: preview.skinName)
+                    .trim()
+                    .take(32)
+                // 同名槽位直接覆盖更新，同一压缩包反复导入不产生第二份槽位。
+                val existingSlot = listSavedSlots(context).firstOrNull { it.name.trim() == targetName }
+                val saved = saveCurrentToSlot(
+                    context = context,
+                    style = finalConfig,
+                    slotName = targetName,
+                    overwriteSlotId = existingSlot?.id,
+                    markActive = true,
+                ).getOrThrow()
+                savedSlotName = saved.name
+                if (existingSlot == null) createdSavedSlotId = saved.id
+            }
             SkinApplyResult(
                 config = finalConfig,
                 importedLayoutNames = importedNames,
                 backupSlotName = backupSlotName,
+                savedSlotName = savedSlotName,
             )
             } catch (t: Throwable) {
                 // 本次失败发生在主线程字体发布之前，绝不递增 fontApplyGeneration 以免吞掉先前成功导入的字体刷新；
@@ -1967,6 +2012,8 @@ object StudioSkinPackageManager {
                 for (fontName in newlyCopiedFonts) {
                     runCatching { File(StudioFontManager.fontsDir(context), fontName).delete() }
                 }
+                // 仅清理本次导入新建的槽位；覆盖已有槽位时由 saveCurrentToSlot 自身负责回滚，不删除旧槽位。
+                createdSavedSlotId?.let { slotId -> runCatching { deleteSavedSlot(context, slotId) } }
                 throw t
             } finally {
                 customBgRollback?.cleanup()

@@ -740,7 +740,8 @@ internal fun SpatialZoneSettingsScreen(
                             "，已导入布局：${applied.importedLayoutNames.joinToString("、")}"
                         } else ""
                         val backupHint = if (applied.backupSlotName != null) "，已备份原皮肤" else ""
-                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint$backupHint", android.widget.Toast.LENGTH_LONG).show()
+                        val savedHint = applied.savedSlotName?.let { "，已保存到本地皮肤位「$it」" }.orEmpty()
+                        android.widget.Toast.makeText(context, "已导入「${activeImport.skinName}」$layoutHint$backupHint$savedHint", android.widget.Toast.LENGTH_LONG).show()
                     }.onFailure { err ->
                         android.widget.Toast.makeText(context, err.message ?: "套用配置包失败", android.widget.Toast.LENGTH_LONG).show()
                     }
@@ -2902,6 +2903,7 @@ internal fun ZonePackageImportDialog(
     var applyCustomLayouts by remember(preview) { mutableStateOf(preview.hasCustomLayouts) }
     var selectedLayoutIndices by remember(preview) { mutableStateOf(preview.customLayouts.indices.toSet()) }
     var backupCurrent by remember(preview) { mutableStateOf(false) }
+    var saveToSlot by remember(preview) { mutableStateOf(true) }
     val effectiveIndices = if (applyCustomLayouts) selectedLayoutIndices else emptySet()
     val willOverwriteLook = (applyStyle && preview.hasStyle) ||
         (applyAppearance && preview.appearance != null) ||
@@ -2970,6 +2972,11 @@ internal fun ZonePackageImportDialog(
                         backupCurrent,
                     ) { backupCurrent = it }
                 }
+                StudioSwitchRow(
+                    "导入后保存到本地皮肤位",
+                    "以压缩包文件名作为皮肤名保存为本地槽位，同名槽位会被覆盖更新；关闭则只套用不保存",
+                    saveToSlot,
+                ) { saveToSlot = it }
             }
         },
         confirmButton = {
@@ -2987,6 +2994,7 @@ internal fun ZonePackageImportDialog(
                             applyCustomLayouts = applyCustomLayouts && effectiveIndices.isNotEmpty(),
                             selectedLayoutIndices = effectiveIndices,
                             backupCurrentBeforeApply = backupCurrent && willOverwriteLook,
+                            saveImportedToSlot = saveToSlot,
                         ),
                     )
                 },

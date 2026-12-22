@@ -394,7 +394,7 @@ internal fun SavedSkinSlotsCard(
     var slots by remember { mutableStateOf<List<SavedSkinSlot>>(emptyList()) }
     var saveDialogOpen by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
-    var overwriteTarget by remember { mutableStateOf<SavedSkinSlot?>(null) }
+    var overwriteConfirm by remember { mutableStateOf<SavedSkinSlot?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     var previewingSlot by remember { mutableStateOf<SavedSkinSlot?>(null) }
@@ -467,7 +467,6 @@ internal fun SavedSkinSlotsCard(
                 FilledTonalButton(
                     enabled = !busy,
                     onClick = {
-                        overwriteTarget = null
                         saveName = "我的皮肤 ${slots.size + 1}"
                         saveDialogOpen = true
                     },
@@ -568,9 +567,12 @@ internal fun SavedSkinSlotsCard(
     if (saveDialogOpen) {
         AlertDialog(
             onDismissRequest = { if (!busy) saveDialogOpen = false },
-            title = { Text(if (overwriteTarget != null) "覆盖皮肤槽位" else "保存到本地皮肤位") },
+            title = { Text("保存到本地皮肤位") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedTextField(
                         value = saveName,
                         onValueChange = { saveName = it.take(32) },
@@ -583,22 +585,48 @@ internal fun SavedSkinSlotsCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (slots.isNotEmpty() && overwriteTarget == null) {
+                    if (slots.isNotEmpty()) {
                         Text(
-                            "也可以点击下方已有槽位直接覆盖更新：",
+                            "点选下方槽位可直接覆盖更新：",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        ScrollableRowWithHint {
-                            slots.forEach { existing ->
-                                SettingsChoiceChip(
-                                    selected = false,
-                                    onClick = {
-                                        overwriteTarget = existing
-                                        saveName = existing.name
-                                    },
-                                    label = existing.name,
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            slots.chunked(2).forEach { rowSlots ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowSlots.forEach { existing ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable(enabled = !busy) {
+                                                    saveName = existing.name
+                                                    overwriteConfirm = existing
+                                                },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                SkinSlotSwatchBadge(existing)
+                                                Text(
+                                                    existing.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (rowSlots.size == 1) Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -609,25 +637,59 @@ internal fun SavedSkinSlotsCard(
                     enabled = !busy,
                     onClick = {
                         val name = saveName.trim().ifEmpty { "我的皮肤" }
-                        val overwriteId = overwriteTarget?.id
                         saveDialogOpen = false
                         busy = true
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
-                                StudioSkinPackageManager.saveCurrentToSlot(context, customStyle, name, overwriteId)
+                                StudioSkinPackageManager.saveCurrentToSlot(context, customStyle, slotName = name, overwriteSlotId = null)
                             }
                             busy = false
                             res.onSuccess {
                                 slotsRev++
-                                Toast.makeText(context, if (overwriteId != null) "已覆盖「${it.name}」" else "已保存到「${it.name}」", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "已保存到「${it.name}」", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 Toast.makeText(context, err.message ?: "保存皮肤位失败", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
-                ) { Text(if (overwriteTarget != null) "覆盖保存" else "保存") }
+                ) { Text("保存") }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { saveDialogOpen = false }) { Text("取消") } },
+        )
+    }
+
+    val overwriting = overwriteConfirm
+    if (overwriting != null) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) overwriteConfirm = null },
+            title = { Text("覆盖本地皮肤位") },
+            text = { Text("将用当前外观覆盖「${overwriting.name}」。") },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        val name = saveName.trim().ifEmpty { "我的皮肤" }
+                        busy = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                StudioSkinPackageManager.saveCurrentToSlot(context, customStyle, slotName = name, overwriteSlotId = overwriting.id)
+                            }
+                            busy = false
+                            res.onSuccess {
+                                slotsRev++
+                                overwriteConfirm = null
+                                saveDialogOpen = false
+                                Toast.makeText(context, "已覆盖「${it.name}」", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "覆盖皮肤位失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                ) { Text("覆盖") }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { overwriteConfirm = null }) { Text("取消") }
+            },
         )
     }
 

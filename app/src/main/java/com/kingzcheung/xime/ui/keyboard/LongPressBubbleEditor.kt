@@ -83,7 +83,8 @@ import kotlin.math.roundToInt
  *
  * 面板是键盘窗口里的一个 Compose Popup（同 [PreeditEditorPanel] 的做法，不用系统 Dialog）：
  * 没有遮罩，也不抢焦点（`focusable = false`）——键盘不会被压暗，输入法窗口的焦点还在，
- * 按键照旧走 ImeKeyRouter，那时候它们被打进面板的输入框（[LongPressBubbleEditTextHolder]，程序化插入，不靠 EditText 有焦点）。
+ * 按键照旧走 ImeKeyRouter：面板的输入框在 [LongPressBubbleEditTextHolder] 里，键盘把输入目标切到它上面，
+ * 中文经 Rime 组字、选候选后写进框，英文和符号直接插入，不靠 EditText 有焦点。
  *
  * 纵向滚动只有外层 [androidx.compose.foundation.verticalScroll] 一份：输入框（[BubbleEditorField]）跟着内容长高，
  * 自己不滚也不吃纵向拖动；光标被滚出可视区时由 [revealCaret] 带回来。

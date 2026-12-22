@@ -73,6 +73,19 @@ internal fun CandidateState.canSpeculateLetterKey(): Boolean =
 internal fun t9DigitSpeculationKeyboard(state: KeyboardLayoutState): Boolean = state is KeyboardLayoutState.T9Pinyin
 
 internal class ImeKeyRouter(private val service: XimeInputMethodService) {
+    init {
+        // 长按气泡编辑面板收掉：没打完的拼音/候选一起清掉，不能留给后面应用的输入框。
+        LongPressBubbleEditTextHolder.onReleased = {
+            service.mainHandler.post {
+                if (LongPressBubbleEditTextHolder.editText == null) {
+                    val pending = service.candidateState.value
+                    if (pending.isComposing || pending.inputText.isNotEmpty() || pending.preeditText.isNotEmpty() ||
+                        pending.pendingEnglishText.isNotEmpty() || pending.associationCandidates.isNotEmpty())
+                        dropCompositionForTargetChange()
+                }
+            }
+        }
+    }
     /** 长按删除候选后的「撤销」（12-07）。 */
     private val forgetUndo = CandidateForgetUndo(service)
     // Tag only the queued keys from one glide; ordinary typing still publishes every result.
@@ -1827,17 +1840,87 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         commandOwner(admission).runInline { routeKeyPress(key, isShifted, hardwarePageDirection, languageSwitchMode, hardwareEvent, mergedKey, customSwipe) }
     }
 
+    /**
+     * 长按气泡编辑面板开着时的按键：中文等输入语言的字母经 Rime 组字，候选选中后由上屏路径写进面板输入框；
+     * 英文、数字、符号直接插到光标处；回车换行（组字中先把当前编码写下去）。
+     * 返回 true = 这一下已经给面板了，不再走应用输入框的正常路由。
+     */
+    private fun routeLongPressEditorKey(key: String, isShifted: Boolean, admission: Long,
+        hardwareEvent: KeyEvent?, mergedKey: Boolean): Boolean {
+        val field = LongPressBubbleEditTextHolder.editText ?: return false
+        val state = service.uiState.value
+        val candState = service.candidateState.value
+        val hasComposing = candState.isComposing || candState.inputText.isNotEmpty()
+        when (key) {
+            "enter" -> {
+                if (hasComposing) {
+                    val profile = state.inputProfile
+                    val shown = candState.shownPreedit(profile)
+                    val input = rawCompositionCommitText(candState.inputText, shown,
+                        isT9Schema(state.currentSchemaId), usesMergedLetterKeys(profile.layout))
+                    service.mainHandler.post {
+                        if (!service.inputReadiness.accepts(admission)) return@post
+                        if (LongPressBubbleEditTextHolder.editText !== field) return@post
+                        field.insertAtCursor(input)
+                        service.rimeEngine.endComposition(isT9Schema(state.currentSchemaId))
+                        service.candidateState.value = service.candidateState.value.copy(
+                            inputText = "", preeditText = "", pendingEnglishText = "", candidates = emptyList(),
+                            candidateComments = emptyList(), associationCandidates = emptyList(), isComposing = false,
+                            candidateActions = emptyList())
+                    }
+                } else {
+                    field.insertAtCursor("\n")
+                }
+                return true
+            }
+            "delete" -> {
+                if (hasComposing) sendTransformedResult(service.rimeEngine.tryDeleteCompositionAndGetResult())
+                else field.deleteAtCursor()
+                return true
+            }
+            "space" -> {
+                if (hardwareEvent == null) {
+                    if (hasComposing && candState.candidates.isNotEmpty()) {
+                        val snapshot = candState
+                        val index = snapshot.spaceCandidateIndex(state.inputProfile)
+                        postRimeJob { selectCandidateAsync(index, snapshot = snapshot) }
+                    } else {
+                        field.insertAtCursor(" ")
+                    }
+                    return true
+                }
+            }
+            else -> {
+                if (key.length == 1) {
+                    val isLetter = key[0].isLetter()
+                    val isChineseMode = !state.isAsciiMode
+                    if (isLetter && isChineseMode) {
+                        val keyCode = if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0]) else key.lowercase()[0].code
+                        val result = service.rimeEngine.processKeyAndGetResult(keyCode, 0)
+                        if (result.processed) sendTransformedResult(result)
+                        return true
+                    }
+                    val char = if (isShifted) key.uppercase() else key
+                    field.insertAtCursor(char)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun routeKeyPress(key: String, isShifted: Boolean, hardwarePageDirection: Int,
         languageSwitchMode: com.kingzcheung.xime.settings.LanguageSwitchMode?, hardwareEvent: KeyEvent?, mergedKey: Boolean,
         customSwipe: CustomMergedSwipe?) {
         // 空键无任何按键语义，且下游 Rime 路由按 key[0] 取码（key.lowercase()[0]），
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
-        // 长按气泡符号的编辑面板开着：键盘只服务于面板的输入框（面板浮在键盘上方，遮罩不吃触摸，按键还会走到这里）。
-        // 面板里编的是一行一个候选的纯文本，不进 Rime：字母、数字、符号直接插到光标处，回车换行，空格照打。
-        // 长按气泡编辑面板开着：按键打在面板的输入框里（删、换行、空格、单字符）；面板没开时不进这段。
-        if (LongPressBubbleEditTextHolder.dispatch(key, isShifted)) return
+        // 长按气泡符号的编辑面板开着：键盘按键服务于面板的输入框。
+        // 字母按当前语言进 Rime 组字（中文出候选、选词写进框），英文、数字、符号直接插入；回车换行。
+        // 面板没开时不进这段。
         val admission = service.inputReadiness.ticket() ?: return
+        if (service.uiState.value.inputTarget == InputTarget.LongPressBubble &&
+            routeLongPressEditorKey(key, isShifted, admission, hardwareEvent, mergedKey)) return
         // 笔画筛选后空格上屏所见首选（#991）。和退格的 onConsumeStrokeDelete 一样在提交命令前问一下键盘。
         if (key == "space" && hardwareEvent == null && service.keyboardCallbacks?.onStrokeFilterSpace?.invoke() == true) return
         if (key != "delete" && service.candidateState.value.isDeletionRecovery) dismissDeletionRecovery()

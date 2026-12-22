@@ -15,6 +15,8 @@ internal sealed interface InputTarget {
     object ClipboardSearch : InputTarget
     /** 表情面板的搜索条：主键盘打的字进搜索框，不上屏到背后的应用。 */
     object EmojiSearch : InputTarget
+    /** 长按气泡编辑面板：键盘按键经 Rime 组字、选候选后直接写进面板的输入框。 */
+    object LongPressBubble : InputTarget
 
     val isInternal: Boolean get() = this !== Host
 
@@ -23,6 +25,7 @@ internal sealed interface InputTarget {
         Host -> null
         is QuickSend -> if (code) QuickSendFormCodeEditTextHolder.editText else QuickSendFormEditTextHolder.editText
         ToolPanel, ClipboardSearch, EmojiSearch -> ToolPanelEditTextHolder.editText
+        LongPressBubble -> LongPressBubbleEditTextHolder.editText
     }
 }
 
@@ -36,6 +39,8 @@ internal fun InputUIState.toolPanelFocusAfter(viewFocused: Boolean): Boolean =
 
 internal val InputUIState.inputTarget: InputTarget get() = when {
     quickSendFormFocused -> InputTarget.QuickSend(code = quickSendCodeFocused)
+    // 长按气泡编辑面板开着时键盘只服务于它的输入框（包括中文组字、英文和符号）。
+    LongPressBubbleEditTextHolder.editText != null -> InputTarget.LongPressBubble
     // 表情搜索排在工具面板前面：它开着时工具面板一定已经关掉了（见 applyEmojiSearchInput），
     // 这里多一层保险，免得两个开关同时为真时字去了别处。
     emojiSearchVisible -> InputTarget.EmojiSearch

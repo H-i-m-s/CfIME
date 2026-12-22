@@ -207,7 +207,18 @@ object ToolPanelEditTextHolder {
  * 面板关掉就清空（见 [com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditor]）。
  */
 object LongPressBubbleEditTextHolder {
-    @Volatile var editText: android.widget.EditText? = null
+    @Volatile private var field: android.widget.EditText? = null
+
+    /** 面板收掉（输入框被释放）时通知输入法把没打完的组字一起收掉，免得留到应用输入框里。 */
+    @Volatile var onReleased: (() -> Unit)? = null
+
+    var editText: android.widget.EditText?
+        get() = field
+        set(value) {
+            val previous = field
+            field = value
+            if (previous != null && value == null) onReleased?.invoke()
+        }
 
     /**
      * 面板开着时把按键打进面板的输入框：删一个字符、换行、空格、插入单字符（shift 时大写）。
@@ -8202,6 +8213,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onDestroy() {
         ImeServiceLiveness.alive = false
+        LongPressBubbleEditTextHolder.onReleased = null
         cancelDirectBootUnlock?.invoke()
         cancelDirectBootUnlock = null
         directBootInputView = null

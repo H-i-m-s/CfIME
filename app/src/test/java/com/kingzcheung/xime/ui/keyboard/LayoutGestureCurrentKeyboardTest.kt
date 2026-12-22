@@ -51,6 +51,7 @@ class LayoutGestureCurrentKeyboardTest {
         assertFalse(KeySlide.HANDWRITING in after.keySlides.merged)
     }
 
+    /** 笔画输入只与键盘手写互斥；滑行照旧留着（笔画输入只在有候选时接管那一笔，用户 12-22）。 */
     @Test fun strokeToggleOnlyClearsKeyboardsWhereStrokeInputApplies() {
         store(KeyboardInputPreferences().withKeyboardHandwriting(true)
             .toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, true)
@@ -64,8 +65,9 @@ class LayoutGestureCurrentKeyboardTest {
         val after = now()
         assertTrue(after.strokeInput)
         assertFalse(KeySlide.HANDWRITING in after.keySlides.chineseLetters)
-        assertFalse(KeySlide.GLIDE in after.keySlides.chineseLetters)
-        assertFalse(KeySlide.GLIDE in after.keySlides.t9)
+        // 滑行不再被笔画输入顶掉：没候选时那一笔归滑行。
+        assertTrue(KeySlide.GLIDE in after.keySlides.chineseLetters)
+        assertTrue(KeySlide.GLIDE in after.keySlides.t9)
         // 合并键与英文键盘不是笔画输入生效的键盘，保持原样。
         assertTrue(KeySlide.HANDWRITING in after.keySlides.merged)
         assertTrue(KeySlide.GLIDE in after.keySlides.otherLetters)

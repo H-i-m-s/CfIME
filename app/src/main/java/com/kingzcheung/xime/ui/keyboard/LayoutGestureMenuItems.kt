@@ -15,7 +15,8 @@ import com.kingzcheung.xime.settings.LayoutKind
  * 两个开关各自独立，开英文不会顺带开中文（用户 10-31）。九键（[nine] 为真）上它管「九键滑行」：
  * 以前九键菜单里没有滑行开关，开了九键滑行在键盘上关不掉（用户 11-09）。
  * 「键盘手写」只在中文 26 键和合并键出现，和同一键盘的滑行互斥；九键、英文及其他语言不出现。
- * 「笔画输入」在中文 26 键和九键出现：两处都是按键区画一笔筛候选，和键盘手写、滑行开关抢同一笔。
+ * 「笔画输入」在中文 26 键和九键出现：两处都是按键区画一笔筛候选。笔画输入只在有候选时接管那一笔，
+ * 没候选时那一笔归滑行，所以它和滑行输入不互斥（用户 12-22）；和键盘手写是真抢同一片按键区，互斥。
  */
 internal fun ToolbarButton.appliesTo(profile: InputProfile): Boolean {
     val kind = profile.layout.kind
@@ -83,7 +84,8 @@ internal fun ToolbarButton.keySlideTarget(
 /**
  * 滑行、拂动、左右选字母、键盘手写：读存着的设置，只改当前这一类键盘的「键上滑动」，
  * 别的键盘不动；冲突项由 [KeySlides.toggle]/[KeySlides.with] 按规则关掉。
- * 笔画输入本身是全局开关，开启时只清掉它会接管的类别键盘（中文 26、九键）上的手写与滑行，不动英文及其他键盘。
+ * 笔画输入本身是全局开关，开启时只清掉它会接管的类别键盘（中文 26、九键）上的手写，不动滑行
+ * （笔画输入只在有候选时接管那一笔，没候选时那一笔归滑行，见 [KeyboardInputPreferences.withStrokeInput]）。
  */
 internal fun ToolbarButton.flipGesture(
     context: Context,
@@ -115,10 +117,11 @@ internal fun ToolbarButton.flipGesture(
                 stored.copy(handwriting = stored.handwriting.copy(strokeInput = false)).save(context)
                 return
             }
-            // 笔画输入在中文 26 键和九键生效；打开时只清这两类键盘上与它冲突的手写、滑行，别的键盘保持原样。
+            // 笔画输入在中文 26 键和九键生效；打开时只清这两类键盘上与它真冲突的键盘手写，滑行照旧留着
+            // （笔画输入只在有候选时接管那一笔，没候选时那一笔归滑行，用户 12-22），别的键盘保持原样。
             var slides = stored.keySlides
             for (target in listOf(SlideKeyboard.CHINESE_LETTERS, SlideKeyboard.T9)) {
-                slides = slides.set(target, slides[target] - setOf(KeySlide.HANDWRITING, KeySlide.GLIDE))
+                slides = slides.set(target, slides[target] - setOf(KeySlide.HANDWRITING))
             }
             stored.copy(
                 gesture = stored.gesture.copy(keySlides = slides),

@@ -414,8 +414,9 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         settingsPlaceEntry("上滑取消", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "空格 按住说话 语音 上滑 松手取消 取消语音 不上屏", section = "光标与空格"),
         // 起笔笔画筛选：打字时在空格上滑画一笔筛重码字，说明跟着「长按空格」当前动作变（见 InputExperienceSettings）。
         settingsPlaceEntry("空格键笔画筛选", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "空格 笔画 筛选 筛字 起笔 笔顺 重码 重码字 空格上滑 画一笔 筛掉 笔画筛选 候选", section = "光标与空格"),
-        // 笔画输入：在按键区画一笔按笔画筛候选，和键盘手写、滑行输入只能开一个；和空格起笔是两条独立入口。
-        settingsPlaceEntry("笔画输入", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "笔画 笔画输入 筛选 手势 画一笔 起笔 笔形 横竖 横竖撇点折 重码 筛掉 键盘上画 26键 九键 手写 滑行 互斥 只能开一个", section = "光标与空格"),
+        // 笔画输入：在按键区画一笔按笔画筛候选，和滑行输入可以一起开（没候选时那一笔归滑行），和键盘手写互斥；
+        // 和空格起笔是两条独立入口。
+        settingsPlaceEntry("笔画输入", gestures, SettingsPlace(SettingsZone.KEYBOARD, "function", "gesture"), "笔画 笔画输入 筛选 手势 画一笔 起笔 笔形 横竖 横竖撇点折 重码 筛掉 键盘上画 26键 九键 手写 滑行 同时开 一起用", section = "光标与空格"),
         // 输入 › 物理键盘
         SettingsSearchEntry("Ctrl + 空格", hardware, SettingsRoutes.HardwareKeyboard, "ctrl 空格 语言切换 快捷键 循环切换"),
         SettingsSearchEntry("单独轻按 Shift", hardware, SettingsRoutes.HardwareKeyboard, "shift 中英切换 快捷键 语言切换"),

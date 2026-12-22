@@ -78,7 +78,8 @@ enum class ToolbarButton(
     // 和手写查字的笔、滑行的「手势」分开。
     KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", KeyboardHandwritingIcon),
     // 笔画输入：有候选时在按键区的字母键上画一笔，按笔画筛重码字。第三种整块键盘手势，
-    // 和键盘手写、滑行输入抢同一片按键区，偏好层互斥；26 键和九键都有。图标用铅笔，与手写的笔尖、滑行的手势分开。
+    // 和键盘手写是真抢同一片按键区，偏好层互斥；和滑行输入不互斥（笔画输入只在有候选时接管那一笔，
+    // 没候选时那一笔归滑行，用户 12-22）。26 键和九键都有。图标用铅笔，与手写的笔尖、滑行的手势分开。
     STROKE_INPUT("stroke_input", "笔画输入", Icons.Filled.Create),
     GLIDE("glide", "滑行输入", Icons.Outlined.Gesture),
     T9_FLICK("t9_flick", "拂动选字母", Icons.TwoTone.SwipeRight),

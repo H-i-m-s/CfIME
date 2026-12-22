@@ -110,10 +110,13 @@ class SetupMoreTest {
         // 四个键盘的输入角标都关着：不问。
         val off = KeySlides(emptySet(), setOf(KeySlide.KEY_LETTERS), emptySet(), emptySet())
         assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, keySlides = off), now))
-        // 只有中文字母键盘上下滑空着，这页又给它开了中文滑行：不再有键盘用角标方式。
+        // 只有中文字母键盘上下滑空着，这页又给它开了中文滑行：中文键盘归滑行了，
+        // 但合并键键盘的手写默认不占上下滑（12-18 起「输入角标」与任何一项都不冲突），仍照角标方式出：还要问。
         val onlyChinese = taken.copy(chineseLetters = setOf(C))
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now, keySlides = onlyChinese), now))
-        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, keySlides = onlyChinese),
+        // 关掉「快速上下滑动出角标」后手写占住上下滑，四个键盘都被滑行或手写占着：不问。
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(
+            SetupMoreFacts(now, keySlides = onlyChinese, handwritingQuickCorner = false),
             now.copy(glide = GlideChoice.BOTH)))
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now), now))
     }

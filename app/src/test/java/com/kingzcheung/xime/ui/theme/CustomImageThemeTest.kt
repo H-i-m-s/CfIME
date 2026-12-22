@@ -201,6 +201,8 @@ class CustomImageThemeTest {
 
     @Test fun darkSeparateImageIsBuiltOnlyWhenEnabled() {
         val main = choose("mint_green")
+        // activeDisplayFile 只在当前主题就是「我的图片」时给文件。
+        SettingsPreferences.setKeyboardTheme(context, CustomImageTheme.ID)
         val dark = darkFile()
         CustomImageTheme.commitDark(context, "themes/${dark.name}")
         CustomImageTheme.setDarkSeparateEnabled(context, false)

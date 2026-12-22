@@ -440,7 +440,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("液态玻璃强度", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "液态 液体 玻璃 强度 加强 最强 标准 更强 更明显 折射 厚度 高光 亮边 色散 透镜 彩虹", section = "材质效果"),
         SettingsSearchEntry("浅色遮罩", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "遮罩 变暗 暗度 压暗 变淡 发白 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 白天", section = "背景图片"),
         SettingsSearchEntry("深色遮罩", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "遮罩 变暗 暗度 压暗 变淡 图片太暗 图片太淡 图片看不清 背景亮度 背景暗度 黑夜 夜间", section = "背景图片"),
-        SettingsSearchEntry("深色模式单独使用另一张图", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "深色 夜间 另一张 单独使用 深色背景 深色背景图 深色专用 深色模式 背景图片 换图", anchor = "深色专用背景图", section = "背景图片"),
+        SettingsSearchEntry("深色专用背景图", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "深色 夜间 另一张 单独使用 深色背景 深色背景图 深色专用 背景图片 换图", anchor = "深色专用背景图", section = "背景图片"),
         SettingsSearchEntry("配色方案", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "配色 颜色 主题色 皮肤 预览"),
         SettingsSearchEntry("用自己的图片", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "背景图 背景图片 自定义背景 图片 照片 GIF 动图 相册 壁纸 我的图片 换背景 换一张 调整图片 调整位置 裁剪 缩放 对齐 留白 删除图片 使用背景图片 关掉图片", section = "背景图片"),
         SettingsSearchEntry("动态背景", theme, SettingsRoutes.zone(SettingsZone.KEYBOARD.key, "skin"), "动图 动态壁纸 背景动 会动 缓动 放大 缩小 推远 拉近 平移 左右移动 轮换 组合 速度 ken burns 背景动画", section = "背景图片"),

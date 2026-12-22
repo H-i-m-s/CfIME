@@ -183,7 +183,8 @@ class TypingMonthlyReportTest {
         assertEquals("晨间高效党", TypingMonthlyReportCalculator.classifyChronotype(hours(7 to 25, 15 to 75)))
         assertEquals("午休冲浪手", TypingMonthlyReportCalculator.classifyChronotype(hours(13 to 25, 18 to 75)))
         assertEquals("夜间畅聊派", TypingMonthlyReportCalculator.classifyChronotype(hours(20 to 35, 10 to 65)))
-        assertEquals("全天均衡型", TypingMonthlyReportCalculator.classifyChronotype(hours(9 to 30, 15 to 30, 21 to 40)))
+        // 均衡：早晨 20%、午休 0%、夜间 20%、深夜 0%，四项都不越阈值。
+        assertEquals("全天均衡型", TypingMonthlyReportCalculator.classifyChronotype(hours(9 to 20, 15 to 30, 17 to 30, 21 to 20)))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.kingzcheung.xime.ui.settings
 import com.kingzcheung.xime.settings.CustomKeySoundManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -32,6 +33,13 @@ class T9SoundSearchTargetTest {
     @Test
     fun t9StudioNoLongerStoresPrefixedKeyIds() {
         val src = File("src/main/java/com/kingzcheung/xime/ui/settings/KeyboardWorkspaceTabs.kt").readText()
-        assertFalse("九键单键音效不应再用 t9_ 前缀的伪 keyId", src.contains("\"t9_$"))
+        // 单键音效面板只能收到裸数字 keyId（按下数字键时传的就是裸数字）。
+        // t9_ 前缀只允许出现在 Ctrl 绑定选择器上，那套键名体系按 t9_ 识别，是合法的。
+        assertFalse(
+            "九键单键音效不应再用 t9_ 前缀的伪 keyId",
+            Regex("""PerKeySoundPanel\([^)]*t9_""").containsMatchIn(src),
+        )
+        // 带前缀的键名归一后与裸数字不同：一旦有人把前缀写进音效设置，按键时就查不到那条音效。
+        assertTrue(CustomKeySoundManager.normalizeSoundKeyId("2") != CustomKeySoundManager.normalizeSoundKeyId("t9_2"))
     }
 }

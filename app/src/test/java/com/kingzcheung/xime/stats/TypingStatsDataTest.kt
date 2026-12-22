@@ -189,9 +189,10 @@ class TypingStatsDataTest {
             recordPick(day, 0, "nu=ni hao")
         }
         val summed = a.plus(b).months.getValue(202611)
-        assertEquals(100L, summed.hours[9])
+        // plus 是逐项相加：9 点 100 + 20（b 的全拼也记在同一小时桶）。
+        assertEquals(120L, summed.hours[9])
         assertEquals(30L, summed.hours[10])
-        assertEquals(110L, summed.sources[Source.T9.ordinal])
+        assertEquals(130L, summed.sources[Source.T9.ordinal])
         assertEquals(20L, summed.sources[Source.PINYIN.ordinal])
         assertEquals(3L, summed.fixes[Fix.REPLACE.ordinal])
 

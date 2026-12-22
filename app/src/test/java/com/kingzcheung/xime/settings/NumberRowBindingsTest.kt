@@ -256,7 +256,8 @@ class NumberRowBindingsTest {
     @Test
     fun `compact labels and summaries shorten built-in shortcuts and app names`() {
         assertEquals("撤销", NumberRowBindings.actionSummaryLabel(NumberRowAction.KeyAction("undo")))
-        assertEquals("undo", NumberRowBindings.actionSummaryLabel(NumberRowAction.KeyAction("missing")))
+        // 未知动作 id 原样回显（自定义/插件动作名要看得见），不套内置标签。
+        assertEquals("missing", NumberRowBindings.actionSummaryLabel(NumberRowAction.KeyAction("missing")))
         assertEquals("输入方式", NumberRowBindings.actionSummaryLabel(NumberRowAction.ToolbarAction(ToolbarButton.SCHEMA.id)))
         assertEquals("插件名", NumberRowBindings.actionSummaryLabel(NumberRowAction.ToolbarAction("plugin_x", "插件名")))
         assertEquals("plugin_x", NumberRowBindings.actionSummaryLabel(NumberRowAction.ToolbarAction("plugin_x")))

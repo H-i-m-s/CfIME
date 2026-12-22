@@ -76,6 +76,8 @@ internal object KeySettingsBackup {
             }
         }
         FourteenKeySymbols.slotIds.forEach { put("k14_symbols_zh_$it", "s") }
+        // 注音角标覆盖：键名带 zhuyin_symbols_ 前缀，槽位本身是「up.ㄅ」这种（与 Qwerty 同形）。
+        zhuyinSlots.forEach { put("${ZhuyinSwipeSymbols.PREFIX}$it", "s") }
         SideSymbolTarget.entries.forEach { put(it.prefKey, "s") }
         put(NumberRowBindings.PREF_KEY, "s")
         put(com.kingzcheung.xime.keyboard.CtrlShortcuts.CUSTOM_BINDINGS_PREF_KEY, "s")

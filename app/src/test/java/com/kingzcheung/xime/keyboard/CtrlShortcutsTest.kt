@@ -85,8 +85,8 @@ class CtrlShortcutsTest {
         assertEquals("text:好", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to "text:好"), mapOf('2' to 'p')))
         assertEquals("ctrl:v", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to "ctrl:v"), mapOf('2' to 'p')))
         assertEquals("none", CtrlShortcuts.resolveBinding("space", mapOf("space" to "none")))
-        // 空串不算显式项。
-        assertEquals("ctrl:r", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to ""), mapOf('2' to 'p')))
+        // 空串不算显式项：与没有这一项一样，九键仍先读旧版覆盖（这里被旧覆盖成 p）。
+        assertEquals("ctrl:p", CtrlShortcuts.resolveBinding("t9_2", mapOf("t9_2" to ""), mapOf('2' to 'p')))
         assertEquals("ctrl:b", CtrlShortcuts.resolveBinding("b", mapOf("b" to "")))
     }
 

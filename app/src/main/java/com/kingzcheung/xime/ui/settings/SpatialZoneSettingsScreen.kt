@@ -1599,6 +1599,20 @@ private fun CandidateDisplayTab(context: Context, tick: Int) {
                     }
                 }
             }
+            // 手写候选只在注释内容显示时才有意义：从旧页 LayoutDisplaySettingsScreen 的注释设置同步过来，
+            // 让「手写候选显示五笔编码」在分区页也有自己的锚点（此前只在旧页，分区页只能靠「注释」分组兜底定位）。
+            val wubiPrefs = SettingsPreferences.getPrefsPublic(context)
+            var wubiHints by remember(tick) {
+                mutableStateOf(wubiPrefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false))
+            }
+            StudioSwitchRow(
+                title = "手写候选显示五笔编码",
+                subtitle = "用五笔方案时，手写候选显示五笔编码",
+                checked = wubiHints,
+            ) { enabled ->
+                wubiHints = enabled
+                wubiPrefs.edit().putBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, enabled).apply()
+            }
         }
     }
 

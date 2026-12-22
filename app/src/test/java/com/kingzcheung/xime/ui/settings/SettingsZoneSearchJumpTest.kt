@@ -40,8 +40,10 @@ import java.io.File
  * 请求到期、锚点 register/claim）实际跑得通。
  *
  * 夹具（@Before，所有测试统一）把「依赖开关/已存值才出现」的条目前提打开，见 [fixtures]；打开不了的
- * （依赖硬件通道、互斥的另一种用户状态）写进 [STATE_EXCEPTIONS] 并写上理由与上限；
- * 读源码确认请求在声明落点认领不到的结构性缺口写进 [STRUCTURAL_GAPS]，不改生产代码或索引去掩盖。
+ * （依赖硬件通道、互斥的另一种用户状态）写进 [STATE_EXCEPTIONS] 并写上理由与上限。
+ * 锚名对不上、搜索请求不选对应功能键等结构性缺口已在生产代码修补，不再留结构例外表：
+ * 5 条功能键面板条目由 QwertyStudioTab 的请求处理选中对应键后认领；注音对齐芯片锚点改为与文字一致；
+ * 「手写候选显示五笔编码」在分区页注释卡片里补回了自己的开关与锚点。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "zh-rCN-w411dp-h915dp-xhdpi")
@@ -55,7 +57,6 @@ class SettingsZoneSearchJumpTest {
         private const val SETTLE_MS = 1_000L
 
         private const val MAX_STATE_EXCEPTIONS = 10
-        private const val MAX_STRUCTURAL_GAPS = 5
 
         /**
          * 依赖用户状态/机型硬件、在统一夹具下无法同时满足（或根本满足不了）的条目：title → 理由。
@@ -78,27 +79,6 @@ class SettingsZoneSearchJumpTest {
                 "锚点只在 14 键 / 自定义布局页签的「左右滑动选字母」行；夹具当前方案是 26 键形态，只在当前方案为 14 键或自定义布局时出现",
             "笔画去掉 0 键，回车加高" to
                 "锚点只在笔画键盘页签；夹具当前方案不是笔画键盘，只在当前方案为笔画键盘时出现",
-            "注音键盘对齐排列" to
-                "夹具未启用注音方案：索引锚点「注音键盘对齐排列」只在 SchemaManager 启用 cyime_zhuyin 后的「数字键盘」卡里注册；" +
-                    "同一页签上开关芯片的锚点实际注册为「注音角标符号」",
-        )
-
-        /**
-         * 读源码确认「搜索请求在声明落点认领不到」的结构性缺口（不是环境依赖）：title → 理由。
-         * 这些条目的锚点只注册在按键预览里点中对应功能键后才显示的面板里，而 keys 页签的搜索请求处理没有按这些标题选中该键，
-         * 默认停在字母 A 的面板上；不改生产代码修不了，交主代理裁决。数量上限 [MAX_STRUCTURAL_GAPS]。
-         */
-        private val STRUCTURAL_GAPS: Map<String, String> = mapOf(
-            "空格键长按与手势行为" to
-                "锚点只在 SpaceKeyPanel（按键预览点中空格键才显示）里注册；QwertyStudioTab 对搜索请求不选空格键，默认停在字母 A 面板",
-            "删除键其他行为" to
-                "锚点只在 DeleteKeyPanel（点中删除键才显示）里注册；搜索请求不选删除键",
-            "Shift 锁定与分词行为" to
-                "锚点只在 ShiftKeyPanel（点中 Shift 键才显示）里注册；搜索请求不选 Shift 键",
-            "长按语言键行为与触发时长" to
-                "锚点只在 LanguageKeyPanel（点中语言键才显示）里注册；搜索请求不选语言键",
-            "回车键发送与换行行为" to
-                "锚点只在 EnterKeyPanel（点中回车键才显示）里注册；搜索请求不选回车键",
         )
     }
 
@@ -178,7 +158,7 @@ class SettingsZoneSearchJumpTest {
             val place = entry.place
             place != null && place.zone == zone &&
                 (entry.anchor != null || entry.section != null) &&
-                entry.title !in STATE_EXCEPTIONS && entry.title !in STRUCTURAL_GAPS
+                entry.title !in STATE_EXCEPTIONS
         }
 
     private fun entriesForPrimary(zone: SettingsZone, primary: String): List<SettingsSearchEntry> =
@@ -277,21 +257,11 @@ class SettingsZoneSearchJumpTest {
         val zoneEntries = SettingsSearchIndex.filter { entry ->
             entry.place != null && (entry.anchor != null || entry.section != null)
         }
-        for ((tableName, table) in listOf("STATE_EXCEPTIONS" to STATE_EXCEPTIONS, "STRUCTURAL_GAPS" to STRUCTURAL_GAPS)) {
-            val stale = table.keys.filter { title -> zoneEntries.none { it.title == title } }
-            assertTrue("$tableName 里这些条目已不在索引的分区条目里（改名/删除/补了落点），删掉对应行：$stale", stale.isEmpty())
-        }
+        val stale = STATE_EXCEPTIONS.keys.filter { title -> zoneEntries.none { it.title == title } }
+        assertTrue("STATE_EXCEPTIONS 里这些条目已不在索引的分区条目里（改名/删除/补了落点），删掉对应行：$stale", stale.isEmpty())
         assertTrue(
             "依赖状态/机型的例外过多（${STATE_EXCEPTIONS.size} > $MAX_STATE_EXCEPTIONS）：${STATE_EXCEPTIONS.keys}",
             STATE_EXCEPTIONS.size <= MAX_STATE_EXCEPTIONS,
-        )
-        assertTrue(
-            "结构性缺口清单超出上限（${STRUCTURAL_GAPS.size} > $MAX_STRUCTURAL_GAPS）：${STRUCTURAL_GAPS.keys}",
-            STRUCTURAL_GAPS.size <= MAX_STRUCTURAL_GAPS,
-        )
-        assertTrue(
-            "两张表不应重叠：${STATE_EXCEPTIONS.keys intersect STRUCTURAL_GAPS.keys}",
-            (STATE_EXCEPTIONS.keys intersect STRUCTURAL_GAPS.keys).isEmpty(),
         )
         // 防索引被大改后门禁悄悄空转：条目总数与每个分区覆盖数量不能塌。
         assertTrue("带落点的分区条目总数异常：${zoneEntries.size}", zoneEntries.size >= 160)
@@ -299,7 +269,7 @@ class SettingsZoneSearchJumpTest {
             val count = zoneEntries.count { it.place?.zone == zone }
             assertTrue("${zone.name} 带落点的条目数异常：$count", count > 0)
         }
-        assertTrue("布局页签应有足够多的可测条目", entriesForPrimary(SettingsZone.KEYBOARD, "keys").size >= 30)
+        assertTrue("布局页签应有足够多的可测条目", entriesForPrimary(SettingsZone.KEYBOARD, "keys").size >= 40)
         assertTrue("主键盘按键区外观页签应有足够多的可测条目", entriesForPrimary(SettingsZone.KEYBOARD, "skin").size >= 25)
         assertTrue("主键盘按键区功能页签应有足够多的可测条目", entriesForPrimary(SettingsZone.KEYBOARD, "function").size >= 30)
         assertTrue("主键盘按键区音震光效页签应有足够多的可测条目", entriesForPrimary(SettingsZone.KEYBOARD, "sound").size >= 10)

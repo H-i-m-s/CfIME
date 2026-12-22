@@ -207,16 +207,16 @@ object ToolPanelEditTextHolder {
  * 面板关掉就清空（见 [com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditor]）。
  */
 object LongPressBubbleEditTextHolder {
-    @Volatile private var field: android.widget.EditText? = null
+    @Volatile private var current: android.widget.EditText? = null
 
     /** 面板收掉（输入框被释放）时通知输入法把没打完的组字一起收掉，免得留到应用输入框里。 */
     @Volatile var onReleased: (() -> Unit)? = null
 
     var editText: android.widget.EditText?
-        get() = field
+        get() = current
         set(value) {
-            val previous = field
-            field = value
+            val previous = current
+            current = value
             if (previous != null && value == null) onReleased?.invoke()
         }
 

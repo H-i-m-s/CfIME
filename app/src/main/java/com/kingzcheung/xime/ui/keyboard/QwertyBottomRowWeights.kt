@@ -54,6 +54,7 @@ internal fun resolveAlignedBottomRowWeights(
     periodScale: Float,
     languageScale: Float,
     enterScale: Float,
+    spaceScale: Float = 1f,
 ): PanelAlignedBottomWeights {
     val safePanelW = panelInnerWidthDp.coerceAtLeast(1f)
     val safePanelH = panelInnerHeightDp.coerceAtLeast(1f)
@@ -104,12 +105,21 @@ internal fun resolveAlignedBottomRowWeights(
     val remaining = (1f - alignedSum).coerceAtLeast(minSpaceFrac)
     val spaceFrac: Float
     val scaleOther: Float
-    if (remaining - unalignedNonSpaceSum >= minSpaceFrac || unalignedNonSpaceSum <= 1e-4f) {
+    if (unalignedNonSpaceSum <= 1e-4f) {
         spaceFrac = (remaining - unalignedNonSpaceSum).coerceAtLeast(minSpaceFrac)
         scaleOther = 1f
     } else {
-        spaceFrac = minSpaceFrac
-        scaleOther = ((remaining - minSpaceFrac).coerceAtLeast(0.05f)) / unalignedNonSpaceSum
+        // 空格以扣掉其余未对齐键后的剩余为基准权重，再乘单键比例，与其余未对齐键一起按权重比例分剩余宽度。
+        val spaceRaw = (remaining - unalignedNonSpaceSum).coerceAtLeast(0f) * spaceScale
+        val pool = spaceRaw + unalignedNonSpaceSum
+        val normalizedSpace = spaceRaw * remaining / pool
+        if (normalizedSpace >= minSpaceFrac) {
+            spaceFrac = normalizedSpace
+            scaleOther = remaining / pool
+        } else {
+            spaceFrac = minSpaceFrac
+            scaleOther = ((remaining - minSpaceFrac).coerceAtLeast(0.05f)) / unalignedNonSpaceSum
+        }
     }
 
     return PanelAlignedBottomWeights(

@@ -1831,6 +1831,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     if (languageHidden && !compactBottomRow) bottom.language else 0f
                 val commaWeightScale = customKeyStyle.widthScaleFor("comma")
                 val periodWeightScale = customKeyStyle.widthScaleFor("period")
+                val spaceWeightScale = customKeyStyle.widthScaleFor("space")
                 // 空格左侧逗号、右侧句号；只开逗号时沿用原配置的逗号键。
                 val commaOnLeft = bottomPrefs.qwertyCommaKey && !customKeyStyle.isKeyHidden("comma")
                 // 注音对齐排列：空格右边放 ㄦ 和删除键，不放句号键（句号在逗号键上滑和长按里）。
@@ -1906,6 +1907,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         periodScale = periodWeightScale,
                         languageScale = customKeyStyle.widthScaleFor("language"),
                         enterScale = customKeyStyle.widthScaleFor("enter"),
+                        spaceScale = spaceWeightScale,
                     )
                 } else null
                 val symbolKeyWeight = alignedBottom?.symbol
@@ -1916,7 +1918,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                 val periodKeyWeight = alignedBottom?.period ?: bottom.punctuation * periodWeightScale
                 val languageKeyWeight = alignedBottom?.language ?: bottom.language * customKeyStyle.widthScaleFor("language")
                 val enterKeyWeight = alignedBottom?.enter ?: bottom.enter * customKeyStyle.widthScaleFor("enter")
-                val bottomSpaceWeight = alignedBottom?.space ?: defaultBottomSpaceWeight
+                val bottomSpaceWeight = alignedBottom?.space ?: defaultBottomSpaceWeight * spaceWeightScale
                 // 键面写什么就上屏什么：只有与当前宽度一致的全角标点走普通按键；
                 // 半角模式下滑的全角标点、中文状态的半角标点都原样上屏，避免被宽度设置转回去。
                 val commitPunctuation: (String) -> Unit = { text ->

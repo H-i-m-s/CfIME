@@ -3,11 +3,13 @@ package com.kingzcheung.xime.ui.settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -25,10 +27,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TabIndicatorScope
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -139,9 +144,28 @@ internal fun ScrollableRowWithHint(
     content: @Composable RowScope.() -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    val density = LocalDensity.current
     var rowHeightPx by remember { mutableIntStateOf(0) }
-    val overlayHeight = with(density) { rowHeightPx.toDp() }
+    val overlayHeight = with(LocalDensity.current) { rowHeightPx.toDp() }
+    val (leftAlpha, rightAlpha) = rememberScrollHintAlphas(scrollState)
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { rowHeightPx = it.height }
+                .horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+        if (rowHeightPx > 0 && leftAlpha > 0.01f) ScrollHintLeft(leftAlpha, overlayHeight, fadeColor)
+        if (rowHeightPx > 0 && rightAlpha > 0.01f) ScrollHintRight(rightAlpha, overlayHeight, fadeColor)
+    }
+}
+
+/** 边缘提示的判定与淡入淡出：真实溢出（maxValue 已量出）且对应方向还能滚时淡入，滑到头淡出。 */
+@Composable
+private fun rememberScrollHintAlphas(scrollState: ScrollState): Pair<Float, Float> {
     val canScrollBackward = scrollState.maxValue != Int.MAX_VALUE && scrollState.canScrollBackward
     val canScrollForward = scrollState.maxValue != Int.MAX_VALUE && scrollState.canScrollForward
     val leftAlpha by animateFloatAsState(
@@ -154,53 +178,93 @@ internal fun ScrollableRowWithHint(
         animationSpec = tween(durationMillis = 140),
         label = "scrollHintRightAlpha",
     )
+    return leftAlpha to rightAlpha
+}
 
+/** 左缘渐隐与左箭头；只画不拦触摸，点击与横向滑动照常落在下层内容上。 */
+@Composable
+private fun BoxScope.ScrollHintLeft(hintAlpha: Float, hintHeight: Dp, fadeColor: Color) {
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .width(26.dp)
+            .height(hintHeight)
+            .graphicsLayer { alpha = hintAlpha }
+            .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent))),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            contentDescription = "向左滚动更多",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/** 右缘渐隐与右箭头，规格同左缘。 */
+@Composable
+private fun BoxScope.ScrollHintRight(hintAlpha: Float, hintHeight: Dp, fadeColor: Color) {
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .width(30.dp)
+            .height(hintHeight)
+            .graphicsLayer { alpha = hintAlpha }
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor, fadeColor))),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "向右滚动更多",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 标签栏默认下划线指示器高 3dp；边缘提示铺到它上沿为止，不压住下划线。 */
+private val TabRowHintBottomInset = 3.dp
+
+/**
+ * 可横滑的顶部标签栏（M3 PrimaryScrollableTabRow）加边缘滚动提示：标签排不下一行时，
+ * 还能滚的一侧显示渐隐与箭头，滑到头淡出，没溢出不画；提示层只画不拦，点击与横滑照常。
+ * 标签外观、下划线指示器与 M3 默认一致，调用方需自定义时传 indicator。
+ */
+@Composable
+internal fun ScrollableTabRowWithHint(
+    selectedTabIndex: Int,
+    modifier: Modifier = Modifier,
+    edgePadding: Dp,
+    containerColor: Color = TabRowDefaults.primaryContainerColor,
+    contentColor: Color = TabRowDefaults.primaryContentColor,
+    indicator: @Composable TabIndicatorScope.() -> Unit = {
+        TabRowDefaults.PrimaryIndicator(
+            modifier = Modifier.tabIndicatorOffset(selectedTabIndex, matchContentSize = true),
+        )
+    },
+    tabs: @Composable () -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val (leftAlpha, rightAlpha) = rememberScrollHintAlphas(scrollState)
+    var rowHeightPx by remember { mutableIntStateOf(0) }
+    val hintHeight = (with(LocalDensity.current) { rowHeightPx.toDp() } - TabRowHintBottomInset)
+        .coerceAtLeast(0.dp)
     Box(modifier = modifier.fillMaxWidth()) {
-        Row(
+        PrimaryScrollableTabRow(
+            selectedTabIndex = selectedTabIndex,
             modifier = Modifier
                 .fillMaxWidth()
-                .onSizeChanged { rowHeightPx = it.height }
-                .horizontalScroll(scrollState),
-            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
+                .onSizeChanged { rowHeightPx = it.height },
+            scrollState = scrollState,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            edgePadding = edgePadding,
+            indicator = indicator,
+            tabs = tabs,
         )
-        if (rowHeightPx > 0 && leftAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(26.dp)
-                    .height(overlayHeight)
-                    .graphicsLayer { alpha = leftAlpha }
-                    .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent))),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "向左滚动更多",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-        if (rowHeightPx > 0 && rightAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(30.dp)
-                    .height(overlayHeight)
-                    .graphicsLayer { alpha = rightAlpha }
-                    .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor, fadeColor))),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "向右滚动更多",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        if (rowHeightPx > 0 && leftAlpha > 0.01f) ScrollHintLeft(leftAlpha, hintHeight, containerColor)
+        if (rowHeightPx > 0 && rightAlpha > 0.01f) ScrollHintRight(rightAlpha, hintHeight, containerColor)
     }
 }
 

@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -752,7 +751,6 @@ internal fun SpatialZoneSettingsScreen(
 
     val currentTabKey = activePrimaryKey
     val selectedPrimaryIdx = zoneTabs.indexOfFirst { it.key == activePrimaryKey }.coerceAtLeast(0)
-    val hideTopPreview = zone == SettingsZone.KEYBOARD && currentTabKey == "keys"
     val previewExample = when (zone) {
         SettingsZone.CANDIDATE, SettingsZone.PREEDIT -> KeyboardPanelLaunch.Example.Candidates
         else -> KeyboardPanelLaunch.Example.Keyboard
@@ -786,15 +784,13 @@ internal fun SpatialZoneSettingsScreen(
             preview = true,
             example = previewExample,
             actions = {
-                if (!hideTopPreview) {
-                    TextButton(onClick = { previewExpanded = !previewExpanded }) {
-                        Text(if (previewExpanded) "收起预览" else "展开预览")
-                    }
+                TextButton(onClick = { previewExpanded = !previewExpanded }) {
+                    Text(if (previewExpanded) "收起预览" else "展开预览")
                 }
             },
         ) { contentMod ->
             Column(modifier = contentMod) {
-                if (!hideTopPreview && previewExpanded) {
+                if (previewExpanded) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         ZoneLocalPreviewStrip(
                             zone = zone,
@@ -811,7 +807,7 @@ internal fun SpatialZoneSettingsScreen(
                 // 只有一个分页的区（底部留白与快捷栏）不画分页条。
                 if (zoneTabs.size > 1) {
                     if (zoneTabs.size >= 5) {
-                        PrimaryScrollableTabRow(
+                        ScrollableTabRowWithHint(
                             selectedTabIndex = selectedPrimaryIdx,
                             edgePadding = 12.dp,
                             containerColor = MaterialTheme.colorScheme.surface,

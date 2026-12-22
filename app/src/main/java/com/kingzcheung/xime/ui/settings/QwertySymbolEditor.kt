@@ -220,7 +220,7 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
     Column(modifier.settingsVerticalScroll().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     val sideIndex = sideTargets.indexOf(side)
     val customIndex = customLayouts.indexOfFirst { it.id == merged }
-    PrimaryScrollableTabRow(selectedTabIndex = if (sideIndex >= 0) 3 + customLayouts.size + sideIndex
+    ScrollableTabRowWithHint(selectedTabIndex = if (sideIndex >= 0) 3 + customLayouts.size + sideIndex
         else if (customIndex >= 0) 3 + customIndex else if (fourteen) 2 else if (english) 1 else 0,
         edgePadding = 0.dp) {
         Tab(selected = sideTarget == null && !english && merged == null, onClick = { changeTab(false, null) }, enabled = !busy,

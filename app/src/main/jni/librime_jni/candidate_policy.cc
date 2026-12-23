@@ -312,6 +312,12 @@ struct PhraseContext {
   bool selection_bias = false;
   // The `:sel` rows' pinyin scheme ("dp" / "full", t9/rescore_keys_per_syllable), grouped as T9RescoreSentences does.
   string schema_group;
+  // t9/sentence_model + t9/word_rerank_weight/margin: whole words in a close same-reading competition get the
+  // neural reranker's context delta (T9ScoreWordsSync), on the same ln scale as the base weight and context lift.
+  // Off (weight 0, no model), missing model, a single-character menu or existing personal selection evidence: 0.
+  string rerank_model;
+  double rerank_weight = 0;
+  double rerank_margin = 0;
   // translator/cyime_fuzzy_lead_margin (14 keys, ln units; 0 = off): see FuzzyLeads.
   double fuzzy_lead_margin = 0;
   // Explicit auxiliary filter (cyime_aux) or double-pinyin direct auxiliary table (cyime_aux_auto) is active.
@@ -997,6 +1003,8 @@ class PolicyTranslation : public Translation {
     //         + context.weight * lift(p)    left-context conditional gain, weighted by t9/context_weight
     //         + selection(p)                selection evidence (t9/selection_bias): the bias of the word the user
     //                                       picked over the first candidate in this context (0 when there is none)
+    //         + rerank_weight * neural(p)   neural context delta (t9/word_rerank_weight): added only when the
+    //                                       race is close and the user has no personal selection evidence here
     // where
     //   lift(p) = ln P(p | prev2, prev) - ln P(p) = LogProb3(prev2, prev, p) - LogProb(unseen, p)
     //           = 0 when the word model does not know p's text (no reliable context gain for that candidate).
@@ -1024,12 +1032,16 @@ class PolicyTranslation : public Translation {
     // gains its bias on the same scale as the base weight and the context lift. One batch query takes the table
     // snapshot and filters the `:sel` rows once for the whole menu; only the row's picked side matches, so its
     // other side gains nothing, and either switch off adds nothing.
+    bool personal_choice = false;
     if (context.selection_bias) {
       vector<string> texts;
       texts.reserve(scored.size());
       for (const auto& s : scored) texts.push_back(s.phrase->text());
       const vector<double> biases = T9WordSelectionBiases(left, texts, context.schema_group);
-      for (size_t i = 0; i < scored.size(); ++i) scored[i].score += biases[i];
+      for (size_t i = 0; i < scored.size(); ++i) {
+        scored[i].score += biases[i];
+        if (biases[i] > 0.0) personal_choice = true;
+      }
     }
     size_t winner = 0;
     double best_score = scored.front().score;  // the first candidate qualifies, so head_[0] is scored.front()
@@ -1037,6 +1049,49 @@ class PolicyTranslation : public Translation {
       if (scored[i].score > best_score) {
         best_score = scored[i].score;
         winner = scored[i].index;
+      }
+    }
+    // Neural context bonus for whole words (t9/sentence_model, t9/word_rerank_weight). Personal selection evidence
+    // wins over the general model: when the same context has a recorded pick, the neural layer does not run for this
+    // menu. Only candidates within the margin of the leader can change first place; at most four are scored, with
+    // the leader as the reference so its score stays the same and the others receive their context delta. The scorer
+    // keeps its first model load in the post-pause refinement and returns false while busy or unavailable, so a key
+    // press never waits for an unloaded or running model.
+    if (!personal_choice && first_chars >= 2 && context.rerank_weight > 0 && !context.rerank_model.empty() &&
+        scored.size() >= 2) {
+      vector<size_t> ranked(scored.size());
+      for (size_t i = 0; i < ranked.size(); ++i) ranked[i] = i;
+      std::stable_sort(ranked.begin(), ranked.end(), [&](size_t a, size_t b) {
+        return scored[a].score > scored[b].score;
+      });
+      constexpr size_t kNeuralCandidates = 4;
+      const double top = scored[ranked.front()].score;
+      vector<size_t> contenders;
+      for (size_t k = 0; k < ranked.size() && contenders.size() < kNeuralCandidates; ++k) {
+        if (k > 0 && top - scored[ranked[k]].score > context.rerank_margin) break;
+        contenders.push_back(ranked[k]);
+      }
+      if (contenders.size() >= 2) {
+        vector<string> texts;
+        texts.reserve(contenders.size());
+        for (size_t i : contenders) texts.push_back(scored[i].phrase->text());
+        vector<double> neural;
+        if (T9ScoreWordsSync(context.rerank_model, left, texts, &neural) &&
+            neural.size() == texts.size() && std::isfinite(neural.front())) {
+          const double reference = neural.front();
+          for (size_t j = 1; j < contenders.size(); ++j) {
+            if (!std::isfinite(neural[j])) continue;
+            scored[contenders[j]].score += context.rerank_weight * (neural[j] - reference);
+          }
+          winner = 0;
+          best_score = scored.front().score;
+          for (size_t i = 1; i < scored.size(); ++i) {
+            if (scored[i].score > best_score) {
+              best_score = scored[i].score;
+              winner = scored[i].index;
+            }
+          }
+        }
       }
     }
 
@@ -1285,6 +1340,13 @@ class CandidatePolicy : public Filter {
       engine_->schema()->config()->GetInt("t9/rescore_keys_per_syllable", &keys_per_syllable);
       phrase_schema_group_ = keys_per_syllable > 0 ? "dp" : "full";
     }
+    // Whole-word neural context bonus: the same KV reranker the sentence path names in t9/sentence_model (when the
+    // deployed model set has it), with its own weight and candidate-gap margin. Both defaults are for the whole-word
+    // layer only; a schema without t9/sentence_model leaves rerank_model empty, and a missing model simply fails the
+    // scoring call and keeps the existing order.
+    engine_->schema()->config()->GetString("t9/sentence_model", &phrase_rerank_model_);
+    engine_->schema()->config()->GetDouble("t9/word_rerank_weight", &phrase_rerank_weight_);
+    engine_->schema()->config()->GetDouble("t9/word_rerank_margin", &phrase_rerank_margin_);
     // The pause prism's completions (TailCompletion) are weighed by the model too.
     if ((engine_->schema()->config()->GetDouble("t9/digit_edit_margin", &edit_margin_) || pause_gate_ ||
          !omission_id_.empty() || phrase_context_weight_ > 0) &&
@@ -1409,6 +1471,9 @@ class CandidatePolicy : public Filter {
       // schema's t9/selection_bias and the keyboard's switch (checked per key) decide alone.
       context.selection_bias = phrase_selection_bias_ && !engine_->context()->get_option("_cyime_selection_bias_off");
       context.schema_group = phrase_schema_group_;
+      context.rerank_model = phrase_rerank_model_;
+      context.rerank_weight = phrase_rerank_weight_;
+      context.rerank_margin = phrase_rerank_margin_;
     }
     context.fuzzy_lead_margin = fuzzy_lead_margin_;
     context.explicit_aux = explicit_aux;
@@ -1448,6 +1513,11 @@ class CandidatePolicy : public Filter {
   bool phrase_selection_bias_ = true;
   // The `:sel` rows' scheme group, "dp" or "full" (t9/rescore_keys_per_syllable > 0), as T9RescoreSentences groups them.
   string phrase_schema_group_ = "full";
+  // Whole-word neural context bonus (PhraseContext::rerank_*): 2.5 is the calibrated weight of the offline replay and
+  // 4.0 ln units the candidate-gap gate; t9/word_rerank_weight = 0 turns the layer off.
+  string phrase_rerank_model_;
+  double phrase_rerank_weight_ = 2.5;
+  double phrase_rerank_margin_ = 4.0;
   double edit_margin_ = 0.0;
   // cyime_pause_correction/margin is set: a double pinyin scheme, whose pause readings are gated and sorted by kind.
   bool pause_gate_ = false;

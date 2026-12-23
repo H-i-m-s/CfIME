@@ -20,6 +20,11 @@ inline bool T9RequestSentenceScores(const std::string& model, const std::vector<
 // Synchronous Tree-Attention KV scoring used inside post-pause RefineOmission on letter layouts.
 bool T9ScoreSentencesSync(const std::string& model, const std::string& left_context,
                           const std::vector<std::string>& texts, std::vector<double>* scores);
+// Synchronous Tree-Attention KV scoring for whole-word candidates (2–36 characters): the same model and
+// shared context, with the candidate length floor lowered to two characters so same-reading words can be
+// compared. Scores are cached per context tail and candidate batch inside the loaded scorer.
+bool T9ScoreWordsSync(const std::string& model, const std::string& left_context,
+                      const std::vector<std::string>& texts, std::vector<double>* scores);
 int T9SentenceRefinementState();
 void T9CancelSentenceScores();
 bool T9RefiningSentences();

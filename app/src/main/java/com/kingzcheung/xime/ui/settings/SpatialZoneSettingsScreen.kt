@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TextButton
@@ -1306,20 +1307,17 @@ private fun CandidateZoneBody(
                 }
             }
             StudioPanelCard(
-                title = "菜单编辑方式",
+                title = "在菜单里直接编辑",
                 scope = "在展开的菜单里直接调整按钮顺序和显示",
-                searchKeys = listOf("菜单编辑", "直接编辑"),
-            ) {
-                val inlineEditing = rememberInlineQuickActionEditing()
-                StudioSwitchRow(
-                    title = "在菜单里直接编辑",
-                    subtitle = "打开后菜单右上角出现编辑按钮：菜单卡片与工具栏按钮可直接按住拖动换位，两边之间也能拖来拖去",
-                    checked = inlineEditing,
-                    searchAliases = listOf("菜单直接编辑"),
-                ) { enabled ->
-                    SettingsPreferences.setInlineQuickActionEditing(context, enabled)
-                }
-            }
+                searchKeys = listOf("菜单编辑", "直接编辑", "菜单直接编辑"),
+                headerActions = {
+                    Switch(
+                        checked = rememberInlineQuickActionEditing(),
+                        onCheckedChange = { SettingsPreferences.setInlineQuickActionEditing(context, it) },
+                        colors = settingsSwitchColors(),
+                    )
+                },
+            ) {}
             StudioPanelCard(title = "工具栏与面板相关页", scope = "排列、剪贴板分组与工具栏位置") {
                 StudioJumpLinkRow(
                     title = "工具栏与菜单排列",

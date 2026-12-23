@@ -912,15 +912,21 @@ fun KeyboardLayout(
     // 两边得是同一个拼法；拿不到根（不接的形态）时它是 null。
     val tapFieldFingerprint = if (!tapFieldOn) null
         else com.kingzcheung.xime.settings.tapFieldFingerprint(tapFieldProfile)
-    // 几何和它的版本：以键盘自己的尺寸变化（keyboardBounds）为触发重算，那一刻字母键的矩形才登记完
-    // （见 LetterGeometry.place）。键宽、键高、分体、数字行这些偏好也会改矩形，而它们不改键盘区的外框，
-    // 所以把当前这一份偏好整个当键：任一项变了就重算一版（只读设置时才变，不在按键路径上）。
+    // 几何和它的版本跟着实测键位走：LetterGeometry.place 量到字母键矩形，某颗键的矩形真的变了才动
+    // tapFieldRevision（见 LetterGeometry.tapFieldRevision）。这里读它，用当前实测矩形（dp）算签名，只有签名
+    // 变了才取新版本号、重造一版几何。键宽、键高、行高、对齐、合并键、密度这些改了都会体现在实测矩形上；
+    // 签名没变的重组不取版本号、不新建几何对象。
     // 用 tapFieldKeys 而不是 snapshot：那里是一颗键一项（合并键也在里面，代表字母是组里第一个）。
-    val tapFieldGeometry = if (tapFieldFingerprint == null) null else remember(
-        tapFieldFingerprint, keyboardBounds, cfgVer, letterLayout, pixelsPerDp,
-        LocalKeyboardInputPreferences.current,
-    ) {
-        tapFieldGeometryOf(geometry.tapFieldKeys(), pixelsPerDp, nextTapFieldLayoutVersion())
+    val tapFieldGeometry = if (tapFieldFingerprint == null) null else {
+        // 先读可观察的版本计数：矩形变了它才增，本层跟着它重组。
+        val tapFieldRevision = geometry.tapFieldRevision
+        val tapFieldSignature = remember(geometry, tapFieldRevision, pixelsPerDp) {
+            com.kingzcheung.xime.tapmodel.tapFieldGeometrySignature(
+                tapFieldRectsOf(geometry.tapFieldKeys(), pixelsPerDp))
+        }
+        remember(tapFieldSignature) {
+            tapFieldGeometryOf(geometry.tapFieldKeys(), pixelsPerDp, nextTapFieldLayoutVersion())
+        }
     }
     // 这套键盘换了（转屏、切方案、改布局、开关动了）就换一套数据；指纹为 null 时不读盘、不存盘，整套零开销。
     // 槽位数（26/14/17）与键表的「字母 → 位置号」一起送进去：存盘按槽位数认那一节，删除键报上来的字母

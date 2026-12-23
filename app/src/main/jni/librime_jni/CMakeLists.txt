@@ -23,6 +23,8 @@ target_include_directories(rime_jni PRIVATE
     ${CMAKE_SOURCE_DIR}/librime/src
     ${CMAKE_BINARY_DIR}/librime/src
     ${CMAKE_SOURCE_DIR}/librime-t9/src
+    # t9_sentence_rescore.h (T9WordSelectionBiases), defined in rime-static's cyime_rime sources.
+    ${CMAKE_SOURCE_DIR}/cyime_rime
 )
 
 # 链接 librime 和其他依赖库

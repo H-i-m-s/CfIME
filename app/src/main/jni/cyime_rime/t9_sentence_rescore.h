@@ -58,7 +58,8 @@ class Sentence;
 // `selection_bias_on` (t9/selection_bias, default on, and only when the history above is used): the words the user
 // picked over the first candidate in this context (the `:sel` rows) add to a sentence's score, each word matched by
 // the three Han characters before it and the sum capped at 0.6 (ln units). It moves only the order of words: the
-// correction rules below and t9/context_weight are untouched. Off: the score is the one without it.
+// correction rules below and t9/context_weight are untouched. Off: the score is the one without it. Whole words read
+// the same rows through T9WordSelectionBiases below, on their own thresholds.
 // T9InitialsOnly: every letter of `input` is a consonant (no key of it can be a whole syllable of pinyin letters).
 struct T9KvRescoreOptions {
   string model;
@@ -88,6 +89,19 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 // `eos_weight` (t9/pause_eos_weight, given only after a pause): every sentence's score also gets that weight of
 // ln P(</s> | its last two words), the input being most likely typed to its end then.
 
+// Whole-word selection evidence (t9/selection_bias, the same `:sel` rows T9RescoreSentences reads): what the user's
+// own picks in the same context lend each of `words` in the whole-word menu (candidate_policy.cc, PreferHomophone), in
+// ln units, in the order of `words` (`biases[i]` for `words[i]`, 0 when nothing matches). `left_context` is the
+// engine's raw left context ("\x1e" + the Han text before the cursor) and `schema_group` is "dp" for double pinyin
+// or "full" for full pinyin (t9/rescore_keys_per_syllable > 0 is "dp"). Matched on the last three Han characters
+// before the composition, as the rows are written. The batch takes the table snapshot, filters the `:sel` rows of
+// the group and extracts the context tail once per call, then lets every word ask the same rows, so a menu pays
+// that once per key instead of once per candidate. The whole-word thresholds are stronger than the sentence's
+// (see t9_sentence_rescore.cc): one confirmation counts, smoothing 0.5, cap 2.0, and the word must be the row's
+// higher-scoring side. Without a usable context or matching rows every bias is 0.
+vector<double> T9WordSelectionBiases(const string& left_context, const vector<string>& words,
+                                     const string& schema_group);
+
 // 14-key: a whole-input word read through the initial of the final merged key (都是 for DOUA, the A key read
 // as s) normally follows the sentence of the typed letters (都啊). With the word model it goes first when its
 // text is more likely than that sentence's by more than `margin` (ln units; t9/merged_tail_word_margin), and
@@ -107,10 +121,11 @@ void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, d
 // `updated_ms` is epoch milliseconds of the last write. The last three columns may be missing: the reader takes the
 // first ten and ignores them.
 //
-// The reader only reads, for now: T9RescoreSentences takes a snapshot at its top and applies nothing from it, and
-// the scoring rules that would use it (EvalPairBias, CollectSingleCharPairTargets) sit beside it unused.
-// `dir` is the Rime user directory the table lives in; T9MarkContextPairDirty asks the next snapshot to re-read it
-// after a write (without it a change is still noticed within half a second by the file's own timestamp).
+// The rows are read through one shared snapshot (PersonalContextPairStore in t9_sentence_rescore.cc): T9RescoreSentences
+// takes it for the sentence scoring (EvalSelectionBias for `:sel` rows, EvalVariantPairBias for edit rows), and
+// T9WordSelectionBiases for the whole-word menu. CollectSingleCharPairTargets still sits beside them unused. `dir` is the
+// Rime user directory the table lives in; T9MarkContextPairDirty asks the next snapshot to re-read it after a write
+// (without it a change is still noticed within half a second by the file's own timestamp).
 void T9SetContextPairDir(const string& dir);
 void T9MarkContextPairDirty();
 

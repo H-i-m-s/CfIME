@@ -46,6 +46,10 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
   // file from the same directory but only when a package carries CyLM's files, and the words a user commits are
   // learned whether or not it does. SetDir does nothing when the directory is unchanged.
   T9SetPersonalWordFreqDir(Service::instance().deployer().user_data_dir.string());
+  // The personal edit pairs and selection evidence (cyime_context_pairs.tsv) live in the same user directory, set here
+  // for the same reason: without the directory the table is never read, so neither the sentence scoring nor the
+  // whole-word PreferHomophone path (T9WordSelectionBiases) would see a row. SetDir does nothing when unchanged.
+  T9SetContextPairDir(Service::instance().deployer().user_data_dir.string());
   // Every commit of this input context feeds the personal word frequency; connected once per context (marked by a
   // property), here rather than in the CyLM branch because the words a user commits are learned whether or not a
   // package carries CyLM's files. Incognito (the _cyime_incognito option, as Memory::OnCommit) records nothing.

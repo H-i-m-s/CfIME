@@ -17,7 +17,7 @@ target_compile_definitions(rime_jni PRIVATE RIME_JNI_VERBOSE_LOGGING=0)
 target_include_directories(rime_jni PRIVATE
   "${HOST_JNI_INCLUDE}" "${HOST_JNI_INCLUDE}/win32" "${HOST_ADAPTER_DIR}"
   "${CMAKE_SOURCE_DIR}/librime/include" "${CMAKE_SOURCE_DIR}/librime/src"
-  "${CMAKE_BINARY_DIR}/librime/src" "${CMAKE_SOURCE_DIR}/librime-t9/src" "${CMAKE_SOURCE_DIR}/librime_jni")
+  "${CMAKE_BINARY_DIR}/librime/src" "${CMAKE_SOURCE_DIR}/librime-t9/src" "${CMAKE_SOURCE_DIR}/cyime_rime" "${CMAKE_SOURCE_DIR}/librime_jni")
 # MSVC linker: keep every object of the static Rime archive (module registration lives in static initializers).
 target_link_libraries(rime_jni PRIVATE rime-static onnxruntime)
 target_link_options(rime_jni PRIVATE "LINKER:/WHOLEARCHIVE:$<TARGET_FILE:rime-static>")

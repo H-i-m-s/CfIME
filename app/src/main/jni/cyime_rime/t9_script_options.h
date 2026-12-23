@@ -176,8 +176,9 @@ struct T9ScriptOptions {
   // T9RescoreSentences).
   double t9_context_weight_ = 1.0;
   // t9/selection_bias (default true): the words the user picked over the first candidate in the same context (the
-  // `:sel` rows) add to a sentence's score, capped at 0.6 (see T9RescoreSentences). Only with t9/left_context on: the
-  // rows are matched against the text before the composition.
+  // `:sel` rows) add to a sentence's score, capped at 0.6 (see T9RescoreSentences), and to a whole word's score in
+  // PreferHomophone (T9WordSelectionBiases, capped at 2.0). Only with t9/left_context on: the rows are matched against
+  // the text before the composition.
   bool t9_selection_bias_ = true;
   string t9_neighbors_;
   size_t t9_more_sentences_min_keys_ = 0;

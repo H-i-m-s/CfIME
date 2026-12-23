@@ -45,11 +45,26 @@ constexpr double kContextPairTier1MaxDeficit = -3.0;
 constexpr double kContextPairTier2MinScore = 2.5;
 constexpr int kContextPairTier2MinSessions = 2;
 constexpr double kContextPairTier2MinBias = 1.0;
-// What one selection row may lend a word (t9/selection_bias): the single-side cap, so one context's preference never
-// outweighs a clear word-model difference. `kSelectionMinSessions`: a selection row needs the table's session gate
-// (the same two confirmations Tier 2 asks for), so one pick is not yet a habit.
+// Selection evidence (t9/selection_bias): the `:sel` rows, written when the user picked a word other than the first
+// candidate in the same context. Both readers take a row only while its word's decayed score beats the other side's
+// (n_word > n_other), and the bias is ln((smooth + n_word) / (smooth + n_other)), capped at `cap`.
+//   sentence path (EvalSelectionBias, T9RescoreSentences): a row needs kSelectionMinSessions confirmations (the same
+//     two Tier 2 asks for, so one pick is not yet a habit), smoothing 1.0 and cap kSelectionBiasCap (0.6, the
+//     single-side cap), so one context's preference never outweighs a clear word-model difference of a sentence.
+//   whole-word path (T9WordSelectionBiases, candidate_policy.cc PreferHomophone): the click was the user passing over
+//     the first homophone himself, a deliberate choice rather than taking the menu head, so one confirmation counts
+//     (kWordSelectionMinSessions); the smoothing base is 0.5 (ln(3) = 1.10 for a first pick against ln(2) = 0.69
+//     under 1.0, a clear lead over the unchosen word), and the cap is the two-sided cap kContextPairBiasCapBoth (2.0):
+//     a repeated pick beats a word the model finds somewhat likelier, yet cannot outweigh a large dictionary
+//     difference. A later pick of the other word in the same context raises that side's score; once that side is the
+//     higher one n_word > n_other fails here and the bias moves to it, so a reverse pick overrules the first. Both
+//     paths age rows with the same 45-day half-life (ContextPairDecay).
 constexpr double kSelectionBiasCap = kContextPairBiasCapSingle;
 constexpr int kSelectionMinSessions = kContextPairTier2MinSessions;
+constexpr double kSelectionSmooth = 1.0;
+constexpr int kWordSelectionMinSessions = 1;
+constexpr double kWordSelectionSmooth = 0.5;
+constexpr double kWordSelectionBiasCap = kContextPairBiasCapBoth;
 
 struct ContextPairRecord {
   string schema_group;  // "dp" for double pinyin, "full" for full pinyin; the two never share scores.
@@ -172,14 +187,16 @@ PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
 
 // What the selection rows say about `word` after `left`: the app writes a row when the user picked a word over the
 // one the menu put first, with the text before that word as its left side and nothing on the right. A row answers when
-// this text ends with its left side and this word is the side with the higher decayed score, confirmed in at least
-// kSelectionMinSessions sessions; the answer is the log of the two sides' scores, capped at the single-side cap. The
-// longest matching left side wins, as in EvalPairBias above, and rows of the other pinyin scheme never answer.
+// this text ends with its left side, this word is the side with the higher decayed score and at least `min_sessions`
+// sessions confirmed it; the answer is ln((smooth + n_word) / (smooth + n_other)), capped at `cap`. The longest
+// matching left side wins, as in EvalPairBias above, and rows of the other pinyin scheme never answer (the caller
+// passes one group's rows). The thresholds differ between the sentence path and the whole-word path; see the
+// constants above.
 //
-// Only the rows selected from a snapshot by the caller are looked at (see T9RescoreSentencesWith): every word of
-// every sentence asks, so the group is filtered once per pass instead of per word.
-double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
-                         int64_t now_ms) {
+// Only the rows selected from a snapshot by the caller are looked at (see SelectionRowsOf): every word of every
+// sentence asks, so the group is filtered once per pass instead of per word.
+double EvalSelectionBiasWith(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
+                             int64_t now_ms, int min_sessions, double smooth, double cap) {
   double best_bias = 0.0;
   size_t best_len = 0;
   bool found = false;
@@ -188,12 +205,12 @@ double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const str
     if (!word_is_a && rec->word_b != word) continue;
     if (!EndsWith(left, rec->left_ctx)) continue;
     const int sessions = word_is_a ? rec->sessions_a : rec->sessions_b;
-    if (sessions < kSelectionMinSessions) continue;
+    if (sessions < min_sessions) continue;
     const double decay = ContextPairDecay(now_ms - rec->updated_at_ms);
     const double n_word = (word_is_a ? rec->score_a : rec->score_b) * decay;
     const double n_other = (word_is_a ? rec->score_b : rec->score_a) * decay;
     if (!(n_word > n_other)) continue;
-    const double bias = std::min(kSelectionBiasCap, std::log((1.0 + n_word) / (1.0 + n_other)));
+    const double bias = std::min(cap, std::log((smooth + n_word) / (smooth + n_other)));
     if (!found || rec->left_ctx.size() > best_len) {
       found = true;
       best_len = rec->left_ctx.size();
@@ -201,6 +218,24 @@ double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const str
     }
   }
   return found ? best_bias : 0.0;
+}
+
+// The sentence path's reading of the selection rows: kSelectionMinSessions, smoothing kSelectionSmooth and
+// kSelectionBiasCap (the numbers the sentence scoring had before the whole-word path existed).
+double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
+                         int64_t now_ms) {
+  return EvalSelectionBiasWith(rows, left, word, now_ms, kSelectionMinSessions, kSelectionSmooth, kSelectionBiasCap);
+}
+
+// The rows both selection paths read: one scheme's selection group (`full:sel` / `dp:sel`) with a left side. A
+// selection row never carries a right side (the pick happened with nothing after it).
+vector<const ContextPairRecord*> SelectionRowsOf(const vector<ContextPairRecord>& records,
+                                                 const string& schema_group) {
+  const string selection_group = schema_group + ":sel";
+  vector<const ContextPairRecord*> rows;
+  for (const auto& rec : records)
+    if (!rec.left_ctx.empty() && rec.schema_group == selection_group) rows.push_back(&rec);
+  return rows;
 }
 
 // What the table lends a typed variant against the corrected sentence it was built from. Both sentences spell one
@@ -1461,12 +1496,8 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
     // text the host held before the composition. The sum is capped at the single-side bias, so a sentence full of such
     // words still cannot outweigh a clear difference of the word model. It is part of `total`, so the typed choice, the
     // built sentences and the correction margins all read one and the same number.
-    vector<const ContextPairRecord*> selection_rows;
-    if (selection_bias_on) {
-      const string selection_group = pair_schema_group + ":sel";
-      for (const auto& rec : pair_records)
-        if (!rec.left_ctx.empty() && rec.schema_group == selection_group) selection_rows.push_back(&rec);
-    }
+    const vector<const ContextPairRecord*> selection_rows =
+        selection_bias_on ? SelectionRowsOf(pair_records, pair_schema_group) : vector<const ContextPairRecord*>();
     const int64_t selection_now_ms = selection_rows.empty() ? 0 : NowEpochMs();
     auto selection_bias = [&](const Sentence& sentence) {
       if (selection_rows.empty()) return 0.0;
@@ -1884,6 +1915,34 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                          initials_margin, initials_first, near_penalty, poet, sentence_graph, max_sentences, cutoff,
                          exact_sentence, rime_best, sentences, slip_only, runners_up, built, built_rime_weight,
                          stray_decided, built_fuzzy, fuzzy_penalty, left_context, kv_opts, eos_weight);
+}
+
+// Whole-word selection evidence (t9/selection_bias) for the whole-word menu (candidate_policy.cc PreferHomophone):
+// `words` are the candidate words of one menu, `left_context` the engine's raw left context ("\x1e" + the Han text
+// before the composition) and `schema_group` "dp" or "full". The result holds one bias per word in the order of
+// `words`, 0 where nothing matches. The snapshot, the `:sel` row filter and the last three Han characters before the
+// composition are taken once per call, and each row is then matched against every word, with the whole-word
+// parameters (see the constants above): one confirmation counts, smoothing 0.5, cap 2.0. Nothing to read (no
+// usable context, empty table, no row of the group) returns all zeros without scanning the words.
+vector<double> T9WordSelectionBiases(const string& left_context, const vector<string>& words,
+                                     const string& schema_group) {
+  vector<double> biases(words.size(), 0.0);
+  if (words.empty() || schema_group.empty()) return biases;
+  thread_local vector<ContextPairRecord> pair_records;
+  thread_local uint64_t pair_gen = 0;
+  PersonalContextPairStore::Instance().SyncSnapshot(pair_records, pair_gen);
+  if (pair_records.empty()) return biases;
+  const string left = T9LeftContextTail(left_context);
+  if (left.empty()) return biases;
+  const vector<const ContextPairRecord*> rows = SelectionRowsOf(pair_records, schema_group);
+  if (rows.empty()) return biases;
+  const int64_t now_ms = NowEpochMs();
+  for (size_t i = 0; i < words.size(); ++i) {
+    if (words[i].empty()) continue;
+    biases[i] = EvalSelectionBiasWith(rows, left, words[i], now_ms, kWordSelectionMinSessions, kWordSelectionSmooth,
+                                      kWordSelectionBiasCap);
+  }
+  return biases;
 }
 
 namespace {

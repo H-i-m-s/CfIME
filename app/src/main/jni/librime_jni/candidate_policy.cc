@@ -35,6 +35,7 @@
 #include <pinyin_syllable_selection.h>
 #include <t9_ngram_model.h>
 #include <t9_pinyin_map.h>
+#include <t9_sentence_rescore.h>
 #include <t9_sentence_scorer.h>
 
 namespace cyime {
@@ -305,6 +306,12 @@ struct PhraseContext {
   const T9NgramModel* model = nullptr;
   string left;
   double weight = 0;
+  // Whole words gain the user's selection evidence in this context (`:sel` rows: the picks over the first candidate;
+  // t9/selection_bias on and the keyboard's _cyime_selection_bias_off off): PreferHomophone adds the bias
+  // T9WordSelectionBiases finds for the menu's candidates. Off, or without a matching row, adds exactly 0.
+  bool selection_bias = false;
+  // The `:sel` rows' pinyin scheme ("dp" / "full", t9/rescore_keys_per_syllable), grouped as T9RescoreSentences does.
+  string schema_group;
   // translator/cyime_fuzzy_lead_margin (14 keys, ln units; 0 = off): see FuzzyLeads.
   double fuzzy_lead_margin = 0;
   // Explicit auxiliary filter (cyime_aux) or double-pinyin direct auxiliary table (cyime_aux_auto) is active.
@@ -988,6 +995,8 @@ class PolicyTranslation : public Translation {
     // Unified score for every qualifying whole word (all ln units):
     //   score = p->weight()                base dictionary-scale weight (learned evidence already included)
     //         + context.weight * lift(p)    left-context conditional gain, weighted by t9/context_weight
+    //         + selection(p)                selection evidence (t9/selection_bias): the bias of the word the user
+    //                                       picked over the first candidate in this context (0 when there is none)
     // where
     //   lift(p) = ln P(p | prev2, prev) - ln P(p) = LogProb3(prev2, prev, p) - LogProb(unseen, p)
     //           = 0 when the word model does not know p's text (no reliable context gain for that candidate).
@@ -1011,6 +1020,17 @@ class PolicyTranslation : public Translation {
       scored.push_back({i, p, id, p->weight() + context.weight * lift});
     }
     if (scored.empty()) return;
+    // Selection evidence (t9/selection_bias): the word the user picked over the first candidate in this context
+    // gains its bias on the same scale as the base weight and the context lift. One batch query takes the table
+    // snapshot and filters the `:sel` rows once for the whole menu; only the row's picked side matches, so its
+    // other side gains nothing, and either switch off adds nothing.
+    if (context.selection_bias) {
+      vector<string> texts;
+      texts.reserve(scored.size());
+      for (const auto& s : scored) texts.push_back(s.phrase->text());
+      const vector<double> biases = T9WordSelectionBiases(left, texts, context.schema_group);
+      for (size_t i = 0; i < scored.size(); ++i) scored[i].score += biases[i];
+    }
     size_t winner = 0;
     double best_score = scored.front().score;  // the first candidate qualifies, so head_[0] is scored.front()
     for (size_t i = 1; i < scored.size(); ++i) {
@@ -1255,6 +1275,16 @@ class CandidatePolicy : public Filter {
     // t9/left_context (default true): the schema's master switch for left context; the keyboard's
     // _cyime_left_context_off option turns it off for the session too (checked in Apply below).
     engine_->schema()->config()->GetBool("t9/left_context", &phrase_left_context_);
+    // t9/selection_bias (default true): the user's picks over the first candidate in the same context (the `:sel`
+    // rows) weigh whole words in PreferHomophone; the keyboard's _cyime_selection_bias_off option turns it off for
+    // the session too (checked in Apply below). t9/rescore_keys_per_syllable names the scheme those rows were written
+    // for, grouped as T9RescoreSentences groups them: above 0 is double pinyin ("dp"), otherwise "full".
+    engine_->schema()->config()->GetBool("t9/selection_bias", &phrase_selection_bias_);
+    {
+      int keys_per_syllable = 0;
+      engine_->schema()->config()->GetInt("t9/rescore_keys_per_syllable", &keys_per_syllable);
+      phrase_schema_group_ = keys_per_syllable > 0 ? "dp" : "full";
+    }
     // The pause prism's completions (TailCompletion) are weighed by the model too.
     if ((engine_->schema()->config()->GetDouble("t9/digit_edit_margin", &edit_margin_) || pause_gate_ ||
          !omission_id_.empty() || phrase_context_weight_ > 0) &&
@@ -1375,6 +1405,10 @@ class CandidatePolicy : public Filter {
     if (whole && !numeric && phrase_context_weight_ > 0 && phrase_left_context_ && edit_model_ && !explicit_aux &&
         !engine_->context()->get_option("_cyime_left_context_off")) {
       context = {edit_model_.get(), engine_->context()->get_property("cyime_left_context"), phrase_context_weight_};
+      // Selection evidence rides on the same left context: this branch already requires the left context, so the
+      // schema's t9/selection_bias and the keyboard's switch (checked per key) decide alone.
+      context.selection_bias = phrase_selection_bias_ && !engine_->context()->get_option("_cyime_selection_bias_off");
+      context.schema_group = phrase_schema_group_;
     }
     context.fuzzy_lead_margin = fuzzy_lead_margin_;
     context.explicit_aux = explicit_aux;
@@ -1410,6 +1444,10 @@ class CandidatePolicy : public Filter {
   std::shared_ptr<const T9NgramModel> edit_model_;
   double phrase_context_weight_ = 0.0;
   bool phrase_left_context_ = true;
+  // t9/selection_bias (default true): whole words gain the `:sel` selection bias (PhraseContext::selection_bias).
+  bool phrase_selection_bias_ = true;
+  // The `:sel` rows' scheme group, "dp" or "full" (t9/rescore_keys_per_syllable > 0), as T9RescoreSentences groups them.
+  string phrase_schema_group_ = "full";
   double edit_margin_ = 0.0;
   // cyime_pause_correction/margin is set: a double pinyin scheme, whose pause readings are gated and sorted by kind.
   bool pause_gate_ = false;

@@ -759,6 +759,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         fun px(dp: Int) = (dp * d).toInt()
                         BubbleEditorField(ctx).apply {
                             val edit = this
+                            panelFocused = activeField == 0
                             setText(initialBottom)
                             setSelection(text.length)
                             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -776,6 +777,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                             minimumHeight = px(64)
                             onPressed = {
                                 activeField = 0
+                                lettersRef[0]?.panelFocused = true
+                                extrasRef[0]?.panelFocused = false
                                 LongPressBubbleEditTextHolder.editText = this
                             }
                             addTextChangedListener(object : TextWatcher {
@@ -792,6 +795,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     update = { edit ->
                         edit.setTextColor(card.text.toArgb())
                         edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                        edit.panelFocused = activeField == 0
                         edit.onCaretChanged = { revealCaret(lettersRef[0], lettersTop) }
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 64.dp)
@@ -809,6 +813,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     fun px(dp: Int) = (dp * d).toInt()
                     BubbleEditorField(ctx).apply {
                         val edit = this
+                        panelFocused = activeField == 1
                         setText(initialExtras)
                         setSelection(text.length)
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -826,6 +831,8 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         minimumHeight = px(132)
                         onPressed = {
                             activeField = 1
+                            extrasRef[0]?.panelFocused = true
+                            lettersRef[0]?.panelFocused = false
                             LongPressBubbleEditTextHolder.editText = this
                         }
                         addTextChangedListener(object : TextWatcher {
@@ -844,6 +851,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                 update = { edit ->
                     edit.setTextColor(card.text.toArgb())
                     edit.setHintTextColor(card.text.copy(alpha = .4f).toArgb())
+                    edit.panelFocused = activeField == 1
                     edit.onCaretChanged = { revealCaret(extrasRef[0], extrasTop) }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 132.dp)

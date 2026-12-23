@@ -42,6 +42,19 @@ internal class BubbleEditorField @JvmOverloads constructor(
     /** 这一下按到了这个框（面板里有两个框时，按键接着往这个框里打）。 */
     var onPressed: (() -> Unit)? = null
 
+    /**
+     * 面板里可能有不止一个输入框（九键的底部一行和自定义区域）：只有当前正在编辑的那个框装作有焦点。
+     * 否则两个框都报告自己有焦点，光标会同时出现并一起闪烁；单输入框面板保持默认 true。
+     */
+    var panelFocused: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            isCursorVisible = value
+            refreshDrawableState()
+            invalidate()
+        }
+
     /** 标出正在组字、还没选进框里的拼音；松手或选词时整段换掉，不会被当成正文保存。 */
     private class ComposingPreeditSpan : UnderlineSpan()
 
@@ -163,14 +176,14 @@ internal class BubbleEditorField @JvmOverloads constructor(
     // 写法照 AOSP 的 ExtractEditText：输入法自己的窗口没有窗口焦点，全屏提取编辑区也是靠这一手让编辑框「以为」自己有焦点。
     // 注意刻意不重写 isInputMethodTarget()：那是给输入法自己的全屏提取编辑框用的，让系统把这个框当成输入目标，副作用不明。
 
-    /** 装作这个框所在窗口一直有焦点，选中高亮和光标才会画出来。 */
-    override fun hasWindowFocus(): Boolean = isEnabled
+    /** 当前激活的输入框装作这个框所在窗口一直有焦点，选中高亮和光标才会画出来。 */
+    override fun hasWindowFocus(): Boolean = isEnabled && panelFocused
 
-    /** 装作这个框一直被选中，同上。 */
-    override fun isFocused(): Boolean = isEnabled
+    /** 同上。 */
+    override fun isFocused(): Boolean = isEnabled && panelFocused
 
-    /** 装作这个框一直有焦点，同上。 */
-    override fun hasFocus(): Boolean = isEnabled
+    /** 同上。 */
+    override fun hasFocus(): Boolean = isEnabled && panelFocused
 
     /**
      * 这一下该归编辑框自己：当前有选区（重新选词、拖选中手柄），或者按下后已经过了系统的长按判定时长。

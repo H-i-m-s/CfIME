@@ -35,6 +35,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +68,7 @@ import androidx.compose.ui.window.PopupProperties
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.kingzcheung.xime.platform.AndroidPlatform
+import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
@@ -174,11 +177,18 @@ internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Bool
 private class PendingConfirm(val prompt: String, val run: () -> Unit)
 
 @Composable
-internal fun LongPressBubbleEditor() {
+internal fun LongPressBubbleEditor(candidateState: State<CandidateState>) {
     // 键盘窗口关了就把面板收了，下次打开不会凭空又浮出来。
     DisposableEffect(Unit) { onDispose { LongPressBubbleEditorHost.close() } }
     val request = LongPressBubbleEditorHost.request ?: return
     val card = keyboardCardColors()
+    // 正在组字的拼音只临时画在当前编辑框光标处；选词或取消后随状态一起收掉，不算正文。
+    val composingPreview = candidateState.value.let { state ->
+        if (state.isComposing || state.inputText.isNotEmpty()) state.preeditText.ifEmpty { state.inputText } else ""
+    }
+    SideEffect {
+        (LongPressBubbleEditTextHolder.editText as? BubbleEditorField)?.showComposingPreview(composingPreview)
+    }
     // 面板浮在键盘上方：底边贴在键盘顶边。
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
@@ -289,10 +299,11 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
     val dirty = text != baseline || actions != initialActions
 
     fun lines(): List<String> =
-        LongPressBubbleSymbols.clean(fieldRef[0]?.text?.toString().orEmpty().split('\n'))
+        LongPressBubbleSymbols.clean(fieldRef[0]?.userText().orEmpty().split('\n'))
 
     fun show(joined: String) {
         val field = fieldRef[0] ?: return
+        field.clearComposingPreview()
         field.setText(joined)
         field.setSelection(field.text.length)
         text = joined
@@ -441,6 +452,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                     val density = ctx.resources.displayMetrics.density
                     fun px(dp: Int) = (dp * density).toInt()
                     BubbleEditorField(ctx).apply {
+                        val edit = this
                         setText(initialTexts.joinToString("\n"))
                         setSelection(text.length)
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -462,7 +474,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                             override fun afterTextChanged(s: Editable?) {
-                                text = s?.toString().orEmpty()
+                                if (edit.isUpdatingComposingPreview) return
+                                text = edit.userText()
                                 count = LongPressBubbleSymbols.clean(text.split('\n')).size
                             }
                         })
@@ -635,10 +648,12 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
 
     fun applyTexts(joinedLetters: String, joinedExtras: String, newBaseline: Boolean = false) {
         lettersRef[0]?.let {
+            it.clearComposingPreview()
             it.setText(joinedLetters)
             it.setSelection(it.text.length)
         }
         extrasRef[0]?.let {
+            it.clearComposingPreview()
             it.setText(joinedExtras)
             it.setSelection(it.text.length)
         }
@@ -736,6 +751,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         val d = ctx.resources.displayMetrics.density
                         fun px(dp: Int) = (dp * d).toInt()
                         BubbleEditorField(ctx).apply {
+                            val edit = this
                             setText(initialLetters)
                             setSelection(text.length)
                             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -758,7 +774,10 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                             addTextChangedListener(object : TextWatcher {
                                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                                override fun afterTextChanged(s: Editable?) { lettersText = s?.toString().orEmpty() }
+                                override fun afterTextChanged(s: Editable?) {
+                                    if (edit.isUpdatingComposingPreview) return
+                                    lettersText = edit.userText()
+                                }
                             })
                             lettersRef[0] = this
                         }
@@ -782,6 +801,7 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                     val d = ctx.resources.displayMetrics.density
                     fun px(dp: Int) = (dp * d).toInt()
                     BubbleEditorField(ctx).apply {
+                        val edit = this
                         setText(initialExtras)
                         setSelection(text.length)
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -804,7 +824,10 @@ private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCard
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                            override fun afterTextChanged(s: Editable?) { extrasText = s?.toString().orEmpty() }
+                            override fun afterTextChanged(s: Editable?) {
+                                if (edit.isUpdatingComposingPreview) return
+                                extrasText = edit.userText()
+                            }
                         })
                         extrasRef[0] = this
                         // 默认按键打进自定义字符这一框（面板里最主要的那块）。

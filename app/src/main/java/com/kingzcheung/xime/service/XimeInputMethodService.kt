@@ -140,6 +140,7 @@ import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.settings.SchemaConfigHelper
 import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.BubbleEditorField
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
 import com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditorHost
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -217,6 +218,8 @@ object LongPressBubbleEditTextHolder {
         set(value) {
             val previous = current
             current = value
+            // 面板里有两个框时切走：旧框上临时显示的组字拼音跟着收掉，不能留在那里。
+            if (previous !== value && previous is BubbleEditorField) previous.clearComposingPreview()
             if (previous != null && value == null) onReleased?.invoke()
         }
 
@@ -9227,11 +9230,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (target.isInternal) {
             val editor = target.editText() ?: return TextCommitResult.NO_CONNECTION
             val editable = editor.text ?: return TextCommitResult.NO_CONNECTION
+            val committed = if (isPaste) delivered else withTextLocale(delivered)
+            // 长按编辑框里显示着临时拼音：上屏的字整段换掉它，不把拼音留在正文里。
+            if (editor is com.kingzcheung.xime.ui.keyboard.BubbleEditorField &&
+                editor.replaceComposingPreviewWith(committed, caret.caretBack))
+                return TextCommitResult.ACCEPTED_INTERNAL
             val start = editor.selectionStart.coerceIn(0, editable.length)
             var end = editor.selectionEnd.coerceIn(start, editable.length)
             val overtype = caret.overtype
             if (overtype != null && start == end && editable.startsWith(overtype, end)) end += overtype.length
-            editable.replace(start, end, if (isPaste) delivered else withTextLocale(delivered))
+            editable.replace(start, end, committed)
             editor.setSelection(start + delivered.length - caret.caretBack.coerceIn(0, delivered.length))
             return TextCommitResult.ACCEPTED_INTERNAL
         }

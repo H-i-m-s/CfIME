@@ -753,6 +753,10 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private var voicePillReserveTop: Int? = null
     private var hardwareCandidateBounds: android.graphics.Rect? = null
     private var hardwarePreeditBounds: android.graphics.Rect? = null
+    /** 屏幕键盘的顶部提示条（忘记撤销/语音/整句模型）要画在卡片上沿之外那条带里：视图侧报上来，窗口按它临时加高探出带。 */
+    private val keyboardTopNoticeBandNeeded = mutableStateOf(false)
+    /** 提示条本体在窗口里的矩形：显示期间并进触摸区，让撤销与左右滑走点得到。 */
+    private var keyboardTopNoticeBounds: android.graphics.Rect? = null
     private val glassBlurWindows = mutableMapOf<String, ImeGlassBlurWindow>()
     private val glassSurfaceBounds = mutableMapOf<String, android.graphics.Rect>()
     /** Where [keyboardContainer] sat in the IME window when each of [glassSurfaceBounds] was measured. */
@@ -3846,9 +3850,16 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 上边沿超界贴纸（Cj XimeInputMethodService 3157–3160）：为顶部探出的贴纸在卡片上方预留一段透明高度。
                 // 悬浮、调节、实体键盘条、语音收起、全屏手写、设置页预览都不预留；悬浮模式不计进固定窗口高度。
                 val liveCustomStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
-                val rawStickerOverhangDp = if (state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
+                val stickerOverhangDp = if (state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
                     handwritingExpanded || settingsPreviewEditor) 0
                     else liveCustomStyle.requiredStickerTopOverhangDp()
+                // 屏幕键盘的顶部提示条改画在卡片上沿之外的透明带里（见 KeyboardTopNotice）：带子临时加高到提示需要的高度，
+                // 同时把这段高度算进探出带（activeStickerOverhangDp），报给应用的键盘顶线仍是卡片顶边，不引起布局跳动。
+                val topNoticeOverhangDp = if (keyboardTopNoticeBandNeeded.value &&
+                    !state.showKeyboardResize && !state.isCompact && !state.voiceCollapsed &&
+                    !handwritingExpanded && !settingsPreviewEditor && !state.isFloatingVoicePad)
+                    com.kingzcheung.xime.ui.keyboard.KEYBOARD_TOP_NOTICE_BAND_DP else 0
+                val rawStickerOverhangDp = maxOf(stickerOverhangDp, topNoticeOverhangDp)
                 val dockedStickerOverhangDp = if (state.isFloatingMode) 0 else rawStickerOverhangDp
                 val contentHeight = if (state.showKeyboardResize) state.resizePreviewHeightDp else floatingCardContentHeight + overlayPanelExtra
                 val navigationStripCard = remember(state.isFloatingMode, state.isCompact, state.voiceCollapsed, state.showKeyboardResize) {
@@ -4726,6 +4737,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 previewLetterLayout = sampleLayout != null,
                                 // 贴纸顶部探出（Cj 3929）：悬浮/调节/预览时容器的超界高度已经是 0。
                                 topOverhangDp = rawStickerOverhangDp,
+                                onTopNoticeBandNeeded = { wanted ->
+                                    if (keyboardTopNoticeBandNeeded.value != wanted) keyboardTopNoticeBandNeeded.value = wanted
+                                    if (!wanted) updateKeyboardTopNoticeBounds(null)
+                                },
+                                onTopNoticeBounds = { bounds -> updateKeyboardTopNoticeBounds(bounds) },
                                 windowShown = backgroundMotionWindowShown.value,
                                 onPreviewArrangePositioned = if (!settingsPreviewEditor) null else { r -> settingsArrangeBounds = r },
                                 hardwareKeyboardConnected = hasHardwareKeyboard,
@@ -7108,6 +7124,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (::keyboardContainer.isInitialized) keyboardContainer.requestLayout()
     }
 
+    private fun updateKeyboardTopNoticeBounds(bounds: android.graphics.Rect?) {
+        val next = bounds?.takeIf { !it.isEmpty }?.let { android.graphics.Rect(it) }
+        if (keyboardTopNoticeBounds == next) return
+        keyboardTopNoticeBounds = next
+        // 拖动中不每帧重算触摸区（这一下手势已经归卡片），停稳后 windowMovingChanged 补一次。
+        if (::keyboardContainer.isInitialized && !floatingWindowMoving) keyboardContainer.requestLayout()
+    }
+
     private fun updateHardwareSurfaceBounds(toolbar: Boolean, bounds: android.graphics.Rect?) {
         val current = if (toolbar) hardwareToolbarBounds.value else hardwareCandidateBounds
         val next = bounds?.takeIf { (uiState.value.isCompact || uiState.value.voiceCollapsed) && !it.isEmpty }?.let { android.graphics.Rect(it) }
@@ -8920,6 +8944,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 }
                 // 锁定按钮和亮着的四角把手各自收触摸，中间的空白仍交给底下的应用。
                 floatingCornerHandleBounds.forEach { touchableRegion.op(it, android.graphics.Region.Op.UNION) }
+                // 卡片上方那条提示条也要点得到（撤销/左右滑走）；仅在提示显示期间上报矩形。
+                keyboardTopNoticeBounds?.let { touchableRegion.op(it, android.graphics.Region.Op.UNION) }
             }
         } else {
             // 非浮动模式：窗口全屏，容器物理高度 = Compose 内容总高（含底部留白），
@@ -8983,6 +9009,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         outInsets.touchableRegion.op(it.left.roundToInt(), it.top.roundToInt(),
                             it.right.roundToInt(), it.bottom.roundToInt(), android.graphics.Region.Op.DIFFERENCE)
                     }
+                    // 卡片上方那条提示条也要点得到（撤销/左右滑走）；仅在提示显示期间上报矩形。
+                    keyboardTopNoticeBounds?.let { outInsets.touchableRegion.op(it, android.graphics.Region.Op.UNION) }
                 } else {
                     outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
                 }

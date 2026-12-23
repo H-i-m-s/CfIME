@@ -1187,6 +1187,22 @@ T9StartState T9LeftContextStart(const T9NgramModel* ngram, const string& context
   return {prev2, prev1, true};
 }
 
+// The left context a sentence is read with, in the form T9LeftContextStart asks for ("\x1e" + text). At the beginning
+// of the input (q.start == 0) it is the host's left context as it stands. After any of the input (q.start > 0) the
+// words already committed in this composition are the sentence's real immediate preceding text, so they follow the
+// host's text in order: the host's text without its "\x1e" marker (taken whole when it carries none) is followed by
+// the preceding text, and the combined text gets the marker in front. The 16-character walk, the stop at a non-Han
+// character and the split into words are left to T9LeftContextStart; nothing on either side is no history at all.
+string T9SentenceLeftContext(const T9ScriptQuery& q, const string& left_context) {
+  if (q.start == 0) return left_context;
+  string body = !left_context.empty() && left_context[0] == '\x1e' ? left_context.substr(1) : left_context;
+  if (q.translator) {
+    const string preceding = q.translator->GetPrecedingText(q.start);
+    if (!preceding.empty()) body += preceding;
+  }
+  return body.empty() ? string() : string("\x1e") + body;
+}
+
 // The last three Han characters of what the app put on the engine ("\x1e" + the text before the cursor), stopping at
 // the first character that is not one; nothing usable is empty. The window a selection row is written from on the
 // Kotlin side (three characters, same stop rule).
@@ -1897,11 +1913,12 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   const int32_t first_word_start = ngram_sentence_start ? (ngram ? ngram->Bos() : ::T9NgramModel::kUnseen)
                                                        : ::T9NgramModel::kUnseen;
   const T9StartState none{first_word_start, first_word_start, false};
-  // Only for a sentence that starts at the beginning of the input: after any of it (q.start > 0) the words before it
-  // are Rime's own preceding text, not the host's, and the history read there would be counted twice.
-  const T9StartState start = left_context_on && q.start == 0
-                                 ? T9LeftContextStart(ngram, left_context, ngram_sentence_start)
-                                 : none;
+  // At the beginning of the input the host's left context alone. After any of the input (q.start > 0) the composition
+  // already has words committed before the sentence, its real immediate preceding text: T9SentenceLeftContext puts
+  // them after the host's text, in order, before the last 16 Han characters are read; q.start == 0 adds nothing, so
+  // text already on screen is never counted twice.
+  const T9StartState start =
+      left_context_on ? T9LeftContextStart(ngram, T9SentenceLeftContext(q, left_context), ngram_sentence_start) : none;
   // Selection evidence (t9/selection_bias) is matched against the text before the composition, so it needs the same
   // history this function is already given: with either switch off, or a sentence that does not start at the beginning
   // of the input, it is never looked at.

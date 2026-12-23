@@ -113,11 +113,11 @@ internal fun resolveLongPressAccentColor(rawAccent: Color, capsuleSurface: Color
 }
 
 /** 一次长按（或一次滑动出符号）里气泡的动画状态；换了键或换了选项就是新的一次。 */
-private class ChoiceBubbleMotion(initialIndex: Int, val columns: Int, val letterRow: Int = -1,
-    val letterRowOffset: Float = 0f, longPress: Boolean, visibleAtOnce: Boolean) {
+private class ChoiceBubbleMotion(initialIndex: Int, val columns: Int, val bottomRow: Int = -1,
+    val bottomRowOffset: Float = 0f, longPress: Boolean, visibleAtOnce: Boolean) {
     private val cols = columns.coerceAtLeast(1)
     /** 高亮动画用的列坐标（格）：字母行是半格居中摆的，减 0.5 换成「本格左边」的坐标。 */
-    fun cellX(index: Int): Float = longPressItemCenterX(index, cols, letterRow, letterRowOffset) - 0.5f
+    fun cellX(index: Int): Float = longPressItemCenterX(index, cols, bottomRow, bottomRowOffset) - 0.5f
     /** 高亮停在哪一格（列、行），动画中可在两格之间。 */
     val highlightX = Animatable(cellX(initialIndex))
     val highlightY = Animatable((initialIndex / cols).toFloat())
@@ -146,7 +146,7 @@ private fun ChoiceBubbleHost(data: BubbleDrawData?, grownFromPressBubble: Boolea
     // 同一次长按：同一个键、同一组选项。
     val sessionKey = data?.let { listOf(it.isLongPressMode, it.longPressItems, it.boxLeft, it.boxTop) }
     val motion = if (data != null) remember(sessionKey) {
-        ChoiceBubbleMotion(data.selectedLongPressIndex, data.columns, data.letterRow, data.letterRowOffset,
+        ChoiceBubbleMotion(data.selectedLongPressIndex, data.columns, data.bottomRow, data.bottomRowOffset,
             longPress != null, grownFromPressBubble)
     } else null
     // 松手后还要画最后一帧淡出，留着最后的样子和它的动画状态。

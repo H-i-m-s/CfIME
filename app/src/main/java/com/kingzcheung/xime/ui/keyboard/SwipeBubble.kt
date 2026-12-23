@@ -83,9 +83,9 @@ data class BubbleDrawData(
     val selectedCellY: Float = (selectedLongPressIndex / columns.coerceAtLeast(1)).toFloat(),
     val accentArgb: Int = 0xFF8F73E2.toInt(),
     val gapPx: Float = 0f,
-    /** 字母行行号（-1 = 没有字母行）和它在格里居中的浮点偏移；见 [longPressItemCenterX]。 */
-    val letterRow: Int = -1,
-    val letterRowOffset: Float = 0f,
+    /** 底部一行行号（-1 = 没有底部行）和它在格里居中的浮点偏移；见 [longPressItemCenterX]。 */
+    val bottomRow: Int = -1,
+    val bottomRowOffset: Float = 0f,
     /** 长按选项从按键气泡展开的进度：0 是按键上方的圆气泡，1 是完整的长按菜单。 */
     val reveal: Float = 1f,
     /** 整个气泡的透明度，出现和松手淡出用。 */
@@ -94,13 +94,13 @@ data class BubbleDrawData(
 
 /**
  * 第 [index] 项中心的 x（单位：格宽，0 是网格左边）。
- * 字母行（[letterRow]）按 [letterRowOffset] 居中，可以落在半格上；其他行就是本格的中间。
+ * 底部一行（[bottomRow]）按 [bottomRowOffset] 居中，可以落在半格上；其他行就是本格的中间。
  */
-internal fun longPressItemCenterX(index: Int, columns: Int, letterRow: Int, letterRowOffset: Float): Float {
+internal fun longPressItemCenterX(index: Int, columns: Int, bottomRow: Int, bottomRowOffset: Float): Float {
     val cols = columns.coerceAtLeast(1)
     val column = index % cols
     val row = index / cols
-    return if (letterRow >= 0 && row == letterRow) letterRowOffset + column + 0.5f else column + 0.5f
+    return if (bottomRow >= 0 && row == bottomRow) bottomRowOffset + column + 0.5f else column + 0.5f
 }
 
 /** 按压气泡抬起后的滞留时长：随抬起瞬间消失看不清键位提示（主流输入法约 50~80ms），取中值。 */
@@ -309,9 +309,9 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
     val grid = KeyboardKeyMetrics.longPressMenuGrid(keyBounds.left, keyWidthPx, swipeState.longPressItems.size,
         swipeState.longPressDrawableIds.isNotEmpty(), keyboardWidth, screenMarginPx, bodyHeightPx, gapPx,
         shape = swipeState.longPressGridShape, cellWidthPx = swipeState.longPressCellWidth)
-    // 九键的字母行（有 LETTER 项时）：行号和半格居中偏移。
-    val (letterRow, letterRowOffset) = KeyboardKeyMetrics.t9LetterRowInfo(
-        swipeState.longPressItemKinds, grid.columns)
+    // 九键的底部一行：按底部项数算行号和半格居中偏移（顶部单个字母不能影响它）。
+    val (bottomRow, bottomRowOffset) = KeyboardKeyMetrics.t9BottomRowInfo(
+        swipeState.longPressBottomCount, grid.rows, grid.columns)
     val bodyHeight = if (isLongPressMode) grid.height else bodyHeightPx
     // A single long-press choice (the digit of a nine-key flick key) is the round bubble too.
     val bodyWidth = if (isLongPressMode && swipeState.longPressItems.size == 1 && swipeState.longPressDrawableIds.isEmpty()) {
@@ -378,9 +378,9 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         longPressIconBitmaps = longPressIconBitmaps,
         accentArgb = accentArgb,
         gapPx = gapPx,
-        // 九键：字母行居中（可以落在半格上），绘制和高亮都按这个偏移算。
-        letterRow = letterRow,
-        letterRowOffset = letterRowOffset,
+        // 九键：底部一行居中（可以落在半格上），绘制和高亮都按这个偏移算。
+        bottomRow = bottomRow,
+        bottomRowOffset = bottomRowOffset,
     )
 }
 
@@ -454,7 +454,7 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
                 if (item.isEmpty()) return@forEachIndexed
                 val row = index / columns
                 // 字母行可能按半格居中（九键）：字、图标都画在项的中心上；其他行就是本格中间。
-                val itemCenter = longPressItemCenterX(index, columns, data.letterRow, data.letterRowOffset)
+                val itemCenter = longPressItemCenterX(index, columns, data.bottomRow, data.bottomRowOffset)
                 val centerX = fullLeft + itemCenter * cellWidth
                 val itemLeft = centerX - cellWidth / 2f
                 val cellCenterY = (row + 0.5f) * cellHeight

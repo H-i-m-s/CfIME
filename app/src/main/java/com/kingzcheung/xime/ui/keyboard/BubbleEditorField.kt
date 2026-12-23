@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import android.content.Context
+import android.text.Spanned
+import android.text.style.UnderlineSpan
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -39,6 +41,101 @@ internal class BubbleEditorField @JvmOverloads constructor(
 
     /** 这一下按到了这个框（面板里有两个框时，按键接着往这个框里打）。 */
     var onPressed: (() -> Unit)? = null
+
+    /** 标出正在组字、还没选进框里的拼音；松手或选词时整段换掉，不会被当成正文保存。 */
+    private class ComposingPreeditSpan : UnderlineSpan()
+
+    private var composingSpan: ComposingPreeditSpan? = null
+
+    /** 正在改临时拼音时，TextWatcher 不要把它当成用户输入同步到面板状态里。 */
+    var isUpdatingComposingPreview: Boolean = false
+        private set
+
+    val hasComposingPreview: Boolean
+        get() {
+            val editable = text ?: return false
+            val span = composingSpan ?: return false
+            return editable.getSpanStart(span) >= 0 && editable.getSpanEnd(span) >= editable.getSpanStart(span)
+        }
+
+    /** 框里的正文，不含光标处临时显示的组字拼音。 */
+    fun userText(): String {
+        val editable = text ?: return ""
+        val span = composingSpan ?: return editable.toString()
+        val start = editable.getSpanStart(span)
+        val end = editable.getSpanEnd(span)
+        if (start < 0 || end < start || end > editable.length) return editable.toString()
+        return editable.subSequence(0, start).toString() + editable.subSequence(end, editable.length).toString()
+    }
+
+    /**
+     * 把正在组字的拼音显示在光标处：第一次插入时替换选区，之后原地更新同一段。
+     * 传空串等于清掉临时拼音。整段用下划线标出来，和已经落在框里的正文区分开。
+     */
+    fun showComposingPreview(value: String) {
+        val editable = text ?: return
+        if (value.isEmpty()) {
+            clearComposingPreview()
+            return
+        }
+        val existing = composingSpan
+        val oldStart = existing?.let { editable.getSpanStart(it) } ?: -1
+        val oldEnd = existing?.let { editable.getSpanEnd(it) } ?: -1
+        val hasExisting = existing != null && oldStart >= 0 && oldEnd >= oldStart && oldEnd <= editable.length
+        if (hasExisting && editable.subSequence(oldStart, oldEnd).toString() == value) return
+        val currentStart = selectionStart
+        val currentEnd = selectionEnd
+        val rangeStart = minOf(currentStart, currentEnd).let { if (it < 0) editable.length else it.coerceAtMost(editable.length) }
+        val rangeEnd = maxOf(currentStart, currentEnd).coerceIn(rangeStart, editable.length)
+        val start = if (hasExisting) oldStart else rangeStart
+        val end = if (hasExisting) oldEnd else rangeEnd
+        isUpdatingComposingPreview = true
+        try {
+            if (existing != null) editable.removeSpan(existing)
+            composingSpan = null
+            editable.replace(start, end, value)
+            val span = ComposingPreeditSpan()
+            editable.setSpan(span, start, start + value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            composingSpan = span
+            try { setSelection(start + value.length) } catch (_: Exception) {}
+        } finally {
+            isUpdatingComposingPreview = false
+        }
+    }
+
+    /** 清掉光标处还没选词的临时拼音；有的话返回 true。 */
+    fun clearComposingPreview(): Boolean {
+        val editable = text ?: return false
+        val span = composingSpan ?: return false
+        val start = editable.getSpanStart(span)
+        val end = editable.getSpanEnd(span)
+        composingSpan = null
+        if (start < 0 || end < start || end > editable.length) return false
+        isUpdatingComposingPreview = true
+        try {
+            editable.removeSpan(span)
+            editable.replace(start, end, "")
+            try { setSelection(start.coerceIn(0, editable.length)) } catch (_: Exception) {}
+        } finally {
+            isUpdatingComposingPreview = false
+        }
+        return true
+    }
+
+    /** 选词或回车落下文字：用结果整段换掉临时拼音；光标落在结果末尾（可回退 [caretBack] 个字）。 */
+    fun replaceComposingPreviewWith(value: CharSequence, caretBack: Int = 0): Boolean {
+        val editable = text ?: return false
+        val span = composingSpan ?: return false
+        val start = editable.getSpanStart(span)
+        val end = editable.getSpanEnd(span)
+        composingSpan = null
+        if (start < 0 || end < start || end > editable.length) return false
+        editable.removeSpan(span)
+        editable.replace(start, end, value)
+        val back = caretBack.coerceIn(0, value.length)
+        try { setSelection((start + value.length - back).coerceIn(start, start + value.length)) } catch (_: Exception) {}
+        return true
+    }
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 

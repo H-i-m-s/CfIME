@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.kingzcheung.xime.settings.T9LongPressBubble
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -133,77 +134,76 @@ internal object KeyboardKeyMetrics {
     }
 
     /**
-     * 九键长按气泡的列×行：自定义字符和字母一起算总数、走 √2 规则，但列数不能少于字母数
-     * （字母那一行必须放得下）；行数 = 自定义占的行 + 字母那 1 行。字母删空时不占行，只剩自定义。
-     * 2 键 0 自定义 → 3×1；2 键 8 自定义 → 4×3；7 键 4 字母 + 8 自定义 → 4×3；字母删空 + 8 自定义 → 3×3。
+     * 九键长按气泡的列×行：自定义区域和底部一行一起算总数、走 √2 规则，但列数不能少于底部一行的项数
+     * （底部一行必须放得下）；行数 = 自定义区域占的行 + 底部那 1 行（底部没有项时不占行）。
+     * 底部一行的项数按内容算（包括汉字、符号、多字符），不是按进拼音的字母数算。
+     * 2 键 0 自定义 → 3×1；2 键 8 自定义 → 4×3；7 键 4 底部项 + 8 自定义 → 4×3；底部删空 + 8 自定义 → 3×3。
      */
-    fun t9LongPressGridShape(extras: Int, letters: Int): Pair<Int, Int> {
-        val (baseColumns, _) = longPressGridShape(extras + letters)
-        val columns = maxOf(baseColumns, letters, 1)
-        val extraRows = (extras + columns - 1) / columns
-        return columns to (extraRows + if (letters > 0) 1 else 0)
+    fun t9LongPressGridShape(topItems: Int, bottomItems: Int): Pair<Int, Int> {
+        val (baseColumns, _) = longPressGridShape(topItems + bottomItems)
+        val columns = maxOf(baseColumns, bottomItems, 1)
+        val topRows = (topItems + columns - 1) / columns
+        return columns to (topRows + if (bottomItems > 0) 1 else 0)
     }
 
     /**
-     * 九键气泡里的格子：自定义字符行优先铺前面几行，字母行居中放在最后一行，中间的空位用空串占住
+     * 九键气泡里的格子：自定义区域行优先铺前面几行，底部一行整体居中放在最后一行，中间的空位用空串占住
      * （画的时候跳过空串，命中落在空位上就近取同行的有效项，见 [nearestFilledIndex]）。
+     * 每项的语义按内容判定（单个拉丁字母进拼音，其余直接上屏），不按它在哪个区域判定。
      */
-    fun t9LongPressBubbleGrid(extras: List<String>, letters: List<String>): T9BubbleGrid {
-        val (columns, rows) = t9LongPressGridShape(extras.size, letters.size)
-        val items = ArrayList<String>(extras.size + letters.size + 4)
-        val kinds = ArrayList<LongPressItemKind>(extras.size + letters.size + 4)
-        for (extra in extras) {
-            items.add(extra)
-            kinds.add(LongPressItemKind.TEXT)
+    fun t9LongPressBubbleGrid(topItems: List<String>, bottomItems: List<String>): T9BubbleGrid {
+        val (columns, rows) = t9LongPressGridShape(topItems.size, bottomItems.size)
+        val items = ArrayList<String>(topItems.size + bottomItems.size + 4)
+        val kinds = ArrayList<LongPressItemKind>(topItems.size + bottomItems.size + 4)
+        for (item in topItems) {
+            items.add(item)
+            kinds.add(t9BubbleItemKind(item))
         }
-        if (letters.isNotEmpty()) {
-            // 字母行单独放最后一行、从第 0 格开始摆；居中靠 [t9LetterRowInfo] 给的半格偏移在绘制时算，
-            // 这行里不塞空串（否则每个字母前都会多出一格）。
+        if (bottomItems.isNotEmpty()) {
+            // 底部一行单独放最后一行、从第 0 格开始摆；居中靠 [t9BottomRowInfo] 给的半格偏移在绘制时算，
+            // 这行里不塞空串（否则每项前都会多出一格）。
             val target = (rows - 1) * columns
             while (items.size < target) {
                 items.add("")
                 kinds.add(LongPressItemKind.TEXT)
             }
-            for (letter in letters) {
-                items.add(letter)
-                kinds.add(LongPressItemKind.LETTER)
+            for (item in bottomItems) {
+                items.add(item)
+                kinds.add(t9BubbleItemKind(item))
             }
         }
-        return T9BubbleGrid(items, kinds, columns, rows)
+        return T9BubbleGrid(items, kinds, columns, rows, bottomCount = bottomItems.size)
     }
 
     /**
-     * 九键字母行的行号和居中偏移（单位：格宽，可以是半格）：字母一共有几个就居几个，
-     * 4 列 3 字母 → 偏移 0.5（不取整，否则看上去偏左）；没有字母时行号 -1、偏移 0。
+     * 九键底部一行的行号和居中偏移（单位是格宽，可以是半格）：底部一共有几个就居几个，
+     * 4 列 3 项 → 偏移 0.5（不取整，否则看上去偏左）；没有底部项时行号 -1、偏移 0。
      */
-    fun t9LetterRowInfo(kinds: List<LongPressItemKind>, columns: Int): Pair<Int, Float> {
-        val letters = kinds.count { it == LongPressItemKind.LETTER }
-        if (letters <= 0) return -1 to 0f
+    fun t9BottomRowInfo(bottomCount: Int, rows: Int, columns: Int): Pair<Int, Float> {
+        if (bottomCount <= 0 || rows <= 0) return -1 to 0f
         val cols = columns.coerceAtLeast(1)
-        val first = kinds.indexOfFirst { it == LongPressItemKind.LETTER }.coerceAtLeast(0)
-        return (first / cols) to (cols - letters) / 2f
+        return (rows - 1) to (cols - bottomCount.coerceAtMost(cols)) / 2f
     }
 
     /**
      * 九键气泡的命中：行按位移算（和 [longPressMenuIndex] 一样），列分两种——
-     * 字母行取「手指 x 离哪个字母中心最近」（字母行是半格居中摆的，按格索引算会和字对不上），
+     * 底部一行取「手指 x 离哪一项中心最近」（底部一行是半格居中摆的，按格索引算会和项对不上），
      * 其他行仍按格算（锚列用按下时的连续列位置 [anchorColumnF]）。
      */
     fun t9LongPressMenuIndex(items: List<String>, dx: Float, dy: Float, anchorColumnF: Float,
-        grid: LongPressMenuGrid, kinds: List<LongPressItemKind>): Int {
+        grid: LongPressMenuGrid, kinds: List<LongPressItemKind>, bottomCount: Int): Int {
         if (items.size <= 1) return 0
         val columns = grid.columns.coerceAtLeast(1)
         val rows = grid.rows.coerceAtLeast(1)
         val row = if (grid.cellHeight > 0f)
             (rows - 1 + (dy / grid.cellHeight).roundToInt()).coerceIn(0, rows - 1)
         else rows - 1
-        val (letterRow, offset) = t9LetterRowInfo(kinds, columns)
-        if (row == letterRow && letterRow >= 0) {
-            val letters = kinds.count { it == LongPressItemKind.LETTER }
-            if (grid.cellWidth <= 0f || letters <= 0) return (letterRow * columns).coerceIn(0, items.size - 1)
+        val (bottomRow, offset) = t9BottomRowInfo(bottomCount, rows, columns)
+        if (row == bottomRow && bottomRow >= 0) {
+            if (grid.cellWidth <= 0f || bottomCount <= 0) return (bottomRow * columns).coerceIn(0, items.size - 1)
             val continuous = anchorColumnF + dx / grid.cellWidth
-            val letter = kotlin.math.round(continuous - offset - 0.5f).toInt().coerceIn(0, letters - 1)
-            return (letterRow * columns + letter).coerceIn(0, items.size - 1)
+            val item = kotlin.math.round(continuous - offset - 0.5f).toInt().coerceIn(0, bottomCount - 1)
+            return (bottomRow * columns + item).coerceIn(0, items.size - 1)
         }
         val column = if (grid.cellWidth > 0f)
             (kotlin.math.floor(anchorColumnF) + (dx / grid.cellWidth).roundToInt()).toInt()
@@ -389,12 +389,17 @@ internal data class LongPressMenuGrid(
  */
 enum class LongPressItemKind { TEXT, LETTER, ACTION }
 
-/** 九键长按气泡的格子：与格子一一对应的 [items]（空位是空串）、每项语义 [kinds]、列数行数。 */
+/** 单个拉丁字母进拼音；汉字、符号、多字符直接上屏。网格、绘制与编辑保存共用这一处判定。 */
+internal fun t9BubbleItemKind(value: String): LongPressItemKind =
+    if (T9LongPressBubble.isSingleLetter(value)) LongPressItemKind.LETTER else LongPressItemKind.TEXT
+
+/** 九键长按气泡的格子：与格子一一对应的 [items]（空位是空串）、每项语义 [kinds]、列数行数、底部一行项数。 */
 internal data class T9BubbleGrid(
     val items: List<String>,
     val kinds: List<LongPressItemKind>,
     val columns: Int,
     val rows: Int,
+    val bottomCount: Int,
 )
 
 /**

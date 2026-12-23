@@ -50,6 +50,8 @@ internal val InputUIState.inputTarget: InputTarget get() = when {
 
 /** 键盘自己的输入框里在光标处插入（有选中就替换）；光标放到插入内容后面。 */
 internal fun EditText.insertAtCursor(value: String) {
+    // 长按编辑框里正显示着还没选词的拼音时，插入的字直接把它顶掉，不把拼音留在正文前面。
+    if (this is com.kingzcheung.xime.ui.keyboard.BubbleEditorField && replaceComposingPreviewWith(value)) return
     val start = selectionStart.coerceAtLeast(0).coerceAtMost(length())
     val end = selectionEnd.coerceAtLeast(start).coerceAtMost(length())
     text?.replace(start, end, value)
@@ -58,6 +60,8 @@ internal fun EditText.insertAtCursor(value: String) {
 
 /** 同上面：有选中就删选中，否则删光标前一个字（整字：表情、国旗、带变体的字不拆成半个）。 */
 internal fun EditText.deleteAtCursor() {
+    // 删到组字拼音上时先把拼音收掉，下一键从干净的光标位置开始。
+    if (this is com.kingzcheung.xime.ui.keyboard.BubbleEditorField && clearComposingPreview()) return
     val content = text ?: return
     val selection = internalBackspaceRange(content, selectionStart, selectionEnd) ?: return
     content.delete(selection.first, selection.last + 1)

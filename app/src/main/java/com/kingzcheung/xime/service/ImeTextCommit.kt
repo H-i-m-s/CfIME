@@ -197,10 +197,17 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
     }
 
     internal fun commitLiteralText(text: String, preserveWidth: Boolean = false, hardware: Boolean = false) {
-        // 长按气泡符号的编辑面板开着：上屏的字进面板的输入框，不落到应用里（长按选出的带声调字母走这条路，
-        // 面板自己按键的那些字符由 keyRouter 直接插进去）。
-        LongPressBubbleEditTextHolder.editText?.let { field ->
-            field.insertAtCursor(text)
+        // 长按气泡符号的编辑面板：登记了面板目标的命令只写回发起时那个字段，目标变了就丢弃，不写新字段也不落宿主。
+        val commandOwner = InputCommandOwner.current.get()
+        val ownerTarget = commandOwner?.panelTarget
+        if (ownerTarget != null) {
+            if (LongPressBubbleEditTextHolder.isCurrent(ownerTarget)) ownerTarget.field?.insertAtCursor(text)
+            return
+        }
+        // 同步回调（没有命令归属）面板开着时进面板输入框，不落到应用里。
+        val panel = LongPressBubbleEditTextHolder.panelTarget()
+        if (panel?.field != null) {
+            if (commandOwner == null) panel.field.insertAtCursor(text)
             return
         }
         val submit = literalSubmission(text, preserveWidth, hardware) ?: return
@@ -229,6 +236,8 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             PairedSymbols.commitFor(literal) else literal to CommitCaret.NONE
         service.voiceRecognitionHandler.abandonPendingOnManualInput()
         val owner = service.uiState.value.inputSessionId
+        // 发起时面板开着：字面结果只写回发起时的那个字段；字段切走/面板关了就直接丢弃，绝不落到宿主。
+        val panelTarget = InputCommandOwner.current.get()?.panelTarget?.takeIf { it.field != null }
         // 「标点上屏首选」（默认关）只管屏幕键盘上的断句标点；实体键盘的逗号句号另有翻页规则，不变。
         // 笔画键盘打着笔画时点符号（主键区的 ，。、左栏）一律先上屏高亮的候选（平常是首选，「下一项」换过就是标亮的那个）：
         // 编码是 h s p n z，原样上屏没有用（11-18 贡献者）。
@@ -245,6 +254,16 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
             com.kingzcheung.xime.settings.SettingsPreferences.isPunctuationCommitsCandidateEnabled(service))
         val submit: suspend () -> Unit = literal@ {
             if (owner != service.uiState.value.inputSessionId) return@literal
+            if (panelTarget != null) {
+                withContext(Dispatchers.Main) {
+                    if (LongPressBubbleEditTextHolder.isCurrent(panelTarget)) {
+                        panelTarget.field?.insertAtCursor(text)
+                    }
+                }
+                return@literal
+            }
+            // 发起时面板没开、执行时面板已开：目标已变，丢弃，不写新字段也不落宿主。
+            if (LongPressBubbleEditTextHolder.editText != null) return@literal
             if (service.keyRouter.usesDirectFieldInput) {
                 // 角标、长按打的数字在手机号、数字、邮箱框里同样给短语。
                 if (hardware) service.keyRouter.commitDirectFieldLiteral(literal) else service.keyRouter.commitDirectFieldTyped(literal)

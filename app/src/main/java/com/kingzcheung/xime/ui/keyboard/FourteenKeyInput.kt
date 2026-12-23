@@ -5,6 +5,27 @@ import kotlin.math.roundToInt
 
 internal val LocalFourteenKeyLayout = staticCompositionLocalOf { false }
 
+/**
+ * 长按这条线用的原布局键：拆开后显示的单个字母映射回原合并键（q/w → qw），
+ * 未拆的合并键、独立单字母和非字母键仍是自己。按原始未拆分的布局行算，不看渲染后的位置。
+ */
+internal fun longPressOriginalKeyMap(rows: List<List<String>>): Map<String, String> {
+    val map = LinkedHashMap<String, String>()
+    for (row in rows) for (cell in row) {
+        if (cell.length == 1 && cell[0].isAsciiLetter()) map.putIfAbsent(cell, cell)
+    }
+    for (row in rows) for (cell in row) {
+        if (cell.length <= 1) continue
+        map[cell] = cell
+        if (cell.all { it.isAsciiLetter() }) {
+            for (c in cell) map[c.toString()] = cell
+        }
+    }
+    return map
+}
+
+private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
+
 internal fun normalizeLetterSwipeDistance(value: Float): Float =
     (((value.takeIf { it.isFinite() } ?: 24f).coerceIn(12f, 72f) / 2f).roundToInt() * 2f)
 

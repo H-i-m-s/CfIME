@@ -140,6 +140,7 @@ import com.kingzcheung.xime.rime.shouldShowInExpanded
 import com.kingzcheung.xime.settings.SchemaConfigHelper
 import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.BubbleEditorField
 import com.kingzcheung.xime.ui.keyboard.KeyboardView
 import com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditorHost
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -207,38 +208,43 @@ object ToolPanelEditTextHolder {
  * 面板关掉就清空（见 [com.kingzcheung.xime.ui.keyboard.LongPressBubbleEditor]）。
  */
 object LongPressBubbleEditTextHolder {
-    @Volatile private var current: android.widget.EditText? = null
+    /** 一次面板目标快照：输入框身份 + 切换代际号。异步结果必须凭它确认没有被切到别的框或关掉。 */
+    data class Target(val field: android.widget.EditText?, val generation: Long)
 
-    /** 面板收掉（输入框被释放）时通知输入法把没打完的组字一起收掉，免得留到应用输入框里。 */
-    @Volatile var onReleased: (() -> Unit)? = null
+    @Volatile private var current: android.widget.EditText? = null
+    @Volatile private var generation: Long = 0L
+
+    /** 面板输入框切换（两个框之间或面板关闭）时通知输入法清掉旧组字、候选、T9 分段和预览。 */
+    @Volatile var onTargetChanged: ((previous: android.widget.EditText?, current: android.widget.EditText?) -> Unit)? = null
 
     var editText: android.widget.EditText?
         get() = current
-        set(value) {
-            val previous = current
-            current = value
-            if (previous != null && value == null) onReleased?.invoke()
-        }
+        set(value) = select(value)
 
-    /**
-     * 面板开着时把按键打进面板的输入框：删一个字符、换行、空格、插入单字符（shift 时大写）。
-     * 返回 true = 这一下已经给面板了，调用方别再进 rime / [com.kingzcheung.xime.ui.keyboard.KeyGestureActions.onTap]；
-     * false = 面板没开或这个键面板不管（照旧往下走）。
-     * 框里已经删到头，删也不报假（否则面板开着时这一下会落到 rime 去改编码）。
-     */
-    fun dispatch(key: String, isShifted: Boolean = false): Boolean {
-        val field = editText ?: return false
-        when (key) {
-            "delete" -> field.deleteAtCursor()
-            "enter" -> field.insertAtCursor("\n")
-            "space" -> field.insertAtCursor(" ")
-            else -> {
-                if (key.length != 1 || key[0].isISOControl()) return false
-                field.insertAtCursor(if (isShifted) key.uppercase() else key)
-            }
+    /** 新的目标快照；桌面没开时 field 为 null，代际号仍会随面板开关变化。 */
+    fun target(): Target = Target(current, generation)
+
+    /** 只在面板开着时返回目标快照，供异步回调判断自己是不是给旧输入框准备的。 */
+    fun panelTarget(): Target? = current?.let { Target(it, generation) }
+
+    fun isCurrent(target: Target): Boolean = current === target.field && generation == target.generation
+
+    /** 统一切换入口：切走或关闭时清旧框/新框临时预览并通知输入法清理。 */
+    fun select(value: android.widget.EditText?) {
+        var previous: android.widget.EditText? = null
+        synchronized(this) {
+            previous = current
+            if (previous === value) return
+            current = value
+            generation += 1
         }
-        return true
+        (previous as? BubbleEditorField)?.clearComposingPreview()
+        (value as? BubbleEditorField)?.clearComposingPreview()
+        onTargetChanged?.invoke(previous, value)
     }
+
+    /** 面板输入框切换/关闭后，旧输入框的按键结果是否已过期。 */
+    fun targetObsolete(target: Target): Boolean = !isCurrent(target)
 }
 
 /**
@@ -8213,7 +8219,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onDestroy() {
         ImeServiceLiveness.alive = false
-        LongPressBubbleEditTextHolder.onReleased = null
+        LongPressBubbleEditTextHolder.onTargetChanged = null
         cancelDirectBootUnlock?.invoke()
         cancelDirectBootUnlock = null
         directBootInputView = null
@@ -9208,13 +9214,19 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             // Queued keyboard commands use submitText(), which requires an existing owner.
             val admission = inputReadiness.ticket() ?: return TextCommitResult.NO_CONNECTION
             val editor = uiState.value.inputSessionId
-            val owner = InputCommandOwner(admission, editor) {
+            val owner = InputCommandOwner(
+                admission = admission,
+                editor = editor,
+                panelTarget = LongPressBubbleEditTextHolder.panelTarget(),
+            ) {
                 if (!inputReadiness.accepts(admission) || uiState.value.inputSessionId != editor)
                     throw kotlinx.coroutines.CancellationException("Expired direct editor action")
             }
             return owner.runInline { commitTextSilently(text, isPaste, isSensitive, caret) }
         }
-        InputCommandOwner.requireOwner().requireCurrent(inputReadiness, uiState.value.inputSessionId)
+        val commandOwner = InputCommandOwner.requireOwner()
+        commandOwner.requireCurrent(inputReadiness, uiState.value.inputSessionId)
+        if (commandOwner.panelTarget != null && !commandOwner.isPanelTargetCurrent()) return TextCommitResult.REJECTED
         // 「我的短语」的换行在短语表里是 U+2028，上屏换回换行；粘贴的原文不动。
         val delivered = if (isPaste) text else com.kingzcheung.xime.settings.PhraseLineBreaks.typed(text)
         // 智能标点（[SmartPunctuation]）：上一次转成半角的标点只管这一次上屏——这段字以汉字开头就改回全角，
@@ -9225,13 +9237,24 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         }
         val target = uiState.value.inputTarget
         if (target.isInternal) {
-            val editor = target.editText() ?: return TextCommitResult.NO_CONNECTION
+            val editor = if (target == InputTarget.LongPressBubble) {
+                val panelTarget = commandOwner.panelTarget ?: throw kotlinx.coroutines.CancellationException(
+                    "Long-press editor input must retain its field target")
+                if (!LongPressBubbleEditTextHolder.isCurrent(panelTarget)) throw kotlinx.coroutines.CancellationException(
+                    "Long-press editor field changed before delivery")
+                panelTarget.field ?: return TextCommitResult.NO_CONNECTION
+            } else target.editText() ?: return TextCommitResult.NO_CONNECTION
             val editable = editor.text ?: return TextCommitResult.NO_CONNECTION
+            val committed = if (isPaste) delivered else withTextLocale(delivered)
+            // 长按编辑框里显示着临时拼音：上屏的字整段换掉它，不把拼音留在正文里。
+            if (editor is com.kingzcheung.xime.ui.keyboard.BubbleEditorField &&
+                editor.replaceComposingPreviewWith(committed, caret.caretBack))
+                return TextCommitResult.ACCEPTED_INTERNAL
             val start = editor.selectionStart.coerceIn(0, editable.length)
             var end = editor.selectionEnd.coerceIn(start, editable.length)
             val overtype = caret.overtype
             if (overtype != null && start == end && editable.startsWith(overtype, end)) end += overtype.length
-            editable.replace(start, end, if (isPaste) delivered else withTextLocale(delivered))
+            editable.replace(start, end, committed)
             editor.setSelection(start + delivered.length - caret.caretBack.coerceIn(0, delivered.length))
             return TextCommitResult.ACCEPTED_INTERNAL
         }

@@ -66,6 +66,8 @@ internal data class KeyGestureActions(
      * 不给（空）时完全走老路：松手一律当 [onLongPressSelect]。
      */
     val longPressItemKinds: List<LongPressItemKind> = emptyList(),
+    /** 九键底部一行的项数（含汉字、符号、多字符）；决定底部居中和命中，不看 LETTER 数。 */
+    val longPressBottomCount: Int = 0,
     /** 气泡的列×行；null = 按项数自动算（九键要列数下限时由按键给，见 [KeyboardKeyMetrics.t9LongPressGridShape]）。 */
     val longPressGridShape: Pair<Int, Int>? = null,
     /** 格宽（像素）；null = 一个键宽。九键按内容实测后给，气泡绘制和拾取用同一份。 */
@@ -304,7 +306,8 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
         var anchorColumnF = 0f
         fun indexInGrid(grid: LongPressMenuGrid, dx: Float, dy: Float): Int =
             if (actions.longPressItemKinds.isNotEmpty())
-                KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid, actions.longPressItemKinds)
+                KeyboardKeyMetrics.t9LongPressMenuIndex(items, dx, dy, anchorColumnF, grid,
+                    actions.longPressItemKinds, actions.longPressBottomCount)
             else KeyboardKeyMetrics.nearestFilledIndex(items,
                 KeyboardKeyMetrics.longPressMenuIndex(dx, dy, anchorColumn, grid, items.size), grid.columns)
         // 长按气泡的预览：格子菜单；格宽是按键给的（九键按内容实测）。
@@ -312,6 +315,7 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
             longPressItems = items, selectedLongPressIndex = index,
             longPressDrawableIds = actions.longPressDrawableIds,
             longPressItemKinds = actions.longPressItemKinds,
+            longPressBottomCount = actions.longPressBottomCount,
             longPressGridShape = actions.longPressGridShape,
             longPressCellWidth = actions.longPressCellWidth)
         // 最近一次手指位置：提前出字、抬手结算、落点统计都要用（上游 11-24 多指顺序）。

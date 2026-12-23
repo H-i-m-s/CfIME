@@ -41,7 +41,7 @@ class FourteenKeyInputTest {
         }
         assertEquals("l", map["l"])
         assertEquals("m", map["m"])
-        assertNull(map["x"])
+        assertNull(map["1"])
         // 同一份布局重复算、或重复传入行，映射都不变。
         assertEquals(map, longPressOriginalKeyMap(rows))
         assertEquals(map, longPressOriginalKeyMap(rows + rows))

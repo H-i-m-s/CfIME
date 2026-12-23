@@ -839,14 +839,14 @@ object KeysConfigHelper {
      * 统一算「这个方案/键盘对应的长按气泡作用域」：普通布局按实际布局 id + 中文/英文槽位，
      * 不要由 UI 和配置层各自拼布局 id。英文槽位用当前选用的字母排列（没选用就是 qwerty）。
      */
-    fun longPressScopeForSchema(schemaId: String, english: Boolean): LongPressBubbleScope.Layout {
+    internal fun longPressScopeForSchema(schemaId: String, english: Boolean): LongPressBubbleScope.Layout {
         val layoutId = if (english) englishLetterLayoutId()
             else InputProfiles.current(schemaId, false).layout.id
         return LongPressBubbleScope.Layout(layoutId, english)
     }
 
     /** 当前活动键盘对应的长按气泡作用域（生成编辑面板请求时捕获，之后不再跟当前方案变）。 */
-    fun currentLongPressScope(english: Boolean): LongPressBubbleScope.Layout =
+    internal fun currentLongPressScope(english: Boolean): LongPressBubbleScope.Layout =
         if (english) currentEnScope else currentZhScope
 
     private fun englishLetterLayoutId(): String =
@@ -947,14 +947,14 @@ object KeysConfigHelper {
     fun actionId(def: GestureDef): String = def.label.ifEmpty { def.value }
 
     /** 这一键长按气泡里现在能选的上屏文本（按先后）；没有长按配置时是空的。 */
-    fun longPressBubbleTexts(scope: LongPressBubbleScope.Layout, key: String): List<String> =
+    internal fun longPressBubbleTexts(scope: LongPressBubbleScope.Layout, key: String): List<String> =
         gesturesForScope(scope)[key]?.longPress?.values.orEmpty()
             .filter { it.action == GestureAction.COMMIT }
             .map { it.label.ifEmpty { it.value } }
             .filter { it.isNotEmpty() }
 
     /** 这一键长按里的动作项（复制、光标这类，action 不是 commit）：气泡里不显示文本，编辑面板只列出来、可删。 */
-    fun longPressBubbleActionItems(scope: LongPressBubbleScope.Layout, key: String): List<GestureDef> =
+    internal fun longPressBubbleActionItems(scope: LongPressBubbleScope.Layout, key: String): List<GestureDef> =
         gesturesForScope(scope)[key]?.longPress?.values.orEmpty().filter { it.action != GestureAction.COMMIT }
 
     /**
@@ -962,7 +962,7 @@ object KeysConfigHelper {
      * [keptActions] 是编辑面板里留下的动作项（null 表示不动它们）：其余的动作项记成删除，下次读配置不再长回来。
      * 作用域在调用时固定传入，不依赖当前活动方案。
      */
-    fun saveLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String,
+    internal fun saveLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String,
         values: List<String>, keptActions: List<GestureDef>? = null) {
         val allActions = longPressBubbleActionItems(scope, key)
         LongPressBubbleSymbols.save(context, scope, key, values)
@@ -975,26 +975,26 @@ object KeysConfigHelper {
     }
 
     /** 删掉这一键的覆盖，回到 xime.yaml 里的值（「默认」）；只动传入的作用域。 */
-    fun resetLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String) {
+    internal fun resetLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String) {
         LongPressBubbleSymbols.remove(context, scope, key)
         loadConfig(context)
     }
 
     /** 删掉这一套作用域（一个布局的一种语言）的全部覆盖（「默认」长按），不碰其他布局。 */
-    fun resetAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout) {
+    internal fun resetAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout) {
         LongPressBubbleSymbols.clear(context, scope)
         loadConfig(context)
     }
 
     /** 把这一键的候选同步到同一布局的另一种语言槽位（中文 ↔ 英文）的同键，不碰其他布局。 */
-    fun saveLongPressBubbleTextsTo(context: Context, scope: LongPressBubbleScope.Layout, key: String,
+    internal fun saveLongPressBubbleTextsTo(context: Context, scope: LongPressBubbleScope.Layout, key: String,
         values: List<String>) {
         LongPressBubbleSymbols.save(context, scope.opposite(), key, values)
         loadConfig(context)
     }
 
     /** 把这一套作用域的全部覆盖同步到同一布局的另一种语言槽位（「同步」长按）；[key]/[values] 是面板里刚改的这一键，先存下来再抄过去。 */
-    fun syncAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout,
+    internal fun syncAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout,
         key: String? = null, values: List<String>? = null) {
         if (key != null && values != null) LongPressBubbleSymbols.save(context, scope, key, values)
         LongPressBubbleSymbols.copyToOpposite(context, scope)

@@ -424,10 +424,9 @@ class BackupManagerTest {
             "keyboard_bottom_diagnostic":{"t":"s","v":"x"},
             "keyboard_bottom_position":{"t":"s","v":"FLUSH"},
             "edge_to_edge_keyboard":{"t":"b","v":false},
-            "keyboard_bottom_row":{"t":"b","v":true},
             "keyboard_height_dp_landscape":{"t":"i","v":376}
         }"""))
-        assertEquals(setOf("keyboard_bottom_row", "keyboard_height_dp_landscape"), stripped.keys().asSequence().toSet())
+        assertEquals(setOf("keyboard_height_dp_landscape"), stripped.keys().asSequence().toSet())
     }
 
     @Test

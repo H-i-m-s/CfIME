@@ -59,15 +59,14 @@
 
 # 键盘主体拆出来的组合函数同样钉住，不让 R8 再内联回父方法。
 # 拆了不钉住等于没拆：第一次拆分后实测，五段里只有留白按钮独立成方法，其余四段全被内联回去。
-# 上游 12-01 又加了下方的按钮排，内容 lambda 到了 261 个寄存器（上一个包 252），
-# 把那一排的外壳挪成单独的宿主函数后还有 257，所以键盘主体和它的 lambda 一并钉住。
+# 上游 12-01 实测内容 lambda 到过 261 个寄存器（上一个包 252），拆出外壳函数后仍有 257，
+# 所以键盘主体和它的 lambda 一并钉住。
 -keepclassmembers,allowobfuscation,allowshrinking class com.kingzcheung.xime.ui.keyboard.KeyboardViewKt {
     *** KeyboardView*(...);
     *** KeyboardBottomLiftStrip(...);
     *** KeyboardQuickSendFormArea(...);
     *** KeyboardToolPanelArea(...);
     *** KeyboardClipboardSearchArea(...);
-    *** KeyboardBottomRowHost*(...);
     *** KeyboardVoiceNoticeLayer*(...);
     *** KeyboardSchemePreparingLayer*(...);
     *** KeyboardDeployOverlay*(...);

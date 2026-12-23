@@ -945,11 +945,6 @@ class PolicyTranslation : public Translation {
     });
     if (chinese != head_.end()) std::rotate(head_.begin(), chinese, chinese + 1);
   }
-  // A word in the user's own dictionary: picked before (user_phrase, or a table word with commits).
-  static bool Learned(const an<Candidate>& c) {
-    const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
-    return p && (p->type() == "user_phrase" || p->entry().commit_count > 0);
-  }
   // Direct dictionary hits bypass sentence rescoring. Only compare the same fully typed reading
   // in the existing menu, moving the native candidate so selection and learning follow it.
   void PreferHomophone(const PhraseContext& context) {
@@ -957,8 +952,15 @@ class PolicyTranslation : public Translation {
     const auto& left = context.left;
     if (left.size() < 2 || left.front() != '\x1e') return;
     const auto first = As<Phrase>(Candidate::GetGenuineCandidate(head_.front()));
-    if (!first || first->type() != "phrase" || As<Sentence>(first) || Learned(head_.front()) ||
-        first->start() != 0 || first->end() != end_ || !first->spelt_in_full()) return;
+    if (!first || As<Sentence>(first)) return;
+    const size_t first_chars = HanCharacters(first->text()).size();
+    const auto first_code = first->code();
+    auto qualifies = [&](const an<Phrase>& p) {
+      return p && (p->type() == "phrase" || p->type() == "user_phrase") && !As<Sentence>(p) &&
+             p->spelt_in_full() && p->start() == 0 && p->end() == end_ && p->is_exact_match() &&
+             p->code() == first_code && HanCharacters(p->text()).size() == first_chars;
+    };
+    if (!first_chars || !qualifies(first)) return;
 
     auto run = left.end();
     for (size_t n = 0; n < 16 && run != left.begin() + 1; ++n) {
@@ -971,53 +973,89 @@ class PolicyTranslation : public Translation {
     vector<int32_t> parts;
     model.Decompose(string(run, left.end()), &parts);
     constexpr auto unseen = T9NgramModel::kUnseen;
+    if (parts.empty()) return;
     const auto prev = parts.back();
     const auto prev2 = parts.size() > 1 ? parts[parts.size() - 2] : run == left.begin() + 1 ? unseen : model.Bos();
-    const auto top = model.Id(first->text());
-    if (prev == unseen || top == unseen) return;
+    if (prev == unseen) return;
 
-    // Backoff alone gives every homophone the same lift, preserving the dictionary order.
-    double split_best = model.LogProb3(prev2, prev, top);
-    const double top_lift = split_best - model.LogProb(unseen, top);
-    double best = 0;
+    // Weights are compared on one scale: a dictionary phrase's weight() is its table weight minus ln 1e8
+    // (Dictionary's kS), and a learned word's weight() is UserDictionary::ApplyEvidence's output, which
+    // learned_evidence.h and ApplyEvidence put on that same dictionary scale (SystemWeight is the table weight
+    // minus ln 1e8; LearnedCodeWeight adds the picks). The schemas that enable this context weight set
+    // t9/learned_evidence_prior, so an absolute dictionary-scale weight difference is meaningful across
+    // dictionary words and user_phrase candidates.
+    //
+    // Unified score for every qualifying whole word (all ln units):
+    //   score = p->weight()                base dictionary-scale weight (learned evidence already included)
+    //         + context.weight * lift(p)    left-context conditional gain, weighted by t9/context_weight
+    // where
+    //   lift(p) = ln P(p | prev2, prev) - ln P(p) = LogProb3(prev2, prev, p) - LogProb(unseen, p)
+    //           = 0 when the word model does not know p's text (no reliable context gain for that candidate).
+    // The earlier version only let a candidate beat the first when both `lift > top_lift` and its context term
+    // covered its whole weight deficit (`gain > 0`), keeping dictionary frequency as the main term even when the
+    // left context strongly favoured another homophone. Both thresholds are gone; every qualifying candidate is
+    // compared on the same score and the best one moves to the front (ties and no gain keep the current order).
+    struct CandidateScore {
+      size_t index;
+      an<Phrase> phrase;
+      int32_t id;
+      double score;
+    };
+    std::vector<CandidateScore> scored;
+    scored.reserve(head_.size());
+    for (size_t i = 0; i < head_.size(); ++i) {
+      const auto p = As<Phrase>(Candidate::GetGenuineCandidate(head_[i]));
+      if (!qualifies(p)) continue;
+      const auto id = model.Id(p->text());
+      const double lift = id == unseen ? 0.0 : model.LogProb3(prev2, prev, id) - model.LogProb(unseen, id);
+      scored.push_back({i, p, id, p->weight() + context.weight * lift});
+    }
+    if (scored.empty()) return;
     size_t winner = 0;
-    // Recover the last complete model token (解 + 封, 不太 + 行). Never peel 解 off 了解.
+    double best_score = scored.front().score;  // the first candidate qualifies, so head_[0] is scored.front()
+    for (size_t i = 1; i < scored.size(); ++i) {
+      if (scored[i].score > best_score) {
+        best_score = scored[i].score;
+        winner = scored[i].index;
+      }
+    }
+
+    // Left-tail compound evidence (kept from the old rule): recover the last complete model token (解 + 封,
+    // 不太 + 行), never peeling 解 off 了解.
     auto last = left.end();
     do {
       utf8::unchecked::prior(last);
     } while (last != run && model.Id(&*last, left.end() - last) != prev);
     const string tail(last, left.end());
-    double joined_best = -std::numeric_limits<double>::infinity();
-    double joined_top = joined_best;
-    size_t joined_winner = 0;
-    for (size_t i = 0; i < std::min<size_t>(16, head_.size()); ++i) {
-      const auto p = As<Phrase>(Candidate::GetGenuineCandidate(head_[i]));
-      if (!p || p->type() != "phrase" || As<Sentence>(p) || Learned(head_[i]) ||
-          p->start() != 0 || p->end() != end_ || !p->is_exact_match() || p->code() != first->code() ||
-          HanCharacters(p->text()).size() != first->code().size()) break;
-      const auto compound = model.Id(tail + p->text());
-      if (compound != unseen) {
-        const double score = model.Start(compound, false);
-        if (!i) joined_top = score;
-        if (score > joined_best) { joined_best = score; joined_winner = i; }
-      }
-      if (i == 0) continue;
-      const auto id = model.Id(p->text());
-      if (id == unseen) continue;
-      const double split = model.LogProb3(prev2, prev, id);
-      split_best = std::max(split_best, split);
-      const double lift = split - model.LogProb(unseen, id);
-      if (lift <= top_lift + 1e-6) continue;
-      const double gain = p->weight() - first->weight() + context.weight * (lift - top_lift);
-      if (gain > best) { best = gain; winner = i; }
+    // The strongest split among every known candidate; head_[0] is in scored when it is known (the first
+    // qualifies check above), and unknown candidates have no reliable split.
+    double split_best = -std::numeric_limits<double>::infinity();
+    for (const auto& s : scored) {
+      if (s.id != unseen) split_best = std::max(split_best, model.LogProb3(prev2, prev, s.id));
     }
-    // Compare against the strongest split (硫 + 磺), not just the first dictionary entry.
-    // Require 20:1 to promote a compound, but keep a leading compound that already beats the split.
-    const double separate = model.Start(prev, false) + split_best;
-    if (joined_best > separate + std::log(20.0))
-      winner = joined_winner;
-    else if (joined_top >= separate)
-      return;
+    if (std::isfinite(split_best)) {
+      double joined_best = -std::numeric_limits<double>::infinity();
+      double joined_top = joined_best;
+      size_t joined_winner = 0;
+      for (const auto& s : scored) {
+        const auto compound = model.Id(tail + s.phrase->text());
+        if (compound == unseen) continue;
+        const double joined = model.Start(compound, false);
+        // joined_top belongs only to the original first candidate (head_[0]); the earlier qualifies(first)
+        // check guarantees it is in scored with index 0, so an absent compound stays -infinity.
+        if (s.index == 0) joined_top = joined;
+        if (joined > joined_best) { joined_best = joined; joined_winner = s.index; }
+      }
+      // Compare against the strongest split (硫 + 磺), not just the first dictionary entry. Require 20:1 to
+      // promote a compound, but keep a leading compound that already beats the split. This compound evidence is
+      // evaluated before the unified score above and takes precedence when it fires; otherwise the unified
+      // score decides.
+      const double separate = model.Start(prev, false) + split_best;
+      if (joined_best > separate + std::log(20.0))
+        winner = joined_winner;
+      else if (joined_top >= separate)
+        winner = 0;
+    }
     if (winner) std::rotate(head_.begin(), head_.begin() + winner, head_.begin() + winner + 1);
   }
   // Pairs the user ranks for himself, whatever was learned (2026-10-31): the plain 那个 comes
@@ -1209,8 +1247,14 @@ class CandidatePolicy : public Filter {
     // finds unlikely. Without the option or the model file every edited reading is offered.
     string model;
     // The full-pinyin scheme remains full pinyin with swapped-key correction switched off.
-    if (engine_->schema()->config()->IsMap("full_pinyin"))
-      engine_->schema()->config()->GetDouble("t9/context_weight", &phrase_context_weight_);
+    // Read t9/context_weight directly: double-pinyin and 14-key schemas configure it too, but have no
+    // full_pinyin map, so gating the read on that map left their word context weight at 0. Only pinyin
+    // schemas (26 keys, double pinyin and 14 keys) set a positive context_weight; a scheme that does not
+    // configure it keeps the 0 default and behaves as before.
+    engine_->schema()->config()->GetDouble("t9/context_weight", &phrase_context_weight_);
+    // t9/left_context (default true): the schema's master switch for left context; the keyboard's
+    // _cyime_left_context_off option turns it off for the session too (checked in Apply below).
+    engine_->schema()->config()->GetBool("t9/left_context", &phrase_left_context_);
     // The pause prism's completions (TailCompletion) are weighed by the model too.
     if ((engine_->schema()->config()->GetDouble("t9/digit_edit_margin", &edit_margin_) || pause_gate_ ||
          !omission_id_.empty() || phrase_context_weight_ > 0) &&
@@ -1328,7 +1372,8 @@ class CandidatePolicy : public Filter {
         return Likely(word->text(), first->text(), kCompletionMargin, pause_letters_ ? pause_sentence_start_ : false);
       };
     PhraseContext context;
-    if (whole && !numeric && phrase_context_weight_ > 0 && edit_model_ && !explicit_aux) {
+    if (whole && !numeric && phrase_context_weight_ > 0 && phrase_left_context_ && edit_model_ && !explicit_aux &&
+        !engine_->context()->get_option("_cyime_left_context_off")) {
       context = {edit_model_.get(), engine_->context()->get_property("cyime_left_context"), phrase_context_weight_};
     }
     context.fuzzy_lead_margin = fuzzy_lead_margin_;
@@ -1364,6 +1409,7 @@ class CandidatePolicy : public Filter {
   string edit_id_, omission_id_;
   std::shared_ptr<const T9NgramModel> edit_model_;
   double phrase_context_weight_ = 0.0;
+  bool phrase_left_context_ = true;
   double edit_margin_ = 0.0;
   // cyime_pause_correction/margin is set: a double pinyin scheme, whose pause readings are gated and sorted by kind.
   bool pause_gate_ = false;

@@ -67,6 +67,11 @@ fun rasterizeTapField(
      * 这里不校验也不使用它，任一个整数都行。
      */
     layoutVersion: Int,
+    /**
+     * 这套几何本身的签名（见 [TapFieldGeometry.geometrySignature]）：和 [layoutVersion] 一样由调用方给，
+     * 原样带进结果，判定时一起比（见 [correctTapByField]）。这里不校验也不使用它。
+     */
+    geometrySignature: String,
     /** 参与计算的键。位置号不重复且非负，宽高必须是有限的正数，见 [requireKeyUsable]。 */
     keys: List<TapFieldKey>,
     /** 键盘区左边界（dp，键盘根坐标）。 */
@@ -157,7 +162,7 @@ fun rasterizeTapField(
             ys[index] = (weightedY / weightSum).coerceIn(-clampY, clampY).toFloat()
         }
     }
-    return TapField(layoutVersion, left, top, spacing, columns, rows, xs, ys)
+    return TapField(layoutVersion, geometrySignature, left, top, spacing, columns, rows, xs, ys)
 }
 
 /**

@@ -32,8 +32,8 @@ const val TAP_FIELD_CENTER_SPACING = 2f
  * 真正在做的事——圆点画在哪儿，用户按在那儿附近才会被算作这颗键。
  *
  * 判定流程本身一点不动：这里只是把 [correctTapByField] 在几何上铺开跑一遍，返回 null（不改判）的点
- * 归给按下的那颗几何最近键，于是场为空、或者场的布局版本对不上时，判定处处不改，区域中心自动退回
- * 纯几何判定的中心。
+ * 归给按下的那颗几何最近键，于是场为空、或者场的布局版本或几何签名对不上时，判定处处不改，区域中心自动退回
+ * 纯几何判定的中心。判定传的几何签名取 [TapFieldGeometry.geometrySignature]（不重新算），与场里带的那份同源。
  *
  * 纯函数：不依赖 Android / Compose，不读盘、不加锁、不起线程，电脑上能直接测。一次调用要把整块
  * 键盘区按 [spacing] 铺满点，每个点再走一遍判定，只在面板的后台协程里跑，不在组合期或按键路径上跑。
@@ -86,6 +86,7 @@ fun tapFieldCenterOffsets(
                 rects = geometry.rects,
                 field = snapshot.field,
                 layoutVersion = snapshot.layoutVersion,
+                geometrySignature = geometry.geometrySignature,
                 band = snapshot.offsets.band,
                 margin = snapshot.offsets.margin,
                 enabled = true,

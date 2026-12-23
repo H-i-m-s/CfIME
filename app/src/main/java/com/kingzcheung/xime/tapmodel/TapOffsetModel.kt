@@ -282,7 +282,7 @@ class TapOffsetModel(
      * 改键宽都会走到这里。
      *
      * 只存下来，不当场重算：场是拿当前统计计算的，等下一次 [flush] 与那一轮的偏移一起发布。
-     * 中间这段旧场还在，但它带着旧的布局版本，判定侧对不上版本就不会用（见 [correctTapByField]）。
+     * 中间这段旧场还在，但它带着旧的布局版本与几何签名，判定侧对不上就不会用（见 [correctTapByField]）。
      * 要让判定立刻按新几何走，紧接着调一次 [rebuildField]。
      */
     fun setGeometry(geometry: TapFieldGeometry) {
@@ -433,6 +433,7 @@ class TapOffsetModel(
     private fun rasterizeField(offsets: TapOffsetSnapshot, geometry: TapFieldGeometry): TapField =
         rasterizeTapField(
             layoutVersion = geometry.layoutVersion,
+            geometrySignature = geometry.geometrySignature,
             keys = geometry.rects.map { (position, rect) ->
                 TapFieldKey(
                     position = position,

@@ -26,6 +26,9 @@ class TapFieldCorrectionTest {
     )
     private val rects = threeRows()
 
+    /** 这张测试几何（[rects]）的签名：光栅化的场与判定默认传的是同一份，保持既有断言语义。 */
+    private val geometrySignature = tapFieldGeometrySignature(rects)
+
     /** 这颗字母在这套排法里的位置号：判定与几何都按号说话，写字母只是为了看得懂。 */
     private fun p(letter: Char): Int = positions.getValue(letter)
 
@@ -38,8 +41,10 @@ class TapFieldCorrectionTest {
         shiftX: Float,
         shiftY: Float = 0f,
         layoutVersion: Int = LAYOUT_VERSION,
+        geometrySignature: String = this.geometrySignature,
     ): TapField = rasterizeTapField(
         layoutVersion = layoutVersion,
+        geometrySignature = geometrySignature,
         keys = rects.map { (position, rect) ->
             TapFieldKey(
                 position = position,
@@ -71,7 +76,8 @@ class TapFieldCorrectionTest {
         margin: Float = MARGIN,
         enabled: Boolean = true,
         rects: Map<Int, LetterKeyRect> = this.rects,
-    ): Int? = correctTapByField(position, x, y, rects, field, layoutVersion, band, margin, enabled)
+        geometrySignature: String = this.geometrySignature,
+    ): Int? = correctTapByField(position, x, y, rects, field, layoutVersion, geometrySignature, band, margin, enabled)
 
     /**
      * 规整的三排：26 颗键同宽同高、横竖都贴边，排法与 26 键拼音一致（10 / 9 / 7），按位置号作键。

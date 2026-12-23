@@ -52,6 +52,7 @@ class TapFieldCenterTest {
     /** 与模型同一套口径的光栅化：格距 4、幂次 8，键的位置号直接取 0..14。 */
     private fun fieldFor(offsets: TapOffsetSnapshot): TapField = rasterizeTapField(
         layoutVersion = LAYOUT_VERSION,
+        geometrySignature = geometry.geometrySignature,
         keys = rects.map { (position, rect) ->
             TapFieldKey(
                 position = position,

@@ -3855,9 +3855,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     else liveCustomStyle.requiredStickerTopOverhangDp()
                 // 屏幕键盘的顶部提示条改画在卡片上沿之外的透明带里（见 KeyboardTopNotice）：带子临时加高到提示需要的高度，
                 // 同时把这段高度算进探出带（activeStickerOverhangDp），报给应用的键盘顶线仍是卡片顶边，不引起布局跳动。
-                val topNoticeOverhangDp = if (keyboardTopNoticeBandNeeded.value &&
-                    !state.showKeyboardResize && !state.isCompact && !state.voiceCollapsed &&
-                    !handwritingExpanded && !settingsPreviewEditor && !state.isFloatingVoicePad)
+                val topNoticeOverhangAllowed = !state.showKeyboardResize && !state.isCompact && !state.voiceCollapsed &&
+                    !handwritingExpanded && !settingsPreviewEditor && !state.isFloatingVoicePad
+                val topNoticeOverhangDp = if (keyboardTopNoticeBandNeeded.value && topNoticeOverhangAllowed)
                     com.kingzcheung.xime.ui.keyboard.KEYBOARD_TOP_NOTICE_BAND_DP else 0
                 val rawStickerOverhangDp = maxOf(stickerOverhangDp, topNoticeOverhangDp)
                 val dockedStickerOverhangDp = if (state.isFloatingMode) 0 else rawStickerOverhangDp
@@ -4737,6 +4737,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 previewLetterLayout = sampleLayout != null,
                                 // 贴纸顶部探出（Cj 3929）：悬浮/调节/预览时容器的超界高度已经是 0。
                                 topOverhangDp = rawStickerOverhangDp,
+                                topNoticeOverhangAllowed = topNoticeOverhangAllowed,
                                 onTopNoticeBandNeeded = { wanted ->
                                     if (keyboardTopNoticeBandNeeded.value != wanted) keyboardTopNoticeBandNeeded.value = wanted
                                     if (!wanted) updateKeyboardTopNoticeBounds(null)

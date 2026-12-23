@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,7 +41,6 @@ import com.kingzcheung.xime.keyboard.ToolbarAction
 import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.keyboard.ToolbarButtonItem
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -67,6 +63,7 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     var dragBounds by mutableStateOf(Rect.Zero)
         private set
     var saveBounds by mutableStateOf(Rect.Zero)
+    var editBounds by mutableStateOf(Rect.Zero)
     var dragFromToolbar by mutableStateOf(false)
         private set
     private var grabOffset = Offset.Zero
@@ -85,6 +82,10 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     var rootCoordinates: LayoutCoordinates? = null
     var toolbarArea = Rect.Zero
     var menuArea = Rect.Zero
+    /** 长按成功抓起图标/卡片时回调（用于触发触觉反馈）。 */
+    var onDragStartHaptic: (() -> Unit)? = null
+    /** 拖动中在工具栏图标形态与菜单卡片形态之间切换时回调（经滞回防抖后仅真实切换触发一次）。 */
+    var onMorphHaptic: (() -> Unit)? = null
 
     fun start(saved: QuickActionLayout, visibleToolbar: List<String>, visibleMenu: List<String>,
         available: List<String> = emptyList()) {
@@ -129,23 +130,56 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     }
     fun register(id: String, rect: Rect) {
         bounds[id] = rect
-        if (id in toolbar) toolbarSize = rect.size else if (id in menu) menuSize = rect.size
+        if (rect.width > 0f && rect.height > 0f) {
+            if (id in toolbar) {
+                val minValid = if (toolbarArea.height > 0f) toolbarArea.height * 0.4f else 0f
+                if (rect.width >= minValid && rect.height >= minValid) toolbarSize = rect.size
+            } else if (id in menu) {
+                menuSize = rect.size
+            }
+        }
     }
     fun registerMenuSize(rect: Rect) { if (rect.width > 0 && rect.height > 0) menuSize = rect.size }
     fun register(id: String, layout: LayoutCoordinates, owner: Any) {
-        register(id, layout.boundsInRoot()); coordinates[id] = layout; owners[id] = owner
+        val rect = layout.boundsInRoot()
+        bounds[id] = rect
+        // 使用未裁剪的 layout.size 记录槽位尺寸，防止横滑/重排边缘的 0 宽或极窄裁剪矩形污染 toolbarSize 导致悬浮图标消失。
+        val measuredW = layout.size.width.toFloat()
+        val measuredH = layout.size.height.toFloat()
+        if (measuredW > 0f && measuredH > 0f) {
+            val measured = androidx.compose.ui.geometry.Size(measuredW, measuredH)
+            if (id in toolbar) {
+                val minValid = if (toolbarArea.height > 0f) toolbarArea.height * 0.4f else 0f
+                if (measuredW >= minValid && measuredH >= minValid) toolbarSize = measured
+            } else if (id in menu) {
+                menuSize = measured
+            }
+        }
+        coordinates[id] = layout; owners[id] = owner
         val root = rootCoordinates?.takeIf { it.isAttached } ?: return
         val target = root.localPositionOf(layout, Offset.Zero)
         val motion = motionFor(id)
         val previous = motion.position
         if (previous != null && previous != target && motion.revision != orderRevision &&
             dragging != null && id != dragging && motionScope != null) {
-            val from = previous + motion.offset.value - target
+            val from = previous + motion.offset - target
+            // 同步写入起始偏移，避免 Animatable.snapTo 等待 MutatorMutex 在快速来回拖动时闪出一帧原位残影。
             motion.job?.cancel()
-            motion.job = motionScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                motion.offset.snapTo(from)
-                motion.offset.animateTo(Offset.Zero, tween(220, easing = FastOutSlowInEasing))
+            motion.offset = from
+            motion.job = motionScope.launch {
+                val startNanos = withFrameNanos { it }
+                val durationNanos = 180_000_000L
+                while (true) {
+                    val now = withFrameNanos { it }
+                    val t = ((now - startNanos).toFloat() / durationNanos).coerceIn(0f, 1f)
+                    val eased = FastOutSlowInEasing.transform(t)
+                    motion.offset = from * (1f - eased)
+                    if (t >= 1f) break
+                }
             }
+        } else if (previous == target && motion.job?.isActive == true) {
+            motion.job?.cancel()
+            motion.offset = Offset.Zero
         }
         motion.position = target
         motion.revision = orderRevision
@@ -167,10 +201,17 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
             dragBounds = if (root != null && item != null) root.localBoundingBoxOf(item, clipBounds = false) else entry.value
             grabOffset = toLocal(point) - dragBounds.topLeft
             if (dragFromToolbar) {
-                val side = minOf(dragBounds.width, dragBounds.height)
-                grabOffset = Offset(grabOffset.x * side / dragBounds.width, grabOffset.y * side / dragBounds.height)
+                val fallbackSide = toolbarArea.height.takeIf { it > 0f } ?: 36f
+                val side = minOf(dragBounds.width, dragBounds.height).takeIf { it > 0f } ?: fallbackSide
+                val safeW = dragBounds.width.coerceAtLeast(1f)
+                val safeH = dragBounds.height.coerceAtLeast(1f)
+                grabOffset = Offset(
+                    (grabOffset.x * side / safeW).coerceIn(0f, side),
+                    (grabOffset.y * side / safeH).coerceIn(0f, side),
+                )
                 dragBounds = Rect(Offset.Zero, androidx.compose.ui.geometry.Size(side, side))
             }
+            onDragStartHaptic?.invoke()
         }
     }
     fun move(point: Offset) { pointer = point; reorderAt(point) }
@@ -195,25 +236,74 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     }
     private fun reorderAt(point: Offset) {
         val source = dragging ?: return
-        val target = bounds.entries.firstOrNull { it.value.contains(point) }?.key
-            ?: bounds.entries.filter { (_, rect) -> rect.inflate(minOf(rect.width, rect.height) * .3f).contains(point) }
+        val hasToolbarArea = toolbarArea.width > 0f && toolbarArea.height > 0f
+        val hasMenuArea = menuArea.width > 0f && menuArea.height > 0f
+        val insideAnyArea = (hasToolbarArea && toolbarArea.contains(point)) || (hasMenuArea && menuArea.contains(point))
+
+        // 先按工具栏与卡片区的垂直分界线 + 滞回死区决定当前应属形态，避免边界处膨胀盒重叠与布局重排造成连续快速形态震荡。
+        val inToolbar = if (hasToolbarArea && hasMenuArea) {
+            val seamY = (toolbarArea.bottom + menuArea.top) / 2f
+            val hysteresis = (toolbarArea.height * 0.25f).coerceIn(12f, 36f)
+            when {
+                dragFromToolbar -> point.y <= seamY + hysteresis
+                else -> point.y < seamY - hysteresis
+            }
+        } else if (hasToolbarArea) {
+            toolbarArea.contains(point)
+        } else if (hasMenuArea) {
+            menuArea.contains(point)
+        } else {
+            val anyTarget = bounds.entries.firstOrNull { it.value.contains(point) }?.key
+            if (anyTarget != null) anyTarget in toolbar else dragFromToolbar
+        }
+
+        // 只在当前所属分区内匹配目标槽位，防止跨区膨胀盒在接缝处互抢命中。
+        val sectionIds = if (inToolbar) toolbar else menu
+        val sectionEntries = bounds.entries.filter { (id, rect) ->
+            id in sectionIds && rect.width > 0f && rect.height > 0f
+        }
+        val target = sectionEntries.firstOrNull { it.value.contains(point) }?.key
+            ?: sectionEntries.filter { (_, rect) -> rect.inflate(minOf(rect.width, rect.height) * .3f).contains(point) }
                 .minByOrNull { (_, rect) -> (rect.center - point).getDistanceSquared() }?.key
-        if (target == source) { lastHover = null; return }
-        if (target != null || toolbarArea.contains(point) || menuArea.contains(point)) {
-            val inToolbar = if (target != null) target in toolbar else toolbarArea.contains(point)
+
+        if (target != null || insideAnyArea) {
             if (dragFromToolbar != inToolbar) {
                 val size = if (inToolbar) {
-                    val raw = toolbarSize.takeIf { it.width > 0f } ?: androidx.compose.ui.geometry.Size(toolbarArea.height, toolbarArea.height)
-                    val side = minOf(raw.width, raw.height)
+                    val fallbackSide = toolbarArea.height.takeIf { it > 0f } ?: 36f
+                    val raw = toolbarSize.takeIf { it.width > 0f && it.height > 0f }
+                        ?: androidx.compose.ui.geometry.Size(fallbackSide, fallbackSide)
+                    val side = minOf(raw.width, raw.height).takeIf { it > 0f } ?: fallbackSide
                     androidx.compose.ui.geometry.Size(side, side)
                 } else {
-                    menuSize.takeIf { it.width > 0f } ?: androidx.compose.ui.geometry.Size(menuArea.width / 4f, menuArea.height / 2f)
+                    val fallbackW = (menuArea.width / 4f).takeIf { it > 0f } ?: 64f
+                    val fallbackH = (menuArea.height / 2f).takeIf { it > 0f } ?: 44f
+                    menuSize.takeIf { it.width > 0f && it.height > 0f }
+                        ?: androidx.compose.ui.geometry.Size(fallbackW, fallbackH)
                 }
                 if (size.width > 0f && size.height > 0f) {
                     dragBounds = Rect(Offset.Zero, size)
                     grabOffset = Offset(size.width / 2f, size.height / 2f)
                 }
                 dragFromToolbar = inToolbar
+                onMorphHaptic?.invoke()
+            }
+            if (target == source && (source in toolbar) == inToolbar) { lastHover = null; return }
+            // 工具栏内横向换序：按排序后的槽位中心 X 直接算目标下标，避免快速来回拖动命中尚未重排的旧 bounds[id] 造成原位残影闪动。
+            if (inToolbar && source in toolbar) {
+                val centers = toolbar.mapNotNull { bounds[it]?.takeIf { r -> r.width > 0f }?.center?.x }.sorted()
+                if (centers.size == toolbar.size) {
+                    val from = toolbar.indexOf(source)
+                    val to = centers.indices.minByOrNull { kotlin.math.abs(centers[it] - point.x) } ?: from
+                    if (from >= 0 && to >= 0 && from != to) {
+                        val bar = toolbar.toMutableList().apply { add(to, removeAt(from)) }
+                        if (toolbar != bar) {
+                            orderRevision++
+                            toolbar = bar
+                        }
+                    }
+                    lastHover = null
+                    return
+                }
             }
             // A blank area can accept an item from the other section, but hovering over
             // whitespace in its current section must not repeatedly jump it to the end.
@@ -237,7 +327,7 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
 }
 
 internal class QuickActionMotion {
-    val offset = Animatable(Offset.Zero, Offset.VectorConverter)
+    var offset by mutableStateOf(Offset.Zero)
     var position: Offset? = null
     var revision = 0
     var job: Job? = null
@@ -259,13 +349,20 @@ internal fun Modifier.inlineQuickActionMotion(id: String): Modifier {
     if (!editor.active) return this
     val motion = remember(editor, id) { editor.motionFor(id) }
     return graphicsLayer {
-        translationX = motion.offset.value.x
-        translationY = motion.offset.value.y
+        translationX = motion.offset.x
+        translationY = motion.offset.y
     }
 }
 
-internal fun Modifier.inlineQuickActionGestures(editor: InlineQuickActionEditor): Modifier =
-    onGloballyPositioned { editor.rootCoordinates = it }
+@Composable
+internal fun Modifier.inlineQuickActionGestures(editor: InlineQuickActionEditor, onHapticFeedback: (() -> Unit)?): Modifier {
+    SideEffect {
+        // 抓起和形态翻转都走键盘统一的触觉入口（KeyboardView 的 onHapticFeedback → 服务层 FeedbackManager）：
+        // 它按用户的「声音振动」/触觉反馈模式决定振不振，各厂商机型也走同一套通道。
+        editor.onDragStartHaptic = { onHapticFeedback?.invoke() }
+        editor.onMorphHaptic = { onHapticFeedback?.invoke() }
+    }
+    return onGloballyPositioned { editor.rootCoordinates = it }
         .pointerInput(editor.active) {
             if (editor.active) {
                 var point = Offset.Zero
@@ -277,6 +374,28 @@ internal fun Modifier.inlineQuickActionGestures(editor: InlineQuickActionEditor)
                 )
             }
         }
+}
+
+@Composable
+private fun BoxScope.QuickActionHintPill(
+    text: String,
+    anchorBounds: Rect,
+    tag: String,
+    editor: InlineQuickActionEditor,
+    textColor: Color,
+) {
+    val density = LocalDensity.current
+    val anchor = editor.toLocal(anchorBounds.bottomRight)
+    val rootWidth = editor.rootCoordinates?.size?.width ?: 0
+    Text(text, color = if (textColor.luminance() > .5f) Color.Black else Color.White,
+        fontSize = 12.sp, modifier = Modifier
+            .align(AbsoluteAlignment.TopRight)
+            .absoluteOffset { IntOffset((anchor.x - rootWidth).roundToInt().coerceAtMost(-4),
+                (anchor.y + with(density) { 4.dp.toPx() }).roundToInt()) }
+            .zIndex(20f).shadow(4.dp, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(8.dp)).background(textColor.copy(alpha = .95f))
+            .padding(horizontal = 10.dp, vertical = 5.dp).testTag(tag))
+}
 
 /** A single overlay follows the pointer across the toolbar, pager and their clipping boundaries. */
 @Composable
@@ -287,19 +406,20 @@ internal fun BoxScope.InlineQuickActionOverlay(
     keyColor: Color,
     textColor: Color,
     accentColor: Color,
+    showEditHint: Boolean = false,
 ) {
     val density = LocalDensity.current
-    if (editor.active && showSaveHint && editor.saveBounds != Rect.Zero && editor.dragging == null) {
-        val anchor = editor.toLocal(editor.saveBounds.bottomRight)
-        val rootWidth = editor.rootCoordinates?.size?.width ?: 0
-        Text("点此保存", color = if (textColor.luminance() > .5f) Color.Black else Color.White,
-            fontSize = 12.sp, modifier = Modifier
-                .align(AbsoluteAlignment.TopRight)
-                .absoluteOffset { IntOffset((anchor.x - rootWidth).roundToInt().coerceAtMost(-4),
-                    (anchor.y + with(density) { 4.dp.toPx() }).roundToInt()) }
-                .zIndex(20f).shadow(4.dp, RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp)).background(textColor.copy(alpha = .95f))
-                .padding(horizontal = 10.dp, vertical = 5.dp).testTag("quick-actions-save-hint"))
+    val hint = when {
+        editor.active && showSaveHint && editor.dragging == null -> {
+            val anchor = editor.saveBounds.takeUnless { it == Rect.Zero } ?: editor.editBounds
+            if (anchor != Rect.Zero) Triple("点此保存", anchor, "quick-actions-save-hint") else null
+        }
+        !editor.active && showEditHint && editor.editBounds != Rect.Zero ->
+            Triple("点此编辑", editor.editBounds, "quick-actions-edit-hint")
+        else -> null
+    }
+    if (hint != null) {
+        QuickActionHintPill(hint.first, hint.second, hint.third, editor, textColor)
     }
     val id = editor.dragging ?: return
     val action = actions.firstOrNull { it.item.id == id } ?: return

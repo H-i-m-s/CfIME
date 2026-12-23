@@ -6248,6 +6248,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!sameField) {
             keyboardViewModel.closeEmojiSearch()
             keyboardViewModel.forgetExpressionPanel()
+            // 拆字也属于那一个输入框：换了输入框就退出，新的一处从用户原来的键盘开始。
+            keyRouter.radicalLookup.exit()
         }
         // 换了输入框：上一处刚上屏的词不再跟着退格减学习。
         if (!sameField) rimeEngine.rejectedCommit.clear()
@@ -7196,6 +7198,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             super.onFinishInput()
             return
         }
+        // 焦点离开输入框：拆字是这次输入会话的临时状态，随会话一起结束。
+        keyRouter.radicalLookup.exit()
         // 在清拼音之前记下：宿主换了个框接着用这段字时，新框开始输入时接回来（InlineHandoff）。
         captureInlineHandoff()
         clipboardBarObserver.stop()
@@ -7267,6 +7271,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             super.onFinishInputView(finishingInput)
             return
         }
+        // 拆字是这次输入会话的临时状态：收起就还回用户原来的键盘，下面记下的键盘样子也得是还原后的。
+        keyRouter.radicalLookup.exit()
         penInputViewActive = false
         // 先记下停在哪页，后面关工具页、复位键盘都在这之后。
         if (imeWindowShown) {
@@ -7389,6 +7395,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             imeWindowShown = false
             return
         }
+        // 返回手势藏窗口时 onFinishInputView 不一定走：拆字在这里也还回用户原来的键盘，再记键盘样子。
+        keyRouter.radicalLookup.exit()
         if (imeWindowShown) {
             keepKeyboardStateOnHide()
             leaveKeyboardPage()

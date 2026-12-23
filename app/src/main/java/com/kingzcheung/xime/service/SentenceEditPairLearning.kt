@@ -14,6 +14,9 @@ import kotlin.math.ln
  * 2. 取消组合、清空或切换输入会话时调用 [discardSession] / [discardAll]，不留下任何学习残留。
  * 3. 仅在非无痕、非隐私场景下真正上屏且上屏文本包含对应上下文与改后词时（[onCommitted]），
  *    才触发延后的联想反馈并原子落盘到 `<rimeUserDir>/cyime_context_pairs.tsv`，供 C++ 重排层消费。
+ * 4. 选择证据（`full:sel` / `dp:sel`）有两个来源：候选栏点了非首选词，或在中文联想里点了联想词。
+ *    两者都只在内存里等（[Store.recordSelection]），随这次上屏由 [Store.takeConfirmedSelections] 确认落盘；
+ *    上屏没被接受时由调用方按会话撤回（[Store.discardPendingSelections]）。
  */
 internal object SentenceEditPairLearning {
 
@@ -56,8 +59,8 @@ internal object SentenceEditPairLearning {
     )
 
     /**
-     * 一条待确认的选择证据：用户没选首选词，而选了这个词；上文是上屏前光标前的字。
-     * 只在内存里等，确认上屏时才与改字一起写入同一个文件（见 [Store.takeConfirmedSelections]）。
+     * 一条待确认的选择证据：用户在候选栏没选首选词而选了这个词，或在中文联想里点了这个词；
+     * 上文是上屏前光标前的字。只在内存里等，确认上屏时才与改字一起写入同一个文件（见 [Store.takeConfirmedSelections]）。
      */
     internal data class PendingSelection(
         val schemaGroup: String,
@@ -121,8 +124,8 @@ internal object SentenceEditPairLearning {
         private val pendingSelectionsBySession = LinkedHashMap<Long, MutableList<PendingSelection>>()
 
         /**
-         * 记一条选择证据（点了第 2 位及以后的词）：只进内存，不碰磁盘。是否可记由调用方把关（候选位置、
-         * 中文、2 到 4 个汉字、非无痕/内部输入框/密码框）；这里只挡会写出无用行的基本情形。
+         * 记一条选择证据（候选栏点了第 2 位及以后，或在中文联想里点了联想词）：只进内存，不碰磁盘。
+         * 是否可记由调用方把关（候选位置、中文、2 到 4 个汉字、非无痕/内部输入框/密码框）；这里只挡会写出无用行的基本情形。
          */
         fun recordSelection(
             sessionId: Long,
@@ -246,6 +249,16 @@ internal object SentenceEditPairLearning {
         fun discardSession(sessionId: Long) {
             synchronized(lock) {
                 pendingBySession.remove(sessionId)
+                pendingSelectionsBySession.remove(sessionId)
+            }
+        }
+
+        /**
+         * 撤掉该会话还没确认的选择证据（例如点了联想词但宿主没收下这次上屏，避免被下一次提交误认）；
+         * 同会话的改字待确认项和其他会话都不动。
+         */
+        fun discardPendingSelections(sessionId: Long) {
+            synchronized(lock) {
                 pendingSelectionsBySession.remove(sessionId)
             }
         }
@@ -622,7 +635,13 @@ internal object SentenceEditPairLearning {
 
     fun discardAll() = defaultStore.discardAll()
 
-    /** 记一条「选了非首选词」的待确认证据：只进内存，随这次上屏的确认一起落盘。 */
+    /** 撤掉刚记下、还没确认的选择证据（候选栏点选与中文联想点选共用）；改字待确认项不动。 */
+    fun discardPendingSelections(sessionId: Long) = defaultStore.discardPendingSelections(sessionId)
+
+    /**
+     * 记一条待确认的选择证据：候选栏选了非首选词，或中文联想里点了联想词，都走这里；
+     * 只进内存，随这次上屏的确认一起落盘。
+     */
     fun recordSelection(
         sessionId: Long,
         schemaGroup: String,

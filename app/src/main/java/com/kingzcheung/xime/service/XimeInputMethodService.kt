@@ -9303,7 +9303,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     committedText = delivered,
                     incognito = incognito,
                 )
-                // 「选了非首选词」的选择证据：点击时只记在内存里，这里与改字同时机确认、同一条落盘路。
+                // 选择证据（候选栏点选与中文联想点选两个来源）：点击时只记在内存里，这里与改字同时机确认、同一条落盘路。
                 val confirmedSelections = SentenceEditPairLearning.takeConfirmedSelections(
                     sessionId = commitSessionId,
                     committedText = delivered,

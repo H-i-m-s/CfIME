@@ -3651,6 +3651,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val leftCtxBeforeAssoc = service.predictionManager.lastCommittedText
         val shownAssocSnapshot = state.associationCandidates
         val pickedAssocWord = associationWordAt(state, index)
+        val assocSessionId = service.uiState.value.inputSessionId
         val isChineseAssocPick = !service.uiState.value.isAsciiMode && state.pendingEnglishText.isEmpty() &&
             !emailSuffix && !state.isDigitPhraseList
         val picked = associationWordAt(state, index)
@@ -3661,6 +3662,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val caret = if (!autoSpace && !nextWordPick && picked != null &&
             selectedEnglishCompletion.accepts(prefix, picked, spellingSuggestions) && canSuggestEnglishNextWord(afterPick = true))
             SelectedEnglishCompletion.caret(service.currentInputConnection) else null
+        // 选择证据必须赶在这次上屏前记下：commitTextSilently 里 takeConfirmedSelections 会同时取走待确认选择证据。
+        val selectionRecorded = recordAssociationSelectionEvidence(
+            sessionId = assocSessionId,
+            leftCtxBeforeAssoc = leftCtxBeforeAssoc,
+            pickedWord = pickedAssocWord,
+            shownWords = shownAssocSnapshot,
+            isChineseAssocPick = isChineseAssocPick,
+            isDeletionRecovery = state.isDeletionRecovery,
+        )
         val accepted = commitAssociationSelection(state, index,
             commit = { text ->
                 service.commitTextAndPredict(if (nextWordPick && autoSpace) "$text " else text, isPaste = false,
@@ -3672,7 +3682,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 else service.currentInputConnection?.commitEnglishCompletion(prefix, completion) == true
             },
             suffix = if (autoSpace) " " else "")
-        if (!accepted) return false
+        if (!accepted) {
+            // 这次上屏没被接受，撤回刚加的待确认选择证据，避免被下一次提交误确认。
+            if (selectionRecorded) SentenceEditPairLearning.discardPendingSelections(assocSessionId)
+            return false
+        }
         if (isChineseAssocPick && !pickedAssocWord.isNullOrEmpty()) {
             service.predictionManager.recordPickedChineseAssociation(
                 service.uiState.value.inputSessionId, leftCtxBeforeAssoc, pickedAssocWord, shownAssocSnapshot
@@ -4139,7 +4153,48 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 用户选了非首选词：记一条选择证据，供以后的候选排序学「这个上文下他更常选哪个词」。
+     * 中文联想点选：把点中的联想词也记一条上下文选择证据，与 [recordCandidateSelectionEvidence] 写同一份 `:sel` 数据，
+     * 让整词候选能学到「这个上文下我在联想里点过哪个词」。
+     *
+     * 全满足才记：中文联想点选且不是删字恢复、点中的词是 2 到 4 个纯汉字、展示过的联想里另有一个不同的 2 到 4 个纯汉字
+     * 作对照词（取最靠前的）、上屏前有汉字上文；无痕、密码框、键盘内部输入框不记。
+     * 返回是否记下，供上屏未被接受时撤回。
+     */
+    private fun recordAssociationSelectionEvidence(
+        sessionId: Long,
+        leftCtxBeforeAssoc: String,
+        pickedWord: String?,
+        shownWords: List<String>,
+        isChineseAssocPick: Boolean,
+        isDeletionRecovery: Boolean,
+    ): Boolean {
+        if (!isChineseAssocPick || isDeletionRecovery) return false
+        if (!SettingsPreferences.isCandidateSelectionBiasEnabled(service)) return false
+        if (!service.isChineseMode) return false
+        if (com.kingzcheung.xime.settings.IncognitoState.active || service.isSecretEditor()) return false
+        if (service.uiState.value.inputTarget.isInternal) return false
+        val chosenWord = pickedWord ?: return false
+        val wordRange = SentenceEditPairLearning.MIN_SELECTION_WORD_CHARS..SentenceEditPairLearning.MAX_WORD_CHARS
+        if (SentenceEditPairLearning.countHanIfPureHan(chosenWord) !in wordRange) return false
+        val firstWord = shownWords.firstOrNull {
+            it != chosenWord && SentenceEditPairLearning.countHanIfPureHan(it) in wordRange
+        } ?: return false
+        val leftCtx = SentenceEditPairLearning.trailingHan(leftCtxBeforeAssoc, SentenceEditPairLearning.MAX_CONTEXT_CHARS)
+        if (leftCtx.isEmpty()) return false
+        SentenceEditPairLearning.recordSelection(
+            sessionId = sessionId,
+            schemaGroup = SentenceEditPairLearning.selectionGroupFor(
+                SentenceEditPairLearning.schemaGroupFor(service.uiState.value.currentSchemaId, currentGlideLearningKey())),
+            leftCtx = leftCtx,
+            firstWord = firstWord,
+            chosenWord = chosenWord,
+        )
+        return true
+    }
+
+    /**
+     * 候选栏点选：用户选了非首选词，记一条选择证据，供以后的候选排序学「这个上文下他更常选哪个词」。
+     * 中文联想点选是选择证据的另一个来源，走 [recordAssociationSelectionEvidence]，写同一条 `:sel` 数据。
      *
      * 全满足才记：点了第 2 位及以后、中文输入、首选词与选中词都是 2 到 4 个汉字且不同、上屏前有汉字上文；
      * 无痕、键盘自己的输入框、密码框不记。只进内存，不碰磁盘（落盘跟改字同一节奏，见 commitTextSilently）。
@@ -4348,7 +4403,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
-            // 选择证据：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
+            // 选择证据（候选栏点选来源；中文联想点选在 selectAssociation 里记同一份）：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
             // 这次上屏真的把词交上去时，由提交那条路和改字一起确认落盘。
             recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty(), isT9)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(

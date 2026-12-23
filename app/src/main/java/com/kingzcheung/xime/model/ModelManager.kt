@@ -34,7 +34,7 @@ object ModelManager {
             if (installed != null && !ModelAutoUpdater.isNewer(model, target, installed)) return@withLock
             val root = ModelStorage.getModelsRoot(context).apply { mkdirs() }
             val staging = File(root, ".bundle-$id-${java.util.UUID.randomUUID()}").apply { mkdirs() }
-            _downloadStates.update { it + (id to ModelDownloadState.Downloading(0f, 0, -1)) }
+            _downloadStates.update { it + (id to ModelDownloadState.Downloading(0f, 0, -1, target.version)) }
             try {
                 val files = entry.getJSONArray("files")
                 check((0 until files.length()).map { files.getJSONObject(it).getString("name") }.toSet() == target.files.map { it.name }.toSet())
@@ -54,7 +54,7 @@ object ModelManager {
                 _downloadStates.update { it + (id to ModelDownloadState.Complete) }
                 notifyInstalledModelsChanged()
             } catch (error: Exception) {
-                _downloadStates.update { it + (id to ModelDownloadState.Error(error.message ?: "内置模型准备失败")) }
+                _downloadStates.update { it + (id to ModelDownloadState.Error(error.message ?: "内置模型准备失败", target.version)) }
                 throw error
             } finally { if (staging.exists()) staging.deleteRecursively() }
         }
@@ -230,7 +230,7 @@ object ModelManager {
             return true
         }
         return try {
-            onProgress(ModelDownloadState.Downloading(0f, 0, -1))
+            onProgress(ModelDownloadState.Downloading(0f, 0, -1, target.version))
             source()
             _downloadStates.update { it + (model.id to ModelDownloadState.Complete) }
             onProgress(ModelDownloadState.Complete)
@@ -274,7 +274,8 @@ object ModelManager {
                 onProgress(ModelDownloadState.Complete)
                 return@withLock
             }
-            val starting = ModelDownloadState.Downloading(0f, 0, -1)
+            val targetVersion = target?.version
+            val starting = ModelDownloadState.Downloading(0f, 0, -1, targetVersion)
             _downloadStates.update { it + (model.id to starting) }
             onProgress(starting)
             try {
@@ -292,7 +293,8 @@ object ModelManager {
                     onProgress(state)
                     return@withLock
                 }
-                ModelDownloader.downloadModel(context, model, { state ->
+                ModelDownloader.downloadModel(context, model, { rawState ->
+                    val state = rawState.withVersion(targetVersion)
                     _downloadStates.update { it + (model.id to state) }
                     if (state is ModelDownloadState.Complete) {
                         // 轻量版下好语音、声纹模型时，语音引擎还没有就一起下。
@@ -320,7 +322,7 @@ object ModelManager {
                 }
                 throw cancelled
             } catch (error: Exception) {
-                val state = ModelDownloadState.Error(modelFailureText(error))
+                val state = ModelDownloadState.Error(modelFailureText(error), targetVersion)
                 _downloadStates.update { it + (model.id to state) }
                 onProgress(state)
             }

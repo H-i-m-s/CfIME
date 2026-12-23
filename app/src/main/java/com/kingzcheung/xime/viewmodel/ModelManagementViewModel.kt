@@ -184,17 +184,20 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
             return
         }
 
+        val model = _uiState.value.models[index].model
+        val target = version
+            ?: _uiState.value.selectedVersions[modelId]?.let { versionStr ->
+                model.versions.firstOrNull { it.version == versionStr }
+            }
+            ?: model.resolvedVersion()
+
         viewModelScope.launch {
             updateModelState(index) {
-                it.copy(downloadState = ModelDownloadState.Downloading(0f, 0, -1))
+                it.copy(downloadState = ModelDownloadState.Downloading(0f, 0, -1, target?.version))
             }
 
             var downloadError: String? = null
-            val selectedVersion = version
-                ?: _uiState.value.selectedVersions[modelId]?.let { versionStr ->
-                    ModelManager.getModel(modelId)?.versions?.firstOrNull { it.version == versionStr }
-                }
-            ModelManager.downloadModel(context, _uiState.value.models[index].model, { state ->
+            ModelManager.downloadModel(context, model, { state ->
                 when (state) {
                     is ModelDownloadState.Downloading -> {
                         updateModelState(index) { it.copy(downloadState = state) }
@@ -205,7 +208,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                     }
                     else -> {}
                 }
-            }, selectedVersion, replaceUnknown = replaceUnknown)
+            }, target, replaceUnknown = replaceUnknown)
 
             if (downloadError != null) {
                 // 失败原因留在按钮和详情页上，再弹一句：以前这里改回空闲，按钮回到「获取」，看不出发生了什么。

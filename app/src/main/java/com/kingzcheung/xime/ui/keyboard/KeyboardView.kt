@@ -1666,7 +1666,7 @@ fun KeyboardView(
     LaunchedEffect(page) {
         if ((page as? KeyboardPage.Overlay)?.route != OverlayRoute.Menu && inlineEditor.active) inlineEditor.cancel()
     }
-    // 设置里「在菜单里直接编辑」关着时，菜单右上角不出编辑按钮，和以前一样；编辑中被关掉就放弃这次编辑。
+    // 设置里「在菜单里直接编辑」关着时，菜单右上角不出编辑按钮、菜单里照旧有「排列」卡片，和以前一样；编辑中被关掉就放弃这次编辑。
     val inlineEditingEnabled = rememberInlineQuickActionEditing()
     LaunchedEffect(inlineEditingEnabled) { if (!inlineEditingEnabled && inlineEditor.active) inlineEditor.cancel() }
     val punctuationFull = !state.isAsciiMode && !state.inputProfile.language.typesLettersDirectly && (state.schemaSwitches.firstOrNull { it.name == "full_shape" }?.currentIndex?.let { it == 1 }
@@ -2265,6 +2265,13 @@ private class KeyboardViewScene(
     var bottomLiftLeftHint by bottomLiftLeftHintState
     var bottomLiftRightHint by bottomLiftRightHintState
 }
+
+/**
+ * 菜单面板显示的入口：菜单里直接编辑开着时不显示「排列」卡片（排列改在菜单里直接拖），关着时照旧显示在原位。
+ * 只过滤显示，保存的菜单顺序不动；编辑保存时「排列」由 [InlineQuickActionEditor.finish] 的 restoreHidden 按原位放回。
+ */
+private fun menuPanelIds(ids: List<String>, inlineEditingEnabled: Boolean): List<String> =
+    if (inlineEditingEnabled) ids.filter { it != ToolbarButton.ARRANGE.id } else ids
 
 /**
  * 键盘主视图的界面块：候选栏、键盘页、工具栏、面板、覆盖层都在这一层里画。
@@ -2879,9 +2886,10 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     }
     val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
     // 底部按钮栏开着却显示不出来（横屏、悬浮、高度不够）时，那几个按钮放进菜单「排列」前面；直接编辑时不放（底部那排原样保留）。
-    val menuQuickActions = (if (inlineEditor.active) inlineEditor.menu
+    val menuQuickActions = menuPanelIds(if (inlineEditor.active) inlineEditor.menu
         else if (state.bottomRowDp > 0) state.menuButtons
-        else QuickActionLayout.menuWithBottom(state.menuButtons, state.bottomButtons)).mapNotNull(::quickAction)
+        else QuickActionLayout.menuWithBottom(state.menuButtons, state.bottomButtons), inlineEditingEnabled)
+        .mapNotNull(::quickAction)
     val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
     // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
     // 调节尺寸、悬浮、英文页也都有工具栏，但提示只给平时的固定键盘。
@@ -2916,8 +2924,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         toolbarFeedback()
         inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons, state.bottomButtons),
             toolbarQuickActions.map { it.item.id }, menuQuickActions.map { it.item.id },
+            // 「排列」不列进可添加的候选：菜单里直接编辑时菜单面板本来就不显示它，加进去也看不到。
             (ToolbarButton.CUSTOMIZABLE.map { it.id } + state.toolbarPluginButtons.map { it.id })
-                .distinct().filter { quickAction(it) != null })
+                .distinct().filter { it != ToolbarButton.ARRANGE.id && quickAction(it) != null })
     } }
     // 面板高度包含工具栏/候选栏；按键区只分配剩余高度。
     // Service 以整张卡片顶部上报避让区域，不能只上报按键区。

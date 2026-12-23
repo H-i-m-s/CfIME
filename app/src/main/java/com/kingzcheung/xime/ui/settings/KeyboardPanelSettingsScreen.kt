@@ -2,7 +2,6 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.twotone.Edit
 import androidx.compose.material.icons.twotone.Lock
 import androidx.compose.material3.MaterialTheme
 import com.kingzcheung.xime.ui.i18n.Text
@@ -13,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.keyboard.KeyboardPanelLaunch
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberFloatingGeometryLocked
-import com.kingzcheung.xime.ui.keyboard.rememberInlineQuickActionEditing
 
 internal fun keyboardPanelTitle(panel: KeyboardPanelLaunch.Panel) = when (panel) {
     KeyboardPanelLaunch.Panel.RESIZE -> "键盘尺寸与位置"
@@ -29,13 +27,6 @@ internal fun KeyboardPanelSettingsContent(panel: KeyboardPanelLaunch.Panel, onBa
                 "锁定后不能移动或缩放，长按底部横条解锁",
                 checked = rememberFloatingGeometryLocked(),
                 onCheckedChange = { SettingsPreferences.setFloatingGeometryLocked(context, it) })
-        }
-        if (panel == KeyboardPanelLaunch.Panel.ARRANGE) {
-            val context = LocalContext.current
-            SettingsToggleItem(Icons.TwoTone.Edit, "在菜单里直接编辑",
-                "在展开的菜单里直接调整按钮顺序和显示",
-                checked = rememberInlineQuickActionEditing(),
-                onCheckedChange = { SettingsPreferences.setInlineQuickActionEditing(context, it) })
         }
         Text(
             when (panel) {

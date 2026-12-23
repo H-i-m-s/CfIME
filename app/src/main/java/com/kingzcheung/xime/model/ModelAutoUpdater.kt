@@ -61,8 +61,9 @@ object ModelAutoUpdater {
     /** 模型目录里可下载的最新版本（目录里第一个没退役的）。 */
     internal fun latestVersion(model: ModelInfo): ModelVersion? = model.downloadableVersions.firstOrNull()
 
-    /** [candidate] 比 [installed] 新：目录里越靠前越新；认不出的版本不算更新的。 */
+    /** [candidate] 比 [installed] 新：目录里越靠前越新；认不出的版本、以及并列可选的版本（[ModelVersion.parallel]）不算更新的。 */
     internal fun isNewer(model: ModelInfo, candidate: ModelVersion, installed: ModelVersion): Boolean {
+        if (candidate.parallel || installed.parallel) return false
         val c = model.versions.indexOfFirst { it.version == candidate.version }
         val i = model.versions.indexOfFirst { it.version == installed.version }
         return c >= 0 && i >= 0 && c < i

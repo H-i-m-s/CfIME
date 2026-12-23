@@ -106,8 +106,6 @@ data class KeyboardUiState(
     val isSttEnabled: Boolean = true,
     val toolbarButtons: List<String> = ToolbarButton.DEFAULT_VISIBLE.map { it.id },
     val menuButtons: List<String> = ToolbarButton.DEFAULT_MENU.map { it.id },
-    /** 键盘下方那排按钮；开关关着时为空。显示不出来（[bottomRowDp] 为 0）时这些按钮放进菜单。 */
-    val bottomButtons: List<String> = emptyList(),
     /** 已启用插件声明的工具栏按钮（候选池），渲染时与内置按钮合并。 */
     val toolbarPluginButtons: List<ToolbarButtonItem.Plugin> = emptyList(),
     val isCalculatorMode: Boolean = false,
@@ -162,8 +160,6 @@ data class KeyboardUiState(
     val toolPanelCompact: Boolean = false,
     /** 拼音位置选「整行」时键盘在候选栏上面多出来的那一行（dp），见 preeditStripRowDp；没有时 0。 */
     val preeditStripDp: Int = 0,
-    /** 底部按钮与留白共用的整行高度（dp），不显示按钮时为 0。 */
-    val bottomRowDp: Int = 0,
     val toolPanelPluginId: String = "",
     val toolPanelTitle: String = "",
     val toolPanelPrefillText: String = "",

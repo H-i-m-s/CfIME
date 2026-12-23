@@ -1868,7 +1868,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 themeId = SettingsPreferences.getKeyboardTheme(this),
                 toolbarButtons = SettingsPreferences.getToolbarButtons(this),
                 menuButtons = SettingsPreferences.getMenuButtons(this),
-                bottomButtons = SettingsPreferences.getBottomButtons(this),
                 isSttEnabled = SettingsPreferences.isSttEnabled(this),
             )
             return
@@ -1926,7 +1925,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 else SettingsPreferences.getKeyboardOpacity(this, isFloatingMode, isLandscape),
             toolbarButtons = SettingsPreferences.getToolbarButtons(this),
             menuButtons = SettingsPreferences.getMenuButtons(this),
-            bottomButtons = SettingsPreferences.getBottomButtons(this),
             isFloatingMode = isFloatingMode,
             isFloatingVoicePad = isFloatingVoicePad,
             floatingOffsetX = clampedX,
@@ -2054,12 +2052,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 }
                 "stt_enabled" -> {
                     uiState.value = uiState.value.copy(isSttEnabled = SettingsPreferences.isSttEnabled(this@XimeInputMethodService))
-                }
-                // 设置页开关底部按钮栏：键盘（含设置页里的预览键盘）当场加上或拿掉那一排，按钮回到菜单。
-                SettingsPreferences.KEY_BOTTOM_ROW_ENABLED, SettingsPreferences.KEY_BOTTOM_ROW_BUTTONS -> {
-                    uiState.value = uiState.value.copy(
-                        menuButtons = SettingsPreferences.getMenuButtons(this@XimeInputMethodService),
-                        bottomButtons = SettingsPreferences.getBottomButtons(this@XimeInputMethodService))
                 }
                 SettingsPreferences.KEY_SMART_PREDICTION_ENABLED -> onPredictionSettingChanged()
                 SettingsPreferences.KEY_CLIPBOARD_SYNC_ENABLED -> updateClipboardSync()
@@ -3703,16 +3695,12 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val handwritingNormalX = if (state.isFloatingMode) state.floatingOffsetX else protectedSize.offsetX
                 val handwritingOffsetX = handwritingSize(handwritingNormalX, 0)
                 val contentBottomPaddingDp = if (handwritingExpanded || state.isFloatingMode) 0 else state.keyboardBottomPaddingDp
-                // 宿主已有底部留白，只补到能容纳按钮的高度。全屏手写仍按平时的高度避让。
-                val bottomRowNormal = state.fixedButtonRowDp(screenWidthDp, effectiveScreenH, keyboardHeight, activeBottomDp)
-                val bottomRowHeight = if (handwritingExpanded) 0 else bottomRowNormal
-                val bottomRowExtra = (bottomRowHeight - contentBottomPaddingDp).coerceAtLeast(0)
                 // 按键区左右两边挡住系统边缘手势（「按键与手势」里的开关，默认关，11-20）：只管固定键盘平常的样子，
                 // 悬浮、调节尺寸、手写全屏、收起时不挡。按键区底边以下的留白和系统导航那一条不算。
                 val edgeExclusion = if (keyboardPrefs.edgeGestureExclusion && !state.isFloatingMode && !state.showKeyboardResize &&
                     !handwritingExpanded && !state.isCompact && !state.voiceCollapsed) {
                     val density = resources.displayMetrics.density
-                    KeyboardEdgeExclusion(((activeBottomDp + contentBottomPaddingDp + bottomRowExtra) * density).roundToInt(),
+                    KeyboardEdgeExclusion(((activeBottomDp + contentBottomPaddingDp) * density).roundToInt(),
                         (keyboardHeight * density).roundToInt())
                 } else null
                 SideEffect { keyboardContainer.setEdgeExclusion(edgeExclusion) }
@@ -3728,7 +3716,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     pagePanel?.let { PanelHeightPreferences.percent(this@XimeInputMethodService, it) }
                 }
                 val imeAvailableHeightDp = availableImeHeightDp(physicalScreenDp, statusBarHeightDp,
-                    visibleNavBarHeightDp, maxOf(state.keyboardBottomPaddingDp, bottomRowNormal), floatingDragBarHeight)
+                    visibleNavBarHeightDp, state.keyboardBottomPaddingDp, floatingDragBarHeight)
                 val pagePanelHeightDp = if (panelPercent != null)
                     panelHeightDp(keyboardHeight, panelPercent, imeAvailableHeightDp)
                 else keyboardHeight
@@ -3771,7 +3759,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     // 剪贴板（连同拆词、工具栏排列这两页）打开时的高度按面板自己的百分比算，不再和主体键盘等高；
                     // 拉满的上限仍是屏高八成、不低于打开高度，见 clipboardPanelBounds。
                     clipboardPanelBounds(clipboardPanelHeightDp,
-                        effectiveScreenH, clipboardBottomSpace + toolPanelAboveBar + preeditStripExtra + bottomRowExtra),
+                        effectiveScreenH, clipboardBottomSpace + toolPanelAboveBar + preeditStripExtra),
                     state.clipboardImagesExpanded,
                     pull = com.kingzcheung.xime.ui.keyboard.clipboardPanelPull(clipboardBoardPrefs),
                     onPullChange = { share ->
@@ -3847,8 +3835,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         keyboardHeight, emojiSearchSpace),
                     emojiSearchCompact)
                 // Clipboard search adds its results and search panel above the keyboard like the tool panel.
-                // 窗口、应用避让和宿主盒子都只加底部留白不足的部分。
-                val overlayPanelExtra = toolPanelExtra + bottomRowExtra + com.kingzcheung.xime.ui.keyboard.clipboardSearchExtraHeight(
+                val overlayPanelExtra = toolPanelExtra + com.kingzcheung.xime.ui.keyboard.clipboardSearchExtraHeight(
                     state.clipboardSearchVisible, clipboardSearchResultsHeight, clipboardSearchInline) + emojiSearchHeight
 
                 val isDark = isDarkTheme
@@ -3928,7 +3915,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                             // OnComputeInternalInsetsListener，值变化即 setInsets），
                             // 无需 +1dp hack 强制造型变化。
                             // 应用让出的是手写页那一层（手写页盖着覆盖层、从手写页切走时都算它），再加底部留白与导航。
-                            handwritingNormalInsetDp = handwritingNormalBaseDp + maxOf(state.keyboardBottomPaddingDp, bottomRowNormal) + activeBottomDp
+                            handwritingNormalInsetDp = handwritingNormalBaseDp + state.keyboardBottomPaddingDp + activeBottomDp
                             handwritingOverlayActive = handwritingExpanded
                             keyboardContainer.updateHeight(totalDp)
                             currentEffectiveKeyboardHeight = if (state.isFloatingMode) floatingCardContentHeight + overlayPanelExtra
@@ -4445,7 +4432,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 effectiveKeyboardHeight,
                                 // Without this key the keyboard view kept a stale results height (0) and the keys
                                 // stretched into the results.
-                                clipboardSearchResultsHeight, clipboardSearchInline, toolPanelCompact, preeditStripExtra, bottomRowHeight,
+                                clipboardSearchResultsHeight, clipboardSearchInline, toolPanelCompact, preeditStripExtra,
                                 emojiSearchOpen, emojiSearchHeight, emojiSearchCompact,
                                 handwritingExpanded, handwritingWidth, handwritingOffsetX,
                                 protectedSize,
@@ -4503,7 +4490,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     isSttEnabled = state.isSttEnabled,
                                     toolbarButtons = state.toolbarButtons,
                                     menuButtons = state.menuButtons,
-                                    bottomButtons = state.bottomButtons,
                                     toolbarPluginButtons = state.toolbarPluginButtons,
                                     isCalculatorMode = calculatorEngine.isActive(),
                                     inputSessionId = state.inputSessionId,
@@ -4541,7 +4527,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     clipboardSearchInline = clipboardSearchInline,
                                     toolPanelCompact = toolPanelCompact,
                                     preeditStripDp = preeditStripExtra,
-                                    bottomRowDp = bottomRowHeight,
                                     toolPanelPluginId = state.toolPanelPluginId,
                                     toolPanelTitle = state.toolPanelTitle,
                                     toolPanelPrefillText = state.toolPanelPrefillText,
@@ -4979,9 +4964,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 val displayHeight = resolveKeyboardSize(resources.configuration.screenWidthDp,
                     resources.configuration.screenHeightDp, state.keyboardBottomPaddingDp + activeBottomDp, state).height
                 view.updateLayoutParams<android.widget.FrameLayout.LayoutParams> {
-                    val row = state.fixedButtonRowDp(resources.configuration.screenWidthDp,
-                        resources.configuration.screenHeightDp, displayHeight, activeBottomDp)
-                    height = ((initialOverhangDp + displayHeight + maxOf(state.keyboardBottomPaddingDp, row) + activeBottomDp) * density).toInt()
+                    height = ((initialOverhangDp + displayHeight + state.keyboardBottomPaddingDp + activeBottomDp) * density).toInt()
                 }
             }
         } catch (_: Exception) {}
@@ -5103,18 +5086,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             clipboardPanelBounds(normal.height, resources.configuration.screenHeightDp, clipboardBottom + toolExtra)
                 .pulled(com.kingzcheung.xime.ui.keyboard.clipboardPanelPull(getSharedPreferences("clipboard_board", android.content.Context.MODE_PRIVATE)))
             else normal.height
-        val row = fixed.fixedButtonRowDp(availableWidthDp, resources.configuration.screenHeightDp, normal.height, bottom)
-        val extra = (row - fixed.keyboardBottomPaddingDp).coerceAtLeast(0)
-        return KeyboardDockTarget(normal.width, contentHeight + toolExtra + currentPreeditStripDp + extra, normal.offsetX,
+        return KeyboardDockTarget(normal.width, contentHeight + toolExtra + currentPreeditStripDp, normal.offsetX,
             fixed.keyboardBottomPaddingDp, bottom)
     }
-
-    private fun InputUIState.fixedButtonRowDp(width: Int, height: Int, keyboard: Int, nav: Int): Int =
-        com.kingzcheung.xime.ui.keyboard.bottomButtonRowDp(
-            hasButtons = bottomButtons.isNotEmpty(),
-            available = !isFloatingMode && !isCompact && !voiceCollapsed && !showKeyboardResize,
-            screenWidthDp = width, screenHeightDp = height,
-            keyboardTotalDp = keyboard + keyboardBottomPaddingDp + nav, bottomPaddingDp = keyboardBottomPaddingDp)
 
     /** 键盘这时给「整行」拼音多留的那一行（dp），停靠目标要算进去；由键盘界面每次排版时写。 */
     private var currentPreeditStripDp = 0
@@ -5385,8 +5359,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         PanelHeightPreferences.percent(this, panel),
                         availableImeHeightDp(physicalScreenDp, statusBarDp,
                             tryGetVisibleNavBarHeightDp(this, window.window), state.keyboardBottomPaddingDp, 0))
-                    val row = state.fixedButtonRowDp(config.screenWidthDp, screenHeight, content, activeBottom)
-                    pageHeight + activeStickerOverhangDp + maxOf(state.keyboardBottomPaddingDp, row) + activeBottom
+                    pageHeight + activeStickerOverhangDp + state.keyboardBottomPaddingDp + activeBottom
                 }
             }
             keyboardContainer.updateHeight(height)

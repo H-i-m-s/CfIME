@@ -108,6 +108,7 @@ import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.bottomLiftIcon
 import com.kingzcheung.xime.ui.keyboard.openSideSymbolEditor
+import com.kingzcheung.xime.ui.keyboard.rememberInlineQuickActionEditing
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.theme.KeyShape
 import com.kingzcheung.xime.ui.theme.KeyboardColorScheme
@@ -1302,6 +1303,21 @@ private fun CandidateZoneBody(
                     }) {
                         Text("恢复默认", style = MaterialTheme.typography.labelMedium)
                     }
+                }
+            }
+            StudioPanelCard(
+                title = "在菜单里直接编辑",
+                scope = "在展开的菜单里直接调整按钮顺序和显示",
+                searchKeys = listOf("菜单编辑", "直接编辑"),
+            ) {
+                val inlineEditing = rememberInlineQuickActionEditing()
+                StudioSwitchRow(
+                    title = "在菜单里直接编辑",
+                    subtitle = "打开后菜单右上角出现编辑按钮：菜单卡片与工具栏按钮可直接按住拖动换位，两边之间也能拖来拖去",
+                    checked = inlineEditing,
+                    searchAliases = listOf("菜单直接编辑"),
+                ) { enabled ->
+                    SettingsPreferences.setInlineQuickActionEditing(context, enabled)
                 }
             }
             StudioPanelCard(title = "工具栏与面板相关页", scope = "排列、剪贴板分组与工具栏位置") {

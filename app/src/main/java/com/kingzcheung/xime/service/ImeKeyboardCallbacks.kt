@@ -632,9 +632,8 @@ private fun rememberToolPanelCallbacks(
             },
             onUpdateQuickActions = { layout ->
                 SettingsPreferences.setQuickActions(service, layout)
-                val bottom = if (SettingsPreferences.isBottomRowEnabled(service)) layout.bottom else emptyList()
                 service.uiState.value = service.uiState.value.copy(
-                    toolbarButtons = layout.toolbar, menuButtons = layout.menu, bottomButtons = bottom)
+                    toolbarButtons = layout.toolbar, menuButtons = layout.menu)
             },
             onShowQuickSendForm = {
                 // 从 Overlay 页面（剪贴板面板）打开表单时必须退出 Overlay：

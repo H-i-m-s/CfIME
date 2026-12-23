@@ -1916,9 +1916,8 @@ fun KeyboardView(
         val previewPaddingDp = remember(sessionKey) { mutableIntStateOf(initialPadding) }
         // 调节界面里转动的角度：只在本次调节里改，确认才写回，取消即丢。
         val resizeRotation = remember(sessionKey) { mutableFloatStateOf(if (state.isFloatingMode) state.floatingRotation else 0f) }
-        // 底部按钮栏自己已经占了底部这一行，各键盘页和底部留白不再重复留一行。
         val renderedBottomPaddingDp = if (resizeActive && !state.isFloatingMode)
-            previewPaddingDp.intValue else if (state.bottomRowDp > 0) 0 else state.keyboardBottomPaddingDp
+            previewPaddingDp.intValue else state.keyboardBottomPaddingDp
         // 留白快捷按钮：调节尺寸、悬浮时都不响应（与移光标同一套禁用条件）。
         val bottomLiftActionsOn = inputPreferences.bottomLiftActions && !resizeActive && !state.isFloatingMode
         // 快捷按钮刚打开、或左右换了功能：进主键盘且按钮真画出来时，在有长按意义的按钮上方各提醒 3 秒，一代只提醒一次。
@@ -2958,10 +2957,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         else action
     }
     val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
-    // 底部按钮栏开着却显示不出来（横屏、悬浮、高度不够）时，那几个按钮放进菜单「排列」前面；直接编辑时不放（底部那排原样保留）。
-    val menuQuickActions = menuPanelIds(if (inlineEditor.active) inlineEditor.menu
-        else if (state.bottomRowDp > 0) state.menuButtons
-        else QuickActionLayout.menuWithBottom(state.menuButtons, state.bottomButtons), inlineEditingEnabled)
+    val menuQuickActions = menuPanelIds(if (inlineEditor.active) inlineEditor.menu else state.menuButtons, inlineEditingEnabled)
         .mapNotNull(::quickAction)
     val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
     // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
@@ -3000,7 +2996,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             showSaveHintForCurrentMenuOpen = false
             showInlineSaveHint = true
         }
-        inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons, state.bottomButtons),
+        inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons),
             toolbarQuickActions.map { it.item.id }, menuQuickActions.map { it.item.id },
             // 「排列」不列进可添加的候选：菜单里直接编辑时菜单面板本来就不显示它，加进去也看不到。
             (ToolbarButton.CUSTOMIZABLE.map { it.id } + state.toolbarPluginButtons.map { it.id })
@@ -4228,13 +4224,6 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         // 按住空格说话时键区右上角浮出的锁按钮（SpaceVoiceLock）：最上面一层，不接触摸、不占布局。
         SpaceVoiceLockLayer(spaceVoiceLock, accentColor, keyBgColor, Modifier.matchParentSize().zIndex(30f))
         }
-        // 横条和快捷按钮共用卡片底部，系统导航区仍由宿主避让。
-        if (state.bottomRowDp > 0) {
-            // 外壳单独一个函数（KeyboardBottomRowHost）：写在这个大 lambda 里会让它在正式包里超过 256 个寄存器（
-            // R8 会写错指令，见 proguard-rules.pro）。这一排的按钮就地算，不留成整段都活着的局部变量（省寄存器）。
-            KeyboardBottomRowHost(state, inlineEditor, state.bottomButtons.mapNotNull(::quickAction), candidateTextColor, dividerColor, accentColor,
-                candidateSelectedTextColor, keyBgColor, voiceAmplitudeState, callbacks)
-        }
 
         val configuration = LocalConfiguration.current
         val isLandscapeBottom = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -4552,7 +4541,6 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanel(
             Modifier.align(Alignment.BottomCenter).absoluteOffset(x = slot.offsetXDp.dp).width(slot.widthDp.dp)
                 .height((slot.heightDp - candidateBarHeightDp(candidateBarScaleState.floatValue * candidateZoom)).coerceAtLeast(0f).dp)
         } ?: Modifier.fillMaxSize()
-            .then(if (state.bottomRowDp > 0) Modifier.padding(bottom = state.bottomRowDp.dp) else Modifier)
             .belowCandidateBar(aboveCandidateBarPx, overlayBarHeight))
             .testTag("keyboard-overlay"),
         visibility = overlayVisibility,
@@ -4687,8 +4675,6 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanel(
             is OverlayRoute.ToolbarCustomize -> ToolbarCustomizeView(
                 toolbarButtons = state.toolbarButtons,
                 menuButtons = state.menuButtons,
-                bottomButtons = state.bottomButtons,
-                bottomRowEnabled = SettingsPreferences.isBottomRowEnabled(keyboardContext),
                 // 排列页只列当前键盘工具栏／菜单里真会出现的入口，与菜单一致。
                 isShown = { quickAction(it) != null },
                 isActive = { quickAction(it)?.active == true },
@@ -5631,60 +5617,6 @@ private fun rememberStrokeGlyphLabels(): Boolean {
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     return glyphs
-}
-
-/** 键盘底部按钮排的宿主：独立成函数，避免主界面大 lambda 逼近 dex 方法寄存器上限。 */
-@Composable
-private fun KeyboardBottomRowHost(
-    state: KeyboardUiState,
-    inlineEditor: InlineQuickActionEditor,
-    bottomQuickActions: List<ToolbarAction>,
-    candidateTextColor: Color,
-    dividerColor: Color,
-    accentColor: Color,
-    candidateSelectedTextColor: Color,
-    keyBgColor: Color,
-    voiceAmplitudeState: State<Float>,
-    callbacks: KeyboardCallbacks,
-) {
-    val editingInline = inlineEditor.active
-    val bottomLayout = QuickActionLayout(state.toolbarButtons, state.menuButtons, state.bottomButtons)
-    // 菜单里直接编辑只管工具栏和菜单：这一排变淡、不接触摸，也不当拖放目标（不把编辑器传进去）。
-    CompositionLocalProvider(LocalInlineQuickActionEditor provides null) {
-        KeyboardBottomButtonRow(
-            actions = bottomQuickActions,
-            visuals = CandidateBarVisuals(
-                backgroundColor = Color.Transparent,
-                textColor = candidateTextColor,
-                dividerColor = dividerColor,
-                accentColor = accentColor,
-                selectedTextColor = candidateSelectedTextColor,
-                isDarkTheme = state.isDarkTheme,
-                preeditBackgroundColor = keyBgColor,
-            ),
-            voiceAmplitude = voiceAmplitudeState.value,
-            voiceState = state.voiceRecognitionState,
-            // 长按两秒拖动换位后保存；这个键盘上没显示的（别的键盘专用、语音关着时的麦克风）按原位置放回。
-            onCursorMove = if (LocalKeyboardInputPreferences.current.bottomLiftCursor) callbacks.onCursorMove else null,
-            onReorder = if (editingInline) null else callbacks.onUpdateQuickActions?.let { save ->
-                { ids: List<String> ->
-                    save(QuickActionLayout.restoreHidden(
-                        QuickActionLayout(bottomLayout.toolbar, bottomLayout.menu, ids), bottomLayout,
-                        bottomLayout.bottom.toSet() - ids.toSet()))
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(state.bottomRowDp.dp)
-                .graphicsLayer { alpha = if (editingInline) .38f else 1f }
-                .then(if (editingInline) Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                .changes.forEach { it.consume() }
-                        }
-                    }
-                } else Modifier),
-        )
-    }
 }
 
 /**

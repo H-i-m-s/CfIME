@@ -419,6 +419,7 @@ object SettingsPreferences {
     fun getMenuButtons(context: Context): List<String> {
         val toolbar = getToolbarButtons(context)
         restoreFullShapeMenuItemOnce(context, toolbar)
+        restoreBottomRowButtonsIntoMenuOnce(context, toolbar)
         // 悬浮、简繁：放在全角/半角后面（不在菜单里就放在“排列”前），与新装默认菜单同一位置。
         var after = com.kingzcheung.xime.keyboard.ToolbarButton.FULL_SHAPE.id
         com.kingzcheung.xime.keyboard.QuickActionLayout.MENU_TOGGLES_1031.forEach {
@@ -443,53 +444,36 @@ object SettingsPreferences {
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
-        // 已放进底部按钮栏的不在菜单里重复出现（插件按钮、新开关「插进菜单一次」时可能撞上）。
-        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu,
-            if (isBottomRowEnabled(context)) savedBottomButtons(context) else emptyList()).menu
+        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu).menu
     }
 
-    /**
-     * 键盘下方那排按钮（用户 12-01，照他发的别家键盘截图：字母区下面、导航条上面一排截图、常用语、编辑、剪贴板）。
-     * 开关默认关：现有用户的键盘一点不变；打开后只在竖屏、固定键盘、屏幕够高时显示（[bottomButtonRowDp]）。
-     */
-    const val KEY_BOTTOM_ROW_ENABLED = "keyboard_bottom_row"
-    /** 底部那排放哪些按钮、什么顺序；和工具栏、菜单共用一组入口，同一个只在一处（QuickActionLayout）。 */
-    const val KEY_BOTTOM_ROW_BUTTONS = "keyboard_bottom_row_buttons"
-
-    fun isBottomRowEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_BOTTOM_ROW_ENABLED, false)
-
-    private fun savedBottomButtons(context: Context): List<String> =
-        getPrefs(context).getString(KEY_BOTTOM_ROW_BUTTONS, null)?.split(",")?.filter { it.isNotEmpty() }.orEmpty()
-
-    /** 底部那排的按钮；开关关着时是空的。 */
-    fun getBottomButtons(context: Context): List<String> {
-        if (!isBottomRowEnabled(context)) return emptyList()
-        val toolbar = getToolbarButtons(context)
-        return com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, emptyList(), savedBottomButtons(context)).bottom
-    }
+    private const val KEY_LEGACY_BOTTOM_ROW_ENABLED = "keyboard_bottom_row"
+    private const val KEY_LEGACY_BOTTOM_ROW_BUTTONS = "keyboard_bottom_row_buttons"
+    private const val KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED = "quick_actions_bottom_row_removed"
 
     /**
-     * 打开：先恢复上次记住的底部按钮（自动与当前工具栏/菜单去重）；从未排过且为空时再放默认几个（[QuickActionLayout.seedBottom]，
-     * 已在工具栏上的不抢）。
-     * 关掉：那几个按钮放回菜单「排列」前面，同时原样保留 [KEY_BOTTOM_ROW_BUTTONS]，再次打开时可还原。
+     * 「键盘底部按钮」那一排已经删掉：开过它的用户把那一排的按钮并回菜单「排列」前面一次
+     * （空位不带走，已在工具栏或菜单里的不重复），写完清掉两个旧键；从没用过的用户菜单原样，只记下已完成。
      */
-    fun setBottomRowEnabled(context: Context, enabled: Boolean) {
-        val toolbar = getToolbarButtons(context)
-        val menu = getMenuButtons(context)
-        val savedBottom = savedBottomButtons(context)
-        val layout = com.kingzcheung.xime.keyboard.QuickActionLayout(toolbar, menu, savedBottom)
-        val editor = getPrefs(context).edit().putBoolean(KEY_BOTTOM_ROW_ENABLED, enabled)
-        if (enabled) {
-            val targetBottom = if (savedBottom.isNotEmpty()) savedBottom
-                else com.kingzcheung.xime.keyboard.QuickActionLayout.seedBottom(toolbar)
-            val next = com.kingzcheung.xime.keyboard.QuickActionLayout.normalize(toolbar, menu, targetBottom)
-            editor.putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
-            editor.putString(KEY_BOTTOM_ROW_BUTTONS, next.bottom.joinToString(","))
-        } else {
-            val next = com.kingzcheung.xime.keyboard.QuickActionLayout.withoutBottom(layout)
-            editor.putString(KEY_MENU_BUTTONS, next.menu.joinToString(","))
+    private fun restoreBottomRowButtonsIntoMenuOnce(context: Context, toolbar: List<String>) {
+        val prefs = getPrefs(context)
+        if (prefs.getBoolean(KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED, false)) return
+        val editor = prefs.edit().putBoolean(KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED, true)
+        val bottom = prefs.getString(KEY_LEGACY_BOTTOM_ROW_BUTTONS, null).orEmpty().split(",")
+            .filter { it.isNotEmpty() && !com.kingzcheung.xime.keyboard.ToolbarBlanks.isBlank(it) }
+        if (prefs.getBoolean(KEY_LEGACY_BOTTOM_ROW_ENABLED, false) || bottom.isNotEmpty()) {
+            val raw = prefs.getString(KEY_MENU_BUTTONS, null)
+            val menu = raw?.split(",")?.filter { it.isNotEmpty() }
+                ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
+            val moved = com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(bottom)
+                .filter { it !in toolbar && it !in menu }
+            if (moved.isNotEmpty()) {
+                val arrange = com.kingzcheung.xime.keyboard.ToolbarButton.ARRANGE.id
+                val at = menu.indexOf(arrange).takeIf { it >= 0 } ?: menu.size
+                editor.putString(KEY_MENU_BUTTONS, (menu.take(at) + moved + menu.drop(at)).joinToString(","))
+            }
         }
-        editor.apply()
+        editor.remove(KEY_LEGACY_BOTTOM_ROW_ENABLED).remove(KEY_LEGACY_BOTTOM_ROW_BUTTONS).apply()
     }
 
     /**
@@ -567,7 +551,7 @@ object SettingsPreferences {
         // 字幕插件的按钮是内置的 caption：卸载时一起拿掉，再装上时放回菜单「排列」前。
         val caption = pluginId == com.kingzcheung.xime.ui.caption.CaptionPlugin.ID
         val gone = buttonIds.toSet() + listOfNotNull(com.kingzcheung.xime.ui.caption.CaptionPlugin.BUTTON_ID.takeIf { caption })
-        for (key in listOf(KEY_TOOLBAR_BUTTONS, KEY_MENU_BUTTONS, KEY_BOTTOM_ROW_BUTTONS, KEY_PLUGIN_BUTTONS_PLACED)) {
+        for (key in listOf(KEY_TOOLBAR_BUTTONS, KEY_MENU_BUTTONS, KEY_PLUGIN_BUTTONS_PLACED)) {
             val raw = prefs.getString(key, null) ?: continue
             val ids = raw.split(",").filter { it.isNotEmpty() }
             val kept = ids.filter { it !in gone }
@@ -581,19 +565,15 @@ object SettingsPreferences {
     /** 插件按钮现在在哪：设置里「用法」那一行照这个写。 */
     fun pluginButtonPlace(context: Context, id: String): String = when (id) {
         in getToolbarButtons(context) -> "toolbar"
-        in getBottomButtons(context) -> "bottom"
         in getMenuButtons(context) -> "menu"
         else -> "unused"
     }
 
     fun setQuickActions(context: Context, layout: com.kingzcheung.xime.keyboard.QuickActionLayout) {
-        val editor = getPrefs(context).edit()
+        getPrefs(context).edit()
             .putString(KEY_TOOLBAR_BUTTONS, com.kingzcheung.xime.keyboard.ToolbarButton.normalizeIds(layout.toolbar).joinToString(","))
             .putString(KEY_MENU_BUTTONS, layout.menu.joinToString(","))
-        if (isBottomRowEnabled(context)) {
-            editor.putString(KEY_BOTTOM_ROW_BUTTONS, layout.bottom.joinToString(","))
-        }
-        editor.apply()
+            .apply()
     }
 
     const val KEY_INCOGNITO = "incognito_mode"

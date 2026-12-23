@@ -197,19 +197,11 @@ fun TranscribeScreen(
                 UiToast.makeText(context, resolved.unavailableReason ?: "当前没有可用的识别路线", Toast.LENGTH_SHORT).show()
                 return
             }
-            is SpeechRoute.Online -> {
-                UiToast.makeText(
-                    context,
-                    "现场录音暂只支持本机识别，请改用「导入音视频」或把录音转文字的识别方式切到本机",
-                    Toast.LENGTH_SHORT,
-                ).show()
+            is SpeechRoute.Online -> Unit
+            SpeechRoute.Local -> if (!paraReady && !senseReady && !qwenReady) {
+                UiToast.makeText(context, "请先下载至少一个本地语音模型", Toast.LENGTH_SHORT).show()
                 return
             }
-            SpeechRoute.Local -> Unit
-        }
-        if (!paraReady && !senseReady && !qwenReady) {
-            UiToast.makeText(context, "请先下载至少一个本地语音模型", Toast.LENGTH_SHORT).show()
-            return
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED

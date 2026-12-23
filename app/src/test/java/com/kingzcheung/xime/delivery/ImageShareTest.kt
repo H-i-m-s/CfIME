@@ -3,26 +3,56 @@ package com.kingzcheung.xime.delivery
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ProviderInfo
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ImageShareTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
+    private val authority = "com.sss.cfime.fileprovider"
     private val uri = Uri.parse("content://com.sss.cfime.fileprovider/clipboard_images/1.png")
+
+    /**
+     * ClipData.newUri 会向 ContentResolver 要 MIME 类型，Robolectric 会落到清单里的 FileProvider。
+     * FileProvider 判路径归属时拿正斜杠拼出的根去比对路径，Windows 主机上路径分隔符是反斜杠，
+     * 必然报 "Resolved path jumped beyond configured root"。挂一个只答类型的替身隔离宿主机的路径分隔符。
+     */
+    @Before fun answerImageTypeWithoutFileProvider() {
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ) = null
+            override fun getType(uri: Uri) = "image/png"
+            override fun insert(uri: Uri, values: ContentValues?) = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+        }
+        provider.attachInfo(app, ProviderInfo().apply { authority = this@ImageShareTest.authority })
+        ShadowContentResolver.registerProviderInternal(authority, provider)
+    }
 
     /** 让指定的启动步骤失败的上下文，其余操作照旧落到真上下文。转发页意图带组件，选择器不带，借此区分两步。 */
     private class ProbeContext(

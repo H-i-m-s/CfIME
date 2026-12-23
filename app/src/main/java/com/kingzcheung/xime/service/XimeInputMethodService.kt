@@ -4778,6 +4778,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                 // 非按键交互（符号/表情面板、菜单栏、候选栏按钮）的振动，
                                 // 语义与按键按下反馈完全一致（模式/时长/振幅走同一配置）
                                 onHapticFeedback = { feedbackManager.hapticFeedback(hapticView) },
+                                // 长按档：菜单里直接编辑长按抓起按钮那一下（与 CJ 的 LONG_PRESS 对齐）。
+                                onLongPressHaptic = { feedbackManager.hapticFeedback(hapticView, longPress = true) },
                                 onCardPositioned = { left: Int, top: Int, right: Int, bottom: Int ->
                                     onKeyboardCardPositioned(
                                         state = state,

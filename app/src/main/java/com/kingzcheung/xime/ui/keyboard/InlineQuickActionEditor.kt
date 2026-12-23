@@ -82,7 +82,7 @@ internal class InlineQuickActionEditor(private val motionScope: CoroutineScope? 
     var rootCoordinates: LayoutCoordinates? = null
     var toolbarArea = Rect.Zero
     var menuArea = Rect.Zero
-    /** 长按成功抓起图标/卡片时回调（用于触发触觉反馈）。 */
+    /** 长按成功抓起按钮时的振动（菜单里直接编辑，长按档；宿主没接长按档时绑为轻击档）。 */
     var onDragStartHaptic: (() -> Unit)? = null
     /** 拖动中在工具栏图标形态与菜单卡片形态之间切换时回调（经滞回防抖后仅真实切换触发一次）。 */
     var onMorphHaptic: (() -> Unit)? = null
@@ -355,11 +355,16 @@ internal fun Modifier.inlineQuickActionMotion(id: String): Modifier {
 }
 
 @Composable
-internal fun Modifier.inlineQuickActionGestures(editor: InlineQuickActionEditor, onHapticFeedback: (() -> Unit)?): Modifier {
+internal fun Modifier.inlineQuickActionGestures(
+    editor: InlineQuickActionEditor,
+    onHapticFeedback: (() -> Unit)?,
+    onLongPressHaptic: (() -> Unit)? = null,
+): Modifier {
     SideEffect {
-        // 抓起和形态翻转都走键盘统一的触觉入口（KeyboardView 的 onHapticFeedback → 服务层 FeedbackManager）：
+        // 抓起走长按档（与 CJ 的 LONG_PRESS 对齐）、形态翻转走轻击档，都经过键盘统一的触觉入口（KeyboardView 的触觉回调 → 服务层 FeedbackManager）：
         // 它按用户的「声音振动」/触觉反馈模式决定振不振，各厂商机型也走同一套通道。
-        editor.onDragStartHaptic = { onHapticFeedback?.invoke() }
+        // 宿主没接长按档（预览、旧调用点）时抓起退回轻击档。
+        editor.onDragStartHaptic = { (onLongPressHaptic ?: onHapticFeedback)?.invoke() }
         editor.onMorphHaptic = { onHapticFeedback?.invoke() }
     }
     return onGloballyPositioned { editor.rootCoordinates = it }

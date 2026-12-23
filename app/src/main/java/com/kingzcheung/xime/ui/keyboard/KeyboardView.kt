@@ -1410,6 +1410,11 @@ fun KeyboardView(
      * 此处只覆盖没有经过按键回调链路的点击交互，宿主按按键振动同款语义实现。
      */
     onHapticFeedback: (() -> Unit)? = null,
+    /**
+     * 长按档振动钩子（菜单里直接编辑抓起按钮时用），与 [onHapticFeedback] 走同一个宿主实现；
+     * 为空时退回 [onHapticFeedback]，预览或不传的调用点行为与原来一致。
+     */
+    onLongPressHaptic: (() -> Unit)? = null,
     /** 固定键盘底边的系统留白，与 Service 正常显示分支完全相同。 */
     fixedBottomInsetDp: Int = 0,
     fixedHeightRange: IntRange? = null,
@@ -1810,6 +1815,7 @@ fun KeyboardView(
         hardwareKeyboardConnected = hardwareKeyboardConnected,
         onPreviewArrangePositioned = onPreviewArrangePositioned,
         onHapticFeedback = onHapticFeedback,
+        onLongPressHaptic = onLongPressHaptic,
         previewLetterLayout = previewLetterLayout,
         inputSessionManagedByHost = inputSessionManagedByHost,
         pageKeyboardLayoutState = pageKeyboardLayoutState,
@@ -2215,6 +2221,7 @@ private class KeyboardViewScene(
     val hardwareKeyboardConnected: Boolean,
     val onPreviewArrangePositioned: ((android.graphics.Rect) -> Unit)?,
     val onHapticFeedback: (() -> Unit)?,
+    val onLongPressHaptic: (() -> Unit)?,
     val previewLetterLayout: Boolean,
     val inputSessionManagedByHost: Boolean,
     private val pageKeyboardLayoutState: State<KeyboardLayoutState>,
@@ -2484,7 +2491,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         }
         .then(contentModifier)
         .then(if (contentPaint == null || skipCardPaint) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
-        .inlineQuickActionGestures(inlineEditor, onHapticFeedback)
+        .inlineQuickActionGestures(inlineEditor, onHapticFeedback, onLongPressHaptic)
         .onSizeChanged { size ->
         if (!barScaleFrozen && size.width > 0 && size.height > 0) {
             val boxHeightDp = size.height / resizeControlDensity.density - renderedBottomPaddingDp

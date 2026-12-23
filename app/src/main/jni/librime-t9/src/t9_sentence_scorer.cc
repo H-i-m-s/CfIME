@@ -62,6 +62,7 @@ struct SentenceScorer {
   Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
   std::unordered_map<std::string, int64_t> vocabulary;
   std::unordered_map<std::string, double> scores;
+  std::unordered_map<std::string, std::vector<double>> word_scores;
   bool kv = false;
   int64_t past_layers = 6, past_heads = 6, past_head_dim = 64;
 
@@ -101,7 +102,9 @@ struct SentenceScorer {
 
   // Tree-Attention deduplicated KV scoring over optional Han context + N-best candidates.
   // Shared context and shared candidate prefixes execute once; no branch attends to sibling branches.
-  std::vector<double> ScoreKv(const std::string& left_context, const std::vector<std::string>& texts) {
+  // `min_chars` is 4 for sentence candidates and 2 for whole-word candidates.
+  std::vector<double> ScoreKv(const std::string& left_context, const std::vector<std::string>& texts,
+                              int min_chars = 4) {
     std::vector<int64_t> ids, positions, targets;
     std::vector<int32_t> parents;
     std::map<std::pair<int32_t, int64_t>, int32_t> children;
@@ -133,7 +136,7 @@ struct SentenceScorer {
     for (size_t i = 0; i < texts.size(); ++i) {
       const auto& text = texts[i];
       const auto count = utf8::distance(text.begin(), text.end());
-      if (count < 4 || count > 36 || ctx_depth + count >= 126) continue;
+      if (count < min_chars || count > 36 || ctx_depth + count >= 126) continue;
       int32_t node = ctx_node;
       int64_t ptok = ctx_last_tok;
       int64_t d = ctx_depth;
@@ -195,6 +198,22 @@ struct SentenceScorer {
       for (int32_t u : cand_nodes[i]) sum += values[u];
       result[i] = sum;
     }
+    return result;
+  }
+
+  // Whole-word sync scoring: cached by the trailing Han context and the candidate batch, since the candidate policy
+  // can ask for the same competition on repeated menu builds of one composition.
+  std::vector<double> ScoreWords(const std::string& left_context, const std::vector<std::string>& texts) {
+    std::string key = ExtractTrailingHanContext(left_context, 16);
+    key.push_back('\x1f');
+    for (const auto& text : texts) {
+      key += text;
+      key.push_back('\x1e');
+    }
+    if (const auto found = word_scores.find(key); found != word_scores.end()) return found->second;
+    auto result = ScoreKv(left_context, texts, 2);
+    if (word_scores.size() >= 128) word_scores.clear();
+    word_scores.emplace(std::move(key), result);
     return result;
   }
 
@@ -492,6 +511,31 @@ bool T9ScoreSentencesSync(const std::string& model, const std::string& left_cont
     return scores->size() == texts.size();
   } catch (const std::exception& error) {
     LOG(ERROR) << "T9 sync sentence scoring unavailable: " << error.what();
+    return false;
+  }
+}
+
+bool T9ScoreWordsSync(const std::string& model, const std::string& left_context,
+                      const std::vector<std::string>& texts, std::vector<double>* scores) {
+  if (model.empty() || texts.size() < 2 || !scores || !T9UsesKvScorer(model)) return false;
+  try {
+    const auto resolved = ModelPathCache().Resolve(model);
+    if (resolved.empty() || resolved.stem().string() != "t9_rerank") return false;
+    const auto revision = T9NgramModel::Generation();
+    auto& holder = SharedScorer();
+    // Word scoring runs on the key path, so it never waits for a running sentence inference, and it only loads the
+    // model inside the post-pause refinement (T9RefiningSentences) that already carries the sentence reranker's
+    // first load off the typing path. Once the shared model is loaded, later keys use it directly.
+    std::unique_lock<std::mutex> infer_lock(holder.infer_mutex, std::try_to_lock);
+    if (!infer_lock.owns_lock()) return false;
+    const bool loaded = holder.instance && holder.loaded_path == resolved && holder.loaded_revision == revision;
+    if (!loaded && !T9RefiningSentences()) return false;
+    auto* s = holder.Ensure(resolved, revision);
+    if (!s || !s->kv) return false;
+    *scores = s->ScoreWords(left_context, texts);
+    return scores->size() == texts.size();
+  } catch (const std::exception& error) {
+    LOG(ERROR) << "T9 sync word scoring unavailable: " << error.what();
     return false;
   }
 }

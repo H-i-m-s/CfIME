@@ -97,8 +97,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 // before the composition, as the rows are written. The batch takes the table snapshot, filters the `:sel` rows of
 // the group and extracts the context tail once per call, then lets every word ask the same rows, so a menu pays
 // that once per key instead of once per candidate. The whole-word thresholds are stronger than the sentence's
-// (see t9_sentence_rescore.cc): one confirmation counts, smoothing 0.5, cap 2.0, and the word must be the row's
-// higher-scoring side. Without a usable context or matching rows every bias is 0.
+// (see t9_sentence_rescore.cc): one confirmation counts, smoothing 0.5, strength 1.5, no cap, and the word must be
+// the row's higher-scoring side. Without a usable context or matching rows every bias is 0.
 vector<double> T9WordSelectionBiases(const string& left_context, const vector<string>& words,
                                      const string& schema_group);
 

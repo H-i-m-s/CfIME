@@ -47,24 +47,26 @@ constexpr int kContextPairTier2MinSessions = 2;
 constexpr double kContextPairTier2MinBias = 1.0;
 // Selection evidence (t9/selection_bias): the `:sel` rows, written when the user picked a word other than the first
 // candidate in the same context. Both readers take a row only while its word's decayed score beats the other side's
-// (n_word > n_other), and the bias is ln((smooth + n_word) / (smooth + n_other)), capped at `cap`.
+// (n_word > n_other), and the bias is strength * ln((smooth + n_word) / (smooth + n_other)).
 //   sentence path (EvalSelectionBias, T9RescoreSentences): a row needs kSelectionMinSessions confirmations (the same
-//     two Tier 2 asks for, so one pick is not yet a habit), smoothing 1.0 and cap kSelectionBiasCap (0.6, the
-//     single-side cap), so one context's preference never outweighs a clear word-model difference of a sentence.
+//     two Tier 2 asks for, so one pick is not yet a habit), smoothing 1.0, strength 1 and cap kSelectionBiasCap (0.6,
+//     the single-side cap), so one context's preference never outweighs a clear word-model difference of a sentence.
 //   whole-word path (T9WordSelectionBiases, candidate_policy.cc PreferHomophone): the click was the user passing over
 //     the first homophone himself, a deliberate choice rather than taking the menu head, so one confirmation counts
-//     (kWordSelectionMinSessions); the smoothing base is 0.5 (ln(3) = 1.10 for a first pick against ln(2) = 0.69
-//     under 1.0, a clear lead over the unchosen word), and the cap is the two-sided cap kContextPairBiasCapBoth (2.0):
-//     a repeated pick beats a word the model finds somewhat likelier, yet cannot outweigh a large dictionary
-//     difference. A later pick of the other word in the same context raises that side's score; once that side is the
-//     higher one n_word > n_other fails here and the bias moves to it, so a reverse pick overrules the first. Both
-//     paths age rows with the same 45-day half-life (ContextPairDecay).
+//     (kWordSelectionMinSessions); the smoothing base is 0.5 and the strength is 1.5. The strength makes repeated
+//     picks reach a clear dictionary gap in a handful of turns (3 picks are about 2.92 ln, 9 about 4.42) while one
+//     pick stays modest (about 1.65 ln). There is no cap: a personal choice the user keeps making must eventually
+//     beat a common dictionary word. A later pick of the other word in the same context raises that side's score;
+//     once that side is the higher one n_word > n_other fails here and the bias moves to it, so a reverse pick
+//     overrules the first. Both paths age rows with the same 45-day half-life (ContextPairDecay).
 constexpr double kSelectionBiasCap = kContextPairBiasCapSingle;
 constexpr int kSelectionMinSessions = kContextPairTier2MinSessions;
 constexpr double kSelectionSmooth = 1.0;
 constexpr int kWordSelectionMinSessions = 1;
 constexpr double kWordSelectionSmooth = 0.5;
-constexpr double kWordSelectionBiasCap = kContextPairBiasCapBoth;
+constexpr double kWordSelectionStrength = 1.5;
+// Zero means no cap in EvalSelectionBiasWith (the whole-word path), negative values are not used.
+constexpr double kWordSelectionBiasCap = 0.0;
 
 struct ContextPairRecord {
   string schema_group;  // "dp" for double pinyin, "full" for full pinyin; the two never share scores.
@@ -196,7 +198,7 @@ PairBiasInfo EvalPairBias(const vector<ContextPairRecord>& records,
 // Only the rows selected from a snapshot by the caller are looked at (see SelectionRowsOf): every word of every
 // sentence asks, so the group is filtered once per pass instead of per word.
 double EvalSelectionBiasWith(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
-                             int64_t now_ms, int min_sessions, double smooth, double cap) {
+                             int64_t now_ms, int min_sessions, double smooth, double strength, double cap) {
   double best_bias = 0.0;
   size_t best_len = 0;
   bool found = false;
@@ -210,7 +212,8 @@ double EvalSelectionBiasWith(const vector<const ContextPairRecord*>& rows, const
     const double n_word = (word_is_a ? rec->score_a : rec->score_b) * decay;
     const double n_other = (word_is_a ? rec->score_b : rec->score_a) * decay;
     if (!(n_word > n_other)) continue;
-    const double bias = std::min(cap, std::log((smooth + n_word) / (smooth + n_other)));
+    double bias = strength * std::log((smooth + n_word) / (smooth + n_other));
+    if (cap > 0) bias = std::min(cap, bias);
     if (!found || rec->left_ctx.size() > best_len) {
       found = true;
       best_len = rec->left_ctx.size();
@@ -224,7 +227,8 @@ double EvalSelectionBiasWith(const vector<const ContextPairRecord*>& rows, const
 // kSelectionBiasCap (the numbers the sentence scoring had before the whole-word path existed).
 double EvalSelectionBias(const vector<const ContextPairRecord*>& rows, const string& left, const string& word,
                          int64_t now_ms) {
-  return EvalSelectionBiasWith(rows, left, word, now_ms, kSelectionMinSessions, kSelectionSmooth, kSelectionBiasCap);
+  return EvalSelectionBiasWith(rows, left, word, now_ms, kSelectionMinSessions, kSelectionSmooth, 1.0,
+                               kSelectionBiasCap);
 }
 
 // The rows both selection paths read: one scheme's selection group (`full:sel` / `dp:sel`) with a left side. A
@@ -1978,8 +1982,8 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 // before the composition) and `schema_group` "dp" or "full". The result holds one bias per word in the order of
 // `words`, 0 where nothing matches. The snapshot, the `:sel` row filter and the last three Han characters before the
 // composition are taken once per call, and each row is then matched against every word, with the whole-word
-// parameters (see the constants above): one confirmation counts, smoothing 0.5, cap 2.0. Nothing to read (no
-// usable context, empty table, no row of the group) returns all zeros without scanning the words.
+// parameters (see the constants above): one confirmation counts, smoothing 0.5, strength 1.5, no cap. Nothing to read
+// (no usable context, empty table, no row of the group) returns all zeros without scanning the words.
 vector<double> T9WordSelectionBiases(const string& left_context, const vector<string>& words,
                                      const string& schema_group) {
   vector<double> biases(words.size(), 0.0);
@@ -1996,7 +2000,7 @@ vector<double> T9WordSelectionBiases(const string& left_context, const vector<st
   for (size_t i = 0; i < words.size(); ++i) {
     if (words[i].empty()) continue;
     biases[i] = EvalSelectionBiasWith(rows, left, words[i], now_ms, kWordSelectionMinSessions, kWordSelectionSmooth,
-                                      kWordSelectionBiasCap);
+                                      kWordSelectionStrength, kWordSelectionBiasCap);
   }
   return biases;
 }

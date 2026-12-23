@@ -38,8 +38,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.twotone.AudioFile
-import androidx.compose.material.icons.twotone.AutoAwesome
-import androidx.compose.material.icons.twotone.Download
 import androidx.compose.material.icons.twotone.FileDownload
 import androidx.compose.material.icons.twotone.GraphicEq
 import androidx.compose.material.icons.twotone.Mic
@@ -47,10 +45,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -83,12 +79,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kingzcheung.xime.model.ModelDownloadState
 import com.kingzcheung.xime.model.ModelManager
+import com.kingzcheung.xime.service.settingsActivityIntent
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.AsrModelManager
+import com.kingzcheung.xime.speech.ResolvedSpeechRoute
 import com.kingzcheung.xime.speech.SpeechModelCatalog
+import com.kingzcheung.xime.speech.SpeechRoute
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.i18n.UiToast
+import com.kingzcheung.xime.ui.settings.SettingsRoutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +114,12 @@ fun TranscribeScreen(
     var senseReady by remember { mutableStateOf(false) }
     var paraReady by remember { mutableStateOf(false) }
     var qwenReady by remember { mutableStateOf(false) }
+
+    // 从语音转文本设置页返回时重新解析路线与云端精修开关
+    var routeTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { routeTick++ }
+    val resolved = remember(routeTick) { resolveTranscribeRoute(context) }
+    val cloudRefine = remember(routeTick) { SettingsPreferences.isTranscribeCloudRefine(context) }
 
     var editingSegment by remember { mutableStateOf<TranscribeSegment?>(null) }
     var editingText by remember { mutableStateOf("") }
@@ -190,9 +199,17 @@ fun TranscribeScreen(
     }
 
     fun startRecordingWithCheck() {
-        if (!paraReady && !senseReady && !qwenReady) {
-            UiToast.makeText(context, "请先下载至少一个本地语音模型", Toast.LENGTH_SHORT).show()
-            return
+        val resolved = resolveTranscribeRoute(context)
+        when (resolved.route) {
+            null -> {
+                UiToast.makeText(context, resolved.unavailableReason ?: "当前没有可用的识别路线", Toast.LENGTH_SHORT).show()
+                return
+            }
+            is SpeechRoute.Online -> Unit
+            SpeechRoute.Local -> if (!paraReady && !senseReady && !qwenReady) {
+                UiToast.makeText(context, "请先下载至少一个本地语音模型", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -204,9 +221,17 @@ fun TranscribeScreen(
     }
 
     fun startImportWithCheck() {
-        if (!senseReady && !qwenReady) {
-            UiToast.makeText(context, "请先下载 SenseVoice 或 Qwen3-ASR 0.6B 模型", Toast.LENGTH_SHORT).show()
-            return
+        val resolved = resolveTranscribeRoute(context)
+        when (resolved.route) {
+            null -> {
+                UiToast.makeText(context, resolved.unavailableReason ?: "当前没有可用的识别路线", Toast.LENGTH_SHORT).show()
+                return
+            }
+            is SpeechRoute.Online -> Unit
+            SpeechRoute.Local -> if (!senseReady && !qwenReady) {
+                UiToast.makeText(context, "请先下载 SenseVoice 或 Qwen3-ASR 0.6B 模型", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         filePicker.launch(arrayOf("audio/*", "video/*"))
     }
@@ -224,8 +249,8 @@ fun TranscribeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (qwenReady) "先出初稿，再用 Qwen3-ASR 0.6B 精修"
-                            else "SenseVoice 初稿（下载 Qwen3-ASR 0.6B 后错字更少）",
+                            text = if (selectedTask != null) taskRouteCaption(selectedTask)
+                            else effectiveRouteCaption(resolved, paraReady, senseReady, qwenReady),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -263,15 +288,15 @@ fun TranscribeScreen(
             TranscribeHomeContent(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 tasks = tasks,
+                resolved = resolved,
                 paraReady = paraReady,
                 senseReady = senseReady,
                 qwenReady = qwenReady,
-                qwenDownloadState = downloads[SpeechModelCatalog.QWEN3_ASR_06B],
-                senseDownloadState = downloads[SpeechModelCatalog.SENSEVOICE],
+                cloudRefine = cloudRefine,
                 onStartRecord = ::startRecordingWithCheck,
                 onImportFile = ::startImportWithCheck,
-                onDownloadModel = { id ->
-                    ModelManager.getModel(id)?.let { ModelManager.downloadModelInBackground(context, it) }
+                onOpenSpeechSettings = {
+                    context.startActivity(settingsActivityIntent(context, SettingsRoutes.SpeechToText))
                 },
                 onOpenTask = { selectedTaskId = it.id },
                 onRequestDelete = { deleteConfirmTask = it },
@@ -320,7 +345,7 @@ fun TranscribeScreen(
                         maxLines = 8,
                     )
                     Text(
-                        "手动修改后的段落会锁定为「已编辑」，后台 Qwen3-ASR 精修不会覆盖你的修改。",
+                        "手动修改后的段落会锁定为「已编辑」，后续的自动识别或精修不会覆盖你的修改。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -378,21 +403,82 @@ fun TranscribeScreen(
     }
 }
 
+private fun localChainCaption(paraReady: Boolean, senseReady: Boolean, qwenReady: Boolean): String {
+    val names = buildList {
+        if (paraReady) add("Paraformer")
+        if (senseReady) add("SenseVoice")
+        if (qwenReady) add("Qwen3-ASR")
+    }
+    return if (names.isEmpty()) "还没有本地模型" else names.joinToString(" → ")
+}
+
+/** 首页生效路线的副标题。 */
+private fun effectiveRouteCaption(
+    resolved: ResolvedSpeechRoute,
+    paraReady: Boolean,
+    senseReady: Boolean,
+    qwenReady: Boolean,
+): String = when (val route = resolved.route) {
+    null -> "识别方式不可用"
+    is SpeechRoute.Online -> buildString {
+        append("云端 · ").append(route.label)
+        if (resolved.allowLocalFallback) append("（失败可回退本机）")
+    }
+    SpeechRoute.Local -> "本机 · " + localChainCaption(paraReady, senseReady, qwenReady)
+}
+
+/** 单个任务实际走过的路线。 */
+private fun taskRouteCaption(task: TranscribeTask): String = when {
+    task.routeKind == "online" -> "云端 · " + task.providerLabel.ifBlank { "在线语音" }
+    task.fallbackFrom.isNotBlank() -> "本机 · 由${task.fallbackFrom}回退"
+    else -> "本机"
+}
+
+/** 缺模型或路线不可用时的引导内容；null 表示不显示引导。 */
+private data class RouteGuide(val title: String, val body: String)
+
+private fun routeGuide(resolved: ResolvedSpeechRoute, senseReady: Boolean, qwenReady: Boolean): RouteGuide? = when {
+    resolved.route == null -> RouteGuide(
+        title = "识别方式不可用",
+        body = resolved.unavailableReason ?: "当前没有可用的识别路线",
+    )
+    resolved.route == SpeechRoute.Local && (!senseReady || !qwenReady) -> RouteGuide(
+        title = "本机语音模型还没齐全",
+        body = "录音转文字会按已下载的本机模型自动调度；可在语音转文本设置里下载模型，或改用云端识别。",
+    )
+    else -> null
+}
+
 @Composable
 private fun TranscribeHomeContent(
     modifier: Modifier,
     tasks: List<TranscribeTask>,
+    resolved: ResolvedSpeechRoute,
     paraReady: Boolean,
     senseReady: Boolean,
     qwenReady: Boolean,
-    qwenDownloadState: ModelDownloadState?,
-    senseDownloadState: ModelDownloadState?,
+    cloudRefine: Boolean,
     onStartRecord: () -> Unit,
     onImportFile: () -> Unit,
-    onDownloadModel: (String) -> Unit,
+    onOpenSpeechSettings: () -> Unit,
     onOpenTask: (TranscribeTask) -> Unit,
     onRequestDelete: (TranscribeTask) -> Unit,
 ) {
+    val heroCaption = when (val route = resolved.route) {
+        null -> "识别方式不可用"
+        is SpeechRoute.Online -> buildString {
+            append("云端 · ").append(route.label)
+            if (cloudRefine && qwenReady) append(" · 本机精修")
+        }
+        SpeechRoute.Local -> "本机 · " + localChainCaption(paraReady, senseReady, qwenReady)
+    }
+    val privacyCaption = when (val route = resolved.route) {
+        null -> "识别方式不可用"
+        is SpeechRoute.Online -> "云端识别 · 音频会上传到${route.label}"
+        SpeechRoute.Local -> "全程本机处理 · 不上传录音"
+    }
+    val guide = routeGuide(resolved, senseReady, qwenReady)
+
     LazyColumn(
         modifier = modifier.padding(horizontal = 16.dp),
         contentPadding = PaddingValues(vertical = 16.dp),
@@ -408,11 +494,7 @@ private fun TranscribeHomeContent(
                     icon = Icons.TwoTone.Mic,
                     title = "开始录音",
                     subtitle = "边录边转写，停顿自动修正",
-                    modelCaption = buildString {
-                        if (paraReady) append("Paraformer → ")
-                        append("SenseVoice")
-                        if (qwenReady) append(" → Qwen3-ASR")
-                    },
+                    modelCaption = heroCaption,
                     emphasized = true,
                     onClick = onStartRecord,
                 )
@@ -421,22 +503,16 @@ private fun TranscribeHomeContent(
                     icon = Icons.TwoTone.AudioFile,
                     title = "导入音视频",
                     subtitle = "音频、视频文件转成文字",
-                    modelCaption = if (qwenReady) "SenseVoice → Qwen3-ASR 0.6B" else "SenseVoice · 可加装 Qwen3",
+                    modelCaption = heroCaption,
                     emphasized = false,
                     onClick = onImportFile,
                 )
             }
         }
 
-        if (!senseReady || !qwenReady) {
+        if (guide != null) {
             item {
-                ModelReadinessBanner(
-                    senseReady = senseReady,
-                    qwenReady = qwenReady,
-                    senseDownloadState = senseDownloadState,
-                    qwenDownloadState = qwenDownloadState,
-                    onDownloadModel = onDownloadModel,
-                )
+                TranscribeRouteGuideCard(guide = guide, onOpenSpeechSettings = onOpenSpeechSettings)
             }
         }
 
@@ -453,7 +529,7 @@ private fun TranscribeHomeContent(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "全程本机离线处理 · 不上传录音",
+                    text = privacyCaption,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -572,88 +648,31 @@ private fun TranscribeActionHeroCard(
 }
 
 @Composable
-private fun ModelReadinessBanner(
-    senseReady: Boolean,
-    qwenReady: Boolean,
-    senseDownloadState: ModelDownloadState?,
-    qwenDownloadState: ModelDownloadState?,
-    onDownloadModel: (String) -> Unit,
+private fun TranscribeRouteGuideCard(
+    guide: RouteGuide,
+    onOpenSpeechSettings: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("transcribe-route-guide"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!senseReady) {
-                SingleModelDownloadBar(
-                    title = "初稿模型还没下载",
-                    modelSmall = "SenseVoice · 中英日粤韩 · 228 MB",
-                    state = senseDownloadState,
-                    onDownload = { onDownloadModel(SpeechModelCatalog.SENSEVOICE) },
-                )
-            }
-            if (!senseReady && !qwenReady) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            }
-            if (!qwenReady) {
-                SingleModelDownloadBar(
-                    title = "精修模型（推荐）",
-                    modelSmall = "Qwen3-ASR 0.6B · 再听一遍改错字 · 838 MB",
-                    state = qwenDownloadState,
-                    onDownload = { onDownloadModel(SpeechModelCatalog.QWEN3_ASR_06B) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SingleModelDownloadBar(
-    title: String,
-    modelSmall: String,
-    state: ModelDownloadState?,
-    onDownload: () -> Unit,
-) {
-    val progress = (state as? ModelDownloadState.Downloading)?.progress?.coerceIn(0f, 1f)
-    val error = (state as? ModelDownloadState.Error)?.message
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            Icons.TwoTone.AutoAwesome,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(modelSmall, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (error != null) {
-                Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            }
-        }
-        if (progress != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-            }
-        } else {
+            Text(guide.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                guide.body,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             FilledTonalButton(
-                onClick = onDownload,
+                onClick = onOpenSpeechSettings,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Icon(Icons.TwoTone.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (error != null) "重试" else "下载", style = MaterialTheme.typography.labelMedium)
+                Text("去设置识别方式", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -709,7 +728,7 @@ private fun TranscribeTaskSummaryCard(
                 text = buildString {
                     append("时长 ").append(TranscribeStore.formatTimestamp(task.durationMs))
                     append(" · 共 ").append(task.segments.size).append(" 段")
-                    if (refinedCount > 0) append(" · Qwen3-ASR 精修 ").append(refinedCount).append(" 段")
+                    if (refinedCount > 0) append(" · 精修 ").append(refinedCount).append(" 段")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -721,7 +740,10 @@ private fun TranscribeTaskSummaryCard(
 @Composable
 private fun PhaseStatusChip(task: TranscribeTask) {
     val label = when (task.phase) {
-        TaskPhase.DRAFTING -> "初稿 ${task.completedDrafts}/${task.totalSegments.coerceAtLeast(1)}"
+        TaskPhase.DRAFTING -> {
+            val prefix = if (task.routeKind == "online") "转写" else "初稿"
+            "$prefix ${task.completedDrafts}/${task.totalSegments.coerceAtLeast(1)}"
+        }
         TaskPhase.REFINING -> "精修 ${task.refinedCount}/${task.totalSegments.coerceAtLeast(1)}"
         else -> task.phase.label
     }
@@ -825,7 +847,7 @@ private fun TranscribeDetailContent(
                     Text(
                         text = when (task.phase) {
                             TaskPhase.RECORDING -> "边录边转写 · 时长 ${TranscribeStore.formatTimestamp(task.durationMs)}"
-                            TaskPhase.DRAFTING -> "正在出初稿"
+                            TaskPhase.DRAFTING -> if (task.routeKind == "online") "正在云端转写" else "正在出初稿"
                             TaskPhase.REFINING -> "正在精修，文字已经可以看、可以复制"
                             TaskPhase.PAUSED_BY_KEYBOARD -> "正在用键盘语音输入，精修先停一下"
                             TaskPhase.COMPLETED -> "时长 ${TranscribeStore.formatTimestamp(task.durationMs)} · 共 ${task.segments.size} 段"
@@ -939,7 +961,7 @@ private fun TranscribeDetailContent(
                         Spacer(Modifier.width(4.dp))
                         Text("导出 SRT 字幕", style = MaterialTheme.typography.labelMedium)
                     }
-                    if (!qwenReady) {
+                    if (!qwenReady && task.routeKind != "online") {
                         val dlProgress = (qwenDownloadState as? ModelDownloadState.Downloading)?.progress
                         FilledTonalButton(
                             onClick = onDownloadQwen,
@@ -1038,7 +1060,7 @@ private fun TranscribeSegmentCard(
             )
             if (isRefined && segment.draftText.isNotBlank() && segment.draftText != segment.text) {
                 Text(
-                    text = "初稿（SenseVoice）：${segment.draftText}",
+                    text = "原稿：${segment.draftText}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 )

@@ -51,6 +51,15 @@ data class TranscribeTask(
     val audioFileName: String? = null,
     val errorMessage: String? = null,
     val segments: List<TranscribeSegment> = emptyList(),
+    /** 识别路线："" 旧任务未记录（按本地处理）；"local"；"online"。 */
+    val routeKind: String = "",
+    val providerId: String = "",
+    val providerLabel: String = "",
+    val allowLocalFallback: Boolean = false,
+    /** 云端中途回退本地时记原供应商名。 */
+    val fallbackFrom: String = "",
+    /** 云端初稿落盘后是否再调用本机 Qwen3-ASR 精修；旧任务缺字段按否处理。 */
+    val cloudRefine: Boolean = false,
 ) {
     val fullText: String
         get() = segments.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -305,6 +314,12 @@ object TranscribeStore {
         put("totalSegments", t.totalSegments)
         if (t.audioFileName != null) put("audioFileName", t.audioFileName)
         if (t.errorMessage != null) put("errorMessage", t.errorMessage)
+        put("routeKind", t.routeKind)
+        put("providerId", t.providerId)
+        put("providerLabel", t.providerLabel)
+        put("allowLocalFallback", t.allowLocalFallback)
+        put("fallbackFrom", t.fallbackFrom)
+        put("cloudRefine", t.cloudRefine)
         val arr = JSONArray()
         t.segments.forEach { s ->
             arr.put(
@@ -354,6 +369,12 @@ object TranscribeStore {
             audioFileName = o.optString("audioFileName", "").ifEmpty { null },
             errorMessage = o.optString("errorMessage", "").ifEmpty { null },
             segments = segs,
+            routeKind = o.optString("routeKind", ""),
+            providerId = o.optString("providerId", ""),
+            providerLabel = o.optString("providerLabel", ""),
+            allowLocalFallback = o.optBoolean("allowLocalFallback", false),
+            fallbackFrom = o.optString("fallbackFrom", ""),
+            cloudRefine = o.optBoolean("cloudRefine", false),
         )
     }
 }

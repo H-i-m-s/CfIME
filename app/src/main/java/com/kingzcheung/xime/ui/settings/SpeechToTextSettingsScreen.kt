@@ -85,6 +85,9 @@ import com.kingzcheung.xime.plugin.core.model.PluginCategory
 import com.kingzcheung.xime.plugin.core.api.AsrPlugin
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.speech.AsrBackendFactory
+import com.kingzcheung.xime.speech.SpeechRoute
+import com.kingzcheung.xime.speech.SpeechRouteResolver
+import com.kingzcheung.xime.speech.TranscribeRouteMode
 import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -269,6 +272,176 @@ private fun SpeechModeOptionCard(
     }
 }
 
+private data class TranscribeRouteOption(
+    val mode: TranscribeRouteMode,
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+)
+
+private val transcribeRouteOptions = listOf(
+    TranscribeRouteOption(
+        mode = TranscribeRouteMode.FOLLOW,
+        icon = Icons.TwoTone.GraphicEq,
+        title = "跟随语音输入设置",
+        subtitle = "默认。键盘语音选本机就用本机，选在线就云端优先、失败回退本机",
+    ),
+    TranscribeRouteOption(
+        mode = TranscribeRouteMode.LOCAL,
+        icon = Icons.TwoTone.Memory,
+        title = "只用本机",
+        subtitle = "录音只用已下载的本地模型，音频不上传",
+    ),
+    TranscribeRouteOption(
+        mode = TranscribeRouteMode.CLOUD,
+        icon = Icons.TwoTone.CloudQueue,
+        title = "只用云端",
+        subtitle = "录音上传到所选的在线语音或语音插件，失败不自动改用本机",
+    ),
+)
+
+@Composable
+private fun TranscribeProviderRow(
+    label: String,
+    subtitle: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 录音转文字识别方式：与键盘听写共用 [SpeechRouteResolver] 的路线判定。 */
+@Composable
+private fun TranscribeRouteSettingsSection() {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(SettingsPreferences.getTranscribeRouteMode(context)) }
+    var cloudProviderId by remember { mutableStateOf(SettingsPreferences.getTranscribeCloudProviderId(context)) }
+    var cloudRefine by remember { mutableStateOf(SettingsPreferences.isTranscribeCloudRefine(context)) }
+    val providers = SpeechRouteResolver.onlineProviders(context)
+    val resolved = SpeechRouteResolver.resolveTranscribe(context, mode, cloudProviderId)
+    val statusText = when (val route = resolved.route) {
+        is SpeechRoute.Local -> "当前生效：本机模型"
+        is SpeechRoute.Online -> "当前生效：云端 · ${route.label}"
+        null -> "当前不可用：${resolved.unavailableReason.orEmpty()}"
+    }
+    val selectedOnlineId = SettingsPreferences.getSttOnlinePluginId(context)
+    val inheritedProvider = providers.firstOrNull { it.id == selectedOnlineId }
+        ?: providers.firstOrNull { !it.builtIn }
+    val inheritedSubtitle = inheritedProvider?.let {
+        "当前继承：${it.label}" + if (it.configured) "" else "（未配置）"
+    } ?: "当前继承：在线语音还没选好"
+
+    SettingsSection(title = "录音转文字识别方式", searchKey = "录音转文字识别方式") {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            transcribeRouteOptions.forEach { option ->
+                SpeechModeOptionCard(
+                    icon = option.icon,
+                    title = option.title,
+                    subtitle = option.subtitle,
+                    selected = mode == option.mode,
+                    tag = "transcribe-route-${option.mode.id}",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        mode = option.mode
+                        SettingsPreferences.setTranscribeRouteMode(context, option.mode)
+                    },
+                )
+            }
+            if (mode == TranscribeRouteMode.CLOUD) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "云端识别供应商",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TranscribeProviderRow(
+                        label = "与语音输入相同",
+                        subtitle = inheritedSubtitle,
+                        selected = cloudProviderId.isEmpty(),
+                        tag = "transcribe-cloud-provider:inherit",
+                        onClick = {
+                            cloudProviderId = ""
+                            SettingsPreferences.setTranscribeCloudProviderId(context, "")
+                        },
+                    )
+                    providers.forEach { provider ->
+                        TranscribeProviderRow(
+                            label = provider.label,
+                            subtitle = buildString {
+                                append(if (provider.builtIn) "内置在线语音" else "语音插件")
+                                if (!provider.configured) append(" · 未配置")
+                            },
+                            selected = cloudProviderId == provider.id,
+                            tag = "transcribe-cloud-provider:${provider.id}",
+                            onClick = {
+                                cloudProviderId = provider.id
+                                SettingsPreferences.setTranscribeCloudProviderId(context, provider.id)
+                            },
+                        )
+                    }
+                }
+            }
+            if (mode != TranscribeRouteMode.LOCAL) {
+                Column(Modifier.fillMaxWidth().testTag("transcribe-cloud-refine")) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "云端初稿再用本机精修",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = cloudRefine,
+                            onCheckedChange = {
+                                cloudRefine = it
+                                SettingsPreferences.setTranscribeCloudRefine(context, it)
+                            },
+                        )
+                    }
+                    Text(
+                        text = "已下载 Qwen3-ASR 0.6B 时，云端识别完再用本机大模型改一遍错字；关闭则只用云端结果",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (resolved.route == null) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("transcribe-route-status"),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpeechToTextSettingsContent(
@@ -429,6 +602,7 @@ fun SpeechToTextSettingsContent(
                 }
             }
 
+            TranscribeRouteSettingsSection()
             TranscribeSettingsEntry()
             // 模型名（Paraformer、SenseVoice…）多数人看不懂：先给一个按手机和用法自动选好的入口。
             SettingsSection(title = "不知道怎么选") {

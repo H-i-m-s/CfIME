@@ -21,8 +21,12 @@ import kotlin.math.sin
  * 特征同 sherpa-onnx：kaldi fbank（80 维、25/10 ms、hamming、预加重 0.97、去直流、不抖动、snip_edges、样本 ×32768）
  * → LFR 7/6（前面补 3 帧）→ 模型元数据里的 CMVN。输出前 4 帧是语种/情绪/事件/ITN 标记，之后每帧 60 ms。
  * 只留每帧前 [TOP_K] 个 token，内存与音频长度成正比、与词表大小无关。
+ *
+ * [language]：语种提示，默认 `"zh"`（键盘听写固定中文，用模型元数据里的 `lang_zh`）。
+ * 编号按 sherpa-onnx sense-voice 的约定：`auto` 0、`zh` 元数据 `lang_zh`（即 sherpa-onnx 的 3）、`en` 4、
+ * `yue` 7、`ja` 11、`ko` 12；未知值回退 `lang_zh`。
  */
-internal class SenseVoiceCtc(modelDir: File, threads: Int = 2) : Closeable {
+internal class SenseVoiceCtc(modelDir: File, threads: Int = 2, language: String = "zh") : Closeable {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     private val negMean: FloatArray
@@ -40,7 +44,7 @@ internal class SenseVoiceCtc(modelDir: File, threads: Int = 2) : Closeable {
         val meta = session.metadata.customMetadata
         fun floats(key: String) = meta.getValue(key).split(',').filter { it.isNotBlank() }.map { it.trim().toFloat() }.toFloatArray()
         negMean = floats("neg_mean"); invStd = floats("inv_stddev")
-        languageId = meta.getValue("lang_zh").toInt(); withItn = meta.getValue("with_itn").toInt()
+        languageId = languageToken(meta.getValue("lang_zh").toInt(), language); withItn = meta.getValue("with_itn").toInt()
         tokens = File(modelDir, "tokens.txt").readLines(Charsets.UTF_8).map { line ->
             val sp = line.lastIndexOf(' ')
             if (sp > 0 && line.substring(sp + 1).all(Char::isDigit)) line.substring(0, sp) else line
@@ -51,7 +55,7 @@ internal class SenseVoiceCtc(modelDir: File, threads: Int = 2) : Closeable {
     /** [lang]、[event]：第 1、3 个标记帧的 token（如 `<|zh|>`、`<|Speech|>`），同 sherpa-onnx 的 lang / event。 */
     class Result(val frames: List<CtcHotwordSearch.Frame>, val lang: String, val event: String = "")
 
-    /** 中文、带 ITN（同 sherpa-onnx useInverseTextNormalization = true）。 */
+    /** 中文、带 ITN（同 sherpa-onnx useInverseTextNormalization = true）；语种提示取自构造参数 [language]。 */
     fun run(samples: FloatArray): Result {
         val feats = features(samples)
         val n = feats.size / LFR_DIM
@@ -168,6 +172,17 @@ internal class SenseVoiceCtc(modelDir: File, threads: Int = 2) : Closeable {
     companion object {
         const val TOP_K = 20
         const val BLANK = 0
+
+        /** 语种名 → 模型的语种编号（同 sherpa-onnx sense-voice：auto 0、en 4、yue 7、ja 11、ko 12，zh 用元数据 `lang_zh`；未知值回退 `lang_zh`）。 */
+        private fun languageToken(langZh: Int, language: String): Int = when (language.trim().lowercase()) {
+            "auto" -> 0
+            "zh" -> langZh
+            "en" -> 4
+            "yue" -> 7
+            "ja" -> 11
+            "ko" -> 12
+            else -> langZh
+        }
         private const val MELS = 80
         private const val LFR_DIM = 560
         private const val FRAME = 400

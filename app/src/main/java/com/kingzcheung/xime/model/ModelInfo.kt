@@ -67,8 +67,21 @@ sealed class ModelDownloadState {
     data class Downloading(
         val progress: Float,
         val bytesDownloaded: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        /** 这条状态对应的目标版本，未知为 null。 */
+        val version: String? = null,
     ) : ModelDownloadState()
-    data class Error(val message: String) : ModelDownloadState()
+    data class Error(
+        val message: String,
+        /** 这条状态对应的目标版本，未知为 null。 */
+        val version: String? = null,
+    ) : ModelDownloadState()
     data object Complete : ModelDownloadState()
+}
+
+/** 给下载中/失败状态标上目标版本；其他状态原样返回。 */
+internal fun ModelDownloadState.withVersion(version: String?): ModelDownloadState = when (this) {
+    is ModelDownloadState.Downloading -> copy(version = version)
+    is ModelDownloadState.Error -> copy(version = version)
+    else -> this
 }

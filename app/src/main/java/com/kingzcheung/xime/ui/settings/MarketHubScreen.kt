@@ -614,13 +614,26 @@ private fun ModelsMarketTab(
     }
 }
 
+/** 模型级下载状态过滤成某个版本的状态：下载中/失败只在目标是这一版时算数，其他版本视为空闲。 */
+private fun ModelDownloadState.forVersion(version: String): ModelDownloadState = when (this) {
+    is ModelDownloadState.Downloading -> if (this.version == version) this else ModelDownloadState.Idle
+    is ModelDownloadState.Error -> if (this.version == version) this else ModelDownloadState.Idle
+    else -> this
+}
+
+/** 模型正在下载，且目标不是 [version]（目标未知也算），本版本不应再发起下载。 */
+private fun ModelDownloadState.isDownloadingOtherVersion(version: String): Boolean =
+    this is ModelDownloadState.Downloading && this.version != version
+
 @Composable
 private fun ModelTrailingButton(
     item: ModelItemState,
     selectedVersion: String,
     onDownload: () -> Unit,
 ) {
-    val downloadState = item.downloadState
+    val downloadState = item.downloadState.forVersion(selectedVersion)
+    // 同一模型的另一个版本在下载：本行不显示进度，也不能再发起下载。
+    val otherVersionDownloading = item.downloadState.isDownloadingOtherVersion(selectedVersion)
     when {
         downloadState is ModelDownloadState.Downloading -> {
             Column(
@@ -650,6 +663,7 @@ private fun ModelTrailingButton(
             Column(horizontalAlignment = Alignment.End) {
                 Button(
                     onClick = onDownload,
+                    enabled = !otherVersionDownloading,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -676,6 +690,7 @@ private fun ModelTrailingButton(
         )
         item.isDownloaded -> Button(
             onClick = onDownload,
+            enabled = !otherVersionDownloading,
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -689,6 +704,7 @@ private fun ModelTrailingButton(
         }
         else -> Button(
             onClick = onDownload,
+            enabled = !otherVersionDownloading,
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -1554,7 +1570,9 @@ private fun ModelVersionDownloadButton(
     version: ModelVersion,
     onDownload: () -> Unit,
 ) {
-    val downloadState = item.downloadState
+    val downloadState = item.downloadState.forVersion(version.version)
+    // 同一模型的另一个版本在下载：本行保持正常状态，但不能重复发起下载。
+    val otherVersionDownloading = item.downloadState.isDownloadingOtherVersion(version.version)
     when {
         downloadState is ModelDownloadState.Downloading -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1582,6 +1600,7 @@ private fun ModelVersionDownloadButton(
 
         else -> Button(
             onClick = onDownload,
+            enabled = !otherVersionDownloading,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,

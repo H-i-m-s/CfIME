@@ -2280,11 +2280,16 @@ private class KeyboardViewScene(
 }
 
 /**
- * 菜单面板显示的入口：菜单里直接编辑开着时不显示「排列」卡片（排列改在菜单里直接拖），关着时照旧显示在原位。
- * 只过滤显示，保存的菜单顺序不动；编辑保存时「排列」由 [InlineQuickActionEditor.finish] 的 restoreHidden 按原位放回。
+ * 菜单面板显示的入口：菜单里直接编辑开着时不显示「排列」卡片（排列改在菜单里直接拖）。
+ * 关着时「排列」一定显示：保存的菜单里有它就按原位，没有它（旧版排列页可以把它移进「不使用」）
+ * 就补在末尾，否则关了直接编辑后菜单里没有任何入口能去排序。
+ * 只影响显示，保存的菜单顺序不动；编辑保存时「排列」由 [InlineQuickActionEditor.finish] 的 restoreHidden 按原位放回。
  */
-private fun menuPanelIds(ids: List<String>, inlineEditingEnabled: Boolean): List<String> =
-    if (inlineEditingEnabled) ids.filter { it != ToolbarButton.ARRANGE.id } else ids
+private fun menuPanelIds(ids: List<String>, inlineEditingEnabled: Boolean): List<String> = when {
+    inlineEditingEnabled -> ids.filter { it != ToolbarButton.ARRANGE.id }
+    ToolbarButton.ARRANGE.id in ids -> ids
+    else -> ids + ToolbarButton.ARRANGE.id
+}
 
 /** 「点此编辑」提示已经累计显示过几次（前 3 次打开菜单各一次）。 */
 private const val KEY_INLINE_EDIT_HINT_COUNT = "inline_quick_action_edit_hint_count"

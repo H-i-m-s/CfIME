@@ -1306,7 +1306,7 @@ private fun CandidateZoneBody(
                 }
             }
             StudioPanelCard(
-                title = "在菜单里直接编辑",
+                title = "菜单编辑方式",
                 scope = "在展开的菜单里直接调整按钮顺序和显示",
                 searchKeys = listOf("菜单编辑", "直接编辑"),
             ) {

@@ -268,7 +268,7 @@ private fun rememberCoreCallbacks(
     }
 }
 
-/** 滑行（九键、中文 26 键、拆字、英文），14 个。 */
+/** 滑行（九键、中文 26 键、拆字、英文），15 个。 */
 @Composable
 private fun rememberGlideCallbacks(
     service: XimeInputMethodService,
@@ -308,6 +308,8 @@ private fun rememberGlideCallbacks(
                 if (state.inputText.isEmpty() && service.t9PartialSegments.isEmpty()) committed
                 else committed + service.t9PartialSegments.joinToString("") { it.text } + state.candidates.firstOrNull().orEmpty()
             },
+            // 中文滑行的实时预览与抬手识别读的左侧上文：正在进行组合就不读。候选引擎在新组合开始时读的是另一份校正过的上文（见 readCandidateLeftContext）。
+            compositionLeftContext = { service.readCompositionLeftContext() },
         )
     }
 }
@@ -320,8 +322,8 @@ private fun rememberT9Callbacks(
 ): T9Callbacks {
     return remember(rebuildKey) {
         T9Callbacks(
-            // 九键的左侧上下文与 26 键、双拼、14 键共用同一份读取条件，见 readCompositionLeftContext。
-            t9LeftContext = { service.readCompositionLeftContext() },
+            // 九键开始新一段组合时交给引擎的上文：与 26 键、双拼、14 键候选共用同一份校正过的读取，见 readCandidateLeftContext。
+            t9LeftContext = { service.readCandidateLeftContext() },
             onT9CommitIdleOne = {
                 commitIdleT9One(service.t9PartialSegments.isNotEmpty(), service.rimeEngine::queuedT9IsIdle) {
                     service.textCommit.literalSubmission(it)?.invoke()

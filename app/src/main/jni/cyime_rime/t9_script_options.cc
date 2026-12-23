@@ -46,6 +46,10 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
   // file from the same directory but only when a package carries CyLM's files, and the words a user commits are
   // learned whether or not it does. SetDir does nothing when the directory is unchanged.
   T9SetPersonalWordFreqDir(Service::instance().deployer().user_data_dir.string());
+  // The personal edit pairs and selection evidence (cyime_context_pairs.tsv) live in the same user directory, set here
+  // for the same reason: without the directory the table is never read, so neither the sentence scoring nor the
+  // whole-word PreferHomophone path (T9WordSelectionBiases) would see a row. SetDir does nothing when unchanged.
+  T9SetContextPairDir(Service::instance().deployer().user_data_dir.string());
   // Every commit of this input context feeds the personal word frequency; connected once per context (marked by a
   // property), here rather than in the CyLM branch because the words a user commits are learned whether or not a
   // package carries CyLM's files. Incognito (the _cyime_incognito option, as Memory::OnCommit) records nothing.
@@ -115,10 +119,11 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
       t9_ngram_ = T9NgramModel::Open(T9ResolveOnce("t9_ngram", ".lm", ngram_model));
     config->GetBool("t9/ngram_sentence_start", &t9_ngram_sentence_start_);
     config->GetDouble("t9/merged_tail_word_margin", &t9_merged_tail_word_margin_);
-    // t9/left_context, t9/context_history_margin: the host's text before the composition as the first word's history
-    // (see T9RescoreSentences). A schema that names neither keeps defaults (true, 1.0).
+    // t9/left_context, t9/context_weight: the host's text before the composition as the first word's history, and
+    // how much of its gain counts in the fused score (see T9RescoreSentences). A schema that names neither keeps
+    // defaults (true, 1.0).
     config->GetBool("t9/left_context", &t9_use_left_context_);
-    config->GetDouble("t9/context_history_margin", &t9_context_history_margin_);
+    config->GetDouble("t9/context_weight", &t9_context_weight_);
     config->GetBool("t9/selection_bias", &t9_selection_bias_);
     // Two settings of the app can only turn things off, never on, and are read after the schema's own value so that a
     // schema naming the key cannot overturn them.

@@ -15,7 +15,7 @@ target_compile_definitions(rime_jni PRIVATE RIME_JNI_VERBOSE_LOGGING=0)
 target_include_directories(rime_jni PRIVATE
   "${HOST_JNI_INCLUDE}" "${HOST_JNI_INCLUDE}/linux" "${HOST_ADAPTER_DIR}"
   "${CMAKE_SOURCE_DIR}/librime/include" "${CMAKE_SOURCE_DIR}/librime/src"
-  "${CMAKE_BINARY_DIR}/librime/src" "${CMAKE_SOURCE_DIR}/librime-t9/src")
+  "${CMAKE_BINARY_DIR}/librime/src" "${CMAKE_SOURCE_DIR}/librime-t9/src" "${CMAKE_SOURCE_DIR}/cyime_rime")
 target_link_libraries(rime_jni PRIVATE -Wl,--whole-archive rime-static -Wl,--no-whole-archive onnxruntime dl pthread)
 set_target_properties(rime_jni PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
   BUILD_RPATH "${HOST_ORT_DIR}" INSTALL_RPATH "$ORIGIN")

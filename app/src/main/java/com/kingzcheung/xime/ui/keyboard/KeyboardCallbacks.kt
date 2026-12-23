@@ -243,6 +243,7 @@ class KeyboardCallbacks(
     val onFeedbackLog: (() -> Unit)? = system.onFeedbackLog
     val onCancelSchemePreparing: (() -> Unit)? = system.onCancelSchemePreparing
     val glideLeftContext: () -> String? = glide.glideLeftContext
+    val compositionLeftContext: () -> String? = glide.compositionLeftContext
     val onT9CommitIdleOne: (suspend () -> Boolean)? = t9.onT9CommitIdleOne
     val onT9ConsumeAuxDelete: (() -> Boolean)? = t9.onT9ConsumeAuxDelete
     val updatedTapIndex: (com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Int? = candidate.updatedTapIndex
@@ -314,7 +315,7 @@ data class CoreCallbacks(
     val onDismissVoiceNotice: (() -> Unit)? = null
 )
 
-/** 滑行（九键、中文 26 键、拆字、英文）（14 个）。 */
+/** 滑行（九键、中文 26 键、拆字、英文）（15 个）。 */
 data class GlideCallbacks(
     /**
      * 英文滑行：识别出的候选（去撇号的小写写法和轨迹代价）与按 Shift 改大小写的规则；
@@ -342,12 +343,18 @@ data class GlideCallbacks(
     val onEnglishGlidePreviewHold: (() -> Long?)? = null,
     val onGlidePreviewFinish: ((Long, Boolean) -> Unit)? = null,
     /** 滑行（九键、中文 26 键）按前文排序用的上文：光标前已上屏的字，正在组合时再接上组合里排第一的那句；null 表示未知。 */
-    val glideLeftContext: () -> String? = { null }
+    val glideLeftContext: () -> String? = { null },
+    /**
+     * 中文 26 键、双拼的滑行实时预览与抬手识别按前文排序用的上文：光标前已上屏的字，正在组合
+     * （候选栏还留着编码、九键分段没结束）时为 null。和候选引擎新组合开始读的那份（
+     * [T9Callbacks.t9LeftContext]）分开：这里组合中途也会读，要的就是「正在组词就不读」。
+     */
+    val compositionLeftContext: () -> String? = { null }
 )
 
 /** 九键（15 个）。 */
 data class T9Callbacks(
-    /** 九键组句和中文滑行选编码的上文：组合为空时光标前的已上屏文字；null 表示未知或正在组合。 */
+    /** 九键开始新一段组合时交给引擎的上文：与 26 键、双拼、14 键候选共用同一份校正过的已上屏文字（见 XimeInputMethodService.readCandidateLeftContext）；null 表示没有可用历史。 */
     val t9LeftContext: () -> String? = { null },
     /**
      * 九键滑行抬手时组合里已有的数字（先打 hua 再划 xing 时是 482）；分段上屏过一部分、不是纯数字、没在打字时为空。

@@ -171,12 +171,14 @@ struct T9ScriptOptions {
   // decoder. Off: T9RescoreSentences is called without history and runs exactly as before. Absent from the schema:
   // this default stands.
   bool t9_use_left_context_ = true;
-  // t9/context_history_margin (ln units, default 1.0): the history reorders the first choice only when it beats the
-  // sentence the same scoring puts first without any history by more than this (see T9RescoreSentences).
-  double t9_context_history_margin_ = 1.0;
+  // t9/context_weight (default 1.0, same key as the whole-word context ranking): how much of the left history's
+  // language model gain counts in sentence scoring, S = S0 + weight * (S1 - S0); 0 scores without the history (see
+  // T9RescoreSentences).
+  double t9_context_weight_ = 1.0;
   // t9/selection_bias (default true): the words the user picked over the first candidate in the same context (the
-  // `:sel` rows) add to a sentence's score, capped at 0.6 (see T9RescoreSentences). Only with t9/left_context on: the
-  // rows are matched against the text before the composition.
+  // `:sel` rows) add to a sentence's score, capped at 0.6 (see T9RescoreSentences), and to a whole word's score in
+  // PreferHomophone (T9WordSelectionBiases, capped at 2.0). Only with t9/left_context on: the rows are matched against
+  // the text before the composition.
   bool t9_selection_bias_ = true;
   string t9_neighbors_;
   size_t t9_more_sentences_min_keys_ = 0;

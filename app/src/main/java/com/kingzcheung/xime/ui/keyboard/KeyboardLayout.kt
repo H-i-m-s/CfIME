@@ -671,7 +671,7 @@ fun KeyboardLayout(
         if (glidePreview.gesture != gesture) {
             glidePreview.start(gesture)
             glidePreview.english = if (chineseGlide) null else runCatching { callbacks.glidePreviewer?.invoke() }.getOrNull()
-            glidePreview.left = if (chineseGlide) runCatching { callbacks.t9LeftContext() }.getOrNull() else null
+            glidePreview.left = if (chineseGlide) runCatching { callbacks.compositionLeftContext() }.getOrNull() else null
         }
         glidePreview.points = points
         if (glidePreview.job?.isActive == true) { glidePreview.moved = true; return@progress }
@@ -771,10 +771,10 @@ fun KeyboardLayout(
         // 中文：双拼按当前方案换码，全拼为空。
         val doublePinyin = chineseGlideEncoding?.doublePinyin
         val chinese = chineseGlide
-        // 中文按前文选编码（组合为空时光标前已上屏的字，和九键组句同一个来源）；在主线程读，识别在后台。
+        // 中文按前文选编码（组合为空时光标前已上屏的字）：在主线程读，识别在后台。
         // 这一笔开过实时预览就用预览开头那份：这时光标前已经有预览写进去的组合文字。
         val left = if (!chinese) null else com.kingzcheung.xime.glide.ChineseGlideContext.leftAtRelease(
-            glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.t9LeftContext() }.getOrNull() }
+            glideTrail.gesture, glidePreview.gesture, glidePreview.left) { runCatching { callbacks.compositionLeftContext() }.getOrNull() }
         // 这一笔的采样时刻（与 xs/ys 同一批）：中文滑行记轨迹用，对不上就当一个都不给（样本里会按等间隔补）。
         val glideTs = stroke.ts.let { if (it.size == xs.size) it else LongArray(0) }
         // 中文滑行的本机自学习（默认开）：无痕、密码框、终端里一律不记。

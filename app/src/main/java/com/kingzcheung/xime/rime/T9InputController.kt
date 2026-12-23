@@ -549,10 +549,10 @@ class T9InputController(
         val glideCode = option.glideCode
         if (glideCode != null) {
             // 滑行带出的读音：打入的数字串换成它所在的编码，再选它，后面的键照这串编码拼（#582）。
-            val context = leftContext()
+            // 这是接着正在打的那串数字换编码：前面没有上屏历史（原编码还留在输入框里时也不能算历史）。
             enqueueInput("t9-syllable") { admission, epoch ->
                 rimeEngine.clearQueuedT9Composition()
-                for (digit in glideCode) rimeEngine.processQueuedT9KeyAndGetResult(digit.code, context) ?: return@enqueueInput
+                for (digit in glideCode) rimeEngine.processQueuedT9KeyAndGetResult(digit.code) ?: return@enqueueInput
                 val result = rimeEngine.selectQueuedT9Pinyin(option.spelling, option.digitLength) ?: return@enqueueInput
                 refreshOnBackground(result = result, admission = admission, epoch = epoch)
             }

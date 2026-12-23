@@ -36,6 +36,11 @@ data class ModelVersion(
     val archiveMirrors: List<String> = emptyList(),
     /** 已退役：只用来认出、删除设备上的旧文件，商店不再提供下载。 */
     val retired: Boolean = false,
+    /**
+     * 与同模型其它版本并列可选（比如同一个整句模型配不同层数的重排网络），不构成新旧关系；
+     * 不参与「有更新」判断，也不参与自动更新。
+     */
+    val parallel: Boolean = false,
 )
 
 data class ModelInfo(

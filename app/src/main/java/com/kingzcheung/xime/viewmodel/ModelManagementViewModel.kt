@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kingzcheung.xime.model.DownloadMirrors
 import com.kingzcheung.xime.model.DownloadRegion
+import com.kingzcheung.xime.model.ModelAutoUpdater
 import com.kingzcheung.xime.model.ModelCategory
 import com.kingzcheung.xime.model.ModelImporter
 import com.kingzcheung.xime.model.ModelDownloadState
@@ -33,12 +34,16 @@ data class ModelItemState(
     /** 输入法目录里和这个候选模型同名、认不出版本的文件（挡着下载的这一版装不上）。 */
     val unknownFiles: List<String> = emptyList(),
 ) {
-    /** 是否已有更新：已下载且本地版本 != 索引默认版本。 */
+    /**
+     * 是否已有更新：已下载，装着的那版比索引默认版本旧（与自动更新同一套判断，见 [ModelAutoUpdater.isNewer]）；
+     * 认不出的版本与并列可选的版本（[ModelVersion.parallel]）不算有更新。
+     */
     val hasUpdate: Boolean
         get() {
             if (!isDownloaded || installedVersion == null) return false
-            val latest = model.resolvedVersion()?.version ?: return false
-            return installedVersion != latest
+            val installed = model.versions.firstOrNull { it.version == installedVersion } ?: return false
+            val latest = model.resolvedVersion() ?: return false
+            return ModelAutoUpdater.isNewer(model, latest, installed)
         }
 }
 

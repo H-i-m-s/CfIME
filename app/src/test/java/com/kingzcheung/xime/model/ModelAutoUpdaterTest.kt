@@ -49,9 +49,22 @@ class ModelAutoUpdaterTest {
             assertEquals("v1.2", ModelAutoUpdater.pendingUpdate(hand, hand.versions.first { it.version == old }, null)?.version)
         val ngram = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
         val latest = ModelAutoUpdater.latestVersion(ngram)!!
-        for (old in ngram.versions.drop(1)) assertEquals(latest.version, ModelAutoUpdater.pendingUpdate(ngram, old, null)?.version)
+        assertEquals("v10d-dr5pro", latest.version)
+        for (old in ngram.versions.filter { it.retired })
+            assertEquals(latest.version, ModelAutoUpdater.pendingUpdate(ngram, old, null)?.version)
         val grammar = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.GRAMMAR }
         assertNull(ModelAutoUpdater.pendingUpdate(grammar, grammar.versions.last(), null))
+    }
+
+    @Test fun parallelVersionsAreNotUpdates() {
+        val ngram = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
+        val parallel = ngram.versions.single { it.parallel }
+        val normal = ngram.versions.first { it.version == "v10d-dr5pro" }
+        // 装着并行变体：不产生待更新，也不被排在前面的同档版本当成更新。
+        assertNull(ModelAutoUpdater.pendingUpdate(ngram, parallel, null))
+        assertFalse(ModelAutoUpdater.isNewer(ngram, normal, parallel))
+        // 候选是并行变体：同样不算更新。
+        assertFalse(ModelAutoUpdater.isNewer(ngram, parallel, ngram.versions.last()))
     }
 
     @Test fun failedAttemptsBackOffAndStopAfterLimit() {

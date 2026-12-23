@@ -48,7 +48,7 @@ import java.io.File
 class InlineQuickActionRenderTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    // 菜单内编辑默认关，这组测试测的是打开后的行为。
+    // 菜单内编辑未设置过时默认开，这组测试显式打开（不依赖设备上已保存的值）。
     @Before fun enableInlineEditing() {
         SettingsPreferences.setInlineQuickActionEditing(ApplicationProvider.getApplicationContext<Application>(), true)
     }

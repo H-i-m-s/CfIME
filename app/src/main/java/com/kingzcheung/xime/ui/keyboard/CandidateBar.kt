@@ -1160,7 +1160,9 @@ fun CandidateBar(
                         callbacks.onEditQuickActions != null) {
                         Spacer(modifier = Modifier.width(4.dp))
                         KeyboardToolbarButton(callbacks.onEditQuickActions, iconButtonContainer,
-                            modifier = Modifier.testTag("toolbar-edit"), slotWidth = toolbarSlot) {
+                            modifier = Modifier.testTag("toolbar-edit").onGloballyPositioned {
+                                editor?.editBounds = it.boundsInRoot()
+                            }, slotWidth = toolbarSlot) {
                             Icon(Icons.Default.Edit, contentDescription = "编辑排列", tint = protectedVisuals.textColor,
                                 modifier = Modifier.size(22.dp))
                         }

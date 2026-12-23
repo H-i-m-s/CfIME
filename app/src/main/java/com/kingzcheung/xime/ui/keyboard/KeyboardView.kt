@@ -1410,6 +1410,11 @@ fun KeyboardView(
      * 此处只覆盖没有经过按键回调链路的点击交互，宿主按按键振动同款语义实现。
      */
     onHapticFeedback: (() -> Unit)? = null,
+    /**
+     * 长按档振动钩子（菜单里直接编辑抓起按钮时用），与 [onHapticFeedback] 走同一个宿主实现；
+     * 为空时退回 [onHapticFeedback]，预览或不传的调用点行为与原来一致。
+     */
+    onLongPressHaptic: (() -> Unit)? = null,
     /** 固定键盘底边的系统留白，与 Service 正常显示分支完全相同。 */
     fixedBottomInsetDp: Int = 0,
     fixedHeightRange: IntRange? = null,
@@ -1654,21 +1659,20 @@ fun KeyboardView(
     }
     val inlineMotionScope = rememberCoroutineScope()
     val inlineEditor = remember(state.inputSessionId) { InlineQuickActionEditor(inlineMotionScope) }
-    val showInlineSaveHintState = remember(state.inputSessionId) { mutableStateOf(false) }
-    var showInlineSaveHint by showInlineSaveHintState
-    LaunchedEffect(inlineEditor.active) {
-        showInlineSaveHint = inlineEditor.active
-        if (inlineEditor.active) {
-            kotlinx.coroutines.delay(2500)
-            showInlineSaveHint = false
-        }
-    }
+    // 设置里「在菜单里直接编辑」关着时，菜单右上角不出编辑按钮、菜单里照旧有「排列」卡片，和以前一样；编辑中被关掉就放弃这次编辑。
+    val inlineEditingEnabled = rememberInlineQuickActionEditing()
+    // 「点此编辑」（前三次打开菜单）与「点此保存」（进入编辑后一秒）两种提示的状态与时序。
+    val inlineHints = rememberInlineQuickActionHintState(
+        state.inputSessionId,
+        (page as? KeyboardPage.Overlay)?.route is OverlayRoute.Menu,
+        inlineEditor,
+        inlineEditingEnabled,
+        keyboardContext,
+    )
+    LaunchedEffect(inlineEditingEnabled) { if (!inlineEditingEnabled && inlineEditor.active) inlineEditor.cancel() }
     LaunchedEffect(page) {
         if ((page as? KeyboardPage.Overlay)?.route != OverlayRoute.Menu && inlineEditor.active) inlineEditor.cancel()
     }
-    // 设置里「在菜单里直接编辑」关着时，菜单右上角不出编辑按钮，和以前一样；编辑中被关掉就放弃这次编辑。
-    val inlineEditingEnabled = rememberInlineQuickActionEditing()
-    LaunchedEffect(inlineEditingEnabled) { if (!inlineEditingEnabled && inlineEditor.active) inlineEditor.cancel() }
     val punctuationFull = !state.isAsciiMode && !state.inputProfile.language.typesLettersDirectly && (state.schemaSwitches.firstOrNull { it.name == "full_shape" }?.currentIndex?.let { it == 1 }
         ?: SettingsPreferences.punctuationFullWidth(androidx.compose.ui.platform.LocalContext.current, true))
     // 打开了「跟随全角半角」的字母键角标按它换写法（KeysConfigHelper.getKeyGesture）；在画键之前更新。
@@ -1811,6 +1815,7 @@ fun KeyboardView(
         hardwareKeyboardConnected = hardwareKeyboardConnected,
         onPreviewArrangePositioned = onPreviewArrangePositioned,
         onHapticFeedback = onHapticFeedback,
+        onLongPressHaptic = onLongPressHaptic,
         previewLetterLayout = previewLetterLayout,
         inputSessionManagedByHost = inputSessionManagedByHost,
         pageKeyboardLayoutState = pageKeyboardLayoutState,
@@ -1821,7 +1826,7 @@ fun KeyboardView(
         candidatePageOpeningState = candidatePageOpeningState,
         candidateStripExtendedState = candidateStripExtendedState,
         singleCharFilterState = singleCharFilterState,
-        showInlineSaveHintState = showInlineSaveHintState,
+        inlineHintState = inlineHints,
         toolbarClipboardBoundsState = toolbarClipboardBoundsState,
         toolbarClipboardHintState = toolbarClipboardHintState,
         bottomLiftLeftBoundsState = bottomLiftLeftBoundsState,
@@ -2216,6 +2221,7 @@ private class KeyboardViewScene(
     val hardwareKeyboardConnected: Boolean,
     val onPreviewArrangePositioned: ((android.graphics.Rect) -> Unit)?,
     val onHapticFeedback: (() -> Unit)?,
+    val onLongPressHaptic: (() -> Unit)?,
     val previewLetterLayout: Boolean,
     val inputSessionManagedByHost: Boolean,
     private val pageKeyboardLayoutState: State<KeyboardLayoutState>,
@@ -2226,7 +2232,7 @@ private class KeyboardViewScene(
     val candidatePageOpeningState: MutableIntState,
     val candidateStripExtendedState: State<Boolean>,
     val singleCharFilterState: State<Boolean>,
-    private val showInlineSaveHintState: MutableState<Boolean>,
+    private val inlineHintState: InlineQuickActionHintState,
     private val toolbarClipboardBoundsState: MutableState<Rect>,
     private val toolbarClipboardHintState: MutableState<String?>,
     private val bottomLiftLeftBoundsState: MutableState<Rect>,
@@ -2256,7 +2262,15 @@ private class KeyboardViewScene(
     var candidatePageOpening by candidatePageOpeningState
     val candidateStripExtended by candidateStripExtendedState
     val singleCharFilter by singleCharFilterState
-    var showInlineSaveHint by showInlineSaveHintState
+    var showInlineSaveHint: Boolean
+        get() = inlineHintState.showInlineSaveHint
+        set(value) { inlineHintState.showInlineSaveHint = value }
+    var showInlineEditHint: Boolean
+        get() = inlineHintState.showInlineEditHint
+        set(value) { inlineHintState.showInlineEditHint = value }
+    var showSaveHintForCurrentMenuOpen: Boolean
+        get() = inlineHintState.showSaveHintForCurrentMenuOpen
+        set(value) { inlineHintState.showSaveHintForCurrentMenuOpen = value }
     var toolbarClipboardBounds by toolbarClipboardBoundsState
     var toolbarClipboardHint by toolbarClipboardHintState
     var bottomLiftLeftBounds by bottomLiftLeftBoundsState
@@ -2264,6 +2278,72 @@ private class KeyboardViewScene(
     var bottomLiftHintHostBounds by bottomLiftHintHostBoundsState
     var bottomLiftLeftHint by bottomLiftLeftHintState
     var bottomLiftRightHint by bottomLiftRightHintState
+}
+
+/**
+ * 菜单面板显示的入口：菜单里直接编辑开着时不显示「排列」卡片（排列改在菜单里直接拖），关着时照旧显示在原位。
+ * 只过滤显示，保存的菜单顺序不动；编辑保存时「排列」由 [InlineQuickActionEditor.finish] 的 restoreHidden 按原位放回。
+ */
+private fun menuPanelIds(ids: List<String>, inlineEditingEnabled: Boolean): List<String> =
+    if (inlineEditingEnabled) ids.filter { it != ToolbarButton.ARRANGE.id } else ids
+
+/** 「点此编辑」提示已经累计显示过几次（前 3 次打开菜单各一次）。 */
+private const val KEY_INLINE_EDIT_HINT_COUNT = "inline_quick_action_edit_hint_count"
+
+/**
+ * 菜单里直接编辑的两种提示（对齐 CJ 的 KeyboardHintOverlayState）：
+ * 「点此编辑」在前 3 次打开菜单时指着右上角铅笔出现一秒；点铅笔进入编辑后「点此保存」在勾号旁出现一秒。
+ * 提示状态按输入会话重建（同场景里其它提示状态），已提示次数存偏好，不随会话归零。
+ */
+private class InlineQuickActionHintState(initialEditHintShownTotal: Int) {
+    var editHintShownTotal by mutableIntStateOf(initialEditHintShownTotal)
+    var showSaveHintForCurrentMenuOpen by mutableStateOf(false)
+    var showInlineSaveHint by mutableStateOf(false)
+    var showInlineEditHint by mutableStateOf(false)
+}
+
+@Composable
+private fun rememberInlineQuickActionHintState(
+    inputSessionId: Long,
+    menuOverlayOpen: Boolean,
+    inlineEditor: InlineQuickActionEditor,
+    inlineEditingEnabled: Boolean,
+    context: android.content.Context,
+): InlineQuickActionHintState {
+    val hintPrefs = remember(context) { SettingsPreferences.getPrefsPublic(context) }
+    val state = remember(inputSessionId, hintPrefs) {
+        InlineQuickActionHintState(initialEditHintShownTotal = hintPrefs.getInt(KEY_INLINE_EDIT_HINT_COUNT, 0))
+    }
+    LaunchedEffect(state.showInlineSaveHint) {
+        if (state.showInlineSaveHint) {
+            kotlinx.coroutines.delay(1000L)
+            state.showInlineSaveHint = false
+        }
+    }
+    LaunchedEffect(inlineEditor.active) {
+        if (!inlineEditor.active) state.showInlineSaveHint = false
+    }
+    LaunchedEffect(menuOverlayOpen, inlineEditingEnabled) {
+        if (!menuOverlayOpen) {
+            state.showInlineEditHint = false
+            state.showSaveHintForCurrentMenuOpen = false
+            return@LaunchedEffect
+        }
+        // 开关关着时菜单上没有铅笔，提示也不计数，免得把三次机会白白花掉。
+        if (!inlineEditor.active && inlineEditingEnabled && state.editHintShownTotal < 3) {
+            val nextCount = state.editHintShownTotal + 1
+            state.editHintShownTotal = nextCount
+            hintPrefs.edit().putInt(KEY_INLINE_EDIT_HINT_COUNT, nextCount).apply()
+            state.showSaveHintForCurrentMenuOpen = true
+            state.showInlineEditHint = true
+            kotlinx.coroutines.delay(1000L)
+            state.showInlineEditHint = false
+        } else {
+            state.showInlineEditHint = false
+            state.showSaveHintForCurrentMenuOpen = false
+        }
+    }
+    return state
 }
 
 /**
@@ -2411,7 +2491,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         }
         .then(contentModifier)
         .then(if (contentPaint == null || skipCardPaint) Modifier else Modifier.bleedBottomOut(bleedPx).then(contentPaint).bleedBottomIn(bleedPx))
-        .inlineQuickActionGestures(inlineEditor)
+        .inlineQuickActionGestures(inlineEditor, onHapticFeedback, onLongPressHaptic)
         .onSizeChanged { size ->
         if (!barScaleFrozen && size.width > 0 && size.height > 0) {
             val boxHeightDp = size.height / resizeControlDensity.density - renderedBottomPaddingDp
@@ -2879,9 +2959,10 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     }
     val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
     // 底部按钮栏开着却显示不出来（横屏、悬浮、高度不够）时，那几个按钮放进菜单「排列」前面；直接编辑时不放（底部那排原样保留）。
-    val menuQuickActions = (if (inlineEditor.active) inlineEditor.menu
+    val menuQuickActions = menuPanelIds(if (inlineEditor.active) inlineEditor.menu
         else if (state.bottomRowDp > 0) state.menuButtons
-        else QuickActionLayout.menuWithBottom(state.menuButtons, state.bottomButtons)).mapNotNull(::quickAction)
+        else QuickActionLayout.menuWithBottom(state.menuButtons, state.bottomButtons), inlineEditingEnabled)
+        .mapNotNull(::quickAction)
     val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
     // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
     // 调节尺寸、悬浮、英文页也都有工具栏，但提示只给平时的固定键盘。
@@ -2914,10 +2995,16 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     }
     val startInlineEditing: (() -> Unit)? = callbacks.onUpdateQuickActions?.takeIf { inlineEditingEnabled }?.let { {
         toolbarFeedback()
+        // 菜单刚打开还在提示「点此编辑」的时候点了铅笔：换成提示「点此保存」。
+        if (showSaveHintForCurrentMenuOpen) {
+            showSaveHintForCurrentMenuOpen = false
+            showInlineSaveHint = true
+        }
         inlineEditor.start(QuickActionLayout(state.toolbarButtons, state.menuButtons, state.bottomButtons),
             toolbarQuickActions.map { it.item.id }, menuQuickActions.map { it.item.id },
+            // 「排列」不列进可添加的候选：菜单里直接编辑时菜单面板本来就不显示它，加进去也看不到。
             (ToolbarButton.CUSTOMIZABLE.map { it.id } + state.toolbarPluginButtons.map { it.id })
-                .distinct().filter { quickAction(it) != null })
+                .distinct().filter { it != ToolbarButton.ARRANGE.id && quickAction(it) != null })
     } }
     // 面板高度包含工具栏/候选栏；按键区只分配剩余高度。
     // Service 以整张卡片顶部上报避让区域，不能只上报按键区。
@@ -4191,7 +4278,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         candidateBarScaleState = candidateBarScaleState,
     )
     InlineQuickActionOverlay(inlineEditor, toolbarQuickActions + menuQuickActions, showInlineSaveHint,
-        keyBgColor, keyTextColor, accentColor)
+        keyBgColor, keyTextColor, accentColor, showEditHint = showInlineEditHint)
     // 画在面板之后：从菜单或打开着的面板上点「无痕」时，确认卡也在最上面。
     if (incognitoConfirm) {
         KeyboardConfirmCard(

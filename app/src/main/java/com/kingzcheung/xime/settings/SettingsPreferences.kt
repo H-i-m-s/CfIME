@@ -2107,9 +2107,12 @@ object SettingsPreferences {
     // ── 悬浮键盘设置 ──
 
     private const val KEY_FLOATING_MODE = "floating_mode"
-    /** 展开菜单里直接编辑快捷入口（PR #232）；默认关，关着时菜单和以前一样，排列在「排列」面板里改。 */
+    /**
+     * 展开菜单里直接编辑快捷入口（PR #232）；未设置过时默认开，手动关掉的保持关。
+     * 开着时菜单面板不显示「排列」卡片，关着时菜单里照旧显示它，排列在「排列」面板里改。
+     */
     internal const val KEY_INLINE_QUICK_ACTION_EDITING = "inline_quick_action_editing"
-    fun inlineQuickActionEditing(context: Context): Boolean = getPrefs(context).getBoolean(KEY_INLINE_QUICK_ACTION_EDITING, false)
+    fun inlineQuickActionEditing(context: Context): Boolean = getPrefs(context).getBoolean(KEY_INLINE_QUICK_ACTION_EDITING, true)
     fun setInlineQuickActionEditing(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_INLINE_QUICK_ACTION_EDITING, enabled).apply()
     }

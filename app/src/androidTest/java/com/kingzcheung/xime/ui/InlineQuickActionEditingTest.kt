@@ -30,7 +30,7 @@ class InlineQuickActionEditingTest {
     @get:Rule val rule = createComposeRule()
     private var previousInlineEditing = false
 
-    // 菜单内编辑默认关，这里先打开，测完还原设备上的原值。
+    // 菜单内编辑未设置过时默认开，这里仍显式打开，测完还原设备上的原值。
     @Before fun enableInlineEditing() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         previousInlineEditing = SettingsPreferences.inlineQuickActionEditing(app)

@@ -589,6 +589,8 @@ private fun ModelsMarketTab(
                                 trailing = {
                                     ModelTrailingButton(
                                         item = item,
+                                        selectedVersion = uiState.selectedVersions[item.model.id]
+                                            ?: shownModelVersion(item),
                                         onDownload = { viewModel.downloadModel(item.model.id) },
                                     )
                                 },
@@ -615,6 +617,7 @@ private fun ModelsMarketTab(
 @Composable
 private fun ModelTrailingButton(
     item: ModelItemState,
+    selectedVersion: String,
     onDownload: () -> Unit,
 ) {
     val downloadState = item.downloadState
@@ -643,7 +646,7 @@ private fun ModelTrailingButton(
                 Text("下载失败，重试", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        item.isDownloaded && item.hasUpdate -> {
+        item.isDownloaded && item.installedVersion == selectedVersion && item.hasUpdate -> {
             Column(horizontalAlignment = Alignment.End) {
                 Button(
                     onClick = onDownload,
@@ -666,11 +669,24 @@ private fun ModelTrailingButton(
                 )
             }
         }
-        item.isDownloaded -> Text(
+        item.isDownloaded && item.installedVersion == selectedVersion -> Text(
             "已安装",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.outline,
         )
+        item.isDownloaded -> Button(
+            onClick = onDownload,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("下载")
+        }
         else -> Button(
             onClick = onDownload,
             shape = RoundedCornerShape(50),
@@ -1558,7 +1574,7 @@ private fun ModelVersionDownloadButton(
             }
         }
 
-        item.isDownloaded -> Text(
+        item.isDownloaded && item.installedVersion == version.version -> Text(
             "已安装",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.outline,

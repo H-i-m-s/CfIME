@@ -2098,8 +2098,9 @@ class RimeEngine {
     private var t9LeftContext: String? = null
 
     /**
-     * 光标前的文字，服务在创建时指向读宿主输入框的那一份实现（九键、26 键、双拼、14 键共用），
-     * 销毁时清空。返回 null 表示这段组合没有可用历史：读不到、密码框、输入区还留着编码。
+     * 光标前的文字，服务在创建时指向候选引擎读的那一份实现（九键、26 键、双拼、14 键共用，
+     * 见 XimeInputMethodService.readCandidateLeftContext），销毁时清空。
+     * 返回 null 表示这段组合没有可用历史：读不到、密码框、九键分段还没结束。
      */
     @Volatile
     var leftContextProvider: (() -> String?)? = null

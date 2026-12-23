@@ -5489,8 +5489,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         DictionaryPrefetch.onSchemaSwitched(this, serviceScope, rimeEngine, schemaId)
     }
 
-    /** 引擎要左侧上下文时读的那一份（见 onCreate）：与九键共用一个函数，不另写条件。 */
-    private val compositionLeftContext: () -> String? = { readCompositionLeftContext() }
+    /** 引擎要左侧上下文时读的那一份（见 onCreate）：和九键候选首词共用同一份校正过的读取。 */
+    private val compositionLeftContext: () -> String? = { readCandidateLeftContext() }
 
     private var hardwareCursorImmediateOnly = false
     private var cursorLinePending = false
@@ -8157,9 +8157,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     internal fun isSecretEditor(): Boolean = editorSecret
 
     /**
-     * 光标前的文字，作为当前这段组合的语言模型历史。九键、26 键、双拼、14 键共用这一份判断：
-     * 键盘自己的输入框（剪贴板搜索等）不读宿主的字；输入区还留着没上屏的编码、九键还有没决的数字段、
-     * 密码框，一律不给；宿主读不到也返回 null，由引擎按「没有历史」算，不能拿上一次的值顶替。
+     * 组合进行中读的左侧上文（中文滑行实时预览与抬手识别按前文排序用）：原样读宿主输入框光标前的文字，
+     * 不拿联想记着的已上屏文字校正。键盘自己的输入框（剪贴板搜索等）不读宿主的字；输入区还留着没上屏的编码、
+     * 九键还有没决的数字段、密码框，一律不给；宿主读不到也返回 null，由调用方按「没有历史」算。
      */
     internal fun readCompositionLeftContext(length: Int = 16): String? {
         // 键盘自己的输入框：字符进的是键盘内部的编辑器，宿主的正文与这里无关。
@@ -8167,6 +8167,22 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() || isSecretEditor()) return null
         return runCatching { currentInputConnection?.getTextBeforeCursor(length, 0)?.toString() }.getOrNull()
     }
+
+    /**
+     * 新一段组合开始时交给候选引擎（26 键、双拼、14 键、九键首词历史）的左侧上文：和联想读的是同一份校正过的
+     * 已上屏文字，宿主还没回显刚上屏的字时不会丢（见 [CandidateLeftContext]）。
+     * 键盘自己的输入框、九键还有没决的数字段、密码框一律没有；宿主读不到也是 null。
+     * 候选栏上残留的上一段编码不作数（它是异步清掉的，本来也不在宿主输入框里），所以不查。
+     */
+    internal fun readCandidateLeftContext(length: Int = 16): String? =
+        CandidateLeftContext.read(
+            internalTarget = uiState.value.inputTarget.isInternal,
+            t9Partial = t9PartialSegments.isNotEmpty(),
+            secret = isSecretEditor(),
+            host = { currentInputConnection?.getTextBeforeCursor(length, 0)?.toString() },
+            known = predictionManager.lastCommittedText,
+            length = length,
+        )
 
     /** 宿主输入框是终端（见 [TerminalEditor]）；键盘自己的输入框（剪贴板搜索等）不算。 */
     internal fun isTerminalEditor(): Boolean = TerminalEditor.active && !uiState.value.inputTarget.isInternal

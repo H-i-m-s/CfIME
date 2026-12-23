@@ -1781,11 +1781,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit ||
                     service.uiState.value.currentSchemaId != schemaId) return@spec
                 val code = if (group) service.rimeEngine.mergedLetterKeyCode(letter) else letter.code
-                // 首键的上文：和抬手时 routeKeyPress 读 letterContext 同一条件、同一读法（在锁外读）。
-                val context = if (service.candidateState.value.inputText.isEmpty() &&
-                    service.t9PartialSegments.isEmpty() && !service.isSecretEditor())
-                    runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-                else null
+                // 首键的上文：和抬手时留给引擎的那一份同一个读法（见 readCandidateLeftContext，在锁外读）。
+                val context = service.readCandidateLeftContext()
                 service.rimeEngine.speculateKey(code, schemaId, neighbors, context)
             }
         }
@@ -1808,10 +1805,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
                 if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit ||
                     service.uiState.value.currentSchemaId != schemaId) return@spec
-                // 上文：和抬手时九键 onDigitPressed 读的同一条件（ImeKeyboardCallbacks 的 t9LeftContext）。
-                val context = if (service.candidateState.value.inputText.isNotEmpty() ||
-                    service.t9PartialSegments.isNotEmpty() || service.isSecretEditor()) null
-                else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
+                // 上文：和抬手时九键 onDigitPressed 读的是同一份（ImeKeyboardCallbacks 的 t9LeftContext）。
+                val context = service.readCandidateLeftContext()
                 service.rimeEngine.speculateT9Digit(key[0].code, schemaId, context)
             }
         }

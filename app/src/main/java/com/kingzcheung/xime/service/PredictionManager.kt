@@ -51,6 +51,8 @@ class PredictionManager(
         const val MAX_ASSOCIATION_COUNT = 20
     }
     
+    // 候选引擎新组合开始时在按键线程也会读（见 [CandidateLeftContext]），所以是 volatile 的；写全在主线程。
+    @Volatile
     private var _lastCommittedText = ""
     val lastCommittedText: String get() = _lastCommittedText
 

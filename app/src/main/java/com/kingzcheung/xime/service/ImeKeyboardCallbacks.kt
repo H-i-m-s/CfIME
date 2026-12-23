@@ -6,9 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import com.kingzcheung.xime.keyboard.OverlayRoute
-import com.kingzcheung.xime.delivery.ForwardResult
-import com.kingzcheung.xime.delivery.ImageForwardTarget
-import com.kingzcheung.xime.delivery.ImageForwarder
+import com.kingzcheung.xime.delivery.ImageShare
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.RimeProcessResult
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -542,26 +540,13 @@ private fun rememberClipboardCallbacks(
                 }
             },
             onClipboardImageShare = { image, targetPackage ->
-                val uri = android.net.Uri.parse(image.uri)
-                val target = ImageForwardTarget.byPackage(targetPackage)
-                // 在册的目标直达它的转发页；起不来（没装、没入口）才退回系统选择器，让用户自己挑接收方。
-                if (target != null &&
-                    ImageForwarder.forward(service, uri, target.packageName) is ForwardResult.Started) {
-                    android.widget.Toast.makeText(service, "在 ${target.displayName} 里选择好友发送", android.widget.Toast.LENGTH_SHORT).show()
-                } else {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = image.mimeType
-                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                        clipData = android.content.ClipData.newUri(service.contentResolver, "图片", uri)
-                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    if (!targetPackage.isNullOrBlank()) {
-                        val targeted = android.content.Intent(send).setPackage(targetPackage)
-                        if (targeted.resolveActivity(service.packageManager) != null) send.setPackage(targetPackage)
-                    }
-                    runCatching {
-                        service.startActivity(android.content.Intent.createChooser(send, "分享图片").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }.onFailure { android.widget.Toast.makeText(service, "没有可接收图片的应用", android.widget.Toast.LENGTH_SHORT).show() }
+                val result = ImageShare.share(service, android.net.Uri.parse(image.uri), targetPackage)
+                when (result) {
+                    is ImageShare.Result.HandedOff ->
+                        android.widget.Toast.makeText(service, "在 ${result.target.displayName} 里选择好友发送", android.widget.Toast.LENGTH_SHORT).show()
+                    ImageShare.Result.ChooserShown -> Unit
+                    ImageShare.Result.NoReceiver ->
+                        android.widget.Toast.makeText(service, "没有可接收图片的应用", android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             onClipboardImageSystemPaste = {

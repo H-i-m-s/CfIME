@@ -115,10 +115,11 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
       t9_ngram_ = T9NgramModel::Open(T9ResolveOnce("t9_ngram", ".lm", ngram_model));
     config->GetBool("t9/ngram_sentence_start", &t9_ngram_sentence_start_);
     config->GetDouble("t9/merged_tail_word_margin", &t9_merged_tail_word_margin_);
-    // t9/left_context, t9/context_history_margin: the host's text before the composition as the first word's history
-    // (see T9RescoreSentences). A schema that names neither keeps defaults (true, 1.0).
+    // t9/left_context, t9/context_weight: the host's text before the composition as the first word's history, and
+    // how much of its gain counts in the fused score (see T9RescoreSentences). A schema that names neither keeps
+    // defaults (true, 1.0).
     config->GetBool("t9/left_context", &t9_use_left_context_);
-    config->GetDouble("t9/context_history_margin", &t9_context_history_margin_);
+    config->GetDouble("t9/context_weight", &t9_context_weight_);
     config->GetBool("t9/selection_bias", &t9_selection_bias_);
     // Two settings of the app can only turn things off, never on, and are read after the schema's own value so that a
     // schema naming the key cannot overturn them.

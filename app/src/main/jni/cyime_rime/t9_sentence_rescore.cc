@@ -1171,23 +1171,16 @@ string T9LeftContextTail(const string& context) {
   return string(run, text.end());
 }
 
-// How far the history's first choice is ahead of the one the same scoring makes without it: the difference of their
-// word-model scores (ln P(text), the value the chain ends at, poet positions included), the quantity
-// t9/context_history_margin is a threshold on. A sentence this pass never scored says nothing either way.
-double T9HistoryGap(const std::unordered_map<string, double>& scores, const string& lead, const string& trail) {
-  const auto first = scores.find(lead);
-  const auto second = scores.find(trail);
-  if (first == scores.end() || second == scores.end()) return -std::numeric_limits<double>::infinity();
-  return first->second - second->second;
-}
-
-// The body of both passes below: one choice among `sentences`, every sentence scored with `begin` as the first
-// word's history. With `trace`, each sentence it scores is recorded there by its text, which is where the margin reads
-// the two first choices from. `selection_bias_on` (t9/selection_bias) and `host_left` (the three Han characters before
-// the composition, empty when unknown) are the pair the selection rows are matched with; with either missing the
-// bias is never computed and the scoring is the one there was before it existed.
+// The choice among `sentences`: every sentence scored once with `begin` as the chain's start and (when `history` is
+// usable and `context_weight` is positive) again with `history` as its start. The two language model scores are
+// fused per candidate, S = S0 + context_weight * (S1 - S0), so every sentence is ranked on the same weighted scale
+// instead of comparing two rankings; weight 1 is S1 alone, 0 or no history S0 alone. `selection_bias_on`
+// (t9/selection_bias) and `host_left` (the three Han characters before the composition, empty when unknown) are the
+// pair the selection rows are matched with; with either missing the bias is never computed and the scoring is the
+// one there was before it existed.
 void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
-                            const T9StartState& begin, bool selection_bias_on, const string& host_left,
+                            const T9StartState& begin, const T9StartState& history, double context_weight,
+                            bool selection_bias_on, const string& host_left,
                             size_t keys_per_syllable, double rime_weight,
                             double tail_correction_margin, double slip_margin, int initials_choices,
                             double initials_margin, const string& initials_first, double near_penalty, Poet* poet,
@@ -1198,7 +1191,7 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
                             const deque<an<Sentence>>* built, double built_rime_weight, bool* stray_decided,
                             const vector<int>* built_fuzzy, double fuzzy_penalty,
                             const string& left_context, const T9KvRescoreOptions* kv_opts,
-                            double eos_weight, std::unordered_map<string, double>* trace) {
+                            double eos_weight) {
   // translator/max_sentences gave the n-best to choose from; the menu keeps one sentence, as with
   // max_sentences: 1 (followed by Rime's best when that one is a correction).
   // The personal edit pairs are read here and applied to the typed variants of the slip branch below, from this
@@ -1269,7 +1262,7 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
     // last-word states per position carries the chain. A single unigram-chosen split read 他也会来的 as
     // 他也|会|来|的 (-26.4) against 他也|回来|的 (-25.4); its best split 他|也会|来|的 (-20.75) still trails
     // 他也|回来的 (-20.69), but the text's other readings add up (-20.56 against -20.67).
-    auto score = [&](const Sentence& sentence) {
+    auto score_with = [&](const Sentence& sentence, const T9StartState& begin) {
       const string& text = sentence.text();
       vector<size_t> at{0};
       for (size_t i = 0; i < text.size();) {
@@ -1405,9 +1398,18 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
         total += poet->PositionAdjust(words.front().text, true, words.size() == 1);
         if (words.size() > 1) total += poet->PositionAdjust(words.back().text, false, true);
       }
-      // What the margin compares: ln P(text) under this beginning, kept by text for the two first choices.
-      if (trace) (*trace)[sentence.text()] = total;
       return total;
+    };
+    // The language model score: S0 starts the chain as a sentence does, S1 after `history`. The history weighs in
+    // continuously on every candidate, S0 + context_weight * (S1 - S0), so a sentence that is second under both
+    // beginnings can still lead once they are blended. Weight 1 is S1 alone (skipping S0, whose fused value is the
+    // same without the rounding); 0 or no usable history is S0 alone, byte for byte the scoring there was before.
+    auto score = [&](const Sentence& sentence) {
+      if (!history.started || context_weight <= 0.0) return score_with(sentence, begin);
+      if (context_weight == 1.0) return score_with(sentence, history);
+      const double s0 = score_with(sentence, begin);
+      const double s1 = score_with(sentence, history);
+      return s0 + context_weight * (s1 - s0);
     };
     if (initials) {
       // Initials only (2026-11-13): whole dictionary words and sentences made of words are ordered by the same
@@ -1848,7 +1850,7 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
                         const string& left_context, bool left_context_on, bool selection_bias_on,
-                        double context_history_margin,
+                        double context_weight,
                         size_t keys_per_syllable, double rime_weight, double tail_correction_margin,
                         double slip_margin, int initials_choices, double initials_margin,
                         const string& initials_first, double near_penalty, Poet* poet,
@@ -1874,40 +1876,14 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
   // of the input, it is never looked at.
   const bool selection_bias = selection_bias_on && left_context_on && q.start == 0;
   const string host_left = selection_bias ? T9LeftContextTail(left_context) : string();
-  // The n-best is judged first without any history: that pass is what this function did before the history existed,
-  // and its result stands unless the history wins by more than `context_history_margin`. Without a usable history
-  // there is only that pass, so every exit below runs the same code on the same numbers as before.
-  const deque<an<Sentence>> nbest = *sentences;
-  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, none, selection_bias, host_left, keys_per_syllable, rime_weight,
-                         tail_correction_margin, slip_margin, initials_choices, initials_margin, initials_first,
-                         near_penalty, poet, sentence_graph, max_sentences, cutoff, exact_sentence, rime_best, sentences,
-                         slip_only, runners_up, built, built_rime_weight, stray_decided, built_fuzzy, fuzzy_penalty,
-                         left_context, kv_opts, eos_weight, nullptr);
-  if (!start.started || sentences->empty()) return;
-  const deque<an<Sentence>> reference = *sentences;
-  const bool reference_stray = stray_decided ? *stray_decided : false;
-  // The same choice again with the history, on the caller's n-best (the first pass consumed it). The menu and the
-  // stray-initials mark are only published when this pass stands, so they keep belonging to the result that won.
-  vector<std::pair<double, an<Sentence>>> history_runners;
-  std::unordered_map<string, double> history_scores;
-  *sentences = nbest;
-  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, start, selection_bias, host_left, keys_per_syllable,
-                         rime_weight, tail_correction_margin, slip_margin, initials_choices, initials_margin,
-                         initials_first, near_penalty, poet, sentence_graph, max_sentences, cutoff, exact_sentence,
-                         rime_best, sentences, slip_only, runners_up ? &history_runners : nullptr, built,
-                         built_rime_weight, stray_decided, built_fuzzy, fuzzy_penalty, left_context, kv_opts,
-                         eos_weight, &history_scores);
-  // Only another first choice, ahead of the one above by more than the margin under this pass's own scoring, may move
-  // the result. Everything else is the pass without history, unchanged.
-  const bool moved = !sentences->empty() && sentences->front()->text() != reference.front()->text() &&
-                     T9HistoryGap(history_scores, sentences->front()->text(), reference.front()->text()) >
-                         context_history_margin;
-  if (!moved) {
-    *sentences = reference;
-    if (stray_decided) *stray_decided = reference_stray;
-    return;
-  }
-  if (runners_up) *runners_up = std::move(history_runners);
+  // One pass scores every candidate under both beginnings (see T9RescoreSentencesWith). Without a usable history
+  // or with the weight at 0, `start` is the sentence-start state and `none` is used alone, so every exit below runs
+  // the same code on the same numbers as before.
+  T9RescoreSentencesWith(q, ngram, ngram_sentence_start, none, start, context_weight, selection_bias, host_left,
+                         keys_per_syllable, rime_weight, tail_correction_margin, slip_margin, initials_choices,
+                         initials_margin, initials_first, near_penalty, poet, sentence_graph, max_sentences, cutoff,
+                         exact_sentence, rime_best, sentences, slip_only, runners_up, built, built_rime_weight,
+                         stray_decided, built_fuzzy, fuzzy_penalty, left_context, kv_opts, eos_weight);
 }
 
 namespace {

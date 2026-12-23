@@ -1506,6 +1506,45 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
       const auto& words = sentence.components();
       return std::count_if(words.begin(), words.end(), [](const DictEntry& word) { return word.near_homophone; });
     };
+    // The penalty is a guard against a clearly rarer second word. When the graph shows the two dictionary
+    // weights nearly tied (ln gap below 1.5; e.g. 眼瞎 43977 and 眼下 39779 differ by only 0.10), the dictionary
+    // leaves the choice to the word model, so the penalty tapers down to a fifth at a zero gap instead of
+    // overriding the model with the full 3.0. A gap of 1.5 or more keeps the full penalty. Without the graph
+    // the plain count stands, as before.
+    auto effective_near_penalty = [&](const Sentence& sentence) -> double {
+      if (!(near_penalty > 0)) return 0.0;
+      if (!sentence_graph) return near_penalty * near_words(sentence);
+      const auto& words = sentence.components();
+      const auto& lengths = sentence.word_lengths();
+      if (words.size() != lengths.size()) return near_penalty * near_words(sentence);
+      double penalty = 0.0;
+      size_t from = 0;
+      for (size_t i = 0; i < words.size(); ++i) {
+        const size_t to = from + lengths[i];
+        if (words[i].near_homophone) {
+          double base = near_penalty;
+          const auto row = sentence_graph->find(static_cast<int>(from));
+          if (row != sentence_graph->end()) {
+            const auto bucket = row->second.find(static_cast<int>(to));
+            if (bucket != row->second.end()) {
+              double top_weight = -std::numeric_limits<double>::infinity();
+              for (const auto& entry : bucket->second) {
+                if (entry->near_homophone) continue;
+                if (q.enable_correction && q.IsCorrection(entry->code, to, from)) continue;
+                if (entry->weight > top_weight) top_weight = entry->weight;
+              }
+              if (std::isfinite(top_weight)) {
+                const double gap = std::max(0.0, top_weight - words[i].weight);
+                if (gap < 1.5) base = near_penalty * (0.20 + 0.80 * (gap / 1.5));
+              }
+            }
+          }
+          penalty += base;
+        }
+        from = to;
+      }
+      return penalty;
+    };
     // Selection evidence (t9/selection_bias): the words the user picked over the first candidate in the same context.
     // The rows of this scheme's selection group are gathered once (every word of every sentence asks), and each word of
     // a sentence asks about the three Han characters right before it: inside the sentence, or for the first word the
@@ -1570,7 +1609,7 @@ void T9RescoreSentencesWith(const T9ScriptQuery& q, const T9NgramModel* ngram, b
       return bonus;
     };
     auto total = [&](const Sentence& sentence) {
-      return score(sentence) + rime_weight * sentence.weight() - near_penalty * near_words(sentence) +
+      return score(sentence) + rime_weight * sentence.weight() - effective_near_penalty(sentence) +
              selection_bias(sentence) + learned_share * learned_bonus(sentence);
     };
     deque<an<Sentence>> pool;

@@ -109,13 +109,15 @@ class TranscribeCloudBridgeService : Service() {
         SpeechRouteResolver.onlineProviders(this).firstOrNull { it.id == providerId }
 
     private fun transcribeBuiltIn(pcm: ByteArray, language: InputLanguage): String {
-        val result = OnlineSpeechApi.transcribe(this, pcm, language, speechContext = null)
+        val result = OnlineSpeechApi.transcribe(this, pcm, language, speechContext = OnlineSpeechApi.transcribeSpeechContext(this))
         result.exceptionOrNull()?.let { error ->
             throw IllegalStateException(error.message?.takeIf { it.isNotBlank() } ?: REASON_BUILTIN_FAILED, error)
         }
         return result.getOrThrow().trim()
     }
 
+    // 语音插件的插件能力声明（SpeechCapabilities）里没有热词字段，宿主的热词送不到插件；
+    // 插件路径的识别结果仍可被后续本地精修用热词再校一遍。
     private fun transcribeWithPlugin(providerId: String, pcm: ByteArray, language: InputLanguage): String {
         val plugin = findEnabledPlugin(providerId) ?: throw IllegalStateException("所选语音插件未启用")
         val pluginName = pluginName(providerId)

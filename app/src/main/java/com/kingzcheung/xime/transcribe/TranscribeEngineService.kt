@@ -19,6 +19,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.AsrModelManager
+import com.kingzcheung.xime.speech.HotwordSenseVoice
 import com.kingzcheung.xime.speech.RefineWindows
 import com.kingzcheung.xime.speech.ResolvedSpeechRoute
 import com.kingzcheung.xime.speech.SecondPassGate
@@ -30,12 +31,7 @@ import com.kingzcheung.xime.speech.SpeechRouteResolver
 import com.kingzcheung.xime.speech.SpeechScenario
 import com.kingzcheung.xime.speech.ThirdPassGate
 import com.kingzcheung.xime.speech.TranscribeArbiter
-import com.kingzcheung.xime.speech.cleanSenseVoiceText
 import com.kingzcheung.xime.util.FileLogger
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
@@ -576,11 +572,11 @@ class TranscribeEngineService : Service() {
         TranscribeStore.saveTask(this, started)
         if (missing.isNotEmpty()) {
             val senseDir = manager.senseVoiceDir()
-            val sense = senseDir?.let(::createSenseVoice)
+            val sense = senseDir?.let { HotwordSenseVoice(this, it) }
             try {
                 for (chunk in missing) {
                     if (ctl.cancel.get()) return
-                    val text = sense?.let { decodeSenseVoice(it, TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)) }.orEmpty()
+                    val text = sense?.decode(TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)).orEmpty()
                     segments += TranscribeSegment(
                         index = chunk.index,
                         startMs = chunk.startMs,
@@ -601,7 +597,7 @@ class TranscribeEngineService : Service() {
                     )
                 }
             } finally {
-                runCatching { sense?.release() }
+                runCatching { sense?.close() }
             }
         }
         val qwenDir = manager.qwen3Dir()
@@ -791,12 +787,12 @@ class TranscribeEngineService : Service() {
 
         // 第一遍：SenseVoice 快速生成完整初稿（RTF ~0.04），跑完立刻释放，不与 Qwen3-ASR 同时占内存
         if (senseDir != null) {
-            val senseRecognizer = createSenseVoice(senseDir)
+            val senseRecognizer = HotwordSenseVoice(this, senseDir)
             try {
                 for (chunk in chunks) {
                     if (ctl.cancel.get()) return
                     val pcm = TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)
-                    val text = decodeSenseVoice(senseRecognizer, pcm)
+                    val text = senseRecognizer.decode(pcm)
                     segments += TranscribeSegment(
                         index = chunk.index,
                         startMs = chunk.startMs,
@@ -816,7 +812,7 @@ class TranscribeEngineService : Service() {
                     )
                 }
             } finally {
-                runCatching { senseRecognizer.release() }
+                runCatching { senseRecognizer.close() }
             }
         } else {
             chunks.forEach { chunk ->
@@ -986,7 +982,7 @@ class TranscribeEngineService : Service() {
         require(wavFile.isFile) { "录音文件未创建，请检查麦克风权限" }
 
         val online = paraDir?.let(::createParaformer)
-        val sense = senseDir?.let(::createSenseVoice)
+        val sense = senseDir?.let { HotwordSenseVoice(this, it) }
         val secondGate = SecondPassGate.forContext(this)
         val recordedChunks = ArrayList<AudioChunk>()
         val committedSegments = ArrayList<TranscribeSegment>()
@@ -1024,7 +1020,7 @@ class TranscribeEngineService : Service() {
                     onlineStream = online?.createStream()
 
                     val stage2Text = if (sense != null && rawSamples.size >= 2_400) {
-                        val sv = decodeSenseVoice(sense, rawSamples)
+                        val sv = sense.decode(rawSamples)
                         if (streamingText.isNotBlank() && sv.isNotBlank()) {
                             secondGate.merge(streamingText, sv)
                         } else sv.ifBlank { streamingText }
@@ -1145,7 +1141,7 @@ class TranscribeEngineService : Service() {
         } finally {
             liveRefiner?.abort()
             runCatching { online?.release() }
-            runCatching { sense?.release() }
+            runCatching { sense?.close() }
         }
 
         // 第三阶段：录音停止并释放流式/初稿模型后，用 Qwen3-ASR 0.6B 串行深度精修各段
@@ -1704,34 +1700,6 @@ class TranscribeEngineService : Service() {
                 else -> "SenseVoice+Qwen3校验"
             },
         )
-
-    private fun createSenseVoice(dir: File): OfflineRecognizer = OfflineRecognizer(
-        config = OfflineRecognizerConfig(
-            modelConfig = OfflineModelConfig(
-                senseVoice = OfflineSenseVoiceModelConfig(
-                    model = File(dir, "model.int8.onnx").absolutePath,
-                    language = "auto",
-                    useInverseTextNormalization = true,
-                ),
-                tokens = File(dir, "tokens.txt").absolutePath,
-                numThreads = 2,
-            ),
-        ),
-    )
-
-    private fun decodeSenseVoice(recognizer: OfflineRecognizer, samples: FloatArray): String {
-        if (samples.isEmpty()) return ""
-        val padded = if (samples.size < 4_000) samples.copyOf(4_000) else samples
-        val stream = recognizer.createStream()
-        return try {
-            stream.acceptWaveform(padded, TranscribeStore.SAMPLE_RATE)
-            recognizer.decode(stream)
-            val r = recognizer.getResult(stream)
-            cleanSenseVoiceText(r.text, r.lang, keepMarks = true).trim()
-        } finally {
-            stream.release()
-        }
-    }
 
     private fun createParaformer(dir: File): OnlineRecognizer = OnlineRecognizer(
         config = OnlineRecognizerConfig(

@@ -398,6 +398,27 @@ object OnlineSpeechApi {
     }
 
     /**
+     * 录音转文字用的在线上下文：只带热词、不带对话上下文（转写的是文件或现场录音，跟输入框前文无关）。
+     * 发送限制与 [captureSpeechContext] 相同；关掉热词开关、地址不发个人内容或没有可用热词时返回 null。
+     */
+    internal fun transcribeSpeechContext(context: Context): SpeechContextSnapshot? {
+        val config = config(context)
+        if (!config.useHotwords) return null
+        if (config.bodyTemplate.isNotBlank() || isDeepSeekAsr(config.baseUrl) || isTokenHub(config.baseUrl)) return null
+        if (VolcengineSpeechApi.isVolcengine(config.baseUrl) && !VolcengineSpeechApi.isOfficialHost(config.baseUrl)) return null
+        val (hotwords, _) = buildVolcengineContext(
+            rimeUserDir = File((context.applicationContext ?: context).filesDir, "rime"),
+            voiceCorrectionRules = SettingsPreferences.getSttCorrectionsText(context),
+            textBeforeCursor = "",
+            useHotwords = true,
+            useDialogContext = false,
+            privateSession = false,
+        )
+        if (hotwords.isEmpty()) return null
+        return SpeechContextSnapshot(hotwords = hotwords)
+    }
+
+    /**
      * OpenAI 兼容 /audio/transcriptions 的 prompt：热词在前，光标前短句在后，拼起来截末尾 200 字。
      * 隐私会话不传；两个开关都关着或都没内容时不传。
      */

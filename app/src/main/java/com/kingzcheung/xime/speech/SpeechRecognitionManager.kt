@@ -541,48 +541,43 @@ class SpeechRecognitionManager(
         // 当前没有网络时不去撞在线连接，直接走本地（配置指纹一并算成 offline-local，网络回来会重建在线后端）。
         val preferLocal = SettingsPreferences.isSttUseLocal(context)
         val online = onlineAvailable()
+        // 1.15.40～1.15.50 装过「在线语音」插件的人：设置搬回内置（只搬一次）。沿用原来只在走在线时搬的时机。
+        if (!preferLocal && online) OnlineSpeechApi.migrateFromPlugin(context)
+        val resolved = SpeechRouteResolver.resolveDictation(context, online)
         val choice = when {
             preferLocal -> "user selected local model"
             !online -> "no usable network, local model"
             else -> "online preferred"
         }
         FileLogger.w(TAG, "ASR backend choice: $choice (useLocal=${preferLocal || !online})")
-        val useLocal = preferLocal || !online
-        return if (useLocal) {
-            // 严格音频隐私边界：本地识别与「本地识别 + 在线文本校正」在本地引擎不可用时绝不静默回退上传音频。
-            AsrBackendFactory.create(context)
-        } else {
+        val route = resolved.route
+        return if (route is SpeechRoute.Online) {
             // 优先在线：内置在线语音或选中的语音插件。失败时这段录音改用本地模型并提示（
             // 半路断线由 PluginAsrBackendAdapter / OnlineApiAsrBackend 自己接管）。
-            createOnlineAsrBackend() ?: AsrBackendFactory.create(context)
+            createOnlineAsrBackend(route) ?: AsrBackendFactory.create(context)
+        } else {
+            // 严格音频隐私边界：本地识别与「本地识别 + 在线文本校正」在本地引擎不可用时绝不静默回退上传音频。
+            AsrBackendFactory.create(context)
         }
     }
 
-    private fun createOnlineAsrBackend(): AsrBackend? {
-        // 1.15.40～1.15.50 装过「在线语音」插件的人：设置搬回内置（只搬一次）。
-        OnlineSpeechApi.migrateFromPlugin(context)
-        if (OnlineSpeechApi.isSelected(context) && OnlineSpeechApi.isConfigured(context)) {
+    private fun createOnlineAsrBackend(route: SpeechRoute.Online): AsrBackend? {
+        if (route.builtIn) {
             return OnlineApiAsrBackend(context, localFallback = { AsrBackendFactory.create(context) },
                 onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
                 contextProvider = {
                     onlineSpeechInputContext?.let { input -> OnlineSpeechApi.captureSpeechContext(context, input) }
                 })
         }
-        val enabledPlugins = ExtensionManager.getEnabledAsrPlugins(context)
-        if (enabledPlugins.isEmpty()) return null
-
-        val selectedId = SettingsPreferences.getSttOnlinePluginId(context)
-        val selected = enabledPlugins.firstOrNull { it.first == selectedId }
-            ?: enabledPlugins.firstOrNull()
-        val (_, plugin) = selected ?: return null
-
+        val plugin = ExtensionManager.getEnabledAsrPlugins(context)
+            .firstOrNull { it.first == route.providerId }?.second ?: return null
         val backend = plugin.createBackend(context.applicationContext)
         val pluginName = ExtensionManager.getAllInstalledPlugins()
-            .firstOrNull { it.id == selected?.first }?.name ?: selected?.first ?: "语音识别"
+            .firstOrNull { it.id == route.providerId }?.name ?: route.label
         return PluginAsrBackendAdapter(pluginName, backend, plugin.getCapabilities(),
             localFallback = { AsrBackendFactory.create(context) },
             onNotice = { message -> mainHandler.post { noticeCallback?.invoke(message) } },
-            pluginId = selected?.first.orEmpty())
+            pluginId = route.providerId)
     }
 
     /** 录音实际走的麦和格式（不含声音）：来源、采样率、声道、路由到的输入设备、正在用的麦克风位置。 */

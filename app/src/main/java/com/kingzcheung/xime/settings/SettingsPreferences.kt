@@ -182,6 +182,8 @@ object SettingsPreferences {
     private const val KEY_STT_PILL_RESUME_PERSISTED_ARMED = "stt_pill_resume_persisted_armed"
     const val KEY_STT_REMOTE_TYPING = "stt_remote_typing"
     const val KEY_STT_OTHER_AUDIO = "stt_other_audio"
+    const val KEY_TRANSCRIBE_ROUTE_MODE = "transcribe_route_mode"
+    const val KEY_TRANSCRIBE_CLOUD_PROVIDER_ID = "transcribe_cloud_provider_id"
     private const val KEY_STT_MUSIC_MUTED_BY_VOICE = "stt_music_muted_by_voice"
     private const val KEY_STT_MUSIC_VOLUME_BEFORE_VOICE = "stt_music_volume_before_voice"
     
@@ -1533,6 +1535,24 @@ object SettingsPreferences {
 
     fun setSttUseLocal(context: Context, useLocal: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_USE_LOCAL, useLocal).apply()
+    }
+
+    /** 录音转文字的识别方式：跟随语音输入、只用本机、只用云端；缺省或无法识别时跟随语音输入。 */
+    fun getTranscribeRouteMode(context: Context): com.kingzcheung.xime.speech.TranscribeRouteMode =
+        com.kingzcheung.xime.speech.TranscribeRouteMode.fromId(
+            getPrefs(context).getString(KEY_TRANSCRIBE_ROUTE_MODE, null)
+        )
+
+    fun setTranscribeRouteMode(context: Context, mode: com.kingzcheung.xime.speech.TranscribeRouteMode) {
+        getPrefs(context).edit().putString(KEY_TRANSCRIBE_ROUTE_MODE, mode.id).apply()
+    }
+
+    /** 录音转文字「只用云端」时指定的供应商；空串表示与语音输入相同。 */
+    fun getTranscribeCloudProviderId(context: Context): String =
+        getPrefs(context).getString(KEY_TRANSCRIBE_CLOUD_PROVIDER_ID, "") ?: ""
+
+    fun setTranscribeCloudProviderId(context: Context, id: String) {
+        getPrefs(context).edit().putString(KEY_TRANSCRIBE_CLOUD_PROVIDER_ID, id).apply()
     }
 
     /** 混合语音（#919）：本地识别定稿后是否调用在线模型做受限文本校正。默认关闭。 */

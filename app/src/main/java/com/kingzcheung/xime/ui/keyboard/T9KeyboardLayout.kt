@@ -90,7 +90,6 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.service.CandidateState
-import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.service.usesT9CandidateNavigation
 import com.kingzcheung.xime.service.highlightedT9Option
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -151,8 +150,6 @@ fun T9KeyboardLayout(
 
     fun handleDelete() {
         if (strokeBackspace?.invoke() == true) return
-        // 编辑面板开着：删除只是删面板输入框里的字，不进 rime、也不管编码（真机 11-24：面板里删不动）。
-        if (LongPressBubbleEditTextHolder.dispatch("delete")) return
         // 辅助码开着：有辅助码时删除键删辅助码，再删编码；先通知控制器收起/退回（12-08）。
         val cs = candidateState.value
         if (cs.auxCodeLabel.isNotEmpty()) {
@@ -946,7 +943,7 @@ private fun RowScope.T9CenterColumn(
                 digit = "1", letters = "分词", flickDigitLongPress = true,
                 ctrlShortcutLetter = '1',
                 onSwipeStateChange = onSwipeStateChange,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("1") && callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1", callbacks.onT9CommitIdleOne) },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("1") != true) controller.onDigitPressed("1", callbacks.onT9CommitIdleOne) },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
                 modifier = Modifier.weight(1f),
                 onPress = { onKeyPressDown?.invoke("1") },
@@ -956,7 +953,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("2"),
                 digit = "2", letters = "ABC", longPressItems = listOf("A", "B", "C"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("2") && callbacks.onPreeditKeyInput?.invoke("2") != true) controller.onDigitPressed("2") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("2") != true) controller.onDigitPressed("2") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -968,7 +965,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("3"),
                 digit = "3", letters = "DEF", longPressItems = listOf("D", "E", "F"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("3") && callbacks.onPreeditKeyInput?.invoke("3") != true) controller.onDigitPressed("3") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("3") != true) controller.onDigitPressed("3") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -984,7 +981,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("4"),
                 digit = "4", letters = "GHI", longPressItems = listOf("G", "H", "I"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("4") && callbacks.onPreeditKeyInput?.invoke("4") != true) controller.onDigitPressed("4") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("4") != true) controller.onDigitPressed("4") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -996,7 +993,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("5"),
                 digit = "5", letters = "JKL", longPressItems = listOf("J", "K", "L"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("5") && callbacks.onPreeditKeyInput?.invoke("5") != true) controller.onDigitPressed("5") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("5") != true) controller.onDigitPressed("5") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1008,7 +1005,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("6"),
                 digit = "6", letters = "MNO", longPressItems = listOf("M", "N", "O"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("6") && callbacks.onPreeditKeyInput?.invoke("6") != true) controller.onDigitPressed("6") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("6") != true) controller.onDigitPressed("6") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1024,7 +1021,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("7"),
                 digit = "7", letters = "PQRS", longPressItems = listOf("P", "Q", "R", "S"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("7") && callbacks.onPreeditKeyInput?.invoke("7") != true) controller.onDigitPressed("7") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("7") != true) controller.onDigitPressed("7") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1036,7 +1033,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("8"),
                 digit = "8", letters = "TUV", longPressItems = listOf("T", "U", "V"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("8") && callbacks.onPreeditKeyInput?.invoke("8") != true) controller.onDigitPressed("8") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("8") != true) controller.onDigitPressed("8") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1048,7 +1045,7 @@ private fun RowScope.T9CenterColumn(
             T9DigitKey(
                 swipes = swipesFor("9"),
                 digit = "9", letters = "WXYZ", longPressItems = listOf("W", "X", "Y", "Z"), uppercaseLetters = upperLetters, onCommitDirect = commitDirect,
-                onClick = { if (!LongPressBubbleEditTextHolder.dispatch("9") && callbacks.onPreeditKeyInput?.invoke("9") != true) controller.onDigitPressed("9") },
+                onClick = { if (callbacks.onPreeditKeyInput?.invoke("9") != true) controller.onDigitPressed("9") },
                 onLongPressSelect = { letter -> if (callbacks.onPreeditKeyInput?.invoke(letter) != true && !controller.onLetterFlicked(letter)) onKeyPress(letter) },
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
@@ -1190,14 +1187,14 @@ private fun RowScope.T9RightColumn(
                     }
                 },
             swipeText = if (compactMode) null else "清空",
-            onSwipe = { if (!LongPressBubbleEditTextHolder.dispatch("delete")) onKeyPress("clear_composition") },
+            onSwipe = { onKeyPress("clear_composition") },
             onPress = { strokeRelease?.invoke(); onKeyPressDown?.invoke("delete") },
             followSymbolSwipeDirection = true,
             upFeedback = KeyFlickFeedback.DELETE,
             swipeUpLabel = "上滑清空",
             downFeedback = KeyFlickFeedback.UNDO,
             swipeDownLabel = "下滑撤回",
-            onSwipeUp = { if (!LongPressBubbleEditTextHolder.dispatch("delete")) onKeyPress("clear_all") },
+            onSwipeUp = { onKeyPress("clear_all") },
             onSwipeDown = { onKeyPress("undo_clear") },
             distanceDelete = true,
             onSwipeStateChange = { state, bounds ->
@@ -1454,11 +1451,8 @@ internal fun T9DigitKey(
         T9LongPressBubble.cells(context, digit, longPressItems)
     }
     val bubbleGrid = remember(bubbleCells) {
-        // 气泡里字母显示大写（和键帽一致）；选中送给拼音的仍是布局原本那个值（见 bubbleLetterValue）。
-        KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, bubbleCells.letters.map { it.uppercase() })
-    }
-    val bubbleLetterValue: (String) -> String = { shown ->
-        bubbleCells.letters.firstOrNull { it.equals(shown, ignoreCase = true) } ?: shown
+        // 底部一行和自定义区域都按内容分类：单个字母进拼音，其他内容直接上屏。
+        KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, bubbleCells.bottomItems)
     }
     val inputActions = LocalKeyboardInputActions.current
     // 自定义字符直接上屏（和候选栏里的符号同一条路）；走不了就不出字，不能当拼音送。
@@ -1494,7 +1488,7 @@ internal fun T9DigitKey(
         else if (bubbleCells.extras.isNotEmpty()) KeyboardKeyMetrics.t9LongPressBubbleGrid(bubbleCells.extras, emptyList())
         else if (!flickBubbleAction.isNullOrEmpty()) {
             // 只有一格：列行都给 1（t9LongPressGridShape(1, 0) 算出来是 0 行，这里用不了）。
-            T9BubbleGrid(listOf(flickBubbleAction), listOf(LongPressItemKind.ACTION), 1, 1)
+            T9BubbleGrid(listOf(flickBubbleAction), listOf(LongPressItemKind.ACTION), 1, 1, bottomCount = 0)
         } else null
     }
     // 编辑入口：新模式下面板不给字母区（字母走拂动），其余跟以前一样。
@@ -1530,6 +1524,11 @@ internal fun T9DigitKey(
             flick -> emptyList()
             else -> bubbleGrid.kinds
         },
+        longPressBottomCount = when {
+            flickBubble -> flickBubbleGrid?.bottomCount ?: 0
+            flick -> 0
+            else -> bubbleGrid.bottomCount
+        },
         longPressGridShape = when {
             flickBubble -> flickBubbleGrid?.let { it.columns to it.rows }
             flick -> null
@@ -1541,17 +1540,16 @@ internal fun T9DigitKey(
         onLongPressDownAction = if (flickBubble) currentSwipes.onSwipeUp else null,
         longPressDownActionLabel = if (flickBubble) flickBubbleAction else null,
         longPressDownBubbles = if (flickBubble && currentSwipes.onSwipeUp != null) LONG_PRESS_DOWN_ACTION_BUBBLES else 0f,
-        onLongPressSelect = { letter ->
-            val value = if (flick) itemValue(letter) else bubbleLetterValue(letter)
-            // 编辑面板开着：这一下当普通字符写进面板，不进 rime（真机 11-24）。
-            if (!LongPressBubbleEditTextHolder.dispatch(value)) currentOnLongPressSelect?.invoke(value)
+        onLongPressSelect = { selected ->
+            val value = if (flick) itemValue(selected) else selected
+            currentOnLongPressSelect?.invoke(value)
         },
         // Four-letter keys: P/S on the left/right, Q/R up/down (user layout, 2026-10-18); three letters go left/up/right.
         flickLetters = if (!flick) null else if (shownItems.size == 4)
             listOf(shownItems[0], shownItems[1], shownItems[3], shownItems[2]) else shownItems,
         onFlickLetter = { letter ->
             val value = itemValue(letter)
-            if (!LongPressBubbleEditTextHolder.dispatch(value)) currentOnLongPressSelect?.invoke(value)
+            currentOnLongPressSelect?.invoke(value)
         },
         onFlickLongPress = currentSwipes.onSwipeUp,
         flickThresholdDp = normalizeLetterSwipeDistance(inputPreferences.fourteenLetterSwipeDp),

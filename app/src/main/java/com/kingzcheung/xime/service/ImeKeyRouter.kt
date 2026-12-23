@@ -74,15 +74,10 @@ internal fun t9DigitSpeculationKeyboard(state: KeyboardLayoutState): Boolean = s
 
 internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     init {
-        // 长按气泡编辑面板收掉：没打完的拼音/候选一起清掉，不能留给后面应用的输入框。
-        LongPressBubbleEditTextHolder.onReleased = {
+        // 面板输入框切换或收掉：旧框的组字、候选、T9 partial 和预览都清掉，不能留给新框或宿主输入框。
+        LongPressBubbleEditTextHolder.onTargetChanged = { _, _ ->
             service.mainHandler.post {
-                if (LongPressBubbleEditTextHolder.editText == null) {
-                    val pending = service.candidateState.value
-                    if (pending.isComposing || pending.inputText.isNotEmpty() || pending.preeditText.isNotEmpty() ||
-                        pending.pendingEnglishText.isNotEmpty() || pending.associationCandidates.isNotEmpty())
-                        dropCompositionForTargetChange()
-                }
+                postRimeJob("long_press_editor_target_changed") { clearLongPressEditorInputState() }
             }
         }
     }
@@ -856,7 +851,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     private fun commandOwner(admission: Long): InputCommandOwner {
         val editor = service.uiState.value.inputSessionId
-        return InputCommandOwner(admission, editor) {
+        return InputCommandOwner(
+            admission = admission,
+            editor = editor,
+            panelTarget = LongPressBubbleEditTextHolder.panelTarget(),
+        ) {
             if (!service.inputReadiness.accepts(admission) || service.uiState.value.inputSessionId != editor) {
                 throw kotlinx.coroutines.CancellationException("Expired input command")
             }
@@ -1132,7 +1131,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun publishUi(block: suspend () -> Unit) {
         val owner = InputCommandOwner.requireOwner()
         service.uiEventChannel.trySend {
-            if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor) {
+            if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor &&
+                owner.isPanelTargetCurrent()) {
                 KeyLatencyProbe.handed()
                 withContext(owner.context()) { block() }
                 // 候选状态已经写到界面层：与上面的引擎派发各记一条，用来看异步顺序。
@@ -1841,54 +1841,74 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 长按气泡编辑面板开着时的按键：中文等输入语言的字母经 Rime 组字，候选选中后由上屏路径写进面板输入框；
-     * 英文、数字、符号直接插到光标处；回车换行（组字中先把当前编码写下去）。
+     * 长按气泡编辑面板开着时的按键：中文等输入语言的字母经 Rime 组字，候选选中后经正常提交通道写进面板输入框；
+     * 英文、数字、符号直接插到光标处；回车组字中提交当前编码、空闲时换行。
+     * 面板目标下 clear/undo 只清未完成输入态和 T9 UI/partial，绝不清面板正文，也不落到宿主应用。
      * 返回 true = 这一下已经给面板了，不再走应用输入框的正常路由。
      */
-    private fun routeLongPressEditorKey(key: String, isShifted: Boolean, admission: Long,
+    private suspend fun routeLongPressEditorKey(key: String, isShifted: Boolean,
         hardwareEvent: KeyEvent?, mergedKey: Boolean): Boolean {
-        val field = LongPressBubbleEditTextHolder.editText ?: return false
+        val owner = InputCommandOwner.requireOwner()
+        val target = owner.panelTarget ?: return false
+        val field = target.field ?: return false
+        fun fresh(): Boolean = LongPressBubbleEditTextHolder.isCurrent(target)
+        if (!fresh()) return true
+        suspend fun insert(text: String): Boolean {
+            var inserted = false
+            withEditor {
+                if (LongPressBubbleEditTextHolder.isCurrent(target)) {
+                    target.field?.insertAtCursor(text)
+                    inserted = true
+                }
+            }
+            return inserted
+        }
         val state = service.uiState.value
         val candState = service.candidateState.value
-        val hasComposing = candState.isComposing || candState.inputText.isNotEmpty()
+        val hasComposing = candState.isComposing || candState.inputText.isNotEmpty() ||
+            service.t9PartialSegments.isNotEmpty()
         when (key) {
+            "clear_composition", "clear_all" -> {
+                clearLongPressEditorInputState()
+                return true
+            }
+            "undo_clear" -> return true
             "enter" -> {
                 if (hasComposing) {
                     val profile = state.inputProfile
                     val shown = candState.shownPreedit(profile)
                     val input = rawCompositionCommitText(candState.inputText, shown,
                         isT9Schema(state.currentSchemaId), usesMergedLetterKeys(profile.layout))
-                    service.mainHandler.post {
-                        if (!service.inputReadiness.accepts(admission)) return@post
-                        if (LongPressBubbleEditTextHolder.editText !== field) return@post
-                        field.insertAtCursor(input)
-                        service.rimeEngine.endComposition(isT9Schema(state.currentSchemaId))
-                        service.candidateState.value = service.candidateState.value.copy(
-                            inputText = "", preeditText = "", pendingEnglishText = "", candidates = emptyList(),
-                            candidateComments = emptyList(), associationCandidates = emptyList(), isComposing = false,
-                            candidateActions = emptyList())
+                    if (input.isNotEmpty()) {
+                        owner.requirePanelTargetCurrent()
+                        commitPreparedText(input, isT9Schema(state.currentSchemaId))
+                    } else {
+                        insert("\n")
                     }
                 } else {
-                    field.insertAtCursor("\n")
+                    insert("\n")
                 }
                 return true
             }
             "delete" -> {
-                if (hasComposing) sendTransformedResult(service.rimeEngine.tryDeleteCompositionAndGetResult())
-                else field.deleteAtCursor()
+                if (hasComposing) {
+                    if (!fresh()) return true
+                    val result = service.rimeEngine.tryDeleteCompositionAndGetResult()
+                    if (fresh()) sendTransformedResult(result)
+                } else {
+                    withEditor { if (fresh()) field.deleteAtCursor() }
+                }
                 return true
             }
             "space" -> {
-                if (hardwareEvent == null) {
-                    if (hasComposing && candState.candidates.isNotEmpty()) {
-                        val snapshot = candState
-                        val index = snapshot.spaceCandidateIndex(state.inputProfile)
-                        postRimeJob { selectCandidateAsync(index, snapshot = snapshot) }
-                    } else {
-                        field.insertAtCursor(" ")
-                    }
-                    return true
+                if (hasComposing && candState.candidates.isNotEmpty()) {
+                    owner.requirePanelTargetCurrent()
+                    val index = candState.spaceCandidateIndex(state.inputProfile)
+                    selectCandidateAsync(index, snapshot = candState)
+                } else {
+                    insert(" ")
                 }
+                return true
             }
             else -> {
                 if (key.length == 1) {
@@ -1896,12 +1916,22 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val isChineseMode = !state.isAsciiMode
                     if (isLetter && isChineseMode) {
                         val keyCode = if (mergedKey) service.rimeEngine.mergedLetterKeyCode(key[0]) else key.lowercase()[0].code
-                        val result = service.rimeEngine.processKeyAndGetResult(keyCode, 0)
-                        if (result.processed) sendTransformedResult(result)
+                        val result = service.rimeEngine.processQueuedKeyAndGetResult(keyCode, 0)
+                        if (!fresh()) return true
+                        if (result.processed) {
+                            if (result.committedText.isNotEmpty()) {
+                                withEditor {
+                                    if (fresh()) service.commitText(result.committedText)
+                                }
+                            }
+                            if (fresh()) sendTransformedResult(result)
+                        } else {
+                            insert(if (isShifted) key.uppercase() else key)
+                        }
                         return true
                     }
                     val char = if (isShifted) key.uppercase() else key
-                    field.insertAtCursor(char)
+                    insert(char)
                     return true
                 }
             }
@@ -1915,12 +1945,40 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 空键无任何按键语义，且下游 Rime 路由按 key[0] 取码（key.lowercase()[0]），
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
-        // 长按气泡符号的编辑面板开着：键盘按键服务于面板的输入框。
-        // 字母按当前语言进 Rime 组字（中文出候选、选词写进框），英文、数字、符号直接插入；回车换行。
-        // 面板没开时不进这段。
         val admission = service.inputReadiness.ticket() ?: return
-        if (service.uiState.value.inputTarget == InputTarget.LongPressBubble &&
-            routeLongPressEditorKey(key, isShifted, admission, hardwareEvent, mergedKey)) return
+        // 只记按键类别，不记具体字符。
+        val latencyKind = when {
+            key == "space" -> "space"
+            key == "enter" -> "enter"
+            key.length == 1 && key[0].isLetter() -> "letter"
+            key.length == 1 && key[0].isDigit() -> "digit"
+            else -> "key"
+        }
+        // 面板发起或当前目标是面板：在一切普通早退分支（笔画筛选、英文补全、工具面板、快捷发送、删除、
+        // 拆字/删除恢复等）之前统一截住。只提交一个面板队列任务；目标已切走/关掉就消费丢弃，不能落到宿主。
+        val owner = InputCommandOwner.requireOwner()
+        if (owner.panelTarget != null ||
+            service.uiState.value.inputTarget == InputTarget.LongPressBubble) {
+            if (latencyKind == "letter" && hardwareEvent == null)
+                KeyLatencyProbe.fired(service.uiState.value.inputProfile.layout.id)
+            val inputContext = owner.context()
+            val commandContext = if (submittingGlide) inputContext + glideBatch.asContextElement(true) else inputContext
+            service.inputCommands.submit(commandContext, kind = latencyKind) command@{
+                KeyLatencyProbe.started()
+                val commandOwner = InputCommandOwner.requireOwner()
+                commandOwner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+                if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit) return@command
+                val panelTarget = commandOwner.panelTarget
+                // 只有发起时带着面板目标、当前仍是面板、字段代际也一致才写面板；其余情况直接丢弃。
+                if (panelTarget != null &&
+                    LongPressBubbleEditTextHolder.isCurrent(panelTarget) &&
+                    service.uiState.value.inputTarget == InputTarget.LongPressBubble) {
+                    routeLongPressEditorKey(key, isShifted, hardwareEvent, mergedKey)
+                }
+                return@command
+            }
+            return
+        }
         // 笔画筛选后空格上屏所见首选（#991）。和退格的 onConsumeStrokeDelete 一样在提交命令前问一下键盘。
         if (key == "space" && hardwareEvent == null && service.keyboardCallbacks?.onStrokeFilterSpace?.invoke() == true) return
         if (key != "delete" && service.candidateState.value.isDeletionRecovery) dismissDeletionRecovery()
@@ -2081,21 +2139,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             handleDeleteKey()
             return
         }
-        // 只记按键类别，不记具体字符。
-        val latencyKind = when {
-            key == "space" -> "space"
-            key == "enter" -> "enter"
-            key.length == 1 && key[0].isLetter() -> "letter"
-            key.length == 1 && key[0].isDigit() -> "digit"
-            else -> "key"
-        }
         if (latencyKind == "letter" && hardwareEvent == null) KeyLatencyProbe.fired(service.uiState.value.inputProfile.layout.id)
         val inputContext = InputCommandOwner.requireOwner().context()
         val commandContext = if (submittingGlide) inputContext + glideBatch.asContextElement(true) else inputContext
         service.inputCommands.submit(commandContext, kind = latencyKind) command@{
             KeyLatencyProbe.started()
-            InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+            val commandOwner = InputCommandOwner.requireOwner()
+            commandOwner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
             if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit) return@command
+            // 正常队列里若发现命令带面板归属或执行时面板刚打开：直接丢弃，不走普通输入，也不写新字段/宿主。
+            // 面板目标的正常按钮已在函数开头统一提交到单独的面板任务，这里不会重复处理。
+            if (commandOwner.panelTarget != null ||
+                service.uiState.value.inputTarget == InputTarget.LongPressBubble) return@command
             if (service.lastClearedComposition != null && (key.length == 1 || key in setOf("enter", "space", "clear_composition"))) {
                 service.lastClearedComposition = null
                 service.rimeEngine.discardClearUndo()
@@ -4198,7 +4253,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     suspend fun selectCandidateAsync(index: Int, expandedCandidate: RimeCandidate? = null,
         snapshot: CandidateState = service.candidateState.value, fromTap: Boolean = false) {
-        InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+        val owner = InputCommandOwner.requireOwner()
+        owner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+        owner.requirePanelTargetCurrent()
         if (usesDirectFieldInput) return
         if (hasPendingCandidateCommit) return
         val displayed = service.candidateState.value
@@ -4215,6 +4272,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             FileLogger.w("InputLatency", "candidate tap dropped: revision changed")
             return
         }
+        if (!owner.isPanelTargetCurrent()) return
         val relocated = if (refined != null)
             refinedTapIndex(snapshot, index, expandedCandidate != null, refined) ?: return else null
         // 展开页点选（expandedCandidate 非空）：取词/注释以展开页显示的同一份
@@ -4517,6 +4575,29 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      */
     internal fun dropCompositionForTargetChange() {
         postRimeJob("input_target_changed") { clearInputStateForKeys() }
+    }
+
+    /**
+     * 面板目标切换/关闭时只清未完成输入态：候选、T9 partial、T9 左栏 UI 一起复位；
+     * 不写宿主输入框、不动面板正文。
+     */
+    internal suspend fun clearLongPressEditorInputState() {
+        service.predictionManager.invalidatePendingPredictions()
+        service.t9PartialSegments.clear()
+        endQueuedComposition()
+        service.candidateState.value = service.candidateState.value.copy(
+            candidates = emptyList(), candidateComments = emptyList(), associationCandidates = emptyList(),
+            pendingEnglishText = "", inputText = "", preeditText = "", isComposing = false,
+            candidateActions = emptyList(), expandedCandidates = emptyList(),
+            expandedCandidateActions = emptyList(), expandedCandidatesLoaded = false,
+            hasNextPage = false, hasPrevPage = false, candidateFocus = null,
+            isShowingRecentClipboard = false,
+        )
+        withEditor {
+            service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+            service.uiState.value = service.uiState.value.copy(
+                t9RightCandidateSelectedCount = 0, t9SelectedCandidatePinyin = "")
+        }
     }
 
     /**

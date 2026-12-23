@@ -4,7 +4,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asContextElement
 
 /** Ownership travels with the coroutine, including dispatcher switches. */
-internal data class InputCommandOwner(val admission: Long, val editor: Long, val validate: () -> Unit) {
+internal data class InputCommandOwner(
+    val admission: Long,
+    val editor: Long,
+    val panelTarget: LongPressBubbleEditTextHolder.Target? = null,
+    val validate: () -> Unit,
+) {
     fun context() = current.asContextElement(this) +
         com.kingzcheung.xime.rime.RimeCommandContext.validity.asContextElement(validate)
 
@@ -22,6 +27,16 @@ internal data class InputCommandOwner(val admission: Long, val editor: Long, val
     fun requireCurrent(readiness: InputReadiness, editor: Long) {
         if (!readiness.accepts(admission) || this.editor != editor) {
             throw CancellationException("Input command belongs to an expired editor session")
+        }
+    }
+
+    /** 面板输入框在命令发起之后有没有被切走或关掉。 */
+    fun isPanelTargetCurrent(): Boolean =
+        panelTarget == null || LongPressBubbleEditTextHolder.isCurrent(panelTarget)
+
+    fun requirePanelTargetCurrent() {
+        if (!isPanelTargetCurrent()) {
+            throw CancellationException("Input command belongs to an expired long-press editor field")
         }
     }
 

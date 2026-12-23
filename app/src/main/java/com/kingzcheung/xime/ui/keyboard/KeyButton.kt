@@ -212,6 +212,8 @@ data class SwipeState(
     val longPressGridShape: Pair<Int, Int>? = null,
     /** 格宽（像素）；null = 一个键宽（九键按内容实测后给）。 */
     val longPressCellWidth: Float? = null,
+    /** 九键底部一行的项数（含汉字、符号、多字符）；决定底部居中和命中，不看 LETTER 数。 */
+    val longPressBottomCount: Int = 0,
     val keyFlick: KeyFlickPreview? = null,
     /** 文字长按菜单的默认项在第几格：气泡把这一格对准按键（[KeyboardKeyMetrics.longPressTextMenuCells]）。 */
     val longPressAnchorIndex: Int = 0,
@@ -552,6 +554,7 @@ private fun buildSwipeableKeyActions(
     flickMenu: List<String>,
     flickLongPressLabel: String?,
     longPressItemKinds: List<LongPressItemKind>?,
+    longPressBottomCount: Int,
     longPressGridShape: Pair<Int, Int>?,
     longPressCellWidth: Float?,
     longPressMenuGrid: (Int, Boolean) -> LongPressMenuGrid,
@@ -635,6 +638,7 @@ private fun buildSwipeableKeyActions(
         longPressCenterItems = if (flickBubbleMenu || flickLongPressNow || flickMenu.size < 2) emptyList()
             else listOfNotNull(flickLongPressLabel),
         longPressItemKinds = if (flickBubbleMenu) longPressItemKinds.orEmpty() else emptyList(),
+        longPressBottomCount = if (flickBubbleMenu) longPressBottomCount else 0,
         longPressGridShape = if (flickBubbleMenu) longPressGridShape else null,
         longPressCellWidth = if (flickBubbleMenu) longPressCellWidth else null,
         longPressMenuGrid = if (flickBubbleMenu) longPressMenuGrid else null,
@@ -714,6 +718,7 @@ private fun buildSwipeableKeyActions(
         onLongPress = onDirectLongPress?.takeIf { longPressItems.isNullOrEmpty() },
         longPressBubbleText = directLongPressLabel?.takeIf { longPressItems.isNullOrEmpty() && it.isNotEmpty() },
         longPressItemKinds = longPressItemKinds.orEmpty(),
+        longPressBottomCount = longPressBottomCount,
         longPressGridShape = longPressGridShape,
         longPressCellWidth = longPressCellWidth,
         onLongPressCommitText = onLongPressCommitText,
@@ -863,6 +868,8 @@ fun SwipeableKeyButton(
      * 不给（null / 空）时完全走老路：松手一律当 [onLongPressSelect]。
      */
     longPressItemKinds: List<LongPressItemKind>? = null,
+    /** 九键底部一行的项数（含汉字、符号、多字符）；底部居中和命中用它，不用 LETTER 数。 */
+    longPressBottomCount: Int = 0,
     /** 气泡的列×行；null 时按项数自动算（[KeyboardKeyMetrics.longPressGridShape]）。九键要列数下限时自己给。 */
     longPressGridShape: Pair<Int, Int>? = null,
     /** 长按气泡里「自定义字符」那一项被选中：直接上屏（字母仍走 [onLongPressSelect]）。 */
@@ -1162,6 +1169,7 @@ fun SwipeableKeyButton(
         flickMenu = flickMenu,
         flickLongPressLabel = flickLongPressLabel,
         longPressItemKinds = longPressItemKinds,
+        longPressBottomCount = longPressBottomCount,
         longPressGridShape = longPressGridShape,
         longPressCellWidth = longPressCellWidth,
         longPressMenuGrid = longPressMenuGrid,

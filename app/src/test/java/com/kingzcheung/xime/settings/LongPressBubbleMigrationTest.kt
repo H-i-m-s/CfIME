@@ -113,15 +113,15 @@ class LongPressBubbleMigrationTest {
 
         KeysConfigHelper.loadConfig(app)
 
-        assertEquals(listOf("A", "B"), T9LongPressBubble.letters(app, "2"))
+        assertEquals(listOf("A", "B"), T9LongPressBubble.bottomItems(app, "2"))
         assertEquals(listOf("①", "②"), T9LongPressBubble.extras(app, "2"))
-        // 空列表（删空字母）和没覆盖过（null）保持区别。
-        assertEquals(emptyList<String>(), T9LongPressBubble.letters(app, "3"))
-        assertNull(T9LongPressBubble.letters(app, "4"))
+        // 空列表（删空底部一行）和没覆盖过（null）保持区别。
+        assertEquals(emptyList<String>(), T9LongPressBubble.bottomItems(app, "3"))
+        assertNull(T9LongPressBubble.bottomItems(app, "4"))
         assertNull(T9LongPressBubble.extras(app, "4"))
         val cells = T9LongPressBubble.cells(app, "2", listOf("a", "b", "c"))
         assertEquals(listOf("①", "②"), cells.extras)
-        assertEquals(listOf("A", "B"), cells.letters)
+        assertEquals(listOf("A", "B"), cells.bottomItems)
 
         assertNull(prefs.getString("t9_long_press_letters:2", null))
         assertNull(prefs.getString("t9_long_press_letters:3", null))

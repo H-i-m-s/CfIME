@@ -17,12 +17,16 @@ import android.app.Service
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.AsrModelManager
 import com.kingzcheung.xime.speech.RefineWindows
+import com.kingzcheung.xime.speech.ResolvedSpeechRoute
 import com.kingzcheung.xime.speech.SecondPassGate
 import com.kingzcheung.xime.speech.SherpaLibrary
 import com.kingzcheung.xime.speech.SherpaQwen3Recognizer
 import com.kingzcheung.xime.speech.SpeechPlanner
+import com.kingzcheung.xime.speech.SpeechRoute
+import com.kingzcheung.xime.speech.SpeechRouteResolver
 import com.kingzcheung.xime.speech.SpeechScenario
 import com.kingzcheung.xime.speech.ThirdPassGate
 import com.kingzcheung.xime.speech.TranscribeArbiter
@@ -99,6 +103,15 @@ class TranscribeEngineService : Service() {
         private const val LIVE_MIN_WINDOW_MS = 12_000L
         private const val LIVE_MAX_WAIT_MS = 20_000L
 
+        /** 任务记录里的识别路线：本地；云端（主进程桥接服务）。旧任务的空串按本地处理。 */
+        private const val ROUTE_LOCAL = "local"
+        private const val ROUTE_ONLINE = "online"
+        /** 云端每段最多尝试 3 次（首次 + 2 次重试），重试前分别等 1 秒、3 秒。 */
+        private const val CLOUD_MAX_ATTEMPTS = 3
+        private val CLOUD_RETRY_DELAYS_MS = longArrayOf(1_000L, 3_000L)
+        /** 现场录音的云端路线留到下一单，本单遇到就明确失败，不偷偷走本地或上传。 */
+        private const val LIVE_ONLINE_UNSUPPORTED = "现场录音暂只支持本机识别，请改用导入音视频或把识别方式切到本机"
+
         private val UNFINISHED_PHASES = setOf(
             TaskPhase.RECORDING,
             TaskPhase.DECODING,
@@ -132,6 +145,24 @@ class TranscribeEngineService : Service() {
         fun startFileImport(context: Context, uri: Uri, displayName: String): String {
             val id = newTaskId()
             val title = displayName.substringBeforeLast('.').ifBlank { "音视频转写 ${timestampTitle()}" }
+            val resolved = resolveTranscribeRoute(context)
+            val route = resolved.route
+            if (route == null) {
+                // 当前选的路线不可用：不启动引擎，只留一条失败记录说明原因。
+                TranscribeStore.saveTask(
+                    context,
+                    TranscribeTask(
+                        id = id,
+                        title = title,
+                        sourceKind = "file",
+                        createdAt = System.currentTimeMillis(),
+                        phase = TaskPhase.FAILED,
+                        errorMessage = resolved.unavailableReason,
+                    ),
+                )
+                return id
+            }
+            val online = route as? SpeechRoute.Online
             TranscribeStore.saveTask(
                 context,
                 TranscribeTask(
@@ -140,6 +171,10 @@ class TranscribeEngineService : Service() {
                     sourceKind = "file",
                     createdAt = System.currentTimeMillis(),
                     phase = TaskPhase.DECODING,
+                    routeKind = if (online != null) ROUTE_ONLINE else ROUTE_LOCAL,
+                    providerId = online?.providerId.orEmpty(),
+                    providerLabel = online?.label.orEmpty(),
+                    allowLocalFallback = online != null && resolved.allowLocalFallback,
                 ),
             )
             val intent = Intent(context, TranscribeEngineService::class.java).apply {
@@ -161,6 +196,23 @@ class TranscribeEngineService : Service() {
             val id = newTaskId()
             val title = "现场录音 ${timestampTitle()}"
             val wavFile = TranscribeStore.audioFile(context, id)
+            val resolved = resolveTranscribeRoute(context)
+            val route = resolved.route
+            if (route == null) {
+                TranscribeStore.saveTask(
+                    context,
+                    TranscribeTask(
+                        id = id,
+                        title = title,
+                        sourceKind = "record",
+                        createdAt = System.currentTimeMillis(),
+                        phase = TaskPhase.FAILED,
+                        errorMessage = resolved.unavailableReason,
+                    ),
+                )
+                return id
+            }
+            val online = route as? SpeechRoute.Online
             TranscribeStore.saveTask(
                 context,
                 TranscribeTask(
@@ -170,6 +222,10 @@ class TranscribeEngineService : Service() {
                     createdAt = System.currentTimeMillis(),
                     phase = TaskPhase.RECORDING,
                     audioFileName = wavFile.name,
+                    routeKind = if (online != null) ROUTE_ONLINE else ROUTE_LOCAL,
+                    providerId = online?.providerId.orEmpty(),
+                    providerLabel = online?.label.orEmpty(),
+                    allowLocalFallback = online != null && resolved.allowLocalFallback,
                 ),
             )
             // 麦克风在服务里打开：服务先以「麦克风」类型进前台，锁屏和切走后系统也不会把录音静音。
@@ -467,6 +523,10 @@ class TranscribeEngineService : Service() {
             markFailed(task.id, "读取音频时被打断，请重新导入这个文件")
             return
         }
+        if (task.routeKind == ROUTE_ONLINE && task.phase == TaskPhase.RECORDING) {
+            markFailed(task.id, LIVE_ONLINE_UNSUPPORTED)
+            return
+        }
         val totalSamples = ((wavFile.length() - 44L) / 2L).coerceAtLeast(0L)
         val kept = task.segments.filter { it.stage != SegmentStage.STREAMING && it.endMs > it.startMs }
         val chunks = ArrayList<AudioChunk>()
@@ -496,6 +556,10 @@ class TranscribeEngineService : Service() {
             return
         }
         val missing = chunks.filter { c -> segments.none { it.index == c.index } }
+        if (task.routeKind == ROUTE_ONLINE) {
+            resumeCloudTask(ctl, task, wavFile, chunks, segments, missing, totalSamples)
+            return
+        }
         val manager = AsrModelManager(this)
         val started = (TranscribeStore.loadTask(this, task.id) ?: return).copy(
             durationMs = totalSamples * 1_000L / TranscribeStore.SAMPLE_RATE,
@@ -545,6 +609,39 @@ class TranscribeEngineService : Service() {
         }
     }
 
+    /**
+     * 云端路线的续跑：切法与文件导入一致，缺的段仍走云端（重试、落盘、回退、失败规则同文件导入），
+     * 不调用 SenseVoice 补缺；全部补齐后标完成。
+     */
+    private suspend fun resumeCloudTask(
+        ctl: JobControl,
+        task: TranscribeTask,
+        wavFile: File,
+        chunks: List<AudioChunk>,
+        segments: List<TranscribeSegment>,
+        missing: List<AudioChunk>,
+        totalSamples: Long,
+    ) {
+        val current = TranscribeStore.loadTask(this, task.id) ?: task
+        val started = current.copy(
+            durationMs = totalSamples * 1_000L / TranscribeStore.SAMPLE_RATE,
+            phase = TaskPhase.DRAFTING,
+            totalSegments = chunks.size,
+            completedDrafts = segments.size,
+            segments = segments.sortedBy { it.index },
+            updatedAt = System.currentTimeMillis(),
+        )
+        TranscribeStore.saveTask(this, started)
+        if (missing.isEmpty()) {
+            TranscribeStore.saveTask(
+                this,
+                started.copy(phase = TaskPhase.COMPLETED, updatedAt = System.currentTimeMillis()),
+            )
+            return
+        }
+        transcribeCloudChunks(ctl, started, wavFile, pending = missing.sortedBy { it.index }, done = segments.sortedBy { it.index })
+    }
+
     /** 把 WAV 的 `[from, to)` 按与文件导入相同的停顿规则切块；块号从 [firstIndex] 起连续编号。 */
     private fun segmentWav(wavFile: File, from: Long, to: Long, firstIndex: Int): List<AudioChunk> {
         if (to - from < TranscribeStore.SAMPLE_RATE / 2) return emptyList()
@@ -561,6 +658,16 @@ class TranscribeEngineService : Service() {
     }
 
     private suspend fun runFileImport(ctl: JobControl, title: String, uri: Uri) {
+        val recorded = TranscribeStore.loadTask(this, ctl.taskId)
+        if (recorded?.routeKind == ROUTE_ONLINE) {
+            runCloudFileImport(ctl, title, uri, recorded)
+            return
+        }
+        runLocalFileImport(ctl, title, uri)
+    }
+
+    /** 本地路线的文件导入（`routeKind` 为 "local" 或旧任务空串）：先要本地模型，SenseVoice 出初稿、有 Qwen3 就精修。 */
+    private suspend fun runLocalFileImport(ctl: JobControl, title: String, uri: Uri) {
         val taskId = ctl.taskId
         val manager = AsrModelManager(this)
         val senseDir = manager.senseVoiceDir()
@@ -578,33 +685,82 @@ class TranscribeEngineService : Service() {
         )
         if (ctl.cancel.get()) return
         if (decoded.chunks.isEmpty() || decoded.totalSamples <= 0L) {
-            TranscribeStore.saveTask(
-                this,
-                TranscribeTask(
-                    id = taskId,
-                    title = title,
-                    sourceKind = "file",
-                    createdAt = System.currentTimeMillis(),
-                    durationMs = decoded.durationMs,
-                    phase = TaskPhase.COMPLETED,
-                    audioFileName = wavFile.name,
-                    errorMessage = "未在音轨中检测到有效人声",
-                ),
-            )
+            completeWithoutVoice(taskId, title, wavFile, decoded.durationMs)
             return
         }
 
-        val segments = ArrayList<TranscribeSegment>(decoded.chunks.size)
-        var task = TranscribeStore.loadTask(this, taskId) ?: TranscribeTask(
+        val base = (TranscribeStore.loadTask(this, taskId) ?: TranscribeTask(
             id = taskId,
             title = title,
             sourceKind = "file",
             createdAt = System.currentTimeMillis(),
+        )).copy(durationMs = decoded.durationMs)
+        draftAndRefineLocal(ctl, base, wavFile, existing = emptyList(), chunks = decoded.chunks, senseDir = senseDir)
+    }
+
+    /** 云端路线的文件导入：不需要本地模型，逐段交给主进程的桥接服务识别。 */
+    private suspend fun runCloudFileImport(ctl: JobControl, title: String, uri: Uri, task: TranscribeTask) {
+        val taskId = ctl.taskId
+        val wavFile = TranscribeStore.audioFile(this, taskId)
+        val decoded = AudioFileDecoder.decodeToWavAndChunk(
+            context = this,
+            uri = uri,
+            targetWav = wavFile,
+            isCancelled = { ctl.cancel.get() },
         )
-        task = task.copy(
+        if (ctl.cancel.get()) return
+        if (decoded.chunks.isEmpty() || decoded.totalSamples <= 0L) {
+            completeWithoutVoice(taskId, title, wavFile, decoded.durationMs)
+            return
+        }
+        val started = task.copy(
             durationMs = decoded.durationMs,
-            phase = if (senseDir != null) TaskPhase.DRAFTING else TaskPhase.REFINING,
+            phase = TaskPhase.DRAFTING,
             totalSegments = decoded.chunks.size,
+            completedDrafts = 0,
+            audioFileName = wavFile.name,
+            segments = emptyList(),
+            updatedAt = System.currentTimeMillis(),
+        )
+        TranscribeStore.saveTask(this, started)
+        transcribeCloudChunks(ctl, started, wavFile, pending = decoded.chunks, done = emptyList())
+    }
+
+    /** 音轨里没有有效人声：任务以「未在音轨中检测到有效人声」收尾，路线字段照原任务保留。 */
+    private fun completeWithoutVoice(taskId: String, title: String, wavFile: File, durationMs: Long) {
+        val prev = TranscribeStore.loadTask(this, taskId)
+        val done = (prev ?: TranscribeTask(
+            id = taskId,
+            title = title,
+            sourceKind = "file",
+            createdAt = System.currentTimeMillis(),
+        )).copy(
+            durationMs = durationMs,
+            phase = TaskPhase.COMPLETED,
+            audioFileName = wavFile.name,
+            errorMessage = "未在音轨中检测到有效人声",
+        )
+        TranscribeStore.saveTask(this, done)
+    }
+
+    /**
+     * 本地流程：从 [existing]（已有段）之后给 [chunks] 出初稿（有 SenseVoice 就逐段识别，没有就先占位），
+     * 再在下载了 Qwen3-ASR 0.6B 时逐段深度精修，否则直接标完成。
+     */
+    private suspend fun draftAndRefineLocal(
+        ctl: JobControl,
+        base: TranscribeTask,
+        wavFile: File,
+        existing: List<TranscribeSegment>,
+        chunks: List<AudioChunk>,
+        senseDir: File?,
+    ) {
+        val taskId = ctl.taskId
+        val totalSegments = existing.size + chunks.size
+        val segments = ArrayList<TranscribeSegment>(totalSegments).apply { addAll(existing) }
+        var task = base.copy(
+            phase = if (senseDir != null) TaskPhase.DRAFTING else TaskPhase.REFINING,
+            totalSegments = totalSegments,
             audioFileName = wavFile.name,
             updatedAt = System.currentTimeMillis(),
         )
@@ -614,7 +770,7 @@ class TranscribeEngineService : Service() {
         if (senseDir != null) {
             val senseRecognizer = createSenseVoice(senseDir)
             try {
-                for (chunk in decoded.chunks) {
+                for (chunk in chunks) {
                     if (ctl.cancel.get()) return
                     val pcm = TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)
                     val text = decodeSenseVoice(senseRecognizer, pcm)
@@ -640,7 +796,7 @@ class TranscribeEngineService : Service() {
                 runCatching { senseRecognizer.release() }
             }
         } else {
-            decoded.chunks.forEach { chunk ->
+            chunks.forEach { chunk ->
                 segments += TranscribeSegment(
                     index = chunk.index,
                     startMs = chunk.startMs,
@@ -659,9 +815,9 @@ class TranscribeEngineService : Service() {
         }
 
         // 第二遍：Qwen3-ASR 0.6B INT8 逐块深度精修（若已下载）
-        val latestQwenDir = manager.qwen3Dir()
+        val latestQwenDir = AsrModelManager(this).qwen3Dir()
         if (latestQwenDir != null && !ctl.cancel.get()) {
-            refineTaskWithQwen3(ctl, wavFile, decoded.chunks, latestQwenDir)
+            refineTaskWithQwen3(ctl, wavFile, chunks, latestQwenDir, totalSegmentCount = totalSegments)
         } else {
             if (ctl.cancel.get()) return
             val latest = TranscribeStore.loadTask(this, taskId) ?: return
@@ -675,8 +831,121 @@ class TranscribeEngineService : Service() {
         }
     }
 
+    /**
+     * 云端路线逐段识别 [pending]：每段最多 3 次尝试（间隔 1 秒、3 秒），每次成功就落盘；
+     * 取消时立即返回（进度已落盘，任务停在 DRAFTING 可续跑）；3 次都失败时走回退或标 FAILED；
+     * 全部补齐后标完成。本单云端结果不做本地精修。
+     */
+    private suspend fun transcribeCloudChunks(
+        ctl: JobControl,
+        task: TranscribeTask,
+        wavFile: File,
+        pending: List<AudioChunk>,
+        done: List<TranscribeSegment>,
+    ) {
+        val taskId = task.id
+        val segments = ArrayList<TranscribeSegment>(done.size + pending.size).apply { addAll(done) }
+        val client = TranscribeCloudClient(this)
+        try {
+            for ((at, chunk) in pending.withIndex()) {
+                if (ctl.cancel.get()) return
+                var recognized: String? = null
+                var lastError: String? = null
+                for (attempt in 0 until CLOUD_MAX_ATTEMPTS) {
+                    if (ctl.cancel.get()) return
+                    val result = client.transcribe(task.providerId, wavFile, chunk)
+                    if (ctl.cancel.get()) return
+                    val text = result.getOrNull()
+                    if (text != null) {
+                        recognized = text
+                        break
+                    }
+                    lastError = result.exceptionOrNull()?.message
+                    if (attempt < CLOUD_MAX_ATTEMPTS - 1) {
+                        delay(CLOUD_RETRY_DELAYS_MS[attempt])
+                        if (ctl.cancel.get()) return
+                    }
+                }
+                if (recognized == null) {
+                    fallBackOrFail(ctl, task, wavFile, pending.drop(at), lastError)
+                    return
+                }
+                segments += TranscribeSegment(
+                    index = chunk.index,
+                    startMs = chunk.startMs,
+                    endMs = chunk.endMs,
+                    text = recognized,
+                    draftText = recognized,
+                    stage = SegmentStage.DRAFT,
+                    modelBadge = task.providerLabel,
+                )
+                val latest = TranscribeStore.loadTask(this, taskId) ?: return
+                TranscribeStore.saveTaskPreservingEdits(
+                    this,
+                    latest.copy(
+                        completedDrafts = segments.size,
+                        segments = segments.toList(),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        } finally {
+            client.close()
+        }
+        if (ctl.cancel.get()) return
+        val latest = TranscribeStore.loadTask(this, taskId) ?: return
+        TranscribeStore.saveTask(
+            this,
+            latest.copy(phase = TaskPhase.COMPLETED, updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    /**
+     * 云端这段 3 次都没成：允许回退且本地有文件导入可用的模型时，从当前段起改走本地把剩余段跑完；
+     * 否则标 FAILED 并保留已识别出的段。
+     */
+    private suspend fun fallBackOrFail(
+        ctl: JobControl,
+        task: TranscribeTask,
+        wavFile: File,
+        remaining: List<AudioChunk>,
+        reason: String?,
+    ) {
+        val manager = AsrModelManager(this)
+        val senseDir = manager.senseVoiceDir()
+        val qwenDir = manager.qwen3Dir()
+        val latest = TranscribeStore.loadTask(this, task.id) ?: task
+        if (task.allowLocalFallback && (senseDir != null || qwenDir != null)) {
+            val switched = latest.copy(
+                routeKind = ROUTE_LOCAL,
+                fallbackFrom = task.providerLabel,
+                providerId = "",
+                providerLabel = "",
+                allowLocalFallback = false,
+                errorMessage = null,
+                updatedAt = System.currentTimeMillis(),
+            )
+            TranscribeStore.saveTask(this, switched)
+            draftAndRefineLocal(ctl, switched, wavFile, existing = latest.segments, chunks = remaining, senseDir = senseDir)
+            return
+        }
+        TranscribeStore.saveTask(
+            this,
+            latest.copy(
+                phase = TaskPhase.FAILED,
+                errorMessage = "「${task.providerLabel}」云端识别失败：${reason?.takeIf { it.isNotBlank() } ?: "未知原因"}",
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
     private suspend fun runLiveRecording(ctl: JobControl, title: String) {
         val taskId = ctl.taskId
+        // 现场录音的云端路线留到下一单：本单遇到就明确失败，不能偷偷走本地或偷偷上传。
+        if (TranscribeStore.loadTask(this, taskId)?.routeKind == ROUTE_ONLINE) {
+            markFailed(taskId, LIVE_ONLINE_UNSUPPORTED)
+            return
+        }
         val manager = AsrModelManager(this)
         val paraDir = manager.paraformerDir()
         val senseDir = manager.senseVoiceDir()
@@ -888,6 +1157,11 @@ class TranscribeEngineService : Service() {
                 totalSegments = mergedSegments.size,
                 audioFileName = audioFileName,
                 segments = mergedSegments,
+                routeKind = prev?.routeKind.orEmpty(),
+                providerId = prev?.providerId.orEmpty(),
+                providerLabel = prev?.providerLabel.orEmpty(),
+                allowLocalFallback = prev?.allowLocalFallback ?: false,
+                fallbackFrom = prev?.fallbackFrom.orEmpty(),
             ),
         )
     }
@@ -986,6 +1260,8 @@ class TranscribeEngineService : Service() {
         wavFile: File,
         chunks: List<AudioChunk>,
         qwenDir: File,
+        /** 任务的总段数：云端中途回退时只精修剩下的段，总段数仍是整篇的。 */
+        totalSegmentCount: Int = chunks.size,
     ) {
         val gate = ThirdPassGate.forContext(this)
         val hotwords = SherpaQwen3Recognizer.defaultHotwords(this)
@@ -999,7 +1275,7 @@ class TranscribeEngineService : Service() {
                 this,
                 initial.copy(
                     phase = TaskPhase.REFINING,
-                    totalSegments = chunks.size,
+                    totalSegments = totalSegmentCount,
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
@@ -1065,7 +1341,7 @@ class TranscribeEngineService : Service() {
                     latestTask.copy(
                         phase = TaskPhase.REFINING,
                         refinedCount = refinedDone,
-                        totalSegments = chunks.size,
+                        totalSegments = totalSegmentCount,
                         segments = updatedSegments,
                         updatedAt = System.currentTimeMillis(),
                     ),
@@ -1078,7 +1354,7 @@ class TranscribeEngineService : Service() {
                 doneTask.copy(
                     phase = TaskPhase.COMPLETED,
                     refinedCount = refinedDone,
-                    totalSegments = chunks.size,
+                    totalSegments = totalSegmentCount,
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
@@ -1217,3 +1493,14 @@ class TranscribeEngineService : Service() {
         super.onDestroy()
     }
 }
+
+/**
+ * 开工前在主进程按当前设置解析录音转文字的识别路线，写进任务记录；
+ * `:asr` 进程里的引擎只读任务记录里的路线，不自己读识别方式偏好。
+ */
+internal fun resolveTranscribeRoute(context: Context): ResolvedSpeechRoute =
+    SpeechRouteResolver.resolveTranscribe(
+        context,
+        SettingsPreferences.getTranscribeRouteMode(context),
+        SettingsPreferences.getTranscribeCloudProviderId(context),
+    )

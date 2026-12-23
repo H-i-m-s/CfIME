@@ -508,6 +508,10 @@
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync"
             android:process=":asr" />
+
+        <service
+            android:name="com.kingzcheung.xime.transcribe.TranscribeCloudBridgeService"
+            android:exported="false" />
         
     </application>
 

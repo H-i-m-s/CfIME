@@ -87,6 +87,7 @@ import com.kingzcheung.xime.model.ModelDownloadState
 import com.kingzcheung.xime.model.ModelManager
 import com.kingzcheung.xime.speech.AsrModelManager
 import com.kingzcheung.xime.speech.SpeechModelCatalog
+import com.kingzcheung.xime.speech.SpeechRoute
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.i18n.UiToast
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +191,22 @@ fun TranscribeScreen(
     }
 
     fun startRecordingWithCheck() {
+        val resolved = resolveTranscribeRoute(context)
+        when (resolved.route) {
+            null -> {
+                UiToast.makeText(context, resolved.unavailableReason ?: "当前没有可用的识别路线", Toast.LENGTH_SHORT).show()
+                return
+            }
+            is SpeechRoute.Online -> {
+                UiToast.makeText(
+                    context,
+                    "现场录音暂只支持本机识别，请改用「导入音视频」或把录音转文字的识别方式切到本机",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return
+            }
+            SpeechRoute.Local -> Unit
+        }
         if (!paraReady && !senseReady && !qwenReady) {
             UiToast.makeText(context, "请先下载至少一个本地语音模型", Toast.LENGTH_SHORT).show()
             return
@@ -204,9 +221,17 @@ fun TranscribeScreen(
     }
 
     fun startImportWithCheck() {
-        if (!senseReady && !qwenReady) {
-            UiToast.makeText(context, "请先下载 SenseVoice 或 Qwen3-ASR 0.6B 模型", Toast.LENGTH_SHORT).show()
-            return
+        val resolved = resolveTranscribeRoute(context)
+        when (resolved.route) {
+            null -> {
+                UiToast.makeText(context, resolved.unavailableReason ?: "当前没有可用的识别路线", Toast.LENGTH_SHORT).show()
+                return
+            }
+            is SpeechRoute.Online -> Unit
+            SpeechRoute.Local -> if (!senseReady && !qwenReady) {
+                UiToast.makeText(context, "请先下载 SenseVoice 或 Qwen3-ASR 0.6B 模型", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         filePicker.launch(arrayOf("audio/*", "video/*"))
     }

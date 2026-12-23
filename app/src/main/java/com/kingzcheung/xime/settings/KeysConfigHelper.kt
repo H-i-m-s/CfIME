@@ -705,6 +705,9 @@ object KeysConfigHelper {
     private var _activeMergedSection: String? = null
     private var _appliedLayoutSchemaId: String? = null
     private var _activeSchemaId: String = ""
+    /** 当前活动键盘的中/英文长按气泡作用域缓存，随 setActiveKeyboardSchema / applyEnglishLetterLayout 刷新。 */
+    private var currentZhScope = LongPressBubbleScope.Layout(InputLayout.QWERTY.id, false)
+    private var currentEnScope = LongPressBubbleScope.Layout(InputLayout.QWERTY.id, true)
 
     // 合并键绑定缓存：schemaId → 键盘 section（xime.yaml keyboard.<section>.schemas 声明）
     private var _schemaSectionBindings: Map<String, String> = emptyMap()
@@ -808,6 +811,7 @@ object KeysConfigHelper {
      */
     fun setActiveKeyboardSchema(schemaId: String) {
         _activeSchemaId = schemaId
+        currentZhScope = longPressScopeForSchema(schemaId, false)
         com.kingzcheung.xime.ui.keyboard.AppFonts.setActiveSchemaFonts(schemaId, schemaFontBindings[schemaId])
         val section = mergedSectionForSchema(schemaId)
         if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
@@ -826,17 +830,97 @@ object KeysConfigHelper {
             val base = if (section != null) _mergedGestureConfigs[section] ?: emptyMap() else _keyGestureConfigZhBase
             letterLayout(schemaId, false)?.gestures(base) ?: base
         }
-        // 用户在气泡里改过的长按候选取盖在算好的手势上（包括合并键合成的长按）。
-        return withLongPressBubbles(gestures, longPressBubbleZh, longPressBubbleDroppedZh)
+        // 用户在气泡里改过的长按候选取盖在算好的手势上（包括合并键合成的长按）；只取这个方案自己布局的中文槽位。
+        val scope = longPressScopeForSchema(schemaId, false)
+        return withLongPressBubbles(gestures, longPressOverrides(scope), longPressDropped(scope))
+    }
+
+    /**
+     * 统一算「这个方案/键盘对应的长按气泡作用域」：普通布局按实际布局 id + 中文/英文槽位，
+     * 不要由 UI 和配置层各自拼布局 id。英文槽位用当前选用的字母排列（没选用就是 qwerty）。
+     */
+    fun longPressScopeForSchema(schemaId: String, english: Boolean): LongPressBubbleScope.Layout {
+        val layoutId = if (english) englishLetterLayoutId()
+            else InputProfiles.current(schemaId, false).layout.id
+        return LongPressBubbleScope.Layout(layoutId, english)
+    }
+
+    /** 当前活动键盘对应的长按气泡作用域（生成编辑面板请求时捕获，之后不再跟当前方案变）。 */
+    fun currentLongPressScope(english: Boolean): LongPressBubbleScope.Layout =
+        if (english) currentEnScope else currentZhScope
+
+    private fun englishLetterLayoutId(): String =
+        LetterLayouts.chosen(InputLanguage.ENGLISH)?.id ?: InputLayout.QWERTY.id
+
+    private fun longPressOverrides(scope: LongPressBubbleScope.Layout): Map<String, List<String>> =
+        longPressBubbleOverrides[scope].orEmpty()
+
+    private fun longPressDropped(scope: LongPressBubbleScope.Layout): Map<String, List<String>> =
+        longPressBubbleDropped[scope].orEmpty()
+
+    /** 某个布局作用域自己的基础手势（不含长按气泡覆盖）：标准 26 键、合并 section、自建/内置字母布局各算自己的。 */
+    private fun baseGesturesForScope(scope: LongPressBubbleScope.Layout): Map<String, KeyGestureConfig> {
+        val base = if (scope.english) _keyGestureConfigEnBase else _keyGestureConfigZhBase
+        CustomKeyboardLayouts.find(scope.layoutId)?.let { return it.gestures(base) }
+        return _mergedGestureConfigs[scope.layoutId] ?: base
+    }
+
+    /** 这个作用域最终的手势（基础手势 + 本作用域的长按覆盖 + 英文长按分类）；读取面板初始值/动作项用，不依赖当前活动方案。 */
+    private fun gesturesForScope(scope: LongPressBubbleScope.Layout): Map<String, KeyGestureConfig> {
+        val withBubbles = withLongPressBubbles(baseGesturesForScope(scope),
+            longPressOverrides(scope), longPressDropped(scope))
+        if (!scope.english || englishLongPressGroups == EnglishLongPress.DEFAULT) return withBubbles
+        val layout = CustomKeyboardLayouts.find(scope.layoutId)
+        return withBubbles.mapValues { (key, gesture) ->
+            val longPress = englishLongPressFor(key, gesture.longPress, layout)
+            if (longPress === gesture.longPress) gesture else gesture.copy(longPress = longPress)
+        }
+    }
+
+    /**
+     * 旧版全局前缀的迁移目标：当前加载到的布局每个拥有哪些键。
+     * 标准 26 键中/英、所有绑定的合并/语言 section（按解析出的布局 id 归并，如 qwerty_en/cangjie 归 qwerty）、
+     * 自建布局和内置字母排列都算进去；键集合取各布局实际算出的手势键（含合并键、带空格键名）。
+     */
+    private fun longPressMigrationTargets(): Map<LongPressBubbleScope.Layout, Set<String>> {
+        val zh = linkedMapOf<String, MutableSet<String>>()
+        val en = linkedMapOf<String, MutableSet<String>>()
+        fun add(map: MutableMap<String, MutableSet<String>>, layoutId: String, keys: Collection<String>) {
+            if (keys.isEmpty()) return
+            map.getOrPut(layoutId) { linkedSetOf() }.addAll(keys)
+        }
+        add(zh, InputLayout.QWERTY.id, _keyGestureConfigZhBase.keys)
+        add(en, InputLayout.QWERTY.id, _keyGestureConfigEnBase.keys)
+        for ((section, gestures) in _mergedGestureConfigs) {
+            val layoutId = InputProfiles.resolveLayout(section).id
+            add(zh, layoutId, gestures.keys)
+            add(en, layoutId, gestures.keys)
+        }
+        val layouts = (CustomKeyboardLayouts.saved + BuiltinLetterLayouts.all).distinctBy { it.id }
+        for (layout in layouts) {
+            add(zh, layout.id, layout.gestures(_keyGestureConfigZhBase).keys)
+            add(en, layout.id, layout.gestures(_keyGestureConfigEnBase).keys)
+        }
+        val result = linkedMapOf<LongPressBubbleScope.Layout, Set<String>>()
+        for ((layoutId, keys) in zh) result[LongPressBubbleScope.Layout(layoutId, false)] = keys
+        for ((layoutId, keys) in en) result[LongPressBubbleScope.Layout(layoutId, true)] = keys
+        return result
     }
 
     /**
      * 设置页举例用：[schemaId] 的键盘上 [key] 的手势，不切换正在用的键盘。和 [getKeyGesture] 同一套规则，
      * 所以在 26 键上打字时看 14 键的设置，画的也是 14 键自己的角标（12-18）。
      */
-    internal fun previewKeyGesture(schemaId: String, key: String, isAsciiMode: Boolean): KeyGestureConfig? =
-        if (isAsciiMode || InputProfiles.current(schemaId).language == InputLanguage.ENGLISH) getKeyGesture(key, true)
-        else keyGestureOn(schemaId, key, false, gesturesForSchema(schemaId), getKeyRows(schemaId, false))
+    internal fun previewKeyGesture(schemaId: String, key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+        val profile = InputProfiles.current(schemaId, isAsciiMode)
+        if (isAsciiMode || profile.language == InputLanguage.ENGLISH) {
+            // 预览英文键盘用自己的英文布局作用域（当前选用的字母排列，没有就是 qwerty），不用活动键盘的配置。
+            val gestures = gesturesForScope(longPressScopeForSchema(schemaId, true))
+            return keyGestureOn(schemaId, key, true, gestures, getKeyRows(schemaId, true), gestures)
+        }
+        return keyGestureOn(schemaId, key, false, gesturesForSchema(schemaId), getKeyRows(schemaId, false),
+            _keyGestureConfigEn.value)
+    }
 
     /**
      * 用户在气泡最右那格「编辑」里改过的长按候选取盖到这一套手势上：这一键的候选项换成列表里的文本，
@@ -863,55 +947,57 @@ object KeysConfigHelper {
     fun actionId(def: GestureDef): String = def.label.ifEmpty { def.value }
 
     /** 这一键长按气泡里现在能选的上屏文本（按先后）；没有长按配置时是空的。 */
-    fun longPressBubbleTexts(key: String, english: Boolean): List<String> =
-        getKeyGesture(key, english)?.longPress?.values.orEmpty()
+    fun longPressBubbleTexts(scope: LongPressBubbleScope.Layout, key: String): List<String> =
+        gesturesForScope(scope)[key]?.longPress?.values.orEmpty()
             .filter { it.action == GestureAction.COMMIT }
             .map { it.label.ifEmpty { it.value } }
             .filter { it.isNotEmpty() }
 
     /** 这一键长按里的动作项（复制、光标这类，action 不是 commit）：气泡里不显示文本，编辑面板只列出来、可删。 */
-    fun longPressBubbleActionItems(key: String, english: Boolean): List<GestureDef> =
-        getKeyGesture(key, english)?.longPress?.values.orEmpty().filter { it.action != GestureAction.COMMIT }
+    fun longPressBubbleActionItems(scope: LongPressBubbleScope.Layout, key: String): List<GestureDef> =
+        gesturesForScope(scope)[key]?.longPress?.values.orEmpty().filter { it.action != GestureAction.COMMIT }
 
     /**
      * 保存这一键的候选并重新读配置，键盘上立即生效。空列表照存（这一键不再出气泡）。
      * [keptActions] 是编辑面板里留下的动作项（null 表示不动它们）：其余的动作项记成删除，下次读配置不再长回来。
+     * 作用域在调用时固定传入，不依赖当前活动方案。
      */
-    fun saveLongPressBubbleTexts(context: Context, key: String, english: Boolean, values: List<String>,
-        keptActions: List<GestureDef>? = null) {
-        val allActions = longPressBubbleActionItems(key, english)
-        LongPressBubbleSymbols.save(context, english, key, values)
+    fun saveLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String,
+        values: List<String>, keptActions: List<GestureDef>? = null) {
+        val allActions = longPressBubbleActionItems(scope, key)
+        LongPressBubbleSymbols.save(context, scope, key, values)
         if (keptActions != null) {
             val kept = keptActions.map(::actionId).toSet()
-            LongPressBubbleSymbols.saveDroppedActions(context, english, key,
+            LongPressBubbleSymbols.saveDroppedActions(context, scope, key,
                 allActions.map(::actionId).filter { it !in kept })
         }
         loadConfig(context)
     }
 
-    /** 删掉这一键的覆盖，回到 xime.yaml 里的值（「默认」）。 */
-    fun resetLongPressBubbleTexts(context: Context, key: String, english: Boolean) {
-        LongPressBubbleSymbols.remove(context, english, key)
+    /** 删掉这一键的覆盖，回到 xime.yaml 里的值（「默认」）；只动传入的作用域。 */
+    fun resetLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout, key: String) {
+        LongPressBubbleSymbols.remove(context, scope, key)
         loadConfig(context)
     }
 
-    /** 删掉这一套（中文或英文）的全部覆盖（「默认」长按）。 */
-    fun resetAllLongPressBubbleTexts(context: Context, english: Boolean) {
-        LongPressBubbleSymbols.clear(context, english)
+    /** 删掉这一套作用域（一个布局的一种语言）的全部覆盖（「默认」长按），不碰其他布局。 */
+    fun resetAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout) {
+        LongPressBubbleSymbols.clear(context, scope)
         loadConfig(context)
     }
 
-    /** 把这一键的候选同步到另一种语言（中文 ↔ 英文）的同键。 */
-    fun saveLongPressBubbleTextsTo(context: Context, key: String, fromEnglish: Boolean, values: List<String>) {
-        LongPressBubbleSymbols.save(context, !fromEnglish, key, values)
+    /** 把这一键的候选同步到同一布局的另一种语言槽位（中文 ↔ 英文）的同键，不碰其他布局。 */
+    fun saveLongPressBubbleTextsTo(context: Context, scope: LongPressBubbleScope.Layout, key: String,
+        values: List<String>) {
+        LongPressBubbleSymbols.save(context, scope.opposite(), key, values)
         loadConfig(context)
     }
 
-    /** 把这一套的全部覆盖同步到另一种语言（「同步」长按）：[key]/[values] 是面板里刚改的这一键，先存下来再抄过去。 */
-    fun syncAllLongPressBubbleTexts(context: Context, fromEnglish: Boolean,
+    /** 把这一套作用域的全部覆盖同步到同一布局的另一种语言槽位（「同步」长按）；[key]/[values] 是面板里刚改的这一键，先存下来再抄过去。 */
+    fun syncAllLongPressBubbleTexts(context: Context, scope: LongPressBubbleScope.Layout,
         key: String? = null, values: List<String>? = null) {
-        if (key != null && values != null) LongPressBubbleSymbols.save(context, fromEnglish, key, values)
-        LongPressBubbleSymbols.copyTo(context, fromEnglish, !fromEnglish)
+        if (key != null && values != null) LongPressBubbleSymbols.save(context, scope, key, values)
+        LongPressBubbleSymbols.copyToOpposite(context, scope)
         loadConfig(context)
     }
 
@@ -990,8 +1076,11 @@ object KeysConfigHelper {
         val english = LetterLayouts.chosen(InputLanguage.ENGLISH)
         val base = english?.typingRows() ?: _enRowsBase
         _enRows = if (qwertySemicolonKey) withSemicolonKey(base) else base
+        val scope = LongPressBubbleScope.Layout(englishLetterLayoutId(), true)
+        currentEnScope = scope
         _keyGestureConfigEn.value = withLongPressBubbles(
-            english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase, longPressBubbleEn, longPressBubbleDroppedEn)
+            english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase,
+            longPressOverrides(scope), longPressDropped(scope))
     }
 
     /** 获取键盘行布局，每个子 List 为一行的按键 ID 列表，索引 0=第一行。
@@ -1090,12 +1179,10 @@ object KeysConfigHelper {
     private var symbolFollowsZh: Map<CornerVariant, Set<String>> = emptyMap()
     private var symbolCustomZh: Map<String, KeyGestureConfig> = emptyMap()
     private var symbolCustomEn: Map<String, KeyGestureConfig> = emptyMap()
-    /** 长按气泡符号的覆盖（键 → 一行一个候选），中英文各一套，见 [LongPressBubbleSymbols]。 */
-    private var longPressBubbleZh: Map<String, List<String>> = emptyMap()
-    private var longPressBubbleEn: Map<String, List<String>> = emptyMap()
-    /** 编辑面板里删掉的动作项（键 → 动作项标签），中英文各一套。 */
-    private var longPressBubbleDroppedZh: Map<String, List<String>> = emptyMap()
-    private var longPressBubbleDroppedEn: Map<String, List<String>> = emptyMap()
+    /** 长按气泡符号的覆盖（按布局+中英文槽位作用域分开，键 → 一行一个候选），见 [LongPressBubbleSymbols]。 */
+    private var longPressBubbleOverrides: Map<LongPressBubbleScope.Layout, Map<String, List<String>>> = emptyMap()
+    /** 编辑面板里删掉的动作项（按作用域分开，键 → 动作项标签）。 */
+    private var longPressBubbleDropped: Map<LongPressBubbleScope.Layout, Map<String, List<String>>> = emptyMap()
     private var symbolOverridesK14: Map<String, String> = emptyMap()
     /** 自建双字母布局各自的角标修改，按布局 id。 */
     private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
@@ -1138,10 +1225,6 @@ object KeysConfigHelper {
                 QwertySwipeSymbols.follows(false, it, QwertySwipeSymbols.loadFollows(context, false, it)) }
             symbolOverridesK14 = FourteenKeySymbols.load(context)
             symbolOverridesZhuyin = ZhuyinSwipeSymbols.load(context)
-            longPressBubbleZh = LongPressBubbleSymbols.load(context, false)
-            longPressBubbleEn = LongPressBubbleSymbols.load(context, true)
-            longPressBubbleDroppedZh = LongPressBubbleSymbols.loadDroppedActions(context, false)
-            longPressBubbleDroppedEn = LongPressBubbleSymbols.loadDroppedActions(context, true)
             symbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
             bottomPunctuationZh = QwertySwipeSymbols.loadBottomPunctuation(context, QwertySwipeSymbols.BottomPunctuationScope.ZH)
@@ -1189,7 +1272,6 @@ object KeysConfigHelper {
             val parsedRows = parseKeyboardLayoutFromAssets(context)
             _zhRowsBase = parsedRows.first
             _enRowsBase = parsedRows.second
-            applyEnglishLetterLayout()
             // 合并键绑定（keyboard.<section>.schemas，custom 覆盖 builtIn 同名方案的绑定）
             val builtInBindings = readAssetText(context, XIME_CONFIG_FILE)
                 ?.let { parseSchemaBindingsYamlText(it) } ?: emptyMap()
@@ -1209,6 +1291,14 @@ object KeysConfigHelper {
             }
             _mergedRows = mergedRowsMap
             _mergedGestureConfigs = mergedGesturesMap
+            // 旧版全局前缀的覆盖先按当前加载到的布局迁到 v2 作用域，再读 v2；
+            // 迁移失败时保留旧数据、下次加载重试。
+            runCatching { LongPressBubbleMigration.migrate(context, longPressMigrationTargets()) }
+                .onFailure { Log.w(TAG, "长按气泡符号迁移失败", it) }
+            val loadedLongPress = LongPressBubbleSymbols.loadAllLayoutScopes(context)
+            longPressBubbleOverrides = loadedLongPress.mapValues { it.value.candidates }
+            longPressBubbleDropped = loadedLongPress.mapValues { it.value.droppedActions }
+            applyEnglishLetterLayout()
             _sectionButtonLayouts = readCustomText(context)?.let { custom ->
                 mergedRowsMap.keys.mapNotNull { section -> parseButtonLayoutYamlText(custom, section)?.let { section to it } }.toMap()
             }.orEmpty()
@@ -1224,7 +1314,9 @@ object KeysConfigHelper {
             // setActiveKeyboardSchema 覆盖。不能只依赖 setActiveKeyboardSchema：
             // 清除已应用方案标记，保证同一方案重载时也采用最新配置。
             _zhRows = _zhRowsBase
-            _keyGestureConfig.value = withLongPressBubbles(_keyGestureConfigZhBase, longPressBubbleZh, longPressBubbleDroppedZh)
+            val defaultScope = LongPressBubbleScope.Layout(InputLayout.QWERTY.id, false)
+            _keyGestureConfig.value = withLongPressBubbles(_keyGestureConfigZhBase,
+                longPressOverrides(defaultScope), longPressDropped(defaultScope))
             // 重新应用当前方案对应的合并键布局（上面重置了基线缓存）
             _activeMergedSection = null
             _appliedLayoutSchemaId = null
@@ -2360,15 +2452,7 @@ object KeysConfigHelper {
             // 只管英文键盘；中文 26 键、西班牙/德/法等语言键盘的长按各有定论（12-01），不套。
             !(isAsciiMode || profile.language == InputLanguage.ENGLISH) -> gesture.longPress
             !LayoutFeatures.supports(LayoutFeature.ENGLISH_LONG_PRESS_CHOICES, profile) -> gesture.longPress
-            // xime.custom.yaml 里给这个键自己写了 long_press：照自己写的。
-            normalized.any { symbolCustomEn[it.toString()]?.longPress != null } -> gesture.longPress
-            else -> {
-                // 数字跟着位置走，和角标同一格：换了排列（AZERTY、自建）时取这个键占的 26 键那一格。
-                val arranged = letterLayout(_activeSchemaId, isAsciiMode)
-                EnglishLongPress.apply(gesture.longPress, normalized, groups) { c ->
-                    arranged?.positionLetter(c.toString())?.singleOrNull() ?: c
-                }
-            }
+            else -> englishLongPressFor(key, gesture.longPress, letterLayout(_activeSchemaId, isAsciiMode))
         }
         // 键 id 里带着配置版本，旧版本的项用不上了：攒多了整个清掉（一套键盘几十个键）。
         if (englishLongPressCache.size > 512) englishLongPressCache.clear()
@@ -2376,17 +2460,31 @@ object KeysConfigHelper {
         return if (after === gesture.longPress) gesture else gesture.copy(longPress = after)
     }
 
-    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? =
-        keyGestureOn(_activeSchemaId, key, isAsciiMode, _keyGestureConfig.value, _zhRows)
+    /** 英文长按按用户勾的分类重排（[EnglishLongPress]）；自定义写过长按的键照自己写的，不套分类。 */
+    private fun englishLongPressFor(key: String, current: LongPressConfig?, layout: CustomKeyboardLayout?): LongPressConfig? {
+        val groups = englishLongPressGroups
+        if (groups == EnglishLongPress.DEFAULT) return current
+        val normalized = key.lowercase()
+        if (normalized.isEmpty() || !normalized.all { it in 'a'..'z' }) return current
+        if (normalized.any { symbolCustomEn[it.toString()]?.longPress != null }) return current
+        // 数字跟着位置走，和角标同一格：换了排列（AZERTY、自建）时取这个键占的 26 键那一格。
+        return EnglishLongPress.apply(current, normalized, groups) { c ->
+            layout?.positionLetter(c.toString())?.singleOrNull() ?: c
+        }
+    }
 
-    /** [schemaId] 的键盘上 [key] 的手势；[zhGestures]、[zhRows] 是那个键盘非英文直输时的手势表和行。 */
+    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? =
+        keyGestureOn(_activeSchemaId, key, isAsciiMode, _keyGestureConfig.value, _zhRows, _keyGestureConfigEn.value)
+
+    /** [schemaId] 的键盘上 [key] 的手势；[zhGestures]、[zhRows] 是那个键盘非英文直输时的手势表和行，[englishGestures] 是英文键盘的手势表。 */
     private fun keyGestureOn(schemaId: String, key: String, isAsciiMode: Boolean,
-                             zhGestures: Map<String, KeyGestureConfig>, zhRows: List<List<String>>): KeyGestureConfig? {
+                             zhGestures: Map<String, KeyGestureConfig>, zhRows: List<List<String>>,
+                             englishGestures: Map<String, KeyGestureConfig>): KeyGestureConfig? {
         val normalized = key.lowercase()
         val profile = InputProfiles.current(schemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。
         val englishKeyboard = isAsciiMode || profile.language == InputLanguage.ENGLISH
-        val config = if (englishKeyboard) _keyGestureConfigEn.value else zhGestures
+        val config = if (englishKeyboard) englishGestures else zhGestures
         val letters = LetterLanguage.of(profile.language)
         if (profile.language !in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH) && letters == null)
             return config[normalized]?.let { withoutNumberRowDigits(normalized, it) }

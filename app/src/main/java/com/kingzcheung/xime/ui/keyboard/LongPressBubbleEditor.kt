@@ -71,6 +71,7 @@ import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.LongPressBubbleScope
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
 import com.kingzcheung.xime.settings.T9LongPressBubble
 import kotlinx.coroutines.Dispatchers
@@ -93,15 +94,16 @@ import kotlin.math.roundToInt
  * 自己不滚也不吃纵向拖动；光标被滚出可视区时由 [revealCaret] 带回来。
  *
  * 默认：短按恢复这一键（删掉覆盖，回到 xime.yaml 的值）；长按恢复所有键。都要二次确认，不做撤销。
- * 同步：短按把这一键的候选写到另一种语言（中文 ↔ 英文的 qwerty / qwerty_en）；长按把所有键同步过去。
+ * 同步：短按把这一键的候选写到同一布局的另一种语言槽位（中文 ↔ 英文）；长按把所有键同步过去。
+ * 作用域在打开面板时固定（[LongPressBubbleEditRequest.scope]），之后的异步读写都不再猜当前键盘。
  * 还原修改：丢掉没保存的改动，回到打开面板时的样子。保存：写入并关闭。
  * 返回键 / ×：× 直接关（不写盘）；返回在没改过时直接关，改过时先问「保存 / 不保存 / 继续编辑」。
  */
 
-/** 要编辑哪一键的哪一套（中文 / 英文）；九键用 [t9Digit] 那一套，不分中英文。 */
+/** 要编辑哪一键的哪一套；[scope] 在打开面板时固定（九键是 [LongPressBubbleScope.T9]，26 键是布局+中英文槽位），之后不再跟着当前键盘变。 */
 internal data class LongPressBubbleEditRequest(
     val key: String,
-    val english: Boolean = false,
+    val scope: LongPressBubbleScope,
     /** 九键：要编辑的数字键（"2".."9"）和它的内置字母；null = 26 键字母键那一套。 */
     val t9Digit: String? = null,
     val t9BuiltinLetters: List<String> = emptyList(),
@@ -120,14 +122,14 @@ internal object LongPressBubbleEditorHost {
     /** 面板自己挂上来的「要关掉」：脏了就先问，干净就直接关（返回键、系统收起都走它）。 */
     internal var closeRequest: (() -> Unit)? = null
 
-    fun open(key: String, english: Boolean) {
-        request = LongPressBubbleEditRequest(key = key, english = english)
+    fun open(key: String, scope: LongPressBubbleScope.Layout) {
+        request = LongPressBubbleEditRequest(key = key, scope = scope)
     }
 
     /** 九键：编辑这个数字键长按气泡里的内容（自定义字符 + 字母）。[hideLetters] = 拂动开着，字母区不显示。 */
     fun openT9(digit: String, builtinLetters: List<String>, hideLetters: Boolean = false) {
-        request = LongPressBubbleEditRequest(key = digit, t9Digit = digit, t9BuiltinLetters = builtinLetters,
-            t9HideLetters = hideLetters)
+        request = LongPressBubbleEditRequest(key = digit, scope = LongPressBubbleScope.T9, t9Digit = digit,
+            t9BuiltinLetters = builtinLetters, t9HideLetters = hideLetters)
     }
 
     /** 直接关（不写盘）。 */
@@ -144,7 +146,7 @@ internal object LongPressBubbleEditorHost {
 }
 
 /**
- * 长按气泡最右那格「编辑」那个动作：26 键字母键（含合并键 we）走 [english] 那一套；
+ * 长按气泡最右那格「编辑」那个动作：26 键字母键（含合并键 we）用当前键盘对应的布局+中英文作用域；
  * 九键（[t9] = true）是数字键 "2".."9"，只存一套。
  * 气泡只有「长按气泡」模式才有候选，按键那边（[KeyButton]）也只在有候选时才接。
  */
@@ -164,11 +166,12 @@ internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Bool
     }
     if (LocalFourteenKeyLayout.current) return null
     if (key.isEmpty() || !key.all { it in 'a'..'z' }) return null
-    return remember(key, english, actions) {
+    val scope = KeysConfigHelper.currentLongPressScope(english)
+    return remember(key, english, actions, scope) {
         {
             // 和按一下这个键一样响一下（音效、触感都在 FeedbackManager 里，尊重用户设置）。
             actions.onKeyFeedbackEffect?.invoke(key)
-            LongPressBubbleEditorHost.open(key, english)
+            LongPressBubbleEditorHost.open(key, scope)
         }
     }
 }
@@ -270,11 +273,12 @@ private fun View.unregisterImeBackCallback(callback: OnBackInvokedCallback) {
 @Composable
 private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors, heightCap: Dp) {
     val context = LocalContext.current
-    val english = request.english
+    val bubbleScope = request.scope as? LongPressBubbleScope.Layout ?: return
+    val english = bubbleScope.english
     val key = request.key
     val fieldRef = remember(request) { arrayOfNulls<BubbleEditorField>(1) }
-    val initialTexts = remember(request) { KeysConfigHelper.longPressBubbleTexts(key, english) }
-    val initialActions = remember(request) { KeysConfigHelper.longPressBubbleActionItems(key, english) }
+    val initialTexts = remember(request) { KeysConfigHelper.longPressBubbleTexts(bubbleScope, key) }
+    val initialActions = remember(request) { KeysConfigHelper.longPressBubbleActionItems(bubbleScope, key) }
     // 打开面板时（或上一次恢复默认/同步之后）的样子：「有没有改过」拿它比。
     var baseline by remember(request) { mutableStateOf(initialTexts.joinToString("\n")) }
     // 输入框里的原文；EditText 自己不是 Compose 状态，改动由 TextWatcher 抄进来。
@@ -311,9 +315,9 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
     }
 
     fun reloadField() {
-        val values = KeysConfigHelper.longPressBubbleTexts(key, english)
+        val values = KeysConfigHelper.longPressBubbleTexts(bubbleScope, key)
         baseline = values.joinToString("\n")
-        actions = KeysConfigHelper.longPressBubbleActionItems(key, english)
+        actions = KeysConfigHelper.longPressBubbleActionItems(bubbleScope, key)
         show(baseline)
     }
 
@@ -361,8 +365,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         busy = true
         scope.launch {
             runCatching { withContext(Dispatchers.IO) {
-                if (everyKey) KeysConfigHelper.resetAllLongPressBubbleTexts(context, english)
-                else KeysConfigHelper.resetLongPressBubbleTexts(context, key, english)
+                if (everyKey) KeysConfigHelper.resetAllLongPressBubbleTexts(context, bubbleScope)
+                else KeysConfigHelper.resetLongPressBubbleTexts(context, bubbleScope, key)
             } }.onSuccess {
                 reloadField()
                 message = if (everyKey) "已恢复所有键的默认候选" else "已恢复这一键的默认候选"
@@ -378,8 +382,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         busy = true
         scope.launch {
             runCatching { withContext(Dispatchers.IO) {
-                if (everyKey) KeysConfigHelper.syncAllLongPressBubbleTexts(context, english, key, values)
-                else KeysConfigHelper.saveLongPressBubbleTextsTo(context, key, english, values)
+                if (everyKey) KeysConfigHelper.syncAllLongPressBubbleTexts(context, bubbleScope, key, values)
+                else KeysConfigHelper.saveLongPressBubbleTextsTo(context, bubbleScope, key, values)
             } }.onSuccess { message = if (everyKey) "已把所有键同步到$target" else "已把这一键同步到$target" }
                 .onFailure { message = "同步失败：${it.message}" }
             busy = false
@@ -392,7 +396,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
         busy = true
         scope.launch {
             runCatching { withContext(Dispatchers.IO) {
-                KeysConfigHelper.saveLongPressBubbleTexts(context, key, english, values, actions)
+                KeysConfigHelper.saveLongPressBubbleTexts(context, bubbleScope, key, values, actions)
             } }.onSuccess { LongPressBubbleEditorHost.close() }
                 .onFailure { message = "保存失败：${it.message}" }
             busy = false
@@ -581,6 +585,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
  */
 @Composable
 private fun T9EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardColors, heightCap: Dp) {
+    if (request.scope != LongPressBubbleScope.T9) return
     val digit = request.t9Digit ?: return
     // 拂动开着、圆盘关着时不显示字母区（见 [LongPressBubbleEditRequest.t9HideLetters]）。
     val hideLetters = request.t9HideLetters

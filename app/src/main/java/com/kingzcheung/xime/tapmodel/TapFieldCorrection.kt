@@ -13,7 +13,8 @@ import kotlin.math.hypot
  *
  * [key] 是按下的那颗键的位置号（见 [TapOffsetData]），[x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0），
  * [rects] 是各键的矩形，按位置号排（键盘根坐标），[field] 是当前这张位移场（可以直接为空），
- * [layoutVersion] 是当前布局的版本号，[band]、[margin] 是腹地半径与领先量（都以键宽为 1），
+ * [layoutVersion] 是当前布局的版本号，[geometrySignature] 是当前几何本身的签名（与 [layoutVersion]
+ * 同源，见 [TapOffsetLearning]），[band]、[margin] 是腹地半径与领先量（都以键宽为 1），
  * [enabled] 是开关。
  *
  * 位置号而不是字母：判定只回答「这一下是哪颗键」，与键帽上印着哪个字母无关；字母到最后一刻才用（见按键侧那张表）。
@@ -25,7 +26,7 @@ import kotlin.math.hypot
  * 依次是：
  * 1. 开关关着、几何里取不到这颗键、几何量不全，都不改；
  * 2. 两根轴的落点偏差都不到 [band]，就还在键心附近的腹地，不改；
- * 3. 场为空、或者场的布局版本与当前不符，不改——这等于退回纯几何，而纯几何不偏不倚就是不改；
+ * 3. 场为空、或者场的布局版本或几何签名与当前不符，不改——这等于退回纯几何，而纯几何不偏不倚就是不改；
  * 4. 落点换算成键盘根坐标；
  * 5. 在这一点上插出修正量；
  * 6. 落点减去修正量，得到「手指本来想按的位置」；
@@ -41,6 +42,7 @@ fun correctTapByField(
     rects: Map<Int, LetterKeyRect>,
     field: TapField?,
     layoutVersion: Int,
+    geometrySignature: String,
     band: Float,
     margin: Float,
     enabled: Boolean,
@@ -62,10 +64,11 @@ fun correctTapByField(
     if (abs(nx) < band && abs(ny) < band) return null
 
     val grid = field ?: return null
-    // 场是按某一版键位量出来的：布局一换，同样的坐标就不再落在同一颗键上，场里的数会把落点
-    // 挪到别处去，改判就会指向一颗看起来毫无关系的键。版本是唯一能判断「这张场还配不配当前布局」
-    // 的依据——场里没有别的信息能说明它是按哪套键位算的。
-    if (grid.layoutVersion != layoutVersion) return null
+    // 场是按某一份几何（某一版键位）量出来的：布局一换，同样的坐标就不再落在同一颗键上，场里的数会把落点
+    // 挪到别处去，改判就会指向一颗看起来毫无关系的键。版本号与几何签名都得对得上：版本号是正常换几何时的
+    // 判据，几何签名是兜底——万一版本号没跟着换（漏触发、被绕过），键位真变了签名也对不上，
+    // 这时照样退回纯几何、不改判。
+    if (grid.layoutVersion != layoutVersion || grid.geometrySignature != geometrySignature) return null
 
     // 落点换算成键盘根坐标：后面跟键心比距离、跟场里查修正量，都得用同一个坐标系。
     val tapX = cur.x + x * cur.width

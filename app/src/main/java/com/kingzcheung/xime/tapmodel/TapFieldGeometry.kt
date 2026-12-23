@@ -34,6 +34,13 @@ class TapFieldGeometry(
     /** 拷一份：量布局的一方之后复用或清空自己那张表，不该把已经存下来的几何改掉。 */
     val rects: Map<Int, LetterKeyRect> = LinkedHashMap(keys)
 
+    /**
+     * 这套几何是哪一套键位的签名：由它自己的 [rects] 用 [tapFieldGeometrySignature] 算出来，
+     * 不接受调用方另传，保证签名与几何里的坐标同源。位移场带着算场时这份几何的签名，
+     * 判定时拿它和当前几何的签名比，对不上就不用那张场（见 [correctTapByField]）。
+     */
+    val geometrySignature: String = tapFieldGeometrySignature(rects)
+
     init {
         // 四条边只要有一项不是有限数，格中心就可能是 NaN；退化的矩形一个格都切不出来。
         require(left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite()) {

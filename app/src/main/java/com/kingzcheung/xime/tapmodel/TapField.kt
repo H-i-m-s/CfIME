@@ -23,6 +23,13 @@ class TapField internal constructor(
      * 会把落点挪到别处去。判定侧每次拿当前布局报上来的版本跟这里比，对不上就不用。
      */
     val layoutVersion: Int,
+    /**
+     * 这套几何本身的签名（见 [TapFieldGeometry.geometrySignature]），按它算出来的场原样带着。
+     *
+     * 与 [layoutVersion] 一样只回答「这张场还配不配当前键位」，不参与任何计算；不同的是它直接来自
+     * 几何里的各键矩形，即使版本号因漏换、被绕过而相同，键位真变了也照样对不上，判定退回不改判。
+     */
+    val geometrySignature: String,
     /** 键盘区左上角的横坐标（dp，键盘根坐标）。 */
     val left: Float,
     /** 键盘区左上角的纵坐标（dp，键盘根坐标）。 */

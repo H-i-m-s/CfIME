@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 键盘量出指纹与几何就叫 [use] 换一套数据，按键上判定读 [fix]，出字后记落点写 [record]，键盘收起时 [save]。
  *
  * 判定读的是 [TapOffsetModel.fieldSnapshot]——场与偏移成对的那一份，按场判定（[correctTapByField]）
- * 自己会看开关、看腹地、看布局版本，没有几何、版本不符时返回「不改判」，这一层不再重判一遍。
+ * 自己会看开关、看腹地、看布局版本与几何签名，没有几何、版本或签名不符时返回「不改判」，这一层不再重判一遍。
  *
  * 结算必须边打边做：缓冲只有几百条，只在键盘收起时结算会把一两秒之前的样本丢掉一大半。所以 [record]
  * 记完顺手比一下积压量，过了阈值就让后台线跑一次 [TapOffsetModel.flush]。
@@ -40,9 +40,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * 模型自己的 `fingerprint`；两者不等就一律不判（换键盘、还没装好、开关刚关掉都走这条路），宁可少判一次，
  * 也不拿上一套键盘的偏移去改这套键盘的字。
  *
- * 第二个「对不上」是布局版本：[layoutVersion] 是这套键盘此刻的几何版本（主线程随几何写进来），场里带的是
- * 它算出来时用那套几何的版本（后台线光栅化时从几何原样带进快照）。几何一变、场还没按新几何重算的那一小段，
- * 两者不等，判定自己就不改。
+ * 第二个「对不上」是布局版本与几何签名：[layoutVersion] 与 [layoutGeometrySignature] 是这套键盘此刻的
+ * 几何版本与签名（主线程随几何写进来，两处取自同一份几何），场里带的是它算出来时用那套几何的版本与签名
+ * （后台线光栅化时从几何原样带进快照）。几何一变、场还没按新几何重算的那一小段，两者不等，判定自己就不改；
+ * 即使版本号因漏换、被绕过而相同，签名也能拦住拿旧几何的场去判新键位。
  *
  * 面板（设置里的「查看学习情况」）看的是 [panel]：模型刚发布的场快照（偏移、场、每颗键的样本数、几个计数、
  * 幂次）。结算、装载、清除、改幂次之后各自在后台线上换一份新的；面板不需要锁，也不去碰只在结算线程上
@@ -89,6 +90,14 @@ internal object TapOffsetLearning {
      */
     @Volatile
     private var layoutVersion = TapFieldSnapshot.NO_LAYOUT
+
+    /**
+     * 与 [layoutVersion] 同一次写入的几何签名（见 [TapFieldGeometry.geometrySignature]），没有几何时是空串
+     * （几何只要有键，签名就不会是空串，所以空串就是「没有几何」）。判定把它和 [layoutVersion] 一起交给
+     * [correctTapByField] 比，两处都从同一份 geometry 取，版本属于哪份几何、签名就属于哪份。
+     */
+    @Volatile
+    private var layoutGeometrySignature: String = ""
 
     /**
      * 这套键盘有几个位置（26 / 14 / 17，见 tapFieldSlots）。主线程在 [use] 里随指纹一起写进来，
@@ -211,12 +220,14 @@ internal object TapOffsetLearning {
         this.letterPositions = letterPositions
         layoutSlots = slots
         val version = geometry?.layoutVersion ?: TapFieldSnapshot.NO_LAYOUT
+        val geometrySignature = geometry?.geometrySignature ?: ""
         val switched = fingerprint != requested
         if (!switched && version == layoutVersion) return
         // 换了一套键盘：短历史与「待对上」属于上一套，一起清掉——否则「删掉重打」会拿上一套的落点给这一套记样本。
         if (switched) clearHistory()
-        // 判定立刻按新布局那一版走：场还没按这版重算之前两边版本对不上，判定自己就不改。
+        // 判定立刻按新布局那一版走：场还没按这版重算之前两边版本与签名对不上，判定自己就不改。
         layoutVersion = version
+        layoutGeometrySignature = geometrySignature
         requested = fingerprint
         if (switched) {
             io.execute {
@@ -265,6 +276,7 @@ internal object TapOffsetLearning {
             rects = rects,
             field = judged.field,
             layoutVersion = layoutVersion,
+            geometrySignature = layoutGeometrySignature,
             band = judged.offsets.band,
             margin = judged.offsets.margin,
             enabled = true,

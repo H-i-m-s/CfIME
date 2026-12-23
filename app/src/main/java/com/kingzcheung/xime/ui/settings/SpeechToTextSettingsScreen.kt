@@ -339,6 +339,7 @@ private fun TranscribeRouteSettingsSection() {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(SettingsPreferences.getTranscribeRouteMode(context)) }
     var cloudProviderId by remember { mutableStateOf(SettingsPreferences.getTranscribeCloudProviderId(context)) }
+    var cloudRefine by remember { mutableStateOf(SettingsPreferences.isTranscribeCloudRefine(context)) }
     val providers = SpeechRouteResolver.onlineProviders(context)
     val resolved = SpeechRouteResolver.resolveTranscribe(context, mode, cloudProviderId)
     val statusText = when (val route = resolved.route) {
@@ -404,6 +405,30 @@ private fun TranscribeRouteSettingsSection() {
                             },
                         )
                     }
+                }
+            }
+            if (mode != TranscribeRouteMode.LOCAL) {
+                Column(Modifier.fillMaxWidth().testTag("transcribe-cloud-refine")) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "云端初稿再用本机精修",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = cloudRefine,
+                            onCheckedChange = {
+                                cloudRefine = it
+                                SettingsPreferences.setTranscribeCloudRefine(context, it)
+                            },
+                        )
+                    }
+                    Text(
+                        text = "已下载 Qwen3-ASR 0.6B 时，云端识别完再用本机大模型改一遍错字；关闭则只用云端结果",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             Text(

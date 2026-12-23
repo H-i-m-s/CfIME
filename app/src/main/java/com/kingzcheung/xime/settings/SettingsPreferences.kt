@@ -184,6 +184,7 @@ object SettingsPreferences {
     const val KEY_STT_OTHER_AUDIO = "stt_other_audio"
     const val KEY_TRANSCRIBE_ROUTE_MODE = "transcribe_route_mode"
     const val KEY_TRANSCRIBE_CLOUD_PROVIDER_ID = "transcribe_cloud_provider_id"
+    const val KEY_TRANSCRIBE_CLOUD_REFINE = "transcribe_cloud_refine"
     private const val KEY_STT_MUSIC_MUTED_BY_VOICE = "stt_music_muted_by_voice"
     private const val KEY_STT_MUSIC_VOLUME_BEFORE_VOICE = "stt_music_volume_before_voice"
     
@@ -1553,6 +1554,14 @@ object SettingsPreferences {
 
     fun setTranscribeCloudProviderId(context: Context, id: String) {
         getPrefs(context).edit().putString(KEY_TRANSCRIBE_CLOUD_PROVIDER_ID, id).apply()
+    }
+
+    /** 云端初稿再用本机精修：云端识别完再调用本机 Qwen3-ASR 0.6B 精修一遍。默认关闭。 */
+    fun isTranscribeCloudRefine(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_TRANSCRIBE_CLOUD_REFINE, false)
+
+    fun setTranscribeCloudRefine(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_TRANSCRIBE_CLOUD_REFINE, enabled).apply()
     }
 
     /** 混合语音（#919）：本地识别定稿后是否调用在线模型做受限文本校正。默认关闭。 */

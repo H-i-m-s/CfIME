@@ -58,6 +58,8 @@ data class TranscribeTask(
     val allowLocalFallback: Boolean = false,
     /** 云端中途回退本地时记原供应商名。 */
     val fallbackFrom: String = "",
+    /** 云端初稿落盘后是否再调用本机 Qwen3-ASR 精修；旧任务缺字段按否处理。 */
+    val cloudRefine: Boolean = false,
 ) {
     val fullText: String
         get() = segments.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -317,6 +319,7 @@ object TranscribeStore {
         put("providerLabel", t.providerLabel)
         put("allowLocalFallback", t.allowLocalFallback)
         put("fallbackFrom", t.fallbackFrom)
+        put("cloudRefine", t.cloudRefine)
         val arr = JSONArray()
         t.segments.forEach { s ->
             arr.put(
@@ -371,6 +374,7 @@ object TranscribeStore {
             providerLabel = o.optString("providerLabel", ""),
             allowLocalFallback = o.optBoolean("allowLocalFallback", false),
             fallbackFrom = o.optString("fallbackFrom", ""),
+            cloudRefine = o.optBoolean("cloudRefine", false),
         )
     }
 }

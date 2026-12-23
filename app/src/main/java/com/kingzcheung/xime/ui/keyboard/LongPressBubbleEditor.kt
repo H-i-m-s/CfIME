@@ -100,11 +100,11 @@ import kotlin.math.roundToInt
  * 返回键 / ×：× 直接关（不写盘）；返回在没改过时直接关，改过时先问「保存 / 不保存 / 继续编辑」。
  */
 
-/** 要编辑哪一键的哪一套；[scope] 在打开面板时固定（九键是 [LongPressBubbleScope.T9]，26 键是布局+中英文槽位），之后不再跟着当前键盘变。 */
+/** 要编辑哪一键的哪一套；[scope] 在打开面板时固定（九键是 [LongPressBubbleScope.T9]，字母布局是布局+中英文槽位），之后不再跟着当前键盘变。 */
 internal data class LongPressBubbleEditRequest(
     val key: String,
     val scope: LongPressBubbleScope,
-    /** 九键：要编辑的数字键（"2".."9"）和它的内置字母；null = 26 键字母键那一套。 */
+    /** 九键：要编辑的数字键（"2".."9"）和它的内置字母；null = 非九键字母布局那一套。 */
     val t9Digit: String? = null,
     val t9BuiltinLetters: List<String> = emptyList(),
     /** 九键 + 拂动 + 圆盘关着时不显示字母区（字母走四向拂动，气泡里只放自定义字符）。 */
@@ -146,7 +146,8 @@ internal object LongPressBubbleEditorHost {
 }
 
 /**
- * 长按气泡最右那格「编辑」那个动作：26 键字母键（含合并键 we）用当前键盘对应的布局+中英文作用域；
+ * 长按气泡最右那格「编辑」那个动作：26 键、14 键、自定义合并键布局的字母键都用当前键盘对应的布局+中英文作用域，
+ * 传入的是原合并键（14 键 qw、自建 we，拆开时的单字母已由调用方映射回原键）；
  * 九键（[t9] = true）是数字键 "2".."9"，只存一套。
  * 气泡只有「长按气泡」模式才有候选，按键那边（[KeyButton]）也只在有候选时才接。
  */
@@ -164,7 +165,6 @@ internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Bool
             }
         }
     }
-    if (LocalFourteenKeyLayout.current) return null
     if (key.isEmpty() || !key.all { it in 'a'..'z' }) return null
     val scope = KeysConfigHelper.currentLongPressScope(english)
     return remember(key, english, actions, scope) {

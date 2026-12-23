@@ -171,6 +171,26 @@ class LongPressBubbleSymbolsTest {
         assertEquals(assetU, KeysConfigHelper.longPressBubbleTexts(qwertyZh, "u"))
     }
 
+    @Test fun `fourteen merged key saves and reloads under its original group`() {
+        KeysConfigHelper.saveLongPressBubbleTexts(app, fourteenZh, "qw", listOf("七", "秋"))
+        KeysConfigHelper.saveLongPressBubbleTexts(app, fourteenZh, "l", listOf("十四"))
+        assertEquals(listOf("七", "秋"), KeysConfigHelper.longPressBubbleTexts(fourteenZh, "qw"))
+        assertEquals(listOf("十四"), KeysConfigHelper.longPressBubbleTexts(fourteenZh, "l"))
+        // 拆开后的单字母不另存记录，也不串到 26 键。
+        assertNull(LongPressBubbleSymbols.load(app, fourteenZh)["q"])
+        assertNull(LongPressBubbleSymbols.load(app, fourteenZh)["w"])
+        assertNull(LongPressBubbleSymbols.load(app, qwertyZh)["qw"])
+
+        KeysConfigHelper.setActiveKeyboardSchema("pinyin_14jian")
+        assertEquals(listOf("七", "秋"), KeysConfigHelper.getKeyGesture("qw", false)!!.longPress!!.values.map { it.label })
+        assertEquals(listOf("十四"), KeysConfigHelper.getKeyGesture("l", false)!!.longPress!!.values.map { it.label })
+
+        KeysConfigHelper.resetLongPressBubbleTexts(app, fourteenZh, "qw")
+        assertNull(LongPressBubbleSymbols.load(app, fourteenZh)["qw"])
+        assertTrue(KeysConfigHelper.longPressBubbleTexts(fourteenZh, "qw").isNotEmpty())
+        KeysConfigHelper.setActiveKeyboardSchema("rime_ice")
+    }
+
     @Test fun `merging keeps action items and drops the ones deleted in the panel`() {
         // 这一键除了 commit 还有动作项：编辑面板只列出来，保存时按原顺序写回。
         fun config() = mapOf("u" to KeyGestureConfig(longPress = LongPressConfig("bubble", listOf(

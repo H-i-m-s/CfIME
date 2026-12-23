@@ -3896,6 +3896,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 单次退格处理（service.keyProcessingDispatcher 上执行）。 */
     internal suspend fun processDeleteKey(hold: com.kingzcheung.xime.keyboard.RepeatInput?) {
         val owner = service.uiState.value.inputSessionId
+        // 长按气泡编辑面板：九键等删除经控制器兜底转到这里时，必须删面板输入框，不能落宿主或别的框。
+        // 仍在组字的删除由前面的引擎/九键路径先消费，走到这里说明已经没有未完成编码。
+        val panelTarget = LongPressBubbleEditTextHolder.panelTarget()
+        if (panelTarget != null && service.uiState.value.inputTarget == InputTarget.LongPressBubble) {
+            withEditor {
+                if (LongPressBubbleEditTextHolder.isCurrent(panelTarget)) panelTarget.field?.deleteAtCursor()
+            }
+            return
+        }
         // 退格照常删掉自动补的空格；之后再打标点、空格不再按自动空格处理。
         englishAutoSpace.disarm()
         // 快捷发送表单显示：退格按焦点路由到表单内 EditText（与单击退格同一路径），不进入 Rime

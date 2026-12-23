@@ -3272,7 +3272,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             })
 
         // 长按气泡最右那格「编辑」打开的面板：同样是键盘窗口里的浮层，浮在键盘上方。
-        LongPressBubbleEditor(candidateState)
+        LongPressBubbleEditor(candidateState, state.inputProfile)
 
         // 候选栏与展开页共用：展开页从同一版本中实际显示的候选之后接着排。
         // 四个状态的声明跟着句内编辑那一包提到了外层（见 [SentenceEditState]），这里只剩把它们归零的副作用。

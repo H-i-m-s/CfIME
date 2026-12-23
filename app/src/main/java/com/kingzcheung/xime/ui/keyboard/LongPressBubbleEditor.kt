@@ -70,6 +70,8 @@ import android.window.OnBackInvokedDispatcher
 import com.kingzcheung.xime.platform.AndroidPlatform
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.LongPressBubbleEditTextHolder
+import com.kingzcheung.xime.service.shownPreedit
+import com.kingzcheung.xime.settings.InputProfile
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressBubbleScope
 import com.kingzcheung.xime.settings.LongPressBubbleSymbols
@@ -180,14 +182,14 @@ internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Bool
 private class PendingConfirm(val prompt: String, val run: () -> Unit)
 
 @Composable
-internal fun LongPressBubbleEditor(candidateState: State<CandidateState>) {
+internal fun LongPressBubbleEditor(candidateState: State<CandidateState>, profile: InputProfile) {
     // 键盘窗口关了就把面板收了，下次打开不会凭空又浮出来。
     DisposableEffect(Unit) { onDispose { LongPressBubbleEditorHost.close() } }
     val request = LongPressBubbleEditorHost.request ?: return
     val card = keyboardCardColors()
     // 正在组字的拼音只临时画在当前编辑框光标处；选词或取消后随状态一起收掉，不算正文。
     val composingPreview = candidateState.value.let { state ->
-        if (state.isComposing || state.inputText.isNotEmpty()) state.preeditText.ifEmpty { state.inputText } else ""
+        if (state.isComposing || state.inputText.isNotEmpty()) state.shownPreedit(profile).ifEmpty { state.inputText } else ""
     }
     SideEffect {
         (LongPressBubbleEditTextHolder.editText as? BubbleEditorField)?.showComposingPreview(composingPreview)

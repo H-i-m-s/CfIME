@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,6 +30,35 @@ import kotlinx.coroutines.delay
 
 /** 打开键盘后提示显示多久。 */
 private const val NOTICE_MS = 5_000L
+
+/**
+ * 把整句模型未装好的提示算出来交给外面（顶部提示条统一出口）：和 [KeyboardSentenceModelNoticeLayer] 同一套判断——
+ * 每次打开键盘叫一次重试、只显示前 [NOTICE_MS] 毫秒、有候选/联想/在组字时不算。结果写进 [out]，空为不显示。
+ * 单独一个组合函数：候选状态每次按键都变，只在这里重组，不带重键盘那一大块。
+ */
+@Composable
+internal fun KeyboardSentenceModelNoticeProbe(
+    candidateState: State<CandidateState>,
+    inputSessionId: Long,
+    allowed: Boolean,
+    keyboardContext: android.content.Context,
+    out: androidx.compose.runtime.MutableState<String?>,
+) {
+    var fresh by remember { mutableStateOf(false) }
+    LaunchedEffect(inputSessionId) {
+        SentenceModelGuarantee.wakeUp(keyboardContext)
+        fresh = true
+        delay(NOTICE_MS)
+        fresh = false
+    }
+    val status by SentenceModelGuarantee.status.collectAsState()
+    val notice = SentenceModelGuarantee.noticeText(status)
+    val rowInUse = candidateState.value.let { it.isComposing || it.inputText.isNotEmpty() ||
+        it.candidates.isNotEmpty() || it.associationCandidates.isNotEmpty() }
+    val text = notice?.takeIf { allowed && fresh && !rowInUse }
+    SideEffect { if (out.value != text) out.value = text }
+    DisposableEffect(Unit) { onDispose { if (out.value != null) out.value = null } }
+}
 
 /**
  * 轻量版整句模型还没装好时，键盘顶上一行提示（12-14 他：轻量版必定装上整句模型，没下完之前键盘上要明显看得到）。

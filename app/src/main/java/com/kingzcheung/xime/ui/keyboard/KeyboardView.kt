@@ -1431,6 +1431,12 @@ fun KeyboardView(
     onFloatingLockPositioned: ((android.graphics.Rect?) -> Unit)? = null,
     /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp，Cj KeyboardView 253–254）；固定模式下已算进窗口高度，不进避让与触摸区。 */
     topOverhangDp: Int = 0,
+    /** 屏幕键盘的临时提示要画在卡片上沿之外那条带里（不占候选栏）；Service 据此临时加高顶部探出带。 */
+    onTopNoticeBandNeeded: (Boolean) -> Unit = {},
+    /** 提示条本体在窗口里的矩形：显示期间并进输入法可点区，消失传 null。 */
+    onTopNoticeBounds: (android.graphics.Rect?) -> Unit = {},
+    /** 当前模式能不能在卡片上沿之外留出提示带（Service 按自己那组模式条件算，与窗口加高同一判断）。 */
+    topNoticeOverhangAllowed: Boolean = false,
     /** IME 窗口在屏期间；悬浮语音小键盘的拖杆闲置自动隐藏据此判定（Cj KeyboardView 249）。 */
     windowShown: Boolean = true,
 ) {
@@ -1597,6 +1603,30 @@ fun KeyboardView(
     // 调节态不再读取 window 坐标，也不再依赖 onGloballyPositioned 回灌。
     // 预览矩形直接使用 KeyboardView 根容器的本地坐标；真实卡片、边框、命中共用这一份 Rect。
     val resizeActive = resizeOverlay != null
+    // 屏幕键盘的临时提示（忘记撤销、语音出错、整句模型未装好）统一走同一个出口，画在卡片上沿之外那条带里，
+    // 候选栏不再被盖住；带的高度由 Service 按需要临时加上。
+    val sentenceModelNoticeState = remember { mutableStateOf<String?>(null) }
+    val topNotice = resolveKeyboardTopNotice(
+        voiceNotice = state.voiceNotice,
+        forgetUndoMessage = state.forgetUndoMessage,
+        sentenceModelNotice = sentenceModelNoticeState.value,
+        canUndoForget = com.kingzcheung.xime.service.CandidateForgetUndo.canUndo.value,
+        onUndoForget = callbacks.onUndoForget,
+        onDismissForgetUndo = callbacks.onDismissForgetUndo,
+        onDismissVoiceNotice = callbacks.onDismissVoiceNotice,
+        onSentenceModelClick = {
+            keyboardContext.startActivity(com.kingzcheung.xime.service.settingsActivityIntent(
+                keyboardContext, com.kingzcheung.xime.ui.settings.SettingsRoutes.ModelLocal))
+        },
+    )
+    val topNoticeBandAllowed = topNoticeOverhangAllowed && !state.handwritingExpanded && !resizeActive &&
+        !inSettingsPreview && !state.isFloatingVoicePad
+    val wantTopNoticeBand = topNotice != null && topNoticeBandAllowed
+    val reportTopNoticeBand by rememberUpdatedState(onTopNoticeBandNeeded)
+    SideEffect { reportTopNoticeBand(wantTopNoticeBand) }
+    DisposableEffect(Unit) { onDispose { reportTopNoticeBand(false) } }
+    // 带还没长出来（Service 下一帧才加高）时先不画，旧覆盖层已让位，最多空一帧。
+    val showTopNoticeInBand = wantTopNoticeBand && topOverhangDp >= KEYBOARD_TOP_NOTICE_BAND_DP
     val opacityEditingState = remember(resizeActive) { mutableStateOf(false) }
     val resizeControlDensity = LocalDensity.current
     val storedInputPreferences = rememberKeyboardInputPreferences(state.isDarkTheme)
@@ -1845,6 +1875,7 @@ fun KeyboardView(
         inlineEditingEnabled = inlineEditingEnabled,
         spaceVoiceLock = spaceVoiceLock,
         topOverhangDp = topOverhangDp,
+        topNoticeBandAllowed = topNoticeBandAllowed,
         toolbarActionInvoker = toolbarActionInvoker,
     )
     // 调节态的坐标宿主。Service 在“悬浮 + 调节”时把这一层扩成整个可用 IME 区域；
@@ -2042,6 +2073,14 @@ fun KeyboardView(
             },
         )
     } else {
+    // 整句模型未装好的提示在外面算（单独的组合函数，候选状态变了只重组它），算出来的字给顶部提示条统一出口。
+    KeyboardSentenceModelNoticeProbe(
+        candidateState = candidateState,
+        inputSessionId = state.inputSessionId,
+        allowed = !previewLetterLayout && onPreviewArrangePositioned == null && !state.isVoiceMode,
+        keyboardContext = keyboardContext,
+        out = sentenceModelNoticeState,
+    )
     FloatingKeyboardContainer(
         isFloatingMode = state.isFloatingMode,
         opacity = keyboardLayerOpacity,
@@ -2133,15 +2172,25 @@ fun KeyboardView(
                     clipTopBandOnly = true,
                 )
             },
-        frontOverhangOverlay = if (frontOverhangStickers.isEmpty()) null else
+        frontOverhangOverlay = if (frontOverhangStickers.isEmpty() && !showTopNoticeInBand) null else
             { cardW, cardH, overhangPx ->
-                StudioStickerLayer(
+                if (frontOverhangStickers.isNotEmpty()) StudioStickerLayer(
                     stickers = frontOverhangStickers,
                     cardWidthPx = cardW,
                     cardHeightPx = cardH,
                     topOverhangPx = overhangPx,
                     clipTopBandOnly = false,
                 )
+                if (showTopNoticeInBand) topNotice?.let { notice ->
+                    KeyboardTopNoticeOverlay(
+                        notice = notice,
+                        keyTextColor = keyTextColor,
+                        keyboardBgColor = keyboardBgColor,
+                        cardWidthPx = cardW,
+                        overhangPx = overhangPx,
+                        onBounds = onTopNoticeBounds,
+                    )
+                }
             },
     ) {
         scene.KeyboardViewSceneContent(renderedBottomPaddingDp = renderedBottomPaddingDp)
@@ -2251,6 +2300,8 @@ private class KeyboardViewScene(
     val spaceVoiceLock: SpaceVoiceLockState,
     /** 为上边沿超界贴纸在卡片顶部预留的透明高度（dp），贴纸层按它算超界带。 */
     val topOverhangDp: Int,
+    /** 顶部提示改画在卡片上沿之外那条带里：场景里那几条旧的覆盖层都要让位，不再盖候选栏。 */
+    val topNoticeBandAllowed: Boolean,
     /** 场景里算出的 toolbar / 插件按钮动作执行器，供数字行绑定调用。 */
     val toolbarActionInvoker: Array<((String) -> Unit)?>,
 ) {
@@ -4420,22 +4471,26 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardSceneNoticeLayer
     )
 
     state.voiceNotice?.let { notice ->
-        KeyboardVoiceNoticeLayer(notice, keyTextColor, keyboardBgColor, callbacks.onDismissVoiceNotice)
+        if (!scene.topNoticeBandAllowed) {
+            KeyboardVoiceNoticeLayer(notice, keyTextColor, keyboardBgColor, callbacks.onDismissVoiceNotice)
+        }
     }
 
-    // 长按删除候选后的「已忘记… 撤销」一行；和语音提示同一个位置，上面的提示在时它不盖上去。
-    state.forgetUndoMessage?.let { message ->
-        KeyboardForgetUndoLayer(
-            message,
-            keyTextColor,
-            keyboardBgColor,
-            callbacks.onUndoForget.takeIf { com.kingzcheung.xime.service.CandidateForgetUndo.canUndo.value },
-            callbacks.onDismissForgetUndo,
-        )
+    if (!scene.topNoticeBandAllowed) {
+        // 长按删除候选后的「已忘记… 撤销」一行；改画到卡片上沿之外以后这里不再出。
+        state.forgetUndoMessage?.let { message ->
+            KeyboardForgetUndoLayer(
+                message,
+                keyTextColor,
+                keyboardBgColor,
+                callbacks.onUndoForget.takeIf { com.kingzcheung.xime.service.CandidateForgetUndo.canUndo.value },
+                callbacks.onDismissForgetUndo,
+            )
+        }
     }
     // 轻量版整句模型没装好：不打字时键盘顶上一行进度（12-14 他）。同上，单独一个函数。
     KeyboardSentenceModelNoticeLayer(candidateState, state.inputSessionId,
-        !previewLetterLayout && onPreviewArrangePositioned == null && !state.isVoiceMode &&
+        !scene.topNoticeBandAllowed && !previewLetterLayout && onPreviewArrangePositioned == null && !state.isVoiceMode &&
             state.voiceNotice == null && state.forgetUndoMessage == null,
         keyTextColor, keyboardBgColor, keyboardContext)
 

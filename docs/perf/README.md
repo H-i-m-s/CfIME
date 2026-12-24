@@ -26,6 +26,11 @@
 | `faults.py` | 读缺页与按住时长，用来判断是否卡在内存换页上 |
 | `engine_by_length.py` | 按输入串长分组看引擎耗时，用来分辨「固定开销」与「整串重算」 |
 | `hold_sweep.py` | 几档按住时长的日志并排比，看预输入在不同节奏下的收益 |
+| `compare_ime.py` | 在同一台设备上按 word / long / first 三个场景对比 CF 与 CJ，monkey 注入并抓探针日志 |
+| `compare_analyze.py` | 解析对比原始日志，写逐键样本与统计 |
+| `compare_report.py` | 把对比统计写成 Markdown 表格 |
+
+CF 与 CJ 的端到端对比数据与本轮结论见 [cf-vs-cj-20261224.md](cf-vs-cj-20261224.md)，那篇文末写了复测命令。
 
 最短的一次测量，从零开始共用六步：
 
@@ -60,7 +65,7 @@ adb shell setprop log.tag.CyIMELatency INFO
 仓库里只留结论：表格、口径、结论成立的条件。要复现就按上表重跑，坐标由截图现量。
 
 `tools/perf/taps.json` 是 1440×3200、600dpi 那台机器上 26 键中文布局的坐标，`taps14.json` 是同机 14 键的，
-留着让脚本开箱能跑。换机型或换布局要重量，量完覆盖对应的那份。
+`taps_cj.json` 是同机 CJ 26 键的；留着让脚本开箱能跑。换机型或换布局要重量，量完覆盖对应的那份。
 
 ## 相关但不在这
 

@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import com.kingzcheung.xime.settings.DoublePinyinScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -276,5 +277,82 @@ class PinyinEditBufferTest {
         assertEquals(2 to "明天", resolveMergedPreeditPrefix("明天qu", 2, "明天"))
         assertEquals(0 to "", resolveMergedPreeditPrefix("ming tian qu", 4, "明天去"))
         assertEquals(0 to "", resolveMergedPreeditPrefix("ming tian", 0, ""))
+    }
+
+    /** 双拼打开「显示全拼」时读音是全拼，编辑缓冲是双拼键：按方案键位对回键，自动分割才能画成空格。 */
+    @Test fun doublePinyinFullReadingMapsBackToKeyBreaks() {
+        for (scheme in listOf(DoublePinyinScheme.FLYPY, DoublePinyinScheme.ZIRANMA)) {
+            val shuang = scheme.code("shuang")!!
+            val pin = scheme.code("pin")!!
+            val keys = shuang + pin
+            assertEquals("$shuang $pin", doublePinyinKeyReading(keys, "shuang pin", scheme))
+            val breaks = doublePinyinKeyReading(keys, "shuang pin", scheme)
+                ?.let { automaticEditBreaks(keys, it) { a, b -> a == b } }
+            assertEquals(listOf(2), breaks)
+            assertEquals("$shuang $pin", PreeditEditorText(keys, breaks!!).text)
+        }
+    }
+
+    /** 开关关闭时读音本身就是双拼键（空格隔开），照样按两个键一字算断点。 */
+    @Test fun doublePinyinKeyReadingAlreadyInKeysAlsoBreaks() {
+        for (scheme in listOf(DoublePinyinScheme.FLYPY, DoublePinyinScheme.ZIRANMA)) {
+            val shuang = scheme.code("shuang")!!
+            val pin = scheme.code("pin")!!
+            val keys = shuang + pin
+            val reading = "$shuang $pin"
+            val keyReading = doublePinyinKeyReading(keys, reading, scheme)
+            assertEquals(reading, keyReading)
+            assertEquals(listOf(2), automaticEditBreaks(keys, keyReading!!) { a, b -> a == b })
+        }
+    }
+
+    /** 手动分词号占着的边界不算自动分割；没占的边界照旧。 */
+    @Test fun doublePinyinManualSeparatorIsNotAnAutomaticBreak() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val keys = flypy.code("shuang")!! + flypy.code("pin")!!
+        val manual = keys.take(2) + "'" + keys.drop(2)
+        val keyReading = doublePinyinKeyReading(manual, "shuang pin", flypy)
+        assertEquals("${keys.take(2)} ${keys.drop(2)}", keyReading)
+        assertEquals(emptyList<Int>(), automaticEditBreaks(manual, keyReading!!) { a, b -> a == b })
+    }
+
+    /** 光标后原样回显的键串和只打了一半音节的残段：按剩余键原样消费，前面的分界照样算。 */
+    @Test fun doublePinyinEchoTailAndHalfSyllableConsumeTheRemainingKeys() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val shuang = flypy.code("shuang")!!
+        val pin = flypy.code("pin")!!
+        val keys = shuang + pin
+        assertEquals("$shuang $pin", doublePinyinKeyReading(keys, "shuang $pin", flypy))
+        val echoed = doublePinyinKeyReading(keys, "shuang $pin", flypy)
+            ?.let { automaticEditBreaks(keys, it) { a, b -> a == b } }
+        assertEquals(listOf(2), echoed)
+        val halfKey = keys.dropLast(1)
+        val half = doublePinyinKeyReading(halfKey, "shuang ${pin.take(1)}", flypy)
+        assertEquals("$shuang ${pin.take(1)}", half)
+        assertEquals(listOf(2), automaticEditBreaks(halfKey, half!!) { a, b -> a == b })
+    }
+
+    /** 孤立的翘舌声母键：读音里展开成 sh/ch/zh 两个字母，缓冲里只占一个键。 */
+    @Test fun doublePinyinIsolatedRetroflexInitialConsumesOneKey() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val pin = flypy.code("pin")!!
+        for ((initial, key) in listOf("sh" to flypy.initials.getValue("sh"), "ch" to flypy.initials.getValue("ch"),
+            "zh" to flypy.initials.getValue("zh"))) {
+            val keys = "$key$pin"
+            assertEquals("$key $pin", doublePinyinKeyReading(keys, "$initial pin", flypy))
+            val keyReading = doublePinyinKeyReading(keys, "$initial pin", flypy)
+            assertEquals(listOf(1), automaticEditBreaks(keys, keyReading!!) { a, b -> a == b })
+        }
+        assertEquals("u", doublePinyinKeyReading("u", "sh", flypy))
+    }
+
+    /** 读音和键对不上、还有键没用完或没有读音时返回 null，不猜。 */
+    @Test fun doublePinyinReadingThatDoesNotMatchKeysReturnsNull() {
+        val flypy = DoublePinyinScheme.FLYPY
+        assertNull(doublePinyinKeyReading("ulpb", "zhong guo", flypy))
+        assertNull(doublePinyinKeyReading("ulpb", "abcdef", flypy))
+        assertNull(doublePinyinKeyReading("ulpbx", "shuang pin", flypy))
+        assertNull(doublePinyinKeyReading("", "shuang pin", flypy))
+        assertNull(doublePinyinKeyReading("ulpb", "", flypy))
     }
 }

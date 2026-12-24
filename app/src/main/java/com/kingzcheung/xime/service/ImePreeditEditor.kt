@@ -392,6 +392,13 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
         val groups = com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(schemaId)?.rows?.flatten()
             ?: if (profile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14) com.kingzcheung.xime.rime.merged14Groups else emptyList()
         fun plain(c: Char) = if (c == 'ü' || c == 'Ü') 'v' else c.lowercaseChar()
+        if (!t9 && profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN && groups.isEmpty()) {
+            val scheme = com.kingzcheung.xime.settings.DoublePinyinSchemes.find(schemaId)
+            val keyReading = scheme?.let { com.kingzcheung.xime.rime.doublePinyinKeyReading(text, reading, it) }
+            if (keyReading != null) return com.kingzcheung.xime.rime.automaticEditBreaks(text, keyReading) {
+                a, b -> plain(a) == plain(b)
+            }
+        }
         return com.kingzcheung.xime.rime.automaticEditBreaks(text, reading) { a, b ->
             when {
                 t9 -> com.kingzcheung.xime.rime.t9KeyOf(plain(a)) == com.kingzcheung.xime.rime.t9KeyOf(plain(b))

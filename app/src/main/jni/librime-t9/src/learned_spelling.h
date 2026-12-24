@@ -26,4 +26,18 @@ inline bool LearnedPhraseYields(bool learned_predictive, double learned_quality_
          SpeltInFull(word_predictive, word_quality_len, length);
 }
 
+// Multi-character pure-initials learned words: one initial key per syllable over the whole input, picked >= 2 times.
+// A #2 floor keeps them visible while a higher weight lets them take #1 by the normal weight comparison.
+constexpr size_t kMinLearnedInitialsLen = 3;
+constexpr double kMinLearnedInitialsEvidence = 2.0;
+
+inline bool IsPureInitialsLearnedWord(bool predictive, size_t syllable_count, double quality_len,
+                                      size_t input_length, double evidence) {
+  return !predictive &&
+         syllable_count >= kMinLearnedInitialsLen &&
+         syllable_count == input_length &&
+         quality_len <= 1e-6 &&
+         evidence + 1e-9 >= kMinLearnedInitialsEvidence;
+}
+
 }  // namespace cyime

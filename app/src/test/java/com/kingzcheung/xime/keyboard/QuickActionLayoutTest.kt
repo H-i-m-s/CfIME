@@ -9,7 +9,7 @@ class QuickActionLayoutTest {
         val toolbar = listOf("schema", "emoji", "ocr", "clipboard")
         val layout = QuickActionLayout.normalize(toolbar, QuickActionLayout.defaultMenu(toolbar))
         assertEquals(toolbar, layout.toolbar)
-        assertEquals(listOf("settings", "float", "sound", "voice_pad", "glass", "day_night", "skin", "incognito", "full_shape", "floating", "one_handed", "traditional", "arrange"), layout.menu.filter { it !in ToolbarButton.LAYOUT_GESTURES.map { g -> g.id } })
+        assertEquals(listOf("settings", "float", "sound", "voice_pad", "glass", "day_night", "skin", "incognito", "full_shape", "floating", "one_handed", "traditional", "keyboard_handwriting", "arrange"), layout.menu.filter { it !in ToolbarButton.LAYOUT_GESTURES.map { g -> g.id } })
         // 字幕是插件的按钮：新装的默认菜单里没有，装了字幕插件才放进去。
         assertTrue("caption" !in QuickActionLayout.defaultMenu(emptyList()))
     }

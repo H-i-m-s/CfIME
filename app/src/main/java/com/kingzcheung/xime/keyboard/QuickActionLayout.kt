@@ -36,7 +36,11 @@ data class QuickActionLayout(val toolbar: List<String>, val menu: List<String>) 
             base.add(base.indexOf(ToolbarButton.FLOATING) + 1, ToolbarButton.ONE_HANDED)
             // 深色模式紧跟玻璃（用户 12-08：免得每次都进设置里找），默认就在菜单第一页。
             base.add(base.indexOf(ToolbarButton.GLASS) + 1, ToolbarButton.DAY_NIGHT)
-            return (base + ToolbarButton.LAYOUT_GESTURES + ToolbarButton.ARRANGE).map { it.id }.filter { it !in toolbar }
+            // 键盘手写紧跟滑行输入（本次起默认放进菜单；不适用的布局里置灰保留）。
+            val gestures = ToolbarButton.LAYOUT_GESTURES.toMutableList().apply {
+                add(indexOf(ToolbarButton.GLIDE) + 1, ToolbarButton.KEYBOARD_HANDWRITING)
+            }
+            return (base + gestures + ToolbarButton.ARRANGE).map { it.id }.filter { it !in toolbar }
         }
 
         /**

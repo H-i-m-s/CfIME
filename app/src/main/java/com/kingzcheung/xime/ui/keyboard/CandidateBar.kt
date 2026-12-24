@@ -1393,7 +1393,9 @@ internal fun ToolbarActionButton(
     modifier: Modifier = Modifier,
 ) {
     val inlineEditor = LocalInlineQuickActionEditor.current
-    val voiceActive = action.active && action.item.id == "voice"
+    // 不可用（当前布局/状态不支持，置灰保留在工具栏）时不高亮、不显示语音就绪绿点。
+    val effectiveActive = action.enabled && action.active
+    val voiceActive = effectiveActive && action.item.id == "voice"
     // 外圈（胶囊底色）固定，内圈只跟随实时音量；峰值按分贝映射，正常说话也能明显撑开。
     val voiceLevel by animateFloatAsState(
         if (voiceActive && voiceState == RecognitionState.LISTENING) microphoneLevel(amplitude) else 0f,
@@ -1404,20 +1406,20 @@ internal fun ToolbarActionButton(
         animationSpec = tween(if (pressed) 0 else 300), label = "toolbar-press")
     // The disc appears only while pressed or on (no resting disc, glass or not). Under glass
     // the active tool is filled solidly with an inverted glyph; voice keeps its pulsing glow.
-    val glassActiveFill = visuals.glassControlBackground?.takeIf { action.active && !voiceActive }?.let { fill ->
+    val glassActiveFill = visuals.glassControlBackground?.takeIf { effectiveActive && !voiceActive }?.let { fill ->
         val surface = fill.copy(alpha = 1f)
         if (textContrast(visuals.accentColor, surface) >= 3f) visuals.accentColor.copy(alpha = 1f) else tint.copy(alpha = 1f)
     }
     // 离线语音模型已在内存、按下就能说：图标稍微变绿，绿色主题改成右上角小圆点（用户 12-07，见 VoiceReadyColors）。
     // 开着时照旧是强调色，不叠这一层。
-    val readyMark = if (action.item.id == "voice" && !action.active && voiceModelReady())
+    val readyMark = if (action.enabled && action.item.id == "voice" && !effectiveActive && voiceModelReady())
         voiceReadyMark(tint, visuals.accentColor) else null
     val iconTint = when {
         glassActiveFill != null -> if (glassActiveFill.luminance() > 0.5f) Color.Black else Color.White
-        action.active -> visuals.accentColor
+        effectiveActive -> visuals.accentColor
         readyMark != null -> readyMark.iconTint
         else -> tint
-    }
+    }.let { if (action.enabled) it else it.copy(alpha = it.alpha * TOOLBAR_DISABLED_ICON_ALPHA) }
     // 大屏参照 Gboard：整格都可点，按下/开启的底色是随格宽向两边拉长的胶囊；窄格仍是圆形。
     val listening = voiceActive && voiceState == RecognitionState.LISTENING
     // 液态玻璃：胶囊露出来时（开启常亮，按下随底色淡出）加按键同款细亮边；听写音量光圈不加。
@@ -1436,7 +1438,7 @@ internal fun ToolbarActionButton(
             // 音量光圈画在不裁切的外层：始终正圆、比图标大，宽格也不会被拉成胶囊。
             .then(if (listening) Modifier.microphoneLevelHalo({ voiceLevel }, visuals.accentColor) else Modifier)
             .semantics {
-                selected = action.active
+                selected = effectiveActive
                 if (voiceActive) stateDescription = if (voiceState == RecognitionState.PROCESSING) "正在转录" else "正在聆听，点击结束"
                 else if (readyMark != null) stateDescription = VOICE_READY_DESCRIPTION
             }
@@ -1459,19 +1461,19 @@ internal fun ToolbarActionButton(
             .size(if (listening) androidx.compose.ui.unit.DpSize(36.dp, 36.dp) else toolbarPillSize(maxWidth))
             .clip(CircleShape)
             .background(if (listening) Color.Transparent else glassActiveFill ?: visuals.glassControlBackground?.let { fill ->
-                if (action.active) androidx.compose.ui.graphics.lerp(fill, visuals.accentColor, 0.18f).copy(alpha = fill.alpha)
+                if (effectiveActive) androidx.compose.ui.graphics.lerp(fill, visuals.accentColor, 0.18f).copy(alpha = fill.alpha)
                 else fill.copy(alpha = fill.alpha * pressAlpha)
-            } ?: if (action.active) visuals.accentColor.copy(alpha = 0.28f)
+            } ?: if (effectiveActive) visuals.accentColor.copy(alpha = 0.28f)
                 else if (visuals.isDarkTheme) Color.White.copy(alpha = 0.25f * pressAlpha)
                 else Color(0xFFE0E0E0).copy(alpha = pressAlpha))
-            .then(if (liquidEdge) Modifier.liquidGlassEdge(CAPSULE_RADIUS) { if (action.active) 1f else pressAlpha }
+            .then(if (liquidEdge) Modifier.liquidGlassEdge(CAPSULE_RADIUS) { if (effectiveActive) 1f else pressAlpha }
                 else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (voiceActive && voiceState == RecognitionState.PROCESSING) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(36.dp), color = visuals.accentColor, strokeWidth = 2.dp)
         }
-        ToolbarButtonIcon(action.item, tint = iconTint, active = action.active,
+        ToolbarButtonIcon(action.item, tint = iconTint, active = effectiveActive,
             modifier = Modifier.size(22.dp * LocalCandidateSizeFactor.current).voiceReadyDot(readyMark?.dot)
                 .then(if (readyMark != null) Modifier.testTag("voice-ready-mark") else Modifier))
     }
@@ -1480,6 +1482,9 @@ internal fun ToolbarActionButton(
 
 /** 胶囊的圆角：比任何胶囊的半高都大，细亮边按半高画成全圆头。 */
 private val CAPSULE_RADIUS = 999.dp
+
+/** 不可用工具栏按钮（当前布局/状态不支持，置灰保留）的图标透明度。 */
+internal const val TOOLBAR_DISABLED_ICON_ALPHA = 0.4f
 
 /** 麦克风峰值（0~1 线性）转成 0~1 的显示音量：-50 dB 以下当静音，-15 dB 以上算满，小声说话也能明显撑开。 */
 internal fun microphoneLevel(peak: Float): Float {

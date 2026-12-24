@@ -121,6 +121,7 @@ fun HandwritingSettingsContent(
                     })
                 // 手写只占“写字”：默认开着「快速上下滑动出角标」，字母键的上下滑和长按照旧按「角标输入方式」走（用户 11-25）。
                 SettingsNote("「快速上下滑动出角标」开着时，字母键的上下滑和长按照旧按「角标输入方式」走，手写只在判定成立后接管；关掉后按上游规则，字母键上下滑归手写，角标临时只长按。")
+                SettingsNote("键盘手写仅在中文拼音/双拼的字母键布局（26 键、14/17 键等）生效；在九键、英文等布局下，菜单中的键盘手写会置灰，不可开启。")
             })
             SettingsSection(title = "手写模型", content = {
                 SettingsItem(Icons.TwoTone.Inventory, "已安装的手写模型",

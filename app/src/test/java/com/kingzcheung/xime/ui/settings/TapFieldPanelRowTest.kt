@@ -85,7 +85,7 @@ class TapFieldPanelRowTest {
     @Test
     fun clearFlowMergedRowCountsEachKeyByLetters() {
         val merged = listOf("qw", "c", "j")
-        assertEquals(4f, merged.sumOf { panelKeySpan(it) }, 0f)
+        assertEquals(4f, merged.fold(0f) { sum, id -> sum + panelKeySpan(id) }, 0f)
         assertEquals(1f, panelRowInset(merged, 6f), 0f)
     }
 }

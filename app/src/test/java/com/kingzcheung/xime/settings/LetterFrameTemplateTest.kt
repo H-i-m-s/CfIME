@@ -182,7 +182,7 @@ class LetterFrameTemplateTest {
         assertEquals(LetterFrameTemplate.HONEYCOMB, typewise.frame)
         assertTrue(typewise.honeycomb)
         assertTrue(typewise.valid())
-        assertTrue(honeycomb.movedLetters().isEmpty())
+        assertTrue(typewise.movedLetters().isEmpty())
 
         assertEquals("standard", CustomKeyboardLayout.fresh().frameId)
         assertEquals("standard", CustomKeyboardLayout.fresh().frame.storageId)

@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.model
 
 import android.content.Context
+import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
 import com.kingzcheung.xime.settings.MarketVersionStore
@@ -151,6 +152,67 @@ object ModelManager {
         return installedModelVersion(dir, model, MarketVersionStore.getModelVersion(context, model.id))
     }
 
+    /**
+     * 仓库 models/<id>/ 里实际下载完整的版本，不看 disabled 与运行目录：整句模型的几档共用一套运行文件，
+     * 未生效档在仓库里照样是下载好的，只是没发布到 rime/（[installedVersionOf] 会把它们当成未安装）。
+     * 其他模型仍按 [installedVersionOf]。
+     */
+    fun storedModelVersion(context: Context, model: ModelInfo): ModelVersion? {
+        if (model.id !in CandidateModelCatalog.NGRAM_TIERS) return installedVersionOf(context, model)
+        val dir = ModelStorage.getModelDir(context, model.id)
+        if (!dir.exists()) return null
+        return installedModelVersion(dir, model, MarketVersionStore.getModelVersion(context, model.id))
+    }
+
+    /**
+     * 整句模型的某一档当前是否正在生效：没被停用，且 rime/t9_ngram.lm 是它仓库那份文件的硬链接；
+     * 不是任何档仓库文件的硬链接时（完整版安装包自带的档、或用户自己拷到 rime/ 的同一档文件），
+     * 按运行文件内容认出是哪一档（[installedModelVersion]）。
+     * 同步函数，要读盘，调用方放到 IO 线程。
+     */
+    fun isNgramActive(context: Context, id: String): Boolean {
+        if (id !in CandidateModelCatalog.NGRAM_TIERS) return false
+        if (CandidateModelAssets.isDisabled(context, id)) return false
+        val runtime = File(context.filesDir, "rime")
+        val variants = CandidateModelCatalog.NGRAM_TIERS.mapNotNull { tier ->
+            getModel(tier)?.let { it to ModelStorage.getModelDir(context, tier) }
+        }
+        activeVariant(runtime, variants)?.let { return it.id == id }
+        // 不是仓库硬链接：拿当前运行文件认出它是哪一档。
+        val model = getModel(id) ?: return false
+        return installedModelVersion(runtime, model, MarketVersionStore.getModelVersion(context, id)) != null
+    }
+
+    /**
+     * 把已下载到仓库的一档整句模型切为当前生效档：只发布运行文件到 rime/（并停用被它换下的那档），
+     * 其他档的仓库下载不动。切换不成（如 rime/ 有用户未确认的同名文件）返回 false，不动任何记录。
+     */
+    suspend fun activateNgramTier(context: Context, id: String): Boolean {
+        if (id !in CandidateModelCatalog.NGRAM_TIERS) return false
+        val model = getModel(id) ?: return false
+        val stored = storedModelVersion(context, model) ?: return false
+        val guard = installGuards.getOrPut(id) { ModelInstallGuard() }
+        val generation = guard.currentGeneration()
+        return downloadLocks.getOrPut(id) { Mutex() }.withLock {
+            try {
+                val activated = guard.applyExisting(generation) {
+                    CandidateModelAssets.installDownloaded(context, model, stored)
+                    MarketVersionStore.setModelVersion(context, id, stored.version)
+                }
+                if (!activated) return@withLock false
+                // 运行文件变了，让键盘立即热加载新模型。
+                RimeEngine.getInstance().reloadT9ModelIfChanged()
+                notifyInstalledModelsChanged()
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                FileLogger.w(TAG, "整句模型 $id 切换失败：${error.message}")
+                false
+            }
+        }
+    }
+
     /** rime/ 里和候选模型 [model] 同名、认不出版本的文件名（见 [CandidateModelAssets.unknownRuntimeFiles]）；其他模型为空。 */
     fun unknownRuntimeFiles(context: Context, model: ModelInfo): List<String> =
         if (model.category == ModelCategory.CANDIDATE) CandidateModelAssets.unknownRuntimeFiles(context, model) else emptyList()
@@ -208,12 +270,20 @@ object ModelManager {
         onProgress: (ModelDownloadState) -> Unit = {}, version: ModelVersion? = null,
         onlyIfDefaultPending: Boolean = false,
         /** 用户在模型页确认替换认不出版本的同名文件（[unknownRuntimeFiles]）；只有模型页传 true。 */
-        replaceUnknown: Boolean = false): kotlinx.coroutines.Deferred<Unit> {
+        replaceUnknown: Boolean = false,
+        /** false：新版只落到仓库 models/<id>/ 并更新版本记录，不发布到 rime/、不切换正在生效的整句档（仅用于未启用整句档的后台更新）。 */
+        activate: Boolean = true): kotlinx.coroutines.Deferred<Unit> {
         val app = context.applicationContext
-        val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}" + if (replaceUnknown) ":replace" else ""
+        // activate 也进合并键：同版本「只更新仓库」与「下好即生效」不能合成同一个请求。
+        val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}" +
+            (if (replaceUnknown) ":replace" else "") + (if (activate) "" else ":store")
         return downloads.start(key) {
-            if (!installFromPackage(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown))
-                performDownload(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown)
+            // activate=false 只更新仓库：从安装包取回必然经 installLocal → installDownloaded 发布到 rime/，
+            // 所以未启用的整句档跳过安装包，直接走只落仓库的下载路径。
+            val fromPackage = (activate || model.id !in CandidateModelCatalog.NGRAM_TIERS) &&
+                installFromPackage(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown)
+            if (!fromPackage)
+                performDownload(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown, activate)
         }
     }
 
@@ -244,8 +314,9 @@ object ModelManager {
 
     suspend fun downloadModel(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit, version: ModelVersion? = null,
-        onlyIfDefaultPending: Boolean = false, replaceUnknown: Boolean = false) {
-        downloadModelInBackground(context, model, onProgress, version, onlyIfDefaultPending, replaceUnknown).await()
+        onlyIfDefaultPending: Boolean = false, replaceUnknown: Boolean = false,
+        activate: Boolean = true) {
+        downloadModelInBackground(context, model, onProgress, version, onlyIfDefaultPending, replaceUnknown, activate).await()
     }
 
     private suspend fun performDownload(
@@ -255,6 +326,7 @@ object ModelManager {
         version: ModelVersion?,
         onlyIfDefaultPending: Boolean,
         replaceUnknown: Boolean = false,
+        activate: Boolean = true,
     ) {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         val generation = guard.currentGeneration()
@@ -284,12 +356,16 @@ object ModelManager {
                     // A previous runtime conflict must not force another large network download.
                     val applied = guard.applyExisting(generation,
                         isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
-                        CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
+                        // activate=false：仓库文件刚确认完整，只补版本记录，不碰 rime/。
+                        if (activate) CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
                         MarketVersionStore.setModelVersion(context, model.id, target.version)
                     }
                     val state = if (applied) ModelDownloadState.Complete else ModelDownloadState.Idle
                     _downloadStates.update { it + (model.id to state) }
-                    if (applied) notifyInstalledModelsChanged()
+                    if (applied) {
+                        if (activate) reloadNgramModel(model)
+                        notifyInstalledModelsChanged()
+                    }
                     onProgress(state)
                     return@withLock
                 }
@@ -307,13 +383,17 @@ object ModelManager {
                     }
                     onProgress(state)
                 }, version, install = { staging, destination ->
-                    guard.install(generation, staging, destination,
+                    val installedNow = guard.install(generation, staging, destination,
                         isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
-                        if (model.category == ModelCategory.CANDIDATE && target != null) {
+                        // activate=false：guard.install 已把新版整体替换到仓库目录，只写版本记录，不发布到 rime/。
+                        if (activate && model.category == ModelCategory.CANDIDATE && target != null) {
                             CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
                         }
                         if (target != null) MarketVersionStore.setModelVersion(context, model.id, target.version)
                     }
+                    // 整句档发布到 rime/ 后立即让键盘热加载新文件；activate=false 只换了仓库，运行位置没变，不重载。
+                    if (installedNow && activate) reloadNgramModel(model)
+                    installedNow
                 })
             } catch (cancelled: CancellationException) {
                 _downloadStates.update { states ->
@@ -329,7 +409,12 @@ object ModelManager {
         }
     }
 
-    /** 只删 models/ 里的下载副本，不碰 rime/ 里正在用的同名文件；用于被另一档替代的模型。 */
+    /** 整句模型换档后让键盘立即热加载新文件；其他模型不动。 */
+    private fun reloadNgramModel(model: ModelInfo) {
+        if (model.id in CandidateModelCatalog.NGRAM_TIERS) RimeEngine.getInstance().reloadT9ModelIfChanged()
+    }
+
+    /** 只删 models/ 里的下载副本，不碰 rime/ 里正在用的同名文件；用于已停用模型的残余清理。 */
     internal fun deleteStoredDownload(context: Context, model: ModelInfo): Boolean {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         return guard.delete {
@@ -350,12 +435,13 @@ object ModelManager {
     }
 
     fun deleteModel(context: Context, model: ModelInfo): Boolean {
-        // 轻量版最后一档整句模型不能删（12-14 他）：哪条路来删都在这里挡住，只能下别的档替换。
+        // 正在使用的整句档、以及轻量版最后一档整句模型不删（12-14 他）：哪条路来删都在这里挡住，要换先切到别的档。
         if (SentenceModelGuarantee.blocksDelete(context, model.id)) {
-            FileLogger.i(TAG, "${model.id} 是手机上唯一的整句模型，不删；要换请下载别的档")
+            FileLogger.i(TAG, "${model.id} 是正在使用或最后一档整句模型，不删；要换请先切到别的档")
             return false
         }
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
+        if (model.id in CandidateModelCatalog.NGRAM_TIERS) return deleteStoredNgramTier(context, model, guard)
         return guard.delete {
             if (model.category == ModelCategory.CANDIDATE && !CandidateModelAssets.removeRuntimeCopy(context, model)) return@delete false
             val dir = if (model.category == ModelCategory.CANDIDATE) ModelStorage.getModelDir(context, model.id)
@@ -369,6 +455,28 @@ object ModelManager {
             }
             if (success) {
                 if (model.category == ModelCategory.ASR) com.kingzcheung.xime.speech.OptimizedEncoder.forget(context, model.id)
+                MarketVersionStore.removeModelVersion(context, model.id)
+                DefaultModelInstaller.markHandled(context, model.id)
+                notifyInstalledModelsChanged()
+                _downloadStates.update { it + (model.id to ModelDownloadState.Idle) }
+            }
+            success
+        }
+    }
+
+    /**
+     * 删一整句档（生效档已被 [SentenceModelGuarantee.blocksDelete] 挡住，到这儿的都是未生效档）：
+     * 只删它自己的仓库目录 models/<id>/，绝不碰 rime/——那里同一套 t9_rerank.vocab、t9_rerank.onnx 正被
+     * 当前生效档用着，删同名文件会误伤它。仓库里没有这一档的完整下载（如只在 rime/ 的内置副本）时
+     * 直接返回 false，不谎报删除成功。
+     */
+    private fun deleteStoredNgramTier(context: Context, model: ModelInfo, guard: ModelInstallGuard): Boolean {
+        val dir = ModelStorage.getModelDir(context, model.id)
+        if (installedModelVersion(dir, model, MarketVersionStore.getModelVersion(context, model.id)) == null) return false
+        return guard.delete {
+            CandidateModelAssets.setDisabled(context, model.id, true)
+            val success = !dir.exists() || dir.deleteRecursively()
+            if (success) {
                 MarketVersionStore.removeModelVersion(context, model.id)
                 DefaultModelInstaller.markHandled(context, model.id)
                 notifyInstalledModelsChanged()

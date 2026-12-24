@@ -17,8 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 语音模型等），连着不计流量的网络（Wi-Fi）时在后台下载新版本，和手动更新走同一套下载、核对和整体替换；
  * 下载或核对失败时原来的模型原样保留，不用先删再下。
  *
- * 不自动更新：没装的模型、整个已停用的模型、用户在模型中心特意装的旧版本，以及自用版的九键词组模型（打包器带的个人模型）。
- * 新模型在下次加载时生效：手写键盘收起再打开；词组模型装好后键盘马上换上（RimeEngine.reloadT9ModelIfChanged）。
+ * 不自动更新：没装的模型、整个已停用的模型（整句档已下载到仓库但未启用除外）、用户在模型中心特意装的旧版本，以及自用版的九键词组模型（打包器带的个人模型）。
+ * 整句模型（[CandidateModelCatalog.NGRAM_TIERS]）的几档可以同时下载在各自仓库里，只要已下载到仓库就会检查并更新；
+ * 更新未启用档只换仓库里的文件、不切当前生效档（activate=false），正在生效的那档照旧发布并热加载。
+ * 新模型在下次加载时生效：手写键盘收起再打开；整句模型发布到运行位置后键盘马上换上（RimeEngine.reloadT9ModelIfChanged）。
  */
 object ModelAutoUpdater {
     private const val TAG = "ModelAutoUpdate"
@@ -163,7 +165,10 @@ object ModelAutoUpdater {
         for (model in ModelManager.getAllModels()) {
             if (!isEnabled(app) || !onUnmeteredNetwork(app)) return
             if (ModelManager.downloadStates.value[model.id] is ModelDownloadState.Downloading) continue
-            val installed = ModelManager.installedVersionOf(app, model)
+            val ngram = model.id in CandidateModelCatalog.NGRAM_TIERS
+            // 整句档看仓库：未生效档也在仓库里，也要检查更新（installedVersionOf 会把未生效档当成未安装）。
+            val installed = if (ngram) ModelManager.storedModelVersion(app, model)
+                else ModelManager.installedVersionOf(app, model)
             val target = pendingUpdate(model, installed, pinnedVersion(app, model.id)) ?: continue
             // 新旧两份要同时放得下，再给手机留点余地；空间不够不算一次尝试。
             val bytes = target.files.sumOf { it.sizeBytes }
@@ -175,8 +180,12 @@ object ModelAutoUpdater {
             if (!attemptAllowed(record, target.version, wallNow)) continue
             prefs.edit().putString(ATTEMPT_PREFIX + model.id, nextAttempt(record, target.version, wallNow)).commit()
             FileLogger.i(TAG, "${model.id}: ${installed?.version} → ${target.version}")
-            ModelManager.downloadModel(app, model, {}, target)
-            if (ModelManager.installedVersionOf(app, model)?.version == target.version) {
+            // 未启用的整句档只换仓库不切生效档；其他模型照旧下好即生效。
+            val activate = !ngram || ModelManager.isNgramActive(app, model.id)
+            ModelManager.downloadModel(app, model, {}, target, activate = activate)
+            val updated = if (ngram) ModelManager.storedModelVersion(app, model)
+                else ModelManager.installedVersionOf(app, model)
+            if (updated?.version == target.version) {
                 prefs.edit().remove(ATTEMPT_PREFIX + model.id).commit()
                 onReplaced(app, model)
                 FileLogger.i(TAG, "${model.id} 已更新到 ${target.version}")

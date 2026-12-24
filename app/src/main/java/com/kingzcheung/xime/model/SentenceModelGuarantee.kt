@@ -23,12 +23,16 @@ import kotlin.coroutines.coroutineContext
  * 轻量版必定装上整句模型（12-14 他：轻量版用户在推荐配置、设置首页点「以后再说」就一直没有整句模型，打字差还骂他；
  * 安装包嫌大，模型不能打进包里）。
  *
- * 规矩：轻量版手机上任何时候都有一档整句模型（[CandidateModelCatalog.NGRAM_TIERS]），没有就自己下小模型：
+ * 规矩：
+ * - 轻量版手机上任何时候都至少有一档整句模型（[CandidateModelCatalog.NGRAM_TIERS]），没有就自己下小模型。
+ *   几档整句模型可以同时下载在各自仓库目录 models/<id>/ 里，但共用一套运行文件 rime/t9_ngram.lm + t9_rerank.*，
+ *   任何时刻只有一档生效（[ModelManager.isNgramActive]）；换档只发布新档的运行文件，不删其他档的仓库下载。
  * - 不等推荐配置、不问、没有「以后再说」；应用进程一起来、打开键盘、联网时都会查一次（[ensure]）。
  * - 移动数据也下：小模型只有二十几 MB，键盘和设置首页上写明在用流量、一共多大（[noticeText]）。
  * - 失败自动重试，越等越久，最长 10 分钟一次（[retryDelayMs]）；断点续传由 ModelDownloader 管（backlog-1214 A10）。
- * - 推荐配置里选了完整或精简、正连着 Wi-Fi：直接下选的那一档；移动数据下先下小的，选的那档照旧等 Wi-Fi，下好自动替换。
- * - 最后一档不能删、不能关（[keepsTier]）：模型管理、模型详情、存储清理、推荐配置都不给删，只能下别的档替换。
+ * - 推荐配置里选了完整或精简、正连着 Wi-Fi：直接下选的那一档；移动数据下先下小的，选的那档照旧等 Wi-Fi，下好自动切成生效档。
+ * - 正在使用的那一档不给删（要先切到别的档）；轻量版只剩这一档时也不给删（[keepsTier]）：
+ *   模型管理、模型详情、存储清理、推荐配置都不给删（[blocksDelete]）。非生效档的删除只清仓库目录，不碰 rime/。
  * - 老用户升级后没有整句模型（以前点过「以后再说」或删过）：同样自动补下。
  *
  * 所有布局一个规矩：九键、14 键、26 键、双拼都读同一个 rime/t9_ngram.lm，不按现在用的布局判断要不要。
@@ -82,27 +86,50 @@ object SentenceModelGuarantee {
     internal fun required(bundledModels: Boolean): Boolean = !bundledModels
 
     /**
-     * 这个模型是不是必须留着的整句模型：轻量版的整句模型几档只有一档能生效（共用 rime/t9_ngram.lm），
-     * 装着的那一档就是最后一档，不给删、不给关；要换只能下别的档，装好自动替换掉它。
+     * 这一档在轻量版是不是必须留的整句档（手机里至少留一档整句模型）：只剩它这一档时不给删；
+     * 还有别的档留在仓里时它可以删（[blocksDelete]）。
      */
     fun keepsTier(id: String): Boolean = keepsTier(required(), id)
     internal fun keepsTier(required: Boolean, id: String): Boolean = required && id in CandidateModelCatalog.NGRAM_TIERS
 
-    /** 删 [id] 会不会让手机上一档整句模型都不剩；会就不删（[ModelManager.deleteModel] 的总闸）。 */
-    fun blocksDelete(context: Context, id: String): Boolean = keepsTier(id) &&
-        ModelManager.isModelDownloaded(context, id) &&
-        CandidateModelCatalog.NGRAM_TIERS.none { it != id && ModelManager.isModelDownloaded(context, it) }
+    /**
+     * 删 [id] 会不会让手机上一个可用的整句模型都没了（[ModelManager.deleteModel] 的总闸）。
+     * 只看整句模型的几档（[CandidateModelCatalog.NGRAM_TIERS]），其他模型一律放行；
+     * 这一档不在仓库也不在生效（含没下载）才放行；正在生效的内置副本（只在 rime/、不在仓库）同样不给删。
+     */
+    fun blocksDelete(context: Context, id: String): Boolean {
+        if (id !in CandidateModelCatalog.NGRAM_TIERS) return false
+        val stored = CandidateModelCatalog.NGRAM_TIERS.associateWith { tier ->
+            ModelManager.getModel(tier)?.let { ModelManager.storedModelVersion(context, it) } != null
+        }
+        val active = ModelManager.isNgramActive(context, id)
+        if (stored[id] != true && !active) return false
+        return blocksDelete(
+            keepsTier = keepsTier(id),
+            active = active,
+            otherStored = stored.any { (tier, present) -> tier != id && present },
+        )
+    }
 
     /**
-     * 手机上有能用的整句模型：装着某一档；或者 rime/ 里有自己放的 t9_ngram.lm（认不出版本，引擎照样读它），
+     * 删除规则纯逻辑：正在使用的那一档在任何版本下都不给删（得先切到别的档）；
+     * 轻量版（[keepsTier]）只剩这一档时也不给删。
+     */
+    internal fun blocksDelete(keepsTier: Boolean, active: Boolean, otherStored: Boolean): Boolean =
+        active || (keepsTier && !otherStored)
+
+    /**
+     * 手机上有能用的整句模型：某一档已经下载到仓库（不论是否正在生效）；
+     * 或者 rime/ 里有自己放的 t9_ngram.lm（认不出版本，引擎照样读它），
      * 那是用户自己的模型，不去下、也不会一遍遍下了装不上。
      */
-    fun hasTier(context: Context): Boolean = CandidateModelCatalog.NGRAM_TIERS.any { ModelManager.isModelDownloaded(context, it) } ||
-        java.io.File(context.filesDir, "rime/t9_ngram.lm").isFile
+    fun hasTier(context: Context): Boolean = CandidateModelCatalog.NGRAM_TIERS.any { tier ->
+        ModelManager.getModel(tier)?.let { ModelManager.storedModelVersion(context, it) } != null
+    } || java.io.File(context.filesDir, "rime/t9_ngram.lm").isFile
 
     /**
      * 现在下哪一档：推荐配置里选了别的档、还在排队、又正连着不计流量的网络，就下那一档；
-     * 否则（没选、或在用移动数据）下小模型，选的那档照旧等 Wi-Fi，下好替换小模型。
+     * 否则（没选、或在用移动数据）下小模型，选的那档照旧等 Wi-Fi，下好自动切成生效档（两档都留在仓库里）。
      */
     internal fun pickTier(chosen: String?, metered: Boolean): String =
         chosen?.takeIf { !metered && it in CandidateModelCatalog.NGRAM_TIERS } ?: CandidateModelCatalog.NGRAM_LITE

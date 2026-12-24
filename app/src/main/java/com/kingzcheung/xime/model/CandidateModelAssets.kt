@@ -25,9 +25,12 @@ internal object CandidateModelAssets {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(disabledKey(id), disabled).commit()
     }
 
+    /** 某一档是否已停用：停用的档不再发布到 rime/，但仓库 models/<id>/ 里的下载照样保留。 */
+    internal fun isDisabled(context: Context, id: String): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(id), false)
+
     fun isDisabledAsset(context: Context, name: String): Boolean = catalog().any { model ->
-        model.files.any { it.name == name } &&
-            SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)
+        model.files.any { it.name == name } && isDisabled(context, model.id)
     }
 
     fun filterBundledManifest(context: Context, manifest: String): String = manifest.lineSequence()
@@ -40,7 +43,7 @@ internal object CandidateModelAssets {
     /** 用户下载过同名的候选模型（如九键词组模型）时，安装包自带的那份不再同步回 rime/，免得把用户的选择换回去。 */
     private fun hasEnabledDownload(context: Context, name: String): Boolean = catalog().any { model ->
         model.versions.any { version -> version.files.any { it.name == name } } &&
-            !SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false) &&
+            !isDisabled(context, model.id) &&
             model.versions.any { hasDownloadedModelFiles(ModelStorage.getModelDir(context, model.id), it) }
     }
 
@@ -54,7 +57,7 @@ internal object CandidateModelAssets {
 
     fun existingDirectory(context: Context, model: ModelInfo): File? {
         if (model.category != ModelCategory.CANDIDATE) return null
-        if (SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)) return null
+        if (isDisabled(context, model.id)) return null
         val runtime = File(context.filesDir, "rime")
         return runtime.takeIf {
             model.versions.any { version ->
@@ -75,7 +78,7 @@ internal object CandidateModelAssets {
     fun hasPendingInstall(context: Context, models: List<ModelInfo> = catalog()): Boolean {
         val runtime = File(context.filesDir, "rime")
         for (model in models) {
-            if (SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)) continue
+            if (isDisabled(context, model.id)) continue
             val source = ModelStorage.getModelDir(context, model.id)
             val version = model.versions.firstOrNull { hasDownloadedModelFiles(source, it) } ?: continue
             if (!hasDownloadedModelFiles(runtime, version)) return true
@@ -85,7 +88,7 @@ internal object CandidateModelAssets {
 
     fun installAvailable(context: Context, models: List<ModelInfo> = catalog()) {
         for (model in models) {
-            if (SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)) continue
+            if (isDisabled(context, model.id)) continue
             val source = ModelStorage.getModelDir(context, model.id)
             val version = model.versions.firstOrNull { hasDownloadedModelFiles(source, it) } ?: continue
             // A user-owned conflicting resource must never prevent ordinary keyboard startup.
@@ -99,44 +102,33 @@ internal object CandidateModelAssets {
      * 只有模型页的这一步传 true；自动更新、默认模型准备、启动时应用都不替换用户的文件。
      */
     fun installDownloaded(context: Context, model: ModelInfo, version: ModelVersion, replaceUnknown: Boolean = false) {
-        // 用户主动安装时，同名文件若是目录里的已知内容（旧格式、或二选一的另一档）、安装包自带的那份，
+        // 用户主动安装时，同名文件若是目录里的已知内容（旧格式、或另一档）、安装包自带的那份，
         // 或以前的安装包带过的那份，属于 CyIME 自己的文件，直接替换。
+        // 整句模型的几档可以同时留在各自仓库目录里，换档只发布运行文件，不删其他档的下载。
+        val superseded = mutableSetOf<String>()
         installCandidateModel(ModelStorage.getModelDir(context, model.id), File(context.filesDir, "rime"), version) { name, file ->
             val owner = knownCatalogOwner(name, file)
-            if (owner != null && owner.id != model.id) setDisabled(context, owner.id, true)
+            if (owner != null && owner.id != model.id) superseded += owner.id
             owner != null || isBundledCopy(context, name, file) || isEarlierBundledCopy(name, file) || replaceUnknown
         }
-        setDisabled(context, model.id, false)
+        // 整份发布成功后才停用被换下的同文件归属档：中途失败不会留下半切换的状态。
+        superseded.forEach { setDisabled(context, it, true) }
+        // 整句各档共用同一套运行文件，同一时间只能有一档没被停用（installAvailable 只跳过停用的档）。
+        // 共享的 vocab/onnx 内容相同、不经过 owner 识别，所以除本档外的其余档一律停用。
         if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+            CandidateModelCatalog.NGRAM_TIERS.forEach { tier -> if (tier != model.id) setDisabled(context, tier, true) }
             dropSupersededGrammar(context)
-            dropUnusedNgramVariant(context)
         }
+        setDisabled(context, model.id, false)
     }
 
     /** 启动时清掉被替代或已停用模型留下的文件，免得空间只增不减。 */
     fun dropSupersededDownloads(context: Context) {
         // 清理失败只少腾空间，不能挡住输入法启动。
-        val steps = listOf<(Context) -> Unit>({ dropSupersededGrammar(it) }, { dropUnusedNgramVariant(it) }, { dropRetiredModels(it) })
+        val steps = listOf<(Context) -> Unit>({ dropSupersededGrammar(it) }, { dropRetiredModels(it) })
         for (step in steps) {
             runCatching { step(context) }
                 .onFailure { com.kingzcheung.xime.util.FileLogger.w("CandidateModels", "清理旧模型失败：${it.message}") }
-        }
-    }
-
-    /**
-     * 九键词组模型完整版和精简版二选一：rime/ 里的 t9_ngram.lm 是哪一档的硬链接，另一档留在 models/
-     * 的下载（100~200 MB）就不再起作用，删掉。不是硬链接（拷贝安装）时无法确认归属，保持原样。
-     */
-    fun dropUnusedNgramVariant(context: Context) {
-        val variants = catalog()
-            .filter { it.id in CandidateModelCatalog.NGRAM_TIERS }
-        val runtime = File(context.filesDir, "rime")
-        val active = activeVariant(runtime, variants.map { it to ModelStorage.getModelDir(context, it.id) })
-            ?.takeUnless { SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(it.id), false) } ?: return
-        for (other in variants) {
-            if (other.id == active.id || !ModelStorage.getModelDir(context, other.id).exists()) continue
-            if (!ModelManager.deleteStoredDownload(context, other))
-                com.kingzcheung.xime.util.FileLogger.w("CandidateModels", "${other.id} 已被 ${active.id} 替代，但未能删除")
         }
     }
 

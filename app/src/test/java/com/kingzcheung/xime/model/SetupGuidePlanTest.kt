@@ -83,7 +83,10 @@ class SetupGuidePlanTest {
         val plan = SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED, installed = installed), answers)
         assertEquals(SpeechModelCatalog.SENSEVOICE, plan.voiceMode)
         assertEquals(setOf(SpeechModelCatalog.SENSEVOICE, CandidateModelCatalog.NGRAM_LITE, "ochwpro"), plan.keepIds())
-        assertEquals(setOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.XASR, CandidateModelCatalog.NGRAM), plan.removeIds())
+        // 已下载的完整档只是不启用、留在仓库里，不再列进「可以删掉」。
+        assertEquals(setOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.XASR), plan.removeIds())
+        // 可释放空间也不把留在仓库的整句档（203 MB）算进去：226 + 136 MB。
+        assertEquals((226 + 136) * mb, plan.freedBytes)
         assertTrue(plan.remove.all { "优先节省内存" in it.reason })
         assertEquals(SetupGuidePlanner.SAVER_VOICE_IDLE_MINUTES, plan.voiceIdleMinutes)
         assertTrue(plan.notes.any { "优先节省内存" in it })
@@ -190,6 +193,21 @@ class SetupGuidePlanTest {
             SetupAnswers(VoiceUse.SOMETIMES, t9 = true, caption = false))
         assertEquals(CandidateModelCatalog.NGRAM_SMALL, plan.t9Model)
         assertEquals(setOf(CandidateModelCatalog.GRAMMAR), plan.removeIds())
+    }
+
+    // 整句模型的几档可以同时留在仓库：推荐配置选轻量版时，已下载的完整、精简档只是不启用，不列进可删、不计入可释放空间。
+    @Test fun switchingTiersLeavesOtherDownloadedTiersOutOfRemoveAndFreedBytes() {
+        val installed = setOf(CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.GRAMMAR)
+        val plan = SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED, installed = installed),
+            SetupAnswers(VoiceUse.SOMETIMES, t9 = true, caption = false, memorySaver = true))
+        assertEquals(CandidateModelCatalog.NGRAM_LITE, plan.t9Model)
+        assertTrue(CandidateModelCatalog.NGRAM_LITE in plan.keepIds())
+        assertFalse(CandidateModelCatalog.NGRAM in plan.removeIds())
+        assertFalse(CandidateModelCatalog.NGRAM_SMALL in plan.removeIds())
+        // 九键语法增强照旧删掉（「已使用整句模型，无需此模型。」）；两档整句模型留仓库，不算可释放空间。
+        assertEquals(setOf(CandidateModelCatalog.GRAMMAR), plan.removeIds())
+        assertEquals("已使用整句模型，无需此模型。", plan.remove.single().reason)
+        assertEquals(399 * mb, plan.freedBytes)
     }
 
     @Test fun suggestionFollowsCurrentUse() {
@@ -471,9 +489,14 @@ class SetupGuidePlanTest {
             SetupAnswers(VoiceUse.SOMETIMES, t9 = false, caption = false, typing = TypingWay.WUBI))
         assertNull(wubi.t9Model)
         assertTrue(wubi.keepIds().none { it == CandidateModelCatalog.NGRAM || it == CandidateModelCatalog.NGRAM_SMALL })
-        val installed = SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED, installed = setOf(CandidateModelCatalog.NGRAM)),
+        val installed = SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED,
+            installed = setOf(CandidateModelCatalog.NGRAM, CandidateModelCatalog.GRAMMAR)),
             SetupAnswers(VoiceUse.SOMETIMES, t9 = false, caption = false, typing = TypingWay.WUBI))
-        assertEquals("未使用拼音输入。", installed.remove.single { it.id == CandidateModelCatalog.NGRAM }.reason)
+        // 不用拼音时整句档仍留在仓库里（只是不启用），不列进可删；九键语法增强照旧可删。
+        assertEquals(setOf(CandidateModelCatalog.GRAMMAR), installed.removeIds())
+        assertEquals("未使用拼音输入。", installed.remove.single().reason)
+        // 可释放的只有语法增强（399 MB），整句完整档 203 MB 不算。
+        assertEquals(399 * mb, installed.freedBytes)
         // 不改打法时看现在的打法：现在是仓颉这类，不要；现在是全拼，要。
         val keep = SetupAnswers(VoiceUse.SOMETIMES, t9 = false, caption = false, typing = TypingWay.KEEP)
         assertNull(SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED).copy(typing = TypingWay.KEEP), keep).t9Model)
@@ -507,7 +530,7 @@ class SetupGuidePlanTest {
         val plan = SetupGuidePlanner.plan(metered, answers)
         assertTrue(plan.notes.toString(), plan.notes.any { "整句小模型现在就下载（17 MB）" in it && "连接 Wi-Fi 后自动下载" in it })
         val full = SetupGuidePlanner.plan(metered, answers.copy(sentenceModel = CandidateModelCatalog.NGRAM))
-        assertTrue(full.notes.toString(), full.notes.any { "整句小模型现在就下载" in it && "会替换小模型" in it })
+        assertTrue(full.notes.toString(), full.notes.any { "整句小模型现在就下载" in it && "小模型留在手机上" in it })
         // 完整版或已经有一档时照旧。
         assertTrue(SetupGuidePlanner.plan(facts(DeviceModelTier.ENHANCED, metered = true), answers).notes
             .any { it.startsWith("当前使用移动数据。连接 Wi-Fi 后将自动下载") })

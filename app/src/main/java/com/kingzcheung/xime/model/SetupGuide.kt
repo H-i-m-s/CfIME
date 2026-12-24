@@ -211,18 +211,32 @@ object SetupGuide {
         val failed = mutableListOf<String>()
         var freed = 0L
         for (item in removing) {
-            // 安装包带的九键词组模型还没放进词库目录：关掉它，启动时就不会再放进去。
+            // 安装包带的九键语法增强还没放进词库目录：关掉它，启动时就不会再放进去。
+            // 整句模型的几档不进 remove（留在仓库、只切换生效档），不走到这里。
             if (item.source != SetupSource.ON_PHONE) {
                 if (ModelManager.getModel(item.id)?.category == ModelCategory.CANDIDATE) CandidateModelAssets.setDisabled(app, item.id, true)
                 continue
             }
-            // 换档（如能省就省换小模型）：手机上这一档先留着，新的一档下好装上时自动替换、删掉它，中间不会一档都没有。
             if (SentenceModelGuarantee.blocksDelete(app, item.id)) continue
             if (ModelManager.deleteModel(app, item.id)) freed += item.bytes
             else failed += item.title
         }
+        // 选中的整句档已经在仓库里（可能上次没启用、因此不会走重新下载）：显式切成生效档；
+        // 需要新下载的档下好即生效（downloadModelInBackground 默认 activate=true）。
+        // 放在删除/停用之后：最终一定是选中档 disabled=false、其余整句档 disabled=true。
+        plan.t9Model?.takeIf { it in CandidateModelCatalog.NGRAM_TIERS }?.let { tier ->
+            ModelManager.getModel(tier)?.takeIf { ModelManager.storedModelVersion(app, it) != null }?.let { stored ->
+                ModelManager.activateNgramTier(app, stored.id)
+            }
+        }
 
-        val missing = plan.keep.filter { it.id !in facts.installed }
+        // 整句档已在仓库（可能刚由上面切成生效档、但 readFacts 里 isModelDownloaded 仍算未装卸）：不算缺，
+        // 不再从安装包解压覆盖或排队下载，也不算进返回的下载列表。
+        val missing = plan.keep.filter { item ->
+            item.id !in facts.installed &&
+                !(item.id in CandidateModelCatalog.NGRAM_TIERS &&
+                    ModelManager.getModel(item.id)?.let { ModelManager.storedModelVersion(app, it) != null } == true)
+        }
         val fromPackage = missing.filter { it.id in facts.inPackage }
         val fromNetwork = missing.filterNot { it.id in facts.inPackage }
         for (item in fromPackage) ModelManager.getModel(item.id)?.let { ModelManager.downloadModelInBackground(app, it) }

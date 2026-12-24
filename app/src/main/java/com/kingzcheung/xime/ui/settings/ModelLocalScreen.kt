@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role
+import com.kingzcheung.xime.model.CandidateModelCatalog
 import com.kingzcheung.xime.model.DownloadRegion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,7 +232,7 @@ internal fun ModelReplaceUnknownDialog(
     )
 }
 
-/** 删除模型的确认框：模型管理页和模型详情页共用。 */
+/** 删除模型的确认框：模型管理页、模型商店列表和模型详情页共用。 */
 @Composable
 internal fun ModelDeleteDialog(
     item: ModelItemState,
@@ -239,13 +240,15 @@ internal fun ModelDeleteDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val note = remember(item.model.id) { modelDeleteNote(context, item.model.id) }
+    val note = remember(item.model.id) {
+        listOfNotNull(modelDeleteNote(context, item.model.id), ngramDeleteNote(item.model.id)).joinToString("\n")
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("删除模型") },
         text = {
             Text("删除「${item.model.name}」？删除后不能恢复。" +
-                (note?.let { "\n$it" } ?: ""))
+                (if (note.isNotEmpty()) "\n$note" else ""))
         },
         confirmButton = {
             TextButton(modifier = Modifier.testTag("model-delete-confirm"), onClick = onConfirm) {
@@ -271,6 +274,12 @@ internal fun modelDeleteNote(context: android.content.Context, modelId: String):
     val name = letters.language.displayName
     return "${name}还开着，打${name}时会重新下载。"
 }
+
+/** 整句模型的删除说明：只删这一档的仓库文件，其他档和正在生效的那档不受影响；生效档不给删，要先切到别的档。 */
+internal fun ngramDeleteNote(modelId: String): String? =
+    if (modelId in CandidateModelCatalog.NGRAM_TIERS)
+        "只删除这一档已下载的文件，其他整句档和正在使用的那一档不动；正在使用的那一档不提供删除，要换请先在版本历史里切到别的档。"
+    else null
 
 /** 下载线路：网络慢或无法访问时换线路。 */
 @Composable
@@ -356,7 +365,10 @@ private fun ModelLocalRow(
     val updateNote = remember(item.model.id, item.installedVersion, autoUpdate) {
         com.kingzcheung.xime.model.ModelAutoUpdater.updateNote(context, item.model, item.installedVersion)
     }
-    val keeps = com.kingzcheung.xime.model.SentenceModelGuarantee.keepsTier(item.model.id)
+    val ngramTier = item.model.id in CandidateModelCatalog.NGRAM_TIERS
+    // 整句档：生效档、轻量版只剩这一档时都不给删；其他情形（还有别的档在仓库）照旧给删除键。
+    // 是否被轻量保底拦住由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），组合期不读盘。
+    val deleteBlocked = ngramTier && item.ngramDeleteBlocked
     val detail = buildString {
         item.installedVersion?.let { append("版本 $it") }
         if (item.diskSize > 0) {
@@ -364,15 +376,17 @@ private fun ModelLocalRow(
             append(modelFormatSize(item.diskSize))
         }
         updateNote?.let { append(" · $it") }
-        if (keeps) append(" · 必须留一档，可下载别的档替换")
+        if (ngramTier) {
+            if (item.ngramActive) append(" · 使用中")
+            else if (deleteBlocked) append(" · 至少保留一档整句模型")
+        }
     }
     ModelRow(
         name = item.model.name,
         tag = modelCategoryLabel(item.model.category),
         detail = detail,
     ) {
-        // 轻量版的整句模型不给删（12-14 他）：没有删除键，换档到模型市场下别的档。
-        if (!keeps) IconButton(onClick = onDelete) {
+        if (!(ngramTier && (item.ngramActive || deleteBlocked))) IconButton(onClick = onDelete) {
             Icon(Icons.Default.Delete, contentDescription = "删除${item.model.name}",
                 tint = MaterialTheme.colorScheme.error)
         }

@@ -4902,7 +4902,6 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 未使用日语识别。	You don't use Japanese.
 未启用字幕。	You don't use captions.
 未使用拼音输入。	You don't type pinyin.
-仅保留所选版本的整句模型。	Only one version is used; pick one.
 已使用整句模型，无需此模型。	With the sentence model it no longer has any effect.
 保留当前设置	Keep current
 声音和振动	Sound and vibration
@@ -4941,7 +4940,6 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 整句模型（完整版）	Sentence model (full)
 整句模型（精简版）	Sentence model (compact)
 整句模型（轻量版）	Sentence model (lite)
-优先节省内存：改用轻量版整句模型（17 MB）。	Save memory by using the lite sentence model (17 MB).
 当前无网络连接。联网后将自动下载 {0}。	Offline. The {0} download will start when connected.
 当前使用移动数据。连接 Wi-Fi 后将自动下载 {0}。	Using mobile data. The {0} download will start on Wi-Fi.
 候选栏不再显示生僻字	Hide rare characters in candidates
@@ -5515,7 +5513,6 @@ CyIME 隐私策略	CyIME Privacy Policy
 强烈推荐：仅 24 MB，含词组模型与 4 层树注意力重排，逐键一样快，长句比旧 200 MB 版更准。几档选一。CyIME 自行训练。	Strongly recommended: only 24 MB with phrase model and 4-layer tree-attention reranking, zero per-key overhead, more accurate than the old 200 MB model. Pick one. Trained by CyIME.
 支持九键、14 键、26 键和双拼，占用约 49 MB。	Supports 9-key, 14-key, 26-key, and double Pinyin; uses about 49 MB.
 支持九键、14 键、26 键和双拼，占用 24 MB。	Supports 9-key, 14-key, 26-key, and double Pinyin; uses 24 MB.
-优先节省内存：改用轻量版整句模型（24 MB）。	Save memory by using the lite sentence model (24 MB).
 已识别为「自定义按键备份」，确认后将仅恢复按键配置	Recognized as "Custom key backup"; confirming will restore key settings only
 已识别为「跨端备份（JSON）」，请选择要合并的项	Recognized as "Cross-device backup (JSON)"; choose items to merge
 所选文件是「自定义按键备份」（.cyime-keys.json），请使用下方「自定义按键备份 → 导入按键」恢复	Selected file is a "Custom key backup" (.cyime-keys.json); use "Custom key backup → Import keys" below
@@ -5555,8 +5552,12 @@ CyIME 隐私策略	CyIME Privacy Policy
 共 {0}	{0} in total
 整句模型还没装好{0}：联网后自动下载。没装好前长句不准。	Sentence model not installed yet{0}: it downloads automatically once online. Long sentences are less accurate until then.
 整句模型还没下完{0}：会自动接着下。没装好前长句不准。	Sentence model not finished yet{0}: the download resumes automatically. Long sentences are less accurate until then.
-必须留一档，可下载别的档替换	One tier must stay; download another tier to replace it
-整句模型必须留一档：可以下载别的档，下好自动替换这一档，不能删除。	One sentence model tier must stay: download another tier and it replaces this one automatically. It cannot be deleted.
+使用中	In use
+须留一档	Keep one tier
+至少保留一档整句模型。可以再下载别的档，下载后这一档就能删除了。	Keep at least one sentence model tier. Download another tier first; then this tier can be deleted.
+已切换，立即生效	Switched; takes effect immediately
+切换失败，模型文件未改动	Switch failed; model files were not changed
+该版本尚未下载，请点右侧下载	This version isn't downloaded yet; tap Download on the right
 当前使用移动数据：整句小模型现在就下载（{0}）。	On mobile data: the small sentence model downloads now ({0}).
 当前使用移动数据：整句小模型现在就下载（{0}），其余 {1} 连接 Wi-Fi 后自动下载。	On mobile data: the small sentence model downloads now ({0}); the remaining {1} downloads on Wi-Fi.
 整句模型用移动数据没下成{0}：连上 Wi-Fi 后自动接着下。没装好前长句不准。	Sentence model did not finish on mobile data{0}: it continues automatically on Wi-Fi. Long sentences are less accurate until then.

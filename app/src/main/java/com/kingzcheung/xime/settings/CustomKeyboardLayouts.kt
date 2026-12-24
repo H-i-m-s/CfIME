@@ -10,6 +10,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 
+/**
+ * 复制草稿：新 id、不重名的副本名，来源继承根来源、模板沿用原布局。
+ *
+ * 旧管理页与工作室的复制入口共用这一份，才不会一处记了模板、另一处漏了根来源：
+ * 名称先试「原名（截到 27 字） 副本」，重名时依次试「 副本 2」「 副本 3」……并保证总长不超过 32 字；
+ * [usedNames] 是当前已占用的布局名，用来避开保存时的同名检查。
+ */
+fun newCopyDraftOf(layout: CustomKeyboardLayout, usedNames: Set<String> = emptySet()): CustomKeyboardLayout {
+    val base = layout.name.take(27) + " 副本"
+    var name = base
+    var index = 2
+    while (name in usedNames) {
+        val suffix = " 副本 $index"
+        name = layout.name.take(minOf(25, 32 - suffix.length)) + suffix
+        index++
+    }
+    return layout.copy(
+        id = CustomKeyboardLayout.fresh().id,
+        name = name,
+        source = rootCopySource(layout),
+        frameId = layout.frame.storageId,
+    )
+}
+
 data class CustomKeyboardLayout(
     val id: String,
     val name: String,

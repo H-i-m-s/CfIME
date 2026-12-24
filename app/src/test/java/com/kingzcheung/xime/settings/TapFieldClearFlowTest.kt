@@ -2,6 +2,7 @@ package com.kingzcheung.xime.settings
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.kingzcheung.xime.tapmodel.tapFieldPositions
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -180,6 +181,66 @@ class TapFieldClearFlowTest {
         // 两代副本的位置号都以 ClearFlow 预设的标准行快照为准，与预设一致，不因复制而漂移。
         assertEquals(tapFieldSourcePositions(profile(ClearFlowLayout.preset)), tapFieldSourcePositions(board1))
         assertEquals(tapFieldSourcePositions(board1), tapFieldSourcePositions(board2))
+    }
+
+    @Test
+    fun savedOverrideOfClearFlowPresetKeepsFixedTemplatePositions() {
+        val preset = ClearFlowLayout.preset
+        // 用预设自己的 ID 存一份覆盖项（合并了 qw），find 会优先返回这份覆盖存档而不是原预设。
+        val json = JSONArray().put(
+            JSONObject()
+                .put("formatVersion", 5)
+                .put("id", ClearFlowLayout.ID)
+                .put("name", "ClearFlow 覆盖")
+                .put("rows", clearFlowMergedRows)
+                .put("redVowels", false)
+                .put("redMoved", false)
+                .put("source", "")
+                .put("frame", "clearflow")
+                .put("widths", JSONObject()),
+        ).toString()
+        loadWith(json)
+        val override = requireNotNull(CustomKeyboardLayouts.find(ClearFlowLayout.ID))
+        assertSame(override, CustomKeyboardLayouts.find(ClearFlowLayout.ID))
+        assertNotEquals(preset, override)
+        assertTrue(override.valid())
+        assertEquals(listOf("qw"), override.mergedGroups)
+
+        val board = profile(override)
+        assertEquals("tap3|kb/clearflow", tapFieldFingerprint(board))
+        assertEquals(26, tapFieldSlots(board))
+        assertTrue(tapFieldSupported(board))
+        // 位置号仍锢在模板默认字母行的固定槽位，w 不因 qw 合并或覆盖存档而重编号。
+        val positions = tapFieldSourcePositions(board)
+        assertEquals(26, positions.size)
+        assertEquals(tapFieldPositions(preset.rows), positions)
+        assertEquals(1, positions.getValue('w'))
+        assertEquals(0, positions.getValue('q'))
+    }
+
+    @Test
+    fun manuallyPointedSourceStillUsesFixedTemplatePositions() {
+        val bId = "custom_pinyin_" + "3".repeat(32)
+        val aId = "custom_pinyin_" + "4".repeat(32)
+        // B：行序改过的 ClearFlow 自建布局（跨行交换 q 与 y）；A：来源手动写成 B 的 id。
+        val b = ClearFlowLayout.preset.swap("q", "y").copy(
+            id = bId, name = "重排 ClearFlow", source = "", frameId = "clearflow",
+        )
+        val a = ClearFlowLayout.preset.copy(
+            id = aId, name = "指向重排", source = bId, frameId = "clearflow",
+        )
+        loadWith(JSONArray().put(layoutJson(b)).put(layoutJson(a)).toString())
+        val loadedB = requireNotNull(CustomKeyboardLayouts.find(bId))
+        val loadedA = requireNotNull(CustomKeyboardLayouts.find(aId))
+        assertTrue(loadedB.valid())
+        assertTrue(loadedA.valid())
+        assertNotEquals(ClearFlowLayout.preset.rows, loadedB.rows)
+        val board = profile(loadedA)
+        assertEquals(bId, tapFieldSource(board.layout).id)
+        assertEquals("tap3|kb/clearflow", tapFieldFingerprint(board))
+        assertEquals(26, tapFieldSlots(board))
+        assertTrue(tapFieldSupported(board))
+        assertEquals(tapFieldPositions(ClearFlowLayout.preset.rows), tapFieldSourcePositions(board))
     }
 
     @Test

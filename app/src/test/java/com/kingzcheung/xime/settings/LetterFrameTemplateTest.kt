@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -203,6 +204,45 @@ class LetterFrameTemplateTest {
         assertEquals(standalone.id, rootCopySource(standalone))
         assertEquals(standalone.id, rootCopySource(standalone.copy(source = "   ")))
         assertEquals(second.id, rootCopySource(first.copy(source = "  ${second.id}  ")))
+    }
+
+    @Test
+    fun newCopyDraftOfCopiesClearFlowWithRootTemplateAndUniqueName() {
+        val preset = ClearFlowLayout.preset
+        val copy = newCopyDraftOf(preset)
+        assertNotEquals(preset.id, copy.id)
+        assertTrue(copy.id.matches(Regex("custom_pinyin_[a-f0-9]{32}")))
+        assertEquals("clearflow", copy.frameId)
+        assertEquals(LetterFrameTemplate.CLEARFLOW_GRID, copy.frame)
+        assertEquals(ClearFlowLayout.ID, copy.source)
+        assertEquals(preset.rows, copy.rows)
+        assertEquals(preset.widths, copy.widths)
+        assertTrue(copy.valid())
+        assertEquals("ClearFlow 副本", copy.name)
+
+        // 已经是衍生的布局再复制，来源仍指向 ClearFlow 根而不是衍生布局自己。
+        val derived = preset.merge("q").copy(id = customId, name = "ClearFlow 衍生", source = ClearFlowLayout.ID)
+        val secondCopy = newCopyDraftOf(derived)
+        assertNotEquals(derived.id, secondCopy.id)
+        assertEquals("clearflow", secondCopy.frameId)
+        assertEquals(ClearFlowLayout.ID, secondCopy.source)
+        assertEquals(derived.rows, secondCopy.rows)
+        assertTrue(secondCopy.valid())
+
+        // 重名时递增后缀，长度不超过 32。
+        val secondName = newCopyDraftOf(preset, usedNames = setOf("ClearFlow 副本"))
+        assertEquals("ClearFlow 副本 2", secondName.name)
+        val thirdName = newCopyDraftOf(preset, usedNames = setOf("ClearFlow 副本", "ClearFlow 副本 2"))
+        assertEquals("ClearFlow 副本 3", thirdName.name)
+        assertTrue(thirdName.name.length <= 32)
+
+        val long = preset.copy(name = "很长的布局名称".repeat(6))
+        val longBase = long.name.take(27) + " 副本"
+        val longCopy = newCopyDraftOf(long, usedNames = setOf(longBase, long.name.take(25) + " 副本 2"))
+        assertTrue(longCopy.name.length <= 32)
+        assertTrue(longCopy.name.endsWith(" 副本 3"))
+        assertEquals("clearflow", longCopy.frameId)
+        assertEquals(ClearFlowLayout.ID, longCopy.source)
     }
 
     @Test

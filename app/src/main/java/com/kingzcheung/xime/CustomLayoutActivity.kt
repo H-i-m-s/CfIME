@@ -213,8 +213,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 layouts.forEachIndexed { index, layout ->
                     if (index > 0) SettingsRowDivider()
                     CustomLayoutRow(layout, enabled = !busy, onEdit = { edit(layout) },
-                        onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"),
-                            source = rootCopySource(layout))) },
+                        onCopy = { edit(newCopyDraftOf(layout, usedNames = layouts.map { it.name }.toSet())) },
                         onDelete = { deleteId = layout.id })
                 }
             }

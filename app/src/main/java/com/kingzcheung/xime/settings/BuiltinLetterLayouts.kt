@@ -15,23 +15,15 @@ internal object TypewiseLayout {
 }
 
 /**
- * Built-in letter arrangements. Each one is a pinyin schema generated from rime_ice at build time
- * (build-logic/tasks-chinese.gradle.kts) and, through [LetterLayouts], also an arrangement for
- * English and Japanese romaji. Adding one here adds it to all three languages.
+ * Built-in letter arrangements: QWJRTK, Cyletix10, Colemak, Typewise and ClearFlow. Each one is a pinyin
+ * schema generated from rime_ice at build time (build-logic/tasks-chinese.gradle.kts) and, through
+ * [LetterLayouts], also an arrangement for English, Japanese romaji and Chinese double pinyin and code
+ * tables (五笔 and imported tables). Adding one here adds it to all of them. ClearFlow's five-row
+ * template keeps its swipe hints with their letters and its tap calibration on its own `kb/clearflow` root.
  */
 internal object BuiltinLetterLayouts {
     val all: List<CustomKeyboardLayout> = listOf(QwjrtkLayout.preset, Cyletix10Layout.preset, ColemakLayout.preset,
-        TypewiseLayout.preset)
+        TypewiseLayout.preset, ClearFlowLayout.preset)
     val ids: Set<String> = all.mapTo(linkedSetOf()) { it.id }
-    /**
-     * 可查找的预设：内置排列加上还没公开的模板预设（ClearFlow）。[find] 先认这一组，落点校准与来源名称
-     * 才查得到 ClearFlow；公开可选清单 [all] 与 [ids] 暂不包含它，直到它的渲染与编辑器做完。
-     */
-    val templatePresets: List<CustomKeyboardLayout> = all + ClearFlowLayout.preset
-    /**
-     * 布局校验认的预设 id：包含还没公开进 [all] 的模板预设（ClearFlow），
-     * 否则预设自己调 [CustomKeyboardLayout.valid] 会因 id 不在列表里而不通过。
-     */
-    val validIds: Set<String> = templatePresets.mapTo(linkedSetOf()) { it.id }
-    fun find(id: String): CustomKeyboardLayout? = templatePresets.firstOrNull { it.id == id }
+    fun find(id: String): CustomKeyboardLayout? = all.firstOrNull { it.id == id }
 }

@@ -64,7 +64,7 @@
 **鍵盤與外觀**
 
 - 固定、懸浮、分體三种放法；懸浮鍵盤可以拖動、縮放、旋轉；平板固定鍵盤可以從頂邊把手拉成懸浮。
-- 字母排列：QWERTY、Colemak、QWJRTK、Cyletix10、Typewise 風格蜂窩六邊形，也可以自己排。
+- 字母排列：QWERTY、Colemak、QWJRTK、Cyletix10、Typewise 風格蜂窩六邊形、ClearFlow 五排，也可以自己排。
 - 多套配色主題、玻璃效果、自己的圖片做背景，按鍵形狀可選圓角、方形、直角。
 - 工具欄和菜單可以拖動排列；按鍵音、振動、滑動手勢可調。
 - 實體鍵盤：浮動候選欄、快捷鍵切換語言。
@@ -198,6 +198,7 @@ CyIME 的交互、外觀和鍵位參考過下面這些產品和方案：
 - [三星鍵盤](https://www.samsung.com/)：鍵盤整體的交互和外觀。
 - [Gboard](https://play.google.com/store/apps/details?id=com.google.android.inputmethod.latin)：鍵盤交互和外觀，比如大屏工具欄樣式。
 - [Typewise](https://www.typewise.app/)：蜂窩六邊形佈局。
+- [ClearFlow](https://clearflowkeyboard.github.io/)：ClearFlow 五排字母布局（公有領域）。
 - [Colemak](https://colemak.com/)（Shai Coleman）：Colemak 字母排列。
 - [首道雙拼](https://sspai.com/post/108949)：首道雙拼鍵位。
 - 小鶴雙拼（[小鶴音形](https://flypy.cc/)）、自然碼、智能ABC、拼音加加、微軟雙拼：內置雙拼鍵位。

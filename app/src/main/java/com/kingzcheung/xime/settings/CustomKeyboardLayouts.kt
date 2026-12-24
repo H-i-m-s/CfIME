@@ -96,7 +96,7 @@ data class CustomKeyboardLayout(
     fun valid(): Boolean {
         if (name.isBlank() || name.length > 32) return false
         // 内置排列（QWJRTK、Cyletix10、Colemak、Typewise、ClearFlow）是起点，按键可以像自定义布局一样调整（方案由当前排列生成）。
-        val idAllowed = id in BuiltinLetterLayouts.validIds || id.matches(Regex("custom_pinyin_[a-f0-9]{32}"))
+        val idAllowed = id in BuiltinLetterLayouts.ids || id.matches(Regex("custom_pinyin_[a-f0-9]{32}"))
         return frame.isValidRows(rows, idAllowed)
     }
     fun representative(c: Char): Char = rows.flatten().firstOrNull { c in it }?.first() ?: c

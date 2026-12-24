@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 
-/** 鸣谢里的一项：名称、作者（不清楚时留空）、用在哪里、许可证（设计参考没有许可证），点开是项目主页。 */
+/** 鸣谢里的一项：名称、作者（不清楚时留空）、用在哪里、许可证（普通设计参考留空，ClearFlow 按作者声明标公有领域），点开是项目主页。 */
 data class CreditItem(
     val name: String,
     val author: String,
@@ -85,6 +85,7 @@ object Credits {
             CreditItem("Gboard", "Google", "键盘交互和外观", null,
                 "https://play.google.com/store/apps/details?id=com.google.android.inputmethod.latin"),
             CreditItem("Typewise", "", "蜂窝六边形布局", null, "https://www.typewise.app/"),
+            CreditItem("ClearFlow", "", "五排滑行字母排列", "公有领域", "https://clearflowkeyboard.github.io"),
             CreditItem("首道双拼", "", "首道双拼键位", null, "https://sspai.com/post/108949"),
             CreditItem("小鹤双拼", "小鹤音形", "小鹤双拼键位", null, "https://flypy.cc/"),
         ),

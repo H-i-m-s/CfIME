@@ -1925,7 +1925,7 @@ private fun KeyboardZoneBody(
                 )
                 StudioJumpLinkRow(
                     title = "滑行输入",
-                    subtitle = "英语、中文 26 键与九键连续滑行",
+                    subtitle = "英语、中文全键盘与九键连续滑行",
                     onClick = { onNavigate(LayoutInputCategory.Glide.route) },
                 )
             }

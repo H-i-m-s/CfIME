@@ -1,10 +1,11 @@
 package com.kingzcheung.xime.settings
 
 /**
- * ClearFlow 五排字母布局：4-6-6-6-4 的中央 6 列，左右各 1 列功能栏，四角固定 `! ? , .` 四个锚点。
+ * ClearFlow 五排滑行字母布局：中央 4-6-6-6-4 五排字母，左右各一列功能侧栏，四角固定 `! ? , .` 四个锚点。
  *
- * 目前只是可查找的模板预设（[BuiltinLetterLayouts.templatePresets]）：键盘渲染与编辑器在后续单完成前，
- * 不放进公开可选清单 [BuiltinLetterLayouts.all]，免得用户提前选到还画不出来的布局。
+ * 布局由作者声明为公有领域（public domain），源自 CHI 2015 关于手势输入清晰度的优化研究，后被 Gboard 等
+ * 键盘采用。作为内置预设与其他内置排列一样在构建期从雾凇拼音生成独立方案，经 [LetterLayouts] 同时供英文、
+ * 日语罗马字与双拼、码表逐字母方案选用；内置角标与长按项跟字母走，落点校准使用独立的第四根 `kb/clearflow`。
  */
 internal object ClearFlowLayout {
     const val ID = "pinyin_clearflow"

@@ -56,6 +56,27 @@ class CellDictionaryStore(val directory: File) {
 
         fun englishRevision(): Long = englishRevisionCounter.get()
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+        /** 界面上显示的名字：去掉控制字符（跨端备份拒收）、剪掉首尾空白，最长 100 字。 */
+        fun cleanDisplayName(raw: String?): String =
+            raw.orEmpty().filterNot { it.isISOControl() }.trim().take(100)
+
+        /** 从选中的文件名取默认名字：去掉路径，去掉 `.dict.yaml` 或最后一段扩展名。 */
+        fun defaultNameFromFileName(fileName: String): String {
+            val name = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+            val stem = when {
+                name.endsWith(".dict.yaml", ignoreCase = true) -> name.dropLast(".dict.yaml".length)
+                name.lastIndexOf('.') > 0 -> name.substring(0, name.lastIndexOf('.'))
+                else -> name
+            }
+            return cleanDisplayName(stem).ifEmpty { "本地词库" }
+        }
+
+        /** 文件夹导入只认这些后缀；普通 `.yaml` 多是方案配置，不算词库。 */
+        fun isLikelyDictionaryFileName(name: String): Boolean =
+            listOf(".scel", ".txt", ".dict.yaml", ".json", ".zip", ".dctx")
+                .any { name.endsWith(it, ignoreCase = true) }
+
         internal fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -174,13 +195,17 @@ class CellDictionaryStore(val directory: File) {
         return result
     }
 
-    fun install(bytes: ByteArray, offer: CellDictionaryOffer? = null): InstalledCellDictionary = synchronized(lock) {
+    fun install(bytes: ByteArray, offer: CellDictionaryOffer? = null,
+                customName: String? = null): InstalledCellDictionary = synchronized(lock) {
         val hash = digest(bytes)
         val id = offer?.id ?: "local_${hash.take(24)}"
+        val cleanedCustom = cleanDisplayName(customName).takeIf { it.isNotEmpty() }
         val old = read()
         // An installed source is immutable while selected/applied; a failed download never damages it.
         old.installed.firstOrNull { it.id == id }?.let {
-            if (dictionaryFile(id).isFile) return@synchronized it
+            if (dictionaryFile(id).isFile) {
+                return@synchronized if (cleanedCustom != null) applyName(id, cleanedCustom) else it
+            }
             require(it.sha256 == hash) { "来源词库已更新，请作为本地新词库导入" }
         }
         val scel = bytes.size >= 4 && bytes[0] == 0x40.toByte() && bytes[1] == 0x15.toByte() &&
@@ -190,7 +215,7 @@ class CellDictionaryStore(val directory: File) {
             bytes.firstOrNull { it.toInt().toChar() !in " \r\n\t" } == '{'.code.toByte() -> JsonCellDictionary.parse(bytes)
             else -> TxtCellDictionary.parse(bytes)  // 词 拼音 / 拼音 词 / Rime .dict.yaml
         }
-        val entry = InstalledCellDictionary(id, offer?.name ?: parsed.name.ifBlank { "本地词库" },
+        val entry = InstalledCellDictionary(id, cleanedCustom ?: offer?.name ?: parsed.name.ifBlank { "本地词库" },
             offer?.category ?: "本地导入", parsed.entries.size, parsed.skipped, offer?.sourceUrl.orEmpty(), hash,
             parsed.english.size)
         writeAtomic(dictionaryFile(id), ScelDictionary.toRime("cell_$id", parsed.entries))
@@ -206,7 +231,9 @@ class CellDictionaryStore(val directory: File) {
      * converted line by line, up to [TxtCellDictionary.MAX_BYTES] (万象's base list is 49 MB);
      * SCEL and JSON stay at 16 MB and go through [install].
      */
-    fun installFile(input: InputStream, annotator: TxtCellDictionary.Annotator? = null): InstalledCellDictionary {
+    fun installFile(input: InputStream, annotator: TxtCellDictionary.Annotator? = null,
+                    customName: String? = null): InstalledCellDictionary {
+        val cleanedCustom = cleanDisplayName(customName).takeIf { it.isNotEmpty() }
         directory.mkdirs()
         // Left behind when the app was killed mid-import; only imports use this prefix.
         directory.listFiles { file -> file.name.startsWith(".import-") }?.forEach { it.delete() }
@@ -238,24 +265,27 @@ class CellDictionaryStore(val directory: File) {
             }
             if (scel || json) {
                 require(source.length() <= ScelDictionary.MAX_BYTES) { "SCEL 和 JSON 词库最大 16 MB" }
-                return install(source.readBytes())
+                return install(source.readBytes(), customName = cleanedCustom)
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             // Gboard's zip and Microsoft Pinyin's .dctx are unpacked to plain lines first.
             DictionaryImportFormats.toText(source)?.let { text ->
-                try { return installText(text, hash, annotator) } finally { text.delete() }
+                try { return installText(text, hash, annotator, cleanedCustom) } finally { text.delete() }
             }
-            return installText(source, hash, annotator)
+            return installText(source, hash, annotator, cleanedCustom)
         } finally { source.delete() }
     }
 
     /** Converted outside the lock (a big list takes seconds), then moved in and recorded under it. */
-    private fun installText(source: File, hash: String, annotator: TxtCellDictionary.Annotator?): InstalledCellDictionary {
+    private fun installText(source: File, hash: String, annotator: TxtCellDictionary.Annotator?,
+                            customName: String? = null): InstalledCellDictionary {
         val id = "local_${hash.take(24)}"
         // 1.15 导入时跳过了没写拼音的行：现在能注音了，同一个文件再导入就重新转换一次。
         fun reusable(it: InstalledCellDictionary) = dictionaryFile(id).isFile &&
             it.weightsKept && (annotator == null || it.readingsChecked || it.skipped == 0)
-        read().installed.firstOrNull { it.id == id }?.let { if (reusable(it)) return it }
+        // 旧结果能用就沿用，只带新名字时把那条记录改名；调用方须已持锁。
+        fun reuse(it: InstalledCellDictionary) = if (customName == null) it else applyName(id, customName)
+        read().installed.firstOrNull { it.id == id }?.let { if (reusable(it)) return synchronized(lock) { reuse(it) } }
         val converted = File.createTempFile(".import-", ".tmp", directory)
         val strokeWords = File.createTempFile(".import-", ".tmp", directory)
         try {
@@ -267,8 +297,8 @@ class CellDictionaryStore(val directory: File) {
             }
             return synchronized(lock) {
                 val old = read()
-                old.installed.firstOrNull { it.id == id }?.let { if (reusable(it)) return@synchronized it }
-                val entry = InstalledCellDictionary(id, "本地词库", "本地导入", summary.count, summary.skipped, "", hash,
+                old.installed.firstOrNull { it.id == id }?.let { if (reusable(it)) return@synchronized reuse(it) }
+                val entry = InstalledCellDictionary(id, customName ?: "本地词库", "本地导入", summary.count, summary.skipped, "", hash,
                     summary.english.size, summary.stroke, summary.annotated, summary.known, annotator != null,
                     weightsKept = true)
                 val previous = dictionaryFile(id)
@@ -365,6 +395,23 @@ class CellDictionaryStore(val directory: File) {
 
     fun selectEnglish(enabled: Boolean) = synchronized(lock) {
         save(read().copy(selectedEnglish = enabled))
+    }
+
+    /** 只改显示名：词库文件、选择与已应用集合都不动，改名立即生效，不用重新部署。 */
+    fun rename(id: String, newName: String): InstalledCellDictionary = synchronized(lock) {
+        val cleaned = cleanDisplayName(newName)
+        require(cleaned.isNotEmpty()) { "名称不能为空" }
+        applyName(id, cleaned)
+    }
+
+    /** 改 state.json 里这一条的名字；调用方须已持锁。名字没变就不写盘。 */
+    private fun applyName(id: String, name: String): InstalledCellDictionary {
+        val old = read()
+        val current = old.installed.firstOrNull { it.id == id } ?: throw IllegalArgumentException("词库不存在")
+        if (current.name == name) return current
+        val updated = current.copy(name = name)
+        save(old.copy(installed = old.installed.map { if (it.id == id) updated else it }))
+        return updated
     }
 
     /** Removes a downloaded or imported dictionary that is not in use; built-ins stay. */

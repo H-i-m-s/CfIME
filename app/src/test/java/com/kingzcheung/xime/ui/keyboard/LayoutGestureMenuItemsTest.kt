@@ -10,6 +10,7 @@ import com.kingzcheung.xime.settings.InputScheme
 import com.kingzcheung.xime.settings.LayoutKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,14 +82,18 @@ class LayoutGestureMenuItemsTest {
         assertTrue(ToolbarButton.LAYOUT_GESTURES.all { it in ToolbarButton.CUSTOMIZABLE && it in ToolbarButton.TOGGLES })
         val menu = QuickActionLayout.defaultMenu(emptyList())
         assertEquals(ToolbarButton.ARRANGE.id, menu.last())
-        assertEquals(ToolbarButton.LAYOUT_GESTURES.map { it.id }, menu.dropLast(1).takeLast(5))
+        // 默认菜单的布局手势序列：键盘手写紧跟滑行输入，然后是其余手势开关，最后是“排列”。
+        assertEquals(listOf(ToolbarButton.GLIDE.id, ToolbarButton.KEYBOARD_HANDWRITING.id,
+            ToolbarButton.T9_FLICK.id, ToolbarButton.FOURTEEN_SWIPE.id,
+            ToolbarButton.KANA_HINTS.id, ToolbarButton.FLICK_DISC.id), menu.dropLast(1).takeLast(6))
     }
 
     /**
      * 用户 11-28：「键盘手写」是布局手势组里的普通开关，与滑行输入同组；
-     * 只在中文 26 键和中文合并键（14/17 键）出现，英文/其他语言及其他布局没有它；默认不进菜单。
+     * 只在中文 26 键和中文合并键（14/17 键）生效，英文/其他语言及其他布局下在菜单里置灰保留；
+     * 本次起默认放进菜单（新装与已保存菜单补入一次），但仍不在工具栏默认可见项里。
      */
-    @Test fun keyboardHandwritingIsAGestureToggleOnChineseLetterAndMergedLayoutsOnlyAndNotInTheDefaultMenu() {
+    @Test fun keyboardHandwritingIsAGestureToggleOnChineseLetterAndMergedLayoutsOnlyAndInTheDefaultMenu() {
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.LAYOUT_GESTURE_GROUP)
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.TOGGLES)
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING in ToolbarButton.CUSTOMIZABLE)
@@ -110,7 +115,9 @@ class LayoutGestureMenuItemsTest {
             keySlides = KeySlides().with(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING)))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(chineseHandwriting, keyboard = SlideKeyboard.CHINESE_LETTERS))
         assertFalse(ToolbarButton.KEYBOARD_HANDWRITING.gestureOn(chineseHandwriting, keyboard = SlideKeyboard.MERGED))
-        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in QuickActionLayout.defaultMenu(emptyList()))
+        val defaultMenu = QuickActionLayout.defaultMenu(emptyList())
+        assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id in defaultMenu)
+        assertTrue(defaultMenu.indexOf(ToolbarButton.KEYBOARD_HANDWRITING.id) < defaultMenu.indexOf(ToolbarButton.ARRANGE.id))
         assertTrue(ToolbarButton.KEYBOARD_HANDWRITING.id !in ToolbarButton.DEFAULT_VISIBLE.map { it.id })
     }
 
@@ -124,5 +131,27 @@ class LayoutGestureMenuItemsTest {
         assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.ENGLISH)))
         assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.JAPANESE, kind = LayoutKind.T9)))
         assertFalse(ToolbarButton.STROKE_INPUT.appliesTo(profile(language = InputLanguage.ENGLISH, kind = LayoutKind.T9)))
+    }
+
+    /** 不适用的布局手势不再隐藏，而是给出通俗的原因（菜单、工具栏置灰时的提示）；可用时为 null。 */
+    @Test fun unavailableReasonIsPlainWordsForEachBlocker() {
+        val english = profile(language = InputLanguage.ENGLISH)
+        assertEquals("键盘手写仅支持中文输入", ToolbarButton.KEYBOARD_HANDWRITING.gestureUnavailableReason(english))
+        assertEquals("键盘手写需要字母键布局（如 26 键、14/17 键），当前键盘不支持",
+            ToolbarButton.KEYBOARD_HANDWRITING.gestureUnavailableReason(profile(kind = LayoutKind.T9)))
+        assertEquals("笔画输入仅在中文 26 键或九键可用", ToolbarButton.STROKE_INPUT.gestureUnavailableReason(english))
+        assertEquals("拂动选字母仅在九键可用", ToolbarButton.T9_FLICK.gestureUnavailableReason(profile()))
+        assertEquals("左右滑选字母仅在合并键布局可用", ToolbarButton.FOURTEEN_SWIPE.gestureUnavailableReason(profile()))
+        assertEquals("假名提示仅在假名键盘可用", ToolbarButton.KANA_HINTS.gestureUnavailableReason(profile()))
+        assertEquals("拂动圆盘仅在九键、合并键或假名键盘可用", ToolbarButton.FLICK_DISC.gestureUnavailableReason(profile()))
+        // 滑行：布局不适用先报布局；适用时再报被光标手势占用、或当前键盘不开关滑行。
+        assertEquals("滑行输入仅在 26 键或九键可用", ToolbarButton.GLIDE.gestureUnavailableReason(
+            profile(language = InputLanguage.JAPANESE, kind = LayoutKind.KANA_KEYPAD, scheme = InputScheme.KANA)))
+        assertEquals("左右滑已设为移动光标，滑行输入暂不可用",
+            ToolbarButton.GLIDE.gestureUnavailableReason(profile(), glideBlockedByCursor = true))
+        assertEquals("滑行输入仅在英文 26 键、中文全拼/双拼 26 键或九键可用",
+            ToolbarButton.GLIDE.gestureUnavailableReason(profile(), glideContextAvailable = false))
+        assertNull(ToolbarButton.GLIDE.gestureUnavailableReason(profile()))
+        assertNull(ToolbarButton.KEYBOARD_HANDWRITING.gestureUnavailableReason(profile(kind = LayoutKind.MERGED)))
     }
 }

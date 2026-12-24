@@ -10,11 +10,12 @@ import com.kingzcheung.xime.settings.LayoutKind
 
 /**
  * 布局手势开关（[ToolbarButton.LAYOUT_GESTURE_GROUP]）和普通入口一样可在「排列」里隐藏、排序；
- * 只在适用的布局出现（排列页同样只列出当前键盘会出现的）；这里决定适用布局、开关状态和存储键。
+ * 这里决定适用布局、开关状态和存储键。不适用的布局下，菜单、工具栏里已保存的位置置灰保留，
+ * 点击只弹原因提示（[gestureUnavailableReason]）；排列页仍只列出当前键盘适用的入口。
  * 「滑行输入」按当前键盘管两个开关：英文 26 键是英文滑行，中文全拼、双拼 26 键（[chinese] 为真）是「中文滑行输入」，
  * 两个开关各自独立，开英文不会顺带开中文（用户 10-31）。九键（[nine] 为真）上它管「九键滑行」：
  * 以前九键菜单里没有滑行开关，开了九键滑行在键盘上关不掉（用户 11-09）。
- * 「键盘手写」只在中文 26 键和合并键出现，和同一键盘的滑行互斥；九键、英文及其他语言不出现。
+ * 「键盘手写」只在中文 26 键和合并键生效，和同一键盘的滑行互斥；九键、英文及其他语言下在菜单里置灰。
  * 「笔画输入」在中文 26 键和九键出现：两处都是按键区画一笔筛候选。笔画输入只在有候选时接管那一笔，
  * 没候选时那一笔归滑行，所以它和滑行输入不互斥（用户 12-22）；和键盘手写是真抢同一片按键区，互斥。
  */
@@ -35,6 +36,36 @@ internal fun ToolbarButton.appliesTo(profile: InputProfile): Boolean {
         ToolbarButton.FLICK_DISC -> kind in setOf(LayoutKind.T9, LayoutKind.MERGED, LayoutKind.KANA_KEYPAD)
         else -> true
     }
+}
+
+/**
+ * 布局手势开关在当前语言和布局下不能用时的原因（给普通用户看的通俗说法）；可用时为 null。
+ * 除语言和布局外，「滑行输入」还受两个状态影响：[glideContextAvailable] 为假表示当前不是英文、
+ * 中文全拼/双拼 26 键或九键；[glideBlockedByCursor] 为真表示「键盘滑动」设成了移动光标，
+ * 整条字母区轨迹归光标手势，滑行暂时不能用。
+ */
+internal fun ToolbarButton.gestureUnavailableReason(
+    profile: InputProfile,
+    glideContextAvailable: Boolean = true,
+    glideBlockedByCursor: Boolean = false,
+): String? {
+    if (!appliesTo(profile)) return when (this) {
+        ToolbarButton.KEYBOARD_HANDWRITING ->
+            if (profile.language == InputLanguage.CHINESE) "键盘手写需要字母键布局（如 26 键、14/17 键），当前键盘不支持"
+            else "键盘手写仅支持中文输入"
+        ToolbarButton.STROKE_INPUT -> "笔画输入仅在中文 26 键或九键可用"
+        ToolbarButton.GLIDE -> "滑行输入仅在 26 键或九键可用"
+        ToolbarButton.T9_FLICK -> "拂动选字母仅在九键可用"
+        ToolbarButton.FOURTEEN_SWIPE -> "左右滑选字母仅在合并键布局可用"
+        ToolbarButton.KANA_HINTS -> "假名提示仅在假名键盘可用"
+        ToolbarButton.FLICK_DISC -> "拂动圆盘仅在九键、合并键或假名键盘可用"
+        else -> "当前键盘不支持该功能"
+    }
+    if (this == ToolbarButton.GLIDE) {
+        if (!glideContextAvailable) return "滑行输入仅在英文 26 键、中文全拼/双拼 26 键或九键可用"
+        if (glideBlockedByCursor) return "左右滑已设为移动光标，滑行输入暂不可用"
+    }
+    return null
 }
 
 internal fun ToolbarButton.gestureOn(

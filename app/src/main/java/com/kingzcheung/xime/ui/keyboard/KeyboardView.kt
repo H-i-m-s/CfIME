@@ -2821,11 +2821,17 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             inputPreferences.externalGlideEncodings)
     // 九键：菜单里的「滑行输入」开关「九键滑行」（用户 11-09：开了以后键盘上找不到地方关）。
     val nineGlideMenu = state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.T9
+    // 滑行开关：英文 26 键开关英文滑行，中文全拼、双拼 26 键开关中文滑行，九键开关九键滑行；
+    // 被「键盘滑动」设成移动光标时整条字母区轨迹归光标手势，滑行暂时不可用。
+    val glideContextAvailable = nineGlideMenu || state.isAsciiMode || chineseGlideMenu
+    val glideBlockedByCursor = inputPreferences.cursorGesture == CursorGestureMode.KEYBOARD
     val traditionalSwitchApplies = !state.isAsciiMode && !state.isHandwritingMode &&
         state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
         state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.PINYIN,
             com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN, com.kingzcheung.xime.settings.InputScheme.CANGJIE,
             com.kingzcheung.xime.settings.InputScheme.ZHUYIN)
+    // 英文状态标点固定半角，没有全角/半角可切。
+    val widthSwitch = if (state.isAsciiMode) null else state.schemaSwitches.firstOrNull { it.name == "full_shape" }
     // 长按剪贴板（留白按钮、工具栏图标）：面板直接落在常用语。常用语还空着就照常落在历史，
     // 免得把人送进一个空页面；面板本来就开着时不置标记，免得下次点开又跳回常用语。
     val clipboardFavorites = remember(quickContext) { ClipboardFavoriteStore.getInstance(quickContext) }
@@ -2836,7 +2842,9 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     }
     fun quickAction(id: String): ToolbarAction? {
         val item = resolveToolbarButtonItem(id, state.toolbarPluginButtons) ?: return null
-        val widthSwitch = if (state.isAsciiMode) null else state.schemaSwitches.firstOrNull { it.name == "full_shape" }
+        // 当前布局/状态不支持时不再隐藏：保留卡片、置灰显示，点击只弹原因提示（在返回前统一拦截）。
+        var enabled = true
+        var disabledReason: String? = null
         val onClick: () -> Unit = when (item) {
             // 空位只占一格，点了没反应（[ToolbarButtonItem.Blank]）。
             is ToolbarButtonItem.Blank -> ({})
@@ -2879,17 +2887,19 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                 ToolbarButton.TRANSCRIBE -> if (com.kingzcheung.xime.transcribe.TranscribePlugin.isActive(quickContext))
                     ({ viewModel.closeOverlay(); com.kingzcheung.xime.transcribe.TranscribeActivity.open(quickContext) }) else return null
                 ToolbarButton.ARRANGE -> ({ viewModel.showOverlay(OverlayRoute.ToolbarCustomize) })
-                // 布局手势开关只在适用的布局出现；排列页用同一规则（[quickAction] 为 null 即不列出）。
+                // 布局手势开关在不适用的语言/布局下置灰保留（原因见 [gestureUnavailableReason]）；
+                // 排列页另用 [quickActionListedInArrange] 保持只列当前键盘适用的入口。
                 ToolbarButton.KEYBOARD_HANDWRITING,
                 ToolbarButton.STROKE_INPUT,
                 ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FOURTEEN_SWIPE,
-                ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC ->
-                    if (item.button.appliesTo(state.inputProfile) &&
-                        // 滑行开关：英文 26 键开关英文滑行，中文全拼、双拼 26 键开关中文滑行，九键开关九键滑行；
-                        // 被「键盘滑动」占用时不出现。
-                        (item.button != ToolbarButton.GLIDE ||
-                            ((nineGlideMenu || state.isAsciiMode || chineseGlideMenu) && inputPreferences.cursorGesture != CursorGestureMode.KEYBOARD)))
-                        ({ item.button.flipGesture(quickContext, chineseGlideMenu, nineGlideMenu, slideKeyboard); Unit }) else return null
+                ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC -> {
+                    item.button.gestureUnavailableReason(state.inputProfile, glideContextAvailable, glideBlockedByCursor)
+                        ?.let { reason ->
+                            enabled = false
+                            disabledReason = reason
+                        }
+                    ({ item.button.flipGesture(quickContext, chineseGlideMenu, nineGlideMenu, slideKeyboard); Unit })
+                }
                 ToolbarButton.SOUND -> ({
                     SettingsPreferences.setSoundAndVibrationEnabled(quickContext, !(quickToggles.sound || quickToggles.vibration))
                 })
@@ -2922,26 +2932,40 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
                     else if (SettingsPreferences.shouldSkipIncognitoConfirm(quickContext)) SettingsPreferences.setIncognito(quickContext, true)
                     else incognitoConfirm = true
                 })
-                // 英文状态标点固定半角，入口不出现，避免“点了看不到变化，实际却改了状态”。
-                ToolbarButton.FULL_SHAPE -> widthSwitch?.let { sw -> { callbacks.onToggleSchemaSwitch?.invoke(sw); Unit } } ?: return null
-                // 拼音、双拼、仓颉、注音共用一个简繁开关。
+                // 英文状态标点固定半角，入口置灰并说明原因，避免“点了看不到变化，实际却改了状态”。
+                ToolbarButton.FULL_SHAPE -> widthSwitch?.let { sw -> { callbacks.onToggleSchemaSwitch?.invoke(sw); Unit } } ?: run {
+                    enabled = false
+                    disabledReason = "英文状态下标点固定半角，无需切换全角/半角"
+                    ({})
+                }
+                // 拼音、双拼、仓颉、注音共用一个简繁开关；其他语言或方案下置灰。
                 ToolbarButton.TRADITIONAL -> if (traditionalSwitchApplies) ({
                     inputPreferences.copy(language = inputPreferences.language.copy(traditionalOutput = !inputPreferences.traditionalOutput)).save(quickContext)
-                }) else return null
-                // 「语音转文本」关着时麦克风入口不出现（工具栏和菜单都是），不再显示一个点了只弹提示的图标。
-                ToolbarButton.VOICE -> if (!state.isSttEnabled) return null else ({
-                    if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
-                        if (!state.isVoiceMode) {
-                            if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
-                            else callbacks.onCommitCandidateBeforeModeChange?.invoke()
-                        }
-                        callbacks.onVoiceStickyToggle?.invoke()
-                    } else {
-                        android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
-                        PermissionHelper.requestRecordAudioPermission(quickContext)
+                }) else {
+                    enabled = false
+                    disabledReason = "当前语言或输入方案不支持简繁切换"
+                    ({})
+                }
+                // 「语音转文本」总开关关着时入口置灰（工具栏和菜单都是），长按仍可进入语音设置开启。
+                ToolbarButton.VOICE -> {
+                    if (!state.isSttEnabled) {
+                        enabled = false
+                        disabledReason = "语音转文本总开关已关闭，长按可进入语音设置开启"
                     }
-                    Unit
-                })
+                    ({
+                        if (PermissionHelper.hasRecordAudioPermission(quickContext)) {
+                            if (!state.isVoiceMode) {
+                                if (keyboardState is KeyboardLayoutState.T9Pinyin) callbacks.onT9SwitchAway?.invoke()
+                                else callbacks.onCommitCandidateBeforeModeChange?.invoke()
+                            }
+                            callbacks.onVoiceStickyToggle?.invoke()
+                        } else {
+                            android.widget.Toast.makeText(quickContext, "需要麦克风权限才能使用语音输入", android.widget.Toast.LENGTH_SHORT).show()
+                            PermissionHelper.requestRecordAudioPermission(quickContext)
+                        }
+                        Unit
+                    })
+                }
             }
             is ToolbarButtonItem.Plugin -> ({
                 if (item.hasSupportedAction()) {
@@ -2968,7 +2992,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             com.kingzcheung.xime.keyboard.ToolbarPressMenu(load = { load(plugin.pluginId) },
                 onChoose = { key, option -> toolbarFeedback(); choose(plugin.pluginId, key, option) })
         }
-        return ToolbarAction(item, onLongClick = openSettings, pressMenu = pressMenu, active = if (item is ToolbarButtonItem.Plugin)
+        val activeState = if (item is ToolbarButtonItem.Plugin)
             item.hasSupportedAction() && toolPanelOpenFor(state.toolPanelVisible, state.toolPanelPluginId, item.pluginId)
             else item is ToolbarButtonItem.Builtin && when (item.button) {
             ToolbarButton.EDIT -> (page as? KeyboardPage.Overlay)?.route == OverlayRoute.Edit
@@ -2996,10 +3020,38 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             ToolbarButton.FULL_SHAPE -> widthSwitch?.let { it.states.getOrNull(it.currentIndex) == "全角" } == true
             ToolbarButton.TRADITIONAL -> inputPreferences.traditionalOutput
             else -> false
-        }) {
-            toolbarFeedback()
-            onClick()
         }
+        val actionEnabled = enabled
+        val actionReason = disabledReason ?: "当前状态下不可用"
+        // 不可用项点击统一在这里拦下：弹原因、不切换、不关闭菜单；长按跳设置照旧走 onLongClick。
+        val guardedClick: () -> Unit = {
+            if (!actionEnabled) {
+                android.widget.Toast.makeText(quickContext, actionReason, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                toolbarFeedback()
+                onClick()
+            }
+        }
+        return ToolbarAction(item, active = actionEnabled && activeState, enabled = actionEnabled,
+            disabledReason = if (actionEnabled) null else actionReason,
+            onLongClick = openSettings, pressMenu = pressMenu, onClick = guardedClick)
+    }
+    // 排列页与菜单里直接编辑的候选池只列当前键盘会出现的入口（保持与置灰保留前的列表范围一致）：
+    // 布局手势看适用条件，全角/半角、简繁、语音看各自开关状态；插件按钮、字幕、录音转文字、拆字仍由 [quickAction] 是否可得决定。
+    fun quickActionListedInArrange(id: String): Boolean {
+        val item = resolveToolbarButtonItem(id, state.toolbarPluginButtons) ?: return false
+        if (item is ToolbarButtonItem.Builtin) {
+            val applicable = when (item.button) {
+                in ToolbarButton.LAYOUT_GESTURE_GROUP ->
+                    item.button.gestureUnavailableReason(state.inputProfile, glideContextAvailable, glideBlockedByCursor) == null
+                ToolbarButton.FULL_SHAPE -> widthSwitch != null
+                ToolbarButton.TRADITIONAL -> traditionalSwitchApplies
+                ToolbarButton.VOICE -> state.isSttEnabled
+                else -> true
+            }
+            if (!applicable) return false
+        }
+        return quickAction(id) != null
     }
     toolbarActionInvoker[0] = { id -> quickAction(id)?.onClick?.invoke() }
     // 无痕只在它自己的位置（工具栏或菜单）显示开启状态，不额外插入图标。
@@ -3015,7 +3067,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val toolbarQuickActions = (if (inlineEditor.active) inlineEditor.toolbar else state.toolbarButtons).mapNotNull(::toolbarAction)
     val menuQuickActions = menuPanelIds(if (inlineEditor.active) inlineEditor.menu else state.menuButtons, inlineEditingEnabled)
         .mapNotNull(::quickAction)
-    val unusedQuickActions = if (inlineEditor.active) inlineEditor.unused.mapNotNull(::quickAction) else emptyList()
+    val unusedQuickActions = if (inlineEditor.active)
+        inlineEditor.unused.filter(::quickActionListedInArrange).mapNotNull(::quickAction) else emptyList()
     // 工具栏剪贴板图标有了新长按：第一次画在主键盘上时在它上方提醒 3 秒，全设备只提一次。
     // 调节尺寸、悬浮、英文页也都有工具栏，但提示只给平时的固定键盘。
     LaunchedEffect(
@@ -3056,7 +3109,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             toolbarQuickActions.map { it.item.id }, menuQuickActions.map { it.item.id },
             // 「排列」不列进可添加的候选：菜单里直接编辑时菜单面板本来就不显示它，加进去也看不到。
             (ToolbarButton.CUSTOMIZABLE.map { it.id } + state.toolbarPluginButtons.map { it.id })
-                .distinct().filter { it != ToolbarButton.ARRANGE.id && quickAction(it) != null })
+                .distinct().filter { it != ToolbarButton.ARRANGE.id && quickActionListedInArrange(it) })
     } }
     // 面板高度包含工具栏/候选栏；按键区只分配剩余高度。
     // Service 以整张卡片顶部上报避让区域，不能只上报按键区。
@@ -4310,6 +4363,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
         menuQuickActions = menuQuickActions,
         unusedQuickActions = unusedQuickActions,
         quickAction = { id -> quickAction(id) },
+        quickActionListedInArrange = { id -> quickActionListedInArrange(id) },
         toolbarFeedback = toolbarFeedback,
         keyboardContext = keyboardContext,
         kbShadow = kbShadow,
@@ -4571,6 +4625,8 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanel(
     menuQuickActions: List<ToolbarAction>,
     unusedQuickActions: List<ToolbarAction>,
     quickAction: (String) -> ToolbarAction?,
+    /** 排列页只列当前键盘会出现的入口（见 KeyboardView 里的同名判断）。 */
+    quickActionListedInArrange: (String) -> Boolean,
     toolbarFeedback: () -> Unit,
     keyboardContext: android.content.Context,
     kbShadow: com.kingzcheung.xime.settings.KeyboardShadowConfig,
@@ -4735,8 +4791,8 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanel(
             is OverlayRoute.ToolbarCustomize -> ToolbarCustomizeView(
                 toolbarButtons = state.toolbarButtons,
                 menuButtons = state.menuButtons,
-                // 排列页只列当前键盘工具栏／菜单里真会出现的入口，与菜单一致。
-                isShown = { quickAction(it) != null },
+                // 排列页只列当前键盘工具栏／菜单里真会出现的入口，与菜单一致；置灰保留的手势项不因非 null 混进来。
+                isShown = { quickActionListedInArrange(it) },
                 isActive = { quickAction(it)?.active == true },
                 pluginButtons = state.toolbarPluginButtons,
                 keyTextColor = keyTextColor,

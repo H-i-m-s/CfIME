@@ -72,10 +72,11 @@ enum class ToolbarButton(
     // 切换当前方案的输出字形；注音使用独立的简体设置。
     // 键盘上按当前状态显示“繁体”或“简体”（见 [stateLabel]）；图标随状态换「简」或「繁」（TraditionalGlyphIcons.kt、ToolbarButtonIcon）。
     TRADITIONAL("traditional", "简繁", SimplifiedGlyphIcon),
-    // 布局手势开关：只在对应布局里出现（见 LayoutGestureMenuItems.kt），其他布局自动隐藏。
+    // 布局手势开关：在适用的键盘上可开关（见 LayoutGestureMenuItems.kt），当前语言或布局不适用时
+    // 在菜单、工具栏已保存的位置置灰保留，点击只弹原因提示。
     // 键盘手写和滑行输入抢同一笔（整条字母区轨迹），偏好层互斥（见 KeyboardInputPreferences.withKeyboardHandwriting）；
-    // 只在 26 键出现，默认不放进菜单，用户在「排列」里自己加。图标是键盘上斜放一支笔（KeyboardHandwritingIcon.kt），
-    // 和手写查字的笔、滑行的「手势」分开。
+    // 只在中文拼音/双拼的字母键布局（26 键、14/17 键）生效，默认放进菜单（新装与已保存菜单补入一次）。
+    // 图标是键盘上斜放一支笔（KeyboardHandwritingIcon.kt），和手写查字的笔、滑行的「手势」分开。
     KEYBOARD_HANDWRITING("keyboard_handwriting", "键盘手写", KeyboardHandwritingIcon),
     // 笔画输入：有候选时在按键区的字母键上画一笔，按笔画筛重码字。第三种整块键盘手势，
     // 和键盘手写是真抢同一片按键区，偏好层互斥；和滑行输入不互斥（笔画输入只在有候选时接管那一笔，
@@ -110,11 +111,14 @@ enum class ToolbarButton(
         // 字幕不在这份清单里：它是「字幕」插件的按钮，插件装上并启用时才放进菜单（CaptionPlugin）。
         // 皮肤紧随玻璃之后；[QuickActionLayout.defaultMenu] 会在玻璃与皮肤之间插进「深色模式」，与新装默认顺序一致。
         val DEFAULT_MENU = listOf(SETTINGS, FLOAT, OCR, SOUND, VOICE_PAD, GLASS, SKIN, INCOGNITO, FULL_SHAPE, ARRANGE)
-        /** 布局手势开关：默认排在菜单的“排列”之前（见 QuickActionLayout.defaultMenu），每个布局只显示适用的一两个。 */
+        /**
+         * 布局手势开关：默认排在菜单的“排列”之前（见 QuickActionLayout.defaultMenu）。
+         * 不适用的布局在菜单、工具栏里置灰保留，排列页只列出当前键盘适用的入口。
+         */
         val LAYOUT_GESTURES = listOf(GLIDE, T9_FLICK, FOURTEEN_SWIPE, KANA_HINTS, FLICK_DISC)
         /**
-         * 「布局手势开关」这一组的全部入口：[LAYOUT_GESTURES] 加上只在 26 键出现的「键盘手写」，以及 26 键和九键的「笔画输入」。
-         * 默认菜单与已保存菜单的补齐只用 [LAYOUT_GESTURES]，所以这两项默认不显示，要用户在「排列」里自己加；
+         * 「布局手势开关」这一组的全部入口：[LAYOUT_GESTURES] 加上中文字母键布局的「键盘手写」，以及中文 26 键和九键的「笔画输入」。
+         * 默认菜单与已保存菜单的补齐纳入 [LAYOUT_GESTURES] 与 [KEYBOARD_HANDWRITING]；「笔画输入」要用户在「排列」里自己加。
          * 排列页、键盘上的适用布局判断和开关状态走这一组。
          */
         val LAYOUT_GESTURE_GROUP = LAYOUT_GESTURES + KEYBOARD_HANDWRITING + STROKE_INPUT
@@ -144,6 +148,10 @@ enum class ToolbarButton(
 data class ToolbarAction(
     val item: ToolbarButtonItem,
     val active: Boolean = false,
+    /** 当前布局或状态不支持时为 false：菜单、工具栏保留卡片并置灰，点击只弹 [disabledReason]，不切换。 */
+    val enabled: Boolean = true,
+    /** 不可用时点一下给用户看的原因（通俗说法）；可用时为 null。 */
+    val disabledReason: String? = null,
     /** 菜单里长按：打开这一项在设置里的对应页；没有对应设置时为 null。 */
     val onLongClick: (() -> Unit)? = null,
     /** 工具栏上长按：直接做一件事（不弹列表，松手结束）；null 时工具栏上这一枚没有长按。 */

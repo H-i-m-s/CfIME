@@ -92,6 +92,8 @@ data class MenuItem(
     /** 长按打开设置里的对应项；没有对应设置时为 null，长按不响应。 */
     val onLongClick: (() -> Unit)? = null,
     val hidden: Boolean = false,
+    /** 当前布局/状态不支持时为 false：卡片置灰、不高亮，点击只弹 [ToolbarAction.disabledReason]（长按仍可跳设置）。 */
+    val enabled: Boolean = true,
 )
 
 data class MenuBarState(
@@ -122,10 +124,12 @@ fun MenuBar(
     val inlineEditor = LocalInlineQuickActionEditor.current
     val menuItems = (actions.map { it to false } + hiddenActions.map { it to true }).map { (action, hidden) ->
         val toggle = (action.item as? ToolbarButtonItem.Builtin)?.button in ToolbarButton.TOGGLES
-        MenuItem(label = action.item.stateLabel(action.active), action = action.onClick, id = action.item.id,
-            currentState = if (toggle) (if (action.active) "已开启" else "已关闭") else null,
-            selected = if (toggle) action.active else null, toolbarItem = action.item, onLongClick = action.onLongClick,
-            hidden = hidden)
+        val active = action.enabled && action.active
+        MenuItem(label = if (action.enabled) action.item.stateLabel(action.active) else action.item.label,
+            action = action.onClick, id = action.item.id,
+            currentState = if (toggle) (if (!action.enabled) "不可用" else if (active) "已开启" else "已关闭") else null,
+            selected = if (toggle) active else null, enabled = action.enabled,
+            toolbarItem = action.item, onLongClick = action.onLongClick, hidden = hidden)
     } + if (actions.isEmpty() && hiddenActions.isEmpty() && inlineEditor?.active == true)
         listOf(MenuItem(label = "拖动到这里", id = "#empty-menu", action = {})) else emptyList()
     if (menuItems.isEmpty()) {
@@ -158,7 +162,7 @@ fun MenuItemButton(
             .clearAndSetSemantics { })
         return
     }
-    val on = item.selected == true
+    val on = item.selected == true && item.enabled
     // 开了玻璃，格子和按键是同一种玻璃键帽（同一个透明度，透出后面）；原来一直是不透明的键色，
     // 玻璃键盘上一整块实心格子（用户 11-09）。
     // 开启的开关用文字色作底、取反色作字，任何主题下都能一眼看出；玻璃上也留一点透。
@@ -174,6 +178,10 @@ fun MenuItemButton(
         else -> cardBaseFill
     }
     val content = if (on) (if (textColor.luminance() > .5f) Color.Black else Color.White) else cardBaseText
+    // 不可用项（当前布局/状态不支持，置灰保留在菜单里）内容调淡；编辑态的隐藏折叠也让位（乘法叠加）。
+    val contentColor = if (item.enabled) content else content.copy(alpha = content.alpha * MENU_DISABLED_CONTENT_ALPHA)
+    // 图标颜色：可用时按开关态分 1f / 0.7f；不可用时图标和文字统一 0.42 透明度（不能拿 contentColor 再 copy 覆盖掉）。
+    val iconColor = if (item.enabled) content.copy(alpha = 0.7f) else content.copy(alpha = MENU_DISABLED_CONTENT_ALPHA)
     Box(modifier.onGloballyPositioned { inlineEditor?.registerMenuSize(it.boundsInRoot()) }
         .then(if (item.toolbarItem != null && !item.hidden) Modifier.inlineQuickActionTarget(item.id) else Modifier)
         .combinedClickable(enabled = inlineEditor?.active != true, onLongClick = item.onLongClick) { item.action() }
@@ -196,16 +204,16 @@ fun MenuItemButton(
         verticalArrangement = Arrangement.Center
     ) {
         if (item.toolbarItem != null) {
-            val tint = content.copy(alpha = if (on) 1f else 0.7f)
+            val tint = if (on) content else iconColor
             // 语音放在菜单里时同工具栏：离线模型已在内存就稍微变绿 / 绿色主题加小圆点（用户 12-07）。
-            val readyMark = if (!on && item.toolbarItem.id == com.kingzcheung.xime.keyboard.ToolbarButton.VOICE.id &&
+            val readyMark = if (!on && item.enabled && item.toolbarItem.id == com.kingzcheung.xime.keyboard.ToolbarButton.VOICE.id &&
                 voiceModelReady()) voiceReadyMark(tint, null) else null
             ToolbarButtonIcon(item = item.toolbarItem, tint = readyMark?.iconTint ?: tint,
                 modifier = Modifier.size(26.dp).voiceReadyDot(readyMark?.dot), active = on)
         } else if (item.textIcon != null) {
             Text(
                 text = item.textIcon,
-                color = content.copy(alpha = 0.7f),
+                color = iconColor,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
@@ -214,14 +222,14 @@ fun MenuItemButton(
             Icon(
                 painter = item.icon,
                 contentDescription = item.label,
-                tint = content.copy(alpha = 0.7f),
+                tint = iconColor,
                 modifier = Modifier.size(26.dp)
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = item.label,
-            color = content,
+            color = contentColor,
             fontSize = 12.sp,
             lineHeight = if (isLandscape) 13.sp else 14.sp,
             fontWeight = FontWeight.Medium,
@@ -251,3 +259,6 @@ fun MenuItemButton(
 
 /** 玻璃上开启的格子：反色底留一点透，白字黑字对它都在 10:1 以上。 */
 internal const val MENU_ON_GLASS_ALPHA = .86f
+
+/** 不可用卡片（当前布局/状态不支持）的图标与文字透明度：一眼看出是灰色不可点。 */
+internal const val MENU_DISABLED_CONTENT_ALPHA = .42f

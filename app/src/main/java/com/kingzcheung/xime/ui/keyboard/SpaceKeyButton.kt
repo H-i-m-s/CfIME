@@ -82,6 +82,8 @@ fun SpaceKeyButton(
     cornerLabel: String? = null,
     /** 英文键盘时用皮肤的英文空格文案；不传时按方案名推断（Cj SpaceKeyButton 70）。 */
     isEnglish: Boolean = schemaName == "英文" || schemaName.equals("English", ignoreCase = true),
+    /** 空格键的测试标签；侧栏外框里的两个空格分开打标签，避免与底排空格冲突。 */
+    testTag: String = "space-key",
 ) {
     val settings = LocalKeyboardInputPreferences.current
     val actions = LocalKeyboardInputActions.current
@@ -254,7 +256,7 @@ fun SpaceKeyButton(
         }
     }
     BoxWithConstraints(
-        modifier.fillMaxSize().testTag("space-key")
+        modifier.fillMaxSize().testTag(testTag)
             .onGloballyPositioned {
                 spaceCoords = it
                 it.positionInRoot().let { p -> spaceOrigin[0] = p.x; spaceOrigin[1] = p.y }

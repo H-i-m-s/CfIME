@@ -119,6 +119,9 @@ enum class LetterFrameTemplate(
     /** 键区总高度（排）：字母排加上底部控制行（若有）。 */
     val bodyRowUnits: Float get() = letterRowCount + if (hasBottomControlRow) 1f else 0f
 
+    /** 左右两侧是否带功能栏；ClearFlow 五排这类外框模板为 true，标准三排、蜂窝等无侧栏模板为 false。 */
+    val hasSideRails: Boolean get() = railSlotTable.isNotEmpty()
+
     /** 某一侧的功能栏槽位，自上而下；没有侧栏的模板为空表。 */
     fun railSlots(side: RailSide): List<RailSlot> = railSlotTable[side].orEmpty()
 

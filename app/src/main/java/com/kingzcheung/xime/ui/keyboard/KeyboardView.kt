@@ -2012,6 +2012,11 @@ fun KeyboardView(
     val behindOverhangStickers = overhangStickers.filter { it.behindKeys }
     val frontOverhangStickers = overhangStickers.filter { !it.behindKeys }
 
+    // 带侧栏外框的自定义布局（ClearFlow）：悬浮四角缩放与调节框都按模板 8 × 5 外框口径算，不分体。
+    val railCustom = remember(keysCfgVersion, state.currentSchemaId, state.isAsciiMode) {
+        KeysConfigHelper.letterLayout(state.currentSchemaId, state.isAsciiMode)?.takeIf { it.frame.hasSideRails }
+    }
+
     if (state.isFloatingVoicePad) {
         FloatingVoicePad(
             isVoiceMode = state.isVoiceMode,
@@ -2140,7 +2145,8 @@ fun KeyboardView(
                 save(g.widthDp, bodyHeightDp, g.horizontalOffsetDp, g.bottomOffsetDp)
             }
         },
-        cornerResizeAspect = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind),
+        cornerResizeAspect = if (railCustom != null) KeyboardAspectLimits.RailLetters
+            else KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind),
         cornerResizeHeightOnly = inputPreferences.splitKeyboardEnabled &&
             supportsSplitKeyboard(state.currentSchemaId, state.isAsciiMode),
         onCornerTap = callbacks.onKeyboardResize,
@@ -2223,10 +2229,14 @@ fun KeyboardView(
             initialBottomPaddingDp = initialPadding,
             bottomKeyClearance = floatingBottomClearance,
             density = resizeControlDensity,
-            aspectLimits = KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind, letterSplit, splitGapFraction),
-            squareSnap = KeyboardSquareSnap.forLayout(state.inputProfile.layout.kind, letterSplit, splitGapFraction,
-                inputPreferences.wideKeys, numberRow = inputPreferences.numberRow,
-                numberRowFullHeight = inputPreferences.numberRowFullHeight)
+            aspectLimits = if (railCustom != null) KeyboardAspectLimits.RailLetters
+                else KeyboardAspectLimits.forLayout(state.inputProfile.layout.kind, letterSplit, splitGapFraction),
+            squareSnap = (railCustom?.let { KeyboardSquareSnap.forCustomLayout(it.frame,
+                    wideKeys = inputPreferences.wideKeys, numberRow = inputPreferences.numberRow,
+                    numberRowFullHeight = inputPreferences.numberRowFullHeight) }
+                ?: KeyboardSquareSnap.forLayout(state.inputProfile.layout.kind, letterSplit, splitGapFraction,
+                    inputPreferences.wideKeys, numberRow = inputPreferences.numberRow,
+                    numberRowFullHeight = inputPreferences.numberRowFullHeight))
                 ?.copy(candidateZoom = candidateTextZoom(rememberCandidateTextSize())),
             splitGapFraction = splitGapSetting,
             splitPitchDp = splitPitchDp,
@@ -6455,7 +6465,8 @@ private fun ExpandedCandidatePage(
                 custom = custom != null,
                 split = inputPreferences.splitKeyboardEnabled && supportsSplitKeyboard(state.currentSchemaId, ascii),
                 // 底排「紧凑一行」时模式键更宽：展开候选页的左右栏要跟着对齐。
-                compact = inputPreferences.compactBottomRow)
+                compact = inputPreferences.compactBottomRow,
+                customLayout = custom)
         }
     }
     val barAssociationCount = visibleBarAssociations.size

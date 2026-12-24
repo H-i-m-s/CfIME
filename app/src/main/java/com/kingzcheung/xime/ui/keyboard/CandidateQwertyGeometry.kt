@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import com.kingzcheung.xime.settings.CustomKeyboardLayout
+
 /** Geometry of the typing layout behind the expanded candidate page. Fractions exclude its gutter. */
 data class CandidateQwertyGeometry(
     val columns: Float,
@@ -20,8 +22,10 @@ internal fun candidateQwertyGeometry(
     custom: Boolean,
     split: Boolean,
     compact: Boolean = false,
+    /** 自定义布局对象；带侧栏外框的模板（ClearFlow）按外框总列数算，null 时沿用 [letterKeyboardColumns]。 */
+    customLayout: CustomKeyboardLayout? = null,
 ): CandidateQwertyGeometry {
-    val columns = letterKeyboardColumns(rows, fourteenKey)
+    val columns = letterBodyColumns(customLayout, rows, fourteenKey)
     val bottom = letterKeyboardBottomRow(rows, fourteenKey, compact)
     val right = if (split) .45f * 1.2f / 5.2f else bottom.enter / bottom.total
     return CandidateQwertyGeometry(columns, split,

@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.settings.LayoutKind
+import com.kingzcheung.xime.settings.LetterFrameTemplate
 
 /** Visual cap geometry, sharing the renderer's gutters and adaptive gaps. */
 internal data class KeyboardSquareSnap(val columns: Float, val split: Boolean, val keypad: Boolean,
@@ -61,6 +62,17 @@ internal data class KeyboardSquareSnap(val columns: Float, val split: Boolean, v
             LayoutKind.T9 -> KeyboardSquareSnap(5f * 3f / 3.4f, false, true, wideKeys = wideKeys)
             else -> null
         }
+
+        /**
+         * 带侧栏外框的自定义布局（ClearFlow）：列数与排数按模板外框算，侧栏模板不分体。
+         * 非侧栏模板返回 null，由调用方继续走 [forLayout]。
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun forCustomLayout(frame: LetterFrameTemplate, split: Boolean = false, wideKeys: Boolean = false,
+            numberRow: Boolean = false, numberRowFullHeight: Boolean = false): KeyboardSquareSnap? =
+            if (!frame.hasSideRails) null else KeyboardSquareSnap(frame.bodyColumns, false, false,
+                wideKeys = wideKeys,
+                rows = frame.bodyRowUnits + if (numberRow) numberRowHeightWeight(numberRowFullHeight) else 0f)
     }
 }
 

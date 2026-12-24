@@ -60,4 +60,23 @@ class PortablePreferencesTest {
         assertEquals("keep", prefs.getString("current_schema", null))
         assertFalse(prefs.contains("backup_include_personal"))
     }
+
+    @Test fun importedCommentContentUpdatesGlossaryState() = runBlocking {
+        try {
+            SettingsPreferences.setCandidateCommentMode(context, CandidateCommentMode.AUTO)
+            SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.PINYIN)
+            val gloss = PortableBackup.decode("""{"schema":1,"preferences":{"CandidateComments":"auto",
+                "CandidateCommentContent":"gloss"},"phrases":[]}""")
+            PortableBackupIO.merge(context, gloss.select(false, true, false))
+            assertEquals(CandidateCommentMode.AUTO, SettingsPreferences.candidateCommentMode(context))
+            assertEquals(CandidateCommentContent.GLOSS, SettingsPreferences.candidateCommentContent(context))
+            val pinyin = PortableBackup.decode("""{"schema":1,"preferences":{"CandidateCommentContent":"pinyin"},"phrases":[]}""")
+            PortableBackupIO.merge(context, pinyin.select(false, true, false))
+            assertEquals(CandidateCommentContent.PINYIN, SettingsPreferences.candidateCommentContent(context))
+            assertEquals(CandidateCommentMode.AUTO, SettingsPreferences.candidateCommentMode(context))
+        } finally {
+            SettingsPreferences.setCandidateCommentMode(context, CandidateCommentMode.AUTO)
+            SettingsPreferences.setCandidateCommentContent(context, CandidateCommentContent.PINYIN)
+        }
+    }
 }

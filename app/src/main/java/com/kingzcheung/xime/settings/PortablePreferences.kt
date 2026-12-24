@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.settings
 
 import android.content.Context
+import com.kingzcheung.xime.gloss.CandidateGlossary
+import com.kingzcheung.xime.rime.AuxCodeComments
 import com.kingzcheung.xime.ui.keyboard.CANDIDATE_TEXT_SIZE_MAX_SP
 import com.kingzcheung.xime.ui.keyboard.CANDIDATE_TEXT_SIZE_MIN_SP
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences as Keyboard
@@ -115,6 +117,7 @@ internal object PortablePreferences {
                 key != null -> edit.putBoolean(key, if (name == "Continuous") !value.boolean else value.boolean)
                 name == "Theme" -> edit.putInt("dark_mode", modes.indexOf(value.content))
                 name == "FontSize" -> edit.putInt("candidate_text_size", value.int)
+                // 原样恢复备份里存的组合（含 auto + 释义），不在这里替另一台设备改写显式选择。
                 name == "CandidateComments" -> edit.putString(SettingsPreferences.KEY_CANDIDATE_COMMENT_MODE, value.content.uppercase())
                     .putBoolean(SettingsPreferences.KEY_SHOW_CANDIDATE_COMMENTS, value.content != "hide")
                 name == "CandidateCommentContent" -> edit.putString(SettingsPreferences.KEY_CANDIDATE_COMMENT_CONTENT, value.content.uppercase())
@@ -125,6 +128,12 @@ internal object PortablePreferences {
         }
         if ("DeleteSkipsPrediction" in changes.input) edit.remove("clear_swipe_skips_association")
         check(edit.commit()) { "无法写入跨端偏好" }
+        if ("CandidateComments" in changes.display || "CandidateCommentContent" in changes.display) {
+            // 内存里的释义词典与形码注释表要跟上已落盘的新设置，键盘弹出中也能立刻按新内容刷新。
+            val app = context.applicationContext
+            CandidateGlossary.prepare(app)
+            AuxCodeComments.prepare(app)
+        }
         changes.input["KeyVibration"]?.let { SettingsPreferences.setVibrationEnabled(context, it.jsonPrimitive.boolean) }
         changes.display["Accent"]?.let { value ->
             val theme = accents.getValue(value.jsonPrimitive.content)

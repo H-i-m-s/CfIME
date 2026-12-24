@@ -50,7 +50,7 @@ internal fun T9SuppressionPanel() {
     }
     val listState = rememberLazyListState()
     LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp, bottom = 24.dp)) {
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
         if (words.isNotEmpty()) {
             item {
                 DictionarySearchField(

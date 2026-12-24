@@ -85,7 +85,7 @@ import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
 import com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1
 import com.kingzcheung.xime.ui.keyboard.letterKeySpan
 import com.kingzcheung.xime.ui.keyboard.letterKeyboardFrame
-import com.kingzcheung.xime.ui.keyboard.modeSlotOrder
+import com.kingzcheung.xime.keyboard.modeSlotOrder
 import com.kingzcheung.xime.ui.keyboard.planRailFrameRow
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences

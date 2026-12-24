@@ -193,7 +193,7 @@ internal fun InstalledPluginsList(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp, bottom = 24.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)
     ) {
         if (uiState.isLoading) {
             item {

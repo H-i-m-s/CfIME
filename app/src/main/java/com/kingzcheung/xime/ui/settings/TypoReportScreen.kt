@@ -150,7 +150,7 @@ fun TypoReportScreen(onBack: () -> Unit) {
         val listState = rememberLazyListState()
         LazyColumn(state = listState,
             modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
                 bottom = if (reports.isNotEmpty()) 8.dp else 24.dp)) {
             item {
                 SettingsSection(title = "记录设置", content = {

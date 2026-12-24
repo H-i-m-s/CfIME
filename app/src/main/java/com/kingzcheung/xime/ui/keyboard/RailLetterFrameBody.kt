@@ -32,10 +32,10 @@ internal sealed interface RailFrameCellSlot {
 }
 
 /** 字母格：[weight] 来自 [CustomKeyboardLayout.rowWidths] 的归一结果，合并键按字母数占份数。 */
-internal data class LetterSlot(val key: String, val weight: Float) : RailFrameCellSlot
+internal data class LetterSlot(val key: String, override val weight: Float) : RailFrameCellSlot
 
 /** 锚点格：占一列，[FrameAnchor.text] 是键面符号。 */
-internal data class AnchorSlot(val anchor: FrameAnchor, val weight: Float = 1f) : RailFrameCellSlot
+internal data class AnchorSlot(val anchor: FrameAnchor, override val weight: Float = 1f) : RailFrameCellSlot
 
 private const val RAIL_PLAN_EPSILON = 0.01f
 
@@ -202,7 +202,7 @@ internal fun RailLetterFrameBody(
     val railWeights = remember(layout, frame, rowWeights) { railSlotRowWeights(layout, rowWeights) }
     Row(modifier = modifier.fillMaxWidth().fillMaxHeight()) {
         RailSideColumn(RailSide.LEFT, frame, railWeights, roleSlot)
-        Column(Modifier.weight(frame.centralColumns).fillMaxHeight()) {
+        Column(Modifier.weight(frame.centralColumns.toFloat()).fillMaxHeight()) {
             rowCells.forEachIndexed { rowIndex, cells ->
                 Row(Modifier.fillMaxWidth().weight(rowWeights[rowIndex])) {
                     val slots = remember(layout, rowIndex, cells, splitMerged) {
@@ -334,7 +334,7 @@ private fun FrameAnchorKey(
         anchor.text == "?" -> if (fullWidth) "?" else "？"
         else -> null
     }
-    val upText = (upOverride ?: defaultUp).ifEmpty { null }
+    val upText = (upOverride ?: defaultUp)?.ifEmpty { null }
     val downText = downOverride?.ifEmpty { null }
     val rightSide = anchor.startColumn * 2 >= gridColumns
     val longPressMenu = remember(primaryText, upText, rightSide, directEnglishPunct) {

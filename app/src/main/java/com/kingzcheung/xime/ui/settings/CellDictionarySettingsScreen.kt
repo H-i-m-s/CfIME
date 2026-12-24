@@ -175,7 +175,7 @@ fun CellDictionarySettingsPanel(
         val listState = rememberLazyListState()
         LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(padding)
             .testTag("cell-dictionary-list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
                 bottom = if (dictionaries.pending || dictionaries.selected.isNotEmpty()) 8.dp else 24.dp)) {
             // 顶上只留搜索和导入一行，词库列表紧跟着；开关和说明放到列表下面（11-03「占了半个屏幕」）。
             item {

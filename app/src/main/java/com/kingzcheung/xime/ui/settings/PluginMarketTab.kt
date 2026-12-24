@@ -60,7 +60,7 @@ internal fun PluginsMarketTab(onInstalledDetail: (String) -> Unit, onManageSourc
     PullToRefreshBox(isRefreshing = state.refreshing && state.plugins.isEmpty(), onRefresh = model::refresh) {
         LazyColumn(
             state = listState, modifier = Modifier.fillMaxSize().settingsGutterScroll(listState),
-            contentPadding = PaddingValues(horizontal = 12.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // 分组名、源的数量、管理入口是同一件事的三个角度：这是什么、从几个地方取、去哪改。

@@ -37,6 +37,7 @@
 #include <t9_pinyin_map.h>
 #include <t9_sentence_rescore.h>
 #include <t9_sentence_scorer.h>
+#include <learned_spelling.h>
 
 namespace cyime {
 namespace {
@@ -167,6 +168,18 @@ double SpellingCoverage(const an<Phrase>& phrase) {
 bool WholeAndSpelt(const an<Candidate>& candidate, size_t end) {
   const auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(candidate));
   return phrase && candidate->start() == 0 && candidate->end() == end && SpellingCoverage(phrase) >= 1.0;
+}
+
+// A pure-initials learned word (yyy -> 嘤嘤嘤, www -> 呜呜呜; learned_spelling.h): one initial key per syllable over the
+// whole input, picked at least twice, listed as the user phrase it is.
+bool IsPureInitialsLearnedCandidate(const an<Candidate>& c, size_t end) {
+  const auto p = c ? As<Phrase>(Candidate::GetGenuineCandidate(c)) : nullptr;
+  return p && !As<Sentence>(p) && p->type() == "user_phrase" &&
+         p->start() == 0 && p->end() == end && end > 0 &&
+         HanCharacters(p->text()).size() >= 3 &&
+         cyime::IsPureInitialsLearnedWord(p->entry().IsPredictiveMatch(), p->code().size(),
+                                          p->entry().quality_len, p->end() - p->start(),
+                                          std::max(p->entry().learned, p->entry().evidence));
 }
 
 // Kinds of single edit a nine-key lookup may offer (the keyboard's 拼音纠错 switches, see RefineOmission).
@@ -942,6 +955,27 @@ class PolicyTranslation : public Translation {
     }
     K14EnglishNotFirst();
     if (particles) particles->Promote(input, particle_start, head_, hidden, seen_);
+    // A pure-initials learned word (learned_spelling.h) takes its place in the whole menu, English candidates and the
+    // typed letters included. It runs after the rules above (merged corrections, literal English, K14EnglishNotFirst)
+    // so none of them moves it back down, and it only rotates candidates already in head_ (hidden stays hidden).
+    if (!numeric && !head_.empty()) {
+      const auto pi = std::find_if(head_.begin(), head_.end(), [&](const an<Candidate>& c) {
+        return IsPureInitialsLearnedCandidate(c, end_);
+      });
+      if (pi != head_.end()) {
+        const auto chinese_ahead = std::find_if(head_.begin(), pi, [&](const an<Candidate>& c) {
+          const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+          return p && c->end() == end_ && !HanCharacters(p->text()).empty();
+        });
+        // No Chinese word ahead of it: it won the Chinese weight comparison and takes head_[0]. Otherwise it holds the
+        // floor at head_[1] (pi is >= head_.begin() + 1 there), ahead of English candidates outside the Chinese slots.
+        if (chinese_ahead == pi) {
+          std::rotate(head_.begin(), pi, pi + 1);  // head_[0]: first in the whole menu
+        } else if (head_.size() >= 2) {
+          std::rotate(head_.begin() + 1, pi, pi + 1);  // head_[1]: second in the whole menu
+        }
+      }
+    }
     Advance();
   }
   bool Next() override { current_.reset(); Advance(); return !exhausted(); }

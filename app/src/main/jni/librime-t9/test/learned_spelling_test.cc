@@ -88,4 +88,31 @@ TEST(LearnedSpelling, RimePatchUsesPureInitialsLearnedWord) {
     EXPECT_LT(floor, yields) << path;
   }
 }
+
+// The menu policy keeps a pure-initials learned word in the top two of the whole menu (head_[0] when it won among the
+// Chinese words, head_[1] otherwise), after the English and K14 rules and only by rotating entries already listed.
+TEST(LearnedSpelling, CandidatePolicyKeepsPureInitialsLearnedWordInTheTopTwo) {
+  const std::string jni = std::string(CYIME_RIME_PATCH).substr(0, std::string(CYIME_RIME_PATCH).rfind("/cmake/"));
+  const std::string path = jni + "/librime_jni/candidate_policy.cc";
+  std::ifstream in(path);
+  ASSERT_TRUE(in.good()) << path;
+  std::stringstream text;
+  text << in.rdbuf();
+  const std::string policy = text.str();
+  ASSERT_FALSE(policy.empty()) << path;
+  EXPECT_NE(policy.find("#include <learned_spelling.h>"), std::string::npos) << path;
+  EXPECT_NE(policy.find("IsPureInitialsLearnedCandidate"), std::string::npos) << path;
+  EXPECT_NE(policy.find("cyime::IsPureInitialsLearnedWord("), std::string::npos) << path;
+  // The helper (which calls cyime::IsPureInitialsLearnedWord) is used and moved only after the last K14EnglishNotFirst().
+  const auto last_k14 = policy.rfind("K14EnglishNotFirst();");
+  ASSERT_NE(last_k14, std::string::npos) << path;
+  const auto use = policy.find("IsPureInitialsLearnedCandidate(c, end_)", last_k14);
+  ASSERT_NE(use, std::string::npos) << path << ": candidate_policy.cc no longer applies the pure-initials learned rule after K14EnglishNotFirst()";
+  const auto top = policy.find("std::rotate(head_.begin(), pi, pi + 1)", use);
+  const auto second = policy.find("std::rotate(head_.begin() + 1, pi, pi + 1)", use);
+  ASSERT_NE(top, std::string::npos) << path << ": no move of the learned word to the first place of the menu";
+  ASSERT_NE(second, std::string::npos) << path << ": no move of the learned word to the second place of the menu";
+  EXPECT_LT(use, top) << path;
+  EXPECT_LT(use, second) << path;
+}
 #endif

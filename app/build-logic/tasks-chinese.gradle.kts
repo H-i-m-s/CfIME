@@ -33,6 +33,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("cyletix10Preset", 1)
     inputs.property("colemakPreset", 1)
     inputs.property("typewisePreset", 1)
+    inputs.property("clearflowPreset", 1)
     inputs.property("t9EnglishIndex", 10)
     inputs.file(file("src/main/assets/english.txt"))
     inputs.property("measuredNeighborCorrection", 3)
@@ -1405,7 +1406,7 @@ val prepareChineseDictionaries by tasks.registering {
         })
         // Built-in letter arrangements (settings/BuiltinLetterLayouts.kt): same schema, own ID and name.
         for ((id, name) in listOf("pinyin_qwjrtk" to "QWJRTK（双拇指）", "pinyin_cyletix10" to "Cyletix10（实验）",
-                "pinyin_colemak" to "Colemak", "pinyin_typewise" to "Typewise")) {
+                "pinyin_colemak" to "Colemak", "pinyin_typewise" to "Typewise", "pinyin_clearflow" to "ClearFlow")) {
             File(root, "$id.schema.yaml").writeText(fullPinyinSchema
                 .replace("schema_id: rime_ice", "schema_id: $id")
                 .replace("name: 雾凇拼音", "name: $name"))

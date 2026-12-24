@@ -53,6 +53,9 @@ data class ExportedCustomLayout(
         put("rows", layout.rows.joinToString("/") { it.joinToString(",") })
         put("redVowels", layout.redVowels)
         put("redMoved", layout.redMoved)
+        // v3 旧包没有这两项：新增可选键，旧版与 Cj 忽略多余字段，导入再导出不丢模板与落点来源。
+        put("source", layout.source)
+        put("frame", layout.frame.storageId)
         if (layout.widths.isNotEmpty()) {
             put("widths", JSONObject().apply { layout.widths.forEach { (k, w) -> put(k, w.toDouble()) } })
         }
@@ -79,6 +82,10 @@ data class ExportedCustomLayout(
                     }
                 }
             }
+            val source = obj.optString("source", "").trim()
+            // 旧包没有 frame：按行形状推断（四排蜂窝认得出，其余 standard），存规范标识而不是空串。
+            val frameId = LetterFrameTemplate.fromStorageIdOrNull(obj.optString("frame", ""))?.storageId
+                ?: CustomKeyboardLayout.defaultFrameIdForRows(rows)
             val layout = CustomKeyboardLayout(
                 id = CustomKeyboardLayout.fresh().id,
                 name = rawName,
@@ -86,6 +93,8 @@ data class ExportedCustomLayout(
                 redVowels = obj.optBoolean("redVowels", false),
                 redMoved = obj.optBoolean("redMoved", true),
                 widths = widths,
+                source = source,
+                frameId = frameId,
             )
             if (!layout.valid()) return null
             val symbols = buildMap {

@@ -299,7 +299,7 @@ internal fun LayoutInputSettingsContent(category: LayoutInputCategory, onBack: (
                         costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.GLIDE_TYPING)
                     HorizontalDivider()
                     SettingsToggleItem(Icons.TwoTone.Gesture, "中文滑行",
-                        "在全拼、双拼 26 键上划过拼音输入词语；这个键盘的角标改为长按，笔画、手写不再在它上面",
+                        "在全拼、双拼字母键盘上划过拼音输入词语；这个键盘的角标改为长按，笔画、手写不再在它上面",
                         checked = com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE in settings.keySlides[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS], onCheckedChange = {
                             settings = settings.toggleKeySlide(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, it)
                             settings.save(context)
@@ -372,13 +372,13 @@ internal fun NeighborCorrectionSection(
         else "只用于 26 键全拼、双拼、九键、14 键"
     // 强度（11-16）：邻键纠错和九键各一条滑条，每一档下面写实测效果；最后几行是现在这种开关和强度组合测出来的效果。
     val on = typos.filterValues { it }.keys
-    // 按键落点校准按这套键盘的来源那一套看形态：26 键、14 键、17 键（自建布局按它复制自的那一套算，
+    // 按键落点校准按这套键盘的来源那一套看形态：26 键、14 键、17 键与 ClearFlow 四种基础形态（自建布局按它复制自的那一套算，
     // 见 tapFieldSource；到底哪套算数见 tapFieldSupported：键盘侧、这一行、学习情况页读的是同一个判断，
     // 不能一处接上了、另一处说这套不支持；语言与方案不是门槛）。
     val tapFieldProfile = remember(context) {
         InputProfiles.current(SettingsPreferences.getCurrentSchema(context))
     }
-    val tapFieldLock = if (tapFieldSupported(tapFieldProfile)) null else "只用于 26 键、14 键、17 键"
+    val tapFieldLock = if (tapFieldSupported(tapFieldProfile)) null else "只用于 26 键、14 键、17 键、ClearFlow"
     // 落点校准的开关不在 [com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences] 里（那个数据类的 copy 已经贴着
     // 寄存器红线，见 TapFieldCalibrationPreferences），所以在这里自己持一份状态：改了先更新这一份，界面马上跟着变，
     // 再写进偏好；键盘那边靠 watchedKeys 的监听重新读。

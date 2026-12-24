@@ -15,6 +15,10 @@ internal data class LetterKeyboardDefaults(
     val floating: Boolean = false,
     val calibratedMaxCellWidthDp: Float? = null,
     val maximumHeightDp: Int? = null,
+    /** 字母区总列数（含侧栏）；默认 10 列，与原来写死的口径一致。 */
+    val bodyColumns: Float = 10f,
+    /** 字母区总行数（含底排）；默认 4 行，与原来写死的口径一致。 */
+    val bodyRows: Float = 4f,
 )
 
 /** Grouped and reordered alphabetic derivatives share the same default physical frame. */
@@ -28,10 +32,15 @@ internal fun letterKeyboardDefaults(
     val schemaId = (profile.engineProfile as? EngineProfile.Rime)?.schemaId.orEmpty()
     val custom = KeysConfigHelper.letterLayout(schemaId, isAsciiMode)
     val rows = custom?.typingRows() ?: KeysConfigHelper.getKeyRows(schemaId, isAsciiMode)
-    if (standardLetterRowGeometry(rows, 1f, custom != null, false) == null && !tenColumnLetterRows(rows)) return null
+    // 带侧栏外框的模板（ClearFlow 五排）不走三排/蜂窝的行形状判定：它的尺寸由外框模板自己给出。
+    val railFrame = custom?.frame?.takeIf { it.hasSideRails }
+    if (railFrame == null && standardLetterRowGeometry(rows, 1f, custom != null, false) == null &&
+        !tenColumnLetterRows(rows)) return null
     val (x, y) = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
-    val pitch = physicalMetrics?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)
-    return LetterKeyboardDefaults(availableHeightDp, x, y, floating, pitch, maximumHeightDp)
+    // 侧栏模板不按 10 列口径的物理键距反推宽度；其余布局照旧带物理键距。
+    val pitch = if (railFrame != null) null else physicalMetrics?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)
+    return LetterKeyboardDefaults(availableHeightDp, x, y, floating, pitch, maximumHeightDp,
+        bodyColumns = railFrame?.bodyColumns ?: 10f, bodyRows = railFrame?.bodyRowUnits ?: 4f)
 }
 
 /**
@@ -71,26 +80,28 @@ internal fun defaultLetterKeyboardSize(
     val available = availableWidthDp.coerceAtLeast(1)
     val preferred = preferredWidthDp.coerceIn(1, available)
     val availableHeight = defaults.availableHeightDp.coerceAtLeast(1)
+    val columns = defaults.bodyColumns
+    val rows = defaults.bodyRows
     val calibratedPitch = defaults.calibratedMaxCellWidthDp
-        ?.takeIf { it.isFinite() && it >= 1f && (16f + 10f * it).isFinite() }
+        ?.takeIf { it.isFinite() && it >= 1f && (16f + columns * it).isFinite() }
     val maximumHeight = if (calibratedPitch != null)
         (defaults.maximumHeightDp ?: availableHeight).coerceIn(1, availableHeight).toFloat()
         else availableHeight.toFloat()
     var heightBudget = maxOf(228f, availableHeight * 0.45f).coerceAtMost(maximumHeight)
-    // No four-row geometry can fit below the toolbar plus four 1dp rows. Preserve
+    // No keyboard geometry can fit below the toolbar plus one 1dp per row. Preserve
     // horizontal usability rather than collapsing to a 1dp strip in this degenerate case.
     if (heightBudget < 56f) return ProtectedKeyboardSize(preferred, heightBudget.toInt(), 0)
-    val minRow = ((heightBudget - 52f) / 4f).coerceIn(1f, 56f)
+    val minRow = ((heightBudget - 52f) / rows).coerceIn(1f, 56f)
     val policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE)
     val capAspect = defaultLetterCapAspect(availableHeight)
 
     fun geometry(width: Float): Pair<Float, Float> {
-        val cellWidth = ((width - 16f) / 10f).coerceAtLeast(1f)
+        val cellWidth = ((width - 16f) / columns).coerceAtLeast(1f)
         var rowHeight = minRow
         var capWidth = cellWidth
         // Gap Y is capped by the row height. Solve the same metrics used by rendering.
         repeat(6) {
-            val metrics = keyboardGridMetrics(policy, width, rowHeight * 4f + 8f, 10f,
+            val metrics = keyboardGridMetrics(policy, width, rowHeight * rows + 8f, columns,
                 allowShrink = defaults.floating, growthSpacing = defaults.spacingX to defaults.spacingY)
             val gapX = defaults.spacingX?.takeUnless { it == KeyVisualPolicy.DeclaredDefaultGap }
                 ?: ((metrics.insetX ?: 0f) * 2f)
@@ -99,14 +110,14 @@ internal fun defaultLetterKeyboardSize(
             capWidth = (cellWidth - gapX).coerceAtLeast(1f)
             rowHeight = maxOf(minRow, capWidth / capAspect + gapY)
         }
-        return capWidth to (52f + rowHeight * 4f)
+        return capWidth to (52f + rowHeight * rows)
     }
 
     if (calibratedPitch != null) {
         // Derive the budget from the available viewport, not a previously resolved
         // preferred width: resolving that returned width again must not shrink it.
-        val targetWidth = minOf(available.toFloat(), 16f + 10f * calibratedPitch)
-        val progress = wideQwertyStagger((targetWidth - 16f) / 10f, calibratedPitch)
+        val targetWidth = minOf(available.toFloat(), 16f + columns * calibratedPitch)
+        val progress = wideQwertyStagger((targetWidth - 16f) / columns, calibratedPitch)
         val expandedHeightLimit = maxOf(heightBudget, availableHeight * 0.50f).coerceAtMost(maximumHeight)
         // Keep this continuous. Rounding before interpolation made 832->833dp of
         // available width jump four dp. The half dp only allows final integer-dp
@@ -117,7 +128,7 @@ internal fun defaultLetterKeyboardSize(
 
     fun fits(width: Float): Boolean {
         val (capWidth, height) = geometry(width)
-        val withinWidth = calibratedPitch?.let { (width - 16f) / 10f <= it } ?: (capWidth <= 88f)
+        val withinWidth = calibratedPitch?.let { (width - 16f) / columns <= it } ?: (capWidth <= 88f)
         return withinWidth && height <= heightBudget + 0.001f
     }
     var width = preferred.toFloat()

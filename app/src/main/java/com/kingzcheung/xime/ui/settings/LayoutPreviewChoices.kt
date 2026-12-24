@@ -142,7 +142,9 @@ internal fun LayoutPreviewChoices(
                     val chosen = layout.id == selectedId
                     // Custom layouts are observable; do not cache their rows across an edit.
                     val rows = previewRows(layout, language, revision, numberPadTop789)
-                    val custom = CustomKeyboardLayouts.find(layout.id)?.takeIf { it.widths.isNotEmpty() }
+                    val customObj = CustomKeyboardLayouts.find(layout.id)
+                    val custom = customObj?.takeIf { it.widths.isNotEmpty() }
+                    val railCustomObj = customObj?.takeIf { it.frame.hasSideRails }
                     val widthOf = custom?.let { l -> { key: String ->
                         l.widths[key] ?: letterKeySpan(key, true, evenMergedKeys)
                     } }
@@ -154,8 +156,9 @@ internal fun LayoutPreviewChoices(
                                 else MiniatureKeyboard(rows, layout.kind in setOf(LayoutKind.ALPHABETIC, LayoutKind.MERGED, LayoutKind.ZHUYIN),
                                     contentColor, Modifier.testTag("layout-preview:${layout.id}"), fillKeys = !containerColor.isNearBlack(),
                                     equalMergedKeys = layout.kind == LayoutKind.MERGED && CustomKeyboardLayouts.find(layout.id) == null,
-                                    evenMergedKeys = evenMergedKeys && CustomKeyboardLayouts.find(layout.id) != null,
-                                    qwertyStagger = qwertyPreviewStagger, widthOf = widthOf, custom = custom)
+                                    evenMergedKeys = evenMergedKeys && customObj != null,
+                                    qwertyStagger = qwertyPreviewStagger, widthOf = widthOf, custom = custom,
+                                    railLayout = railCustomObj)
                     }
                     }
                 }
@@ -239,7 +242,11 @@ internal fun MiniatureKeyboard(rows: List<List<String>>, letterLayout: Boolean, 
     fillKeys: Boolean = true, equalMergedKeys: Boolean = false, qwertyStagger: Float = 0f,
     /** 「合并键均匀排布」：行宽不变，行内按 [letterKeySpan] 分键宽，同键盘。 */
     evenMergedKeys: Boolean = false, widthOf: ((String) -> Float)? = null,
-    custom: CustomKeyboardLayout? = null) {
+    custom: CustomKeyboardLayout? = null, railLayout: CustomKeyboardLayout? = null) {
+    if (railLayout != null && railLayout.frame.hasSideRails && letterLayout) {
+        MiniatureRailKeyboard(railLayout, contentColor, modifier, fillKeys)
+        return
+    }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
     val frame = if (letterLayout) letterKeyboardFrame(rows) else null
     val columns = rows.maxOfOrNull { it.sumOf { key -> if (letterLayout) key.length.coerceAtLeast(1) else 1 } } ?: 1
@@ -302,6 +309,45 @@ internal fun MiniatureKeyboard(rows: List<List<String>>, letterLayout: Boolean, 
             }
         }
     }
+    }
+}
+
+/** 带侧栏外框的布局缩略图：按 [miniatureRailBoxes] 的 8×5 平面等比居中缩放，侧栏格填色略深以一眼看出轮廓。 */
+@Composable
+private fun MiniatureRailKeyboard(layout: CustomKeyboardLayout, contentColor: Color, modifier: Modifier, fillKeys: Boolean) {
+    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
+    val model = remember(layout) { miniatureRailBoxes(layout) }
+    val aspect = model.unitWidth / model.unitHeight
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val height = minOf(maxHeight, maxWidth / aspect)
+        Canvas(modifier.size(height * aspect, height).semantics {
+            contentDescription = "按键排列：" + model.boxes.filterNot { it.isRail }
+                .groupBy { it.top.toInt() }.toSortedMap().values
+                .joinToString(" / ") { row -> row.joinToString(" ") { it.label } }
+        }) {
+            val scaleX = size.width / model.unitWidth
+            val scaleY = size.height / model.unitHeight
+            val gap = scaleX * 0.08f
+            model.boxes.forEach { box ->
+                val left = box.left * scaleX + gap / 2
+                val top = box.top * scaleY + gap / 2
+                val w = (box.width * scaleX - gap).coerceAtLeast(0f)
+                val h = (box.height * scaleY - gap).coerceAtLeast(0f)
+                if (fillKeys) {
+                    drawRoundRect(contentColor.copy(alpha = if (box.isRail) .20f else .10f),
+                        Offset(left, top), Size(w, h), CornerRadius(3.dp.toPx()))
+                } else {
+                    drawRoundRect(contentColor.copy(alpha = .30f), Offset(left, top), Size(w, h), CornerRadius(3.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx() / 2))
+                }
+                if (box.label.isNotEmpty()) {
+                    paint.color = contentColor.copy(alpha = .90f).toArgb()
+                    paint.textSize = minOf(h * .40f, w / (box.label.length * .65f + .6f), 13.dp.toPx())
+                    drawContext.canvas.nativeCanvas.drawText(box.label, left + w / 2,
+                        top + h / 2 - (paint.ascent() + paint.descent()) / 2, paint)
+                }
+            }
+        }
     }
 }
 

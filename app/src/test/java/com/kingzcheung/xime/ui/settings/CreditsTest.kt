@@ -23,10 +23,13 @@ class CreditsTest {
             assertTrue("缺少 $name", name in names)
     }
 
-    /** 设计参考只是参考，不写许可证；其余各项都要写。 */
+    /** 设计参考只是参考，一般不写许可证；ClearFlow 按作者声明标公有领域，其余各项都要写。 */
     @Test fun onlyDesignReferencesHaveNoLicense() {
         Credits.groups.forEach { (group, list) ->
-            list.forEach { assertEquals("$group / ${it.name}", group == "设计参考", it.license == null) }
+            list.forEach {
+                val allowed = if (group == "设计参考") setOf(null, "公有领域") else setOfNotNull(it.license)
+                assertTrue("$group / ${it.name}", it.license in allowed)
+            }
         }
     }
 }

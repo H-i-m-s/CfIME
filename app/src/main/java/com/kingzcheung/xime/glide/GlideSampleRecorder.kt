@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
  */
 object GlideSampleRecorder {
     class Stroke(
-        /** "qwerty"（26 键，中英文都是）或 "t9"（九键）。 */
+        /** "qwerty"（26 键式字母排列，中英文都是）、"clearflow"（ClearFlow 五排模板）或 "t9"（九键）。 */
         val layout: String,
         /** 26 键是 a～z，九键是 2～9。 */
         val keys: Map<Char, LetterKeyRect>,
@@ -47,6 +47,8 @@ object GlideSampleRecorder {
      * 这一笔能不能当 [target] 的样本：从题目第一个字母的键起、在最后一个字母的键停（同原来的练习板）。
      * 能的话给出上传的一行 JSON，字段和原来练习板的一样（id、layout、target、aspect、points），
      * 坐标换成相对整个字母区（26 键 a～z、九键 2～9 的外框）的 0～1000，时间从起手算、毫秒、最多 30 秒，点数最多 256。
+     * 练习页只在 `stroke.layout == mode.layout`（"qwerty" 或 "t9"）时调用它，因此 "clearflow" 轨迹仅用于
+     * 界面提示用户切换键盘，不会以 "clearflow" 标签上传。
      */
     fun sample(stroke: Stroke, target: String, id: String = UUID.randomUUID().toString().replace("-", "")): String? {
         if (target.isEmpty()) return null

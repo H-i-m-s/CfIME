@@ -16,6 +16,8 @@ internal data class KeyboardAspectLimits(val min: Float, val max: Float) {
         val Letters = KeyboardAspectLimits(1.375f, 2.4f)
         // Keypads have fewer, deliberately wider buttons, including side actions.
         val Keypad = KeyboardAspectLimits(0.9f, 2f)
+        // 带侧栏外框的模板：8 列 × 5 排，默认宽高比约 8:5（1.6），极值给接近方形的五排留出空间。
+        val RailLetters = KeyboardAspectLimits(1.05f, 2.3f)
         // T9's three centre columns occupy 3.4 of the total five weight units.
         val T9 = KeyboardAspectLimits((5f * 3f / 3.4f) / 4f * 0.8f,
             (5f * 3f / 3.4f) / 4f * 1.8f)

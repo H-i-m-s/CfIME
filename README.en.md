@@ -64,7 +64,7 @@ Features marked "off by default" have to be turned on in the settings.
 **Keyboard and look**
 
 - Docked, floating or split. The floating keyboard can be moved, resized and rotated; on tablets, pull the handle on top of the docked keyboard to make it float.
-- Letter layouts: QWERTY, Colemak, QWJRTK, Cyletix10, a Typewise-style hexagon layout, or your own.
+- Letter layouts: QWERTY, Colemak, QWJRTK, Cyletix10, a Typewise-style hexagon layout, ClearFlow's five-row layout, or your own.
 - Color themes, glass effect, your own picture as background, rounded / square / sharp key shapes.
 - Rearrange the toolbar and menu by dragging; key sounds, vibration and swipe gestures are adjustable.
 - Hardware keyboards: floating candidate bar, shortcut to switch languages.
@@ -212,6 +212,7 @@ CyIME's interaction, look and key layouts drew on these products and schemes:
 - [Samsung Keyboard](https://www.samsung.com/): overall keyboard interaction and look.
 - [Gboard](https://play.google.com/store/apps/details?id=com.google.android.inputmethod.latin): keyboard interaction and look, such as the large-screen toolbar.
 - [Typewise](https://www.typewise.app/): hexagon layout.
+- [ClearFlow](https://clearflowkeyboard.github.io/): ClearFlow five-row letter layout (public domain).
 - [Colemak](https://colemak.com/) (Shai Coleman): the Colemak letter layout.
 - [Shoudao Shuangpin (首道双拼)](https://sspai.com/post/108949): the Shoudao key map.
 - Xiaohe ([flypy.cc](https://flypy.cc/)), Ziranma, Zhineng ABC, Pinyin Jiajia and Microsoft Shuangpin: the built-in Shuangpin key maps.

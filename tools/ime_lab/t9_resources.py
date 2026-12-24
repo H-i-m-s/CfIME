@@ -45,7 +45,8 @@ def resource_files(repo, t9_ngram=None):
             relative = path.relative_to(root).as_posix()
             if (relative.endswith(".md") or relative.startswith("LICENSE") or relative.endswith(".custom.yaml")
                     or (name == "rime_ice" and relative in ("pinyin_qwjrtk.schema.yaml", "pinyin_cyletix10.schema.yaml",
-                                                         "pinyin_colemak.schema.yaml", "pinyin_typewise.schema.yaml"))):
+                                                         "pinyin_colemak.schema.yaml", "pinyin_typewise.schema.yaml",
+                                                         "pinyin_clearflow.schema.yaml"))):
                 continue
             targets[relative] = ("assets/" + name + "/" + relative, path)
     if t9_ngram is not None:

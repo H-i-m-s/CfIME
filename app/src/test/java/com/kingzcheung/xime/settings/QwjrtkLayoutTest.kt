@@ -76,4 +76,12 @@ class QwjrtkLayoutTest {
         assertEquals(source.replace("schema_id: rime_ice", "schema_id: pinyin_qwjrtk")
             .replace("name: 雾凇拼音", "name: QWJRTK（双拇指）"), preset)
     }
+
+    @Test fun clearFlowEngineConfigurationDiffersOnlyInIdentity() {
+        val root = File("build/generated/chinese-assets/rime_ice")
+        val source = File(root, "rime_ice.schema.yaml").readText()
+        val preset = File(root, "pinyin_clearflow.schema.yaml").readText()
+        assertEquals(source.replace("schema_id: rime_ice", "schema_id: pinyin_clearflow")
+            .replace("name: 雾凇拼音", "name: ClearFlow"), preset)
+    }
 }

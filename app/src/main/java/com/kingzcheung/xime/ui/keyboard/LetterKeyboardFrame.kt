@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.kingzcheung.xime.settings.CustomKeyboardLayout
 
 /** The physical ten-unit letter frame; key grouping and letter order belong to the layout. */
 internal data class LetterKeyboardFrame(val rowUnits: List<Int>) {
@@ -131,6 +132,20 @@ internal val HoneycombRowGeometry = LetterRowGeometry(0f, .5f, deleteKeyWeight =
 internal fun letterKeyboardColumns(rows: List<List<String>>, fourteenKey: Boolean): Float =
     letterKeyboardFrame(rows)?.columns ?: if (isHoneycomb(rows)) 7f
     else if (fourteenKey) 10f else rows.firstOrNull()?.size?.toFloat() ?: 10f
+
+/**
+ * 键区总列数。带侧栏外框的模板（ClearFlow）按外框左右栏 + 中央列的总宽算（8 列）；
+ * 其余布局沿用 [letterKeyboardColumns]，数值与以前一致。
+ */
+internal fun letterBodyColumns(custom: CustomKeyboardLayout?, rows: List<List<String>>, fourteenKey: Boolean): Float =
+    if (custom?.frame?.hasSideRails == true) custom.frame.bodyColumns else letterKeyboardColumns(rows, fourteenKey)
+
+/**
+ * 键区基础行数（不含数字行）。带侧栏外框的模板按外框总排数（ClearFlow 五排、无底排）；
+ * 其余布局一律保持四排，蜂窝虽然也是四排字母，仍沿用 4f 而不是外框总高的五排口径。
+ */
+internal fun letterBodyBaseRowUnits(custom: CustomKeyboardLayout?): Float =
+    if (custom?.frame?.hasSideRails == true) custom.frame.bodyRowUnits else 4f
 
 /**
  * 底排一律用 26 键那套比例：符号、数字、标点、地球、回车的宽度和位置都和 26 键一样，「，」「。」照同一个开关，

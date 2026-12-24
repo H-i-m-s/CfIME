@@ -15,6 +15,7 @@ class TypoCorrectionSupportTest {
         assertEquals(TypoCorrectionSupport(fullPinyin = false, doublePinyin = false),
             TypoCorrectionSupport.of(listOf("double_pinyin_flypy_14jian", "english")))
         assertEquals(TypoCorrectionSupport(fullPinyin = true, doublePinyin = true), TypoCorrectionSupport.of(listOf("pinyin_qwjrtk", "double_pinyin_flypy")))
+        assertEquals(TypoCorrectionSupport(fullPinyin = true, doublePinyin = false), TypoCorrectionSupport.of(listOf("pinyin_clearflow")))
         assertEquals(TypoCorrectionSupport.ALL, TypoCorrectionSupport.of(listOf("pinyin_qwjrtk", "double_pinyin_flypy", "t9_pinyin", "pinyin_14jian")))
     }
 }

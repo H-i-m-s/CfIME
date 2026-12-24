@@ -75,7 +75,7 @@ class LetterLayoutsTest {
         assertTrue(colemak.valid())
         assertEquals("Colemak", colemak.name)
         assertEquals("Cyletix10（实验）", Cyletix10Layout.preset.name)
-        assertEquals(listOf(QwjrtkLayout.ID, Cyletix10Layout.ID, ColemakLayout.ID, TypewiseLayout.ID),
+        assertEquals(listOf(QwjrtkLayout.ID, Cyletix10Layout.ID, ColemakLayout.ID, TypewiseLayout.ID, ClearFlowLayout.ID),
             BuiltinLetterLayouts.ids.toList())
         for (id in BuiltinLetterLayouts.ids) {
             assertTrue(id in ChineseSchemas.ids)
@@ -189,12 +189,58 @@ class LetterLayoutsTest {
             assertEquals(('a'..'z').toSet(), layout.typingRows().flatten().joinToString("").filter(Char::isLetter).toSet())
             val gestures = layout.gestures(base)
             for (key in layout.typingRows().flatten()) assertEquals(key, gestures[key]?.tap?.value)
-            if (layout.honeycomb) continue
+            if (!layout.frame.usesPhysicalPositionHints) continue
             val bottom = layout.typingRows()[2]
             assertEquals("ー", gestures[bottom[6]]?.swipeUp?.label)
             assertEquals("1", gestures[layout.typingRows()[0][0]]?.swipeUp?.label)
         }
         // Colemak puts i where QWERTY has l: the swipe follows the position.
         assertEquals("-", ColemakLayout.preset.gestures(base)["i"]?.swipeUp?.label)
+    }
+
+    /** ClearFlow: five rows with side rails, open to every letter-by-letter scheme, hints and tap root follow its own template. */
+    @Test fun clearFlowIsABuiltinFiveRowLetterLayout() {
+        val clearFlow = ClearFlowLayout.preset
+        assertEquals(ClearFlowLayout.ID, clearFlow.id)
+        assertEquals("ClearFlow", clearFlow.name)
+        assertEquals(listOf("qwcj", "yohevu", "xrtalb", "fsindz", "pmgk"), clearFlow.rows.map { it.joinToString("") })
+        assertEquals(listOf(4, 6, 6, 6, 4), clearFlow.rows.map { it.size })
+        assertTrue(clearFlow.valid())
+        assertFalse(clearFlow.honeycomb)
+        assertTrue(clearFlow.frame.hasSideRails)
+        assertFalse(clearFlow.redMoved)
+        assertTrue(LetterLayouts.typable(clearFlow))
+        assertSame(clearFlow, BuiltinLetterLayouts.find(ClearFlowLayout.ID))
+        assertTrue(CustomKeyboardLayouts.isCustom(ClearFlowLayout.ID))
+        assertTrue(ClearFlowLayout.ID in ChineseSchemas.ids)
+        assertEquals(ChineseSchemas.ids.size, ChineseSchemas.ids.distinct().size)
+
+        val profile = InputProfiles.describe(ClearFlowLayout.ID)
+        assertEquals(InputLanguage.CHINESE, profile.language)
+        assertEquals(InputScheme.PINYIN, profile.scheme)
+        assertEquals(LayoutKind.ALPHABETIC, profile.layout.kind)
+        assertEquals(ClearFlowLayout.ID, profile.layout.id)
+        val current = InputProfiles.current(ClearFlowLayout.ID, arranged = false)
+        assertEquals(ClearFlowLayout.ID, current.layout.id)
+        assertEquals("tap3|kb/clearflow", tapFieldFingerprint(current))
+
+        // 全方案开放：全拼、双拼、五笔、导入码表、英文与日文罗马字都能选到 ClearFlow。
+        val wubi = SchemaInfo("wubi86", "五笔86", "", "", "")
+        val doublePinyin = SchemaInfo("double_pinyin_flypy", "小鹤双拼", "", "", "")
+        val all = entries + listOf(SchemaInfo(ClearFlowLayout.ID, "ClearFlow", "", "", ""), wubi, doublePinyin)
+        assertEquals(InputScheme.WUBI, wubi.profile.scheme)
+        assertEquals(InputLanguage.CHINESE, wubi.profile.language)
+        assertTrue(InputProfileSelection.offers(doublePinyin, ClearFlowLayout.ID, all))
+        assertTrue(InputProfileSelection.offers(wubi, ClearFlowLayout.ID, all))
+        assertTrue(InputProfileSelection.offers(entry(InputModes.ENGLISH), ClearFlowLayout.ID, all))
+        assertTrue(InputProfileSelection.offers(entry("japanese"), ClearFlowLayout.ID, all))
+        for (language in listOf(InputLanguage.CHINESE, InputLanguage.ENGLISH, InputLanguage.JAPANESE))
+            assertTrue(language.name, ClearFlowLayout.ID in LetterLayouts.choices(all, language).map { it.id })
+
+        // 角标跟字母自身走：c 取 c 自己的上滑角标，不拿 QWERTY 顶排第三个位置的配置。
+        val base = mapOf("c" to KeyGestureConfig(swipeUp = GestureDef(label = "QW", value = "QW")),
+            "q" to KeyGestureConfig(swipeUp = GestureDef(label = "1", value = "1")))
+        assertEquals(base["c"]?.swipeUp, clearFlow.gestures(base)["c"]?.swipeUp)
+        assertEquals("1", clearFlow.gestures(base)["q"]?.swipeUp?.label)
     }
 }

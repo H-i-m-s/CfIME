@@ -88,7 +88,7 @@ GitHub 上有很多 fork 在发自己改过的安装包，有的也叫 CyIME、�
 **键盘与外观**
 
 - 固定、悬浮、分体三种放法；悬浮键盘可以拖动、缩放、旋转；平板固定键盘可以从顶边把手拉成悬浮。
-- 字母排列：QWERTY、Colemak、QWJRTK、Cyletix10、Typewise 风格蜂窝六边形，也可以自己排。
+- 字母排列：QWERTY、Colemak、QWJRTK、Cyletix10、Typewise 风格蜂窝六边形、ClearFlow 五排，也可以自己排。
 - 多套配色主题、玻璃效果、自己的图片做背景，按键形状可选圆角、方形、直角。
 - 工具栏和菜单可以拖动排列；按键音、振动、滑动手势可调。
 - 实体键盘：浮动候选栏、快捷键切换语言。
@@ -273,6 +273,7 @@ CfIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 | 拼音加加 | 内置双拼方案 |
 | [Colemak](https://colemak.com/) | Colemak 字母布局 |
 | [Typewise](https://www.typewise.app/) | 蜂窝六边形布局 |
+| [ClearFlow](https://clearflowkeyboard.github.io/) | ClearFlow 五排字母布局（公有领域） |
 
 </details>
 

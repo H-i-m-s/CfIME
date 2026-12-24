@@ -137,12 +137,15 @@ internal fun Modifier.glideTyping(
     /** 确认为滑行后手指每移动一批调用一次（实时预览用），参数取当前整条轨迹（根坐标），只能在主线程调用。 */
     onProgress: ((points: () -> GlideTrace) -> Unit)? = null,
     onEnd: (() -> Unit)? = null,
+    /** 贡献滑行样本的布局标签；ClearFlow 等侧栏五排传 "clearflow"，其余 26 键式保持 "qwerty"。 */
+    sampleLayoutTag: String = "qwerty",
 ): Modifier {
     // 回调每次重组都会换新，不能作为 pointerInput 的 key，否则正在进行的滑行会被打断。
     val currentOnTrace by rememberUpdatedState(onTrace)
     val currentOnProgress by rememberUpdatedState(onProgress)
     val currentOnEnd by rememberUpdatedState(onEnd)
     val currentOrigin by rememberUpdatedState(rootOrigin)
+    val currentSampleTag by rememberUpdatedState(sampleLayoutTag)
     val holdMs by rememberUpdatedState(LocalKeyboardInputPreferences.current.glideHoldMs)
     // 「键盘上用笔写字」开着：笔不滑行（笔划过是写字或照手指按键，见 penKeyboardInk），只有手指滑行。
     val penWrites by rememberUpdatedState(LocalPenWritesOnKeyboard.current)
@@ -199,7 +202,7 @@ internal fun Modifier.glideTyping(
                             // 抬手这一刻的时刻表留着（26 键根坐标那条跟手轨迹要给九键/手写算停留，见 KeyboardLayout）。
                             trail.lastTraceTs = trace.ts
                             // 「贡献滑行轨迹」页开着时才有人收，平时直接返回。
-                            com.kingzcheung.xime.glide.GlideSampleRecorder.record("qwerty", keys, trace.xs, trace.ys, trace.ts)
+                            com.kingzcheung.xime.glide.GlideSampleRecorder.record(currentSampleTag, keys, trace.xs, trace.ys, trace.ts)
                             currentOnTrace(trace)
                         } else next = awaitNextDown(event)
                         break

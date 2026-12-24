@@ -62,13 +62,17 @@ import com.kingzcheung.xime.settings.KeyCustomStyleStore
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LetterSwipeBindings
 import com.kingzcheung.xime.settings.QwertySwipeSymbols
+import com.kingzcheung.xime.settings.RailSide
 import com.kingzcheung.xime.settings.SectionLayoutSymbols
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.newCopyDraftOf
 import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.settings.rememberStudioSkinImage
 import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.keyboard.AnchorSlot
 import com.kingzcheung.xime.ui.keyboard.KeySlide
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LetterSlot
 import com.kingzcheung.xime.ui.keyboard.NineGridFrame
 import com.kingzcheung.xime.ui.keyboard.QwertyBottomRowWeights
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
@@ -81,6 +85,8 @@ import com.kingzcheung.xime.ui.keyboard.fourteenHomeRowLastKeyToEdge
 import com.kingzcheung.xime.ui.keyboard.isStandardNineKeyRow1
 import com.kingzcheung.xime.ui.keyboard.letterKeySpan
 import com.kingzcheung.xime.ui.keyboard.letterKeyboardFrame
+import com.kingzcheung.xime.ui.keyboard.modeSlotOrder
+import com.kingzcheung.xime.ui.keyboard.planRailFrameRow
 import com.kingzcheung.xime.ui.keyboard.registerUnifiedKeyOverlayHost
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberUnifiedKeyOverlayImage
@@ -2889,6 +2895,12 @@ internal fun CustomLayoutStudioTab(
         }
     }
 
+    // 侧栏符号面板槽与实盘同一规则：紧凑底排固定走槽 2，否则按当前模式键顺序取第一个未被皮肤隐藏的模式键。
+    val symbolPanelSlot = remember(inputSettings.compactBottomRow, inputSettings.swapModeKeys, customStyle) {
+        val slots = if (inputSettings.compactBottomRow) listOf(2) else modeSlotOrder(inputSettings.swapModeKeys)
+        val visible = slots.filter { slot -> !customStyle.isKeyHidden(if (slot == 1) "symbol" else "number") }
+        visible.firstOrNull() ?: slots.first()
+    }
     val activeFn = KeyFunctionTarget.entries.firstOrNull { it.name == selectedFn }
     skinBrush?.let { FormatPainterBanner(it) { skinBrush = null } }
     soundBrush?.let { SoundFormatPainterBanner(it) { soundBrush = null } }
@@ -3075,7 +3087,93 @@ internal fun CustomLayoutStudioTab(
             }
         }
 
-        current.rows.forEachIndexed { rowIdx, row ->
+        /**
+         * 侧栏外框四角锚点的预览键帽：`,` `.` 在实盘接底排标点覆盖，所以可点开对应底排标点面板；
+         * `!` `?` 是模板默认符号、不挂底排符号面板，这里只做展示，不响应点击与换位。
+         */
+        @Composable
+        fun RowScope.RailAnchorPreviewCap(text: String, keyWeight: Float, rowHeightDp: Int) {
+            val target = when (text) {
+                "," -> KeyFunctionTarget.COMMA
+                "." -> KeyFunctionTarget.PERIOD
+                else -> null
+            }
+            val styleKeyId = when (text) {
+                "," -> "comma"
+                "." -> "period"
+                else -> "anchor:$text"
+            }
+            val isSel = target != null && activeFn == target
+            val defaultBg = studioPreviewKeyBg(
+                customStyle, isDark, special = false, styleKeyId = styleKeyId,
+                fallback = if (isSel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            )
+            val defaultText = studioPreviewKeyText(customStyle, isDark, special = false, fallback = MaterialTheme.colorScheme.onSurface)
+            val customSkin = customStyle.resolveSkinColors(styleKeyId, isDark, defaultBg, defaultText)
+            val radius = customStyle.resolveCornerRadius(styleKeyId, 8.dp)
+            val label = when (text) {
+                "," -> bottomPunctOverrides["tap.${QwertySwipeSymbols.COMMA_KEY}"]?.takeIf { it.isNotEmpty() } ?: ","
+                "." -> bottomPunctOverrides["tap.${QwertySwipeSymbols.PERIOD_KEY}"]?.takeIf { it.isNotEmpty() } ?: "."
+                else -> text
+            }
+            val baseModifier = Modifier.weight(keyWeight.coerceAtLeast(0.1f)).height(rowHeightDp.dp)
+            Surface(
+                modifier = if (target != null) {
+                    baseModifier.clickable(enabled = !busy) {
+                        paintOrSelectCustom(styleKeyId) {
+                            selectedKey = null
+                            selectedFn = target.name
+                            swapSourceKey = null
+                            msg = ""
+                        }
+                    }
+                } else baseModifier,
+                shape = com.kingzcheung.xime.ui.theme.keyCapShape(radius),
+                color = customSkin?.first ?: defaultBg,
+                border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(label, color = customSkin?.second ?: defaultText, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+
+        /** 侧栏一列预览：槽高按 [railPreviewSlotHeightsDp] 与中央行对齐，每槽复用 [StudioKeyCap]。 */
+        @Composable
+        fun RowScope.RailPreviewSide(side: RailSide, rowHeightsDp: List<Int>) {
+            val sideFrame = current.frame
+            val slots = sideFrame.railSlots(side)
+            if (slots.isEmpty()) return
+            val widthUnits = if (side == RailSide.LEFT) sideFrame.leftRailWidthUnits else sideFrame.rightRailWidthUnits
+            val slotHeights = railPreviewSlotHeightsDp(rowHeightsDp, slots, 3)
+            Column(Modifier.weight(widthUnits), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                slots.forEachIndexed { index, slot ->
+                    val spec = railPreviewRoleSpec(slot.role, symbolPanelSlot)
+                    val slotHeight = slotHeights[index]
+                    Row(Modifier.fillMaxWidth().height(slotHeight.dp)) {
+                        StudioKeyCap(
+                            label = spec.label,
+                            weight = 1f,
+                            selected = activeFn == spec.target,
+                            special = true,
+                            heightDp = slotHeight,
+                            customStyle = customStyle,
+                            styleKeyId = spec.styleKeyId,
+                            isDark = isDark,
+                        ) {
+                            paintOrSelectCustom(spec.styleKeyId) {
+                                selectedKey = null
+                                selectedFn = spec.target.name
+                                swapSourceKey = null
+                                msg = ""
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!current.frame.hasSideRails) current.rows.forEachIndexed { rowIdx, row ->
             val visibleKeys = row.filter { it != CustomKeyboardLayout.EMPTY_SLOT }
             val rowH = customRowHeights.getOrElse(rowIdx) { 50 }
             fun previewBaseWidth(key: String): Float =
@@ -3175,36 +3273,72 @@ internal fun CustomLayoutStudioTab(
                     }
                 }
             }
+        } else {
+            val railFrame = current.frame
+            val railRowHeights = List(railFrame.letterRowCount) { index -> customRowHeights.getOrElse(index) { 50 } }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                RailPreviewSide(RailSide.LEFT, railRowHeights)
+                Column(
+                    Modifier.weight(railFrame.centralColumns.toFloat()),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    for (rowIndex in 0 until railFrame.letterRowCount) {
+                        val rowH = railRowHeights[rowIndex]
+                        val cells = current.rows.getOrNull(rowIndex).orEmpty()
+                            .filter { it != CustomKeyboardLayout.EMPTY_SLOT }
+                        Row(
+                            Modifier.fillMaxWidth().height(rowH.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            planRailFrameRow(current, rowIndex, cells).forEach { slot ->
+                                when (slot) {
+                                    is LetterSlot -> CustomPreviewKeyCap(
+                                        slot.key,
+                                        slot.weight * customStyle.widthScaleFor(slot.key.lowercase()),
+                                        rowH,
+                                    )
+                                    is AnchorSlot -> RailAnchorPreviewCap(slot.anchor.text, slot.weight, rowH)
+                                }
+                            }
+                        }
+                    }
+                }
+                RailPreviewSide(RailSide.RIGHT, railRowHeights)
+            }
         }
 
-        StudioPreviewBottomRow(
+        if (current.frame.hasBottomControlRow) {
+            StudioPreviewBottomRow(
+                bottom = customBottomWeights,
+                rowHeightDp = customRowHeights[3],
+                spacingDp = 3,
+                activeFn = activeFn,
+                customStyle = customStyle,
+                inputSettings = inputSettings,
+                isDark = isDark,
+                english = false,
+                bottomPunctOverrides = bottomPunctOverrides,
+                showUpHints = true,
+                showDownHints = true,
+                onSelectFn = { keyId, target ->
+                    paintOrSelectCustom(keyId) { selectedKey = null; selectedFn = target.name; swapSourceKey = null; msg = "" }
+                },
+            )
+        }
+    }
+    }
+    if (current.frame.hasBottomControlRow) {
+        StudioHiddenBottomKeysBar(
             bottom = customBottomWeights,
-            rowHeightDp = customRowHeights[3],
-            spacingDp = 3,
             activeFn = activeFn,
             customStyle = customStyle,
-            inputSettings = inputSettings,
-            isDark = isDark,
             english = false,
             bottomPunctOverrides = bottomPunctOverrides,
-            showUpHints = true,
-            showDownHints = true,
             onSelectFn = { keyId, target ->
                 paintOrSelectCustom(keyId) { selectedKey = null; selectedFn = target.name; swapSourceKey = null; msg = "" }
             },
         )
     }
-    }
-    StudioHiddenBottomKeysBar(
-        bottom = customBottomWeights,
-        activeFn = activeFn,
-        customStyle = customStyle,
-        english = false,
-        bottomPunctOverrides = bottomPunctOverrides,
-        onSelectFn = { keyId, target ->
-            paintOrSelectCustom(keyId) { selectedKey = null; selectedFn = target.name; swapSourceKey = null; msg = "" }
-        },
-    )
 
     val activeFnStyleId: String? = when (activeFn) {
         KeyFunctionTarget.SHIFT -> "shift"
@@ -3305,12 +3439,14 @@ internal fun CustomLayoutStudioTab(
                 )
                 KeyFunctionTarget.COMMA, KeyFunctionTarget.PERIOD -> {
                     val isComma = activeFn == KeyFunctionTarget.COMMA
-                    HideKeySwitchRow(
-                        context = context,
-                        keyId = if (isComma) "comma" else "period",
-                        label = if (isComma) "底排逗号" else "底排句号",
-                        customStyle = customStyle,
-                    )
+                    if (!current.frame.hasSideRails) {
+                        HideKeySwitchRow(
+                            context = context,
+                            keyId = if (isComma) "comma" else "period",
+                            label = if (isComma) "底排逗号" else "底排句号",
+                            customStyle = customStyle,
+                        )
+                    }
                     BottomPunctuationKeyEditorPanel(
                         context = context,
                         isComma = isComma,
@@ -3372,8 +3508,10 @@ internal fun CustomLayoutStudioTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    StudioSwitchRow("独立分号键", "在中排末尾增加独立分号键", current.hasSemicolon()) {
-                        draft = current.setSemicolonEnabled(it); selectedKey = null; swapSourceKey = null
+                    if (current.frame.supportsSpareSlot) {
+                        StudioSwitchRow("独立分号键", "在中排末尾增加独立分号键", current.hasSemicolon()) {
+                            draft = current.setSemicolonEnabled(it); selectedKey = null; swapSourceKey = null
+                        }
                     }
                     StudioSwitchRow("强调元音 A E I O U", "元音键使用主题强调色", current.redVowels) {
                         draft = current.copy(redVowels = it)
@@ -3444,6 +3582,33 @@ internal fun CustomLayoutStudioTab(
                                 }
                             },
                         ) { Text(if (busy) "保存中..." else "保存排布并生效") }
+                        if (BuiltinLetterLayouts.find(current.id) != null) {
+                            OutlinedButton(
+                                enabled = !busy,
+                                onClick = {
+                                    val copy = newCopyDraftOf(current, usedNames = savedLayouts.map { it.name }.toSet())
+                                    busy = true
+                                    msg = "正在另存副本..."
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                CustomKeyboardLayouts.save(context, copy)
+                                                CustomKeyboardLayouts.load(context)
+                                            }
+                                        }.onSuccess { reloaded ->
+                                            savedLayouts = reloaded
+                                            activeId = copy.id
+                                            draft = reloaded.firstOrNull { it.id == copy.id } ?: copy
+                                            selectedKey = null
+                                            selectedFn = null
+                                            swapSourceKey = null
+                                            msg = "已另存为「${copy.name}」并生效"
+                                        }.onFailure { msg = "另存失败：${it.message}" }
+                                        busy = false
+                                    }
+                                },
+                            ) { Text("另存为副本") }
+                        }
                         if (isSavedLayout) {
                             OutlinedButton(
                                 enabled = !busy,

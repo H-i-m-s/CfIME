@@ -243,6 +243,27 @@ class PinyinEditBufferTest {
         assertEquals("zhe'dui ma", markPreeditSeparators("zhe'dui'ma", "ZHE'DUIMA".lowercase(), ::k14))
     }
 
+    /** 编辑缓冲里的手动分词号按它前面有几个编码字母记成断点，打开编辑条时与编辑中插入的都归到这里。 */
+    @Test fun manualBreaksCountCodeLettersBeforeEachSeparator() {
+        assertEquals(listOf(2), manualBreaksIn("ul'pb"))
+        assertEquals(listOf(1), manualBreaksIn("v'vs"))
+        // a'b'c：两个分词号分别在 a 后、b 后，字母序号是 1 和 2。
+        assertEquals(listOf(1, 2), manualBreaksIn("a'b'c"))
+        assertEquals(listOf(2), manualBreaksIn("ul'"))
+        assertEquals(listOf(0), manualBreaksIn("'ul"))
+        assertEquals(emptyList<Int>(), manualBreaksIn("ulpb"))
+        assertEquals(emptyList<Int>(), manualBreaksIn(""))
+        // 连着的分词号只算一个断点。
+        assertEquals(listOf(1), manualBreaksIn("a''b"))
+        // 按断点重建编码串，手动分词号原样回来。
+        assertEquals("ul'pb", userBoundaryCode("ulpb", manualBreaksIn("ul'pb")))
+        assertEquals("a'b'c", userBoundaryCode("abc", manualBreaksIn("a'b'c")))
+        assertEquals("ul'", userBoundaryCode("ul", manualBreaksIn("ul'")))
+        assertEquals("'ul", userBoundaryCode("ul", manualBreaksIn("'ul")))
+        // 在 ul 和 pb 之间插一个字母，第 2 个字母后的断点跟着后移成第 3 个。
+        assertEquals(listOf(3), shiftedUserBoundaries(manualBreaksIn("ul'pb"), 2, 1, 5))
+    }
+
     /** 14 键与九键在改字后读音字母变化、或宿主带不间断空格时，输入框内光标映射仍与编辑缓冲逐位对齐。 */
     @Test fun merged14AndT9InlineCaretMapsAcrossMergedLetterChangesAndNbsp() {
         val k14Session = PinyinEditSession(

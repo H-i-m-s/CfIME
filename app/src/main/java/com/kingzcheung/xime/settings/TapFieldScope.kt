@@ -10,8 +10,9 @@ import com.kingzcheung.xime.tapmodel.tapLayoutFingerprint
  * 被删掉、或者认不出来时也退回它自己，否则一套布局会因为别人消失而彻底不参与学习。
  *
  * 为什么不一路追到根：来源只需要回答「按哪套的标准排布算位置」，而那一套自己记的是谁并不影响这次查询。
- * 追下去只在链条很深时多绕几步，还会把「来源记错了」这种问题藏起来。复制时记的是被复制的那一套自己
- * （见 CustomLayoutActivity 的复制入口），所以链条永远只有一层。
+ * 追下去只在链条很深时多绕几步，还会把「来源记错了」这种问题藏起来。复制入口通过 [rootCopySource] 把根来源
+ * 一路传下去（预设或基础布局的副本仍记着那份根来源），常规链条只有一层；若用户在「学习来源」里手动指到
+ * 某个中间自建布局，位置表就以那一次查询的来源行快照为准，仍只查一层。
  */
 fun tapFieldSource(layout: InputLayout): InputLayout {
     val stored = CustomKeyboardLayouts.find(layout.id)?.source.orEmpty().trim()
@@ -24,6 +25,15 @@ fun tapFieldSource(layout: InputLayout): InputLayout {
     val unknown = resolved.kind == LayoutKind.MERGED && resolved.displayName == stored
     return if (unknown) layout else resolved
 }
+
+/**
+ * 复制布局时新布局该记的来源：继承被复制布局的根来源；它自己本来就是根（内置排列、预设、旧布局）时记它自己的 id。
+ *
+ * 位置号是「来源标准行里字母的行优先序号」，所以来源必须是排布不变的那一份基准。如果每次复制都记被复制的那一套自己，
+ * 第二代复制会拿第一代已经改过序或合并过的行去编位置号，同一份排布换个副本就会漂到别的号上。复制入口统一走这里，
+ * 第 2 代、第 3 代副本永远指着同一份根来源。
+ */
+fun rootCopySource(layout: CustomKeyboardLayout): String = layout.source.trim().ifBlank { layout.id }
 
 /**
  * 这套键盘的位置号表：代表字母 → 位置号（一颗键一个位置）。
@@ -51,14 +61,29 @@ fun tapFieldSourcePositions(profile: InputProfile): Map<Char, Int> =
     tapFieldPositions(KeysConfigHelper.previewKeyRows(tapFieldSource(profile.layout), profile.language))
 
 /**
+ * 这套键盘的落点根标识：与槽位数分开，根由来源选哪套模板决定。
+ *
+ * 二十六键与蜂窝共 `kb/26`（Typewise 早就按这个根学过数据，暂不迁移）；十四键 `kb/14`、十七键 `kb/17`；
+ * ClearFlow 用自己的 `kb/clearflow`——它的字母位置和 QWERTY 不同，学到的落点不能混进 26 键那一节。
+ * 同一形态的任何语言、任何方案都是同一个根：它只回答「这一下按的是哪颗键」，方案这一层不该是门槛。
+ * 不接的形态（九键、手写、笔画、假名、数字键盘、合并键等）没有根。
+ */
+internal fun tapFieldRootId(profile: InputProfile): String? {
+    val source = tapFieldSource(profile.layout)
+    return when {
+        source.id == InputLayout.MERGED14.id -> "kb/14"
+        source.id == InputLayout.MERGED17.id -> "kb/17"
+        source.kind == LayoutKind.ALPHABETIC ->
+            CustomKeyboardLayouts.find(source.id)?.frame?.tapRootId ?: LetterFrameTemplate.STANDARD_ROWS.tapRootId
+        else -> null
+    }
+}
+
+/**
  * 这套键盘有几个位置（26 / 14 / 17），按**来源**那套的形态算，与当前布局自己合并了几颗无关。
  *
- * 三种形态各一个根——二十六键 `kb/26`、十四键 `kb/14`、十七键 `kb/17`。同一个形态在任何语言、任何方案下
- * 算出来的都是同一个根：中文全拼、双拼、英文，以及别的语言别的方案，只要是二十六键就共用 `kb/26`；
- * 十四键的普通版本与它的双拼版本共用 `kb/14`。判定本身不看方案——它只回答「这一下按的是哪颗键」，
- * 改判完还是那颗键的代表字母，引擎照常解析——所以方案这一层不该是门槛。
- *
- * 槽位数等于来源那套的键数，当前布局合并掉几颗之后，空出来的位置留着零，绝不让槽位跟着当前键数缩。
+ * 槽位数等于来源那套的键数（字母模板的槽位数见 [LetterFrameTemplate.tapSlotCount]，单字母形态均为 26），
+ * 当前布局合并掉几颗之后，空出来的位置留着零，绝不让槽位跟着当前键数缩。
  *
  * 不接的形态——九键、手写、笔画、日文假名、数字键盘、十八键、乱序十七，以及来源不是这三种形态的自建布局
  * ——给 0：没有这一套位置可言。
@@ -68,19 +93,20 @@ fun tapFieldSlots(profile: InputProfile): Int {
     return when {
         source.id == InputLayout.MERGED14.id -> 14
         source.id == InputLayout.MERGED17.id -> 17
-        source.kind == LayoutKind.ALPHABETIC -> 26
+        source.kind == LayoutKind.ALPHABETIC ->
+            CustomKeyboardLayouts.find(source.id)?.frame?.tapSlotCount ?: LetterFrameTemplate.STANDARD_ROWS.tapSlotCount
         else -> 0
     }
 }
 
 /**
- * 这套键盘的落点数据存在哪一节：根标识按位置数拼（`kb/26`、`kb/14`、`kb/17`），与 [tapFieldSlots] 判的是同一件事
- * ——拿得到位置就有节，没有就没有，两个判断不可能互相打架。
+ * 这套键盘的落点数据存在哪一节：根标识来自 [tapFieldRootId]（`kb/26`、`kb/14`、`kb/17`、`kb/clearflow`），
+ * 没有根就没有节——与 [tapFieldSlots] 判的是同一批形态，两个判断不可能互相打架。
  *
  * 键盘侧（决定接不接按键、读写哪一节）与设置里的学习情况页（决定这一页能不能用、看哪一节）读的都是这里。
  */
 fun tapFieldFingerprint(profile: InputProfile): String? =
-    tapFieldSlots(profile).takeIf { it > 0 }?.let { tapLayoutFingerprint("kb/$it") }
+    tapFieldRootId(profile)?.let(::tapLayoutFingerprint)
 
 /** 这套键盘算不算这三类：位置数大于零就算，与 [tapFieldFingerprint] 判的是同一件事。 */
 fun tapFieldSupported(profile: InputProfile): Boolean = tapFieldSlots(profile) > 0

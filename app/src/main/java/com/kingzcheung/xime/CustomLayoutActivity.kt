@@ -124,6 +124,8 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
     var red by rememberSaveable { mutableStateOf(false) }
     var redMoved by rememberSaveable { mutableStateOf(true) }
     var source by rememberSaveable { mutableStateOf("") }
+    /** 正在编辑的布局的外框模板标识；新建与旧布局都走规范值，空串时草稿按行形状推断。 */
+    var frameId by rememberSaveable { mutableStateOf("") }
     var pickingSource by remember { mutableStateOf(false) }
     /** 「来源布局」那一项的可选值：只取决于存着的布局与当前这一份草稿，不随按键排列变。 */
     val sourceOptions = remember(layouts, id, source) { layoutSourceOptions(layouts, id, source) }
@@ -145,9 +147,14 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
         id = layout.id; name = layout.name; rowText = layout.withSpareSlot().rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
         red = layout.redVowels; redMoved = layout.redMoved; source = layout.source; selected = null; message = ""
+        frameId = layout.frame.storageId
     }
-    fun draft() = CustomKeyboardLayout(id.orEmpty(), name.trim(), rowText.split('/').map { it.split(',') }, red, redMoved,
-        decodeWidths(widthText), source)
+    fun draft(): CustomKeyboardLayout {
+        val rows = rowText.split('/').map { it.split(',') }
+        val resolvedFrameId = frameId.ifEmpty { CustomKeyboardLayout.defaultFrameIdForRows(rows) }
+        return CustomKeyboardLayout(id.orEmpty(), name.trim(), rows, red, redMoved,
+            decodeWidths(widthText), source, frameId = resolvedFrameId)
+    }
     fun update(layout: CustomKeyboardLayout) {
         rowText = layout.rows.joinToString("/") { it.joinToString(",") }
         widthText = encodeWidths(layout.widths)
@@ -207,7 +214,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                     if (index > 0) SettingsRowDivider()
                     CustomLayoutRow(layout, enabled = !busy, onEdit = { edit(layout) },
                         onCopy = { edit(layout.copy(id = CustomKeyboardLayout.fresh().id, name = (layout.name.take(27) + " 副本"),
-                            source = layout.id)) },
+                            source = rootCopySource(layout))) },
                         onDelete = { deleteId = layout.id })
                 }
             }
@@ -249,7 +256,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
             val prefs = rememberKeyboardInputPreferences()
             var autoShift by remember { mutableFloatStateOf(1.5f) }
             var autoDelete by remember { mutableFloatStateOf(1.5f) }
-            if (!layout.honeycomb) Text("Shift 和退格可单独调宽，默认跟随方案和屏宽。",
+            if (layout.frame.supportsRowSideKeyWidths) Text("Shift 和退格可单独调宽，默认跟随方案和屏宽。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             CustomLayoutGrid(layout, selected, !busy, themeId, dark, prefs, { shift, delete ->
                 autoShift = shift
@@ -259,7 +266,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 if (changed == layout && from != to) message = "跨行交换需要相同宽度；请先拆分合并键。"
                 update(changed)
             })
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (layout.frame.supportsSpareSlot) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("中排显示分号键")
                     Text("在第二排增加分号键，也可长按拖到其他位置", style = MaterialTheme.typography.bodySmall,
@@ -273,7 +280,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                     enabled = !busy && selected != null && layout.merge(selected!!) != layout) { Text("合并右侧") }
                 OutlinedButton(onClick = { selected?.let { update(layout.split(it)) }; selected = null },
                     enabled = !busy && selected?.length == 2) { Text("拆分") }
-                TextButton(onClick = { update(layout.copy(rows = listOf("qwertyuiop", "asdfghjkl_", "zxcvbnm").map { it.map(Char::toString) }, widths = emptyMap())); selected = null }, enabled = !busy) { Text("恢复原位") }
+                TextButton(onClick = { update(layout.copy(rows = layout.frame.editorResetRows, widths = emptyMap())); selected = null }, enabled = !busy) { Text("恢复原位") }
             }
             val adjusting = selected?.takeIf { key -> key != CustomKeyboardLayout.EMPTY_SLOT && (layout.supportsSideKey(key) || layout.rows.any { key in it }) }
             if (adjusting != null) {
@@ -443,24 +450,32 @@ private fun CustomLayoutGrid(layout: CustomKeyboardLayout, selected: String?, en
     val density = LocalDensity.current
     val dragConfig = remember(config) { object : ViewConfiguration by config { override val longPressTimeoutMillis = 300L } }
     CompositionLocalProvider(LocalViewConfiguration provides dragConfig) {
+        val rowPitch = 64.dp
+        val keyHeight = 58.dp
+        val gap = 3.dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(186.dp).onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
-                val slot = (maxWidth - 27.dp) / 10
-                val pitch = slot + 3.dp
-                val frame = letterKeyboardFrame(layout.typingRows())
+            BoxWithConstraints(Modifier.fillMaxWidth()
+                .height(rowPitch * (layout.rows.size - 1).coerceAtLeast(0) + keyHeight)
+                .onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
+                // 中央字母区按模板列数分格；标准三排为 10 格，ClearFlow 画装满宽的 6 格中央区，四角锚点另外画。
+                // 本预览不含两侧功能栏，实盘侧栏由键盘渲染层绘制。
+                val columns = layout.frame.centralColumns
+                val slot = (maxWidth - gap * (columns - 1)) / columns
+                val pitch = slot + gap
+                val keyboardFrame = letterKeyboardFrame(layout.typingRows())
                 val stagger = resolvedQwertyStagger(prefs.qwertyStagger, prefs.qwertyStaggerCustom, pitch.value, null)
-                val geometry = frame?.geometry(pitch.value, stagger)
+                val geometry = keyboardFrame?.geometry(pitch.value, stagger)
                 if (geometry != null) SideEffect { onDefaults(geometry.outerKeyWeight, geometry.deleteKeyWeight) }
                 val positions = layout.rows.flatMapIndexed { rowIndex, row ->
                     // 上游 1.16.8 这里改成按几何体的重量把第三行（Shift 键 + 字母 + 删除键）重新分配到 10 格，
                     // 用 geometry.bottomLetterWeight / sideWidth 算；我们这边用 layout.rowWidths 的做法能对齐键盘预览，保留。
                     val widths = layout.rowWidths(row)
-                    var column = (10 - row.sumOf { it.length }) / 2f
+                    var column = (columns - row.sumOf { it.length }) / 2f
                     row.mapIndexed { index, key ->
-                        val x = (slot + 3.dp) * column
+                        val x = pitch * column
                         column += widths[index]
-                        LayoutKeyPlacement(key, x, 64.dp * rowIndex,
-                            ((slot + 3.dp) * widths[index] - 3.dp).coerceAtLeast(1.dp))
+                        LayoutKeyPlacement(key, x, rowPitch * rowIndex,
+                            (pitch * widths[index] - gap).coerceAtLeast(1.dp))
                     }
                 }
                 positions.forEach { placement ->
@@ -505,6 +520,25 @@ private fun CustomLayoutGrid(layout: CustomKeyboardLayout, selected: String?, en
                                     if (letter == CustomKeyboardLayout.SHIFT) ShiftKeyIcons.Off else Icons.AutoMirrored.Filled.Backspace,
                                     contentDescription = null, modifier = Modifier.padding(3.dp).size(20.dp), tint = keyForeground)
                                 else LayoutKeyLabel(layout, letter, placement.width, colors, accent, keyForeground)
+                            }
+                        }
+                    }
+                }
+                // 外框自带的四角锚点是固定键帽：不可拖动、不可点选，只显示文字。
+                layout.frame.anchors.forEach { frameAnchor ->
+                    key("anchor-${frameAnchor.rowIndex}-${frameAnchor.startColumn}") {
+                        Surface(
+                            color = keyBackground,
+                            contentColor = keyForeground,
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .offset(x = pitch * frameAnchor.startColumn, y = rowPitch * frameAnchor.rowIndex)
+                                .width((pitch - gap).coerceAtLeast(1.dp))
+                                .height(keyHeight),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(frameAnchor.text, color = keyForeground, style = MaterialTheme.typography.titleMedium)
                             }
                         }
                     }

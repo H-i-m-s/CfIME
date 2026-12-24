@@ -32,14 +32,22 @@ data class CustomKeyboardLayout(
      * 编辑器里怎么展示和修改还没做。
      */
     val source: String = "",
+    /**
+     * 外框模板的稳定标识（[LetterFrameTemplate.storageId]）。默认按行形状推断，与旧数据的行为一致；
+     * 五排等行形状推断不出来的模板必须显式传进来。
+     */
+    val frameId: String = defaultFrameIdForRows(rows),
 ) {
     /** Precomputed for the per-key preedit path; copies rebuild it with the new rows. */
     val mergedGroups: List<String> = rows.flatten().filter { it.length > 1 }
+    /** 外框模板：标识认不出来时按行形状兜底推断，旧调用方不传 [frameId] 也能落回原来的形状判断。 */
+    val frame: LetterFrameTemplate
+        get() = LetterFrameTemplate.fromStorageIdOrNull(frameId) ?: LetterFrameTemplate.inferLegacy(rows)
     /** Four staggered rows of single letters (6/7/6/7, Typewise): a honeycomb, not the ten-unit frame. */
-    val honeycomb: Boolean get() = rows.map { it.size } == HONEYCOMB_ROWS
+    val honeycomb: Boolean get() = frame == LetterFrameTemplate.HONEYCOMB
 
     // 功能键只存宽度，不写进字母行，避免改变方案、编码和合并键。
-    fun supportsSideKey(key: String) = isSideKey(key) && rows.size == 3
+    fun supportsSideKey(key: String) = isSideKey(key) && frame.supportsRowSideKeyWidths && rows.size == 3
     fun sideWidth(key: String): Float? = if (supportsSideKey(key)) widths[key] else null
 
     /** 字母区按键的相对宽度。 */
@@ -63,15 +71,9 @@ data class CustomKeyboardLayout(
 
     fun valid(): Boolean {
         if (name.isBlank() || name.length > 32) return false
-        if (honeycomb) return (id in BuiltinLetterLayouts.ids || id.matches(Regex("custom_pinyin_[a-f0-9]{32}"))) &&
-            rows.flatten().all { it.length == 1 && it[0] in 'a'..'z' } &&
-            rows.flatten().joinToString("").toSet() == ('a'..'z').toSet()
-        // 内置排列（QWJRTK、Cyletix10、Colemak）是起点，按键可以像自定义布局一样调整（方案由当前排列生成）。
-        return (id in BuiltinLetterLayouts.ids || id.matches(Regex("custom_pinyin_[a-f0-9]{32}"))) &&
-            rows.map { row -> row.sumOf { it.length } } == (if (hasExtraSlot()) listOf(10, 10, 7) else listOf(10, 9, 7)) &&
-            rows.flatten().count { it == EMPTY_SLOT || it == ";" } <= 1 &&
-            rows.flatten().all { it == EMPTY_SLOT || it == ";" || it.length in 1..2 && it.all { c -> c in 'a'..'z' } } &&
-            rows.flatten().joinToString("").toSet() == (('a'..'z').toSet() + (if (hasSemicolon()) setOf(';') else emptySet()) + (if (EMPTY_SLOT in rows.flatten()) setOf('_') else emptySet()))
+        // 内置排列（QWJRTK、Cyletix10、Colemak、Typewise、ClearFlow）是起点，按键可以像自定义布局一样调整（方案由当前排列生成）。
+        val idAllowed = id in BuiltinLetterLayouts.validIds || id.matches(Regex("custom_pinyin_[a-f0-9]{32}"))
+        return frame.isValidRows(rows, idAllowed)
     }
     fun representative(c: Char): Char = rows.flatten().firstOrNull { c in it }?.first() ?: c
     fun encode(text: String) = text.map(::representative).joinToString("")
@@ -79,9 +81,11 @@ data class CustomKeyboardLayout(
     fun typingRows(): List<List<String>> = rows.map { row -> row.filterNot { it == EMPTY_SLOT } }
     fun hasSemicolon() = rows.any { ";" in it }
     private fun hasExtraSlot() = hasSemicolon() || rows.any { EMPTY_SLOT in it }
-    fun withSpareSlot(): CustomKeyboardLayout = if (hasExtraSlot() || honeycomb) this else
+    fun withSpareSlot(): CustomKeyboardLayout = if (!frame.supportsSpareSlot || hasExtraSlot()) this else
         copy(rows = rows.mapIndexed { index, row -> if (index == 1) row + EMPTY_SLOT else row })
     fun setSemicolonEnabled(enabled: Boolean): CustomKeyboardLayout {
+        // 不支持备用空位的模板（蜂窝、ClearFlow）分号开关无效，行不动。
+        if (!frame.supportsSpareSlot) return this
         val layout = withSpareSlot()
         val newRows = layout.rows.map { row -> row.map {
             if (enabled && it == EMPTY_SLOT) ";" else if (!enabled && it == ";") EMPTY_SLOT else it
@@ -98,10 +102,20 @@ data class CustomKeyboardLayout(
         hasExtraSlot() -> listOf(BASE[0], BASE[1] + ";", BASE[2])
         else -> BASE
     }
-    /** A honeycomb has no QWERTY position to compare with, so no letter counts as moved. */
-    fun movedLetters(): Set<Char> = if (honeycomb) emptySet() else rows.zip(referenceRows()).flatMap { (row, original) ->
-        row.joinToString("").zip(original).filter { (letter, base) -> letter != base && letter in 'a'..'z' }.map { it.first }
-    }.toSet()
+    /**
+     * 相对默认排布挪了位置的字母。标准三排按 [referenceRows] 比（Cyletix10 用它的分号占位参考行）；
+     * 蜂窝没有 QWERTY 位置可比，不算改位；ClearFlow 按模板默认的五排排布比，合并两颗键不改变这一格的字母串。
+     */
+    fun movedLetters(): Set<Char> = when (frame) {
+        LetterFrameTemplate.HONEYCOMB -> emptySet()
+        LetterFrameTemplate.STANDARD_ROWS -> rows.zip(referenceRows()).flatMap { (row, original) ->
+            row.joinToString("").zip(original).filter { (letter, base) -> letter != base && letter in 'a'..'z' }.map { it.first }
+        }.toSet()
+        LetterFrameTemplate.CLEARFLOW_GRID -> rows.mapIndexed { index, row ->
+            val original = frame.defaultLetterRows.getOrNull(index)?.joinToString("").orEmpty()
+            row.joinToString("").zip(original).filter { (letter, base) -> letter != base && letter in 'a'..'z' }.map { it.first }
+        }.flatten().toSet()
+    }
     fun isRed(letter: Char): Boolean = letter.lowercaseChar().let {
         it in 'a'..'z' && ((redVowels && it in "aeiou") || (redMoved && it in movedLetters()))
     }
@@ -142,7 +156,8 @@ data class CustomKeyboardLayout(
      * 拿分号键占掉的那一格，26 个字母各占一格不落空，分号键自己不带角标。不在这个布局里的键、分号键返回 null。
      */
     fun positionLetter(key: String): String? {
-        if (honeycomb) return key.takeIf { it.length == 1 && rows.any { row -> key in row } }
+        // 蜂窝与 ClearFlow 没有对应的 26 键物理位置，按字母自己；标准三排按 QWERTY 物理格查。
+        if (!frame.usesPhysicalPositionHints) return key.takeIf { it.length == 1 && rows.any { row -> key in row } }
         val reference = referenceRows()
         val slots = buildMap<String, Char> {
             rows.forEachIndexed { rowIndex, row ->
@@ -167,8 +182,9 @@ data class CustomKeyboardLayout(
             row.forEach { key ->
                 if (key == EMPTY_SLOT) { column++; return@forEach }
                 val source = base[key.first().toString()] ?: KeyGestureConfig()
-                // Swipes keep their physical position; a honeycomb has none to keep, so each letter keeps its own.
-                val hint = if (honeycomb) source.swipeUp else base[referenceRows()[rowIndex][column].toString()]?.swipeUp
+                // Swipes keep their physical position; a honeycomb or ClearFlow has none to keep, so each letter keeps its own.
+                val hint = if (!frame.usesPhysicalPositionHints) source.swipeUp
+                else base[referenceRows()[rowIndex][column].toString()]?.swipeUp
                 result[key] = source.copy(
                     tap = GestureDef(label = key, value = key.first().toString()), swipeUp = hint,
                     longPress = if (key.length == 1) source.longPress else mergedLongPress(key, base)
@@ -283,8 +299,11 @@ data class CustomKeyboardLayout(
         const val MAX_WIDTH = 3f
         /** 1.15.19 及以前生成的整表替换规则（字母表 → 代表字母），初始化时换成 [mergedRules]。 */
         fun legacyRule(layout: CustomKeyboardLayout) = "    - xlit/abcdefghijklmnopqrstuvwxyz/${layout.encode("abcdefghijklmnopqrstuvwxyz")}/\n"
-        val HONEYCOMB_ROWS = listOf(6, 7, 6, 7)
-        val BASE = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        val HONEYCOMB_ROWS = LetterFrameTemplate.HONEYCOMB_ROW_SHAPES
+        /** 标准三排默认字母排布，取自外框模板，只在这里留一份字符串形式的视图。 */
+        val BASE = LetterFrameTemplate.STANDARD_ROWS.defaultLetterRows.map { it.joinToString("") }
+        /** 默认外框模板：四排蜂窝按行形状认出来，其余（含五排）都是标准三排；旧数据没有模板字段时也走这里。 */
+        fun defaultFrameIdForRows(rows: List<List<String>>): String = LetterFrameTemplate.inferLegacy(rows).storageId
         fun fresh(source: String = "") = CustomKeyboardLayout("custom_pinyin_" + UUID.randomUUID().toString().replace("-", ""),
             "我的布局", BASE.map { it.map(Char::toString) }, source = source)
     }
@@ -309,6 +328,10 @@ object CustomKeyboardLayouts {
             val migratedRows = if (version < 2 && savedRows.getOrNull(1)?.lastOrNull() == ";")
                 savedRows.mapIndexed { index, row -> if (index == 1) row.dropLast(1) + CustomKeyboardLayout.EMPTY_SLOT else row }
             else savedRows
+            // 第五版才有外框模板；旧文件（或未知的模板标识）按行形状推断，读回来的对象也存规范标识。
+            val frameId = (if (version >= 5) LetterFrameTemplate.fromStorageIdOrNull(o.optString("frame", ""))?.storageId else null)
+                ?: CustomKeyboardLayout.defaultFrameIdForRows(migratedRows)
+            val frame = LetterFrameTemplate.fromStorageIdOrNull(frameId) ?: LetterFrameTemplate.inferLegacy(migratedRows)
             // 版本 3 才有键宽；旧布局按字母数占位，读出来和以前一样。
             val widths = if (version >= 3) {
                 val cells = migratedRows.flatten()
@@ -317,7 +340,7 @@ object CustomKeyboardLayouts {
                     saved?.keys()?.forEach { key ->
                         val width = saved.optDouble(key).toFloat()
                         if (width.isFinite() && width > 0f) {
-                            val side = migratedRows.size == 3 && CustomKeyboardLayout.isSideKey(key)
+                            val side = frame.supportsRowSideKeyWidths && migratedRows.size == 3 && CustomKeyboardLayout.isSideKey(key)
                             if (side || key in cells) {
                                 val min = if (side) CustomKeyboardLayout.MIN_SIDE_WIDTH else CustomKeyboardLayout.MIN_WIDTH
                                 put(key, width.coerceIn(min, CustomKeyboardLayout.MAX_WIDTH))
@@ -329,7 +352,8 @@ object CustomKeyboardLayouts {
             // 第四版才有来源；旧布局没有这个字段，读出来是空串，也就是「来源是自己」，行为与以前一样。
             val source = if (version >= 4) o.optString("source").trim() else ""
             CustomKeyboardLayout(o.getString("id"), o.getString("name"),
-                migratedRows, o.optBoolean("redVowels"), o.optBoolean("redMoved", true), widths, source)
+                migratedRows, o.optBoolean("redVowels"), o.optBoolean("redMoved", true), widths, source,
+                frameId = frameId)
         }.also { list -> require(list.all { it.valid() } && list.map { it.id }.distinct().size == list.size) }
     }
 
@@ -345,9 +369,9 @@ object CustomKeyboardLayouts {
     }
     private fun persist(context: Context, layouts: List<CustomKeyboardLayout>) {
         val array = JSONArray()
-        layouts.forEach { layout -> array.put(JSONObject().put("formatVersion", 4).put("id", layout.id).put("name", layout.name)
+        layouts.forEach { layout -> array.put(JSONObject().put("formatVersion", 5).put("id", layout.id).put("name", layout.name)
             .put("rows", layout.rows.joinToString("/") { it.joinToString(",") }).put("redVowels", layout.redVowels)
-            .put("redMoved", layout.redMoved).put("source", layout.source)
+            .put("redMoved", layout.redMoved).put("source", layout.source).put("frame", layout.frame.storageId)
             .put("widths", JSONObject().apply { layout.widths.forEach { (key, width) -> put(key, width.toDouble()) } })) }
         writeAtomically(File(context.filesDir, "custom-keyboard-layouts.json"), array.toString())
     }

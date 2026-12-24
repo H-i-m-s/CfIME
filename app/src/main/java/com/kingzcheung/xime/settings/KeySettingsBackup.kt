@@ -197,11 +197,11 @@ internal object KeySettingsBackup {
             .filter(CustomLayoutSymbols::editable)
             .associate { layout -> layout.id to layoutSignature(layout) }
 
-    /** 解析自建合并键布局的行签名，返回该布局允许编辑的字母键/合并键集合。 */
+    /** 解析自建合并键布局的行签名（支持 3 至 5 排：标准三排、蜂窝四排、ClearFlow 五排），返回该布局允许编辑的字母键/合并键集合。 */
     internal fun parseLayoutCells(rowsSpec: String): Set<String> {
         require(rowsSpec.isNotBlank() && rowsSpec.length <= 256) { "自建布局签名无效" }
         val rows = rowsSpec.split('/')
-        require(rows.size in 3..4) { "自建布局行数无效" }
+        require(rows.size in 3..5) { "自建布局行数无效（需 3 至 5 排）" }
         val cells = rows.flatMap { row ->
             require(row.isNotEmpty()) { "自建布局存在空行" }
             row.split(',')

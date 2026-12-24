@@ -399,7 +399,8 @@ private fun ElderSetupWizardContent(
 ) {
     Scaffold(topBar = { TopAppBar(title = { Text("设置向导") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).settingsVerticalScroll()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp)
+            .padding(top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("按顺序完成下面三项，即可开始输入。", style = MaterialTheme.typography.bodyLarge)
             SetupCard(1, "启用 CfIME", status.imeEnabled,

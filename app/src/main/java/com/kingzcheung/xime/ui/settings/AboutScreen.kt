@@ -206,7 +206,8 @@ fun AboutContent(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .settingsVerticalScroll()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // App 信息
@@ -721,7 +722,8 @@ fun LicensesContent(
             modifier = Modifier.settingsGutterScroll(listState)
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(AppInfo.dependencies) { item ->

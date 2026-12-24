@@ -367,6 +367,7 @@ fun SchemaSettingsContent(
                 modifier = Modifier.settingsGutterScroll(dragOrder.list)
                     .weight(1f)
                     .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 // 整个部署没过时写在最上面（不弹框）；个别方案没生效的原因写在那个方案的行里。
                 uiState.deployReport?.let { report ->

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -199,7 +200,8 @@ fun RimeFileBrowserContent(onBack: () -> Unit) {
                 val listState = rememberLazyListState()
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(innerPadding)
+                    modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(innerPadding),
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(entries, key = { currentDir.absolutePath + "/" + it.name }) { entry ->
                         FileEntryRow(

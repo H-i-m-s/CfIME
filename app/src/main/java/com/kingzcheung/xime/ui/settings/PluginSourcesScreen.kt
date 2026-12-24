@@ -93,7 +93,7 @@ fun PluginSourcesContent(onBack: () -> Unit) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().settingsGutterScroll(listState).padding(padding),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {

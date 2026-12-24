@@ -128,7 +128,8 @@ fun ClipboardSyncSettingsContent(
                 .padding(padding)
                 .padding(horizontal = 16.dp)
                 .imePadding()
-                .settingsVerticalScroll(),
+                .settingsVerticalScroll()
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             WindowsDevicesPanel()

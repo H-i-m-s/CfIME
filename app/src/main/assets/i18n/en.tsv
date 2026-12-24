@@ -5556,10 +5556,10 @@ CyIME 隐私策略	CyIME Privacy Policy
 整句模型还没下完{0}：会自动接着下。没装好前长句不准。	Sentence model not finished yet{0}: the download resumes automatically. Long sentences are less accurate until then.
 使用中	In use
 须留一档	Keep one tier
-至少保留一档整句模型。可以再下载别的档，下载后这一档就能删除了。	Keep at least one sentence model tier. Download another tier first; then this tier can be deleted.
 已切换，立即生效	Switched; takes effect immediately
 切换失败，模型文件未改动	Switch failed; model files were not changed
 该版本尚未下载，请点右侧下载	This version isn't downloaded yet; tap Download on the right
+已删除该版本	Version deleted
 当前使用移动数据：整句小模型现在就下载（{0}）。	On mobile data: the small sentence model downloads now ({0}).
 当前使用移动数据：整句小模型现在就下载（{0}），其余 {1} 连接 Wi-Fi 后自动下载。	On mobile data: the small sentence model downloads now ({0}); the remaining {1} downloads on Wi-Fi.
 整句模型用移动数据没下成{0}：连上 Wi-Fi 后自动接着下。没装好前长句不准。	Sentence model did not finish on mobile data{0}: it continues automatically on Wi-Fi. Long sentences are less accurate until then.

@@ -1501,7 +1501,11 @@ public:
 
     bool selectCandidate(int index) {
         if (!rime || !session_id_) return false;
-        return rime->select_candidate_on_current_page(session_id_, index);
+        cyime::pins::EmojiPick pick;
+        const bool picked = resolveEmojiPickForPage(index, &pick);
+        const bool result = rime->select_candidate_on_current_page(session_id_, index);
+        if (result && picked) cyime::pins::RecordEmojiPreference(pick);
+        return result;
     }
 
     // 跨页遍历整个候选列表（librime candidate_list 迭代器，与引擎分页无关），
@@ -1535,9 +1539,41 @@ public:
             LOGD("selectCandidateByGlobalIndex: invalid state, index=%d", index);
             return false;
         }
+        cyime::pins::EmojiPick pick;
+        const bool picked = resolveEmojiPickForGlobal(index, &pick);
         bool result = rime->select_candidate(session_id_, static_cast<size_t>(index));
         LOGD("selectCandidateByGlobalIndex: index=%d -> %d", index, result ? 1 : 0);
+        if (result && picked) cyime::pins::RecordEmojiPreference(pick);
         return result;
+    }
+
+    // 单独给九键选词入口用：拿到候选文字后从当前活动菜单找已登记精确归属的表情候选（选词前解析）。
+    bool resolveEmojiPickByText(const std::string& emoji_text, cyime::pins::EmojiPick* pick) {
+        if (!rime || !session_id_ || !pick || emoji_text.empty()) return false;
+        auto session = rime::Service::instance().GetSession(session_id_);
+        if (!session || !session->context()) return false;
+        return cyime::pins::ResolveEmojiPreference(session->context(), emoji_text, pick);
+    }
+
+    // 解析当前页候选在全局列表中的位置（与 Context::Select index 相同，selected_index 是全局高亮下标）。
+    bool resolveEmojiPickForPage(int index, cyime::pins::EmojiPick* pick) {
+        if (!rime || !session_id_ || index < 0 || !pick) return false;
+        auto session = rime::Service::instance().GetSession(session_id_);
+        if (!session || !session->schema() || !session->context() ||
+            session->context()->composition().empty()) return false;
+        const auto pageSize = static_cast<size_t>(std::max(1, session->schema()->page_size()));
+        const auto pageIndex = static_cast<size_t>(index);
+        if (pageIndex >= pageSize) return false;
+        const auto& segment = session->context()->composition().back();
+        const size_t global = segment.selected_index / pageSize * pageSize + pageIndex;
+        return cyime::pins::ResolveEmojiPreference(session->context(), global, pick);
+    }
+
+    bool resolveEmojiPickForGlobal(int index, cyime::pins::EmojiPick* pick) {
+        if (!rime || !session_id_ || index < 0 || !pick) return false;
+        auto session = rime::Service::instance().GetSession(session_id_);
+        if (!session || !session->context()) return false;
+        return cyime::pins::ResolveEmojiPreference(session->context(), static_cast<size_t>(index), pick);
     }
 
     // 删除当前页候选（标准 C API delete_candidate_on_current_page）：
@@ -4328,8 +4364,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SelectCandidate(
     const char* p = env->GetStringUTFChars(pinyin, nullptr);
     if (!p) return JNI_FALSE;
     const auto candidate_text = CandidateUtf8(env, text);
+    cyime::pins::EmojiPick pick;
+    const bool picked = cyime::emoji_limit::IsEmoji(candidate_text) &&
+        Rime::Instance().resolveEmojiPickByText(candidate_text, &pick);
     bool result = proc->SelectCandidate(std::string(p), candidate_text, text_length);
     env->ReleaseStringUTFChars(pinyin, p);
+    if (result && picked) cyime::pins::RecordEmojiPreference(pick);
     return result ? JNI_TRUE : JNI_FALSE;
 }
 

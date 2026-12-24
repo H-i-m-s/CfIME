@@ -1,15 +1,18 @@
 #include "candidate_pins.h"
 #include "emoji_limit.h"
+#include "emoji_pref.h"
 #include "sentence_block.h"
 #include <algorithm>
 #include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 #include <rime/candidate.h>
 #include <rime/component.h>
@@ -40,6 +43,49 @@ std::vector<std::string> unreadable;           // lines kept as they are, never 
 std::filesystem::path file;
 bool writable = false;
 size_t count = 0;
+
+// 本地个人偏好（emoji_pref.h）：独立锁，候选过滤里读、选词成功后写。
+std::mutex emoji_mutex;
+emoji_pref::Data emoji_prefs;
+std::filesystem::path emoji_file;
+bool emoji_writable = false;
+
+// 表情候选指针 → 产出它的原始普通词。独立锁，与 emoji_mutex 不嵌套。
+struct EmojiOwnerEntry {
+  an<Candidate> keep_alive;  // 与 map 键指向同一候选对象，防止地址被复用
+  std::string word;
+};
+std::mutex emoji_owner_mutex;
+std::unordered_map<const Candidate*, EmojiOwnerEntry> emoji_owners;
+std::deque<const Candidate*> emoji_owner_order;
+constexpr size_t kMaxEmojiOwners = 2048;
+
+void RememberEmojiOwner(const an<Candidate>& candidate, const std::string& owner) {
+  if (!candidate || !emoji_pref::ValidWord(owner)) return;
+  std::lock_guard<std::mutex> lock(emoji_owner_mutex);
+  const Candidate* key = candidate.get();
+  const auto found = emoji_owners.find(key);
+  if (found != emoji_owners.end()) {
+    found->second.word = owner;
+    return;
+  }
+  while (emoji_owners.size() >= kMaxEmojiOwners && !emoji_owner_order.empty()) {
+    const Candidate* oldest = emoji_owner_order.front();
+    emoji_owner_order.pop_front();
+    emoji_owners.erase(oldest);
+  }
+  emoji_owners.emplace(key, EmojiOwnerEntry{candidate, owner});
+  emoji_owner_order.push_back(key);
+}
+
+bool LookupEmojiOwner(const Candidate* candidate, std::string* owner) {
+  if (!candidate || !owner) return false;
+  std::lock_guard<std::mutex> lock(emoji_owner_mutex);
+  const auto found = emoji_owners.find(candidate);
+  if (found == emoji_owners.end()) return false;
+  *owner = found->second.word;
+  return true;
+}
 
 bool Valid(const std::string& code, const std::string& text) {
   return !code.empty() && code.size() <= kMaxCode && !text.empty() && text.size() <= kMaxText &&
@@ -116,6 +162,35 @@ bool Save() {
   }
   std::error_code error;
   std::filesystem::rename(pending, file, error);  // replaces the old file on Windows too
+  return !error;
+}
+
+void LoadEmojiPrefs() {
+  emoji_prefs = emoji_pref::Data{};
+  std::error_code error;
+  const bool exists = std::filesystem::exists(emoji_file, error);
+  std::ifstream in(emoji_file, std::ios::binary);
+  // A file that exists but cannot be read is never overwritten.
+  emoji_writable = !exists || static_cast<bool>(in);
+  if (!in) return;
+  std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  emoji_prefs = emoji_pref::Parse(content);
+}
+
+bool SaveEmojiPrefs() {
+  if (!emoji_writable || emoji_file.empty()) return false;
+  auto pending = emoji_file;
+  pending += ".tmp";
+  {
+    std::ofstream out(pending, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    const std::string content = emoji_pref::Serialize(emoji_prefs);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.flush();
+    if (!out) return false;
+  }
+  std::error_code error;
+  std::filesystem::rename(pending, emoji_file, error);
   return !error;
 }
 
@@ -198,7 +273,9 @@ std::vector<detail::Placed> PinsOf(const std::string& code) {
 // 候选里的附加条目（时间日期、希腊字母、表情）同类首栏最多一个、最早排第三（emoji_limit.h）：
 // - 普通词保前两位；同类首项在前面不够两个普通词时先压着，够了按时间日期→希腊字母→表情依次放出；
 // - 多余的时间日期与希腊字母包成 cyime_*_extra 延后到前 4 个普通词之后并仅在展开页显示；
-// - 每个普通词只留它的第一个表情，其余表情包成 cyime_emoji_extra 同样延后；同词后续表情丢弃；
+// - 每个普通词的表情组先按本地偏好（这个词总选哪个表情）重排，再交给 ExtraPlacement：
+//   第 1 个照旧争顶条主位置，第 2–4 个与进不了顶条的第 1 个包成 cyime_emoji_extra 延后；
+//   只有前 2 个有表情的词组能给展开页补项，更后的词组若顶条已占就整组丢弃；第 5 个起丢弃；
 //   不够两个普通词而进不了候选栏的主表情在流尽头也按仅展开项发出；
 // - 用户固定的候选（`pinned`）按普通词原样放过，固定的表情也算那一个。
 class ExtraLimitTranslation : public Translation {
@@ -256,22 +333,132 @@ class ExtraLimitTranslation : public Translation {
     else if (kind == emoji_limit::ExtraKind::kEmoji) held_emoji_ = std::move(candidate);
   }
 
+  struct PendingCandidate {
+    an<Candidate> candidate;
+    std::string emoji_owner;  // 空表示非表情溢出项
+  };
+
+  // 把 source_ 上一段连续的简化器表情先消费进本地队列，按它前面最近的普通词偏好重排。
+  // 消费过的表情已调过 source_->Next()，以后从队列吐出时 source_at_current_ 保持 false，
+  // Next() 不会对 source_ 多推进一步。
+  void BufferEmojiGroup() {
+    const std::string owner = last_normal_word_;
+    std::vector<an<Candidate>> group;
+    std::set<std::string> seen;
+    while (!source_->exhausted()) {
+      auto candidate = source_->Peek();
+      if (!candidate) {
+        source_->Next();
+        continue;
+      }
+      if (Classify(candidate) != emoji_limit::ExtraKind::kEmoji) break;
+      // 同一组里重复文字只留第一个（与上游 uniquifier 对已在菜单里的候选一样，不重复上屏）。
+      if (seen.insert(candidate->text()).second) group.push_back(candidate);
+      source_->Next();
+    }
+    if (group.empty()) return;
+    std::vector<std::string> original;
+    original.reserve(group.size());
+    for (const auto& candidate : group) original.push_back(candidate->text());
+    std::vector<std::string> reordered = original;
+    ReorderEmojiCandidates(last_normal_word_, reordered);
+    if (reordered != original) {
+      const auto found = std::find(original.begin(), original.end(), reordered.front());
+      if (found != original.end()) {
+        const auto index = static_cast<std::size_t>(found - original.begin());
+        if (index > 0) {
+          const auto offset = static_cast<std::ptrdiff_t>(index);
+          std::rotate(group.begin(), group.begin() + offset, group.begin() + offset + 1);
+        }
+      }
+    }
+    for (auto& candidate : group) {
+      emoji_buffer_.push_back(PendingCandidate{std::move(candidate), owner});
+    }
+  }
+
   void Advance() {
     current_.reset();
-    if (const auto due = placement_.NextPrimaryDue(); due != emoji_limit::ExtraKind::kNormal) {
-      current_ = TakeHeld(due);
-      placement_.MarkPrimaryShown(due);
-      if (current_) return;
-    }
-    if (placement_.OverflowDue() && !deferred_overflow_.empty()) {
-      current_ = std::move(deferred_overflow_.front());
-      deferred_overflow_.pop_front();
-      return;
-    }
-    // Keep source_ positioned on the yielded candidate until Next() runs (after Menu::Prepare
-    // appends current_ to Menu::candidates_), so upstream UniquifiedTranslation sees it in
-    // Menu::candidates_ and merges duplicates instead of letting the last candidate repeat.
-    while (!source_->exhausted()) {
+    source_at_current_ = false;
+    while (true) {
+      if (const auto due = placement_.NextPrimaryDue(); due != emoji_limit::ExtraKind::kNormal) {
+        const std::string owner =
+            due == emoji_limit::ExtraKind::kEmoji ? std::move(held_emoji_owner_) : std::string();
+        current_ = TakeHeld(due);
+        placement_.MarkPrimaryShown(due);
+        if (current_) {
+          if (!owner.empty()) RememberEmojiOwner(current_, owner);
+          return;
+        }
+        continue;
+      }
+      if (placement_.OverflowDue() && !deferred_overflow_.empty()) {
+        auto item = std::move(deferred_overflow_.front());
+        deferred_overflow_.pop_front();
+        current_ = std::move(item.candidate);
+        if (!item.emoji_owner.empty()) RememberEmojiOwner(current_, item.emoji_owner);
+        return;
+      }
+      // 本地队列里的表情已经从 source_ 消费过（source_at_current_ 保持 false）。
+      if (!emoji_buffer_.empty()) {
+        auto item = std::move(emoji_buffer_.front());
+        emoji_buffer_.pop_front();
+        // 同一个表情文字整个菜单只放第一个；重复的不能喂给 Offer，免得虚增组计数。
+        if (!claimed_emoji_texts_.insert(item.candidate->text()).second) continue;
+        switch (placement_.Offer(emoji_limit::ExtraKind::kEmoji)) {
+          case emoji_limit::ExtraPlacement::Action::kShow:
+            current_ = std::move(item.candidate);
+            if (!item.emoji_owner.empty()) RememberEmojiOwner(current_, item.emoji_owner);
+            return;
+          case emoji_limit::ExtraPlacement::Action::kShowOverflow:
+            current_ = WrapOverflow(item.candidate, emoji_limit::ExtraKind::kEmoji);
+            if (!item.emoji_owner.empty()) RememberEmojiOwner(current_, item.emoji_owner);
+            return;
+          case emoji_limit::ExtraPlacement::Action::kHoldPrimary:
+            held_emoji_ = std::move(item.candidate);
+            held_emoji_owner_ = std::move(item.emoji_owner);
+            break;
+          case emoji_limit::ExtraPlacement::Action::kHoldOverflow:
+            deferred_overflow_.push_back(PendingCandidate{
+                WrapOverflow(item.candidate, emoji_limit::ExtraKind::kEmoji), std::move(item.emoji_owner)});
+            break;
+          case emoji_limit::ExtraPlacement::Action::kDrop:
+            break;
+        }
+        continue;
+      }
+      if (source_->exhausted()) {
+        // Source exhausted: flush any held datetime/greek primary (for pure shortcuts like rqzh/rqen),
+        // keep a held emoji that never reached third place as an expanded-only extra, then any deferred items.
+        if (const auto end_due = placement_.NextPrimaryAtEnd(); end_due != emoji_limit::ExtraKind::kNormal) {
+          const std::string owner =
+              end_due == emoji_limit::ExtraKind::kEmoji ? std::move(held_emoji_owner_) : std::string();
+          auto held = TakeHeld(end_due);
+          placement_.MarkPrimaryShown(end_due);
+          if (held) {
+            if (end_due == emoji_limit::ExtraKind::kEmoji) {
+              current_ = WrapOverflow(held, end_due);
+              if (!owner.empty()) RememberEmojiOwner(current_, owner);
+            } else {
+              current_ = std::move(held);
+            }
+            return;
+          }
+          continue;
+        }
+        if (!deferred_overflow_.empty()) {
+          auto item = std::move(deferred_overflow_.front());
+          deferred_overflow_.pop_front();
+          current_ = std::move(item.candidate);
+          if (!item.emoji_owner.empty()) RememberEmojiOwner(current_, item.emoji_owner);
+          return;
+        }
+        set_exhausted(true);
+        return;
+      }
+      // Keep source_ positioned on a directly yielded candidate until Next() runs (after Menu::Prepare
+      // appends current_ to Menu::candidates_), so upstream UniquifiedTranslation sees it in
+      // Menu::candidates_ and merges duplicates instead of letting the last candidate repeat.
       auto candidate = source_->Peek();
       if (!candidate) {
         source_->Next();
@@ -283,8 +470,15 @@ class ExtraLimitTranslation : public Translation {
         source_->Next();
         continue;
       }
+      if (kind == emoji_limit::ExtraKind::kEmoji) {
+        BufferEmojiGroup();
+        continue;
+      }
       switch (placement_.Offer(kind)) {
         case emoji_limit::ExtraPlacement::Action::kShow:
+          if (kind == emoji_limit::ExtraKind::kNormal && !emoji_limit::IsEmoji(candidate->text())) {
+            last_normal_word_ = candidate->text();
+          }
           current_ = candidate;
           source_at_current_ = true;
           return;
@@ -297,7 +491,7 @@ class ExtraLimitTranslation : public Translation {
           source_->Next();
           break;
         case emoji_limit::ExtraPlacement::Action::kHoldOverflow:
-          deferred_overflow_.push_back(WrapOverflow(candidate, kind));
+          deferred_overflow_.push_back(PendingCandidate{WrapOverflow(candidate, kind), std::string()});
           source_->Next();
           break;
         case emoji_limit::ExtraPlacement::Action::kDrop:
@@ -305,23 +499,6 @@ class ExtraLimitTranslation : public Translation {
           break;
       }
     }
-    // Source exhausted: flush any held datetime/greek primary (for pure shortcuts like rqzh/rqen),
-    // keep a held emoji that never reached third place as an expanded-only extra, then any deferred items.
-    if (const auto end_due = placement_.NextPrimaryAtEnd(); end_due != emoji_limit::ExtraKind::kNormal) {
-      auto held = TakeHeld(end_due);
-      placement_.MarkPrimaryShown(end_due);
-      if (held) {
-        if (end_due == emoji_limit::ExtraKind::kEmoji) current_ = WrapOverflow(held, end_due);
-        else current_ = std::move(held);
-        return;
-      }
-    }
-    if (!deferred_overflow_.empty()) {
-      current_ = std::move(deferred_overflow_.front());
-      deferred_overflow_.pop_front();
-      return;
-    }
-    set_exhausted(true);
   }
   an<Translation> source_;
   std::set<std::string> pinned_;
@@ -330,7 +507,11 @@ class ExtraLimitTranslation : public Translation {
   an<Candidate> held_datetime_;
   an<Candidate> held_greek_;
   an<Candidate> held_emoji_;
-  std::deque<an<Candidate>> deferred_overflow_;
+  std::string held_emoji_owner_;
+  std::deque<PendingCandidate> deferred_overflow_;
+  std::deque<PendingCandidate> emoji_buffer_;
+  std::string last_normal_word_;
+  std::set<std::string> claimed_emoji_texts_;
   an<Candidate> current_;
   bool source_at_current_ = false;
 };
@@ -500,6 +681,11 @@ void Initialize(const std::string& user_dir) {
     file = std::filesystem::u8path(user_dir) / "cyime_pins.txt";
     Load();
   }
+  {
+    std::lock_guard<std::mutex> lock(emoji_mutex);
+    emoji_file = std::filesystem::u8path(user_dir) / "cyime_emoji_prefs.txt";
+    LoadEmojiPrefs();
+  }
   block_file.Open(user_dir);
   Registry::instance().Register("cyime_pins", new Component<PinFilter>());
 }
@@ -518,6 +704,56 @@ std::string ActiveCode(Context* context) {
   const auto& input = composition.input();
   if (segment.end <= segment.start || segment.end > input.size()) return {};
   return NormalizeCode(input.substr(segment.start, segment.end - segment.start));
+}
+
+void ReorderEmojiCandidates(const std::string& word, std::vector<std::string>& emojis) {
+  if (word.empty() || emojis.size() < 2) return;
+  std::lock_guard<std::mutex> lock(emoji_mutex);
+  const auto reordered = emoji_pref::ReorderByPreference(emoji_prefs, word, emojis);
+  emojis = reordered;
+}
+
+bool ResolveEmojiPreference(Context* context, std::size_t index, EmojiPick* pick) {
+  if (!context || !pick || context->composition().empty()) return false;
+  const auto& menu = context->composition().back().menu;
+  if (!menu) return false;
+  const auto target = menu->GetCandidateAt(index);
+  if (!target || !emoji_limit::IsEmoji(target->text())) return false;
+  std::string owner;
+  if (!LookupEmojiOwner(target.get(), &owner) || owner.empty()) return false;
+  pick->word = owner;
+  pick->emoji = target->text();
+  return true;
+}
+
+bool ResolveEmojiPreference(Context* context, const std::string& emoji_text, EmojiPick* pick) {
+  if (!context || !pick || emoji_text.empty() || context->composition().empty()) return false;
+  const auto& menu = context->composition().back().menu;
+  if (!menu) return false;
+  for (size_t i = 0; i < kScan; ++i) {
+    const auto candidate = menu->GetCandidateAt(i);
+    if (!candidate) break;
+    if (candidate->text() != emoji_text) continue;
+    std::string owner;
+    if (LookupEmojiOwner(candidate.get(), &owner) && !owner.empty()) {
+      pick->word = owner;
+      pick->emoji = candidate->text();
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RecordEmojiPreference(const EmojiPick& pick) {
+  if (!emoji_pref::ValidWord(pick.word) || !emoji_pref::ValidEmoji(pick.emoji) ||
+      !emoji_limit::IsEmoji(pick.emoji)) {
+    return false;
+  }
+  const long long now = static_cast<long long>(std::time(nullptr));
+  std::lock_guard<std::mutex> lock(emoji_mutex);
+  if (!emoji_pref::Learn(emoji_prefs, pick.word, pick.emoji, now)) return false;
+  SaveEmojiPrefs();
+  return true;
 }
 
 std::vector<std::string> Pinned(const std::string& code) {

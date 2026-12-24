@@ -3,6 +3,7 @@
 // Verifies that cyime_pins (EmojiLimitTranslation, SentenceBlockTranslation, PinTranslation)
 // appended after uniquifier never causes the last candidate (or buffered candidates) to repeat.
 #include "../candidate_pins.h"
+#include "../emoji_limit.h"
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -63,6 +64,7 @@ class LookaheadFilter : public Filter {
 struct MenuResult {
   std::vector<std::string> texts;
   std::vector<size_t> genuine_counts;
+  std::vector<bool> expanded_only;
 };
 
 MenuResult RunWithPins(const std::vector<std::pair<std::string, std::string>>& items,
@@ -86,6 +88,7 @@ MenuResult RunWithPins(const std::vector<std::pair<std::string, std::string>>& i
     auto c = menu.GetCandidateAt(i);
     result.texts.push_back(c->text());
     result.genuine_counts.push_back(Candidate::GetGenuineCandidates(c).size());
+    result.expanded_only.push_back(cyime::emoji_limit::IsExpandedExtraType(c->type()));
   }
   return result;
 }
@@ -122,11 +125,15 @@ int main() {
     auto r2 = RunWithPins({{"溃", "user_table"}, {"溃", "table"}, {"澡", "table"}});
     Expect(Join(r2.texts) == "溃 澡", "head adjacent duplicate -> got: " + Join(r2.texts));
   }
-  // Emoji placement + duplicate immediately after 2nd candidate.
+  // Emoji placement + duplicate immediately after 2nd candidate; the same word's second emoji is expanded-only
+  // but remains in the menu list.
   {
     auto r = RunWithPins({{"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
                           {"凯欣", "phrase"}, {"凯欣", "phrase"}});
-    Expect(Join(r.texts) == "开心 凯欣 😄", "emoji held + duplicate -> got: " + Join(r.texts));
+    Expect(Join(r.texts) == "开心 凯欣 😄 😊", "emoji held + duplicate -> got: " + Join(r.texts));
+    Expect(r.expanded_only.size() == 4 && !r.expanded_only[0] && !r.expanded_only[1] &&
+               !r.expanded_only[2] && r.expanded_only[3],
+           "same-word second emoji is expanded-only");
   }
   // Held emoji flushed cleanly at end of 2-word list.
   {
@@ -143,11 +150,51 @@ int main() {
     auto r = RunWithPins({{"👍", "simplified"}, {"赞", "phrase"}, {"站", "phrase"}});
     Expect(Join(r.texts) == "赞 站 👍", "leading emoji moves to 3 -> got: " + Join(r.texts));
   }
-  // Emoji already 3rd stays 3rd; later emoji dropped.
+  // Emoji already 3rd stays 3rd; the same word's next emoji goes to the expanded page.
   {
     auto r = RunWithPins({{"赞", "phrase"}, {"站", "phrase"}, {"👍", "simplified"},
                           {"🙌", "simplified"}, {"沾", "phrase"}});
-    Expect(Join(r.texts) == "赞 站 👍 沾", "third emoji kept, second dropped -> got: " + Join(r.texts));
+    Expect(Join(r.texts) == "赞 站 👍 沾 🙌", "third emoji kept, second expanded -> got: " + Join(r.texts));
+    Expect(r.expanded_only.size() == 5 && r.expanded_only.back(), "fourth item expanded-only");
+  }
+  // 4 emojis of one word: 1st in the bar (after 2 words), 2nd-4th expanded-only, 5th dropped.
+  {
+    auto r = RunWithPins({{"赞", "phrase"}, {"👍", "simplified"}, {"🙌", "simplified"},
+                          {"👏", "simplified"}, {"🎉", "simplified"}, {"🙏", "simplified"},
+                          {"站", "phrase"}, {"沾", "phrase"}});
+    Expect(Join(r.texts) == "赞 站 👍 沾 🙌 👏 🎉", "same word 4 emojis -> got: " + Join(r.texts));
+    int bar_emoji = 0;
+    for (size_t i = 0; i < r.texts.size(); ++i) {
+      if (cyime::emoji_limit::IsEmoji(r.texts[i]) && !r.expanded_only[i]) ++bar_emoji;
+    }
+    Expect(bar_emoji == 1, "one bar emoji for 4 emojis of a word");
+  }
+  // Only the first two emoji groups may contribute expanded-only items; later groups drop once the bar is taken.
+  {
+    auto r = RunWithPins({{"甲", "phrase"}, {"😄", "simplified"}, {"😁", "simplified"},
+                          {"乙", "phrase"}, {"丙", "phrase"}, {"😊", "simplified"},
+                          {"丁", "phrase"}, {"戊", "phrase"}, {"😎", "simplified"},
+                          {"😲", "simplified"}, {"己", "phrase"}});
+    Expect(Join(r.texts) == "甲 乙 😄 丙 丁 😁 😊 戊 己",
+           "overflow group cap -> got: " + Join(r.texts));
+  }
+  // Duplicate emoji text inside one word's buffered group is kept once, like the upstream uniquifier.
+  {
+    auto r = RunWithPins({{"开心", "phrase"}, {"😄", "simplified"}, {"😄", "simplified"},
+                          {"凯欣", "phrase"}});
+    Expect(Join(r.texts) == "开心 凯欣 😄", "duplicate emoji in group -> got: " + Join(r.texts));
+  }
+  // The same emoji text produced by two different word groups is placed once across the whole menu,
+  // even when the first one is still deferred (not yet in Menu::candidates_).
+  {
+    auto r = RunWithPins({{"甲", "phrase"}, {"🥳", "simplified"}, {"😄", "simplified"},
+                          {"乙", "phrase"}, {"丙", "phrase"}, {"😄", "simplified"},
+                          {"丁", "phrase"}, {"戊", "phrase"}, {"己", "phrase"}});
+    Expect(Join(r.texts) == "甲 乙 🥳 丙 丁 😄 戊 己",
+           "duplicate emoji across word groups -> got: " + Join(r.texts));
+    int occurrences = 0;
+    for (const auto& text : r.texts) if (text == "😄") ++occurrences;
+    Expect(occurrences == 1, "cross-group duplicate emoji placed once");
   }
   // Empty stream.
   {
@@ -171,6 +218,15 @@ int main() {
                           {"实践", "phrase"}, {"失恋", "phrase"}, {"世间", "phrase"}});
     Expect(Join(r.texts) == "时间 事件 22:12 ⌚ 实践 失恋 22:12:56 世间",
            "shijian datetime+emoji+dedup -> got: " + Join(r.texts));
+  }
+  // Local preference reorders a word's emoji group before placement. Keep this last: it leaves a
+  // preference for `开心` in the process-global store.
+  {
+    Expect(cyime::pins::RecordEmojiPreference({"开心", "😊"}), "record emoji preference");
+    auto r = RunWithPins({{"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
+                          {"凯欣", "phrase"}, {"开", "phrase"}});
+    Expect(Join(r.texts) == "开心 凯欣 😊 开 😄",
+           "preference reorders emoji group -> got: " + Join(r.texts));
   }
 
   std::filesystem::remove_all(dir);

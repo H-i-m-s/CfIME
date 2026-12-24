@@ -2,7 +2,8 @@
 // 候选里的附加条目（表情、时间日期、希腊字母）在候选栏顶条上同类最多一个、最早排第三（保前两个普通词）；
 // 时间日期和希腊字母多余的格式标记为仅展开页显示并延后到前 4 个普通词之后
 // （Cyletix 2026-12-18：「时间的条目占太多了，说好的第三个 同类只能有一个呢，打个事件还要展开找词，多余的都放到展开里」）；
-// 表情同理（2026-12-20）：候选栏只留第一个表情，其余表情保留到展开页，每个普通候选词只留它的第一个表情。
+// 表情同理（2026-12-20）：候选栏只留第一个表情，同词其余表情保留到展开页（每词最多 4 个，前 2 个有表情的词组可给展开页补项，
+// 第 5 个起丢弃）。
 // 符号名短叫法（cyime_symbol_short.lua，同一个「打符号名出符号」开关）：首屏的两个符号是 cyime_symbol，按普通候选显示、
 // 不在这一层挪动；同一个键其余符号由过滤器自己放到流末尾并标成 cyime_symbol_extra，这里只登记为仅展开页。
 // 这里在每个方案自己的过滤器之后（cyime_pins 过滤器里，engine.cc 把它接在所有方案后面）统一处理，
@@ -12,13 +13,16 @@
 //   （如 rqzh/rqen）下仍保留在末尾。
 // - 候选栏顶条里同类最多一个：时间日期首个（如 22:12、2026-12-18、星期五）排第三起，其余格式（22:12:56、2026年12月18日、
 //   周五、晚上 10:12 等）包成 cyime_datetime_extra（希腊字母大写包成 cyime_greek_extra），延后到第 4 个普通词之后并只在展开页显示。
-// - 表情只管 simplifier 转出来的（候选类型 simplified）。每个普通候选词只留紧跟它的第一个表情，同词后续表情丢弃；
-//   进不了候选栏的那个（已有候选栏表情、固定了表情，或前面不足两个普通候选）和其余词的首表情都包成 cyime_emoji_extra，
-//   延后到第 4 个普通词之后并只在展开页显示，与时间日期、希腊字母的多余项按到达顺序共用一条队列。
+// - 表情只管 simplifier 转出来的（候选类型 simplified）。每个普通候选词的表情组最多算 4 个：第 1 个照旧争候选栏顶条，
+//   进不了候选栏（已有候选栏表情、固定了表情，或前面不足两个普通候选）就包成 cyime_emoji_extra；组内第 2–4 个也走
+//   expanded-only 溢出，延后到第 4 个普通词之后并只在展开页显示，与时间日期、希腊字母的多余项按到达顺序共用一条队列。
+//   一个菜单里只有前 2 个有表情的词组能贡献展开页溢出项，再往后的词组若顶条已占就整组丢弃；第 5 个起丢弃。
 //   用户自己固定的候选（cyime_pins）不挪不删；符号方案里专门列表情的（/bq 这类 punct 候选）、我的短语里写的表情不受影响。
 // 肤色不在候选栏上一个个摆出来：长按（Windows 右键）这个表情选肤色（安卓 EmojiSkinTone、Windows emoji_tone.hpp）。
 // Shared by CyIME Android (app/src/main/jni/librime_jni) and CyIME Windows (third_party/cyime-engine/policy); keep both
 // copies identical. No librime types here, so the rules can be tested without the engine (test/emoji_limit_test.cc).
+// 当前 Android 分支已改为每词最多 4 个表情、仅前 2 个有表情词组给展开页溢出，并按本地偏好重排表情组；
+// Windows 副本在另一仓库，待同步。
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -32,6 +36,11 @@ constexpr std::size_t kEarliestPlace = 3;
 // Four ordinary words + one primary extra keeps a 5-item first page free of overflow while Android's
 // expanded grid surfaces them right in row 1 (and hides them from the top bar via the expanded-only tag).
 constexpr std::size_t kOverflowAfterWords = 4;
+
+// One word keeps at most its first 4 emoji candidates; only the first 2 emoji-bearing word groups may
+// contribute expanded-only overflow items.
+constexpr std::size_t kMaxEmojiPerWord = 4;
+constexpr std::size_t kMaxEmojiOverflowGroups = 2;
 
 // Candidate types emitted for overflow extras: hidden from the collapsed/top candidate bar, shown in the expanded grid.
 constexpr char kDatetimeExtraType[] = "cyime_datetime_extra";
@@ -168,7 +177,7 @@ class ExtraPlacement {
     kHoldPrimary,   // Hold as this kind's one primary candidate until 2 ordinary words precede it
     kHoldOverflow,  // Hold as an expanded-only overflow item until kOverflowAfterWords ordinary words precede it
     kShowOverflow,  // Emit immediately as an expanded-only overflow item
-    kDrop,          // Discard (2nd+ emoji of the same word)
+    kDrop,          // Discard (5th+ emoji of a word, or an emoji group past the overflow limit)
   };
 
   explicit ExtraPlacement(bool pinned_emoji = false) : emoji_shown_(pinned_emoji) {}
@@ -178,21 +187,36 @@ class ExtraPlacement {
       case ExtraKind::kNormal:
         ++others_;
         emoji_in_word_ = false;
+        emoji_in_group_ = 0;
         return Action::kShow;
-      case ExtraKind::kEmoji:
-        // A word keeps only its first emoji; the ones that follow it are dropped.
-        if (emoji_in_word_) return Action::kDrop;
-        emoji_in_word_ = true;
-        if (emoji_shown_ || emoji_held_) {
+      case ExtraKind::kEmoji: {
+        if (!emoji_in_word_) {
+          emoji_in_word_ = true;
+          emoji_in_group_ = 0;
+          ++emoji_groups_;
+        }
+        if (emoji_in_group_ >= kMaxEmojiPerWord) return Action::kDrop;
+        ++emoji_in_group_;
+        // Groups past the first two still compete for a free bar slot with their first emoji, but never
+        // add expanded-only overflow items.
+        const bool can_overflow = emoji_groups_ <= kMaxEmojiOverflowGroups;
+        if (emoji_in_group_ == 1) {
+          if (!emoji_shown_ && !emoji_held_) {
+            if (others_ + 1 >= kEarliestPlace) {
+              emoji_shown_ = true;
+              return Action::kShow;
+            }
+            emoji_held_ = true;
+            return Action::kHoldPrimary;
+          }
+          if (!can_overflow) return Action::kDrop;
           // Not the bar's one emoji: expanded-only, after the 4th ordinary word.
           return (others_ >= kOverflowAfterWords && !emoji_held_) ? Action::kShowOverflow : Action::kHoldOverflow;
         }
-        if (others_ + 1 >= kEarliestPlace) {
-          emoji_shown_ = true;
-          return Action::kShow;
-        }
-        emoji_held_ = true;
-        return Action::kHoldPrimary;
+        // 2nd–4th emoji of the same word: never compete for the bar, expanded-only overflow only.
+        if (!can_overflow) return Action::kDrop;
+        return (others_ >= kOverflowAfterWords && !emoji_held_) ? Action::kShowOverflow : Action::kHoldOverflow;
+      }
       case ExtraKind::kDatetime:
         if (!datetime_shown_ && !datetime_held_) {
           if (others_ + 1 >= kEarliestPlace) {
@@ -249,6 +273,8 @@ class ExtraPlacement {
  private:
   std::size_t others_ = 0;
   bool emoji_in_word_ = false;
+  std::size_t emoji_in_group_ = 0;
+  std::size_t emoji_groups_ = 0;
   bool emoji_shown_ = false;
   bool emoji_held_ = false;
   bool datetime_shown_ = false;

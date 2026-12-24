@@ -19,6 +19,8 @@ internal data class LetterKeyboardDefaults(
     val bodyColumns: Float = 10f,
     /** 字母区总行数（含底排）；默认 4 行，与原来写死的口径一致。 */
     val bodyRows: Float = 4f,
+    /** 带侧栏外框（ClearFlow）：默认尺寸反推键缝时按侧栏列数换算参考格宽，与实际渲染一致。 */
+    val sideRails: Boolean = false,
 )
 
 /** Grouped and reordered alphabetic derivatives share the same default physical frame. */
@@ -40,7 +42,8 @@ internal fun letterKeyboardDefaults(
     // 侧栏模板不按 10 列口径的物理键距反推宽度；其余布局照旧带物理键距。
     val pitch = if (railFrame != null) null else physicalMetrics?.dpFromMillimeters(CALIBRATED_QWERTY_PITCH_MM)
     return LetterKeyboardDefaults(availableHeightDp, x, y, floating, pitch, maximumHeightDp,
-        bodyColumns = railFrame?.bodyColumns ?: 10f, bodyRows = railFrame?.bodyRowUnits ?: 4f)
+        bodyColumns = railFrame?.bodyColumns ?: 10f, bodyRows = railFrame?.bodyRowUnits ?: 4f,
+        sideRails = railFrame != null)
 }
 
 /**
@@ -92,7 +95,8 @@ internal fun defaultLetterKeyboardSize(
     // horizontal usability rather than collapsing to a 1dp strip in this degenerate case.
     if (heightBudget < 56f) return ProtectedKeyboardSize(preferred, heightBudget.toInt(), 0)
     val minRow = ((heightBudget - 52f) / rows).coerceIn(1f, 56f)
-    val policy = KeyVisualPolicy.Qwerty.copy(maxKeyWidth = Float.MAX_VALUE)
+    val basePolicy = if (defaults.sideRails) letterRailVisualPolicy(columns) else KeyVisualPolicy.Qwerty
+    val policy = basePolicy.copy(maxKeyWidth = Float.MAX_VALUE)
     val capAspect = defaultLetterCapAspect(availableHeight)
 
     fun geometry(width: Float): Pair<Float, Float> {

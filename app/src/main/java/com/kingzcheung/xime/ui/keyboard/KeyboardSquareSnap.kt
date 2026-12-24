@@ -12,7 +12,9 @@ internal data class KeyboardSquareSnap(val columns: Float, val split: Boolean, v
     /** 键盘体分几排高（字母键盘 4 排，开了「数字行」再加 [NUMBER_ROW_HEIGHT_WEIGHT]），方形按字母键算。 */
     val rows: Float = 4f,
     /** 「候选字大小」超过 22sp 时候选栏放大的倍数（[candidateTextZoom]）；候选栏变高，按键区相应变矮。 */
-    val candidateZoom: Float = 1f) {
+    val candidateZoom: Float = 1f,
+    /** 带侧栏外框（ClearFlow）：键缝按侧栏列数换算参考格宽，与主键盘渲染保持一致。 */
+    val sideRail: Boolean = false) {
     val section get() = if (keypad) "t9" else "qwerty"
 
     fun capDifference(rect: ResizeRect, density: Float, extra: Float,
@@ -23,7 +25,8 @@ internal data class KeyboardSquareSnap(val columns: Float, val split: Boolean, v
         val fraction = if (split) SplitKeyboardGeometry.keyWidthFraction(width, gapFraction,
             SplitKeyboardGeometry.gutterDp(floating)) else 1f
         val widened = wideKeys && !split
-        val policy = (if (keypad) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty)
+        val basePolicy = if (keypad) KeyVisualPolicy.T9 else KeyVisualPolicy.Qwerty
+        val policy = (if (sideRail && !keypad) letterRailVisualPolicy(columns, basePolicy) else basePolicy)
             .let { if (widened) it.widened() else it }
             .copy(maxKeyWidth = Float.MAX_VALUE)
         val metrics = keyboardGridMetrics(policy, width, bodyHeight, columns, rows = rows,
@@ -67,12 +70,12 @@ internal data class KeyboardSquareSnap(val columns: Float, val split: Boolean, v
          * 带侧栏外框的自定义布局（ClearFlow）：列数与排数按模板外框算，侧栏模板不分体。
          * 非侧栏模板返回 null，由调用方继续走 [forLayout]。
          */
-        @Suppress("UNUSED_PARAMETER")
         fun forCustomLayout(frame: LetterFrameTemplate, split: Boolean = false, wideKeys: Boolean = false,
             numberRow: Boolean = false, numberRowFullHeight: Boolean = false): KeyboardSquareSnap? =
             if (!frame.hasSideRails) null else KeyboardSquareSnap(frame.bodyColumns, false, false,
                 wideKeys = wideKeys,
-                rows = frame.bodyRowUnits + if (numberRow) numberRowHeightWeight(numberRowFullHeight) else 0f)
+                rows = frame.bodyRowUnits + if (numberRow) numberRowHeightWeight(numberRowFullHeight) else 0f,
+                sideRail = true)
     }
 }
 

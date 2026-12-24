@@ -9,6 +9,7 @@ import com.kingzcheung.xime.settings.TypewiseLayout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,6 +103,36 @@ class RailLetterFramePlanTest {
         assertTrue(preset.frame.hasSideRails)
         assertFalse(LetterFrameTemplate.STANDARD_ROWS.hasSideRails)
         assertFalse(LetterFrameTemplate.HONEYCOMB.hasSideRails)
+    }
+
+    @Test fun railSpacingPolicyMatchesDefaultQwertyGapsOnPhoneAndTablet() {
+        val qwertyPolicy = letterBodyVisualPolicy(null)
+        assertSame(KeyVisualPolicy.Qwerty, qwertyPolicy)
+        assertSame(KeyVisualPolicy.Qwerty, letterBodyVisualPolicy(TypewiseLayout.preset))
+
+        val columns = letterBodyColumns(preset, rows, false)
+        val bodyRows = letterBodyBaseRowUnits(preset)
+        assertEquals(8f, columns, 0f)
+        assertEquals(5f, bodyRows, 0f)
+
+        val spacing = null to null
+        val qwerty = keyboardGridMetrics(KeyVisualPolicy.Qwerty, 360f, 264f, 10f, rows = 4f, growthSpacing = spacing)
+        val clearFlow = keyboardGridMetrics(letterBodyVisualPolicy(preset), 360f, 264f, columns, rows = bodyRows, growthSpacing = spacing)
+        assertEquals(8f, clearFlow.gutterX, 0.001f)
+        assertEquals(8f, qwerty.gutterX, 0.001f)
+        assertEquals(qwerty.insetX!!, clearFlow.insetX!!, 0.001f)
+        assertEquals(4.5f, 2f * clearFlow.insetX!!, 0.001f)
+        assertEquals(5.5f, 2f * clearFlow.insetY!!, 0.001f)
+
+        // 大屏最大内容总宽与 26 键相同（两侧 gutter 一致）。
+        val qwertyWide = keyboardGridMetrics(KeyVisualPolicy.Qwerty, 800f, 500f, 10f, rows = 4f, growthSpacing = spacing)
+        val clearFlowWide = keyboardGridMetrics(letterBodyVisualPolicy(preset), 800f, 500f, columns, rows = bodyRows, growthSpacing = spacing)
+        assertEquals(qwertyWide.gutterX, clearFlowWide.gutterX, 0.001f)
+
+        // 吸附方键与默认尺寸估算共用同一套侧栏键缝口径。
+        assertTrue(KeyboardSquareSnap.forCustomLayout(preset.frame)!!.sideRail)
+        assertEquals(5f, KeyboardSquareSnap.forCustomLayout(preset.frame)!!.rows, 0f)
+        assertFalse(KeyboardSquareSnap(10f, false, false).sideRail)
     }
 
     @Test fun anchorCommitTextFollowsFullWidthAndAsciiModes() {

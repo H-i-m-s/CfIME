@@ -314,12 +314,12 @@ fun KeyboardLayout(
         LocalSpaceStrokeController provides spaceStroke) {
     KeyboardKeySpacingScope(Modifier.fillMaxSize().then(foldSides?.let { (left, right) ->
             Modifier.absolutePadding(left = left.dp, right = right.dp) } ?: Modifier),
-        columns = letterKeyboardColumns(keyRows, fourteenKey),
+        columns = letterBodyColumns(letterLayout, keyRows, fourteenKey),
         // 数字行和字母行共用键盘高度：多一排就按多出的份数算每排高度，键高与纵缝跟着变。
-        rows = 4f + numberRowWeight,
+        rows = letterBodyBaseRowUnits(letterLayout) + numberRowWeight,
         widthFraction = if (splitKeyboard) SplitKeyboardGeometry.keyWidthFraction(
             splitAreaWidth, splitGapFraction, splitGutterDp) else 1f,
-        policy = KeyVisualPolicy.Qwerty,
+        policy = letterBodyVisualPolicy(letterLayout),
         allowShrink = uiState.isFloatingMode,
         applyGutter = true,
         growthSpacing = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty"),

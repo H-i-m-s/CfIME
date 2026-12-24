@@ -148,6 +148,27 @@ internal fun letterBodyBaseRowUnits(custom: CustomKeyboardLayout?): Float =
     if (custom?.frame?.hasSideRails == true) custom.frame.bodyRowUnits else 4f
 
 /**
+ * 字母键盘体的键缝策略：非侧栏模板原样返回 [base]（默认 26 键策略，引用不变）；
+ * 带侧栏外框（ClearFlow）总列数不是 10 列、单位格宽比 26 键宽，按自身列数换算参考格宽与单键宽度上限，
+ * 避免宽格被策略当成大屏而放大键缝，同时保持大屏最大内容总宽与 26 键一致。
+ */
+internal fun letterBodyVisualPolicy(custom: CustomKeyboardLayout?, base: KeyVisualPolicy = KeyVisualPolicy.Qwerty): KeyVisualPolicy =
+    if (custom?.frame?.hasSideRails == true) letterRailVisualPolicy(custom.frame.bodyColumns, base) else base
+
+/**
+ * 侧栏外框的总列数对应 [base] 的参考格宽与宽度上限换算：手机扣两侧留白后的参考总宽不变，
+ * 因此手机基准下默认横向总缝与 26 键相同；`maxKeyWidth + gapX` 同步按比例缩放，列数减少后大屏总宽上限不缩。
+ */
+internal fun letterRailVisualPolicy(columns: Float, base: KeyVisualPolicy = KeyVisualPolicy.Qwerty): KeyVisualPolicy {
+    val baseColumns = (KeyVisualPolicy.PhoneReferenceWidth - 2f * base.minGutter) / base.referenceCellWidth
+    val ratio = baseColumns / columns
+    return base.copy(
+        referenceCellWidth = base.referenceCellWidth * ratio,
+        maxKeyWidth = (base.maxKeyWidth + base.gapX) * ratio - base.gapX,
+    )
+}
+
+/**
  * 底排一律用 26 键那套比例：符号、数字、标点、地球、回车的宽度和位置都和 26 键一样，「，」「。」照同一个开关，
  * 只有空格让位。以前第一排不是 10 个键的布局（乱序十七 6/6/5、俄语 11 键、自建的 6 列）还套 9 月以前的老比例，
  * 符号数字键和标点窄、空格长（用户 11-23：「跟我 26 键保持一致…中间空格给它缩短点」）。

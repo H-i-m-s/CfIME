@@ -2032,12 +2032,12 @@ private fun KeyboardFunctionTabBody(
             val kb = rememberKeyboardInputPreferences()
             StudioPanelCard(
                 title = "滑行输入开关",
-                scope = "英文、中文 26 键与九键连续滑行",
+                scope = "英文、中文全键盘与九键连续滑行",
                 searchKeys = listOf("滑行输入"),
             ) {
                 StudioSwitchRow(
                     title = "中文 26 键滑行输入",
-                    subtitle = "在中文全拼/双拼 26 键上连续滑过字母组词",
+                    subtitle = "在中文全拼/双拼字母键盘上连续滑过字母组词",
                     checked = kb.chineseGlideTyping,
                     searchAliases = listOf("中文滑行"),
                 ) { enabled ->

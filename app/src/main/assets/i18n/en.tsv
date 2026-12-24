@@ -3892,7 +3892,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 在「语言与方案」里可以选它	Selectable in “Languages & schemes”
 在九键上一笔划过几个键输入词语	Glide across 9-key keys to type a word
 在九键上用{0}	Use {0} on 9-key
-在全拼、双拼 26 键上划过拼音输入词语	Glide across Pinyin letters to type Chinese words
+在全拼、双拼字母键盘上划过拼音输入词语	Glide across Pinyin letters on letter keyboards to type Chinese words
 在剪贴板里显示最近的截图	Show recent screenshots in the clipboard
 在另一台设备上点“扫码添加另一台设备”，扫这个二维码。	On the other device, tap “Scan to add another device” and scan this code.
 在号码、验证码等输入框里自动打开数字键盘	Open the number pad in phone number and code fields
@@ -5164,7 +5164,7 @@ CfIME词库-{0}-{1}.{2}	=
 每颗键学到的落点与样本数，也能清除	Tap position and sample count for each key; you can clear it here too
 只统计本机落点，不上传。样本攒得越多，修正越准。	Counts taps on this device only, nothing is uploaded. More samples mean better correction.
 已关闭，不会记录新的落点。	Off: new taps are not recorded.
-这套键盘不是 26 键、14 键、17 键的字母键盘，落点校准不在它上面学习；切到其中一种再回来。	Tap offset is not learned on this keyboard: only 26-key, 14-key and 17-key letter keyboards. Switch to one of them and come back.
+这套键盘不是 26 键、14 键、17 键、ClearFlow 的字母键盘，落点校准不在它上面学习；切到其中一种再回来。	Tap offset is not learned on this keyboard: only 26-key, 14-key, 17-key and ClearFlow letter keyboards. Switch to one of them and come back.
 概况	Overview
 样本	Samples
 有数据的键	Keys with data
@@ -5180,7 +5180,7 @@ CfIME词库-{0}-{1}.{2}	=
 清除学习数据	Clear learned data
 清除后重新学习，无法恢复。	Learning starts over; this cannot be undone.
 清除	Clear
-只用于 26 键、14 键、17 键	Only for 26-key, 14-key and 17-key keyboards
+只用于 26 键、14 键、17 键、ClearFlow	Only for 26-key, 14-key, 17-key and ClearFlow keyboards
 # 布局来源（12-10）
 学习来源	Source for learning
 来源布局	Source layout
@@ -5293,7 +5293,7 @@ CfIME词库-{0}-{1}.{2}	=
 14 键与合并键左滑输入左边的字母、右滑输入右边的，与角标上下滑同时生效	Swipe left or right on 14-key and merged keys to enter that side's letter while vertical corner swipes stay active
 九键上下左右滑选字母，数字改为长按	Swipe up, down, left, or right on 9-key to pick letters and hold for digits
 九键上下左右滑选字母，数字改为长按；双字母键左右滑在「九键与 14 键」单独开关	Swipe up, down, left, or right on 9-key to pick letters and hold for digits; merged-key left/right swipe is toggled under 9-key & 14-key
-一笔划过多个按键输入整词；英文、中文 26 键与九键可在「键盘布局 › 滑行输入」分别开关	Glide across keys to enter whole words; toggle English, Chinese 26-key, and 9-key separately under Keyboard Layout › Glide Typing
+一笔划过多个按键输入整词；英文、中文全键盘与九键可在「键盘布局 › 滑行输入」分别开关	Glide across keys to enter whole words; toggle English, Chinese full keyboards, and 9-key separately under Keyboard Layout › Glide Typing
 打拼音时在键盘上划横竖撇点折筛候选字，未打拼音时不影响角标滑动与键盘手写	Draw strokes on the keyboard while typing Pinyin to filter candidates; idle corner swipes and keyboard handwriting stay active
 中文 26 键未打拼音时直接在字母区手写认字，点按照常打字母，可与英文滑行和笔画辅助并存	Handwrite directly on Chinese 26-key letters when idle while taps still type letters; works alongside English glide and stroke filter
 打拼音时点候选栏的「辅」补声调或笔画	Tap "Aux" on the candidate bar while typing Pinyin to add tone or stroke filters
@@ -5929,3 +5929,6 @@ Ctrl 触发时直接输入的文字	Text entered directly on Ctrl trigger
 别人睡了，你的表达欲才刚上班	Others are asleep; your urge to write has just clocked in
 能说绝不手打	Speak rather than type
 动口不动手，把输入效率拉满	Talk, don't tap — max out your input efficiency
+英文、中文全键盘与九键连续滑行	Continuous glide on English, Chinese full keyboards and 9-key
+在中文全拼/双拼字母键盘上连续滑过字母组词	Glide continuously across letters on Chinese full-Pinyin and double-Pinyin letter keyboards
+ClearFlow 五排	ClearFlow 5-row

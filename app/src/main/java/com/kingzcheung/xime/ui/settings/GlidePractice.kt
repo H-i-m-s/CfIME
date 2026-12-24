@@ -244,7 +244,14 @@ internal fun GlideContributeScreen(
         if (focusedRound != round || prompt.isEmpty()) return@rememberUpdatedState
         val sample = if (stroke.layout == mode.layout) GlideSampleRecorder.sample(stroke, prompt) else null
         when {
-            stroke.layout != mode.layout -> { hint = "现在是${if (stroke.layout == "t9") "九键" else "26 键"}，这一页要${mode.title}。" }
+            stroke.layout != mode.layout -> {
+                val now = when (stroke.layout) {
+                    "t9" -> "九键"
+                    "clearflow" -> "ClearFlow 五排"
+                    else -> "26 键"
+                }
+                hint = "现在是$now，这一页要${mode.title}。"
+            }
             sample == null -> { hint = "没算上：请从 ${prompt.first()} 滑到 ${prompt.last()}。" }
             enabled && pending.size >= 40 -> { hint = "待传已满，请先重试上传或关闭贡献。" }
             else -> {

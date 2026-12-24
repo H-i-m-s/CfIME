@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 这套键盘的落点指纹（见 [com.kingzcheung.xime.tapmodel.tapLayoutFingerprint]）：非 null 表示这套键盘参与
- * ——26 键、14 键、17 键的字母键盘，开关开着；null 表示不参与（其余布局、开关关着）。
+ * ——26 键、14 键、17 键与 ClearFlow 的字母键盘，开关开着；null 表示不参与（其余布局、开关关着）。
  *
  * 按键只读这一个值来决定接不接：为 null 时判定与记录一概不建，一次也不碰，整套零开销。
  * 由键盘布局在落位之后提供（见 [KeyboardLayout]），是这套键盘的身份，不是当前统计——统计变化不必让按键重组。

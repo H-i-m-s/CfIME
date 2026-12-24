@@ -7344,6 +7344,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     val dp = encoding.doublePinyin
                     val sKey = dp?.id ?: "pinyin"
                     // 调参只关心键位的相对偏移，不关心真实尺寸：用一份标准 qwerty 三行布局即可。
+                    // 也只回放同桶（"p"）的样本：ClearFlow 五排与横屏 "l" 的轨迹不能混进竖屏三排键盘回放。
                     val defaultKeys = buildMap {
                         listOf("qwertyuiop" to 0f, "asdfghjkl" to 0.5f, "zxcvbnm" to 1.5f)
                             .forEachIndexed { r, (row, inset) ->
@@ -7358,7 +7359,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     val syllables = com.kingzcheung.xime.glide.glideSyllables(
                         com.kingzcheung.xime.glide.GlideLexicon.pinyin(app), dp
                     )
-                    com.kingzcheung.xime.glide.PersonalGlideCalibration.tuneFromHistory(dir, sKey, kb, syllables)
+                    com.kingzcheung.xime.glide.PersonalGlideCalibration.tuneFromHistory(dir, sKey, kb, syllables, bucket = "p")
                 }
             }
         }

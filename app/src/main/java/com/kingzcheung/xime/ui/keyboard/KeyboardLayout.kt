@@ -786,7 +786,9 @@ fun KeyboardLayout(
             !com.kingzcheung.xime.service.TerminalEditor.active
         // 方案标识与方向桶：识别时按它们取个人校准，交出去时随 dispatch 带去服务层记录。
         val glideSchemaKey = if (chinese) (doublePinyin?.id ?: "pinyin") else ""
-        val glideBucket = if (chinese) com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys) else "p"
+        val glideBucket = if (chinese) {
+            com.kingzcheung.xime.glide.PersonalGlideCalibration.bucketFor(keys, letterLayout?.frame?.hasSideRails == true)
+        } else "p"
         glideScope.launch {
             var handedOff = false
             try {
@@ -1081,7 +1083,8 @@ fun KeyboardLayout(
             }
             // 轨迹原点与键位同用键盘卡片坐标（未旋转时与 boundsInRoot 相同），旋转的悬浮键盘滑行落在手指下的键。
             .glideTyping(glideEnabled, geometry, { shiftSlideTargets.keyboardBounds.topLeft }, glideTrail, onGlideTrace, onGlideProgress,
-                onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() })
+                onEnd = { glidePreview.stop(); callbacks.onGlidePreviewEnd?.invoke() },
+                sampleLayoutTag = if (letterLayout?.frame?.hasSideRails == true) "clearflow" else "qwerty")
             // 键盘手写与滑行同层：两者都先看后挡，判定接管后才 consume（见 [keyboardHandwriting]）。
             // 关着或对象缺失时不挂；这里先判空再传，免得靠 `!!`。
             .then(

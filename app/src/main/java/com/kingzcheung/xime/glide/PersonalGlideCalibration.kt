@@ -125,8 +125,16 @@ object PersonalGlideCalibration {
     fun offsetRevision(): Long = offsetRevisionCounter.get()
     fun paramsRevision(): Long = paramsRevisionCounter.get()
 
-    fun bucketFor(keys: Map<Char, LetterKeyRect>): String {
+    /**
+     * 这一笔按哪个桶记个人的指腹偏移与轨迹样本。
+     *
+     * 默认桶按字母区外框宽高比分横竖：横屏宽扁（>2.35）为 `"l"`，其余为 `"p"`。
+     * `"cf"` 是 ClearFlow 等侧栏五排模板的独立校准桶（[railTemplate] 为真）：字母区近方形，
+     * 偏移按自身 `keyUnit` 归一，不再混入 `"p"`/`"l"` 的指腹偏移表。
+     */
+    fun bucketFor(keys: Map<Char, LetterKeyRect>, railTemplate: Boolean = false): String {
         if (keys.isEmpty()) return "p"
+        if (railTemplate) return "cf"
         val minX = keys.values.minOf { it.x }
         val maxX = keys.values.maxOf { it.x + it.width }
         val minY = keys.values.minOf { it.y }
@@ -635,7 +643,7 @@ object PersonalGlideCalibration {
         }
         val kb = applyOffsets(context.filesDir, "p", GlideLexicon.keyboard(defaultKeys))
         val syllables = glideSyllables(GlideLexicon.pinyin(context), dp)
-        return tuneFromHistory(context.filesDir, sKey, kb, syllables)
+        return tuneFromHistory(context.filesDir, sKey, kb, syllables, bucket = "p")
     }
 
     /** 仅还原滑行打分权重为默认值（全拼、双拼两份一并删掉），保留指腹偏移、高频短语、混淆表与轨迹样本。 */
@@ -660,6 +668,9 @@ object PersonalGlideCalibration {
      * 使用本机累计确认/纠错的真实轨迹做离线坐标回放调参：
      * 采用 80/20 留出验证 + 局部坐标搜索，仅在验证集确实提升且总命中不退化时才写回参数，避免小样本过拟合。
      * 权重按「全拼 / 双拼」两类分开：基线取本类当前那份，写回也只写本类文件。
+     *
+     * 回放键盘由调用方按某一方向桶给出（[bucket]，默认竖屏 `"p"`），因此只回放同一桶的样本：
+     * 既隔离 ClearFlow 五排几何（`"cf"`），也顺带修正横屏 `"l"` 样本混进竖屏 `"p"` 键盘回放调参的旧问题。
      */
     @Synchronized
     fun tuneFromHistory(
@@ -667,10 +678,11 @@ object PersonalGlideCalibration {
         schemaKey: String,
         keyboard: GlideKeyboard,
         syllables: List<String>,
+        bucket: String = "p",
     ): TuneResult {
         ensureLoaded(dir)
         val scopedBaseline = if (isPinyinSchemaKey(schemaKey)) currentPinyinParams else currentDpParams
-        val targetSamples = samples.filter { it.schema == schemaKey && it.code.length >= 4 }.takeLast(200)
+        val targetSamples = samples.filter { it.schema == schemaKey && it.bucket == bucket && it.code.length >= 4 }.takeLast(200)
         if (targetSamples.size < 12) {
             val r = evaluateSamples(targetSamples, keyboard, syllables, scopedBaseline)
             return TuneResult(targetSamples.size, r.first, r.first, r.second, r.second, updated = false)
@@ -1014,14 +1026,21 @@ object PersonalGlideCalibration {
         }
         val cleanBad = badCode.replace("'", "").lowercase().filter { it in 'a'..'z' }
         val cleanSource = source.ifBlank { "confirm" }.replace('\t', '_').replace('\n', '_')
-        val layoutMeta = summarizeKeyboardLayout(keyboard, minCenterX, minCenterY)
+        // 三行 q/a/z 行距摘要只适用于非侧栏三排系布局；ClearFlow 等侧栏五排模板的字母行不是三排，
+        // 拿 q/a/z 算出来的是错的「三行」数据，`"cf"` 桶留空，导出时不会带上错误的 row_pitch_12 等字段。
+        val layoutMeta = if (bucket == "cf") "" else summarizeKeyboardLayout(keyboard, minCenterX, minCenterY)
         if (samples.size >= MAX_SAMPLES) samples.removeAt(0)
         samples += SampleEntry(schemaKey, bucket, code, text, normXs, normYs, normTs, cleanBad, cleanSource, xs.size, layoutMeta)
         samplesSinceAutoTune++
         saveSamples(File(dir, SAMPLES_FILE))
     }
 
-    /** 记录三行归一化行距与二三行缩进（单位：键宽），便于离线回放精确重建真机键盘布局。 */
+    /**
+     * 记录三行归一化行距与二三行缩进（单位：键宽），便于离线回放精确重建真机键盘布局。
+     *
+     * 只适用于非侧栏三排系布局（标准三排、蜂窝、十四/十七键这类行列按 q/a/z 三排组织的键盘）；
+     * ClearFlow 等侧栏五排模板的字母行不是三排，由调用处（[recordSampleLocked]）对 `"cf"` 桶留空。
+     */
     private fun summarizeKeyboardLayout(keyboard: GlideKeyboard, minX: Float, minY: Float): String {
         val unit = keyboard.keyUnit
         val q = keyboard.centers['q'] ?: return ""
@@ -1218,7 +1237,7 @@ object PersonalGlideCalibration {
                 appendLine("暂无键位偏移记录（多确认几次滑行上屏后自动出现）")
             } else {
                 flatOffsets.forEach { (bucket, ch, off) ->
-                    val bName = if (bucket == "l") "横" else "竖"
+                    val bName = when (bucket) { "l" -> "横"; "cf" -> "ClearFlow"; else -> "竖" }
                     val dirX = if (abs(off.dx) < 0.01f) "居中" else if (off.dx > 0f) "偏右${"%.2f".format(off.dx)}" else "偏左${"%.2f".format(-off.dx)}"
                     val dirY = if (abs(off.dy) < 0.01f) "居中" else if (off.dy > 0f) "偏下${"%.2f".format(off.dy)}" else "偏上${"%.2f".format(-off.dy)}"
                     appendLine("  [$bName] '$ch': $dirX, $dirY (${off.count}次)")

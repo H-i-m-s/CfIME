@@ -51,8 +51,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.settings.CustomKeyboardLayouts
 import com.kingzcheung.xime.settings.InputProfiles
 import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.LetterFrameTemplate
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.TapFieldCalibrationPreferences
 import com.kingzcheung.xime.settings.tapFieldFingerprint
@@ -78,7 +80,7 @@ import kotlin.math.roundToInt
  * 也不去碰只在结算线程上读的模型内部量。
  *
  * 键盘图按当前这套键盘实际的行来画（从键盘配置里取，不在这一页另拦一份）：二十六键十、九、七，十四键五、五、四，
- * 十七键六、六、五。合并键在图上是一颗键的位置，标它的代表字母。
+ * 十七键六、六、五；ClearFlow 五排四、六、六、六、四，按中央六列网格缩进。合并键在图上是一颗键的位置，标它的代表字母。
  *
  * 刷新只有三种：打开（或重新进）这一页时读一次；滑条动了会重算并发布；底部清完之后发一份新的。没有定时器。
  */
@@ -94,7 +96,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     }
     val supported = remember(profile) { tapFieldSupported(profile) }
     // 这一页的图按当前这套键盘实际的行来画：从键盘配置里取 section 的行（十四键 5/5/4、十七键 6/6/5、
-    // 二十六键 10/9/7），合并键的 ID 就是组内字母拼接。配置还没读进来时先读一次（设置里其他页也是这么做的）；
+    // 二十六键 10/9/7、ClearFlow 4/6/6/6/4），合并键的 ID 就是组内字母拼接。配置还没读进来时先读一次（设置里其他页也是这么做的）；
     // 代码布局（九键、笔画这类）没有行数据，拿来是空表，那种键盘本来也没有“每颗键”可言。
     //
     // 这份行必须与键盘那边同源：键盘按当前方案取行（见 KeyboardLayout 里的 keyRows），这里按配置预览取。
@@ -103,6 +105,11 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     val rows = remember(context, profile.layout) {
         if (!KeysConfigHelper.hasLoadedLayoutBindings) KeysConfigHelper.loadConfig(context)
         KeysConfigHelper.previewKeyRows(profile.layout, profile.language)
+    }
+    // 当前这套布局的外框模板：自建与预设布局从布局对象上取（和 rows 同一个查找），内置三排这类没有自建行，
+    // 按标准三排算。示意图的行跨度只取决于模板的中央列数（见 panelRowSpanFor）。
+    val frame = remember(rows, profile.layout) {
+        CustomKeyboardLayouts.find(profile.layout.id)?.frame ?: LetterFrameTemplate.STANDARD_ROWS
     }
     // 图上画的键与它们的位置号：图按当前布局的行画（rows），取数用位置号——位置号来自**来源那套**的标准排布
     // （见 tapFieldSourcePositions：当前布局合并了键、换了排列，号也不跟着动），键盘那边用的是同一个函数，
@@ -155,11 +162,13 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!supported) {
-                Text("这套键盘不是 26 键、14 键、17 键的字母键盘，落点校准不在它上面学习；切到其中一种再回来。",
+                Text("这套键盘不是 26 键、14 键、17 键、ClearFlow 的字母键盘，落点校准不在它上面学习；切到其中一种再回来。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             PanelSummary(snapshot, drawnPositions)
-            if (rows.isNotEmpty()) PanelKeys(snapshot, rows, positions, keyCenters.value)
+            if (rows.isNotEmpty()) {
+                PanelKeys(snapshot, rows, positions, keyCenters.value, panelRowSpanFor(frame))
+            }
             PanelRange(editable = supported)
             PanelClear(enabled = supported) { confirming = true }
         }
@@ -229,6 +238,7 @@ private fun PanelStat(value: String, label: String, modifier: Modifier = Modifie
 
 /**
  * 这套键盘的键盘图：行从键盘配置里取（[rows]），不在这一页硬写那三排二十六键。
+ * [rowSpan] 是一行占几份宽（见 [panelRowSpanFor]）：标准三排系为十份，ClearFlow 的中央字母区为六列。
  *
  * 整块区域铺一层场的底色（见 [PanelFieldLayer]），字键画在它上面。
  */
@@ -238,6 +248,7 @@ private fun PanelKeys(
     rows: List<List<String>>,
     positions: Map<Char, Int>,
     centers: Map<Int, TapFieldCenterOffset>,
+    rowSpan: Float,
 ) {
     val field = snapshot.field
     SettingsSection(title = "各键落点") {
@@ -245,7 +256,7 @@ private fun PanelKeys(
             Box(Modifier.fillMaxWidth()) {
                 PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rows.forEach { row -> PanelKeyRow(row, snapshot, positions, centers) }
+                    rows.forEach { row -> PanelKeyRow(row, snapshot, positions, centers, rowSpan) }
                 }
             }
             Text(
@@ -307,9 +318,10 @@ private fun DrawScope.drawFieldCell(step: Int, left: Float, top: Float, width: F
 }
 
 /**
- * 一行键。每颗键按它有几个字母占份：合并键占两份、单字母键占一份（与真实键宽的比例一致）；整行共十份时
+ * 一行键。每颗键按它有几个字母占份：合并键占两份、单字母键占一份（与真实键宽的比例一致）；整行排满 [rowSpan] 份时
  * 与手指够到的位置对得上，少的那几份从两端平分缩进——十四键、十七键的第二、三排就是这样短一截。
- * 二十六键十、九、七三排也是同一条算式，缩进仍是 0、半格、一格半。
+ * 二十六键十、九、七三排也是同一条算式，缩进仍是 0、半格、一格半；ClearFlow 的中央区是六列宽网格，
+ * 第一、五排各四颗字母两端各缩进一格，第二至四排满六列不缩进。
  */
 @Composable
 private fun PanelKeyRow(
@@ -317,8 +329,9 @@ private fun PanelKeyRow(
     snapshot: TapFieldSnapshot,
     positions: Map<Char, Int>,
     centers: Map<Int, TapFieldCenterOffset>,
+    rowSpan: Float = PANEL_ROW_SPAN,
 ) {
-    val inset = panelRowInset(ids)
+    val inset = panelRowInset(ids, rowSpan)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (inset > 0f) Spacer(Modifier.weight(inset))
         ids.forEach { id ->
@@ -333,9 +346,24 @@ private fun PanelKeyRow(
     }
 }
 
-/** 这一行两端各缩进几份：整行排满十份，短的那几份平分到两端。 */
-internal fun panelRowInset(ids: List<String>): Float =
-    ((PANEL_ROW_SPAN - ids.fold(0f) { sum, id -> sum + panelKeySpan(id) }) / 2f).coerceAtLeast(0f)
+/**
+ * 这一行两端各缩进几份：整行排满 [rowSpan] 份（默认十份），短的那几份平分到两端。
+ *
+ * ClearFlow 五排的中央字母区是 6 列宽网格（第一、五排 4 个字母两端各缩进 1 格，第二至四排满 6 列），
+ * 示意图只画字母行、不画两侧栏，所以按 [LetterFrameTemplate.centralColumns]（6）当行跨度时，缩进与
+ * 真实中央键格一致。
+ */
+internal fun panelRowInset(ids: List<String>, rowSpan: Float = PANEL_ROW_SPAN): Float =
+    ((rowSpan - ids.fold(0f) { sum, id -> sum + panelKeySpan(id) }) / 2f).coerceAtLeast(0f)
+
+/**
+ * 示意图的一行占几份宽：带侧栏的五排模板（如 ClearFlow）按它中央字母区的列数 [LetterFrameTemplate.centralColumns]，
+ * 其余模板仍按二十六键的十份基准。
+ *
+ * 位置号与数据仍取 [tapFieldSourcePositions] 与当前快照，和键盘侧同源；这里只决定每排缩进多少。
+ */
+internal fun panelRowSpanFor(frame: LetterFrameTemplate): Float =
+    if (frame.hasSideRails) frame.centralColumns.toFloat() else PANEL_ROW_SPAN
 
 /** 一颗键在图上占几份：合并键两个字母占两份，单字母键一份。 */
 internal fun panelKeySpan(id: String): Float = if (id.length > 1) 2f else 1f
@@ -446,7 +474,7 @@ private fun PanelClear(enabled: Boolean, onClear: () -> Unit) {
     }
 }
 
-/** 一行键的“十份”基准：二十六键每排最多十颗，合并键占两份。 */
+/** 默认的一行“十份”基准：二十六键每排最多十颗，合并键占两份；侧栏模板按中央列数另算（见 [panelRowSpanFor]）。 */
 private const val PANEL_ROW_SPAN = 10f
 
 /** 场那一层的颜色：冷的一端、暖的一端。深浅只看修正量的大小，色相不参与——它只表示往哪边推。 */

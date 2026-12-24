@@ -2,6 +2,7 @@ package com.kingzcheung.xime.glide
 
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.settings.DoublePinyinScheme
+import com.kingzcheung.xime.settings.LetterFrameTemplate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,23 +40,40 @@ class PersonalGlideCalibrationTest {
         tempDir.deleteRecursively()
     }
 
-    private fun trace(code: String, dxBiasUnits: Float = 0f, dyBiasUnits: Float = 0f): Triple<FloatArray, FloatArray, LongArray> {
+    private fun trace(code: String, dxBiasUnits: Float = 0f, dyBiasUnits: Float = 0f): Triple<FloatArray, FloatArray, LongArray> =
+        traceOn(keyboard, code, dxBiasUnits, dyBiasUnits)
+
+    private fun traceOn(
+        kb: GlideKeyboard,
+        code: String,
+        dxBiasUnits: Float = 0f,
+        dyBiasUnits: Float = 0f,
+    ): Triple<FloatArray, FloatArray, LongArray> {
         val xs = ArrayList<Float>()
         val ys = ArrayList<Float>()
         for (i in 0 until code.length - 1) {
-            val a = keyboard.centers[code[i]]!!
-            val b = keyboard.centers[code[i + 1]]!!
+            val a = kb.centers[code[i]]!!
+            val b = kb.centers[code[i + 1]]!!
             for (step in 0 until 8) {
                 val t = step / 8f
                 xs += a.first + (b.first - a.first) * t + dxBiasUnits * unit
                 ys += a.second + (b.second - a.second) * t + dyBiasUnits * unit
             }
         }
-        val last = keyboard.centers[code.last()]!!
+        val last = kb.centers[code.last()]!!
         xs += last.first + dxBiasUnits * unit
         ys += last.second + dyBiasUnits * unit
         val ts = LongArray(xs.size) { it * 16L }
         return Triple(xs.toFloatArray(), ys.toFloatArray(), ts)
+    }
+
+    /** ClearFlow 五排 4-6-6-6-4 的键位矩形：行高与列宽非零，不同字母中心不同。 */
+    private fun clearFlowKeys(): Map<Char, LetterKeyRect> = buildMap {
+        LetterFrameTemplate.CLEARFLOW_GRID.defaultLetterRows.forEachIndexed { r, row ->
+            row.forEachIndexed { idx, cell ->
+                put(cell[0], LetterKeyRect(idx * unit, r * height, unit, height))
+            }
+        }
     }
 
     @Test
@@ -136,6 +154,63 @@ class PersonalGlideCalibrationTest {
         assertEquals(0, cleared.sampleCount)
         assertEquals(0, cleared.confusionCount)
         assertFalse(File(tempDir, "personal_glide_offsets.tsv").exists())
+    }
+
+    @Test
+    fun bucketForIsolatesRailTemplatesIntoClearFlowBucket() {
+        assertEquals("p", PersonalGlideCalibration.bucketFor(keys))
+        assertEquals("p", PersonalGlideCalibration.bucketFor(keys, railTemplate = false))
+        assertEquals("cf", PersonalGlideCalibration.bucketFor(keys, railTemplate = true))
+        assertEquals("p", PersonalGlideCalibration.bucketFor(emptyMap(), railTemplate = true))
+    }
+
+    @Test
+    fun tuneFromHistoryOnlyReplaysSamplesOfRequestedBucket() {
+        val cfKeyboard = GlideLexicon.keyboard(clearFlowKeys())
+        val pCodes = listOf("wmjb", "wmtx", "xwqq", "kdmy")
+        pCodes.forEachIndexed { idx, code ->
+            val (xs, ys, ts) = trace(code)
+            val session = 500L + idx
+            PersonalGlideCalibration.noteDispatched(session, flypy.id, "p", keyboard, xs, ys, ts, code)
+            PersonalGlideCalibration.onCommitted(tempDir, session, flypy.id, code, "样本$idx")
+        }
+        val cfCodes = listOf("yohe", "xrta", "fsin")
+        cfCodes.forEachIndexed { idx, code ->
+            val (xs, ys, ts) = traceOn(cfKeyboard, code)
+            val session = 600L + idx
+            PersonalGlideCalibration.noteDispatched(session, flypy.id, "cf", cfKeyboard, xs, ys, ts, code)
+            PersonalGlideCalibration.onCommitted(tempDir, session, flypy.id, code, "样本$idx")
+        }
+        assertEquals(7, PersonalGlideCalibration.stats(tempDir).sampleCount)
+
+        val portrait = PersonalGlideCalibration.tuneFromHistory(tempDir, flypy.id, keyboard, syllables, bucket = "p")
+        assertEquals(pCodes.size, portrait.sampleCount)
+        val clearFlow = PersonalGlideCalibration.tuneFromHistory(tempDir, flypy.id, cfKeyboard, syllables, bucket = "cf")
+        assertEquals(cfCodes.size, clearFlow.sampleCount)
+        val defaultCall = PersonalGlideCalibration.tuneFromHistory(tempDir, flypy.id, keyboard, syllables)
+        assertEquals(pCodes.size, defaultCall.sampleCount)
+    }
+
+    @Test
+    fun clearFlowSamplesExportBucketWithoutThreeRowLayoutMeta() {
+        val cfKeyboard = GlideLexicon.keyboard(clearFlowKeys())
+        listOf("yohe", "xrta").forEachIndexed { idx, code ->
+            val (xs, ys, ts) = traceOn(cfKeyboard, code)
+            val session = 700L + idx
+            PersonalGlideCalibration.noteDispatched(session, flypy.id, "cf", cfKeyboard, xs, ys, ts, code)
+            PersonalGlideCalibration.onCommitted(tempDir, session, flypy.id, code, "样本$idx")
+        }
+        assertEquals(2, PersonalGlideCalibration.stats(tempDir).sampleCount)
+
+        val gzFile = File(tempDir, "clearflow_sanitized.jsonl.gz")
+        val summary = PersonalGlideCalibration.exportSanitizedSamplesJsonlGz(tempDir, gzFile)
+        assertEquals(2, summary.recordCount)
+        val jsonLines = java.util.zip.GZIPInputStream(gzFile.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readLines() }
+        assertEquals(2, jsonLines.size)
+        jsonLines.forEach { line ->
+            assertTrue(line.contains("\"bucket\":\"cf\""))
+            assertFalse("ClearFlow samples must not carry three-row layout metadata", line.contains("row_pitch_12"))
+        }
     }
 
     @Test

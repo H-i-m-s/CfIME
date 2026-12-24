@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import com.kingzcheung.xime.settings.DoublePinyinScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -242,6 +243,27 @@ class PinyinEditBufferTest {
         assertEquals("zhe'dui ma", markPreeditSeparators("zhe'dui'ma", "ZHE'DUIMA".lowercase(), ::k14))
     }
 
+    /** 编辑缓冲里的手动分词号按它前面有几个编码字母记成断点，打开编辑条时与编辑中插入的都归到这里。 */
+    @Test fun manualBreaksCountCodeLettersBeforeEachSeparator() {
+        assertEquals(listOf(2), manualBreaksIn("ul'pb"))
+        assertEquals(listOf(1), manualBreaksIn("v'vs"))
+        // a'b'c：两个分词号分别在 a 后、b 后，字母序号是 1 和 2。
+        assertEquals(listOf(1, 2), manualBreaksIn("a'b'c"))
+        assertEquals(listOf(2), manualBreaksIn("ul'"))
+        assertEquals(listOf(0), manualBreaksIn("'ul"))
+        assertEquals(emptyList<Int>(), manualBreaksIn("ulpb"))
+        assertEquals(emptyList<Int>(), manualBreaksIn(""))
+        // 连着的分词号只算一个断点。
+        assertEquals(listOf(1), manualBreaksIn("a''b"))
+        // 按断点重建编码串，手动分词号原样回来。
+        assertEquals("ul'pb", userBoundaryCode("ulpb", manualBreaksIn("ul'pb")))
+        assertEquals("a'b'c", userBoundaryCode("abc", manualBreaksIn("a'b'c")))
+        assertEquals("ul'", userBoundaryCode("ul", manualBreaksIn("ul'")))
+        assertEquals("'ul", userBoundaryCode("ul", manualBreaksIn("'ul")))
+        // 在 ul 和 pb 之间插一个字母，第 2 个字母后的断点跟着后移成第 3 个。
+        assertEquals(listOf(3), shiftedUserBoundaries(manualBreaksIn("ul'pb"), 2, 1, 5))
+    }
+
     /** 14 键与九键在改字后读音字母变化、或宿主带不间断空格时，输入框内光标映射仍与编辑缓冲逐位对齐。 */
     @Test fun merged14AndT9InlineCaretMapsAcrossMergedLetterChangesAndNbsp() {
         val k14Session = PinyinEditSession(
@@ -276,5 +298,118 @@ class PinyinEditBufferTest {
         assertEquals(2 to "明天", resolveMergedPreeditPrefix("明天qu", 2, "明天"))
         assertEquals(0 to "", resolveMergedPreeditPrefix("ming tian qu", 4, "明天去"))
         assertEquals(0 to "", resolveMergedPreeditPrefix("ming tian", 0, ""))
+    }
+
+    /** 双拼打开「显示全拼」时读音是全拼，编辑缓冲是双拼键：按方案键位对回键，自动分割才能画成空格。 */
+    @Test fun doublePinyinFullReadingMapsBackToKeyBreaks() {
+        for (scheme in listOf(DoublePinyinScheme.FLYPY, DoublePinyinScheme.ZIRANMA)) {
+            val shuang = scheme.code("shuang")!!
+            val pin = scheme.code("pin")!!
+            val keys = shuang + pin
+            assertEquals("$shuang $pin", doublePinyinKeyReading(keys, "shuang pin", scheme))
+            val breaks = doublePinyinKeyReading(keys, "shuang pin", scheme)
+                ?.let { automaticEditBreaks(keys, it) { a, b -> a == b } }
+            assertEquals(listOf(2), breaks)
+            assertEquals("$shuang $pin", PreeditEditorText(keys, breaks!!).text)
+        }
+    }
+
+    /** 开关关闭时读音本身就是双拼键（空格隔开），照样按两个键一字算断点。 */
+    @Test fun doublePinyinKeyReadingAlreadyInKeysAlsoBreaks() {
+        for (scheme in listOf(DoublePinyinScheme.FLYPY, DoublePinyinScheme.ZIRANMA)) {
+            val shuang = scheme.code("shuang")!!
+            val pin = scheme.code("pin")!!
+            val keys = shuang + pin
+            val reading = "$shuang $pin"
+            val keyReading = doublePinyinKeyReading(keys, reading, scheme)
+            assertEquals(reading, keyReading)
+            assertEquals(listOf(2), automaticEditBreaks(keys, keyReading!!) { a, b -> a == b })
+        }
+    }
+
+    /** 手动分词号占着的边界不算自动分割；没占的边界照旧。 */
+    @Test fun doublePinyinManualSeparatorIsNotAnAutomaticBreak() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val keys = flypy.code("shuang")!! + flypy.code("pin")!!
+        val manual = keys.take(2) + "'" + keys.drop(2)
+        val keyReading = doublePinyinKeyReading(manual, "shuang pin", flypy)
+        assertEquals("${keys.take(2)} ${keys.drop(2)}", keyReading)
+        assertEquals(emptyList<Int>(), automaticEditBreaks(manual, keyReading!!) { a, b -> a == b })
+    }
+
+    /** 光标后原样回显的键串和只打了一半音节的残段：按剩余键原样消费，前面的分界照样算。 */
+    @Test fun doublePinyinEchoTailAndHalfSyllableConsumeTheRemainingKeys() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val shuang = flypy.code("shuang")!!
+        val pin = flypy.code("pin")!!
+        val keys = shuang + pin
+        assertEquals("$shuang $pin", doublePinyinKeyReading(keys, "shuang $pin", flypy))
+        val echoed = doublePinyinKeyReading(keys, "shuang $pin", flypy)
+            ?.let { automaticEditBreaks(keys, it) { a, b -> a == b } }
+        assertEquals(listOf(2), echoed)
+        val halfKey = keys.dropLast(1)
+        val half = doublePinyinKeyReading(halfKey, "shuang ${pin.take(1)}", flypy)
+        assertEquals("$shuang ${pin.take(1)}", half)
+        assertEquals(listOf(2), automaticEditBreaks(halfKey, half!!) { a, b -> a == b })
+    }
+
+    /** 孤立的翘舌声母键：读音里展开成 sh/ch/zh 两个字母，缓冲里只占一个键。 */
+    @Test fun doublePinyinIsolatedRetroflexInitialConsumesOneKey() {
+        val flypy = DoublePinyinScheme.FLYPY
+        val pin = flypy.code("pin")!!
+        for ((initial, key) in listOf("sh" to flypy.initials.getValue("sh"), "ch" to flypy.initials.getValue("ch"),
+            "zh" to flypy.initials.getValue("zh"))) {
+            val keys = "$key$pin"
+            assertEquals("$key $pin", doublePinyinKeyReading(keys, "$initial pin", flypy))
+            val keyReading = doublePinyinKeyReading(keys, "$initial pin", flypy)
+            assertEquals(listOf(1), automaticEditBreaks(keys, keyReading!!) { a, b -> a == b })
+        }
+        assertEquals("u", doublePinyinKeyReading("u", "sh", flypy))
+    }
+
+    /** 26 键双拼编码中间编辑：编辑条显示带自动空格的双拼键串，手动分词号照原样。 */
+    @Test fun doublePinyinEditorTextAddsAutomaticSpacesAndKeepsManualSeparators() {
+        assertEquals("ul pb", PreeditEditorText("ulpb", listOf(2)).text)
+        assertEquals("ul'pb", PreeditEditorText("ul'pb", emptyList()).text)
+        // 断点位置已有手动分词号，不重复插空格。
+        assertEquals("ul'pb", PreeditEditorText("ul'pb", listOf(2)).text)
+    }
+
+    /** 输入框显示带空格的键串「ul pb」时，光标在编码开头、中间、末尾都按按键序号对回编辑缓冲。 */
+    @Test fun doublePinyinEditSessionMapsCaretAcrossSpacedKeyBuffer() {
+        fun sessionAt(caret: Int) = PinyinEditSession(
+            inputSessionId = 1L,
+            schemaId = "double_pinyin_flypy",
+            expectedInput = "ulpb",
+            protectedInput = "",
+            protectedText = "",
+            text = "ulpb",
+            caret = caret,
+            isT9 = false,
+        )
+        // ul|pb（光标在第 2 键后，空格前）：inlineOffset 给 2，editOffset 回 2；
+        // 光标在末尾（第 4 键后）：显示串长度 5（ul pb），editOffset 回 4。
+        for ((caret, inline) in listOf(0 to 0, 2 to 2, 4 to 5)) {
+            val session = sessionAt(caret)
+            val mapped = session.inlineOffset("ul pb")
+            assertNotNull(mapped)
+            val offset = mapped!!
+            assertTrue(offset in 0..5)
+            assertEquals(inline, offset)
+            val restored = session.editOffset("ul pb", offset)
+            assertNotNull(restored)
+            assertEquals(caret, restored)
+            assertEquals(caret, codeLettersBefore("ulpb", restored!!))
+        }
+    }
+
+    /** 读音和键对不上、还有键没用完或没有读音时返回 null，不猜。 */
+    @Test fun doublePinyinReadingThatDoesNotMatchKeysReturnsNull() {
+        val flypy = DoublePinyinScheme.FLYPY
+        assertNull(doublePinyinKeyReading("ulpb", "zhong guo", flypy))
+        assertNull(doublePinyinKeyReading("ulpb", "abcdef", flypy))
+        assertNull(doublePinyinKeyReading("ulpbx", "shuang pin", flypy))
+        assertNull(doublePinyinKeyReading("", "shuang pin", flypy))
+        assertNull(doublePinyinKeyReading("ulpb", "", flypy))
     }
 }

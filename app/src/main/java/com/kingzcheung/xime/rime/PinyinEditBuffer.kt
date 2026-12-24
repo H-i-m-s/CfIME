@@ -14,7 +14,8 @@ data class PinyinEditSession(
     val t9SelectionCount: Long = 0,
     /**
      * 用户自己打的断点：第几个字母之后断开（0 是开头，等于字母数时是末尾），升序去重。
-     * 打开编辑框时文本里的 ' 全是引擎算出来的自动分隔，不在这里；只有用户插入的才算。
+     * 拼音编码的 [text] 里只保留手动分词号（打开时来自原始输入，编辑中用户插入的也在内），引擎的自动分割
+     * 只画在显示层、不写进 [text]；这里记的是打开时已有的手动断点和编辑中新加的。九键和笔画编码为空。
      */
     val userBoundaries: List<Int> = emptyList(),
     /**
@@ -213,6 +214,13 @@ internal fun codeKeysBefore(text: String, caret: Int): Int = text.take(caret.coe
 /** [text] 里 [offset] 前面有几个编码字母（分隔符不算）；用户断点就按这个序号记。 */
 internal fun codeLettersBefore(text: String, offset: Int): Int =
     text.take(offset.coerceIn(0, text.length)).count { it != '\'' }
+
+/**
+ * [text] 里每个手动分词号 ' 落在第几个编码字母之后（0 是开头，等于字母数时是末尾），升序去重。
+ * 打开编辑条时原始输入里已有的分词号、编辑中插入的都按这个读；笔画编码的 ' 是编码，调用方不用它。
+ */
+internal fun manualBreaksIn(text: String): List<Int> =
+    text.indices.filter { text[it] == '\'' }.map { codeLettersBefore(text, it) }.distinct().sorted()
 
 /** [text] 里一共有几个编码字母（分隔符不算）。 */
 internal fun codeLetterCount(text: String): Int = text.count { it != '\'' }

@@ -146,6 +146,38 @@ internal fun t9DoublePinyinKeys(keys: String, reading: String, scheme: DoublePin
 }
 
 /**
+ * 双拼编辑条的缓冲是双拼键（ulpb），引擎读音可能是全拼（shuang pin）、全拼加光标后原样回显的键（shuang pb）、
+ * 半音节（shuang p），也可能是开关关闭时的键本身（ul pb）；孤立的一个翘舌声母键在读音里展开成两个字母（sh）。
+ * 按方案键位把读音里的每个音节对回它在缓冲里对应的键，逐段用空格连起来；对不上或键没用完时 null，不猜。
+ * 结果交给 [automaticEditBreaks] 算自动分割，手动分词号仍按缓冲里自己的 ' 排除。
+ */
+internal fun doublePinyinKeyReading(text: String, reading: String, scheme: DoublePinyinScheme): String? {
+    fun keyChar(c: Char) = if (c == 'ü' || c == 'Ü') 'v' else c.lowercaseChar()
+    fun normalize(s: String) = s.map(::keyChar).joinToString("")
+    val keys = text.filter { it != '\'' && !it.isWhitespace() }.map(::keyChar)
+    if (keys.isEmpty()) return null
+    val tokens = normalize(reading).split(' ', '\'').filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return null
+    val keyString = keys.joinToString("")
+    val pieces = ArrayList<String>(tokens.size)
+    var used = 0
+    for (token in tokens) {
+        val rest = keyString.substring(used)
+        val code = scheme.code(token)
+        val piece = when {
+            code != null && rest.startsWith(code) -> rest.take(code.length)
+            rest.startsWith(token) -> rest.take(token.length)
+            token in DoublePinyinScheme.SPECIAL_INITIALS -> scheme.initials[token]?.toString()?.takeIf { rest.startsWith(it) }
+            else -> null
+        } ?: return null
+        pieces += piece
+        used += piece.length
+    }
+    if (used != keyString.length) return null
+    return pieces.joinToString(" ")
+}
+
+/**
  * 九键双拼的编辑栏一个字两个键：点在一个字的两个键中间时落到字的分界（同 [snapDoublePinyinCaret]）。
  * 编辑栏里有分隔符（含编辑条上画的自动分割）就按分隔符算分界，没有（只显示数字）就两个键一组。[direction] 0 取最近（一样近取后面），1 往后，-1 往前。
  */

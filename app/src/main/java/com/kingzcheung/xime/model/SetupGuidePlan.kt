@@ -512,16 +512,19 @@ object SetupGuidePlanner {
             SetupItem(id, title(id), keepReason(id, facts, answers, streaming), facts.installed[id] ?: facts.sizes[id] ?: 0L,
                 source, modelName(id))
         }
-        val remove = managedIds.filter { it !in keepIds && available(it) }.map { id ->
-            val onPhone = id in facts.installed
-            SetupItem(id, title(id), saverReason(id, answers, voiceNeeded, t9Model) ?: removeReason(id, facts, answers, streaming, t9Model),
-                if (onPhone) facts.installed.getValue(id) else facts.sizes[id] ?: 0L,
-                if (onPhone) SetupSource.ON_PHONE else SetupSource.IN_PACKAGE, modelName(id))
-        }
+        // 整句模型的几档共用一套运行文件：没选中的档只是不启用，仓库里的下载留着，不列进「可以删掉」。
+        val remove = managedIds
+            .filter { it !in keepIds && it !in CandidateModelCatalog.NGRAM_TIERS && available(it) }
+            .map { id ->
+                val onPhone = id in facts.installed
+                SetupItem(id, title(id), saverReason(id, answers, voiceNeeded) ?: removeReason(id, facts, answers, streaming, t9Model),
+                    if (onPhone) facts.installed.getValue(id) else facts.sizes[id] ?: 0L,
+                    if (onPhone) SetupSource.ON_PHONE else SetupSource.IN_PACKAGE, modelName(id))
+            }
 
         val download = keep.filter { it.source == SetupSource.DOWNLOAD }.sumOf { it.bytes }
         // 轻量版手机上一档整句模型都没有时，小模型不等 Wi-Fi（[SentenceModelGuarantee]）：用移动数据时单独说它现在就下；
-        // 选了完整或精简的，先下小模型顶上，选的那档连上 Wi-Fi 再下、下好替换。
+        // 选了完整或精简的，先下小模型顶上，选的那档连上 Wi-Fi 再下、下好切成生效档（小模型留在仓库里）。
         val sentenceItem = keep.firstOrNull { it.id == t9Model && it.source == SetupSource.DOWNLOAD }
         val liteNow = if (sentenceItem == null || !facts.sentenceModelRequired || !facts.metered ||
             CandidateModelCatalog.NGRAM_TIERS.any { it in facts.installed }) 0L
@@ -531,7 +534,7 @@ object SetupGuidePlanner {
             !facts.online -> notes += "当前无网络连接。联网后将自动下载 ${mbText(download)}。"
             liteNow > 0 -> notes += "当前使用移动数据：整句小模型现在就下载（${mbText(liteNow)}）" +
                 (if (laterBytes > 0) "，其余 ${mbText(laterBytes)} 连接 Wi-Fi 后自动下载" else "") +
-                (if (sentenceItem?.id != CandidateModelCatalog.NGRAM_LITE) "，下好的${title(sentenceItem!!.id)}会替换小模型。" else "。")
+                (if (sentenceItem?.id != CandidateModelCatalog.NGRAM_LITE) "，下好的${title(sentenceItem!!.id)}会切换为当前使用的模型，小模型留在手机上。" else "。")
             facts.metered -> notes += "当前使用移动数据。连接 Wi-Fi 后将自动下载 ${mbText(download)}。"
         }
         if (facts.inPackage.isNotEmpty() && remove.isNotEmpty()) {
@@ -571,14 +574,12 @@ object SetupGuidePlanner {
     }
 
     /** 是因为选了“能省就省”才删的，说这个原因；不是就 null，用原来的说法。 */
-    private fun saverReason(id: String, answers: SetupAnswers, voiceNeeded: Boolean, t9Model: String?): String? {
+    private fun saverReason(id: String, answers: SetupAnswers, voiceNeeded: Boolean): String? {
         if (!answers.memorySaver) return null
         return when (id) {
             SpeechModelCatalog.PARAFORMER -> "优先节省内存：先用「停顿后出字」。以后可在语音设置中再下载边说边出字的模型。".takeIf { voiceNeeded }
             SpeechModelCatalog.XASR -> "优先节省内存：移除整句定稿模型（136 MB）。可在语音设置中重新下载。"
                 .takeIf { answers.voice != VoiceUse.NEVER }
-            CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL ->
-                "优先节省内存：改用轻量版整句模型（24 MB）。".takeIf { t9Model == CandidateModelCatalog.NGRAM_LITE }
             else -> null
         }
     }
@@ -601,8 +602,7 @@ object SetupGuidePlanner {
             else -> "未使用日语识别。"
         }
         BuiltinModelCatalog.SPEAKER_MODEL -> "未启用字幕。"
-        CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.NGRAM_LITE ->
-            if (t9Model == null) "未使用拼音输入。" else "仅保留所选版本的整句模型。"
+        // 整句模型的几档不再进 remove；语法增强仍按原规则清理。
         CandidateModelCatalog.GRAMMAR -> if (t9Model == null) "未使用拼音输入。" else "已使用整句模型，无需此模型。"
         else -> ""
     }

@@ -211,7 +211,7 @@ fun SettingsMainContent(
                             subtitle = notice,
                             status = if (sentenceModel is com.kingzcheung.xime.model.SentenceModelGuarantee.Status.Downloading) "下载中" else "自动重试",
                             statusTone = SettingsStatusTone.WARNING,
-                            // 点进模型管理看进度，也可以在那里改下完整或精简（下好替换小模型）。
+                            // 点进模型管理看进度，也可以在那里改下完整或精简（下好切换为生效档，小模型保留）。
                             onClick = onNavigateToModelLocal
                         )
                     })

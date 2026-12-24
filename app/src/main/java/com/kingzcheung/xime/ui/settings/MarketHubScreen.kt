@@ -90,6 +90,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kingzcheung.xime.model.CandidateModelCatalog
 import com.kingzcheung.xime.model.ModelCategory
 import com.kingzcheung.xime.model.ModelDownloadState
 import com.kingzcheung.xime.model.ModelInfo
@@ -493,6 +494,19 @@ private fun ModelsMarketTab(
         ModelReplaceUnknownDialog(pending, onConfirm = viewModel::confirmReplace, onDismiss = viewModel::dismissReplace)
     }
 
+    // 列表原位删除整句档的确认框：不跳详情页，确认后只删这一档的仓库下载。
+    var pendingDelete by remember { mutableStateOf<ModelItemState?>(null) }
+    pendingDelete?.let { item ->
+        ModelDeleteDialog(
+            item = item,
+            onConfirm = {
+                pendingDelete = null
+                viewModel.deleteModel(item.model.id)
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+
     val categories = listOf(
         null to "全部",
         ModelCategory.CANDIDATE to "候选增强",
@@ -592,6 +606,7 @@ private fun ModelsMarketTab(
                                         selectedVersion = uiState.selectedVersions[item.model.id]
                                             ?: shownModelVersion(item),
                                         onDownload = { viewModel.downloadModel(item.model.id) },
+                                        onDelete = { pendingDelete = item },
                                     )
                                 },
                             )
@@ -630,6 +645,7 @@ private fun ModelTrailingButton(
     item: ModelItemState,
     selectedVersion: String,
     onDownload: () -> Unit,
+    onDelete: () -> Unit = {},
 ) {
     val downloadState = item.downloadState.forVersion(selectedVersion)
     // 同一模型的另一个版本在下载：本行不显示进度，也不能再发起下载。
@@ -657,6 +673,43 @@ private fun ModelTrailingButton(
         downloadState is ModelDownloadState.Error -> {
             TextButton(onClick = onDownload) {
                 Text("下载失败，重试", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        // 整句档三档共用一套运行文件，同一时间只有一档生效：原位只放「使用中 / 下载 / 删除」。
+        // 删除条件由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），组合期不读盘。
+        item.model.id in CandidateModelCatalog.NGRAM_TIERS -> {
+            when {
+                item.ngramActive -> Text(
+                    "使用中",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                !item.isDownloaded -> Button(
+                    onClick = onDownload,
+                    enabled = !otherVersionDownloading,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("下载")
+                }
+                // 轻量版只剩这一档时不给删（生效档已在上面显示「使用中」）。
+                item.ngramDeleteBlocked -> Text(
+                    "须留一档",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                else -> OutlinedButton(
+                    onClick = onDelete,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    Text("删除", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         item.isDownloaded && item.installedVersion == selectedVersion && item.hasUpdate -> {
@@ -1489,13 +1542,26 @@ private fun ModelDetailBody(
             }
         }
 
-        // 详情页以前只能下载，删除只在右上「已安装」里（11-03 截图）：装好的模型这里也能删，同插件详情的「卸载」。
+        // 详情页删除区：整句档按“是否生效 / 轻量兜底”决定，其他模型照旧（11-03 截图：装好的模型这里也能删）。
+        // 是否被轻量保底拦住由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），LazyListScope 里不读盘。
         if (item.isDownloaded && item.downloadState !is ModelDownloadState.Downloading) {
-            // 轻量版的整句模型不给删（12-14 他）：说清楚只能换档，不放删除键。
-            if (com.kingzcheung.xime.model.SentenceModelGuarantee.keepsTier(model.id)) item {
-                Text("整句模型必须留一档：可以下载别的档，下好自动替换这一档，不能删除。",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("model-detail-keep"))
+            if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+                // 正在生效的那一档：不渲染删除区（同套运行文件正在用，要先在版本历史里切到别的档）。
+                if (!item.ngramActive) {
+                    if (item.ngramDeleteBlocked) item {
+                        Text(
+                            "至少保留一档整句模型。可以再下载别的档，下载后这一档就能删除了。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("model-detail-keep"),
+                        )
+                    } else item {
+                        OutlinedButton(
+                            modifier = Modifier.testTag("model-detail-delete"),
+                            onClick = { confirmDelete = true },
+                        ) { Text("删除") }
+                    }
+                }
             } else item {
                 OutlinedButton(
                     modifier = Modifier.testTag("model-detail-delete"),
@@ -1538,6 +1604,41 @@ private fun ModelDetailBody(
                     "暂无版本信息",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        } else if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+            // 整句档：只有仓库里实际下载的那一版高亮带勾；点已下载版立刻切为生效档，点未下载版只提示不改选中。
+            items(model.downloadableVersions, key = { it.version }) { v ->
+                val isStored = item.storedVersion != null && v.version == item.storedVersion
+                ModelVersionCard(
+                    version = v,
+                    selected = isStored,
+                    onClick = {
+                        if (isStored) {
+                            if (!item.ngramActive) viewModel.activateNgramTier(model.id)
+                        } else {
+                            viewModel.notifyMessage("该版本尚未下载，请点右侧下载")
+                        }
+                    },
+                    trailing = {
+                        when {
+                            item.ngramActive && item.storedVersion == v.version -> Text(
+                                "使用中",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            item.storedVersion == v.version -> Text(
+                                "已下载",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                            else -> ModelVersionDownloadButton(
+                                item = item,
+                                version = v,
+                                onDownload = { viewModel.downloadModel(model.id, v) },
+                            )
+                        }
+                    },
                 )
             }
         } else {

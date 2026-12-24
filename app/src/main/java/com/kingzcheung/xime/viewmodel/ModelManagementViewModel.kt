@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kingzcheung.xime.model.CandidateModelCatalog
 import com.kingzcheung.xime.model.DownloadMirrors
 import com.kingzcheung.xime.model.DownloadRegion
 import com.kingzcheung.xime.model.ModelAutoUpdater
@@ -12,7 +13,10 @@ import com.kingzcheung.xime.model.ModelImporter
 import com.kingzcheung.xime.model.ModelDownloadState
 import com.kingzcheung.xime.model.ModelInfo
 import com.kingzcheung.xime.model.ModelManager
+import com.kingzcheung.xime.model.ModelStorage
 import com.kingzcheung.xime.model.ModelVersion
+import com.kingzcheung.xime.model.SentenceModelGuarantee
+import com.kingzcheung.xime.model.findModelFile
 import com.kingzcheung.xime.settings.MarketVersionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +37,12 @@ data class ModelItemState(
     val installedVersion: String? = null,
     /** 输入法目录里和这个候选模型同名、认不出版本的文件（挡着下载的这一版装不上）。 */
     val unknownFiles: List<String> = emptyList(),
+    /** 整句档（[CandidateModelCatalog.NGRAM_TIERS]）：这一档当前正在生效（[ModelManager.isNgramActive]）。 */
+    val ngramActive: Boolean = false,
+    /** 整句档：物理仓库 models/<id>/ 里已下载完整版本号（[ModelManager.storedModelVersion]）；没下或非整句为 null。 */
+    val storedVersion: String? = null,
+    /** 整句档：现在删这一档会不会被[ModelManager]的保底挡住（[SentenceModelGuarantee.blocksDelete]，IO 线程预计算）；非整句恒 false。 */
+    val ngramDeleteBlocked: Boolean = false,
 ) {
     /**
      * 是否已有更新：已下载，装着的那版比索引默认版本旧（与自动更新同一套判断，见 [ModelAutoUpdater.isNewer]）；
@@ -105,6 +115,62 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
             loadModels()
             refreshFromRemote()
         }
+        viewModelScope.launch {
+            // 后台自动更新、启动时应用等不经过本页下载状态的变化也发这个信号；首次订阅的当前值跳过（已有初始 loadModels）。
+            ModelManager.installedRevision.drop(1).collectLatest { loadModels() }
+        }
+    }
+
+    /** 一个模型此刻在手机上的本地状态；整句档按仓库与生效档算，其他模型照旧。 */
+    private data class LocalStatus(
+        val downloaded: Boolean,
+        val diskSize: Long,
+        val installedVersion: String?,
+        val ngramActive: Boolean = false,
+        val storedVersion: String? = null,
+        val ngramDeleteBlocked: Boolean = false,
+    )
+
+    private suspend fun localStatus(model: ModelInfo, recordedVersion: String?): LocalStatus {
+        if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+            val stored = withContext(Dispatchers.IO) { ModelManager.storedModelVersion(context, model) }
+            val active = withContext(Dispatchers.IO) { ModelManager.isNgramActive(context, model.id) }
+            val blocked = withContext(Dispatchers.IO) { SentenceModelGuarantee.blocksDelete(context, model.id) }
+            if (stored == null && active) {
+                // 完整版安装包自带、只在 rime/ 生效的一档：运行文件认得出的版本就是当前在用的那一版。
+                val builtinVersion = withContext(Dispatchers.IO) { ModelManager.installedVersionOf(context, model)?.version }
+                val size = withContext(Dispatchers.IO) { ModelManager.getModelSizeOnDisk(context, model.id) }
+                return LocalStatus(
+                    downloaded = true,
+                    diskSize = size,
+                    installedVersion = builtinVersion,
+                    ngramActive = true,
+                    storedVersion = builtinVersion,
+                    ngramDeleteBlocked = true,
+                )
+            }
+            val size = if (stored != null) withContext(Dispatchers.IO) { storedNgramBytes(model, stored) } else 0L
+            return LocalStatus(
+                downloaded = stored != null,
+                diskSize = size,
+                installedVersion = stored?.version,
+                ngramActive = active,
+                storedVersion = stored?.version,
+                ngramDeleteBlocked = blocked,
+            )
+        }
+        val downloaded = withContext(Dispatchers.IO) { ModelManager.isModelDownloaded(context, model) }
+        val size = if (downloaded) withContext(Dispatchers.IO) { ModelManager.getModelSizeOnDisk(context, model.id) } else 0L
+        val installed = if (downloaded) withContext(Dispatchers.IO) {
+            ModelManager.installedVersionOf(context, model)?.version
+        } ?: recordedVersion else null
+        return LocalStatus(downloaded, size, installed)
+    }
+
+    /** [ModelManager.getModelSizeOnDisk] 对停用的整句档返回 0，这里按仓库里那一版的清单直接求和。 */
+    private fun storedNgramBytes(model: ModelInfo, version: ModelVersion): Long {
+        val dir = ModelStorage.getModelDir(context, model.id)
+        return version.files.sumOf { info -> findModelFile(dir, version, info.name).length() }
     }
 
     private suspend fun loadModels() {
@@ -115,26 +181,20 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
             MarketVersionStore.getAllModelVersions(context)
         }
         val items = allModels.map { model ->
-            val downloaded = withContext(Dispatchers.IO) {
-                ModelManager.isModelDownloaded(context, model)
-            }
-            val size = if (downloaded) {
-                withContext(Dispatchers.IO) {
-                    ModelManager.getModelSizeOnDisk(context, model.id)
-                }
-            } else 0L
+            val status = localStatus(model, versions[model.id])
             ModelItemState(
                 model = model,
-                isDownloaded = downloaded,
-                diskSize = size,
-                unknownFiles = if (downloaded) emptyList() else withContext(Dispatchers.IO) {
+                isDownloaded = status.downloaded,
+                diskSize = status.diskSize,
+                unknownFiles = if (status.downloaded) emptyList() else withContext(Dispatchers.IO) {
                     ModelManager.unknownRuntimeFiles(context, model)
                 },
-                installedVersion = if (downloaded) withContext(Dispatchers.IO) {
-                    ModelManager.installedVersionOf(context, model)?.version
-                } ?: versions[model.id] else null,
+                installedVersion = status.installedVersion,
                 downloadState = ModelManager.downloadStates.value[model.id]
                     ?.takeUnless { it is ModelDownloadState.Complete } ?: ModelDownloadState.Idle,
+                ngramActive = status.ngramActive,
+                storedVersion = status.storedVersion,
+                ngramDeleteBlocked = status.ngramDeleteBlocked,
             )
         }
         _uiState.update { it.copy(models = items, isLoading = false) }
@@ -168,6 +228,30 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
 
     fun selectCategory(category: ModelCategory?) {
         _uiState.update { it.copy(selectedCategory = category) }
+    }
+
+    /** 把仓库里已下载的一档整句模型切为当前生效档；成功后选中版本同步为仓库里的版本。 */
+    fun activateNgramTier(modelId: String) {
+        if (modelId !in CandidateModelCatalog.NGRAM_TIERS) return
+        viewModelScope.launch {
+            val success = withContext(Dispatchers.IO) { ModelManager.activateNgramTier(context, modelId) }
+            if (success) {
+                val stored = withContext(Dispatchers.IO) {
+                    ModelManager.getModel(modelId)?.let { ModelManager.storedModelVersion(context, it)?.version }
+                }
+                if (stored != null) selectVersion(modelId, stored)
+                loadModels()
+                _uiState.update { s -> s.copy(toastMessage = "已切换，立即生效") }
+            } else {
+                loadModels()
+                _uiState.update { s -> s.copy(toastMessage = "切换失败，模型文件未改动") }
+            }
+        }
+    }
+
+    /** 轻提示一句（如详情页点到还没下载的版本卡），不改选中与高亮。 */
+    fun notifyMessage(message: String) {
+        _uiState.update { it.copy(toastMessage = message) }
     }
 
     /**
@@ -217,6 +301,31 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 }
                 updateModelState(index) { it.copy(unknownFiles = unknownNow) }
                 _uiState.update { s -> s.copy(toastMessage = downloadError) }
+            } else if (modelId in CandidateModelCatalog.NGRAM_TIERS) {
+                // 整句档：仓库里有完整下载就算已下载（运行位置可能是别的档），生效状态一并读出来。
+                val status = localStatus(_uiState.value.models[index].model, recordedVersion = null)
+                updateModelState(index) {
+                    it.copy(
+                        isDownloaded = status.downloaded,
+                        diskSize = status.diskSize,
+                        installedVersion = status.installedVersion,
+                        ngramActive = status.ngramActive,
+                        storedVersion = status.storedVersion,
+                        ngramDeleteBlocked = status.ngramDeleteBlocked,
+                        downloadState = ModelDownloadState.Idle,
+                        unknownFiles = if (status.downloaded) emptyList() else it.unknownFiles,
+                    )
+                }
+                if (status.downloaded) {
+                    // 特意装了旧版本就固定在这一版，不被自动更新换掉；装最新版时解除。
+                    withContext(Dispatchers.IO) {
+                        val model = _uiState.value.models[index].model
+                        ModelAutoUpdater.onUserInstalled(context, model,
+                            model.versions.firstOrNull { it.version == status.installedVersion })
+                    }
+                    // 整句档装好后键盘马上换上（RimeEngine.reloadT9ModelIfChanged）。
+                    _uiState.update { s -> s.copy(toastMessage = if (status.ngramActive) "已安装，已生效" else "已安装") }
+                }
             } else {
                 val downloaded = withContext(Dispatchers.IO) {
                     ModelManager.isModelDownloaded(context, modelId)
@@ -243,17 +352,11 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                     // 特意装了旧版本就固定在这一版，不被自动更新换掉；装最新版时解除。
                     withContext(Dispatchers.IO) {
                         val model = _uiState.value.models[index].model
-                        com.kingzcheung.xime.model.ModelAutoUpdater.onUserInstalled(context, model,
+                        ModelAutoUpdater.onUserInstalled(context, model,
                             model.versions.firstOrNull { it.version == actualVersion })
                     }
-                    // 词组模型键盘马上换上（RimeEngine.reloadT9ModelIfChanged），其他候选模型仍要重启输入法。
-                    val ngram = modelId in com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_TIERS
-                    val message = when {
-                        ngram -> "已安装，已生效"
-                        ModelManager.getModel(modelId)?.category == com.kingzcheung.xime.model.ModelCategory.CANDIDATE ->
-                            "已安装，重新启动输入法后生效"
-                        else -> "模型下载完成"
-                    }
+                    val message = if (ModelManager.getModel(modelId)?.category == ModelCategory.CANDIDATE)
+                        "已安装，重新启动输入法后生效" else "模型下载完成"
                     _uiState.update { s -> s.copy(toastMessage = message) }
                 }
             }
@@ -268,15 +371,13 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
             if (success) {
                 withContext(Dispatchers.IO) {
                     MarketVersionStore.removeModelVersion(context, modelId)
-                    com.kingzcheung.xime.model.ModelAutoUpdater.onUserDeleted(context, modelId)
+                    ModelAutoUpdater.onUserDeleted(context, modelId)
                 }
-                val index = _uiState.value.models.indexOfFirst { it.model.id == modelId }
-                if (index >= 0) {
-                    updateModelState(index) {
-                        it.copy(isDownloaded = false, diskSize = 0, installedVersion = null)
-                    }
+                // 删掉一档可能改变其他整句档的生效与占用：整表重读，不只改这一条。
+                loadModels()
+                _uiState.update { s ->
+                    s.copy(selectedVersions = s.selectedVersions - modelId, toastMessage = "模型已删除")
                 }
-                _uiState.update { s -> s.copy(toastMessage = "模型已删除") }
             } else {
                 // 以前删不掉时什么都不提示，看起来像按钮没反应。
                 _uiState.update { s -> s.copy(toastMessage = "删除失败") }

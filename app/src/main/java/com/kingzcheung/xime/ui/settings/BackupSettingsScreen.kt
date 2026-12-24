@@ -282,7 +282,8 @@ fun BackupSettingsContent(onBack: () -> Unit, onOpenWebDav: () -> Unit = {}) {
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
-                .settingsVerticalScroll(),
+                .settingsVerticalScroll()
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSection(

@@ -117,7 +117,8 @@ internal fun KeyTipsScreen(onBack: () -> Unit) {
         Column(
             modifier = modifier
                 .settingsVerticalScroll()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 24.dp),
         ) {
             KeyTipsSettings()
         }

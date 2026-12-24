@@ -161,7 +161,8 @@ fun DictContributeScreen(onBack: () -> Unit) {
         val listState = rememberLazyListState()
         LazyColumn(state = listState,
             modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp,
+                bottom = if (words.isNotEmpty()) 8.dp else 24.dp)) {
             item {
                 SettingsNote("只列出你选过 ${DictContributionRules.MIN_COUNT} 次以上的 2～${DictContributionRules.MAX_CHARS} 字词和次数。" +
                     "整句、带数字字母的、像人名的、你自己加的短语和个人词库都不在里面。" +

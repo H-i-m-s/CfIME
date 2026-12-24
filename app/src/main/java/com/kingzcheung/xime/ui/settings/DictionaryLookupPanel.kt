@@ -127,7 +127,7 @@ internal fun DictionaryLookupPanel() {
 
     val listState = rememberLazyListState()
     LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        contentPadding = PaddingValues(horizontal = 16.dp, top = 8.dp, bottom = 24.dp)) {
         item {
             LookupSearchField(query, onValueChange = { query = it; picked = null; note = null })
         }

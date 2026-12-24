@@ -51,7 +51,8 @@ fun OtherSettingsContent(onBack: () -> Unit, onNavigateToRoute: (String) -> Unit
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
-                .settingsVerticalScroll(),
+                .settingsVerticalScroll()
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsSection(title = stringResource(R.string.section_system), searchKey = "其他设置", content = {

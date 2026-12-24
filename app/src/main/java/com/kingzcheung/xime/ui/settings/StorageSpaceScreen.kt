@@ -150,7 +150,7 @@ fun StorageSpaceScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(vertical = 8.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
             item {
                 MemorySection(memory, releasingVoice, onRelease = viewModel::releaseVoice,

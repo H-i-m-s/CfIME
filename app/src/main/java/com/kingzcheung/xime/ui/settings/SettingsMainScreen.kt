@@ -197,7 +197,7 @@ fun SettingsMainContent(
             // scroll content, not a clipped full-width viewport below the toolbar.
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
-                bottom = maxOf(innerPadding.calculateBottomPadding(), imeBottomDp),
+                bottom = maxOf(innerPadding.calculateBottomPadding(), imeBottomDp) + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

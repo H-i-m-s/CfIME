@@ -888,6 +888,11 @@ class RimeEngine {
                 mergedEditReading = null
                 return preedit
             }
+            // 26 键双拼开着「显示全拼」时，编码中间编辑统一显示带自动空格和手动分词号的双拼键串。
+            if (profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN && !doublePinyinKeysPreedit) {
+                val confirmedPrefix = snapshot.getOrNull(3).orEmpty()
+                if (preedit.startsWith(confirmedPrefix)) return confirmedPrefix + saved.second
+            }
             return restorePreeditTailSeparators(preedit, input, caret, confirmed, saved.second)
         }
         val snapshot = nativePinyinEditSnapshot()
@@ -1254,6 +1259,21 @@ class RimeEngine {
         nativeSetCaret(caret.coerceIn(0, newInput.length))
         mergedEditReading = visibleReading?.takeIf { caret < newInput.length }?.let { newInput to it }
         true
+    }
+
+    /**
+     * 26 键双拼开着「显示全拼」时，编辑条重算出自动分割后刷新 [mergedEditReading] 并重算显示编码：
+     * 光标在编码中间显示带自动空格和手动分词号的按键串；不改候选版本号。
+     */
+    internal fun updatePinyinEditDisplayReading(result: RimeProcessResult, visibleReading: String?): RimeProcessResult = locked {
+        if (!nativeHasSession()) return@locked result
+        val snapshot = nativePinyinEditSnapshot()
+        val input = snapshot.getOrNull(0).orEmpty()
+        val confirmed = snapshot.getOrNull(2)?.toIntOrNull()?.coerceIn(0, input.length) ?: 0
+        val caret = snapshot.getOrNull(1)?.toIntOrNull() ?: input.length
+        mergedEditReading = if (visibleReading != null && input == result.inputText &&
+            caret in confirmed until input.length) input to visibleReading else null
+        result.copy(preeditText = displayPreedit(result.inputText, snapshot.getOrNull(4).orEmpty(), result.candidates))
     }
 
     /**

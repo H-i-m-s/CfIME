@@ -367,6 +367,42 @@ class PinyinEditBufferTest {
         assertEquals("u", doublePinyinKeyReading("u", "sh", flypy))
     }
 
+    /** 26 键双拼编码中间编辑：编辑条显示带自动空格的双拼键串，手动分词号照原样。 */
+    @Test fun doublePinyinEditorTextAddsAutomaticSpacesAndKeepsManualSeparators() {
+        assertEquals("ul pb", PreeditEditorText("ulpb", listOf(2)).text)
+        assertEquals("ul'pb", PreeditEditorText("ul'pb", emptyList()).text)
+        // 断点位置已有手动分词号，不重复插空格。
+        assertEquals("ul'pb", PreeditEditorText("ul'pb", listOf(2)).text)
+    }
+
+    /** 输入框显示带空格的键串「ul pb」时，光标在编码开头、中间、末尾都按按键序号对回编辑缓冲。 */
+    @Test fun doublePinyinEditSessionMapsCaretAcrossSpacedKeyBuffer() {
+        fun sessionAt(caret: Int) = PinyinEditSession(
+            inputSessionId = 1L,
+            schemaId = "double_pinyin_flypy",
+            expectedInput = "ulpb",
+            protectedInput = "",
+            protectedText = "",
+            text = "ulpb",
+            caret = caret,
+            isT9 = false,
+        )
+        // ul|pb（光标在第 2 键后，空格前）：inlineOffset 给 2，editOffset 回 2；
+        // 光标在末尾（第 4 键后）：显示串长度 5（ul pb），editOffset 回 4。
+        for ((caret, inline) in listOf(0 to 0, 2 to 2, 4 to 5)) {
+            val session = sessionAt(caret)
+            val mapped = session.inlineOffset("ul pb")
+            assertNotNull(mapped)
+            val offset = mapped!!
+            assertTrue(offset in 0..5)
+            assertEquals(inline, offset)
+            val restored = session.editOffset("ul pb", offset)
+            assertNotNull(restored)
+            assertEquals(caret, restored)
+            assertEquals(caret, codeLettersBefore("ulpb", restored!!))
+        }
+    }
+
     /** 读音和键对不上、还有键没用完或没有读音时返回 null，不猜。 */
     @Test fun doublePinyinReadingThatDoesNotMatchKeysReturnsNull() {
         val flypy = DoublePinyinScheme.FLYPY

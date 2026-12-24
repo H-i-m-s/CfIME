@@ -7,6 +7,7 @@ import com.kingzcheung.xime.rime.editOffset
 import com.kingzcheung.xime.rime.manualBreaksIn
 import com.kingzcheung.xime.rime.PinyinEditSession
 import com.kingzcheung.xime.rime.PinyinEditDisplay
+import com.kingzcheung.xime.rime.PreeditEditorText
 import com.kingzcheung.xime.rime.shiftedUserBoundaries
 import com.kingzcheung.xime.rime.userBoundaryCode
 import com.kingzcheung.xime.rime.userBoundaryShiftPoint
@@ -23,6 +24,16 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
     private fun enqueue(schema: String, block: suspend () -> Unit) {
         val t9Queue = if (isT9Schema(schema)) service.keyboardCallbacks?.onT9RunLiteralInput else null
         if (t9Queue != null) t9Queue(block) else service.keyRouter.postRimeJob { block() }
+    }
+
+    /** 26 键字母双拼且开着「显示全拼」：编码中间显示带自动空格和手动分词号的双拼键串。 */
+    private fun showsDoublePinyinKeys(schemaId: String, t9: Boolean): Boolean {
+        if (t9) return false
+        val profile = com.kingzcheung.xime.settings.InputProfiles.describe(schemaId)
+        return profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN &&
+            profile.layout != com.kingzcheung.xime.settings.InputLayout.MERGED14 &&
+            com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(schemaId)?.mergedGroups.isNullOrEmpty() &&
+            !service.rimeEngine.doublePinyinKeysPreedit
     }
 
     fun open(initialLetters: Int? = null, reply: (PinyinEditSession?) -> Unit) {
@@ -94,7 +105,9 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                                 baseSession.protectedInput.length,
                                 baseSession.protectedText,
                                 baseSession.schemaId,
-                                visibleReading = baseSession.text,
+                                visibleReading = if (showsDoublePinyinKeys(baseSession.schemaId, baseSession.isT9))
+                                    PreeditEditorText(baseSession.text, baseSession.automaticBreaks).text
+                                else baseSession.text,
                             ) { service.uiState.value.inputSessionId == state.inputSessionId }
                         }
                     }
@@ -329,7 +342,9 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 if (session.isT9 || caret >= text.length) fresh
                 else com.kingzcheung.xime.rime.mergeEditBreaks(fresh, session.automaticBreaks, session.text, session.caret, text, caret)
             }
-            val next = session.copy(expectedInput = result.inputText, text = text, caret = caret,
+            val shownResult = if (showsDoublePinyinKeys(session.schemaId, session.isT9))
+                engine.updatePinyinEditDisplayReading(result, PreeditEditorText(text, breaks).text) else result
+            val next = session.copy(expectedInput = shownResult.inputText, text = text, caret = caret,
                 userBoundaries = boundaries,
                 t9RemainingDigits = if (session.isT9) engine.t9GetRemainingDigits() else "", automaticBreaks = breaks)
             liveSession = next
@@ -338,7 +353,7 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
                 if (!owner.isActive() || !isOwnerCurrent(session)) return@withContext
                 if (session.isT9) service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit?.invoke()
                 // A caret-only move leaves the host's text and composing span intact.
-                service.sessionController.updateUIWithResult(result, updateInputBoxComposition = changed)
+                service.sessionController.updateUIWithResult(shownResult, updateInputBoxComposition = changed)
                 // A host drag has already placed the cursor. Replaying queued positions here
                 // would pull the handle backwards while the user is still dragging it.
                 if (key?.startsWith("preedit_cursor:inline:") != true) service.showInlineEditCaret(next)

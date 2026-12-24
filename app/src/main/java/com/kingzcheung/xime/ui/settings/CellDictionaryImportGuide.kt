@@ -44,7 +44,7 @@ internal fun CellDictionaryImportGuide(onDismiss: () -> Unit, onImport: () -> Un
 
             GuideHeading("怎么导入")
             GuideText("1. 先把词库文件存到手机上：搜狗词库网站下载的、微信或 QQ 收到的文件、用数据线从电脑拷过来的都可以。")
-            GuideText("2. 点「导入文件」，在文件选择器里找到它。")
+            GuideText("2. 点「导入文件」选一个或多个文件（只选一个时会请你起名，默认是文件名），也可以点「从文件夹导入」一次导整个文件夹。")
             GuideText("3. 导入后自动打开，点底部「应用更改」生效。")
 
             GuideHeading("支持的格式")

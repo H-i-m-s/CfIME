@@ -1564,7 +1564,7 @@ CyIME备份-{0}.zip	=
 导入词库	Import dictionary
 怎么导入	How to import
 1. 先把词库文件存到手机上：搜狗词库网站下载的、微信或 QQ 收到的文件、用数据线从电脑拷过来的都可以。	1. Save the dictionary file on your phone first: files from the Sogou dictionary site, received via WeChat or QQ, or copied from a computer over USB all work.
-2. 点「导入文件」，在文件选择器里找到它。	2. Tap “Import file” and find it in the file picker.
+2. 点「导入文件」选一个或多个文件（只选一个时会请你起名，默认是文件名），也可以点「从文件夹导入」一次导整个文件夹。	2. Tap “Import file” to pick one or more files (you can name a single file, defaulting to its file name), or tap “Import folder” to import a whole folder.
 支持的格式	Supported formats
 搜狗细胞词库(.scel)	Sogou cell dictionary (.scel)
 搜狗词库网站下载的文件，直接导入。	Files downloaded from the Sogou dictionary site; import them directly.
@@ -1588,6 +1588,8 @@ CyIME 自己的格式，拼音按字用空格隔开：	CyIME's own format, with 
 应用更改	Apply changes
 搜索词库	Search dictionaries
 导入文件	Import file
+重命名	Rename
+从文件夹导入	Import folder
 没有找到词库	No dictionaries found
 到搜狗词库网站找更多	Find more on the Sogou dictionary site
 设置	Settings

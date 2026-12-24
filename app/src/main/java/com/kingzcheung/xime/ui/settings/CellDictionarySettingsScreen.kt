@@ -1,5 +1,8 @@
 package com.kingzcheung.xime.ui.settings
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -9,17 +12,20 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.i18n.tr
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.settings.CellDictionaryCatalog
 import com.kingzcheung.xime.settings.CellDictionaryCost
 import com.kingzcheung.xime.settings.CellDictionaryOffer
+import com.kingzcheung.xime.settings.CellDictionaryStore
 import com.kingzcheung.xime.settings.DictionaryExport
 import com.kingzcheung.xime.settings.InstalledCellDictionary
 import com.kingzcheung.xime.viewmodel.CellDictionaryUiState
@@ -41,9 +48,6 @@ fun CellDictionarySettingsContent(onBack: () -> Unit, embedded: Boolean = false)
     val state by model.uiState.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     var linkError by remember { mutableStateOf<String?>(null) }
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(model::import)
-    }
     // 选好导出什么、什么格式后先问存到哪；文件选择器回来再写。
     var pendingExport by remember { mutableStateOf<Pair<String?, DictionaryExport.Format>?>(null) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -52,7 +56,8 @@ fun CellDictionarySettingsContent(onBack: () -> Unit, embedded: Boolean = false)
         if (uri != null && job != null) model.export(uri, job.first, job.second)
     }
     CellDictionarySettingsPanel(state, onBack, model::download, model::select, model::apply,
-        onImport = { importer.launch(arrayOf("*/*")) },
+        // 导入按钮改在面板里接多选 launcher（只选 1 个文件时先弹命名窗），这里只留旧的占位参数。
+        onImport = {},
         onSource = { url ->
             runCatching { uriHandler.openUri(url) }.onFailure { linkError = "无法打开浏览器" }
         },
@@ -64,7 +69,10 @@ fun CellDictionarySettingsContent(onBack: () -> Unit, embedded: Boolean = false)
         onExport = { source, name, format ->
             pendingExport = source to format
             exporter.launch(exportFileName(name, format))
-        })
+        },
+        onImportUris = { uris, name -> model.importFiles(uris, name) },
+        onImportTree = { uri -> model.importTree(uri) },
+        onRename = { id, name -> model.rename(id, name) })
     linkError?.let { message ->
         AlertDialog(onDismissRequest = { linkError = null }, text = { Text(message) },
             confirmButton = { TextButton(onClick = { linkError = null }) { Text("知道了") } })
@@ -79,6 +87,7 @@ fun CellDictionarySettingsPanel(
     onDownload: (CellDictionaryOffer) -> Unit,
     onSelect: (String, Boolean) -> Unit,
     onApply: () -> Unit,
+    /** 旧的导入回调：面板里的导入按钮已改走 [onImportUris]（多选 + 单文件命名），此参数只为按位置调用的旧测试保留。 */
     onImport: () -> Unit,
     onSource: (String) -> Unit,
     onRemove: (String) -> Unit = {},
@@ -90,11 +99,28 @@ fun CellDictionarySettingsPanel(
     curve: CellDictionaryCost.Curve = CellDictionaryCost.Curve.DESKTOP,
     /** 导出：source 为 null 是学到的词，否则是导入的词库 id；name 用来起文件名。 */
     onExport: (source: String?, name: String, format: DictionaryExport.Format) -> Unit = { _, _, _ -> },
+    /** 选中的文件：多个直接导入，单个先弹命名窗；[customName] 只对单个文件生效。 */
+    onImportUris: (uris: List<Uri>, customName: String?) -> Unit = { _, _ -> },
+    onImportTree: (uri: Uri) -> Unit = {},
+    onRename: (id: String, name: String) -> Unit = { _, _ -> },
 ) {
     var confirmLarge by remember { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var pendingSingleUri by remember { mutableStateOf<Uri?>(null) }
+    var renameTarget by remember { mutableStateOf<InstalledCellDictionary?>(null) }
+    val context = LocalContext.current
+    val multiImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        when {
+            uris.isEmpty() -> {}
+            uris.size == 1 -> pendingSingleUri = uris.first()
+            else -> onImportUris(uris, null)
+        }
+    }
+    val treeImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) onImportTree(uri)
+    }
     val dictionaries = state.dictionaries
     val installed = dictionaries.installed.associateBy { it.id }
     val builtinIds = CellDictionaryCatalog.builtins.map { it.id }.toSet()
@@ -147,13 +173,15 @@ fun CellDictionarySettingsPanel(
         }
     }) { padding ->
         val listState = rememberLazyListState()
-        LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(padding),
+        LazyColumn(state = listState, modifier = Modifier.settingsGutterScroll(listState).fillMaxSize().padding(padding)
+            .testTag("cell-dictionary-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             // 顶上只留搜索和导入一行，词库列表紧跟着；开关和说明放到列表下面（11-03「占了半个屏幕」）。
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     DictionarySearchField(query, { query = it }, "搜索词库", Modifier.weight(1f))
-                    TextButton(onClick = onImport, enabled = !state.busy, modifier = Modifier.padding(start = 8.dp)) {
+                    TextButton(onClick = { multiImportLauncher.launch(arrayOf("*/*")) }, enabled = !state.busy,
+                        modifier = Modifier.padding(start = 8.dp).testTag("cell-dictionary-import-files")) {
                         Text("导入文件")
                     }
                     TextButton(onClick = { showExport = true }, enabled = !state.busy,
@@ -180,7 +208,10 @@ fun CellDictionarySettingsPanel(
                             cost = share(item.id, item.installed?.count ?: item.offer?.entryCount ?: 0),
                             onSelect = { onSelect(item.id, it) }, onDownload = { item.offer?.let(onDownload) },
                             onSource = item.sourceUrl.takeIf { it.isNotBlank() }?.let { url -> { onSource(url) } },
-                            onRemove = if (item.id in builtinIds) null else ({ onRemove(item.id) }))
+                            onRemove = if (item.id in builtinIds) null else ({ onRemove(item.id) }),
+                            onRename = item.installed?.takeIf { item.category == MY_IMPORTS }?.let { target ->
+                                { renameTarget = target }
+                            })
                     }
                 }
             }
@@ -213,12 +244,20 @@ fun CellDictionarySettingsPanel(
                     .testTag("cell-dictionary-import-hint"), verticalAlignment = Alignment.CenterVertically) {
                     Text("支持搜狗、QQ、百度、Gboard、微软拼音、Rime 等格式", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showGuide = true }) { Text("格式与示例") }
+                    TextButton(onClick = { treeImportLauncher.launch(null) }, enabled = !state.busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.testTag("cell-dictionary-import-folder")) {
+                        Text("从文件夹导入", maxLines = 1)
+                    }
+                    TextButton(onClick = { showGuide = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("格式与示例", maxLines = 1)
+                    }
                 }
             }
         }
     }
-    if (showGuide) CellDictionaryImportGuide(onDismiss = { showGuide = false }, onImport = onImport)
+    if (showGuide) CellDictionaryImportGuide(onDismiss = { showGuide = false },
+        onImport = { multiImportLauncher.launch(arrayOf("*/*")) })
     if (showExport) DictionaryExportDialog(dictionaries.installed, onDismiss = { showExport = false }) { source, name, format ->
         showExport = false
         onExport(source, name, format)
@@ -230,6 +269,27 @@ fun CellDictionarySettingsPanel(
                 "${CellDictionaryCost.format(total)}，候选里也会多一些不常用的词。仍要应用吗？") },
             confirmButton = { TextButton(onClick = { confirmLarge = false; onApply() }) { Text("仍然应用") } },
             dismissButton = { TextButton(onClick = { confirmLarge = false }) { Text("取消") } })
+    }
+    pendingSingleUri?.let { uri ->
+        DictionaryNameDialog(
+            title = "导入词库",
+            initialName = defaultImportName(context, uri),
+            onDismiss = { pendingSingleUri = null },
+            onConfirm = { name ->
+                onImportUris(listOf(uri), name)
+                pendingSingleUri = null
+            })
+    }
+    renameTarget?.let { target ->
+        DictionaryNameDialog(
+            title = "重命名",
+            initialName = target.name,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                onRename(target.id, name)
+                renameTarget = null
+            },
+            confirmTag = "cell-dictionary-rename-confirm")
     }
 }
 
@@ -259,6 +319,7 @@ private fun DictionaryRow(
     /** 这个词库让打字最多慢多少（[CellDictionaryCost.share]），单个词库就超出正常时这一行也变色。 */
     cost: Double,
     onSelect: (Boolean) -> Unit, onDownload: () -> Unit, onSource: (() -> Unit)?, onRemove: (() -> Unit)?,
+    onRename: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val installed = item.installed
@@ -280,6 +341,11 @@ private fun DictionaryRow(
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "${item.name}的更多操作") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (onSource != null) DropdownMenuItem(text = { Text("查看来源") }, onClick = { menu = false; onSource() })
+                if (installed != null && onRename != null) {
+                    DropdownMenuItem(text = { Text("重命名") }, enabled = !busy,
+                        modifier = Modifier.testTag("cell-dictionary-rename-${item.id}"),
+                        onClick = { menu = false; onRename() })
+                }
                 if (installed != null) {
                     val label = when {
                         onRemove == null -> "内置词库，可关闭"
@@ -301,4 +367,51 @@ internal fun exportFileName(name: String, format: DictionaryExport.Format, date:
     val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT).format(date)
     val safe = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_').take(40).ifBlank { "词库" }
     return "CfIME词库-$safe-$day.${format.extension}"
+}
+
+/** 单文件导入的默认名：取选择器给的文件名，取不到用 uri 最后一段，再去掉扩展名。 */
+private fun defaultImportName(context: Context, uri: Uri): String {
+    val display = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')
+    return CellDictionaryStore.defaultNameFromFileName(display.orEmpty())
+}
+
+/** 导入命名与重命名共用的弹窗：输入时就去掉控制字符并限长 100 字，名字为空时不能确认。 */
+@Composable
+internal fun DictionaryNameDialog(
+    title: String,
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+    confirmTag: String = "cell-dictionary-name-confirm",
+) {
+    var name by remember { mutableStateOf(initialName) }
+    val cleaned = CellDictionaryStore.cleanDisplayName(name)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { input -> name = input.filterNot { it.isISOControl() }.take(100) },
+                label = { Text("名称") },
+                singleLine = true,
+                trailingIcon = if (name.isEmpty()) null else {
+                    {
+                        IconButton(onClick = { name = "" }, modifier = Modifier.testTag("cell-dictionary-name-clear")) {
+                            Icon(Icons.Default.Clear, contentDescription = tr("清空"))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().testTag("cell-dictionary-name-input"))
+        },
+        confirmButton = {
+            TextButton(enabled = cleaned.isNotEmpty(), onClick = { onConfirm(cleaned); onDismiss() },
+                modifier = Modifier.testTag(confirmTag)) { Text("确认") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

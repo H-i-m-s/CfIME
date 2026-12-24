@@ -468,6 +468,7 @@ internal fun SpatialHomeKeyboardCanvas(
                                 colors = colors,
                                 inputSettings = inputSettings,
                                 customStyle = customStyle,
+                                isDark = isDark,
                                 keyShape = keyShape,
                                 keyCorner = keyCorner,
                                 keyWeight = previewTypo.keyWeightOr(FontWeight.Normal),
@@ -2414,6 +2415,7 @@ private fun ZoneLocalPreviewStrip(
                             colors = colors,
                             inputSettings = inputSettings,
                             customStyle = customStyle,
+                            isDark = isDark,
                             keyShape = keyShape,
                             keyCorner = keyCorner,
                             keyWeight = previewTypo.keyWeightOr(FontWeight.Normal),
@@ -2705,8 +2707,8 @@ private fun PreviewBottomLiftStrip(
 
 /**
  * 用 Cf 已有的键区轮廓几何（StudioKeyboardGeometry.buildStudioKeyboardOutlineCells）画一张按键示意图。
- * 不搬 Cj 的 1000 行逐键皮肤预览，只按当前配色（含皮肤调色板）和键形画色块与文字；
- * 逐键贴图/角标/滑动动作预览在后续皮肤编辑器单里接入。
+ * 按当前配色（含皮肤调色板）与单键皮肤颜色（resolveSkinColors）画色块与文字；
+ * 逐键贴图、角标与滑动动作仍不在此预览中展示。
  */
 @Composable
 private fun StudioOutlineKeyboardPreview(
@@ -2714,6 +2716,7 @@ private fun StudioOutlineKeyboardPreview(
     colors: CanvasPalette,
     inputSettings: KeyboardInputPreferences,
     customStyle: KeyCustomStyleConfig,
+    isDark: Boolean,
     keyShape: KeyShape,
     keyCorner: Dp,
     keyWeight: FontWeight,
@@ -2738,12 +2741,21 @@ private fun StudioOutlineKeyboardPreview(
         modifier = modifier,
         content = {
             cells.forEach { cell ->
-                val bg = when {
+                val baseBg = when {
                     cell.isEnter -> colors.enterBg
                     cell.isSpecial -> colors.specialBg
                     else -> colors.keyBg
                 }
-                val fg = if (cell.isSpecial || cell.isEnter) colors.specialText else colors.keyText
+                val baseFg = if (cell.isSpecial || cell.isEnter) colors.specialText else colors.keyText
+                val resolved = customStyle.resolveSkinColors(
+                    cell.keyId,
+                    isDark,
+                    baseBg,
+                    baseFg,
+                    isFunctionKey = cell.isSpecial || cell.isEnter,
+                )
+                val bg = resolved?.first ?: baseBg
+                val fg = resolved?.second ?: baseFg
                 Box(
                     modifier = Modifier
                         .padding(inset / 2f)

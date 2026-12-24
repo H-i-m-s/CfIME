@@ -27,3 +27,4 @@
 - **Google Research Blog**《The Machine Intelligence Behind Gboard》（2017-05-24）：在线文章，链接与摘要在 `../papers.md`。
 - **lennylxx/gboard** 仓库（macOS 上加载 Gboard 原生拼音库的第三方工程）：在线仓库，链接与摘要在 `../papers.md`。
 - **搜狗拆解**：`D:\Agent\搜狗输入法\邻键纠错`（含原生库反编译脚本、中间产物与白名单资源）。属本机资料，不进本仓库；要点在 `../approaches.md` 第 3 节。
+- **rime-lince-android 整段拼音纠错研究记录**：在线 GitHub 文档（更新日期 2026-12-22），没有复制全文；链接与摘要在 `../papers.md`，机制与结果在 `../approaches.md` 第 4 节。

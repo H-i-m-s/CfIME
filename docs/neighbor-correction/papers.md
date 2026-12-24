@@ -24,6 +24,7 @@
 - **lennylxx/gboard**（第三方工程，不是谷歌官方）：https://github.com/lennylxx/gboard/blob/main/README.zh-CN.md
   内容：在 macOS 上直接加载 Gboard 原生拼音库；记录 Gboard 的拼音引擎是原生 HMM 引擎加神经语言模型重排；它对「双拼按键纠错」的做法是：从第 4 个键起，每个按键连同同排左右相邻键作为低分输入候选一起追加，每个音节两键再加一条颠倒顺序的边，不足 4 键保持原样。**这是工程转述，引用时标注非官方。**
 - **搜狗输入法拆解**（本机资料，不在本仓库）：`D:\Agent\搜狗输入法\邻键纠错\00-邻键纠错实现拆解.md` 及同目录的中间产物。对象：搜狗输入法小米版 10.32.21（`com.sohu.inputmethod.sogou.xiaomi`）。拆解要点与证据等级见 [approaches.md](approaches.md) 第 3 节。
+- **rime-lince-android 整段拼音纠错研究记录**：https://github.com/LIPiston/rime-lince-android/blob/main/docs/CORRECTION_RESEARCH.zh-CN.md（更新日期 2026-12-22）。内容：基于 Rime 的 Android 输入法做全拼整段纠错；邻键替换、漏打、多打、相邻颠倒，允许整段多处误触；限制 24 字符、3 次编辑、96 个拼写解释、24 ms 软预算；最终分数为 Rime 词句权重减 6 倍键盘编辑代价；用 heldout-v4 232 条评估，质量门槛未过；含失败案例与效果回收设计。要点见 [approaches.md](approaches.md) 第 4 节。
 
 ## 关键数字（引用时抄这里）
 
@@ -39,6 +40,9 @@
 | 26 键双拼漏键整句门槛 7.0、偏置 2.3、整句菜单 2 条、门槛 1.8 | Cj `build-logic/tasks-chinese.gradle.kts` | Cf 目前缺这组方案参数 |
 | 26 键全拼漏键整句门槛 9.2、尾滑 3.0、漏首 2、偏置 2.3 | Cf `tasks-chinese.gradle.kts` | 对比用 |
 | 白名单 432 字节，SCWL 头 | 搜狗 `sgim_gd_smartcor_white.bin` | 本地拆解读字节确认 |
+| 24 字符、最多 3 次编辑、96 个拼写解释、24 ms 软预算 | rime-lince 文档 | 整段拼音纠错的搜索限制 |
+| Rime 词句权重减 6 倍键盘编辑代价 | rime-lince 文档 | 最终排序分数；原拼写零代价参与 |
+| 100 条错例前三命中：关模型 31 到 36/35，开模型 52 到 63；质量门槛未过 | rime-lince 文档 | 合成样本，非真实用户结果 |
 
 ## 只作为背景，不在本线计划内
 

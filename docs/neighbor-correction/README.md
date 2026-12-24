@@ -21,12 +21,14 @@
 - **Cj**：同源代码，已经有「每次按下的落点 → 邻键代价」，但只用来在已经生成的候选之间排位，不参与生成；另外它有一批 Cf 还缺的方案参数（`approaches.md` 第 2 节）。
 - **搜狗**：闭源，已有一份本地拆解。它的路线是误差模型 + 语言模型在候选层造纠错读法，配套白名单、用户纠正记忆、每键位置统计和云端通道（`approaches.md` 第 3 节、`papers.md`）。
 
+另有一份工程对照：rime-lince-android 的整段拼音纠错（`approaches.md` 第 4 节）。它在字母层搜索整段拼写并用静态键盘代价排序，不用触摸坐标；适合看生成层纠错怎么搭、预算与失败模式。
+
 ## 目录地图
 
 | 文件 | 装什么 | 什么时候看 |
 | --- | --- | --- |
 | [current-state.md](current-state.md) | Cf 现在有什么、缺什么（读码基线，无实测数） | 动手前先对一遍 |
-| [approaches.md](approaches.md) | Gboard / Cj / 搜狗 三条路线的机制、差别、可借什么 | 选方向时 |
+| [approaches.md](approaches.md) | Gboard / Cj / 搜狗 三条路线与 rime-lince 工程对照的机制、差别、可借什么 | 选方向时 |
 | [papers.md](papers.md) | 论文与公开资料清单、出处、要点 | 查依据时 |
 | [evaluation-plan.md](evaluation-plan.md) | 第一阶段只做：收哪些数据、用哪些指标、怎么评估 | 现在做的 |
 | [open-questions.md](open-questions.md) | 还没拍板的问题，带选项和影响 | 有新决定就回来改 |

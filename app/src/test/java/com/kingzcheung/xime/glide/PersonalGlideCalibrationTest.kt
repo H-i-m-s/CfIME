@@ -158,8 +158,9 @@ class PersonalGlideCalibrationTest {
 
     @Test
     fun bucketForIsolatesRailTemplatesIntoClearFlowBucket() {
-        assertEquals("p", PersonalGlideCalibration.bucketFor(keys))
-        assertEquals("p", PersonalGlideCalibration.bucketFor(keys, railTemplate = false))
+        // 这份三排坐标宽 600、高 240（宽高比 2.5），属于横屏 "l" 桶；ClearFlow 必须进独立的 "cf" 桶。
+        assertEquals("l", PersonalGlideCalibration.bucketFor(keys))
+        assertEquals("l", PersonalGlideCalibration.bucketFor(keys, railTemplate = false))
         assertEquals("cf", PersonalGlideCalibration.bucketFor(keys, railTemplate = true))
         assertEquals("p", PersonalGlideCalibration.bucketFor(emptyMap(), railTemplate = true))
     }

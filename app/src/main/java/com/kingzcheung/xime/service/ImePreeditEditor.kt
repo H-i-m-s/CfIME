@@ -31,7 +31,7 @@ internal class ImePreeditEditor(private val service: XimeInputMethodService) {
         if (t9) return false
         val profile = com.kingzcheung.xime.settings.InputProfiles.describe(schemaId)
         return profile.scheme == com.kingzcheung.xime.settings.InputScheme.DOUBLE_PINYIN &&
-            profile.layout != com.kingzcheung.xime.settings.InputLayout.MERGED14 &&
+            com.kingzcheung.xime.settings.LayoutTraits.of(profile.layout).oneKeyPerLetter &&
             com.kingzcheung.xime.settings.CustomKeyboardLayouts.forSchema(schemaId)?.mergedGroups.isNullOrEmpty() &&
             !service.rimeEngine.doublePinyinKeysPreedit
     }

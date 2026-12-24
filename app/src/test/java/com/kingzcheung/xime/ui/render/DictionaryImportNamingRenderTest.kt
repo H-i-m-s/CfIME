@@ -29,7 +29,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /** 词库导入命名弹窗与菜单「重命名」入口：只对自己的导入显示重命名，内置词库没有。 */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w411dp-h891dp-xhdpi")
+// 宽度取 320dp：Robolectric 下宽度超过约 340dp 时弹窗里的输入框会持续等待测量而不空闲（robolectric#8460）。
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w320dp-h891dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DictionaryImportNamingRenderTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()

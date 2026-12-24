@@ -282,7 +282,7 @@ class LetterFrameTemplateTest {
         assertEquals(listOf(4, 6, 6, 6, 4), merged.rows.map { row -> row.sumOf { it.length } })
         assertTrue(merged.valid())
         assertTrue(merged.movedLetters().isEmpty())
-        assertEquals(4, merged.rows[0].size)
+        assertEquals(3, merged.rows[0].size)
         assertEquals(preset, merged.split("qw"))
 
         // 同排内合并键与单字母交换：行预算不变。

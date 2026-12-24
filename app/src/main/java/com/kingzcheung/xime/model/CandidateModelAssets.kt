@@ -44,7 +44,11 @@ internal object CandidateModelAssets {
     private fun hasEnabledDownload(context: Context, name: String): Boolean = catalog().any { model ->
         model.versions.any { version -> version.files.any { it.name == name } } &&
             !isDisabled(context, model.id) &&
-            model.versions.any { hasDownloadedModelFiles(ModelStorage.getModelDir(context, model.id), it) }
+            if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+                ModelManager.storedVersions(context, model).any { version -> version.files.any { it.name == name } }
+            } else {
+                model.versions.any { hasDownloadedModelFiles(ModelStorage.getModelDir(context, model.id), it) }
+            }
     }
 
     /** 安装包自带、由 BundledRimeSync 放进 rime/ 的同名文件同样是 CyIME 自己的，用户下载新的一档时可以换掉。 */
@@ -75,12 +79,22 @@ internal object CandidateModelAssets {
         }
     }
 
+    /** 仓库里已下载的那一版及所在目录：整句档支持 models/<id>/versions/<ver>/ 子目录与老根目录，其他模型仍只看根目录。 */
+    private fun storedSource(context: Context, model: ModelInfo): Pair<File, ModelVersion>? =
+        if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
+            ModelManager.storedModelVersion(context, model)?.let { version ->
+                storedVersionDir(context, model, version)?.let { it to version }
+            }
+        } else {
+            val source = ModelStorage.getModelDir(context, model.id)
+            model.versions.firstOrNull { hasDownloadedModelFiles(source, it) }?.let { source to it }
+        }
+
     fun hasPendingInstall(context: Context, models: List<ModelInfo> = catalog()): Boolean {
         val runtime = File(context.filesDir, "rime")
         for (model in models) {
             if (isDisabled(context, model.id)) continue
-            val source = ModelStorage.getModelDir(context, model.id)
-            val version = model.versions.firstOrNull { hasDownloadedModelFiles(source, it) } ?: continue
+            val (_, version) = storedSource(context, model) ?: continue
             if (!hasDownloadedModelFiles(runtime, version)) return true
         }
         return false
@@ -89,8 +103,7 @@ internal object CandidateModelAssets {
     fun installAvailable(context: Context, models: List<ModelInfo> = catalog()) {
         for (model in models) {
             if (isDisabled(context, model.id)) continue
-            val source = ModelStorage.getModelDir(context, model.id)
-            val version = model.versions.firstOrNull { hasDownloadedModelFiles(source, it) } ?: continue
+            val (source, version) = storedSource(context, model) ?: continue
             // A user-owned conflicting resource must never prevent ordinary keyboard startup.
             runCatching { installCandidateModel(source, File(context.filesDir, "rime"), version) }
                 .onFailure { com.kingzcheung.xime.util.FileLogger.w("CandidateModels", "候选增强未应用：${it.message}") }
@@ -100,13 +113,16 @@ internal object CandidateModelAssets {
     /**
      * [replaceUnknown]：用户在模型页看过提示、确认替换认不出版本的同名文件（[unknownRuntimeFiles]）。
      * 只有模型页的这一步传 true；自动更新、默认模型准备、启动时应用都不替换用户的文件。
+     * [sourceDir]：要发布的文件所在目录（整句档的子版本在 models/<id>/versions/<ver>/）；
+     * 为 null 时沿用老的 models/<id>/ 根目录。
      */
-    fun installDownloaded(context: Context, model: ModelInfo, version: ModelVersion, replaceUnknown: Boolean = false) {
+    fun installDownloaded(context: Context, model: ModelInfo, version: ModelVersion, replaceUnknown: Boolean = false,
+        sourceDir: java.io.File? = null) {
         // 用户主动安装时，同名文件若是目录里的已知内容（旧格式、或另一档）、安装包自带的那份，
         // 或以前的安装包带过的那份，属于 CyIME 自己的文件，直接替换。
         // 整句模型的几档可以同时留在各自仓库目录里，换档只发布运行文件，不删其他档的下载。
         val superseded = mutableSetOf<String>()
-        installCandidateModel(ModelStorage.getModelDir(context, model.id), File(context.filesDir, "rime"), version) { name, file ->
+        installCandidateModel(sourceDir ?: ModelStorage.getModelDir(context, model.id), File(context.filesDir, "rime"), version) { name, file ->
             val owner = knownCatalogOwner(name, file)
             if (owner != null && owner.id != model.id) superseded += owner.id
             owner != null || isBundledCopy(context, name, file) || isEarlierBundledCopy(name, file) || replaceUnknown

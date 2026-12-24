@@ -100,7 +100,7 @@ object SentenceModelGuarantee {
     fun blocksDelete(context: Context, id: String): Boolean {
         if (id !in CandidateModelCatalog.NGRAM_TIERS) return false
         val stored = CandidateModelCatalog.NGRAM_TIERS.associateWith { tier ->
-            ModelManager.getModel(tier)?.let { ModelManager.storedModelVersion(context, it) } != null
+            ModelManager.getModel(tier)?.let { ModelManager.storedVersions(context, it).isNotEmpty() } == true
         }
         val active = ModelManager.isNgramActive(context, id)
         if (stored[id] != true && !active) return false
@@ -124,7 +124,7 @@ object SentenceModelGuarantee {
      * 那是用户自己的模型，不去下、也不会一遍遍下了装不上。
      */
     fun hasTier(context: Context): Boolean = CandidateModelCatalog.NGRAM_TIERS.any { tier ->
-        ModelManager.getModel(tier)?.let { ModelManager.storedModelVersion(context, it) } != null
+        ModelManager.getModel(tier)?.let { ModelManager.storedVersions(context, it).isNotEmpty() } == true
     } || java.io.File(context.filesDir, "rime/t9_ngram.lm").isFile
 
     /**

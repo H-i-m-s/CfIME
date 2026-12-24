@@ -150,6 +150,10 @@ class NgramMultiTierSwitchTest {
     """.trimIndent()
 
     @Test fun switchingTiersKeepsTheOtherDownloadInItsRepository() {
+        injectCatalog(
+            indexEntry(CandidateModelCatalog.NGRAM, "full model", "full onnx"),
+            indexEntry(CandidateModelCatalog.NGRAM_SMALL, "small model", "small onnx"),
+        )
         val full = fixtureModel(CandidateModelCatalog.NGRAM, "full model", "full onnx")
         val small = fixtureModel(CandidateModelCatalog.NGRAM_SMALL, "small model", "small onnx")
         storeFiles(full.id, "full model", "full onnx")
@@ -236,6 +240,10 @@ class NgramMultiTierSwitchTest {
     }
 
     @Test fun installingOneTierDisablesEveryOtherTierLeftEnabled() {
+        injectCatalog(
+            indexEntry(CandidateModelCatalog.NGRAM, "full model", "full onnx"),
+            indexEntry(CandidateModelCatalog.NGRAM_SMALL, "small model", "small onnx"),
+        )
         val full = fixtureModel(CandidateModelCatalog.NGRAM, "full model", "full onnx")
         storeFiles(full.id, "full model", "full onnx")
         storeFiles(CandidateModelCatalog.NGRAM_SMALL, "small model", "small onnx")

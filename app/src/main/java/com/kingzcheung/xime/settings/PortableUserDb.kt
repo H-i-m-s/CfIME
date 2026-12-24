@@ -82,7 +82,9 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
             RimeEngine.getInstance().withClosedUserData("正在导出选词记录…") {
                 runCatching {
                     for ((wire, local) in existing) {
-                        val bytes = checkNotNull(PortableUserDbBridge.read(root.path, local, wire, remaining)) {
+                        val bytes = checkNotNull(withPortableBridge {
+                            PortableUserDbBridge.read(root.path, local, wire, remaining)
+                        }) {
                             "选词记录导出失败，请检查词库是否被占用或超过 32 MB"
                         }
                         remaining -= bytes.size
@@ -101,7 +103,9 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
                 runCatching {
                     check(root.isDirectory || root.mkdirs()) { "无法创建词库目录" }
                     for ((wire, snapshot) in incoming) {
-                        check(PortableUserDbBridge.merge(root.path, checkNotNull(target(wire)), snapshot)) {
+                        check(withPortableBridge {
+                            PortableUserDbBridge.merge(root.path, checkNotNull(target(wire)), snapshot)
+                        }) {
                             "选词记录合并失败，请检查词库或剩余空间后重试"
                         }
                     }
@@ -109,6 +113,12 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
             }.getOrThrow()
         }
     }
+}
+
+private inline fun <T> withPortableBridge(block: () -> T): T = try {
+    block()
+} catch (e: UnsatisfiedLinkError) {
+    throw IllegalStateException("当前安装包缺少选词记录组件，请更新 CfIME 后重试。", e)
 }
 
 // RimeEngine loads the library before granting exclusive access to the closed databases.

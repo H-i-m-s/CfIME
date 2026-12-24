@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.18.0)
 # librime JNI 库
 add_library(rime_jni SHARED
     rime_jni.cc
+    portable_user_db_jni.cc
     candidate_policy.cc
     candidate_pins.cc
     basic_particle_choices.cc

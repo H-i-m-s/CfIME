@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.gloss
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import android.view.KeyEvent
 import com.kingzcheung.xime.service.shiftedCandidateOffset
@@ -66,6 +67,24 @@ class CandidateGlossaryTest {
         assertNull(glossary.lookup("applesauce"))
         assertNull(glossary.lookup(""))
         assertNull(glossary.lookup("# 来源与许可"))
+    }
+
+    @Test
+    fun `glossary file signature changes when the file is rewritten or removed`() {
+        val file = File.createTempFile("gloss-signature", ".tsv")
+        try {
+            file.writeText("苹果\tapple\n")
+            val first = CandidateGlossary.signatureOf(file)
+            assertEquals(first, CandidateGlossary.signatureOf(file))
+            file.writeText("苹果\tapple\n香蕉\tbanana\n")
+            file.setLastModified(file.lastModified() + 2_000)
+            val rewritten = CandidateGlossary.signatureOf(file)
+            assertNotEquals(first, rewritten)
+            file.delete()
+            assertNotEquals(rewritten, CandidateGlossary.signatureOf(file))
+        } finally {
+            file.delete()
+        }
     }
 
     @Test

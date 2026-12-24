@@ -450,8 +450,39 @@ fun SpeechToTextSettingsContent(
     onNavigateToSetupGuide: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    // 识别方式与在线文本校正共用：当前是否走本地识别（与设置里的 stt_use_local 同步）。
+    val onlineApi = com.kingzcheung.xime.speech.OnlineSpeechApi
+    // 1.15.40～1.15.50 在线语音插件的设置搬进内置接口；只搬一次，先于下面读线路与配置。
+    remember { onlineApi.migrateFromPlugin(context) }
+    // 识别方式上下两处与在线文本校正共用：当前是否走本地识别（与设置里的 stt_use_local 同步）。
     var useLocalSpeech by remember { mutableStateOf(SettingsPreferences.isSttUseLocal(context)) }
+    // 在线语音线路与插件实例的共享刷新计数：页面恢复、切换线路、改密钥、启用插件后重读。
+    var speechRouteTick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        speechRouteTick++
+        useLocalSpeech = SettingsPreferences.isSttUseLocal(context)
+    }
+    // 自己装的语音插件（市场以外导入的也算）走哪一路：11-03 在线语音改回内置（1.15.51）时选插件的那几行跟着删了，
+    // 装了语音插件也选不上（11-24 群友「插件的语音接口被封死了」），这里补回选择。
+    // 清单按「装了哪些」取，不再按「启用了哪些」取：市场装完默认不启用的插件以前在这页根本不出现，
+    // 用户装了豆包语音还是看不到（11-24）。实例另取一份，有实例才算这一路现在真能用。
+    val loadedAsr = remember(speechRouteTick) { ExtensionManager.getLoadedAsrPlugins() }
+    val asrRoutes = remember(speechRouteTick) {
+        ExtensionManager.getPluginsByCategory(PluginCategory.ASR).map { info ->
+            AsrRouteRow(id = info.id, name = info.name,
+                enabled = SettingsPreferences.isPluginEnabled(context, info.id),
+                plugin = loadedAsr[info.id])
+        }
+    }
+    // 当前选中的在线语音线路：偏好里选的是已装语音插件就用它，否则退回内置接口。
+    var onlineRouteId by remember(speechRouteTick) {
+        mutableStateOf(SettingsPreferences.getSttOnlinePluginId(context)
+            .takeIf { id -> asrRoutes.any { it.id == id } } ?: onlineApi.BUILTIN_ID)
+    }
+    val onlineRoutePlugin = asrRoutes.firstOrNull { it.id == onlineRouteId }
+    val onlineRouteReady = onlineRoutePlugin?.isReady() ?: onlineApi.isConfigured(context)
+    val onlineProviderLabel = onlineRoutePlugin?.name ?: onlineApi.config(context).let { config ->
+        onlineApi.presets.firstOrNull { it.url == config.baseUrl }?.name ?: "自定义接口"
+    }
 
     var saveTuningAudio by remember {
         mutableStateOf(SettingsPreferences.isSttDebugRecord(context))
@@ -530,23 +561,16 @@ fun SpeechToTextSettingsContent(
             }
 
             // 识别方式（Cj SpeechToTextSettingsScreen 434–511 的两张模式卡，按 Cf 现有偏好与在线接口状态接线）：
-            // 本地离线 = useLocalSpeech；在线优先需在线接口或语音插件已配置，未就绪时只提示不切换，避免误把语音发去空接口。
-            val onlineApi = com.kingzcheung.xime.speech.OnlineSpeechApi
-            val savedOnlineRoute = SettingsPreferences.getSttOnlinePluginId(context)
-            val onlinePluginRoute = remember {
-                ExtensionManager.getEnabledAsrPlugins(context).firstOrNull { it.first == savedOnlineRoute }
-            }
-            val onlineRouteReady = if (onlinePluginRoute != null) {
-                runCatching { onlinePluginRoute.second.isConfigured() }.getOrDefault(false)
-            } else {
-                onlineApi.isConfigured(context)
-            }
-            val onlineProviderLabel = onlinePluginRoute?.let { route ->
-                ExtensionManager.getAllInstalledPlugins().firstOrNull { it.id == route.first }?.name ?: route.first
-            } ?: onlineApi.config(context).let { config ->
-                onlineApi.presets.firstOrNull { it.url == config.baseUrl }?.name ?: "自定义接口"
-            }
+            // 本地离线 = useLocalSpeech；在线优先需当前选中的在线线路已就绪，未就绪时只提示不切换，避免误把语音发去空接口。
             var needOnlineKeyHint by remember { mutableStateOf(false) }
+            val onlineCardSubtitle = when {
+                onlineRouteReady -> "$onlineProviderLabel，失败回退本地"
+                onlineRoutePlugin != null -> "$onlineProviderLabel 未就绪，去插件页配置"
+                else -> "需先填写 API 密钥"
+            }
+            val onlineUnreadyHint = if (onlineRoutePlugin != null)
+                "请先到「扩展 › 插件」里给「$onlineProviderLabel」填好接口并启用，完成后自动切到「在线优先」。"
+            else "请先在下方填写 API 密钥，填好后自动切到「在线优先」。"
             SettingsSection(title = "识别方式", searchKey = "识别方式") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -574,17 +598,14 @@ fun SpeechToTextSettingsContent(
                         SpeechModeOptionCard(
                             icon = Icons.TwoTone.CloudQueue,
                             title = "在线优先",
-                            subtitle = if (onlineRouteReady) "$onlineProviderLabel，失败回退本地" else "需先填写 API 密钥",
+                            subtitle = onlineCardSubtitle,
                             selected = !useLocalSpeech,
                             tag = "speech-mode-online",
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             onClick = {
                                 if (onlineRouteReady) {
                                     needOnlineKeyHint = false
-                                    SettingsPreferences.setSttOnlinePluginId(
-                                        context,
-                                        if (onlinePluginRoute != null) savedOnlineRoute else onlineApi.BUILTIN_ID,
-                                    )
+                                    SettingsPreferences.setSttOnlinePluginId(context, onlineRouteId)
                                     SettingsPreferences.setSttUseLocal(context, false)
                                     useLocalSpeech = false
                                 } else {
@@ -595,7 +616,7 @@ fun SpeechToTextSettingsContent(
                     }
                     if (needOnlineKeyHint && !onlineRouteReady) {
                         Text(
-                            text = "请先在下方填写 API 密钥或完成语音插件配置，填好后自动切到「在线优先」。",
+                            text = onlineUnreadyHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -659,7 +680,18 @@ fun SpeechToTextSettingsContent(
 
             if (com.kingzcheung.xime.speech.VoiceTextCorrectionApi.isSupported()) {
                 OnlineTextCorrectionSection(useLocal = useLocalSpeech)
-                OnlineSpeechApiSection(onUseLocalChanged = { useLocalSpeech = it })
+                OnlineSpeechApiSection(
+                    routes = asrRoutes,
+                    route = onlineRouteId,
+                    onRouteSelected = { id ->
+                        SettingsPreferences.setSttOnlinePluginId(context, id)
+                        onlineRouteId = id
+                    },
+                    useLocal = useLocalSpeech,
+                    onUseLocalChanged = { useLocalSpeech = it },
+                    tick = speechRouteTick,
+                    onRoutesChanged = { speechRouteTick++ },
+                )
             }
 
             FloatingVoicePadSettingsSection()
@@ -669,8 +701,12 @@ fun SpeechToTextSettingsContent(
     }
 }
 
-/** 语音页里的一行可选路线：插件本身的信息，加上它已加载的实例（没起来时为 null）。 */
-private data class AsrRouteRow(val id: String, val name: String, val enabled: Boolean, val plugin: AsrPlugin?)
+/** 语音页里的一行可选在线语音插件：插件本身的信息，加上它已加载的实例（没起来时为 null）。 */
+internal data class AsrRouteRow(val id: String, val name: String, val enabled: Boolean, val plugin: AsrPlugin?)
+
+/** 插件这一路此刻能不能用：已启用、有实例，且实例自己说配置好了。 */
+private fun AsrRouteRow.isReady(): Boolean =
+    enabled && plugin?.let { p -> runCatching { p.isConfigured() }.getOrDefault(false) } == true
 
 private fun formatCorrectionTimeout(ms: Int): String = when (ms) {
     1000 -> "1 秒"
@@ -860,13 +896,24 @@ internal fun OnlineTextCorrectionSection(
 /**
  * 内置在线语音：接口地址、密钥、模型直接填在这里，一个测试按钮和接口状态，不用装插件。
  * 密钥只存本机、不进备份。打开「优先使用在线语音」后说话先走在线，失败或没网时这段改用本地模型。
+ *
+ * 当前线路、本地/在线偏好、待选路线清单由 [SpeechToTextSettingsContent] 统一持有并传入，
+ * 上方「识别方式」卡与这里的开关、行共用同一份状态。
  */
 @Composable
-internal fun OnlineSpeechApiSection(onUseLocalChanged: (Boolean) -> Unit = {}) {
+internal fun OnlineSpeechApiSection(
+    routes: List<AsrRouteRow> = emptyList(),
+    route: String = com.kingzcheung.xime.speech.OnlineSpeechApi.BUILTIN_ID,
+    onRouteSelected: (String) -> Unit = {},
+    useLocal: Boolean = SettingsPreferences.isSttUseLocal(LocalContext.current),
+    onUseLocalChanged: (Boolean) -> Unit = {},
+    tick: Int = 0,
+    onRoutesChanged: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = com.kingzcheung.xime.speech.OnlineSpeechApi
-    val saved = remember { api.migrateFromPlugin(context); api.config(context) }
+    val saved = remember { api.config(context) }
     var baseUrl by remember { mutableStateOf(saved.baseUrl) }
     var apiKey by remember { mutableStateOf(saved.apiKey) }
     var model by remember { mutableStateOf(saved.model) }
@@ -881,38 +928,14 @@ internal fun OnlineSpeechApiSection(onUseLocalChanged: (Boolean) -> Unit = {}) {
     var custom by remember { mutableStateOf(api.presets.none { it.url == saved.baseUrl }) }
     var status by remember { mutableStateOf(api.status(context)) }
     var testing by remember { mutableStateOf(false) }
-    var configured by remember { mutableStateOf(api.isConfigured(context)) }
-    // 自己装的语音插件（市场以外导入的也算）走哪一路：11-03 在线语音改回内置（1.15.51）时，选插件的那几行跟着删了，
-    // 装了语音插件也选不上，一直用本地模型（11-24 群友「插件的语音接口被封死了」）。识别那边一直认选中的插件，这里补回选择。
-    var tick by remember { mutableStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
-    // 清单按「装了哪些」取，不再按「启用了哪些」取：市场装完默认不启用的插件以前在这页根本不出现，
-    // 用户装了豆包语音还是看不到（11-24）。实例另取一份，有实例才算这一路现在真能用。
-    val loadedAsr = remember(tick) { ExtensionManager.getLoadedAsrPlugins() }
-    val routes = remember(tick) {
-        ExtensionManager.getPluginsByCategory(PluginCategory.ASR).map { info ->
-            AsrRouteRow(id = info.id, name = info.name,
-                enabled = SettingsPreferences.isPluginEnabled(context, info.id),
-                plugin = loadedAsr[info.id])
-        }
-    }
-    var route by remember(tick) {
-        mutableStateOf(SettingsPreferences.getSttOnlinePluginId(context).takeIf { id -> routes.any { it.id == id } }
-            ?: api.BUILTIN_ID)
-    }
+    var configured by remember(tick) { mutableStateOf(api.isConfigured(context)) }
     // 选中的插件没启用、没起来、或接口没填好，都算这一路不可用。以前查不到就落到内置接口的状态上，
     // 选了个停用的插件也显示能用，说话时其实用不上。
     fun routeReady(id: String): Boolean = if (id == api.BUILTIN_ID) configured
-        else routes.firstOrNull { it.id == id && it.enabled }?.plugin
-            ?.let { plugin -> runCatching { plugin.isConfigured() }.getOrDefault(false) } ?: false
+        else routes.firstOrNull { it.id == id }?.isReady() == true
     // 正在启用并加载的插件 id，以及启用失败时要留在页面上的一句话。
     var enabling by remember { mutableStateOf<String?>(null) }
     var routeError by remember { mutableStateOf<String?>(null) }
-    // 内置接口：同原来的 api.isActive；选的是插件：选了它且没在用本地。
-    var preferOnline by remember(tick) {
-        mutableStateOf(if (route == api.BUILTIN_ID) api.isActive(context)
-            else !SettingsPreferences.isSttUseLocal(context) && routeReady(route))
-    }
     fun save() {
         api.save(
             context,
@@ -929,19 +952,19 @@ internal fun OnlineSpeechApiSection(onUseLocalChanged: (Boolean) -> Unit = {}) {
             ),
         )
         status = api.status(context)
+        val wasConfigured = configured
         configured = api.isConfigured(context)
-        if (route == api.BUILTIN_ID && !configured && preferOnline) {
-            preferOnline = false
+        // 内置接口从没配好到配好（或反过来）：上方「在线优先」卡的可用性与副标题跟着刷新。
+        if (configured != wasConfigured) onRoutesChanged()
+        if (route == api.BUILTIN_ID && !configured && !useLocal) {
             SettingsPreferences.setSttUseLocal(context, true)
             onUseLocalChanged(true)
         }
     }
     fun choose(id: String) {
-        route = id
-        SettingsPreferences.setSttOnlinePluginId(context, id)
+        onRouteSelected(id)
         // 换到还没填好的那一路：先关掉优先在线，免得说话时落到别的插件上。
-        if (!routeReady(id) && preferOnline) {
-            preferOnline = false
+        if (!routeReady(id) && !useLocal) {
             SettingsPreferences.setSttUseLocal(context, true)
             onUseLocalChanged(true)
         }
@@ -960,18 +983,17 @@ internal fun OnlineSpeechApiSection(onUseLocalChanged: (Boolean) -> Unit = {}) {
             }.let { ok -> if (ok) PluginManager.getPluginInstance(row.id) as? AsrPlugin else null }
             enabling = null
             if (instance != null) {
-                route = row.id
-                SettingsPreferences.setSttOnlinePluginId(context, row.id)
+                onRouteSelected(row.id)
                 // 接口还没填就先别开着「优先在线」，免得说话时落到别处；填好后开关自己会回来。
-                if (preferOnline && !runCatching { instance.isConfigured() }.getOrDefault(false)) {
-                    preferOnline = false
+                if (!useLocal && !runCatching { instance.isConfigured() }.getOrDefault(false)) {
                     SettingsPreferences.setSttUseLocal(context, true)
+                    onUseLocalChanged(true)
                 }
             } else {
                 // 失败不静默：页面上留一句，行本身也会变成「没加载」。
                 routeError = "「${row.name}」没有启用成功，到「插件管理」里看错误"
             }
-            tick++ // 清单和实例都重读一遍，行上的状态跟着变
+            onRoutesChanged() // 清单和实例都重读一遍，行上的状态跟着变
         }
     }
     // 火山引擎(豆包)：密钥一栏是 API Key 或 Access Token，模型一栏是资源 ID，旧版鉴权多一栏 App ID。
@@ -1077,11 +1099,11 @@ internal fun OnlineSpeechApiSection(onUseLocalChanged: (Boolean) -> Unit = {}) {
         }
         if (routeReady(route)) SettingsToggleItem(icon = Icons.TwoTone.GraphicEq, title = "优先使用在线语音",
             subtitle = "在线识别失败或没有网络时改用本地模型",
-            checked = preferOnline, onCheckedChange = {
-                preferOnline = it
-                if (it) SettingsPreferences.setSttOnlinePluginId(context, route)
-                SettingsPreferences.setSttUseLocal(context, !it)
-                onUseLocalChanged(!it)
+            // 与上方「在线优先」卡共用同一个本地/在线偏好，不再各记一份。
+            checked = !useLocal, onCheckedChange = { preferOnline ->
+                if (preferOnline) SettingsPreferences.setSttOnlinePluginId(context, route)
+                SettingsPreferences.setSttUseLocal(context, !preferOnline)
+                onUseLocalChanged(!preferOnline)
             })
     }
 }

@@ -78,8 +78,12 @@ data class KeyGestureSample(
 
 /**
  * KeyButton 定上下滑归谁的那一步（键盘和设置页同用）。
- * [letterGlide]：26 键字母滑行或键盘手写接管拖动；[t9Glide]：九键滑行；[flick]：九键拂动；[strokeOn]：这个键盘开着笔画；
+ * [letterGlide]：26 键字母键的拖动归键盘层（字母滑行，或关掉「快速上下滑动出角标」时的键盘手写）；
+ * [letterGlideTyping]：[letterGlide] 里是字母滑行的部分（其余是键盘手写、笔写键盘，照上游规则占上下滑）；
+ * [t9Glide]：九键滑行；[flick]：九键拂动；[strokeOn]：这个键盘开着笔画；
  * [cornersOnLongPress]：键盘上用的那份里这个键盘的角标挪去长按（[forSlideKeyboard]）。
+ * 字母滑行只在角标要长按出（[SymbolInputMode.LONG_PRESS] 或 [cornersOnLongPress]）时才连上下滑一起接管；
+ * 角标方式是滑动类（SWIPE / SWIPE_BUBBLE）时上下滑仍归角标，和滑行共存。
  */
 internal data class KeySwipeRoute(
     /** 上下滑不归角标（滑行、手写、拂动、没勾角标）。 */
@@ -90,10 +94,13 @@ internal data class KeySwipeRoute(
     val strokeKeepsCorners: Boolean,
     /** 笔画接管拖动（没勾角标的键盘开着笔画）。 */
     val strokeSlideOwnsDrag: Boolean,
+    /** 26 键字母滑行接管按键拖动（角标走长按）；为假时键照常判上下方向，滑行与角标共存。 */
+    val letterGlideTakesVertical: Boolean,
 )
 
 internal fun keySwipeRoute(
     letterGlide: Boolean,
+    letterGlideTyping: Boolean,
     t9Glide: Boolean,
     flick: Boolean,
     strokeOn: Boolean,
@@ -103,9 +110,12 @@ internal fun keySwipeRoute(
 ): KeySwipeRoute {
     val strokeKeepsCorners = strokeOn && !cornersOnLongPress
     val strokeSlideOwnsDrag = strokeOn && cornersOnLongPress
-    val nonCornerSlide = letterGlide || t9Glide || flick || strokeSlideOwnsDrag || cornersOnLongPress && isTypingKey
+    // 角标要长按出（滑动＋长按、仅长按）时字母滑行才连上下滑一起接管；滑动输入、滑动＋气泡时上下滑归角标。
+    val letterGlideTakesVertical = letterGlide &&
+        (!letterGlideTyping || symbolInputMode == SymbolInputMode.LONG_PRESS || cornersOnLongPress)
+    val nonCornerSlide = letterGlideTakesVertical || t9Glide || flick || strokeSlideOwnsDrag || cornersOnLongPress && isTypingKey
     val mode = if (nonCornerSlide && !t9Glide) SymbolInputMode.LONG_PRESS else symbolInputMode
-    return KeySwipeRoute(nonCornerSlide, mode, strokeKeepsCorners, strokeSlideOwnsDrag)
+    return KeySwipeRoute(nonCornerSlide, mode, strokeKeepsCorners, strokeSlideOwnsDrag, letterGlideTakesVertical)
 }
 
 /** [feature] 名字：设置页「上滑 → 滑行」这一类写什么。手写只在关掉「快速上下滑动出角标」时占上下滑。 */
@@ -143,15 +153,17 @@ private fun KeyboardInputPreferences.planLeftToRight(
     val english = keyboard == SlideKeyboard.OTHER_LETTERS
     val t9 = keyboard == SlideKeyboard.T9
     val singleLetter = !t9 && !key.twoLetters
+    // 26 键字母滑行：KeyButton 那侧看 LocalLetterGlide 和 inputPreferences 的滑行开关，这里和它同一份判断。
+    val letterGlideTyping = !t9 && (english && kp.glideTyping || keyboard == SlideKeyboard.CHINESE_LETTERS && kp.chineseGlideTyping)
     // KeyboardLayout 的 LocalLetterGlide：这个键盘开着滑行，或键盘手写且关掉了「快速上下滑动出角标」（字母键都打开长按气泡）；单个字母键的拖动才归它。
-    val localLetterGlide = !t9 && (english && kp.glideTyping || keyboard == SlideKeyboard.CHINESE_LETTERS && kp.chineseGlideTyping ||
-        !english && kp.keyboardHandwriting && !kp.keyboardHandwritingQuickCorner)
+    // 字母滑行只在角标要长按出时才连上下滑一起接管（keySwipeRoute 的 letterGlideTakesVertical）；手写、笔写照上游规则一律占上下滑。
+    val localLetterGlide = letterGlideTyping || !t9 && !english && kp.keyboardHandwriting && !kp.keyboardHandwritingQuickCorner
     val letterGlide = singleLetter && localLetterGlide
     val t9Glide = t9 && kp.t9GlideTyping
     val flick = t9 && kp.t9FlickLettersActive && key.flick.isNotEmpty()
     val mergedLetters = keyboard == SlideKeyboard.MERGED && kp.fourteenLetterSwipeActive && key.pair != null
     val strokeOn = kp.strokeAssistSlideActive && !english && !mergedLetters
-    val route = keySwipeRoute(letterGlide, t9Glide, flick, strokeOn, kp.cornersOnLongPress, true, kp.symbolInputMode)
+    val route = keySwipeRoute(letterGlide, letterGlideTyping, t9Glide, flick, strokeOn, kp.cornersOnLongPress, true, kp.symbolInputMode)
     val corners = kp.cornerSymbolInput
     val upper = key.upper?.takeIf { it.isNotBlank() }
     val lower = key.lower?.takeIf { it.isNotBlank() }

@@ -110,13 +110,15 @@ class CornerModeMigrationTest {
     }
 
     @Test fun `keyboards whose swipes were taken keep bubble plus corners on long press`() {
-        // 原来开滑行的键盘没勾角标、长按弹气泡＋角标：加上输入角标，被占着时临时按「仅长按」走，手感同原来。
+        // 原来开滑行的键盘没勾角标、长按弹气泡＋角标：加上输入角标，角标方式是滑动类时与滑行共存（存着的方式不改，有效方式就是它）；
+        // 九键拂动始终占着上下滑，临时按「仅长按」走。
         val slides = defaults.set(SlideKeyboard.CHINESE_LETTERS, setOf(G)).set(SlideKeyboard.T9, setOf(L))
         val m = old(slides).migrateCornerModes(setsStored = true)
         assertEquals(setOf(C, G), m.keySlides[SlideKeyboard.CHINESE_LETTERS])
         assertEquals(setOf(C, L), m.keySlides[SlideKeyboard.T9])
         assertEquals(CornerMode.SWIPE, m.cornerModes[SlideKeyboard.CHINESE_LETTERS])
-        assertEquals(CornerMode.LONG_ONLY, m.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.SWIPE, m.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.LONG_ONLY, m.effectiveCornerMode(SlideKeyboard.T9))
         // 关掉滑行就回到存着的「滑动输入」。
         val off = m.toggleKeySlide(SlideKeyboard.CHINESE_LETTERS, G, false)
         assertEquals(CornerMode.SWIPE, off.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))

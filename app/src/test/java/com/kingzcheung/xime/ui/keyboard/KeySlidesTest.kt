@@ -130,6 +130,37 @@ class KeySlidesTest {
         assertFalse(none.cornersOnLongPress)
     }
 
+    /**
+     * 26 键字母滑行和角标：角标方式是滑动类（滑动输入、滑动＋气泡）时不占上下滑，两者共存，有效方式就是存着的那个；
+     * 长按类（滑动＋长按、仅长按）时临时按「仅长按」走；九键滑行始终占着，和角标方式无关。
+     */
+    @Test fun letterGlideSharesVerticalSwipeOnlyWithSwipeCornerModes() {
+        val slides = KeySlides(setOf(C, G), setOf(C, L), setOf(C, G), setOf(C, G))
+        val base = KeyboardInputPreferences().copy(keySlides = slides).withLegacyFromSlides()
+        for (mode in listOf(CornerMode.SWIPE, CornerMode.SWIPE_BUBBLE)) {
+            val prefs = base.withCornerMode(SlideKeyboard.CHINESE_LETTERS, mode).withCornerMode(SlideKeyboard.OTHER_LETTERS, mode)
+            val view = prefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
+            assertTrue("$mode 26 键滑行照旧开着", KeySlide.GLIDE in prefs.keySlides[SlideKeyboard.CHINESE_LETTERS])
+            assertNull("$mode 设置页不标临时", prefs.cornerOccupier(SlideKeyboard.CHINESE_LETTERS))
+            assertEquals("$mode", mode, prefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+            assertEquals("$mode", mode, prefs.effectiveCornerMode(SlideKeyboard.OTHER_LETTERS))
+            assertEquals("$mode", SymbolInputMode.SWIPE_UP, view.symbolInputMode)
+            assertFalse("$mode 角标照旧滑动", view.cornersOnLongPress)
+        }
+        for (mode in listOf(CornerMode.SWIPE_LONG, CornerMode.LONG_ONLY)) {
+            val prefs = base.withCornerMode(SlideKeyboard.CHINESE_LETTERS, mode)
+            val view = prefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
+            assertEquals("$mode 临时仅长按", KeySlide.GLIDE, prefs.cornerOccupier(SlideKeyboard.CHINESE_LETTERS))
+            assertEquals("$mode", CornerMode.LONG_ONLY, prefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+            assertEquals("$mode 存着的不改", mode, prefs.cornerModes[SlideKeyboard.CHINESE_LETTERS])
+            assertEquals("$mode", if (mode == CornerMode.LONG_ONLY) SymbolInputMode.SWIPE_UP else SymbolInputMode.LONG_PRESS, view.symbolInputMode)
+        }
+        // 九键滑行始终占着上下滑（临时仅长按），和它选的角标方式无关。
+        val t9 = base.withCornerMode(SlideKeyboard.T9, CornerMode.SWIPE)
+        assertEquals(KeySlide.GLIDE, t9.cornerOccupier(SlideKeyboard.T9))
+        assertEquals(CornerMode.LONG_ONLY, t9.effectiveCornerMode(SlideKeyboard.T9))
+    }
+
     @Test fun mergedKeyLettersKeepCornersOnSwipe() {
         val view = KeyboardInputPreferences().forSlideKeyboard(SlideKeyboard.MERGED)
         assertTrue(view.fourteenLetterSwipe)

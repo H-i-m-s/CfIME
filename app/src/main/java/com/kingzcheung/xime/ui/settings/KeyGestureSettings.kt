@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.keyboard.CornerMode
 import com.kingzcheung.xime.ui.keyboard.copy
+import com.kingzcheung.xime.ui.keyboard.cornerOccupier
 import com.kingzcheung.xime.ui.keyboard.KeyGesturePlan
 import com.kingzcheung.xime.ui.keyboard.KeyGestureSample
 import com.kingzcheung.xime.ui.keyboard.KeyOutcome
@@ -171,17 +172,6 @@ private fun KeyboardPickCard(keyboard: SlideKeyboard, selected: Boolean, modifie
         Spacer(Modifier.height(4.dp))
         Text(keyboard.rowTitle(), fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center, maxLines = 2,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-    }
-}
-
-/** 占着上下滑、让角标临时只长按的那一样（滑行、关掉「快速上下滑动出角标」时的键上手写、九键拂动），没有就是 null。 */
-internal fun KeyboardInputPreferences.cornerOccupier(keyboard: SlideKeyboard): KeySlide? {
-    val set = keySlides[keyboard]
-    return when {
-        KeySlide.GLIDE in set -> KeySlide.GLIDE
-        KeySlide.HANDWRITING in set && !keyboardHandwritingQuickCorner -> KeySlide.HANDWRITING
-        keyboard == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in set -> KeySlide.KEY_LETTERS
-        else -> null
     }
 }
 

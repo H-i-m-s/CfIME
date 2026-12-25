@@ -61,7 +61,7 @@ class SetupMoreTest {
         val glide = now.copy(glide = GlideChoice.BOTH)
         // 11-24 解绑：26 键滑行不再把角标锁成「长按输入」；12-18 起输入角标和滑行能同时开，开滑行不去掉角标。
         // 合并后（上游 1.16.13）用每类键盘的键上滑动和「角标方式在哪类键盘上管用」来钉这件事。
-        assertEquals(listOf("滑行输入已设为「中英文滑行」，开了滑行的键盘角标临时只长按输入。"), SetupMore.changes(now, glide))
+        assertEquals(listOf("滑行输入已设为「中英文滑行」，26 键滑行时角标照「角标输入方式」出：选滑动类时快速上下滑出角标，选长按类时长按出。"), SetupMore.changes(now, glide))
         val after = SetupMore.slidesAfter(KeySlides(), GlideChoice.BOTH)
         assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), after.chineseLetters)
         assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), after.otherLetters)
@@ -73,8 +73,9 @@ class SetupMoreTest {
         val back = SetupMore.slidesAfter(after, GlideChoice.OFF)
         assertEquals(setOf(KeySlide.CORNER), back.chineseLetters)
         assertEquals(setOf(KeySlide.CORNER), back.otherLetters)
-        // 角标方式存着的不受影响：只有上下滑给了滑行的英文、中文键盘临时按「仅长按」走，合并键、九键照角标方式管用。
-        assertEquals(listOf(SlideKeyboard.MERGED, SlideKeyboard.T9), SetupMore.cornerKeyboards(after))
+        // 角标方式存着的不受影响：26 键开着滑行也照角标方式出（滑动类快速上下滑、长按类长按），四类键盘都算管用。
+        assertEquals(listOf(SlideKeyboard.CHINESE_LETTERS, SlideKeyboard.MERGED, SlideKeyboard.T9, SlideKeyboard.OTHER_LETTERS),
+            SetupMore.cornerKeyboards(after))
     }
 
     @Test fun reverseAndCancelButtonAreListed() {
@@ -90,8 +91,8 @@ class SetupMoreTest {
     }
 
     /**
-     * 12-13：角标方式只在上下滑还归角标的键盘上管用。12-18 起：开着「输入角标」、上下滑又没给滑行、九键拂动的键盘才算；
-     * 键上手写只在关掉「快速上下滑动出角标」时才占用（默认开着不占）。没有这样的键盘就不问。
+     * 12-13：角标方式只在上下滑还归角标的键盘上管用。12-18 起：开着「输入角标」、上下滑又没给九键滑行、九键拂动的键盘才算；
+     * 键上手写只在关掉「快速上下滑动出角标」时才占用（默认开着不占）。26 键滑行不算占：滑动类角标下共存，长按类照长按出。没有这样的键盘就不问。
      */
     @Test fun cornerQuestionOnlyWhereSomeKeyboardUsesCorners() {
         val C = KeySlide.CORNER
@@ -99,9 +100,12 @@ class SetupMoreTest {
         // 默认开着「快速上下滑动出角标」：键上手写不占上下滑，手写的中文、合并键键盘还照角标方式出；英文键盘开着滑行也还有键盘用角标，问。
         val englishGlide = now.copy(glide = GlideChoice.ENGLISH)
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(englishGlide, keySlides = taken), englishGlide))
-        // 关掉「快速上下滑动出角标」恢复上游规则：手写占用上下滑，这页又给英文键盘开着滑行：每个键盘上下滑都被占着，不问。
+        // 关掉「快速上下滑动出角标」：手写占用上下滑，但英文键盘的 26 键滑行不算占（角标选滑动类时照出）：还有它用角标，问。
         val upstream = SetupMoreFacts(englishGlide, keySlides = taken, handwritingQuickCorner = false)
-        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(upstream, englishGlide))
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(upstream, englishGlide))
+        // 英文键盘也不开角标时，剩下的都被手写、九键滑行占着：不问。
+        val blocked = taken.copy(otherLetters = emptySet())
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(upstream.copy(keySlides = blocked), englishGlide))
         // 这页把滑行关掉：英文键盘上下滑空出来，问。
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(upstream, now))
         // 只开光标、笔画、选字母的键盘照角标方式出（输入角标开着）：问。
@@ -110,14 +114,18 @@ class SetupMoreTest {
         // 四个键盘的输入角标都关着：不问。
         val off = KeySlides(emptySet(), setOf(KeySlide.KEY_LETTERS), emptySet(), emptySet())
         assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, keySlides = off), now))
-        // 只有中文字母键盘上下滑空着，这页又给它开了中文滑行：中文键盘归滑行了，
-        // 但合并键键盘的手写默认不占上下滑（12-18 起「输入角标」与任何一项都不冲突），仍照角标方式出：还要问。
+        // 只有中文字母键盘还有角标（默认开着「快速上下滑动出角标」），这页又给它开了中文滑行：26 键滑行与滑动类角标共存，
+        // 仍照角标方式出，问。
         val onlyChinese = taken.copy(chineseLetters = setOf(C))
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now, keySlides = onlyChinese), now))
-        // 关掉「快速上下滑动出角标」后手写占住上下滑，四个键盘都被滑行或手写占着：不问。
-        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(
+        // 关掉「快速上下滑动出角标」后手写占住上下滑，中文、英文键盘又开了滑行：26 键滑行与滑动类角标共存，仍问。
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(
             SetupMoreFacts(now, keySlides = onlyChinese, handwritingQuickCorner = false),
             now.copy(glide = GlideChoice.BOTH)))
+        // 只剩九键（滑行占着）和手写键盘（快速角标关着）用角标：都不算，不问。
+        val nineOnly = KeySlides(emptySet(), setOf(C, KeySlide.HANDWRITING), setOf(C, KeySlide.GLIDE), emptySet())
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(
+            SetupMoreFacts(now, keySlides = nineOnly, handwritingQuickCorner = false), now))
         assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now), now))
     }
 

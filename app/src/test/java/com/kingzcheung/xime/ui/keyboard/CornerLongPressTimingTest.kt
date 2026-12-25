@@ -52,7 +52,8 @@ import org.robolectric.annotation.Config
  * - 时长按设置项走，不再写死 0.3 秒；
  * - 按满时长立刻输入角标，不等松手，松手不再输入第二次；
  * - 气泡在长按到点时显示输入的角标，松手消失；
- * - 26/14/17/18 键、各种字母排列、中英文、双拼、九键（拂动开关两种）都一样，开着滑行输入也一样。
+ * - 26/14/17/18 键、各种字母排列、中英文、双拼、九键（拂动开关两种）都一样；开着滑行输入时按这个键盘的角标方式
+ *   （滑动类快速上下拂出角标，长按类长按出）。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -105,11 +106,20 @@ class CornerLongPressTimingTest {
         rule.waitForIdle()
     }
 
+    /** 滑行＋角标方式的存着设置（[glideLettersKeepQuickCornersOrLongPressByCornerMode] 用）：换键盘时取这个键盘的 [forSlideKeyboard] 那一份给键盘。 */
+    private var glideStored: KeyboardInputPreferences? = null
+
     private fun use(board: Board) {
         LetterLayouts.setForTest(InputLanguage.ENGLISH, board.englishArrangement)
         KeysConfigHelper.setActiveKeyboardSchema(board.schema)
         KeysConfigHelper.applyLetterLayouts()
-        rule.runOnIdle { schema = board.schema; ascii = board.english }
+        rule.runOnIdle {
+            schema = board.schema; ascii = board.english
+            glideStored?.let { stored ->
+                preferences = stored.forSlideKeyboard(
+                    if (board.english) SlideKeyboard.OTHER_LETTERS else SlideKeyboard.CHINESE_LETTERS)
+            }
+        }
         rule.waitForIdle()
     }
 
@@ -200,62 +210,72 @@ class CornerLongPressTimingTest {
             }.firstOrNull { (_, y) -> y > center }?.first
     }
 
-    /** 滑行接管的键：单个字母，在开着滑行的英文或中文全拼、双拼 26 键上（同 KeyboardLayout 的 glideEnabled）。 */
-    private fun glideOwns(board: Board, key: String) = key.length == 1 && (board.english ||
-        com.kingzcheung.xime.glide.chineseGlideSupported(com.kingzcheung.xime.settings.InputProfiles.current(board.schema, false), board.schema))
+    /** 单键内快速上下拂（事件时长远小于滑行让路的 260ms）：默认方向下上拂出下角标、下拂出上角标。 */
+    private fun quickFlick(tag: String, upward: Boolean): List<String> {
+        typed.clear()
+        rule.onNodeWithTag(tag, true).performTouchInput {
+            down(center)
+            moveTo(center + Offset(0f, (if (upward) -36f else 36f).dp.toPx()))
+            up()
+        }
+        rule.waitForIdle()
+        return typed.toList()
+    }
 
-    /**
-     * 滑行时长按：到点弹出上下两个角标，不出字；不动松手出 [top]，[slide] 往键盘中间挪大半个键松手出 [bottom]。
-     */
-    private fun pickAndCheck(id: String, tag: String, top: String, bottom: String, slide: Boolean) {
+    /** 滑行接管拖动后长按：到点只弹出角标菜单、不出字；不动松手出 [top]（两格角标菜单的默认项）。 */
+    private fun holdAndPickTop(tag: String, expected: String, id: String) {
         val before = typed.size
         val key = rule.onNodeWithTag(tag, true)
-        // 下角标排在往键盘中间那一侧（11-24 长按方案）：左半边的键往右挪，右半边的键往左挪。弹出前量，弹出后会多一个根。
-        val rootWidth = rule.onRoot().fetchSemanticsNode().size.width
-        val toward = if (key.fetchSemanticsNode().boundsInRoot.center.x > rootWidth / 2f) -1f else 1f
         rule.mainClock.autoAdvance = false
         key.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy((delaySeconds * 1000).toLong() + 100)
-        assertEquals("$id 到点只弹出两格，不出字", before, typed.size)
-        popup().assertExists("$id 长按到点应弹出上下两个角标")
-        val cellStepPx = with(rule.density) { 34.dp.toPx() }
-        if (slide) key.performTouchInput { moveTo(center + Offset(toward * cellStepPx, 0f)) }
-        rule.mainClock.advanceTimeBy(50)
+        assertEquals("$id 长按到点只弹角标菜单，不出字", before, typed.size)
+        popup().assertExists("$id 长按到点应弹出角标菜单")
         key.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(100)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
-        assertEquals("$id ${if (slide) "往中间挪" else "不动"}松手", listOf(if (slide) bottom else top), typed.drop(before))
+        assertEquals("$id 不动松手出上角标", listOf(expected), typed.drop(before))
         popup().assertDoesNotExist()
     }
 
-    @org.junit.Ignore("26 键滑行 11-24 起不再锁角标：字母键仍走快速上下滑，这条测的「滑行时锁成长按再选角标」不再成立")
-    @Test fun glideLettersOfferBothCornersOnLongPress() {
-        // 用户 11-11「关闭数字行，滑行输入打不出 !@#$%^&*()」：滑行锁住字母键的滑动后，长按弹出上下两个角标，
-        // 不动松手出上角标、往键盘中间挪一格松手出下角标（11-24 起右半边的键往左挪）；存的仍是「滑动输入」的老用户也一样。
-        // 滑行管不到的键（14/17/18 键的字母对等）存「长按输入」时照旧到点立刻输入上角标。
-        for (stored in listOf(SymbolInputMode.LONG_PRESS, SymbolInputMode.SWIPE_UP)) {
-            preferences = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = stored, symbolLongPressSeconds = delaySeconds), glide = GlidePrefs(glideTyping = true, chineseGlideTyping = true))
-            if (stored == SymbolInputMode.LONG_PRESS) showLetters(glide = true) else rule.waitForIdle()
-            var menus = 0
-            for (board in layouts) {
+    /**
+     * 26 键字母滑行和上下滑出角标共存（按 [CornerMode] / [forSlideKeyboard] 的键盘口径）：
+     * - 滑动输入、滑动＋气泡：上下滑仍归角标，键照常判方向，单键快速上下拂出上/下角标；
+     * - 滑动＋长按、仅长按：滑行接管拖动，长按弹出上下两个角标，不动松手出上角标。
+     */
+    @Test fun glideLettersKeepQuickCornersOrLongPressByCornerMode() {
+        val boards = listOf(Board("rime_ice"), Board("double_pinyin_flypy"), Board("rime_ice", english = true))
+        val stored = KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = delaySeconds))
+            .withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.GLIDE)
+            .withKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE)
+        fun withMode(mode: CornerMode) = stored
+            .withCornerMode(SlideKeyboard.CHINESE_LETTERS, mode)
+            .withCornerMode(SlideKeyboard.OTHER_LETTERS, mode)
+        preferences = withMode(CornerMode.SWIPE).forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
+        showLetters(glide = true)
+        for (mode in listOf(CornerMode.SWIPE, CornerMode.SWIPE_BUBBLE, CornerMode.SWIPE_LONG, CornerMode.LONG_ONLY)) {
+            glideStored = withMode(mode)
+            for (board in boards) {
                 use(board)
                 letterKeys(board.english).filterIndexed { index, _ -> index % 3 == 0 }.forEach { key ->
                     val tag = "qwerty-key:$key"
+                    val id = "$board $key ${mode.label}"
                     val top = topHint(tag, key)
-                    assertTrue("$board $key 缺上角标", top != null)
-                    if (glideOwns(board, key)) {
-                        val bottom = bottomHint(tag, key)
-                        assertTrue("$board $key 滑行时下角标照样画", bottom != null)
-                        pickAndCheck("$board $key", tag, top!!, bottom!!, slide = false)
-                        pickAndCheck("$board $key", tag, top, bottom, slide = true)
-                        menus++
-                    } else if (stored == SymbolInputMode.LONG_PRESS) {
-                        holdAndCheck("$board $key", rule.onNodeWithTag(tag, true), top) { typed.toList() }
+                    val bottom = bottomHint(tag, key)
+                    assertTrue("$id 缺上角标", top != null)
+                    assertTrue("$id 滑行时下角标照样画", bottom != null)
+                    when (mode) {
+                        CornerMode.SWIPE, CornerMode.SWIPE_BUBBLE -> {
+                            val lower = KeysConfigHelper.getKeyGesture(key, board.english)?.swipeDown?.let { it.value.ifEmpty { it.label } }
+                            val upper = KeysConfigHelper.getSwipeUpCommitValue(key, board.english)
+                            assertEquals("$id 快速上拂出下角标", listOf(lower), quickFlick(tag, upward = true))
+                            assertEquals("$id 快速下拂出上角标", listOf(upper), quickFlick(tag, upward = false))
+                        }
+                        else -> holdAndPickTop(tag, top!!, id)
                     }
                 }
             }
-            assertTrue("至少查到全拼、双拼、英文 26 键", menus >= 3)
         }
     }
 

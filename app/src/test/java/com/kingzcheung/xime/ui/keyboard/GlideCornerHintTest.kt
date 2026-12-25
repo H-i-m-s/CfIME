@@ -38,7 +38,8 @@ import java.util.Collections
  * 滑行输入：英文滑行和中文滑行（全拼、双拼 26 键划一个词的编码）是两个开关，中文默认关；
  * 用户 10-31：滑行开着也照常画角标（听两个角标提示开关），开着英文滑行的老用户中文键盘不能变。
  * 用户 11-11：滑行接管的字母键下滑用来滑词，长按弹出上下两个角标来选（withGlideCornerMenu），所以上下角标照样都画。
- * 竖着滑不出角标符号（拖动给了滑行）；14 键不滑行。
+ * 26 键滑行和「快速上下滑出角标」共存：角标方式是滑动类时键照常判上下方向，单键快速上下拂出角标（滑行 260ms 后让路）；
+ * 角标方式是长按类时上下滑归滑行，长按弹出的两格里选。14 键不滑行。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-xhdpi")
@@ -108,6 +109,46 @@ class GlideCornerHintTest {
         }
         rule.waitForIdle()
         return typed.toList()
+    }
+
+    /** 单键快速上下拂（远不到 260ms 的滑行让路时限）：[upward] 向上拂。 */
+    private fun flick(key: String, upward: Boolean): List<String> {
+        typed.clear()
+        rule.onNodeWithTag("qwerty-key:$key", true).performTouchInput {
+            down(center)
+            moveTo(center + Offset(0f, (if (upward) -36f else 36f).dp.toPx()))
+            up()
+        }
+        rule.waitForIdle()
+        return typed.toList()
+    }
+
+    /** 键面比中线高（上方角标）或低（下方角标）的那个角标字。 */
+    private fun corner(key: String, top: Boolean): String? {
+        val tag = "qwerty-key:$key"
+        val center = rule.onNodeWithTag(tag, true).fetchSemanticsNode().boundsInRoot.center.y
+        return rule.onAllNodes(hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+                    ?.takeIf { it.isNotEmpty() && !it.equals(key, ignoreCase = true) }?.let { it to node.boundsInRoot.center.y }
+            }.firstOrNull { (_, y) -> if (top) y < center else y > center }?.first
+    }
+
+    /** 26 键滑行与「快速上下滑出角标」共存：单键快速上下拂出角标（默认方向下上拂出下角标、下拂出上角标），跨键滑行不误出。 */
+    @Test fun quickSingleKeyFlickTypesTheCornerWhileCrossKeyGlideDoesNot() {
+        show(glide = true, chinese = true)
+        for ((id, english) in listOf("rime_ice" to false, "rime_ice" to true)) {
+            use(id, english)
+            for (key in listOf("q", "f", "m")) {
+                assertTrue("$id english=$english $key 上下角标都画",
+                    corner(key, top = true) != null && corner(key, top = false) != null)
+                val lower = KeysConfigHelper.getKeyGesture(key, english)?.swipeDown?.let { it.value.ifEmpty { it.label } }
+                val upper = KeysConfigHelper.getSwipeUpCommitValue(key, english)
+                assertTrue("$id english=$english $key 配了上下角标", lower != null && upper != null)
+                assertEquals("$id english=$english $key 快速上拂出下角标", listOf(lower), flick(key, upward = true))
+                assertEquals("$id english=$english $key 快速下拂出上角标", listOf(upper), flick(key, upward = false))
+            }
+        }
     }
 
     @Test fun glidingBoardsKeepCornerHintsButNeverTypeThemOnADrag() {

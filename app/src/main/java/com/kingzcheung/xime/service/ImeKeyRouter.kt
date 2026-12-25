@@ -10,7 +10,6 @@ import com.kingzcheung.xime.radical.RadicalLookupController
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.isRadicalInput
-import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.rime.shouldShow
 import com.kingzcheung.xime.settings.PhraseKind
 import com.kingzcheung.xime.settings.PhraseMatchPreferences
@@ -4376,21 +4375,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
         }
 
-        val selectedCandidate = expandedCandidate?.text
-            ?: if (index < snapshot.candidates.size) {
-                snapshot.candidates[index]
-            } else null
-
-        val candidatePinyin = if (isT9) {
-            expandedCandidate?.comment
-                ?: if (index < snapshot.candidateComments.size) {
-                    snapshot.candidateComments[index]
-                } else {
-                    null
-                }
-        } else {
-            null
-        }
+        val texts = CandidateSelectionPlan.extractSelectionTexts(
+            isT9 = isT9,
+            index = index,
+            expandedText = expandedCandidate?.text,
+            expandedComment = expandedCandidate?.comment,
+            snapshotCandidates = snapshot.candidates,
+            snapshotComments = snapshot.candidateComments,
+        )
+        val selectedCandidate = texts.selectedCandidate
+        val candidatePinyin = texts.candidatePinyin
 
         // 在 RIME 真正 select/commit 之前，先同步通知 T9 控制器消费数字。
         // 控制器返回 true 表示输入序列已被该候选词完整消费，服务层应视为 full commit。
@@ -4416,90 +4410,77 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 避免 UI 候选被过滤/重排后上屏错词。
         val selection = if (isT9) {
             null
-        } else if (relocated != null) {
-            service.rimeEngine.selectCandidateAtRevision(relocated, revision, global = true) ?: return
         } else {
-            val rimeIndex = if (pendingAction != null && pendingAction.engineIndex >= 0) {
-                // 变换映射记录的引擎候选索引（比按显示文本回查更准）
-                pendingAction.engineIndex
-            } else if (selectedCandidate != null) {
-                resolveRimeCandidateIndex(index, selectedCandidate, service.rimeEngine.getCandidates().toList())
+            val actionEngineIndex = pendingAction?.engineIndex ?: -1
+            // 仅当未重定位、无动作引擎索引且有选中候选时才取引擎原始候选回查，
+            // 保持原代码只在最后一条分支里求值 getCandidates() 的调用次数。
+            val rawEngineCandidates = if (relocated == null && actionEngineIndex < 0 && selectedCandidate != null) {
+                service.rimeEngine.getCandidates().toList()
             } else {
-                index
+                emptyList()
             }
-            service.rimeEngine.selectCandidateAtRevision(rimeIndex, snapshot.engineRevision) ?: return
+            val call = CandidateSelectionPlan.nonT9SelectionCall(
+                index = index,
+                selectedCandidate = selectedCandidate,
+                relocated = relocated,
+                actionEngineIndex = actionEngineIndex,
+                snapshotEngineRevision = snapshot.engineRevision,
+                revision = revision,
+                rawEngineCandidates = rawEngineCandidates,
+            )
+            service.rimeEngine.selectCandidateAtRevision(call.index, call.revision, global = call.global) ?: return
         }
         com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(index,
             selectedCandidate?.let { snapshot.correctedCandidates[it] }.orEmpty())
 
-        // T9：跳过 service.rimeEngine.commit()，用用户点选的 selectedCandidate 作为权威上屏文本。
-        val committedText = selection?.committedText.orEmpty()
-        // T9 模式下 fullyConsumed 是判断 full/partial commit 的唯一权威：
-        // 当控制器明确 partial commit 时，即使 RIME commit() 返回非空文本
-        // （RIME 内部做了 partial commit），也不应走 full commit 路径。
-        val isFullCommit = if (isT9) {
-            fullyConsumed && selectedCandidate != null
-        } else {
-            committedText.isNotEmpty()
-        }
-        if (isFullCommit) {
-            // T9 full commit：以用户点选的候选词文本为权威上屏文本；
-            // 非 T9 仍用 RIME committedText（可能含简繁转换等处理）。
-            val textToMerge = if (isT9 && selectedCandidate != null) {
-                selectedCandidate
-            } else if (committedText.isNotEmpty()) {
-                committedText
-            } else {
-                selectedCandidate!!
+        val outcome = CandidateSelectionPlan.planOutcome(
+            isT9 = isT9,
+            selectedCandidate = selectedCandidate,
+            candidatePinyin = candidatePinyin,
+            engineCommittedText = selection?.committedText.orEmpty(),
+            fullyConsumed = fullyConsumed,
+            partialTexts = service.t9PartialSegments.map { it.text },
+        )
+        when (outcome) {
+            is CandidateSelectionPlan.Full -> {
+                val fullCommitText = outcome.fullCommitText
+                // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
+                val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
+                if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
+                // 选择证据（候选栏点选来源；中文联想点选在 selectAssociation 里记同一份）：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
+                // 这次上屏真的把词交上去时，由提交那条路和改字一起确认落盘。
+                recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty(), isT9)
+                val delivered = deliverCandidateCommit(PendingCandidateCommit(
+                    InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
+                ))
+                if (delivered.accepted && pairs != null && edit != null && fullCommitText == pairs.sentence &&
+                    service.uiState.value.inputSessionId == edit.inputSessionId &&
+                    !com.kingzcheung.xime.settings.IncognitoState.active)
+                    service.rimeEngine.learnEditedPairs(pairs, edit.schema)
+                if (autoSpace && delivered.accepted) englishAutoSpace.arm(fullCommitText)
+                if (delivered.accepted) requestEnglishNextWordsAfterWordsCommit(fullCommitText, autoSpace)
             }
-            // T9 full commit：partial commit 累积文本（未单独上屏，只存在于
-            // service.t9PartialSegments 的 composing 区）与本次上屏文本是独立词，必须拼接，
-            // 不能去重（mergePartialCommitText 仅用于显示，会吞掉重复的词）。
-            // 但若点击的是 partial 词本身（RIME 无菜单、候选栏显示的就是 partial 词，
-            // 无拼音注释 candidatePinyin==null），则只提交累积的 partial 文本，避免重复。
-            val partialTexts = service.t9PartialSegments.map { it.text }
-            val fullCommitText = if (isT9 && partialTexts.isNotEmpty()) {
-                if (candidatePinyin == null) {
-                    partialTexts.joinToString("")
-                } else {
-                    partialTexts.joinToString("") + textToMerge
-                }
-            } else {
-                textToMerge
-            }
-            // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
-            val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
-            if (!isT9 && snapshot.inputText.isNotEmpty()) recordPersonalChineseGlideCommit(snapshot.inputText, fullCommitText)
-            // 选择证据（候选栏点选来源；中文联想点选在 selectAssociation 里记同一份）：点了第 2 位及以后的词，记一条「上文 + 首选词 → 选中词」。只进内存，不写盘；
-            // 这次上屏真的把词交上去时，由提交那条路和改字一起确认落盘。
-            recordCandidateSelectionEvidence(index, snapshot, selectedCandidate.orEmpty(), isT9)
-            val delivered = deliverCandidateCommit(PendingCandidateCommit(
-                InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
-            ))
-            if (delivered.accepted && pairs != null && edit != null && fullCommitText == pairs.sentence &&
-                service.uiState.value.inputSessionId == edit.inputSessionId &&
-                !com.kingzcheung.xime.settings.IncognitoState.active)
-                service.rimeEngine.learnEditedPairs(pairs, edit.schema)
-            if (autoSpace && delivered.accepted) englishAutoSpace.arm(fullCommitText)
-            if (delivered.accepted) requestEnglishNextWordsAfterWordsCommit(fullCommitText, autoSpace)
-        } else {
-            withEditor {
-                if (isT9) {
-                    // partial commit：累积候选文本与拼音，供合并显示与 full commit 调频拼接。
-                    if (selectedCandidate != null) {
-                        service.t9PartialSegments.add(T9PartialSegment(selectedCandidate, candidatePinyin ?: ""))
+            is CandidateSelectionPlan.Partial -> {
+                withEditor {
+                    val segmentText = outcome.segmentText
+                    if (segmentText != null) {
+                        // partial commit：累积候选文本与拼音，供合并显示与 full commit 调频拼接。
+                        service.t9PartialSegments.add(T9PartialSegment(segmentText, outcome.pinyin))
                     }
                     // 保留状态字段，供 UI 层感知右侧选词事件
                     service.uiState.value = service.uiState.value.copy(
                         t9RightCandidateSelectedCount = service.uiState.value.t9RightCandidateSelectedCount + 1,
-                        t9SelectedCandidatePinyin = candidatePinyin ?: ""
+                        t9SelectedCandidatePinyin = outcome.pinyin
                     )
-                } else {
+                }
+                // Rebuild remaining code on the worker, within this selection's FIFO slot.
+                service.keyboardCallbacks?.onT9ForceSendToRime?.invoke()
+            }
+            CandidateSelectionPlan.EngineEmptyCommit -> {
+                withEditor {
                     service.updateUI()
                 }
             }
-            // Rebuild remaining code on the worker, within this selection's FIFO slot.
-            if (isT9) service.keyboardCallbacks?.onT9ForceSendToRime?.invoke()
         }
     }
 
@@ -5249,6 +5230,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
+    /**
+     * 展开页点选（全量索引）。九键分支转走 [selectCandidateAsync]；
+     * 非九键这条路径现网的点选统计（TypingStats 传未重定位的展开页原索引）与证据/滑翔/改字学习行为
+     * 都与 [selectCandidateAsync] 不同，本次薄接口重构刻意保留该差异、未合并进
+     * [CandidateSelectionPlan] 主路径；后续若要合并需单独产品裁决。
+     */
     private suspend fun selectCandidateGlobalAsync(globalIndex: Int, snapshot: CandidateState) {
         if (usesDirectFieldInput) return
             val expandedCandidate = snapshot.expandedCandidates.getOrNull(globalIndex) ?: return

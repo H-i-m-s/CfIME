@@ -4903,8 +4903,9 @@ private fun androidx.compose.foundation.layout.BoxScope.KeyboardOverlayPanel(
                 },
                 onSelect = { symbol ->
                     // 删除键的清空、撤回同其他键盘（11-05「部分页面的删除键功能缺失」）。
-                    // 按键音和振动已在删除键按下时给（onKeyPressDown），这里不再补一次振动。
-                    if (symbol == "delete" || symbol == "clear_all" || symbol == "undo_clear") {
+                    // 空格、回车也是按键动作，不能把代号当文本上屏。
+                    // 按键音和振动已在按下时给（onKeyPressDown），这里不再补一次振动。
+                    if (isSymbolPanelKeyAction(symbol)) {
                         callbacks.onKeyPress(symbol, false)
                     } else {
                         callbacks.onCommitText?.invoke(symbol)

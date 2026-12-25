@@ -138,6 +138,47 @@ class EnglishWordMemoryTest {
     fun backupIncludesTheWordFile() {
         assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.FILE_NAME))
         assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.DEMOTED_FILE_NAME))
+        assertTrue(BackupManager.isRimePersonalFile(EnglishWordMemory.TYPED_FILE_NAME))
+    }
+
+    @Test
+    fun demoteAndForgetClearTypedEnglishPicksForThatWordOnly() {
+        val dir = tempDir.root
+        val counts = File(dir, EnglishWordMemory.TYPED_FILE_NAME)
+        counts.writeText("gboard\ngboard\nobsidian\nGboard\nnotion\nOBSIDIAN\n")
+        assertTrue(EnglishWordMemory.demote(dir, "Gboard"))
+        assertEquals(listOf("obsidian", "notion", "OBSIDIAN"), counts.readLines())
+        assertEquals(listOf("gboard"), File(dir, EnglishWordMemory.DEMOTED_FILE_NAME).readLines())
+
+        EnglishWordMemory.remember(dir, "Obsidian")
+        assertTrue(EnglishWordMemory.forget(dir, "Obsidian"))
+        assertEquals(emptyList<String>(), counts.readLines())
+        assertEquals(emptyList<String>(), words(dir))
+        assertFalse(EnglishWordMemory.forget(dir, "Obsidian"))
+        assertEquals(emptyList<String>(), counts.readLines())
+    }
+
+    @Test
+    fun missingTypedEnglishFileIsNotCreated() {
+        val dir = tempDir.root
+        val counts = File(dir, EnglishWordMemory.TYPED_FILE_NAME)
+        assertTrue(EnglishWordMemory.demote(dir, "Nude"))
+        assertFalse(counts.exists())
+        EnglishWordMemory.remember(dir, "Obsidian")
+        assertTrue(EnglishWordMemory.forget(dir, "Obsidian"))
+        assertFalse(counts.exists())
+    }
+
+    @Test
+    fun forgetClearsTypedEnglishPicksEvenWithoutRememberedWord() {
+        val dir = tempDir.root
+        val counts = File(dir, EnglishWordMemory.TYPED_FILE_NAME)
+        counts.writeText("obsidian\nnotion\nobsidian\n")
+        assertTrue(EnglishWordMemory.forget(dir, "Obsidian"))
+        assertEquals(listOf("notion"), counts.readLines())
+        assertFalse(File(dir, EnglishWordMemory.FILE_NAME).exists())
+        assertFalse(EnglishWordMemory.forget(dir, "missing"))
+        assertEquals(listOf("notion"), counts.readLines())
     }
 
     @Test

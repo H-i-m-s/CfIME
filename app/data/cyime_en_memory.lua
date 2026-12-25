@@ -3,13 +3,13 @@
   中文 26 键里回车上屏的英文字母串由输入法记到用户目录的 cyime_en_memory.txt（一行一个，按打的大小写，新的在后，
   见 EnglishWordMemory.kt）；空格或点选上屏、拼写与所打字母相同（不分大小写）且带大写的英文词（打 Obsidian 选了
   词库的 Obsidian）由这里记下，无痕时不记。词库里没有也能再打出来：
-  - 输入与记住的词相同（打了大写时大小写也要相同）：打了大写或首选本来就是英文时放第一位，否则放第五位，
-    前四个候选不动（回车也会上屏拼音字母，nihao、shi 被记住后不能挤到你好、是前面）。
-  - 输入是记住的词的开头（3 个字母起；英文单词方案只打英文，2 个字母起，#465）：同样的规则放第三位或前四个之后，最近打过的优先，最多两个。
+  - 输入与记住的词相同（不分大小写）：这里不再把它硬放第 1 或第 5 位。流的前部（前四个候选）已有同词候选
+    就原样保留原对象和顺序（是否升到首选由引擎按 cyime_typed_english.txt 的有效选词次数决定）；前部没有时
+    才补一个 Candidate("cyime_en", ...) 放在前四个候选之后，保证词库没有的手打词也能找到，不抢首位。
+  - 输入是记住的词的开头（3 个字母起；英文单词方案只打英文，2 个字母起，#465）：同样规则放第三位或前四个之后，最近打过的优先，最多两个。
   输入不是纯字母或文件里没有对应词时不做任何事。
   字母后面接着点的数字（Abc123，2026-11-25 他问）由输入法连起来记（EnglishWordMemory.kt），打 abc 照样补全出来；选它上屏时
   这里把它挪到最新。
-  打了大写、前四个候选里有和所打一模一样的（打 Abc，词库是 ABC、Abc）：第一次打也把它放第一位，空格、数字上屏不再变成 ABC。
   长按删除过的词库英文词（cyime_en_demoted.txt，小写一行一个，见 EnglishWordMemory.kt；2026-11-13 删不掉的英文首选）：
   只打小写时排到前四个候选之后；打了大写照常。非无痕时再选它上屏就从文件里去掉，回到原位。
 --]]
@@ -166,7 +166,7 @@ local function remembered_order(input, env, yield)
     end
     local words = load_words()
     local lower = code:lower()
-    -- Typed capitals spell the word: KFC does not bring back a remembered lowercase kfc.
+    -- Typed capitals keep their spelling for prefix matching; an exact whole-string match ignores case.
     local upper = code:find("%u") ~= nil
     local typed = upper and code or lower
     local exact, prefixes, seen = nil, {}, {}
@@ -177,14 +177,14 @@ local function remembered_order(input, env, yield)
         local lw = upper and w or w:lower()
         if not seen[w] then
             seen[w] = true
-            if lw == typed then
+            if w:lower() == lower then
                 exact = exact or w
             elseif #lower >= min_prefix and #prefixes < MAX_PREFIX and lw:sub(1, #typed) == typed then
                 prefixes[#prefixes + 1] = w
             end
         end
     end
-    -- Typed capitals: a candidate spelled exactly as typed may still lead (below), remembered or not.
+    -- Typed capitals: a candidate for the same word may still be offered in the head (below).
     if not exact and #prefixes == 0 and not upper then
         for cand in input:iter() do yield(cand) end
         return
@@ -193,21 +193,18 @@ local function remembered_order(input, env, yield)
     local head, rest_started = {}, false
     local function emit_head()
         local offset = english_first(head[1], upper) and 0 or 4
-        -- Abc typed, the dictionary has ABC before Abc: the one spelled as typed goes first, first time too.
-        local own
-        if not exact and upper and #code >= 2 then
-            for _, cand in ipairs(head) do
-                if cand.text == code then exact, own = code, cand break end
-            end
+        local head_texts, head_has_exact = {}, false
+        for _, cand in ipairs(head) do
+            head_texts[cand.text] = true
+            if exact and cand.text:lower() == exact:lower() then head_has_exact = true end
         end
         local out, inserted = {}, {}
         local function add(text)
-            if inserted[text] then return end
+            if inserted[text] or head_texts[text] then return end
             inserted[text] = true
-            out[#out + 1] = (own and own.text == text) and own or Candidate("cyime_en", 0, #code, text, "")
+            out[#out + 1] = Candidate("cyime_en", 0, #code, text, "")
         end
         local slots = {}
-        if exact then slots[1 + offset] = { exact } end
         if #prefixes > 0 then slots[3 + offset] = prefixes end
         local pos, i = 1, 1
         while i <= #head or next(slots) do
@@ -215,7 +212,7 @@ local function remembered_order(input, env, yield)
                 for _, text in ipairs(slots[pos]) do add(text) end
                 slots[pos] = nil
             elseif i <= #head then
-                if not inserted[head[i].text] then out[#out + 1] = head[i] end
+                out[#out + 1] = head[i]
                 i = i + 1
             else
                 -- Fewer candidates than the slot: the remaining words follow.
@@ -226,6 +223,8 @@ local function remembered_order(input, env, yield)
             end
             pos = #out + 1
         end
+        -- A remembered exact word missing from the head is still offered, after the first four candidates.
+        if exact and not head_has_exact then add(exact) end
         for _, cand in ipairs(out) do yield(cand) end
         return inserted
     end

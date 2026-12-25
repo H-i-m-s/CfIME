@@ -11,6 +11,12 @@ import java.util.concurrent.atomic.AtomicLong
 object EnglishWordMemory {
     const val FILE_NAME = "cyime_en_memory.txt"
     /**
+     * Effective picks of typed English words (lowercase, one per line) counted by the engine's commit notifier in
+     * candidate_pins.cc; an exact English candidate leads only after 3 picks (translator/cyime_typed_english_lead_picks).
+     * Long-press delete / demote clears the word here too, so it must not come back from old evidence.
+     */
+    const val TYPED_FILE_NAME = "cyime_typed_english.txt"
+    /**
      * Dictionary English words the user long-press deleted in Chinese 26 keys (2026-11-13: 删不掉的英文首选). They
      * have no learning record to forget, so lua/cyime_en_memory.lua puts them behind the first four candidates
      * instead; picking one again, or typing it with Enter, takes it off this list. Lowercase, one per line.
@@ -131,13 +137,15 @@ object EnglishWordMemory {
         if (!WORD.matches(text)) return false
         val file = File(rimeDir, DEMOTED_FILE_NAME)
         val word = text.lowercase()
-        return runCatching {
+        val demoted = runCatching {
             val lines = if (file.exists()) file.readLines().map { it.trim() } else emptyList()
             if (word !in lines) {
                 if (lines.size >= MAX_WORDS) write(file, (lines + word).takeLast(MAX_WORDS)) else file.appendText("$word\n")
             }
             true
         }.getOrDefault(false)
+        if (demoted) forgetTyped(rimeDir, text)
+        return demoted
     }
 
     /** Typing the word again with Enter brings it back to its dictionary place. */
@@ -155,13 +163,30 @@ object EnglishWordMemory {
     /** Long-press delete forgets the word in every spelling; false when it was never remembered. */
     @Synchronized
     fun forget(rimeDir: File, text: String): Boolean {
+        if (!STORED.matches(text)) return false
         val file = File(rimeDir, FILE_NAME)
-        if (!STORED.matches(text) || !file.exists()) return false
+        val remembered = if (!file.exists()) false else runCatching {
+            val lines = file.readLines()
+            val kept = lines.filterNot { it.trim().equals(text, ignoreCase = true) }
+            if (kept.size == lines.size) return@runCatching false
+            write(file, compact(kept))
+            true
+        }.getOrDefault(false)
+        val counted = forgetTyped(rimeDir, text)
+        return remembered || counted
+    }
+
+    /** Deletes every spelling of [text] from the uppercase/lowercase-agnostic pick ledger; false when absent. */
+    @Synchronized
+    private fun forgetTyped(rimeDir: File, text: String): Boolean {
+        if (text.isEmpty()) return false
+        val file = File(rimeDir, TYPED_FILE_NAME)
+        if (!file.exists()) return false
         return runCatching {
             val lines = file.readLines()
             val kept = lines.filterNot { it.trim().equals(text, ignoreCase = true) }
-            if (kept.size == lines.size) return false
-            write(file, compact(kept))
+            if (kept.size == lines.size) return@runCatching false
+            write(file, kept)
             true
         }.getOrDefault(false)
     }

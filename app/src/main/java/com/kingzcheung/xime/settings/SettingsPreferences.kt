@@ -1002,6 +1002,59 @@ object SettingsPreferences {
         getPrefs(context).edit().putBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, enabled).apply()
     }
 
+    /** 「首选词字色」设置：模式与三种自定义色，见 [SelectedCandidateColorSettings]。 */
+    const val KEY_SELECTED_CANDIDATE_COLOR_MODE = "selected_candidate_color_mode"
+    const val KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL = "selected_candidate_color_universal"
+    const val KEY_SELECTED_CANDIDATE_COLOR_LIGHT = "selected_candidate_color_light"
+    const val KEY_SELECTED_CANDIDATE_COLOR_DARK = "selected_candidate_color_dark"
+
+    /** 这一组设置的全部键：候选栏与主题按它们监听变更，及时刷新正在显示的候选词。 */
+    val SELECTED_CANDIDATE_COLOR_KEYS: Set<String> = setOf(
+        KEY_SELECTED_CANDIDATE_COLOR_MODE,
+        KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL,
+        KEY_SELECTED_CANDIDATE_COLOR_LIGHT,
+        KEY_SELECTED_CANDIDATE_COLOR_DARK,
+    )
+
+    /** 读出「首选词字色」设置；没存过或认不得的模式按自动。 */
+    fun selectedCandidateColorSettings(context: Context): SelectedCandidateColorSettings {
+        val prefs = getPrefs(context)
+        fun argb(key: String): Int? = if (prefs.contains(key)) prefs.getInt(key, 0) else null
+        return SelectedCandidateColorSettings(
+            mode = SelectedCandidateColorMode.entries.firstOrNull {
+                it.name == prefs.getString(KEY_SELECTED_CANDIDATE_COLOR_MODE, null)
+            } ?: SelectedCandidateColorMode.AUTO,
+            universalArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL),
+            lightArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_LIGHT),
+            darkArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_DARK),
+        )
+    }
+
+    fun setSelectedCandidateColorMode(context: Context, mode: SelectedCandidateColorMode) {
+        getPrefs(context).edit().putString(KEY_SELECTED_CANDIDATE_COLOR_MODE, mode.name).apply()
+    }
+
+    /** 存 / 清「深浅通用」自定义首选词色（null 清掉）。切回自动时不删，切回自定义沿用上次的颜色。 */
+    fun setSelectedCandidateColorUniversal(context: Context, argb: Int?) {
+        getPrefs(context).edit().apply {
+            if (argb == null) remove(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL) else putInt(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL, argb)
+        }.apply()
+    }
+
+    /** 存 / 清浅色自定义首选词色（null 清掉）。 */
+    fun setSelectedCandidateColorLight(context: Context, argb: Int?) {
+        getPrefs(context).edit().apply {
+            if (argb == null) remove(KEY_SELECTED_CANDIDATE_COLOR_LIGHT) else putInt(KEY_SELECTED_CANDIDATE_COLOR_LIGHT, argb)
+        }.apply()
+    }
+
+    /** 存 / 清深色自定义首选词色（null 清掉）。 */
+    fun setSelectedCandidateColorDark(context: Context, argb: Int?) {
+        getPrefs(context).edit().apply {
+            if (argb == null) remove(KEY_SELECTED_CANDIDATE_COLOR_DARK) else putInt(KEY_SELECTED_CANDIDATE_COLOR_DARK, argb)
+        }.apply()
+    }
+
     fun setWideCandidateSpacing(context: Context, wide: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_WIDE_CANDIDATE_SPACING, wide).apply()
     }

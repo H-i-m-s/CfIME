@@ -154,6 +154,10 @@ internal fun HardwareKeyboardCandidateBar(
     gridHasNextPage: Boolean = false,
     /** 展开网格里翻页：-1 上一页，+1 下一页（和滚轮翻页同一条路）；null = 网格不翻页。 */
     onGridPage: ((Int) -> Unit)? = null,
+    /** 当前键盘是深色：首选词字色选「深浅分别」时取深色那一档。 */
+    isDarkTheme: Boolean = false,
+    /** 皮肤调色板显式设的首选词字色；null 表示皮肤没配，自动模式下按算法配色。 */
+    skinSelectedTextColor: Color? = null,
 ) {
     val reportBounds by rememberUpdatedState(onBoundsChanged)
     val wheelPage by rememberUpdatedState(onWheelPage)
@@ -205,11 +209,20 @@ internal fun HardwareKeyboardCandidateBar(
     val measurer = rememberTextMeasurer()
     val themeKey = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.key ?: cardBackgroundColor
     val shadowRadius = with(density) { 1.dp.toPx() }
-    val textSurface = remember(frostedGlass, cardBackgroundColor, themeKey, shadowRadius, candidateTextColor, selectedTextColor, activeColor) {
-        if (frostedGlass.enabled) resolveFrostedTextSurface(cardBackgroundColor, candidateTextColor, selectedTextColor, activeColor, frostedGlass, themeKey, shadowRadius) else null
+    // 选中词的字色与屏幕候选栏同一套规则、同一个纯函数（见 [candidateTextColorFor]）：
+    // 用户自定义 > 自动模式下的皮肤首选词色 > 自动配色；毛玻璃托底要拿解析结果去算，免得把它盖掉。
+    val stripSurface = candidateStripSurface(cardBackgroundColor, cardBackgroundColor)
+    val effectiveNormalText = if (frostedGlass.enabled) readableThemeText(candidateTextColor, cardBackgroundColor.copy(alpha = 1f))
+        else candidateTextColor
+    val resolvedSelectedText = rememberSelectedCandidateTextColor(
+        effectiveNormalText, stripSurface, activeColor, skinSelectedTextColor, isDarkTheme,
+    )
+    val textSurface = remember(frostedGlass, cardBackgroundColor, themeKey, shadowRadius, candidateTextColor, resolvedSelectedText, activeColor) {
+        if (frostedGlass.enabled) resolveFrostedTextSurface(cardBackgroundColor, candidateTextColor, resolvedSelectedText, activeColor, frostedGlass, themeKey, shadowRadius) else null
     }
     val visuals = CandidateBarVisuals(cardBackgroundColor, candidateTextColor, Color.Transparent,
-        activeColor, selectedTextColor, preeditBackgroundColor = preeditBackgroundColor).withTextSurface(textSurface)
+        activeColor, resolvedSelectedText, isDarkTheme = isDarkTheme, preeditBackgroundColor = preeditBackgroundColor,
+        skinSelectedTextColor = skinSelectedTextColor).withTextSurface(textSurface)
     val showCandidates = !bottomDocked && (candidates.isNotEmpty() || hasNotice)
     // Like Gboard's floating window: the chevron opens the page as a grid of several rows.
     var expanded by remember { mutableStateOf(false) }
@@ -283,15 +296,14 @@ internal fun HardwareKeyboardCandidateBar(
         }
         val shownCount = candidates.size.coerceAtMost(MAX_VISIBLE_CANDIDATES)
         val commentStyle = TextStyle(fontSize = (fontSize.value * 11f / 19f).sp, fontFamily = AppFonts.commentFontFamily)
-        // 选中的候选按和别处同一个字重量宽（「突出显示选中词」关着时就是普通字重）。
-        val selectedWeight = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current
+        // 选中的候选按和别处同一个字重函数量宽：关闭「突出显示选中词」时就是普通字重（见 [candidateWeightFor]）。
         // 皮肤的候选字重覆盖（Cj HardwareKeyboardCandidateBar 226、233）：没配时照旧用主题/设置的字重。
+        val emphasizeSelected = LocalCandidateEmphasis.current.emphasizeSelected
         val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val textWidth = candidates.take(MAX_VISIBLE_CANDIDATES).mapIndexed { index, text ->
             val comment = comments.getOrNull(index).orEmpty()
             val selected = index == highlightIndex
-            val weight = stripTypo.candidateWeightOr(
-                if (selected) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal, selected)
+            val weight = candidateWeightFor(stripTypo, selected, emphasizeSelected)
             measurer.measure(AnnotatedString(candidateNumberedText(text, index, showNumberLabels)),
                 candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, weight), softWrap = false).size.width +
                 if (comment.isEmpty()) 0 else measurer.measure(AnnotatedString(comment), commentStyle, softWrap = false).size.width +
@@ -478,7 +490,8 @@ internal fun HardwareKeyboardCandidateBar(
                     .testTag("hardware-preedit-card")
                     .onGloballyPositioned { reportPreeditBounds(it.boundsInWindow().toAndroidBounds()) }
                     .glassTextHalo(textSurface?.halo)) {
-                    PreeditLabel(displayText, visuals.copy(preeditBackgroundColor = Color.Transparent),
+                    PreeditLabel(displayText, visuals.copy(preeditBackgroundColor = Color.Transparent,
+                        selectedTextColor = selectedTextColor),
                         followTextTail = true)
                 }
             }
@@ -598,6 +611,14 @@ internal fun packHardwareGridRows(
     return rows
 }
 
+/**
+ * 硬件候选网格 / 单行里套外层毛玻璃托底（工具栏提供的 [LocalFrostedTextSurface]）：托底只换普通字色、阴影、注释不透明与控件底色，
+ * 选中字色保留传入的 [CandidateBarVisuals.selectedTextColor]——它已经由绘制端按「突出显示选中词」与首选词字色设置解析好
+ * （见 [candidateTextColorFor]、[withResolvedSelectedText]），二次套外层托底不能把它盖回去。
+ */
+internal fun CandidateBarVisuals.withFrostedSurfaceKeepingSelectedText(surface: FrostedTextSurface?): CandidateBarVisuals =
+    withTextSurface(surface).let { base -> base.copy(selectedTextColor = selectedTextColor) }
+
 /** Expanded candidates grid: adaptive multi-column spans so long sentence candidates never clip, shared by floating & docked bars. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -617,7 +638,7 @@ internal fun HardwareCandidateGrid(
     headerTrailing: (@Composable () -> Unit)? = null,
     onCandidateLongPress: ((Int) -> Unit)? = null,
 ) {
-    val protectedVisuals = visuals.withTextSurface(LocalFrostedTextSurface.current)
+    val protectedVisuals = visuals.withFrostedSurfaceKeepingSelectedText(LocalFrostedTextSurface.current)
     val fontSize = rememberCandidateTextSize().sp
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -627,14 +648,11 @@ internal fun HardwareCandidateGrid(
         val cellPadPx = with(density) { 16.dp.roundToPx() }
         // 皮肤的候选字重覆盖（Cj HardwareKeyboardCandidateBar 575、588–592）；量宽和画字用同一个字重。
         val typo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
-        val selectedWeight = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current
-        fun gridWeight(index: Int): androidx.compose.ui.text.font.FontWeight {
-            val selected = index == highlightIndex
-            return typo.candidateWeightOr(
-                if (selected) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal, selected)
-        }
+        val emphasis = LocalCandidateEmphasis.current
+        fun gridWeight(index: Int): androidx.compose.ui.text.font.FontWeight =
+            candidateWeightFor(typo, index == highlightIndex, emphasis.emphasizeSelected)
         val rows = remember(candidates, showNumberLabels, fontSize, colWidthPx, columns, highlightIndex,
-            typo.candidateTextWeight, selectedWeight) {
+            typo.candidateTextWeight, emphasis.emphasizeSelected) {
             val widths = candidates.mapIndexed { index, word ->
                 val label = candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)
                 measurer.measure(AnnotatedString(label),
@@ -670,6 +688,7 @@ internal fun HardwareCandidateGrid(
                         rowItems.forEach { (index, span) ->
                             val word = candidates[index]
                             val selected = index == highlightIndex
+                            val emphasized = selected && emphasis.emphasizeSelected
                             Box(Modifier.weight(span.toFloat()).heightIn(min = 42.dp).clip(RoundedCornerShape(6.dp))
                                 .background(if (selected) protectedVisuals.accentColor.copy(alpha = .18f) else Color.Transparent)
                                 .then(if (onCandidateLongPress != null) Modifier.secondaryClick { onCandidateLongPress(index) } else Modifier)
@@ -682,7 +701,7 @@ internal fun HardwareCandidateGrid(
                                 contentAlignment = if (span > 1) Alignment.CenterStart else Alignment.Center) {
                                 Text(
                                     ExtHanGlyphs.styled(candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)),
-                                    color = if (selected) protectedVisuals.selectedTextColor else protectedVisuals.textColor,
+                                    color = if (emphasized) protectedVisuals.selectedTextColor else protectedVisuals.textColor,
                                     fontSize = fontSize,
                                     fontWeight = gridWeight(index),
                                     maxLines = 1,
@@ -732,7 +751,8 @@ internal fun HardwareCandidateRow(
     /** 触屏长按或鼠标右键点击某个候选：弹出候选操作菜单。 */
     onCandidateLongPress: ((Int) -> Unit)? = null,
 ) {
-    val protectedVisuals = visuals.withTextSurface(LocalFrostedTextSurface.current)
+    // 外层托底不能把调用方（硬件候选条或 [withResolvedSelectedText]）已解析好的选中字色盖回去。
+    val protectedVisuals = visuals.withFrostedSurfaceKeepingSelectedText(LocalFrostedTextSurface.current)
     val context = LocalContext.current
     val shownWords = candidates.take(MAX_VISIBLE_CANDIDATES)
     val reportShown by rememberUpdatedState(onShown)

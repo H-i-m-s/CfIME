@@ -2332,6 +2332,16 @@ Ctrl（!@# 键）	Ctrl (the !@# key)
 候选字大小	Candidate text size
 突出显示选中词	Emphasize selected candidate
 关闭后只用底色标出选中词	Turn off to highlight with the background only
+首选词字色	Top candidate color
+开启“突出显示选中词”后生效，关闭时只用底色标出	Applies when “Emphasize selected candidate” is on; when off, only the background marks the selection
+自定义（深浅通用）	Custom (same for light and dark)
+自定义（深浅分别）	Custom (separate light and dark)
+按当前主题自动配色	Follows the current theme colors
+深浅通用首选词色	Top candidate color (light and dark)
+浅色首选词色	Top candidate color (light)
+深色首选词色	Top candidate color (dark)
+恢复自动	Back to auto
+当前自动配色	Current auto color
 候选词间距加宽	Wider candidate spacing
 每页候选词数	Candidates per page
 候选栏按钮	Candidate bar buttons

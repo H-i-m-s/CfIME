@@ -494,6 +494,8 @@ private data class CandidateBarInputs(
     val selectHandwriting: (Int) -> Unit,
     val clearHandwriting: () -> Unit,
     val candidateBarBgColor: Color,
+    /** 皮肤调色板显式设的首选词字色（未设是 null），候选栏据此区分皮肤色与算法自动色。 */
+    val candidateSkinSelectedTextColor: Color? = null,
 )
 
 /**
@@ -554,6 +556,7 @@ private fun KeyboardViewScene.KeyboardCandidateBarSlot(
         onStrokeInk = onStrokeInk,
         onHapticFeedback = onHapticFeedback,
         candidateBarBgColor = inputs.candidateBarBgColor,
+        candidateSkinSelectedTextColor = inputs.candidateSkinSelectedTextColor,
     )
 }
 
@@ -625,6 +628,8 @@ private fun KeyboardCandidateBar(
     onHapticFeedback: (() -> Unit)? = null,
     /** 候选栏底色；皮肤调色板设了候选栏底色槽时传入，默认透明（沿用原样）。 */
     candidateBarBgColor: Color = Color.Transparent,
+    /** 皮肤调色板显式设的首选词字色；null 表示皮肤没配，自动模式下按算法配色。 */
+    candidateSkinSelectedTextColor: Color? = null,
 ) {
     com.kingzcheung.xime.perf.PerfProbe.recompose(com.kingzcheung.xime.perf.PerfProbe.RECOMPOSE_CANDIDATE)
     // 接回与原块同名的局部变量：字段与原状态是同一个对象，读写时机与搬之前一致。
@@ -1136,6 +1141,7 @@ private fun KeyboardCandidateBar(
             selectedTextColor = candidateSelectedTextColor,
             isDarkTheme = state.isDarkTheme,
             preeditBackgroundColor = keyBgColor,
+            skinSelectedTextColor = candidateSkinSelectedTextColor,
         ),
         // 回调每帧都重建（里面的状态都会变），交给候选栏的是稳定外壳（见 rememberCandidateBarCallbacks）：
         // 数据没变时实例不变，候选行的子组合不会被拆掉重建。
@@ -2464,6 +2470,8 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
     val neutralUiPalette = com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette(state.isDarkTheme)
     val candidateTextColor = customPalette.candidateTextArgb?.let(::Color) ?: neutralUiPalette.candidateText
     val candidateSelectedTextColor = customPalette.candidateSelectedTextArgb?.let(::Color) ?: neutralUiPalette.selectedText
+    // 皮肤显式设的首选词色单列一份：selectedTextColor 合并了中性默认色，分不出是不是皮肤配的，而「自动」只尊重皮肤显式色。
+    val candidateSkinSelectedTextColor = customPalette.candidateSelectedTextArgb?.let(::Color)
     val candidateBarBgColor = customPalette.candidateBarBgArgb?.let(::Color) ?: Color.Transparent
     val dividerColor = if (state.isDarkTheme) androidx.compose.ui.graphics.Color(0xFF3C4043) else androidx.compose.ui.graphics.Color(0xFFDADCE0)
     val screenW = LocalConfiguration.current.screenWidthDp
@@ -3481,6 +3489,7 @@ private fun KeyboardViewScene.KeyboardViewSceneContent(renderedBottomPaddingDp: 
             selectHandwriting = { index -> selectHandwriting(index) },
             clearHandwriting = { clearHandwriting("cancel_key") },
             candidateBarBgColor = candidateBarBgColor,
+            candidateSkinSelectedTextColor = candidateSkinSelectedTextColor,
         )
         // 表情搜索区：和剪贴板搜索同一个位置——候选栏上方的一块，键盘主体（候选栏、工具栏、主键盘）
         // 整个留在下面。它算在「候选栏上面那一截」里（下面的标记量得到），面板照旧只盖按键。

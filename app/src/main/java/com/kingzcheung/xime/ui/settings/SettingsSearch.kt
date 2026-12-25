@@ -488,6 +488,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         // 外观 › 候选词
         settingsPlaceEntry("候选字大小", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 字号 字体大小 文字大小", anchor = "候选字号"),
         settingsPlaceEntry("突出显示选中词", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "首选词 首选字 候选字 选中 高亮 字重 加粗 太黑 太粗 粗细 浓度"),
+        settingsPlaceEntry("首选词字色", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "首选词 首选字 选中词 颜色 字色 自定义 配色 自动 深浅 浅色 深色"),
         settingsPlaceEntry("候选词间距加宽", candidates, SettingsPlace(SettingsZone.CANDIDATE, "display"), "候选 间距 间隔 太挤 密度 单字 宽松 分隔线 竖线"),
         // 11-09 反馈：有人按「取消候选按钮」「关闭候选按钮」找，记不住「候选栏」在前。
         // 11-24 照效果图改名「显示 ‹ 取消键」「关联想用 ⊗」，原来的名字留作关键词；两个开关各管各的。

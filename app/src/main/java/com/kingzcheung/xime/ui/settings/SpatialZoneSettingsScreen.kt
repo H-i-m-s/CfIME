@@ -1404,6 +1404,7 @@ private fun CandidateDisplayTab(context: Context, tick: Int) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         CandidateWeightSetting()
+        SelectedCandidateColorSetting()
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         var wideSpacing by remember(tick) { mutableStateOf(SettingsPreferences.isWideCandidateSpacing(context)) }
         StudioSwitchRow(

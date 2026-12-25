@@ -737,6 +737,9 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             add("_cyime_selection_bias_off" to !SettingsPreferences.isCandidateSelectionBiasEnabled(service))
             // 表情候选默认开（用户 12-04「表情联想问的人太多了」）：换新键 candidate_emoji_v2，老用户顺手存下的关不再算数。
             add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, true))
+            // 「扩充候选表情」子开关默认开；关掉时走运行时选项 `_cyime_emoji_expanded_off`，让底层切回上游常用表与旧位置规则。
+            // 运行时选项，不写 user.yaml、不换方案、不动正在进行的组合。
+            add("_cyime_emoji_expanded_off" to !prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY, true))
             add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))
             add("cyime_chemical_formulas" to prefs.getBoolean(KeyboardInputPreferences.CHEMICAL_FORMULAS_KEY, false))
             add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, false))

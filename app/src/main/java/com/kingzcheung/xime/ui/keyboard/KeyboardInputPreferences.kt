@@ -551,6 +551,9 @@ data class LanguageOutputPrefs(
     val japaneseDirectKana: Boolean = false,
     /** 假名输入直出时默认输出片假名（默认关）：只读，同上。 */
     val japaneseDirectKanaKatakana: Boolean = false,
+    /** 扩充候选表情（默认开）：收录新表情、国旗和更多口语叫法，本地记住常用表情，见 librime_jni/emoji_limit.h、emoji_pref.h；
+     *  关闭时走 Rime 运行时选项 `_cyime_emoji_expanded_off`，simplifier 回到上游 cyime_emoji.txt 与旧位置规则。 */
+    val candidateEmojiExpanded: Boolean = true,
 )
 
 /**
@@ -656,6 +659,7 @@ data class KeyboardInputPreferences(
     val emailSuffixes: Boolean get() = language.emailSuffixes
     val addressFieldsEnglish: Boolean get() = language.addressFieldsEnglish
     val candidateEmoji: Boolean get() = language.candidateEmoji
+    val candidateEmojiExpanded: Boolean get() = language.candidateEmojiExpanded
     val symbolNames: Boolean get() = language.symbolNames
     val chemicalFormulas: Boolean get() = language.chemicalFormulas
     val greekLetters: Boolean get() = language.greekLetters
@@ -1006,6 +1010,8 @@ data class KeyboardInputPreferences(
          * 只改默认值老用户还是关着；同 email_suffixes 换新键，旧值不再算数。
          */
         const val CANDIDATE_EMOJI_KEY = "candidate_emoji_v2"
+        /** 扩充候选表情子开关（默认开）：运行时选项 `_cyime_emoji_expanded_off`，不写 user.yaml。 */
+        const val CANDIDATE_EMOJI_EXPANDED_KEY = "candidate_emoji_expanded"
         const val SWAP_MODE_KEYS_KEY = "swap_mode_keys"
         /** 打符号名出符号开关；同表情，输入法按键前读它（ImeKeyRouter），写 Rime 选项 cyime_symbol_names。
          *  默认由关改开（11-18）只改读不到时的默认：存过的值（包括 save() 顺手写下的旧默认 false）一律照旧，不把关掉的翻回开。 */
@@ -1089,7 +1095,7 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEYBOARD_HANDWRITING_QUICK_CORNER_KEY, STROKE_INPUT_KEY, PERSONAL_CHINESE_GLIDE_LEARNING_KEY, CHINESE_GLIDE_SENTENCE_RERANK_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
                 *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
-                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
+                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", com.kingzcheung.xime.settings.TapFieldCalibrationPreferences.KEY, T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, CANDIDATE_EMOJI_EXPANDED_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", EMOJI_SIZE_SCALE_KEY, CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 SettingsPreferences.KEY_JAPANESE_DIRECT_KANA, SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA,
                 SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK,
@@ -1426,6 +1432,7 @@ data class KeyboardInputPreferences(
                     emailSuffixes = prefs.getBoolean(EMAIL_SUFFIXES_KEY, true),
                     addressFieldsEnglish = prefs.getBoolean(ADDRESS_FIELDS_ENGLISH_KEY, true),
                     candidateEmoji = prefs.getBoolean(CANDIDATE_EMOJI_KEY, true),
+                    candidateEmojiExpanded = prefs.getBoolean(CANDIDATE_EMOJI_EXPANDED_KEY, true),
                     symbolNames = prefs.getBoolean(SYMBOL_NAMES_KEY, true),
                     chemicalFormulas = prefs.getBoolean(CHEMICAL_FORMULAS_KEY, false),
                     greekLetters = prefs.getBoolean(GREEK_LETTERS_KEY, false),
@@ -1494,6 +1501,7 @@ data class KeyboardInputPreferences(
             .putBoolean(EMAIL_SUFFIXES_KEY, emailSuffixes)
             .putBoolean(ADDRESS_FIELDS_ENGLISH_KEY, addressFieldsEnglish)
             .putBoolean(CANDIDATE_EMOJI_KEY, candidateEmoji)
+            .putBoolean(CANDIDATE_EMOJI_EXPANDED_KEY, candidateEmojiExpanded)
             .putBoolean(SYMBOL_NAMES_KEY, symbolNames)
             .putBoolean(CHEMICAL_FORMULAS_KEY, chemicalFormulas)
             .putBoolean(GREEK_LETTERS_KEY, greekLetters)

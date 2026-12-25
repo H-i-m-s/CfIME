@@ -17,6 +17,7 @@ internal object PortablePreferences {
         "AddressEnglish" to Flag(Keyboard.ADDRESS_FIELDS_ENGLISH_KEY, true),
         "SymbolNames" to Flag(Keyboard.SYMBOL_NAMES_KEY, true),
         "CandidateEmoji" to Flag(Keyboard.CANDIDATE_EMOJI_KEY, true),
+        "CandidateEmojiExpanded" to Flag(Keyboard.CANDIDATE_EMOJI_EXPANDED_KEY, true),
         "GreekLetters" to Flag(Keyboard.GREEK_LETTERS_KEY, false),
         "DatetimeCandidates" to Flag(Keyboard.DATETIME_CANDIDATES_KEY, false),
         "SpaceCommitPrediction" to Flag("space_commit_association", false),

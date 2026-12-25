@@ -107,6 +107,8 @@ object ModelIndexLoader {
         val archiveUrl = (versionNode["archive"] as? YamlMap)
             ?.let { (it["url"] as? YamlScalar)?.content }
         val archiveMirrors = strings((versionNode["archive"] as? YamlMap)?.get("mirrors"))
+        // 并列可选变体（如完整档的 dr5pro / r6pro）：不构成新旧关系，同档并存，不互删。
+        val parallel = (versionNode["parallel"] as? YamlScalar)?.content?.equals("true", ignoreCase = true) == true
 
         return ModelVersion(
             version = version,
@@ -117,6 +119,7 @@ object ModelIndexLoader {
             size = size,
             sha256 = sha256,
             archiveMirrors = archiveMirrors,
+            parallel = parallel,
         )
     }
 

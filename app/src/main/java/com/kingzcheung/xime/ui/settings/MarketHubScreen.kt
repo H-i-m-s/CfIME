@@ -598,7 +598,16 @@ private fun ModelsMarketTab(
                                 versions = item.model.downloadableVersions.map { it.version },
                                 selectedVersion = uiState.selectedVersions[item.model.id]
                                     ?: shownModelVersion(item),
-                                onSelectVersion = { viewModel.selectVersion(item.model.id, it) },
+                                onSelectVersion = { version ->
+                                    if (item.model.id in CandidateModelCatalog.NGRAM_TIERS &&
+                                        version in item.storedVersions) {
+                                        // 已下载过的子版本：本地切换生效，不重新下载也不删另一版。
+                                        viewModel.activateNgramVersion(item.model.id, version)
+                                    } else {
+                                        // 未下载的版本只记为待下载目标；非整句模型照旧只改选中。
+                                        viewModel.selectVersion(item.model.id, version)
+                                    }
+                                },
                                 onCardClick = { onNavigateToDetail(item.model.id) },
                                 trailing = {
                                     ModelTrailingButton(
@@ -678,26 +687,19 @@ private fun ModelTrailingButton(
         // 整句档三档共用一套运行文件，同一时间只有一档生效：原位只放「使用中 / 下载 / 删除」。
         // 删除条件由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），组合期不读盘。
         item.model.id in CandidateModelCatalog.NGRAM_TIERS -> {
+            val activeVersion = item.activeVersion ?: item.storedVersion
+            // 下拉里选中的版本是否已下载在仓库里（或就是当前生效的内置档）。
+            val selectedIsStored = selectedVersion in item.storedVersions ||
+                (item.ngramActive && selectedVersion == activeVersion)
             when {
+                // 下拉选了未下载的子版本：只给下载（下到独立子版本目录，并存不删其他版），不给删除。
+                !selectedIsStored -> NgramDownloadButton(enabled = !otherVersionDownloading, onDownload = onDownload)
                 item.ngramActive -> Text(
                     "使用中",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                !item.isDownloaded -> Button(
-                    onClick = onDownload,
-                    enabled = !otherVersionDownloading,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("下载")
-                }
+                !item.isDownloaded -> NgramDownloadButton(enabled = !otherVersionDownloading, onDownload = onDownload)
                 // 轻量版只剩这一档时不给删（生效档已在上面显示「使用中」）。
                 item.ngramDeleteBlocked -> Text(
                     "须留一档",
@@ -773,6 +775,24 @@ private fun ModelTrailingButton(
 }
 
 /* ------------------------- 通用商店卡片 & 组件 ------------------------- */
+
+@Composable
+private fun NgramDownloadButton(enabled: Boolean, onDownload: () -> Unit) {
+    Button(
+        onClick = onDownload,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("下载")
+    }
+}
 
 /**
  * 商店式卡片（M3）：surfaceContainerLow 分层 + 大圆角；图标块用容器色；
@@ -1445,7 +1465,9 @@ private fun ModelDetailBody(
     val selectedVersion = uiState.selectedVersions[model.id] ?: shownModelVersion(item)
     val selectedVersionObj = model.downloadableVersions.firstOrNull { it.version == selectedVersion }
     var confirmDelete by remember { mutableStateOf(false) }
-    if (confirmDelete && item.isDownloaded) ModelDeleteDialog(
+    // 整句档：按版本卡单独删除某一个子版本（正在生效的卡不提供删除）。
+    var pendingDeleteVersion by remember { mutableStateOf<String?>(null) }
+    if (confirmDelete && item.isDownloaded && model.id !in CandidateModelCatalog.NGRAM_TIERS) ModelDeleteDialog(
         item = item,
         onConfirm = {
             confirmDelete = false
@@ -1453,6 +1475,17 @@ private fun ModelDetailBody(
         },
         onDismiss = { confirmDelete = false },
     )
+    pendingDeleteVersion?.let { version ->
+        ModelDeleteDialog(
+            item = item,
+            bodyOverride = ngramVersionDeleteBody(version),
+            onConfirm = {
+                pendingDeleteVersion = null
+                viewModel.deleteNgramVersion(model.id, version)
+            },
+            onDismiss = { pendingDeleteVersion = null },
+        )
+    }
     uiState.pendingReplace?.takeIf { it.modelId == model.id }?.let { pending ->
         ModelReplaceUnknownDialog(pending, onConfirm = viewModel::confirmReplace, onDismiss = viewModel::dismissReplace)
     }
@@ -1542,27 +1575,11 @@ private fun ModelDetailBody(
             }
         }
 
-        // 详情页删除区：整句档按“是否生效 / 轻量兜底”决定，其他模型照旧（11-03 截图：装好的模型这里也能删）。
-        // 是否被轻量保底拦住由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），LazyListScope 里不读盘。
-        if (item.isDownloaded && item.downloadState !is ModelDownloadState.Downloading) {
-            if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
-                // 正在生效的那一档：不渲染删除区（同套运行文件正在用，要先在版本历史里切到别的档）。
-                if (!item.ngramActive) {
-                    if (item.ngramDeleteBlocked) item {
-                        Text(
-                            "至少保留一档整句模型。可以再下载别的档，下载后这一档就能删除了。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("model-detail-keep"),
-                        )
-                    } else item {
-                        OutlinedButton(
-                            modifier = Modifier.testTag("model-detail-delete"),
-                            onClick = { confirmDelete = true },
-                        ) { Text("删除") }
-                    }
-                }
-            } else item {
+        // 详情页删除区：整句档的删除收进各版本卡右侧原位（只删指定未生效子版本，不误删并存的其他版本）；
+        // 其他模型照旧（11-03 截图：装好的模型这里也能删）。
+        if (item.isDownloaded && item.downloadState !is ModelDownloadState.Downloading &&
+            model.id !in CandidateModelCatalog.NGRAM_TIERS) {
+            item {
                 OutlinedButton(
                     modifier = Modifier.testTag("model-detail-delete"),
                     onClick = { confirmDelete = true },
@@ -1607,32 +1624,40 @@ private fun ModelDetailBody(
                 )
             }
         } else if (model.id in CandidateModelCatalog.NGRAM_TIERS) {
-            // 整句档：只有仓库里实际下载的那一版高亮带勾；点已下载版立刻切为生效档，点未下载版只提示不改选中。
+            // 整句档：只有正在生效的那一版高亮带勾；已下载未生效的不高亮不带勾，右侧给「删除」单独删掉；
+            // 未下载的给下载。点已下载未生效的卡本地切换生效（不下载、不删另一版）；点未下载的卡只提示。
             items(model.downloadableVersions, key = { it.version }) { v ->
-                val isStored = item.storedVersion != null && v.version == item.storedVersion
+                val state = ngramVersionCardState(item, v.version)
                 ModelVersionCard(
                     version = v,
-                    selected = isStored,
+                    selected = state == NgramVersionCardState.ACTIVE,
                     onClick = {
-                        if (isStored) {
-                            if (!item.ngramActive) viewModel.activateNgramTier(model.id)
-                        } else {
-                            viewModel.notifyMessage("该版本尚未下载，请点右侧下载")
+                        when (state) {
+                            NgramVersionCardState.ACTIVE -> viewModel.selectVersion(model.id, v.version)
+                            NgramVersionCardState.DOWNLOADED -> viewModel.activateNgramVersion(model.id, v.version)
+                            NgramVersionCardState.NOT_DOWNLOADED ->
+                                viewModel.notifyMessage("该版本尚未下载，请点右侧下载")
                         }
                     },
                     trailing = {
-                        when {
-                            item.ngramActive && item.storedVersion == v.version -> Text(
+                        when (state) {
+                            NgramVersionCardState.ACTIVE -> Text(
                                 "使用中",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            item.storedVersion == v.version -> Text(
-                                "已下载",
+                            NgramVersionCardState.DOWNLOADED && item.ngramDeleteBlocked -> Text(
+                                "须留一档",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                             )
-                            else -> ModelVersionDownloadButton(
+                            NgramVersionCardState.DOWNLOADED -> TextButton(
+                                onClick = { pendingDeleteVersion = v.version },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text("删除", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            NgramVersionCardState.NOT_DOWNLOADED -> ModelVersionDownloadButton(
                                 item = item,
                                 version = v,
                                 onDownload = { viewModel.downloadModel(model.id, v) },
@@ -2028,6 +2053,15 @@ internal fun retiredPluginNote(id: String): String = when (id.substringAfterLast
     "typing_stats" -> "已内置：打字统计，可以卸载"
     "kaomoji" -> "已内置：颜文字键盘，可以卸载"
     else -> "已不再提供，可以卸载"
+}
+
+/** 整句档详情页版本卡三态：只有正在生效的那一版高亮带勾，已下载未生效的不高亮不带勾。 */
+internal enum class NgramVersionCardState { ACTIVE, DOWNLOADED, NOT_DOWNLOADED }
+
+internal fun ngramVersionCardState(item: ModelItemState, version: String): NgramVersionCardState = when {
+    item.ngramActive && (item.activeVersion ?: item.storedVersion) == version -> NgramVersionCardState.ACTIVE
+    version in item.storedVersions -> NgramVersionCardState.DOWNLOADED
+    else -> NgramVersionCardState.NOT_DOWNLOADED
 }
 
 /**

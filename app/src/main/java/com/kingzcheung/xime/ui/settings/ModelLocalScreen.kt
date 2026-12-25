@@ -232,12 +232,17 @@ internal fun ModelReplaceUnknownDialog(
     )
 }
 
-/** 删除模型的确认框：模型管理页、模型商店列表和模型详情页共用。 */
+/** 删除整句档某个子版本的确认框正文：只删这一版，其他已下载版本与正在使用的版本不动。 */
+internal fun ngramVersionDeleteBody(version: String): String =
+    "确定删除子版本 $version？只删除这一版的本地文件，其他已下载版本与正在使用的版本不动。"
+
+/** 删除模型的确认框：模型管理页、模型商店列表和模型详情页共用。[bodyOverride] 用于替换整档删除说明（如只删某个子版本）。 */
 @Composable
 internal fun ModelDeleteDialog(
     item: ModelItemState,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    bodyOverride: String? = null,
 ) {
     val context = LocalContext.current
     val note = remember(item.model.id) {
@@ -247,8 +252,8 @@ internal fun ModelDeleteDialog(
         onDismissRequest = onDismiss,
         title = { Text("删除模型") },
         text = {
-            Text("删除「${item.model.name}」？删除后不能恢复。" +
-                (if (note.isNotEmpty()) "\n$note" else ""))
+            Text(bodyOverride ?: ("删除「${item.model.name}」？删除后不能恢复。" +
+                (if (note.isNotEmpty()) "\n$note" else "")))
         },
         confirmButton = {
             TextButton(modifier = Modifier.testTag("model-delete-confirm"), onClick = onConfirm) {
@@ -275,10 +280,10 @@ internal fun modelDeleteNote(context: android.content.Context, modelId: String):
     return "${name}还开着，打${name}时会重新下载。"
 }
 
-/** 整句模型的删除说明：只删这一档的仓库文件，其他档和正在生效的那档不受影响；生效档不给删，要先切到别的档。 */
+/** 整句模型的删除说明（列表删整档）：删这一档已下载的全部版本，其他档和正在生效的那档不动；生效档不给删。 */
 internal fun ngramDeleteNote(modelId: String): String? =
     if (modelId in CandidateModelCatalog.NGRAM_TIERS)
-        "只删除这一档已下载的文件，其他整句档和正在使用的那一档不动；正在使用的那一档不提供删除，要换请先在版本历史里切到别的档。"
+        "只删除这一档已下载的全部文件和版本，其他整句档和正在使用的那一档不动；正在使用的那一档不提供删除，要换请先在版本历史里切到别的档。"
     else null
 
 /** 下载线路：网络慢或无法访问时换线路。 */
@@ -370,7 +375,12 @@ private fun ModelLocalRow(
     // 是否被轻量保底拦住由 ViewModel 在 IO 线程算好（item.ngramDeleteBlocked），组合期不读盘。
     val deleteBlocked = ngramTier && item.ngramDeleteBlocked
     val detail = buildString {
-        item.installedVersion?.let { append("版本 $it") }
+        if (ngramTier && item.storedVersions.size > 1) {
+            // 整句档并存多个子版本（如完整档的 dr5pro / r6pro）：并列出已下载版本，不撑成多行。
+            append("已下载 ${item.storedVersions.joinToString("、")}")
+        } else {
+            item.installedVersion?.let { append("版本 $it") }
+        }
         if (item.diskSize > 0) {
             if (isNotEmpty()) append(" · ")
             append(modelFormatSize(item.diskSize))

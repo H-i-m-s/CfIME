@@ -2486,7 +2486,7 @@ private fun LayoutAndSymbolsExtras(context: Context, tick: Int) {
         var digitSmartPunctuation by remember(tick) { mutableStateOf(SettingsPreferences.isDigitSmartPunctuationEnabled(context)) }
         StudioSwitchRow(
             title = "数字后标点自动半角",
-            subtitle = "数字后输入「。」「，」「：」（日语「、」）先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角",
+            subtitle = "数字后句号先上半角「.」，紧接着再点一次变「。」；逗号、冒号（日语含顿号）后续非数字再转全角；关闭则原样上屏全角，退格一次可转半角",
             checked = digitSmartPunctuation,
         ) {
             digitSmartPunctuation = it

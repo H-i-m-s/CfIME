@@ -9,7 +9,7 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 /**
- * 数字后的句号、逗号、冒号（11-25 他：小数点、千分位、12:30 要半角，句子里数字后面接的标点要全角，不用删了重打）。
+ * 数字后的句号（小数点保持半角）、逗号、冒号（11-25 他：小数点、千分位、12:30 要半角，句子里数字后面接的逗号冒号要全角，不用删了重打）。
  * 这里按「输入法上屏前先问一下 [DigitSeparatorGuess]」的顺序模拟一个输入框。
  */
 class DigitSeparatorGuessTest {
@@ -76,6 +76,7 @@ class DigitSeparatorGuessTest {
     }
 
     @Test fun aChineseWordAfterTurnsItIntoChinesePunctuation() {
+        // 光标前不是数字：「。」照常直接上全角。
         val f = Field("共3个")
         f.punct("。")
         assertEquals("共3个。", f.text)
@@ -84,8 +85,8 @@ class DigitSeparatorGuessTest {
         assertEquals("我有3，你有", g.text)
         // 已经在文字里的数字（不是刚打的）也一样。
         val h = Field("第2条在这里写着5")
-        h.punct("。"); h.type("下")
-        assertEquals("第2条在这里写着5。下", h.text)
+        h.punct("，"); h.type("下")
+        assertEquals("第2条在这里写着5，下", h.text)
         // 冒号同样：接着打汉字转回全角「：」，同一个键再点也只改不加（#1027）。
         val i = Field("会议在8")
         i.punct("："); i.type("点")
@@ -104,30 +105,36 @@ class DigitSeparatorGuessTest {
         val g = Field("5")
         g.punct("。"); g.punct("。")
         assertEquals("同一个键再点只改不加", "5。", g.text)
+        // 句号之后打空格：小数点保持半角，空格照常上屏。
         val h = Field("5")
         h.punct("。"); h.type(" ")
-        assertEquals("5。 ", h.text)
+        assertEquals("5. ", h.text)
     }
 
     @Test fun backspaceRightAfterTheChangeUndoesIt() {
+        // 逗号：跟上空格时改成全角，紧接着退格改回半角连同空格一起退掉。
         val f = Field("5")
-        f.punct("。"); f.type(" ")
+        f.punct("，"); f.type(" ")
+        assertEquals("5， ", f.text)
         assertTrue(guess.undoOnDelete(f.ic, now))
-        assertEquals("5.", f.text)
+        assertEquals("5,", f.text)
         // 撤销过就留着半角，后面打汉字不再改。
         f.type("版")
-        assertEquals("5.版", f.text)
+        assertEquals("5,版", f.text)
+        // 句号再点一次改成全角后紧接着退格改回半角（小数点）。
         val g = Field("5")
         g.punct("。"); g.punct("。")
+        assertEquals("5。", g.text)
         assertTrue(guess.undoOnDelete(g.ic, now))
         assertEquals("5.", g.text)
-        // 改成全角是被汉字带出来的：退格照常删汉字。
+        // 改成全角是被汉字带出来的（逗号）：退格照常删汉字。
         val h = Field("5")
-        h.punct("。"); h.type("好")
+        h.punct("，"); h.type("好")
+        assertEquals("5，好", h.text)
         assertFalse(guess.undoOnDelete(h.ic, now))
         // 过了一会儿、或中间又打了别的：退格照常。
         val k = Field("5")
-        k.punct("。"); k.type(" ")
+        k.punct("，"); k.type(" ")
         assertFalse(guess.undoOnDelete(k.ic, now + DigitSeparatorGuess.UNDO_WINDOW_MS + 1))
     }
 
@@ -143,11 +150,37 @@ class DigitSeparatorGuessTest {
         assertEquals("好。吗", g.text)
     }
 
-    @Test fun enterSendsChinesePunctuation() {
+    @Test fun enterKeepsDecimalPointHalfWidth() {
+        // 回车发送前：小数点不改，也不记退格撤销。
         val f = Field("价格是5")
         f.punct("。")
+        assertEquals("价格是5.", f.text)
         guess.beforeEnter(f.ic, newline = false, now = now)
-        assertEquals("价格是5。", f.text)
+        assertEquals("价格是5.", f.text)
+        assertFalse(guess.undoOnDelete(f.ic, now))
+
+        // 回车换行前同样只清掉待定状态，保持半角，换行照常上屏。
+        val g = Field("4")
+        g.punct("。")
+        guess.beforeEnter(g.ic, newline = true, now = now)
+        g.text += "\n"
+        assertEquals("4.\n", g.text)
+        assertFalse(guess.undoOnDelete(g.ic, now))
+    }
+
+    @Test fun enterStillConvertsCommaAndColonToFullWidth() {
+        val comma = Field("价格是5")
+        comma.punct("，")
+        guess.beforeEnter(comma.ic, newline = false, now = now)
+        assertEquals("价格是5，", comma.text)
+
+        val colon = Field("会议在8")
+        colon.punct("：")
+        guess.beforeEnter(colon.ic, newline = true, now = now)
+        colon.text += "\n"
+        assertEquals("会议在8：\n", colon.text)
+        assertTrue(guess.undoOnDelete(colon.ic, now))
+        assertEquals("会议在8:", colon.text)
     }
 
     @Test fun japaneseIdeographicCommaAndPeriodWorkAfterDigits() {
@@ -165,6 +198,10 @@ class DigitSeparatorGuessTest {
         val prose = Field("3")
         prose.jpPunct("、"); prose.type("日本")
         assertEquals("3、日本", prose.text)
+
+        val periodProse = Field("3")
+        periodProse.jpPunct("。"); periodProse.type("日本")
+        assertEquals("小数点同样保持半角", "3.日本", periodProse.text)
 
         val sameKey = Field("5")
         sameKey.jpPunct("、"); sameKey.jpPunct("、")
@@ -229,11 +266,83 @@ class DigitSeparatorGuessTest {
 
     @Test fun newlineUndoIsBoundToThePositionAfterTheNewline() {
         val f = Field("4")
-        f.punct("。")
+        f.punct("，")
         guess.beforeEnter(f.ic, newline = true, now)
         f.text += "\n"
         assertTrue(guess.undoOnDelete(f.ic, now))
-        assertEquals("4.", f.text)
+        assertEquals("4,", f.text)
+    }
+
+    @Test fun decimalPointStaysHalfWidthAfterSpaceChineseEnglishSymbolsAndDigits() {
+        val space = Field("5")
+        space.punct("。"); space.type(" ")
+        assertEquals("5. ", space.text)
+
+        val chinese = Field("第2条在这里写着5")
+        chinese.punct("。"); chinese.type("下")
+        assertEquals("第2条在这里写着5.下", chinese.text)
+
+        // 切到英文键盘打英文，小数点不变。
+        val english = Field("3")
+        english.punct("。"); english.type("Abc")
+        assertEquals("3.Abc", english.text)
+
+        val symbol = Field("5")
+        symbol.punct("。"); symbol.type("“")
+        assertEquals("5.“", symbol.text)
+
+        val digit = Field("1")
+        digit.punct("。"); digit.type("2")
+        assertEquals("1.2", digit.text)
+
+        // 全角数字沿用现有判定。
+        val wide = Field("３")
+        wide.punct("。"); wide.type("２")
+        assertEquals("３.２", wide.text)
+    }
+
+    @Test fun hardwarePeriodAfterDigitStaysHalfWidth() {
+        // 实体键盘数字后的半角 . 同样只待定半角，后续上屏英文不改回全角，同键再点才变「。」。
+        val f = Field("3")
+        f.type(".")
+        guess.arm('.')
+        f.type("Abc")
+        assertEquals("3.Abc", f.text)
+
+        val g = Field("5")
+        g.type(".")
+        guess.arm('.')
+        g.type("。")
+        assertEquals("5。", g.text)
+    }
+
+    @Test fun tappingPeriodAgainRightAfterDecimalPointTurnsItChinese() {
+        val f = Field("1")
+        f.punct("。")
+        assertEquals("1.", f.text)
+        f.punct("。")
+        assertEquals("只有一个标点", "1。", f.text)
+        assertTrue(guess.undoOnDelete(f.ic, now))
+        assertEquals("1.", f.text)
+    }
+
+    @Test fun periodStaysHalfWidthAfterOtherKeysAreCommitted() {
+        // 先上屏了空格：待定清掉，后面再点句号只是另一个标点，不回头改小数点。
+        val space = Field("5")
+        space.punct("。"); space.type(" ")
+        space.type("。")
+        assertEquals("5. 。", space.text)
+
+        val letter = Field("1")
+        letter.punct("。"); letter.type("a"); letter.type("。")
+        assertEquals("1.a。", letter.text)
+
+        // 待定还在、但光标前不是严格的「数字 + .」：不改，照常上屏。
+        val moved = Field("5")
+        moved.punct("。")
+        moved.text = "5.x"
+        moved.type("。")
+        assertEquals("5.x。", moved.text)
     }
 
     @Test fun disabledSmartPunctuationCommitsFullWidthDirectlyAndSingleBackspaceTurnsHalfWidth() {

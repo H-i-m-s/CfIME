@@ -1,0 +1,32 @@
+# 符号口语别名：只进 Lua 短触发层（app/data/cyime_symbol_short.lua → cyime_symbol_short_triggers.lua），
+# 不进 OpenCC 的 cyime_symbols.txt，所以不会把符号补到第 2 个候选位；统一由短触发层放到第 3 位
+# （顶条只出首选写法，其余写法进展开页）。开关与「打符号名出符号」同一个 cyime_symbol_names，关着时整套不生效。
+#
+# 格式（UTF-8、LF、TAB 分列）：叫法<TAB>符号1 [符号2 [符号3]] [<TAB>额外触发键,逗号分隔]
+# - 符号只收 BMP 纯符号（每个码点 < 0x10000），每行 1–3 个、去重、不含空白，第一个是首选。
+# - 所有叫法都自动生成全拼触发键（单音节也收，如 男 → nan）；两个音节及以上的叫法再生成首字母简拼键，
+#   但首字母简拼和额外触发键若已是正式名已有的触发键就跳过（不抢老用户的缩写键，如 ch/dc/xx/zb/dg）；
+#   全拼键不受此限，可与老键同名共享。
+# - 单字叫法只收高意图白名单（如 男、女、勾），不收「心」「火」这类太泛的字，免得日常打字被符号占位。
+# - 第 3 列可选：额外触发键，按英文逗号分隔，每个至少两个小写字母（如 女 的 nu）；撞正式名已有的键也跳过。
+# - 叫法不得与 opencc/cyime_symbols.txt 的正式符号名重复，本表内也不得重复。
+#
+# 重新生成触发键表（在 Agent 环境；分支工作树里跑时用 --weights-dir 指向主仓库权重目录，主仓库里跑可省略）：
+#   E:\Conda\envs_dirs\Agent\python.exe tools/symbols/build_symbol_short_triggers.py --weights-dir E:\CfIME\app\build\generated\chinese-assets\rime_ice
+男	♂
+女	♀	nu
+男女	♂ ♀
+爱心	♥ ♡
+桃心	♥
+红心	♥
+星星	★ ☆
+勾	✓
+打勾	✓ √
+打叉	✗ ×
+错号	✗
+温度	℃
+华氏温度	℉
+性别男	♂
+性别女	♀
+无穷	∞
+正比	∝

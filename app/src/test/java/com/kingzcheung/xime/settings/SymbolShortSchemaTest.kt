@@ -95,6 +95,32 @@ class SymbolShortSchemaTest {
         assertTrue(rows.keys.all { it.length >= 2 })
     }
 
+    @Test fun aliasesReachTheTriggerTableWithWholePinyinFirst() {
+        val rows = triggers.readLines(Charsets.UTF_8).filter { it.startsWith("  [\"") }.associate { line ->
+            val key = Regex("^  \\[\"([a-z]+)\"\\] = \\{ (.*) \\},$").find(line)?.groupValues?.get(1)
+                ?: error("触发键行格式不对: $line")
+            key to line.substringAfter(" = ")
+        }
+        // 单字口语别名也走全拼（男→nan、女→nv），女另有额外键 nu；顶条取第 3 位由过滤器负责。
+        assertEquals("{ { \"男\", \"♂\" } },", rows.getValue("nan"))
+        assertEquals("{ { \"女\", \"♀\" } },", rows.getValue("nv"))
+        assertEquals("{ { \"女\", \"♀\" } },", rows.getValue("nu"))
+        // 双音节别名全拼与首字母简拼都在，第一个写法与其余写法原样进表。
+        assertEquals("{ { \"爱心\", \"♥\", \"♡\" } },", rows.getValue("aixin"))
+        assertTrue(rows.getValue("ax").contains("{ \"爱心\", \"♥\", \"♡\" }"))
+        assertEquals("{ { \"温度\", \"℃\" } },", rows.getValue("wendu"))
+        // 没有任何单字母键。
+        assertTrue(rows.keys.all { it.length >= 2 })
+    }
+
+    @Test fun filterBuffersCandidatesForNineKeyAndDoublePinyinLookups() {
+        val text = lua.readText()
+        assertTrue(text.contains("local LOOKUP_BUFFER = 8"))
+        assertTrue(text.contains("local function process(cand)"))
+        assertTrue(text.contains("require(\"cyime_symbol_short_triggers\")"))
+        assertTrue(text.contains("local OPTION = \"cyime_symbol_names\""))
+    }
+
     @Test fun filterLooksUpTheExactKeyAndKeepsItsTypesApart() {
         val text = lua.readText()
         assertTrue(text.contains("require(\"cyime_symbol_short_triggers\")"))

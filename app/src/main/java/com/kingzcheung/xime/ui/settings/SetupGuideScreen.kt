@@ -807,7 +807,8 @@ internal fun SetupMoreContent(
 @Composable
 private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAnswers: (SetupMoreChoices) -> Unit) {
     // 用户 11-12：滑行、角标滑动还是长按、上下滑方向、候选栏取消按钮问的人最多，放最前面。
-    // 滑行先问：开了滑行的键盘滑动用来滑词、角标改长按；所有键盘的上下滑都给了别的功能时下面那题不问（SetupMore.cornerKeyboards）。
+    // 滑行先问：26 键滑行时角标照样按角标方式出（滑动类快速上下滑出、长按类长按出）；只有所有开着「输入角标」的键盘都把上下滑
+    // 给了九键滑行、九键拂动，或关掉「快速上下滑动出角标」时的键上手写，下面那题才不问（SetupMore.cornerKeyboards）。
     // 问哪几题由 SetupMore.shown 定（12-13：选了不生效的题不问，门禁测试 SetupGuideEffectGateTest 按同一张表查）。
     val shown = SetupMore.shown(facts, answers)
     if (MoreQuestion.GLIDE !in shown) {
@@ -821,8 +822,8 @@ private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAn
             com.kingzcheung.xime.model.GlideChoice.CHINESE -> "中文全拼、双拼 26 键划一个词的拼音"
             com.kingzcheung.xime.model.GlideChoice.BOTH -> "英文划出整词，中文全拼、双拼 26 键划一个词的拼音"
             // 上游 1.16.8 的文案把这四种选法改写成「逐键输入 / 在英文 26 键上连续滑过字母输入单词 …」，
-            // 结尾说的是「角标改成长按输入」；我们这边 26 键滑行还留着单列竖向快速拂动出角标，所以按我们的说法。
-        } + if (choice != com.kingzcheung.xime.model.GlideChoice.OFF) "；单列竖向快速拂动仍能上下滑出角标" else "")
+            // 结尾说的是「角标改成长按输入」；我们这边 26 键滑行时角标仍按角标方式出：选滑动类时单键快速上下滑仍出角标。
+        } + if (choice != com.kingzcheung.xime.model.GlideChoice.OFF) "；角标选「滑动输入」或「滑动＋气泡」时，单键快速上下滑仍能出角标" else "")
     }, answers.glide, "setup-more-glide") { onAnswers(answers.copy(glide = it)) }
 
     val upper = if (answers.reverseSwipe) "上滑" else "下滑"
@@ -833,7 +834,7 @@ private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAn
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (MoreQuestion.CORNER !in shown) {
         GuideHeading("按键角标的符号和数字")
-        Text("开着「输入角标」的键盘上下滑都给了滑行、九键拂动，或关掉「快速上下滑动出角标」时的键上手写，角标临时只长按输入。关掉滑行、九键拂动或打开「快速上下滑动出角标」后自动回到你选的方式。",
+        Text("开着「输入角标」的键盘上下滑都给了九键滑行、九键拂动，或关掉「快速上下滑动出角标」时的键上手写，角标临时只长按输入。关掉九键滑行、九键拂动或打开「快速上下滑动出角标」后自动回到你选的方式。",
             Modifier.testTag("setup-more-corner-long-press"),
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else GuideQuestion("角标输入方式", com.kingzcheung.xime.ui.keyboard.CornerInputChoice.entries.map { choice ->

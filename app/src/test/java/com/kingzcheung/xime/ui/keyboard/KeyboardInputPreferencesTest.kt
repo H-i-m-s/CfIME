@@ -127,15 +127,15 @@ class KeyboardInputPreferencesTest {
         val chinese = KeyboardInputPreferences.read(context)
         assertEquals(true, chinese.chineseGlideTyping)
         assertEquals(true, chinese.glideTyping)
-        // 中文滑行只是中文字母键盘「键上手势」开了滑行（输入角标留着，上下滑被占时临时只长按）；英文键盘照旧（英文滑行），
+        // 中文滑行只是中文字母键盘「键上手势」开了滑行（输入角标留着，角标选滑动类时与滑行共存）；英文键盘照旧（英文滑行），
         // 合并键、九键不受影响，没有锁。
         assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), chinese.keySlides.chineseLetters)
         assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), chinese.keySlides.otherLetters)
         assertEquals(setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), chinese.keySlides.merged)
         assertEquals(setOf(KeySlide.CORNER), chinese.keySlides.t9)
-        // 存着的角标方式不改；只有中文字母键盘（上下滑给了滑行）临时只长按。
+        // 存着的角标方式不改；26 键滑行和滑动类角标共存，照存的「滑动输入」出，九键照旧。
         assertEquals(CornerModes.all(CornerMode.SWIPE), chinese.cornerModes)
-        assertEquals(CornerMode.LONG_ONLY, chinese.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.SWIPE, chinese.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
         assertEquals(CornerMode.SWIPE, chinese.effectiveCornerMode(SlideKeyboard.T9))
     }
 
@@ -878,7 +878,7 @@ class KeyboardInputPreferencesTest {
         assertEquals(300L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f)).glideHoldMs)
         assertEquals(150L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.15f)).glideHoldMs)
         assertEquals(300L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolInputMode = SymbolInputMode.LONG_PRESS, symbolLongPressSeconds = 0.8f)).glideHoldMs)
-        // 开着 26 键滑行时角标被锁成长按输入，同样跟着时长走，取滑行原上限 300 和角标时长的较短者。
+        // 开着 26 键滑行时也一样：滑行按住上限取滑行原上限 300 和角标长按时长的较短者（角标选长按类时滑行接管上下滑）。
         assertEquals(150L, KeyboardInputPreferences(gesture = InputGesturePrefs(symbolLongPressSeconds = 0.15f), glide = GlidePrefs(glideTyping = true)).glideHoldMs)
     }
 

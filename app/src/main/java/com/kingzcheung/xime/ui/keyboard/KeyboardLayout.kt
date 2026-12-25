@@ -980,7 +980,8 @@ fun KeyboardLayout(
         LocalCustomAccent provides KeyboardThemes.getPrimaryColor(uiState.themeId, uiState.isDarkTheme),
         LocalShiftSlideTargets provides shiftSlideTargets,
         LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
-        // 滑行开着：字母键的拖动全交给滑行，竖直推也不归上下滑（角标走长按菜单）。
+        // 滑行开着：字母键的拖动交给滑行；角标方式是长按类时竖直推也归滑行（角标走长按菜单），
+        // 滑动类（滑动输入、滑动＋气泡）时上下滑仍归角标（快速拂动出角标，见 keySwipeRoute）。
         // 手写只在关掉「快速上下滑动出角标」时才占上下滑（上游规则）；默认开着时手写不占，字母键自身的上下滑原封不动。
         LocalLetterGlide provides (glideEnabled || handwritingOccupiesSwipe || LocalPenWritesOnKeyboard.current),
         LocalLetterDragClaimKeys provides (if (handwritingOccupiesSwipe || LocalPenWritesOnKeyboard.current)

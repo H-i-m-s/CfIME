@@ -960,9 +960,11 @@ fun SwipeableKeyButton(
     // 20dp 起），键自己不用知道在不在打拼音——上下滑照旧给角标，长按另外弹出上下两个角标，打拼音时也出得了符号。
     // 不读 LocalStrokeAssistSlideActive：它跟着「在不在组词」变，读了每个词首、每次上屏整排字母键重组（12-15 平板 20261622，
     // KeysStayPutWhenComposingStartsTest 每种组合都过）。
-    // 这个键盘的键上滑动给了别的功能（笔画筛选、关掉「快速上下滑动出角标」时的键盘手写、移动光标、关…，见 KeySlides）：打字键的角标一律改为长按弹出，
-    // 空闲和打拼音时一样，不再「空闲出角标、打字时筛笔画」（他 12-13）。设置页的图用同一个函数算（KeyGesturePlan.kt）。
-    val route = keySwipeRoute(letterGlideOwnsDrag, t9GlideOwnsDrag, flick != null, strokeOn,
+    // 这个键盘的键上滑动给了别的功能（笔画筛选、关掉「快速上下滑动出角标」时的键盘手写、移动光标、关…，见 KeySlides）：
+    // 打字键的角标改为长按弹出，空闲和打拼音时一样，不再「空闲出角标、打字时筛笔画」（他 12-13）。设置页的图用同一个函数算（KeyGesturePlan.kt）。
+    // 26 键字母滑行只在角标要长按出（滑动＋长按、仅长按）时算占着；滑动输入、滑动＋气泡时上下滑仍归角标（keySwipeRoute）。
+    val route = keySwipeRoute(letterGlideOwnsDrag, inputPreferences.glideTyping || inputPreferences.chineseGlideTyping,
+        t9GlideOwnsDrag, flick != null, strokeOn,
         inputPreferences.cornersOnLongPress, isTypingKey, inputPreferences.symbolInputMode)
     val strokeKeepsCorners = route.strokeKeepsCorners
     val nonCornerSlide = route.nonCornerSlide
@@ -1016,9 +1018,9 @@ fun SwipeableKeyButton(
             letters[if (ctrlTapFraction[0] < 0.5f) 0 else 1].toString() else letters
         if (ctrlTargets?.ctrlTap(pick) != true) onClick()
     }
-    val reserveDragForGlide = letterGlideOwnsDrag || t9GlideOwnsDrag
+    val reserveDragForGlide = route.letterGlideTakesVertical || t9GlideOwnsDrag
     val letterDragClaimKeys = LocalLetterDragClaimKeys.current
-    // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行改成长按弹出上下两个角标
+    // 九键滑行接管拖动的数字键往下滑打不出下角标：左下角不画（用户 11-11）。26 键字母滑行在角标要长按出时接管上下滑，角标走长按菜单
     // （[withGlideCornerMenu]），下角标打得到，照旧画（用户 11-11「关闭数字行滑行打不出 !@#」）。
     // 开着「快速上下滑动出角标」（默认）时手写不占拖动（用户 11-25）：上下滑、预览都归按键，手写只在判定成立后才遮断，角标照旧画；关掉则按上游规则归手写。
     // 「上下滑输入符号」关着时（用户 11-14：关了提示还能滑出符号，要能真关）：直接上屏的角标不接上下滑、也不接长按。

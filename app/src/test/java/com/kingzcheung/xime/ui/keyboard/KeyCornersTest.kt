@@ -70,9 +70,11 @@ class KeyCornersTest {
     }
 
     @Test fun glideKeepsBothCorners() {
+        // 滑行接管上下滑时两个角标都进长按那一排：九键滑行始终如此，26 键只在角标方式是长按类时（keySwipeRoute）；
+        // 26 键滑动类角标方式下上下滑照旧出角标（KeyGesturePlanGateTest 在真键盘上查）。
         for (keyboard in listOf(SlideKeyboard.CHINESE_LETTERS, SlideKeyboard.T9, SlideKeyboard.OTHER_LETTERS)) {
             val routes = keyCornerRoutes(keySlideOwner(KeySlide.GLIDE, keyboard == SlideKeyboard.T9), true, true)
-            assertTrue("${keyboard.title} 开滑行两个角标都在长按里", routes.drawnUp && routes.drawnDown && routes.inMenu)
+            assertTrue("${keyboard.title} 滑行占着上下滑时两个角标都在长按里", routes.drawnUp && routes.drawnDown && routes.inMenu)
         }
     }
 

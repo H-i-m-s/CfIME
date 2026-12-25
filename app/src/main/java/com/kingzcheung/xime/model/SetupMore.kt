@@ -125,11 +125,14 @@ object SetupMore {
         return slides.toggle(SlideKeyboard.OTHER_LETTERS, glide.english).toggle(SlideKeyboard.CHINESE_LETTERS, glide.chinese)
     }
 
-    /** 角标方式在哪个键盘上管用：开着「输入角标」的键盘，上下滑没被滑行、九键拂动占着；键上手写也算占，只在关掉「快速上下滑动出角标」时（默认开着，不占）。 */
+    /**
+     * 角标方式在哪个键盘上管用：开着「输入角标」的键盘，上下滑没被九键滑行、九键拂动占着；键上手写也算占，只在关掉「快速上下滑动出角标」时（默认开着，不占）。
+     * 26 键滑行不算占：角标选滑动类时快速上下滑照出角标，选长按类时照长按出，题都有意义。
+     */
     fun cornerKeyboards(slides: KeySlides, handwritingQuickCorner: Boolean = true): List<SlideKeyboard> = SlideKeyboard.entries.filter { kb ->
         val set = slides[kb]
-        KeySlide.CORNER in set && KeySlide.GLIDE !in set && (handwritingQuickCorner || KeySlide.HANDWRITING !in set) &&
-            !(kb == SlideKeyboard.T9 && KeySlide.KEY_LETTERS in set)
+        KeySlide.CORNER in set && (handwritingQuickCorner || KeySlide.HANDWRITING !in set) &&
+            !(kb == SlideKeyboard.T9 && (KeySlide.GLIDE in set || KeySlide.KEY_LETTERS in set))
     }
 
     /** 选完这一页以后，还有没有哪个键盘照「角标输入方式」输入角标。 */
@@ -176,7 +179,7 @@ object SetupMore {
     fun changes(from: SetupMoreChoices, to: SetupMoreChoices): List<String> = buildList {
         if (to.glide != from.glide) add(when (to.glide) {
             GlideChoice.OFF -> "已关闭滑行输入。"
-            else -> "滑行输入已设为「${to.glide.title}」，开了滑行的键盘角标临时只长按输入。"
+            else -> "滑行输入已设为「${to.glide.title}」，26 键滑行时角标照「角标输入方式」出：选滑动类时快速上下滑出角标，选长按类时长按出。"
         })
         if (to.corner != from.corner) add("角标输入方式已设为「${to.corner.label}」。")
         if (to.reverseSwipe != from.reverseSwipe)

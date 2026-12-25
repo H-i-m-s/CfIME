@@ -89,13 +89,56 @@ class KeyButtonCrossLayoutSwipeTest {
         assertEquals(listOf("up:1", "down:~"), emitted)
     }
 
-    @Test fun activeChineseGlideYieldsCornerSwipesAndUsesLongPressMenu() {
+    /** 26 键中文滑行 + 滑动类角标（默认的滑动输入）：上下滑仍归角标，竖着滑 64dp 照出角标，滑行不占上下滑。 */
+    @Test fun activeChineseGlideWithSwipeCornersKeepsCornerSwipes() {
         AppFonts.initialize(rule.activity.application)
         val prefs = KeySlideMode.toggle(
             KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = false, chineseGlideTyping = true, t9GlideTyping = false)
+        val emitted = mutableListOf<String>()
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides prefs,
+                LocalKeyboardInputActions provides KeyboardInputActions(englishLetters = false),
+                LocalLetterGlide provides true,
+                LocalT9GlideKeys provides null,
+            ) {
+                SwipeableKeyButton(
+                    text = "q",
+                    letterGroup = "q",
+                    onClick = { emitted += "tap:q" },
+                    backgroundColor = Color.Black,
+                    textColor = Color.White,
+                    modifier = Modifier.size(64.dp, 64.dp).testTag("key-q"),
+                    swipeText = "1",
+                    swipeDownText = "~",
+                    symbolInputText = "1",
+                    symbolInputDownText = "~",
+                    onSwipe = { emitted += "up:$it" },
+                    onSwipeDown = { emitted += "down:$it" },
+                )
+            }
+        }
+        rule.onNodeWithTag("key-q", useUnmergedTree = true).performTouchInput {
+            down(center)
+            for (step in 1..8) moveTo(center + Offset(0f, 8.dp.toPx() * step), delayMillis = 20)
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(listOf("up:1"), emitted)
+    }
+
+    /** 26 键中文滑行 + 长按类角标（滑动＋长按）：滑行接管上下滑，竖着滑不出角标；长按弹出两格菜单，不动松手出上角标。 */
+    @Test fun activeChineseGlideWithLongPressCornersUsesTwoCellMenu() {
+        AppFonts.initialize(rule.activity.application)
+        val base = KeySlideMode.toggle(
+            KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
+            KeySlideMode.GLIDE,
+            enabled = true,
+        ).copy(glideTyping = false, chineseGlideTyping = true, t9GlideTyping = false)
+        val prefs = base.copy(gesture = base.gesture.copy(symbolInputMode = SymbolInputMode.LONG_PRESS))
         val emitted = mutableListOf<String>()
         val shownState = mutableStateOf(false)
         rule.setContent {
@@ -128,7 +171,7 @@ class KeyButtonCrossLayoutSwipeTest {
             up()
         }
         rule.waitForIdle()
-        assertTrue("Active glide should suppress corner vertical swipe: $emitted", emitted.isEmpty())
+        assertTrue("长按类角标下渐变接管上下滑，竖着滑不出角标：$emitted", emitted.isEmpty())
 
         rule.onNodeWithTag("key-q", useUnmergedTree = true).performTouchInput {
             down(center)
@@ -140,13 +183,15 @@ class KeyButtonCrossLayoutSwipeTest {
         assertEquals(listOf("up:1"), emitted)
     }
 
-    @Test fun activeGlideExposesLowerCornerSymbolViaTwoCellLongPressMenu() {
+    /** 26 键英文滑行 + 长按类角标：长按弹出两格菜单，往右挪一格松手出下角标。 */
+    @Test fun activeGlideWithLongPressCornersExposesLowerCornerSymbolViaTwoCellLongPressMenu() {
         AppFonts.initialize(rule.activity.application)
-        val prefs = KeySlideMode.toggle(
+        val base = KeySlideMode.toggle(
             KeyboardInputPreferences().copy(cursorGesture = CursorGestureMode.SPACE),
             KeySlideMode.GLIDE,
             enabled = true,
         ).copy(glideTyping = true, chineseGlideTyping = false, t9GlideTyping = true)
+        val prefs = base.copy(gesture = base.gesture.copy(symbolInputMode = SymbolInputMode.LONG_PRESS))
         val emitted = mutableListOf<String>()
         rule.setContent {
             CompositionLocalProvider(

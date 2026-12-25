@@ -26,7 +26,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.glide.GlideTracker
 
-/** 26 键字母键的拖动留给了键盘层（滑行，或关掉「快速上下滑动出角标」时的键盘上手写）：键自己不做上下滑，角标改长按。 */
+/**
+ * 26 键字母键的拖动留给了键盘层（字母滑行，或关掉「快速上下滑动出角标」时的键盘手写、笔写键盘）。
+ * 手写、笔写时键自己不做上下滑，角标改长按；滑行只在角标方式要长按出（滑动＋长按、仅长按）时这样（keySwipeRoute 的 letterGlideTakesVertical），
+ * 滑动输入、滑动＋气泡时键照常判上下方向，快速上下拂动出角标。
+ */
 internal val LocalLetterGlide = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /**

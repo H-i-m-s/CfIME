@@ -33,7 +33,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.*
+import com.kingzcheung.xime.ui.keyboard.KeySlide
 import com.kingzcheung.xime.ui.keyboard.ShortcutActionIcons
+import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
+import com.kingzcheung.xime.ui.keyboard.cornerOccupier
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
@@ -305,9 +308,12 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
     editing?.takeIf { side == null && loaded }?.let { key ->
         KeySymbolDialog(key, tabName, values["up.$key"].orEmpty(), values["down.$key"].orEmpty(),
             swipes.takeIf { merged == null },
-            // 滑行开着时字母键的滑动给了滑行，键自己的滑动动作不起作用（见 detectExclusiveKeyGestures 的 reserveDragForGlide）。
-            glideOwnsSwipes = (if (english) inputSettings.glideTyping else inputSettings.chineseGlideTyping) &&
-                inputSettings.cursorGesture != com.kingzcheung.xime.ui.keyboard.CursorGestureMode.KEYBOARD,
+            // 只有滑行确实接管上下滑（九键不适用此编辑器；26 键仅角标方式要长按出时，见 cornerOccupier / keySwipeRoute）才显示占用提示；
+            // 滑动输入、滑动＋气泡下 26 键滑行与上下滑出角标共存，键自己的滑动动作照常能设。
+            glideOwnsSwipes = merged == null &&
+                inputSettings.cursorGesture != com.kingzcheung.xime.ui.keyboard.CursorGestureMode.KEYBOARD &&
+                inputSettings.cornerOccupier(
+                    if (english) SlideKeyboard.OTHER_LETTERS else SlideKeyboard.CHINESE_LETTERS) == KeySlide.GLIDE,
             // 长按输入时上方符号靠长按，滑动动作占的是空着的那个方向，不挡符号。
             upperSlot = LetterSwipeBindings.upperDirection(reverseSwipe)
                 .takeUnless { inputSettings.symbolInputMode == SymbolInputMode.LONG_PRESS },

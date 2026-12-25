@@ -1819,7 +1819,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     internal val textCommit = ImeTextCommit(this)
 
-    /** 数字后面先上半角的 . ,，下一个上屏的不是数字时改成全角（见 [DigitSeparatorGuess]）。主线程读写。 */
+    /** 数字后面先上半角的 . , :，逗号、冒号在下一个上屏的不是数字时改成全角，句号保持半角（见 [DigitSeparatorGuess]）。主线程读写。 */
     internal val digitSeparatorGuess = DigitSeparatorGuess()
 
     /**
@@ -9300,7 +9300,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         val connection = currentInputConnection ?: return TextCommitResult.NO_CONNECTION
         // 正在组合韩语音节时直接上屏符号/表情/粘贴，先定格当前音节避免被 commitText 覆盖。
         if (keyRouter.isHangulComposingSpanActive) keyRouter.finishHangulComposition(finishSpan = true)
-        // 数字后面先上的半角 . ,：接着上屏的不是数字就先改成全角 。，；同一个键再点一次只改不加（11-25）。
+        // 数字后面先上的半角 . , :：逗号、冒号接着上屏的不是数字就先改成全角，句号保持半角；同一个键再点一次只改不加（11-25）。
         if (isPaste) digitSeparatorGuess.reset()
         else if (digitSeparatorGuess.beforeCommit(connection, delivered, android.os.SystemClock.uptimeMillis()))
             return TextCommitResult.ACCEPTED_HOST

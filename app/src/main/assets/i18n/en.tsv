@@ -2287,7 +2287,7 @@ settings-fold:语言键切换方式	=
 标点上屏首选	Commit top candidate on punctuation
 输入成对符号	Type paired symbols
 数字后标点自动半角	Half-width punctuation after digits
-数字后输入「。」「，」「、」先上半角，后续非数字再转全角；关闭则原样上屏，退格一次可转半角	Commit half-width . or , after digits and convert to full-width before non-digits; when off, commit as-is and one Backspace converts to half-width
+数字后句号先上半角「.」，紧接着再点一次变「。」；逗号、冒号（日语含顿号）后续非数字再转全角；关闭则原样上屏全角，退格一次可转半角	After a digit, period enters half-width "." and tapping it again turns it into "。"; comma and colon (and Japanese 、) turn full-width before non-digits. When off, full-width is entered as-is and one Backspace converts it to half-width
 智能标点	Smart punctuation
 数字或英文字母后的标点按半角上屏，接着打汉字再改回全角	Type punctuation after digits or English letters in half-width, then switch it back to full-width before the next Chinese character
 紧凑一行	Compact bottom row

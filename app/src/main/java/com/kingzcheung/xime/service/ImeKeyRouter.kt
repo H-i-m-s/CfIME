@@ -183,7 +183,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND) &&
             allowDelayedFallback)
             return sendWithFallback(ic, info?.packageName)
-        // 数字后面刚上的半角 . , :（[DigitSeparatorGuess]）：回车换行、发送前按句末标点改成 。，：（「价格是5。」）。
+        // 数字后面刚上的半角 . , :（[DigitSeparatorGuess]）：回车换行、发送前逗号、冒号按句末标点改成全角（「价格是5，」），
+        // 句号只清掉待定状态、保持半角（「价格是5.」）。
         service.digitSeparatorGuess.beforeEnter(ic, newline = plan == EnterKeyAction.Newline,
             now = android.os.SystemClock.uptimeMillis())
         when (plan) {
@@ -1110,7 +1111,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 runCatching { service.editorConnection()?.getTextBeforeCursor(1, 0) }.getOrNull() })
 
     /**
-     * 实体键盘数字后的 . ,：照半角上屏；选的是全角标点时记下来，接着打的不是数字就改成 。，（[DigitSeparatorGuess]，11-25）。
+     * 实体键盘数字后的 . ,：照半角上屏；选的是全角标点时记下来，逗号接着打的不是数字就改成「，」，句号保持半角（[DigitSeparatorGuess]，11-25）。
      * 冒号（12:30）照旧只上半角。
      */
     private suspend fun commitDigitSeparator(key: String) {

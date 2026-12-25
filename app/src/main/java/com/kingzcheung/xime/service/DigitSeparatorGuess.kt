@@ -8,9 +8,11 @@ import android.view.inputmethod.InputConnection
  *
  * 开着自动半角时，光标前是数字点「。」「，」「：」（日语含「、」）先上半角 . , :（3.14、1,000、12:30 照常打）；下一个上屏的：
  * - 是数字：留着半角；
- * - 是别的（汉字、假名、标点、空格、回车、发送）：先把那个半角改回原来的全角 。，：再上屏它；
+ * - 是别的（汉字、假名、标点、空格、回车、发送）：逗号、冒号（日语含「、」）先把那个半角改回原来的全角 ，：、再上屏它；
+ *   句号 . 是小数点，之后上屏什么都不再改，回车换行、发送前也只清掉待定状态（保持「5.」）；
  * - 是同一个键再点一次（「。」「，」「：」「、」）：只把半角改成全角，不再多一个。
- * 改完紧接着按退格是撤销这次改动：改回半角，连同改动时跟着上屏的空格、换行一起退掉。
+ * 逗号、冒号改完紧接着按退格是撤销这次改动：改回半角，连同改动时跟着上屏的空格、换行一起退掉；
+ * 句号再点一次改成「。」后紧接着按退格同样改回「.」。
  * 关掉自动半角时直接上屏全角，同时记下一次退格转半角（[armDirectFullWidth]）。
  * 改之前都核对光标前确实是「数字 + 刚上的那个符号」，光标挪过、应用改过文字就不动。
  */
@@ -52,15 +54,17 @@ internal class DigitSeparatorGuess {
 
     /**
      * 上屏 [text] 之前调用。返回 true 表示这次上屏已经由这里办完（同一个键再点：半角改成全角，不再上屏 [text]）。
+     * 句号 . 只响应同一个键「。」：其他内容照常上屏，半角 . 保持不变。
      */
     fun beforeCommit(ic: InputConnection, text: String, now: Long): Boolean {
         undo = null
         val active = pending ?: return false
         pending = null
-        if (text.isEmpty() || text[0].isAsciiOrWideDigit()) return false
         val full = active.full
-        if (!ic.endsWithDigitAnd(active.half)) return false
         val sameKey = text == full.toString()
+        if (active.half == '.' && !sameKey) return false
+        if (text.isEmpty() || text[0].isAsciiOrWideDigit()) return false
+        if (!ic.endsWithDigitAnd(active.half)) return false
         val trailing = when {
             sameKey -> ""
             text == " " || text == "\n" -> text
@@ -80,12 +84,15 @@ internal class DigitSeparatorGuess {
         return sameKey
     }
 
-    /** 回车发送、换行之前：数字后面那个半角按句末标点改回全角（发出去的是「5。」）。 */
+    /**
+     * 回车发送、换行之前：逗号、冒号（日语含「、」）按句末标点改回全角（发出去的是「5，」）；
+     * 小数点 . 只清掉待定状态，保持半角（发出去的是「5.」）。
+     */
     fun beforeEnter(ic: InputConnection, newline: Boolean, now: Long) {
         undo = null
         val active = pending ?: return
         pending = null
-        if (!ic.endsWithDigitAnd(active.half)) return
+        if (active.half == '.' || !ic.endsWithDigitAnd(active.half)) return
         val caret = if (newline) collapsedCaret(ic) else null
         ic.beginBatchEdit()
         try {

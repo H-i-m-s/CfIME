@@ -246,9 +246,20 @@ public:
         return "";
     }
 
+    rime::Context* commitContext() {
+        if (!rime || !session_id_) return nullptr;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        return session ? session->context() : nullptr;
+    }
+
+    void ensureCommitHookForCurrentSession() {
+        if (auto* ctx = commitContext()) cyime::pins::EnsureCommitHook(ctx);
+    }
+
     // A derived prism spelling constrains the selected key without changing
     // Context::input(), English capitals, Shift or the user's dictionary keys.
     bool processMarkedKey(int keycode, int mask) {
+        ensureCommitHookForCurrentSession();
         namespace exact = cyime::exact_letter;
         if (keycode < (exact::kFlag | 'a') || keycode > (exact::kFlag | 'z'))
             return rime->process_key(session_id_, keycode, mask);
@@ -1501,10 +1512,14 @@ public:
 
     bool selectCandidate(int index) {
         if (!rime || !session_id_) return false;
-        cyime::pins::EmojiPick pick;
-        const bool picked = resolveEmojiPickForPage(index, &pick);
+        ensureCommitHookForCurrentSession();
+        const auto before = cyime::pins::CommitEventSeq();
+        cyime::pins::CommitOutcome outcome;
+        const bool resolved = resolveOutcomeForPage(index, &outcome);
         const bool result = rime->select_candidate_on_current_page(session_id_, index);
-        if (result && picked) cyime::pins::RecordEmojiPreference(pick);
+        if (result && resolved && cyime::pins::CommitEventSeq() == before) {
+            cyime::pins::RecordWordCommit(outcome.word, outcome.is_emoji ? outcome.emoji : std::string());
+        }
         return result;
     }
 
@@ -1539,41 +1554,41 @@ public:
             LOGD("selectCandidateByGlobalIndex: invalid state, index=%d", index);
             return false;
         }
-        cyime::pins::EmojiPick pick;
-        const bool picked = resolveEmojiPickForGlobal(index, &pick);
+        ensureCommitHookForCurrentSession();
+        const auto before = cyime::pins::CommitEventSeq();
+        cyime::pins::CommitOutcome outcome;
+        const bool resolved = resolveOutcomeForGlobal(index, &outcome);
         bool result = rime->select_candidate(session_id_, static_cast<size_t>(index));
         LOGD("selectCandidateByGlobalIndex: index=%d -> %d", index, result ? 1 : 0);
-        if (result && picked) cyime::pins::RecordEmojiPreference(pick);
+        if (result && resolved && cyime::pins::CommitEventSeq() == before) {
+            cyime::pins::RecordWordCommit(outcome.word, outcome.is_emoji ? outcome.emoji : std::string());
+        }
         return result;
     }
 
-    // 单独给九键选词入口用：拿到候选文字后从当前活动菜单找已登记精确归属的表情候选（选词前解析）。
-    bool resolveEmojiPickByText(const std::string& emoji_text, cyime::pins::EmojiPick* pick) {
-        if (!rime || !session_id_ || !pick || emoji_text.empty()) return false;
-        auto session = rime::Service::instance().GetSession(session_id_);
-        if (!session || !session->context()) return false;
-        return cyime::pins::ResolveEmojiPreference(session->context(), emoji_text, pick);
-    }
-
-    // 解析当前页候选在全局列表中的位置（与 Context::Select index 相同，selected_index 是全局高亮下标）。
-    bool resolveEmojiPickForPage(int index, cyime::pins::EmojiPick* pick) {
-        if (!rime || !session_id_ || index < 0 || !pick) return false;
+    // 选词前按页内索引解析候选对应的统计对象（页内索引转成菜单全局索引）。
+    bool resolveOutcomeForPage(int index, cyime::pins::CommitOutcome* outcome) {
+        if (!rime || !session_id_ || index < 0 || !outcome) return false;
         auto session = rime::Service::instance().GetSession(session_id_);
         if (!session || !session->schema() || !session->context() ||
             session->context()->composition().empty()) return false;
+        const auto& segment = session->context()->composition().back();
+        if (!segment.menu) return false;
         const auto pageSize = static_cast<size_t>(std::max(1, session->schema()->page_size()));
         const auto pageIndex = static_cast<size_t>(index);
         if (pageIndex >= pageSize) return false;
-        const auto& segment = session->context()->composition().back();
         const size_t global = segment.selected_index / pageSize * pageSize + pageIndex;
-        return cyime::pins::ResolveEmojiPreference(session->context(), global, pick);
+        return cyime::pins::ResolveOutcomeForCandidate(segment.menu->GetCandidateAt(global), outcome);
     }
 
-    bool resolveEmojiPickForGlobal(int index, cyime::pins::EmojiPick* pick) {
-        if (!rime || !session_id_ || index < 0 || !pick) return false;
+    bool resolveOutcomeForGlobal(int index, cyime::pins::CommitOutcome* outcome) {
+        if (!rime || !session_id_ || index < 0 || !outcome) return false;
         auto session = rime::Service::instance().GetSession(session_id_);
-        if (!session || !session->context()) return false;
-        return cyime::pins::ResolveEmojiPreference(session->context(), static_cast<size_t>(index), pick);
+        if (!session || !session->context() || session->context()->composition().empty()) return false;
+        const auto& segment = session->context()->composition().back();
+        if (!segment.menu) return false;
+        return cyime::pins::ResolveOutcomeForCandidate(
+            segment.menu->GetCandidateAt(static_cast<size_t>(index)), outcome);
     }
 
     // 删除当前页候选（标准 C API delete_candidate_on_current_page）：
@@ -1887,6 +1902,7 @@ public:
     // Close the session first; reloadSessionAfterMaintenance reopens it on the same schema.
     void releaseSessionForMaintenance() {
         if (!rime || !session_id_) return;
+        cyime::pins::FlushEmojiPrefs();
         schema_before_maintenance_ = getCurrentSchema();
         rime->destroy_session(session_id_);
         session_id_ = 0;
@@ -1896,7 +1912,10 @@ public:
         if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
-        if (session_id_) rime->destroy_session(session_id_);
+        if (session_id_) {
+            cyime::pins::FlushEmojiPrefs();
+            rime->destroy_session(session_id_);
+        }
         session_id_ = 0;
         if (!createSession()) return false;
         if (!schema.empty() && schema != getCurrentSchema()) rime->select_schema(session_id_, schema.c_str());
@@ -2153,6 +2172,7 @@ public:
         // 先销毁旧session
         if (session_id_) {
             LOGI("Destroying old session before deployment");
+            cyime::pins::FlushEmojiPrefs();
             rime->destroy_session(session_id_);
             session_id_ = 0;
         }
@@ -2267,6 +2287,7 @@ public:
         
         // 先销毁旧session
         if (session_id_) {
+            cyime::pins::FlushEmojiPrefs();
             rime->destroy_session(session_id_);
             session_id_ = 0;
         }
@@ -2388,6 +2409,7 @@ public:
     }
 
     void destroy() {
+        cyime::pins::FlushEmojiPrefs();
         if (rime) {
             if (session_id_) {
                 rime->destroy_session(session_id_);
@@ -4364,12 +4386,17 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SelectCandidate(
     const char* p = env->GetStringUTFChars(pinyin, nullptr);
     if (!p) return JNI_FALSE;
     const auto candidate_text = CandidateUtf8(env, text);
-    cyime::pins::EmojiPick pick;
-    const bool picked = cyime::emoji_limit::IsEmoji(candidate_text) &&
-        Rime::Instance().resolveEmojiPickByText(candidate_text, &pick);
+    auto* context = Rime::Instance().commitContext();
+    if (context) cyime::pins::EnsureCommitHook(context);
+    const auto before = cyime::pins::CommitEventSeq();
+    cyime::pins::CommitOutcome outcome;
+    const bool resolved = context && !candidate_text.empty() &&
+        cyime::pins::ResolveOutcomeForText(context, candidate_text, &outcome);
     bool result = proc->SelectCandidate(std::string(p), candidate_text, text_length);
     env->ReleaseStringUTFChars(pinyin, p);
-    if (result && picked) cyime::pins::RecordEmojiPreference(pick);
+    if (result && resolved && cyime::pins::CommitEventSeq() == before) {
+        cyime::pins::RecordWordCommit(outcome.word, outcome.is_emoji ? outcome.emoji : std::string());
+    }
     return result ? JNI_TRUE : JNI_FALSE;
 }
 

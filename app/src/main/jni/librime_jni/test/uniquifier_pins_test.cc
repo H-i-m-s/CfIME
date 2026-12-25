@@ -4,6 +4,7 @@
 // appended after uniquifier never causes the last candidate (or buffered candidates) to repeat.
 #include "../candidate_pins.h"
 #include "../emoji_limit.h"
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -219,15 +220,50 @@ int main() {
     Expect(Join(r.texts) == "时间 事件 22:12 ⌚ 实践 失恋 22:12:56 世间",
            "shijian datetime+emoji+dedup -> got: " + Join(r.texts));
   }
-  // Local preference reorders a word's emoji group before placement. Keep this last: it leaves a
-  // preference for `开心` in the process-global store.
+  // Local preference reorders a word's emoji group before placement. One commit is below the
+  // promotion threshold (count=1, total=1), so it only wins the group's first slot for the third
+  // candidate; it must not jump to index 0. Leaves `开心` stats in the process-global store.
   {
-    Expect(cyime::pins::RecordEmojiPreference({"开心", "😊"}), "record emoji preference");
+    Expect(cyime::pins::RecordWordCommit("开心", "😊"), "record emoji preference");
+    Expect(!cyime::pins::IsPromotedForWord("开心", "😊"), "one commit does not promote");
     auto r = RunWithPins({{"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
                           {"凯欣", "phrase"}, {"开", "phrase"}});
     Expect(Join(r.texts) == "开心 凯欣 😊 开 😄",
            "preference reorders emoji group -> got: " + Join(r.texts));
   }
+  // Strong preference promotes the selected emoji to candidate index 0 (the slot space commits),
+  // keeps the candidate type plain simplified (not expanded-only), and still limits the bar to one emoji.
+  {
+    for (int i = 0; i < 5; ++i) {
+      Expect(cyime::pins::RecordWordCommit("晋升甲", "😄"), "record promoted emoji commits");
+    }
+    Expect(cyime::pins::IsPromotedForWord("晋升甲", "😄"), "five same-emoji commits promote");
+    auto r = RunWithPins({{"晋升甲", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
+                          {"下一个词", "phrase"}, {"再一个", "phrase"}});
+    Expect(Join(r.texts) == "😄 晋升甲 下一个词 再一个 😊",
+           "promoted emoji moved to index 0 -> got: " + Join(r.texts));
+    Expect(!r.texts.empty() && r.texts.front() == "😄", "menu candidate 0 is the promoted emoji");
+    Expect(!r.expanded_only.empty() && !r.expanded_only[0], "promoted emoji is not expanded-only");
+    int bar_emoji = 0;
+    for (size_t i = 0; i < r.texts.size(); ++i) {
+      if (cyime::emoji_limit::IsEmoji(r.texts[i]) && !r.expanded_only[i]) ++bar_emoji;
+    }
+    Expect(bar_emoji == 1, "promotion keeps at most one bar emoji");
+    auto has_word = [&](const char* word) {
+      return std::find(r.texts.begin(), r.texts.end(), word) != r.texts.end();
+    };
+    Expect(has_word("晋升甲") && has_word("下一个词") && has_word("再一个"),
+           "ordinary words remain after promoted emoji");
+  }
+  // PinTranslation still arranges front/upper-place pins before an already-promoted emoji at index 0.
+  {
+    const std::vector<cyime::pins::detail::Placed> pins{{"手动词", 0}};
+    const auto order = cyime::pins::detail::Arrange(
+        std::vector<std::string>{"😄", "手动词", "别的"}, pins);
+    Expect(order == std::vector<size_t>({1, 0, 2}),
+           "manual front pin precedes promoted emoji");
+  }
+  cyime::pins::FlushEmojiPrefs();
 
   std::filesystem::remove_all(dir);
   if (failures) return 1;

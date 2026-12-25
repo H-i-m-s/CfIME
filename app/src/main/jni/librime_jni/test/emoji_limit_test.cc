@@ -408,88 +408,213 @@ int main() {
   }
   // 本地偏好：已存在于词的表情组里就提前到第 1 个并争顶条；不在组里不插入。
   {
-    cyime::emoji_pref::Data prefs;
-    Expect(cyime::emoji_pref::Learn(prefs, "开心", "😄", 100), "learn 😄");
-    Expect(cyime::emoji_pref::Learn(prefs, "开心", "😊", 200), "learn 😊");
-    Expect(cyime::emoji_pref::Learn(prefs, "开心", "😊", 300), "learn 😊 again");
+    using namespace cyime::emoji_pref;
+    Data prefs;
+    Expect(ObserveCommit(prefs, "开心", "😄", 100), "observe 😄");
+    Expect(ObserveCommit(prefs, "开心", "😊", 200), "observe 😊");
+    Expect(ObserveCommit(prefs, "开心", "😊", 300), "observe 😊 again");
+    Expect(prefs.words["开心"].total == 3 && prefs.words["开心"].records.size() == 2,
+           "same-word commits share total");
     auto out = ExtraMenu({{"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
                           {"凯欣", "phrase"}, {"开", "phrase"}}, false, prefs);
     const auto got = JoinOut(out);
     Expect(got == "开心 凯欣 😊 开 😄[E]", ("preference reorders group: " + got).c_str());
 
-    cyime::emoji_pref::Data absent;
-    Expect(cyime::emoji_pref::Learn(absent, "开心", "🎉", 100), "learn 🎉");
+    Data absent;
+    Expect(ObserveCommit(absent, "开心", "🎉", 100), "observe 🎉");
     auto unchanged = ExtraMenu({{"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
                                 {"凯欣", "phrase"}, {"开", "phrase"}}, false, absent);
     const auto got2 = JoinOut(unchanged);
     Expect(got2 == "开心 凯欣 😄 开 😊[E]", ("preference not in group: " + got2).c_str());
   }
 
-  // 偏好纯函数：count 最大 → last_time 新 → 原有先后稳定；不在列表不改；TSV 往返留坏行。
+  // 偏好纯函数：count 最大 → last_time 新 → 原有先后稳定；阈值、滞回与衰减见下方。
   {
-    cyime::emoji_pref::Data data;
-    Expect(cyime::emoji_pref::Learn(data, "开心", "😄", 100), "pref count 1");
-    Expect(cyime::emoji_pref::Learn(data, "开心", "😄", 200), "pref count 2");
-    Expect(cyime::emoji_pref::Learn(data, "开心", "😊", 300), "pref count 1 newer");
-    auto reordered = cyime::emoji_pref::ReorderByPreference(data, "开心", {"😊", "😄", "😁"});
+    using namespace cyime::emoji_pref;
+    Data data;
+    Expect(ObserveCommit(data, "开心", "😄", 100), "pref count 1");
+    Expect(ObserveCommit(data, "开心", "😄", 200), "pref count 2");
+    Expect(ObserveCommit(data, "开心", "😊", 300), "pref count 1 newer");
+    auto reordered = ReorderByPreference(data, "开心", {"😊", "😄", "😁"});
     Expect(reordered == std::vector<std::string>({"😄", "😊", "😁"}), "preference count wins");
-    Expect(cyime::emoji_pref::Learn(data, "开心", "😊", 400), "pref count 2 newer");
-    reordered = cyime::emoji_pref::ReorderByPreference(data, "开心", {"😄", "😊", "😁"});
+    Expect(ObserveCommit(data, "开心", "😊", 400), "pref count 2 newer");
+    reordered = ReorderByPreference(data, "开心", {"😄", "😊", "😁"});
     Expect(reordered == std::vector<std::string>({"😊", "😄", "😁"}), "preference time tiebreak");
-    Expect(cyime::emoji_pref::ReorderByPreference(data, "开心", {"😄", "😁"}) ==
+    Expect(ReorderByPreference(data, "开心", {"😄", "😁"}) ==
                std::vector<std::string>({"😄", "😁"}),
            "preference absent from list leaves it unchanged");
-    Expect(cyime::emoji_pref::ReorderByPreference(data, "别的词", {"😄", "😊"}) ==
+    Expect(ReorderByPreference(data, "别的词", {"😄", "😊"}) ==
                std::vector<std::string>({"😄", "😊"}),
            "unknown word leaves list unchanged");
 
-    const cyime::emoji_pref::Data tied = cyime::emoji_pref::Parse(
-        std::string(cyime::emoji_pref::kHeader) +
-        "\n开心\t😄\t1\t100\n开心\t😊\t1\t100\n");
-    Expect(cyime::emoji_pref::ReorderByPreference(tied, "开心", {"😊", "😄"}) ==
+    const Data tied = Parse(
+        std::string(kHeader) + "\n开心\t😄\t1\t2\t100\t0\n开心\t😊\t1\t2\t100\t0\n");
+    Expect(ReorderByPreference(tied, "开心", {"😊", "😄"}) ==
                std::vector<std::string>({"😄", "😊"}),
            "count+time tie keeps record order");
+    Expect(!IsPromotedEmoji(tied, "开心", "😄"), "unpromoted tie is not promoted");
 
-    const std::string text = std::string(cyime::emoji_pref::kHeader) + "\n" +
+    // 次数 4、占比 100% 不晋升；第 5 次且 100% 晋升，且只有该表情算晋升表情。
+    Data below;
+    for (int i = 1; i <= 4; ++i) Expect(ObserveCommit(below, "晋升甲", "😄", i), "below threshold commit");
+    Expect(!below.words["晋升甲"].promoted && !IsPromotedEmoji(below, "晋升甲", "😄"),
+           "count 4 stays unpromoted");
+    Expect(ObserveCommit(below, "晋升甲", "😄", 5), "fifth commit");
+    Expect(below.words["晋升甲"].promoted, "count 5 at 100% promotes");
+    Expect(IsPromotedEmoji(below, "晋升甲", "😄"), "promoted emoji matches preferred");
+    Expect(!IsPromotedEmoji(below, "晋升甲", "😊"), "other emoji is not promoted");
+    Expect(below.words["晋升甲"].total == 5 && below.words["晋升甲"].records[0].count == 5,
+           "five commits recorded");
+
+    // 占比 69%（9/13）不晋升：先记 4 个普通词，再记 9 次表情，过程中也从未到 70%。
+    Data ratio;
+    for (int i = 1; i <= 4; ++i) ObserveCommit(ratio, "晋升比", "", i);
+    for (int i = 0; i < 9; ++i) ObserveCommit(ratio, "晋升比", "😄", 10 + i);
+    Expect(ratio.words["晋升比"].total == 13 && ratio.words["晋升比"].records[0].count == 9,
+           "ratio 9 of 13");
+    Expect(!ratio.words["晋升比"].promoted && !IsPromotedEmoji(ratio, "晋升比", "😄"),
+           "69 percent does not promote");
+
+    // 已晋升后降到 50% 仍保持；跌到 40% 以下才退出。
+    for (int i = 6; i <= 10; ++i) ObserveCommit(below, "晋升甲", "", i);
+    Expect(below.words["晋升甲"].total == 10 && below.words["晋升甲"].promoted,
+           "promoted held at 50 percent");
+    Expect(IsPromotedEmoji(below, "晋升甲", "😄"), "promoted after normals");
+    ObserveCommit(below, "晋升甲", "", 11);  // 5/11 = 45.5%
+    ObserveCommit(below, "晋升甲", "", 12);  // 5/12 = 41.7%
+    Expect(below.words["晋升甲"].promoted, "promoted held above 40 percent");
+    ObserveCommit(below, "晋升甲", "", 13);  // 5/13 = 38.5%
+    Expect(!below.words["晋升甲"].promoted && !IsPromotedEmoji(below, "晋升甲", "😄"),
+           "below 40 percent exits promotion");
+
+    // total 到 100 时整体对折，清零的表情记录删掉，不误晋升。
+    Data decay;
+    long long tick = 0;
+    for (int i = 0; i < 49; ++i) {
+      ObserveCommit(decay, "衰减", "😄", tick++);
+      ObserveCommit(decay, "衰减", "😊", tick++);
+    }
+    ObserveCommit(decay, "衰减", "🥳", tick++);
+    ObserveCommit(decay, "衰减", "😊", tick++);
+    Expect(decay.words["衰减"].total == 50, "decay halves total at 100");
+    Expect(decay.words["衰减"].records.size() == 2, "decay removes zero-count record");
+    bool saw_big = false, saw_small = false, saw_removed = false;
+    for (const auto& record : decay.words["衰减"].records) {
+      if (record.emoji == "😄") saw_big = record.count == 24;
+      if (record.emoji == "😊") saw_small = record.count == 25;
+      if (record.emoji == "🥳") saw_removed = true;
+    }
+    Expect(saw_big && saw_small && !saw_removed, "decay halves counts and drops zero");
+    Expect(!decay.words["衰减"].promoted, "decay result stays unpromoted");
+
+    Data kept;
+    for (int i = 1; i <= 100; ++i) ObserveCommit(kept, "衰减晋升", "😄", i);
+    Expect(kept.words["衰减晋升"].total == 50 && kept.words["衰减晋升"].records[0].count == 50,
+           "decay keeps promoted emoji counts");
+    Expect(kept.words["衰减晋升"].promoted && IsPromotedEmoji(kept, "衰减晋升", "😄"),
+           "promotion remains after decay");
+
+    // 只有普通词上屏（无表情）也要持久化分母，写汇总行。
+    Data normal;
+    Expect(ObserveCommit(normal, "只说词", "", 10), "observe normal-only word");
+    Expect(normal.words["只说词"].total == 1 && normal.words["只说词"].records.empty(),
+           "normal-only word has no empty record");
+    Expect(Serialize(normal).find("只说词\t\t0\t1\t10\t0\n") != std::string::npos,
+           "normal-only summary row serialized");
+
+    const std::string text = std::string(kHeader) + "\n" +
         "# old comment\n" +
         "bad line\n" +
-        "开心\t😄\t2\t100\n" +
-        "开心\t😊\t1\t200\n" +
-        "开心\t😄\t3\t50\n" +
-        "no\t\t1\t1\n" +
-        "开心\t😁\t0\t100\n" +
-        "开心\t😃\t1\t-5\n" +
-        "\n";
-    cyime::emoji_pref::Data parsed = cyime::emoji_pref::Parse(text);
-    Expect(parsed.words["开心"].size() == 2, "parsed two emoji records");
-    Expect(parsed.words["开心"][0].emoji == "😄" && parsed.words["开心"][0].count == 3 &&
-               parsed.words["开心"][0].last_time == 100,
-           "duplicate (word, emoji) keeps larger count/time");
-    Expect(parsed.words["开心"][1].emoji == "😊" && parsed.words["开心"][1].count == 1 &&
-               parsed.words["开心"][1].last_time == 200,
-           "other record kept");
-    Expect(parsed.unreadable.size() == 5, "bad lines preserved verbatim");
-    const std::string saved = cyime::emoji_pref::Serialize(parsed);
-    Expect(saved.rfind(cyime::emoji_pref::kHeader, 0) == 0, "serialized header first");
+        "开心\t😄\t4\t6\t100\t1\n" +
+        "开心\t😊\t2\t6\t200\t1\n" +
+        "只说词\t\t0\t5\t300\t0\n" +
+        "汇总晋升\t\t0\t7\t400\t1\n" +
+        "旧词\t🎉\t3\t100\n" +
+        "坏 词\t😄\t1\t1\t100\t1\n" +
+        "坏负\t😄\t-1\t1\t100\t0\n" +
+        "坏溢\t😄\t999999999999999999999999999999\t1\t100\t0\n" +
+        "坏列\t😄\t1\n" +
+        "坏汇总\t\t1\t5\t100\t0\n" +
+        "坏标记\t😄\t1\t2\t100\t2\n" +
+        "坏空\t\t0\t0\t100\t0\n";
+    Data parsed = Parse(text);
+    Expect(parsed.words["开心"].records.size() == 2, "parsed two emoji records");
+    Expect(parsed.words["开心"].total == 6 && parsed.words["开心"].promoted &&
+               parsed.words["开心"].last_active == 200,
+           "v2 word entry total/promoted restored");
+    Expect(parsed.words["开心"].records[0].emoji == "😄" &&
+               parsed.words["开心"].records[0].count == 4 &&
+               parsed.words["开心"].records[0].last_time == 100,
+           "v2 first record restored");
+    Expect(parsed.words["开心"].records[1].emoji == "😊" &&
+               parsed.words["开心"].records[1].count == 2 &&
+               parsed.words["开心"].records[1].last_time == 200,
+           "v2 second record restored");
+    Expect(parsed.words["只说词"].records.empty() && parsed.words["只说词"].total == 5 &&
+               parsed.words["只说词"].last_active == 300 && !parsed.words["只说词"].promoted,
+           "summary row restores denominator");
+    Expect(parsed.words["汇总晋升"].records.empty() && parsed.words["汇总晋升"].total == 7 &&
+               parsed.words["汇总晋升"].last_active == 400 && parsed.words["汇总晋升"].promoted,
+           "summary row restores promoted flag");
+    Expect(parsed.words["旧词"].total == 3 && parsed.words["旧词"].records.size() == 1 &&
+               parsed.words["旧词"].records[0].count == 3 && !parsed.words["旧词"].promoted,
+           "v1 row read inside v2 file");
+    Expect(parsed.unreadable.size() == 9, "bad v2 lines preserved verbatim");
+    const std::string saved = Serialize(parsed);
+    Expect(saved.rfind(kHeader, 0) == 0, "serialized v2 header first");
     Expect(saved.find("# old comment\n") != std::string::npos &&
                saved.find("bad line\n") != std::string::npos &&
-               saved.find("no\t\t1\t1\n") != std::string::npos,
+               saved.find("坏 词\t😄\t1\t1\t100\t1\n") != std::string::npos &&
+               saved.find("坏汇总\t\t1\t5\t100\t0\n") != std::string::npos,
            "unreadable lines written back");
-    const auto again = cyime::emoji_pref::Parse(saved);
-    Expect(cyime::emoji_pref::Serialize(again) == saved, "TSV roundtrip stable");
+    Expect(saved.find("只说词\t\t0\t5\t300\t0\n") != std::string::npos,
+           "summary row serialized");
+    Expect(saved.find("汇总晋升\t\t0\t7\t400\t1\n") != std::string::npos,
+           "promoted summary row serialized");
+    const auto again = Parse(saved);
+    Expect(Serialize(again) == saved, "v2 TSV roundtrip stable");
+    Expect(again.words["汇总晋升"].promoted, "promoted summary survives roundtrip");
 
-    cyime::emoji_pref::Data capped;
+    const Data legacy = Parse(std::string(kHeaderV1) + "\n旧词\t😄\t2\t100\n旧词\t😊\t1\t200\n");
+    Expect(legacy.unreadable.empty(), "v1 header skipped");
+    Expect(legacy.words["旧词"].total == 3 && legacy.words["旧词"].records.size() == 2 &&
+               !legacy.words["旧词"].promoted,
+           "v1 totals sum rows and promoted defaults false");
+    const std::string legacy_saved = Serialize(legacy);
+    Expect(Serialize(Parse(legacy_saved)) == legacy_saved, "v1 upgrades stably to v2");
+
+    Data capped;
     for (int i = 0; i < 9; ++i) {
       const std::string emoji = std::string(1, static_cast<char>('a' + i));
-      Expect(cyime::emoji_pref::Learn(capped, "词", emoji, 10 + i), "learn capped emoji");
+      Expect(ObserveCommit(capped, "词", emoji, 10 + i), "observe capped emoji");
     }
-    Expect(capped.words["词"].size() == cyime::emoji_pref::kMaxEmojisPerWord, "per-word emoji cap");
-    cyime::emoji_pref::Data many;
-    for (int i = 0; i <= static_cast<int>(cyime::emoji_pref::kMaxWords); ++i) {
-      cyime::emoji_pref::Learn(many, "w" + std::to_string(i), "😄", i);
+    Expect(capped.words["词"].records.size() == kMaxEmojisPerWord, "per-word emoji cap");
+    Expect(capped.words["词"].total == 9, "emoji eviction does not reduce total");
+    bool oldest_gone = true, newest_kept = false;
+    for (const auto& record : capped.words["词"].records) {
+      if (record.emoji == "a") oldest_gone = false;
+      if (record.emoji == "i") newest_kept = true;
     }
-    Expect(many.words.size() == cyime::emoji_pref::kMaxWords, "word cap");
-    Expect(many.words.count("w0") == 0 && many.words.count("w8000") == 1, "oldest word evicted");
+    Expect(oldest_gone && newest_kept, "least-count oldest emoji evicted before new record");
+
+    Data many;
+    for (size_t i = 0; i < kMaxWords; ++i) {
+      Expect(ObserveCommit(many, "w" + std::to_string(i), "", static_cast<long long>(i)),
+             "fill word cap");
+    }
+    Expect(many.words.size() == kMaxWords, "word cap");
+    Expect(ObserveCommit(many, "w0", "", 99998) && ObserveCommit(many, "w1", "", 99999),
+           "refresh old words before eviction");
+    Expect(ObserveCommit(many, "wNew", "", 500), "add word beyond cap");
+    Expect(many.words.size() == kMaxWords, "word cap after eviction");
+    Expect(many.words.count("w2") == 0, "evicts least recently active word");
+    Expect(many.words.count("w0") == 1 && many.words.count("w1") == 1 &&
+               many.words.count("wNew") == 1,
+           "recently active words kept");
+    Expect(many.words["w0"].total == 2 && many.words["w0"].last_active == 99998,
+           "updated old word stats");
+    Expect(many.words["wNew"].total == 1 && many.words["wNew"].last_active == 500,
+           "new word stats restored");
   }
   // Helper type predicates.
   Expect(IsExpandedExtraType(OverflowTypeFor(ExtraKind::kDatetime)), "datetime extra type");

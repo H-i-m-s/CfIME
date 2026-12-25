@@ -11,10 +11,12 @@
 // without places reads "time<TAB>place" as the time and treats the pin as a front pin; a reader without schemas
 // reads the place up to the tab and ignores the rest.
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
-namespace rime { class Context; }
+namespace rime { class Candidate; class Context; }
 
 namespace cyime::pins {
 // Highest place a pin can be fixed at: three pages of nine.
@@ -53,17 +55,26 @@ bool UnpinCode(const std::string& code, const std::string& text);
 // Every pin, by code, first pinned first, with the schema it was pinned in (empty for pins saved before 1.16).
 std::vector<Entry> All();
 
-// 本地个人偏好（emoji_pref.h）：用户点选了某个词的某个表情后，下次该词的表情组把它排第一。
-struct EmojiPick {
+// 本地个人偏好（emoji_pref.h）：统计每个词与它各表情的上屏次数；强偏好且满足比例时把该表情晋升到第 1 位。
+struct CommitOutcome {
   std::string word;
   std::string emoji;
+  bool is_emoji = false;
 };
-// 按候选对象指针查生成时登记的精确归属词（ExtraLimitTranslation 产出表情时记下），查不到返回 false。
-bool ResolveEmojiPreference(rime::Context* context, std::size_t index, EmojiPick* pick);
-// 同上，但先在活动菜单里按文字找目标表情（最多看 200 项），取第一个有精确归属记录的候选；找不到返回 false。
-bool ResolveEmojiPreference(rime::Context* context, const std::string& emoji_text, EmojiPick* pick);
-// 选词成功后才调用：记一次偏好，立刻生效并同步写 <user dir>/cyime_emoji_prefs.txt（写盘失败不影响内存）。
-bool RecordEmojiPreference(const EmojiPick& pick);
+// 解析候选对象对应的上屏统计：表情按指针归属表找到原始词，普通词可由指针表或已有统计记录确认。
+bool ResolveOutcomeForCandidate(const std::shared_ptr<rime::Candidate>& candidate, CommitOutcome* outcome);
+// 在活动菜单前 200 项里按文字找候选，逐个解析；优先命中指针归属表里的那个对象。
+bool ResolveOutcomeForText(rime::Context* context, const std::string& text, CommitOutcome* outcome);
+// 记一次上屏：word 必填，emoji_or_empty 非空表示选了这个表情；写盘按 2 秒节流。
+bool RecordWordCommit(const std::string& word, const std::string& emoji_or_empty);
+// 挂上当前 Context 的 commit_notifier（全局最多一条连接，换会话时自动换绑）。
+void EnsureCommitHook(rime::Context* context);
+// 已处理提交的递增序号，用于判断选词调用是否已经走过 Context::Commit。
+std::uint64_t CommitEventSeq();
+// 会话销毁前把节流期间尚未落盘的统计补写一次。
+void FlushEmojiPrefs();
+// 该词是否已把 `emoji` 晋升到候选栏第 1 位。
+bool IsPromotedForWord(const std::string& word, const std::string& emoji);
 // 一个词的表情候选组按偏好重排（供 ExtraLimitTranslation 与测试复用）。
 void ReorderEmojiCandidates(const std::string& word, std::vector<std::string>& emojis);
 

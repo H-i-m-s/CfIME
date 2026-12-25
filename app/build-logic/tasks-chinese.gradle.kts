@@ -2,6 +2,7 @@ import cyime.build.ChineseDictionaryText
 import cyime.build.CyimeDigest
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 // Pinned upstream dictionaries; local schema/filter adaptations are recorded below.
@@ -16,6 +17,77 @@ val radicalSourceRoot = layout.buildDirectory.dir("generated/radical-source")
 val chineseTopFiles = setOf("LICENSE", "README.md", "rime_ice.schema.yaml", "rime_ice.dict.yaml",
     "double_pinyin_flypy.schema.yaml", "melt_eng.schema.yaml", "melt_eng.dict.yaml",
     "radical_pinyin.dict.yaml", "symbols_v.yaml", "symbols_caps_v.yaml")
+// 候选词表 data/emoji_candidate_words.tsv 由 tools/emoji/build_candidate_emoji_table.py 生成。
+// 来源或脚本变化时在 prepareChineseDictionaries 之前自动重跑；脚本只用标准库、只读仓库内本地文件，
+// 离线构建也能跑。找不到 Python 或脚本失败只警告并退回仓库里已有的成品表，不让打包失败。
+val buildCandidateEmojiWords by tasks.registering {
+    group = "build setup"
+    description = "由人工别名、雾凇别名与 CLDR 中文标注重新生成 data/emoji_candidate_words.tsv"
+    val python = providers.gradleProperty("pythonExecutable").orNull ?: "python"
+    val script = rootProject.file("tools/emoji/build_candidate_emoji_table.py")
+    val sources = listOf(
+        script,
+        rootProject.file("tools/expression_labels/build_emoji_labels.py"),
+        rootProject.file("tools/expression_labels/sources/cldr-zh-annotations.xml"),
+        rootProject.file("tools/expression_labels/sources/rime-ice-emoji.txt"),
+        rootProject.file("tools/expression_labels/sources/cyime-extra-aliases.tsv"),
+        file("data/emoji_colloquial_zh.tsv"),
+        file("data/emoji_frequency_unicode.tsv"),
+        file("src/main/java/com/kingzcheung/xime/data/EmojiData.kt"),
+    )
+    inputs.files(sources)
+    val output = file("data/emoji_candidate_words.tsv")
+    outputs.file(output)
+    val stampFile = layout.buildDirectory.file("candidate-emoji/buildCandidateEmojiWords.ok").get().asFile
+    outputs.file(stampFile)
+    // 光有上面的输出声明不够：上次失败时产物没变，Gradle 仍会认为它是最新。印记不在就强制重试。
+    outputs.upToDateWhen { stampFile.isFile }
+    doLast {
+        // 先留一份已提交的成品：脚本若中途写坏或失败退出，用原字节恢复，离线/无 Python 环境仍有表可用。
+        val previous = if (output.isFile) output.readBytes() else null
+        var failure: String? = null
+        var process: Process? = null
+        try {
+            val started = ProcessBuilder(python, script.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            process = started
+            val finished = started.waitFor(10, TimeUnit.MINUTES)
+            if (!finished) {
+                started.destroyForcibly()
+                started.waitFor(10, TimeUnit.SECONDS)
+                failure = "脚本运行超过 10 分钟"
+            } else {
+                // 脚本摘要只有十几行，远小于管道缓冲，等退出后再读全输出不会卡住。
+                val transcript = started.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (started.exitValue() != 0) {
+                    failure = transcript.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }
+                        ?: "脚本退出码 ${started.exitValue()}"
+                } else if (!output.isFile) {
+                    failure = "脚本已结束但没有产出 ${output.name}"
+                }
+            }
+        } catch (e: Exception) {
+            process?.let { if (it.isAlive) it.destroyForcibly() }
+            failure = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        } finally {
+            runCatching { process?.inputStream?.close() }
+        }
+        if (failure != null) {
+            stampFile.delete()
+            if (previous != null && (!output.isFile || !output.readBytes().contentEquals(previous))) {
+                output.parentFile?.mkdirs()
+                output.writeBytes(previous)
+            }
+            logger.warn("[候选表情] 没重生成候选词表：$failure，本次用仓库里已有的产物")
+        } else {
+            stampFile.parentFile?.mkdirs()
+            stampFile.writeText("ok\n")
+            logger.lifecycle("[候选表情] 已重新生成 emoji_candidate_words.tsv")
+        }
+    }
+}
+
 val prepareChineseDictionaries by tasks.registering {
     group = "build setup"
     val revision = chineseRevision
@@ -132,9 +204,12 @@ val prepareChineseDictionaries by tasks.registering {
     // 所以声明成 optional：缺了照样能构建。
     val extraEmojiAliases = rootProject.file("tools/expression_labels/sources/cyime-extra-aliases.tsv")
     inputs.file(extraEmojiAliases).optional(true)
-    // 候选里跟在词后面的表情表（tools/emoji/build_candidate_emoji_table.py 从人工别名、雾凇别名与 CLDR 生成）。
+    // 候选里跟在词后面的表情表（tools/emoji/build_candidate_emoji_table.py 从人工别名、雾凇别名与 CLDR 生成；
+    // 来源或脚本变化时由上面的 buildCandidateEmojiWords 自动重算，也可手动运行该脚本重新生成）。
     val emojiCandidateWords = file("data/emoji_candidate_words.tsv")
     inputs.file(emojiCandidateWords)
+    // 先生成任务更新词表，Gradle 再对更新后的文件快照输入哈希；内容没变时本任务仍可命中缓存跳过。
+    dependsOn(buildCandidateEmojiWords)
     outputs.dir(chineseRoot)
     outputs.dir(radicalSourceRoot)
     doLast {

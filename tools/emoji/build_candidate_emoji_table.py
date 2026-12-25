@@ -16,7 +16,8 @@
 文字符号和纯肤色修饰符都不会混进候选表。宽标签（合计指向超过 12 个去重表情）整词不收，
 人工精选源里的词豁免。去重后的表情里若有国旗，国旗排在所有非国旗表情之前。
 
-运行：conda run -n Agent python tools/emoji/build_candidate_emoji_table.py
+正常构建由 app/build-logic/tasks-chinese.gradle.kts 在来源或脚本变化时自动重跑本脚本；也可手动运行：
+conda run -n Agent python tools/emoji/build_candidate_emoji_table.py
 """
 from __future__ import annotations
 

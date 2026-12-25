@@ -1,7 +1,9 @@
 #include "candidate_pins.h"
 #include "emoji_limit.h"
 #include "sentence_block.h"
+#include "typed_english.h"
 #include <algorithm>
+#include <cstdint>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -11,15 +13,18 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#include <pinyin_syllable_selection.h>
 #include <rime/candidate.h>
 #include <rime/component.h>
 #include <rime/composition.h>
+#include <rime/config.h>
 #include <rime/context.h>
 #include <rime/engine.h>
 #include <rime/filter.h>
 #include <rime/gear/translator_commons.h>
 #include <rime/menu.h>
 #include <rime/registry.h>
+#include <rime/schema.h>
 #include <rime/segmentation.h>
 #include <rime/translation.h>
 
@@ -408,8 +413,331 @@ class SentenceBlockTranslation : public Translation {
   bool source_at_current_ = false;
 };
 
+// ---- Typed English picks and demoted words (typed_english.h) ----
+// cyime_typed_english.txt (append-only lowercase picks, compacted when it grows past 2x the limit) and
+// cyime_en_demoted.txt are read through size+mtime caches: the app rewrites them (EnglishWordMemory.kt) without
+// restarting the engine, so a changed file must be read again on the next key.
+struct TypedFileStamp {
+  std::filesystem::file_time_type time{};
+  std::uintmax_t size = 0;
+  bool exists = false;
+};
+
+void ReadTypedStamp(const std::filesystem::path& path, TypedFileStamp* stamp) {
+  *stamp = {};
+  if (path.empty()) return;
+  std::error_code error;
+  const auto time = std::filesystem::last_write_time(path, error);
+  if (error) return;
+  const auto size = std::filesystem::file_size(path, error);
+  stamp->time = time;
+  stamp->size = error ? 0 : size;
+  stamp->exists = true;
+}
+
+bool SameTypedStamp(const TypedFileStamp& a, const TypedFileStamp& b) {
+  return a.exists == b.exists && a.time == b.time && a.size == b.size;
+}
+
+bool WriteTypedWords(const std::filesystem::path& path, const std::vector<std::string>& words) {
+  if (path.empty()) return false;
+  auto pending = path;
+  pending += ".tmp";
+  {
+    std::ofstream out(pending, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    for (const auto& word : words) out << word << '\n';
+    out.flush();
+    if (!out) return false;
+  }
+  std::error_code error;
+  std::filesystem::rename(pending, path, error);
+  if (error) {
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    error.clear();
+    std::filesystem::rename(pending, path, error);
+  }
+  return !error;
+}
+
+std::mutex typed_mutex;
+std::filesystem::path typed_counts_path;
+std::filesystem::path typed_demoted_path;
+std::map<std::string, int> typed_counts;
+TypedFileStamp typed_counts_stamp;
+bool typed_counts_loaded = false;
+std::size_t typed_counts_lines = 0;
+std::set<std::string> typed_demoted;
+TypedFileStamp typed_demoted_stamp;
+bool typed_demoted_loaded = false;
+
+void LoadTypedCounts(const TypedFileStamp& stamp) {
+  typed_counts.clear();
+  typed_counts_lines = 0;
+  typed_counts_stamp = stamp;
+  typed_counts_loaded = true;
+  if (!stamp.exists) return;
+  std::ifstream in(typed_counts_path, std::ios::binary);
+  if (!in) return;
+  std::deque<std::string> recent;
+  bool overflow = false;
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto word = typed_english::CountedWord(line);
+    if (word.empty()) continue;
+    if (recent.size() >= typed_english::kCompactAtCountLines) {
+      recent.pop_front();
+      overflow = true;
+    }
+    recent.push_back(word);
+  }
+  if (overflow) {
+    while (recent.size() > typed_english::kMaxCountLines) recent.pop_front();
+    const std::vector<std::string> kept(recent.begin(), recent.end());
+    if (WriteTypedWords(typed_counts_path, kept)) {
+      TypedFileStamp updated;
+      ReadTypedStamp(typed_counts_path, &updated);
+      typed_counts_stamp = updated;
+    }
+  }
+  typed_counts_lines = recent.size();
+  const std::vector<std::string> words(recent.begin(), recent.end());
+  typed_counts = typed_english::CountWords(words);
+}
+
+void RefreshTypedCounts() {
+  if (typed_counts_path.empty()) return;
+  TypedFileStamp stamp;
+  ReadTypedStamp(typed_counts_path, &stamp);
+  if (typed_counts_loaded && SameTypedStamp(stamp, typed_counts_stamp)) return;
+  LoadTypedCounts(stamp);
+}
+
+void AppendTypedCount(const std::string& word) {
+  if (typed_counts_lines >= typed_english::kCompactAtCountLines) {
+    std::deque<std::string> recent;
+    std::ifstream in(typed_counts_path, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+      const auto old = typed_english::CountedWord(line);
+      if (old.empty()) continue;
+      if (recent.size() >= typed_english::kCompactAtCountLines) recent.pop_front();
+      recent.push_back(old);
+    }
+    while (recent.size() >= typed_english::kMaxCountLines) recent.pop_front();
+    recent.push_back(word);
+    const std::vector<std::string> kept(recent.begin(), recent.end());
+    if (!WriteTypedWords(typed_counts_path, kept)) return;
+    typed_counts = typed_english::CountWords(kept);
+    typed_counts_lines = kept.size();
+    TypedFileStamp stamp;
+    ReadTypedStamp(typed_counts_path, &stamp);
+    typed_counts_stamp = stamp;
+    typed_counts_loaded = true;
+    return;
+  }
+  std::ofstream out(typed_counts_path, std::ios::binary | std::ios::app);
+  if (!out) return;
+  out << word << '\n';
+  out.flush();
+  if (!out) return;
+  ++typed_counts[word];
+  ++typed_counts_lines;
+  TypedFileStamp stamp;
+  ReadTypedStamp(typed_counts_path, &stamp);
+  typed_counts_stamp = stamp;
+  typed_counts_loaded = true;
+}
+
+int TypedPickCount(const std::string& lower_word) {
+  std::lock_guard<std::mutex> lock(typed_mutex);
+  if (typed_counts_path.empty()) return 0;
+  RefreshTypedCounts();
+  const auto found = typed_counts.find(lower_word);
+  return found == typed_counts.end() ? 0 : found->second;
+}
+
+void RecordTypedPick(const std::string& lower_word) {
+  std::lock_guard<std::mutex> lock(typed_mutex);
+  if (typed_counts_path.empty() || !typed_english::IsAsciiLetters(lower_word)) return;
+  RefreshTypedCounts();
+  AppendTypedCount(lower_word);
+}
+
+void LoadTypedDemoted(const TypedFileStamp& stamp) {
+  typed_demoted.clear();
+  typed_demoted_stamp = stamp;
+  typed_demoted_loaded = true;
+  if (!stamp.exists) return;
+  std::ifstream in(typed_demoted_path, std::ios::binary);
+  if (!in) return;
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto word = typed_english::CountedWord(line);
+    if (!word.empty()) typed_demoted.insert(word);
+  }
+}
+
+void RefreshTypedDemoted() {
+  if (typed_demoted_path.empty()) return;
+  TypedFileStamp stamp;
+  ReadTypedStamp(typed_demoted_path, &stamp);
+  if (typed_demoted_loaded && SameTypedStamp(stamp, typed_demoted_stamp)) return;
+  LoadTypedDemoted(stamp);
+}
+
+bool IsTypedDemoted(const std::string& lower_word) {
+  std::lock_guard<std::mutex> lock(typed_mutex);
+  if (typed_demoted_path.empty()) return false;
+  RefreshTypedDemoted();
+  return typed_demoted.count(lower_word) != 0;
+}
+
+void OpenTypedEnglish(const std::string& user_dir) {
+  std::lock_guard<std::mutex> lock(typed_mutex);
+  typed_counts.clear();
+  typed_counts_loaded = false;
+  typed_counts_stamp = {};
+  typed_counts_lines = 0;
+  typed_demoted.clear();
+  typed_demoted_loaded = false;
+  typed_demoted_stamp = {};
+  if (user_dir.empty()) {
+    typed_counts_path.clear();
+    typed_demoted_path.clear();
+    return;
+  }
+  const auto dir = std::filesystem::u8path(user_dir);
+  typed_counts_path = dir / typed_english::kCountFileName;
+  typed_demoted_path = dir / typed_english::kDemotedFileName;
+}
+
+constexpr char kTypedEnglishLearnerProperty[] = "cyime_typed_english_learn";
+
+// One commit notifier per context (a session property, never cleared by Context::Clear), unincognito only.
+// It does not capture the filter, so the lambda cannot outlive anything it points at.
+void EnsureTypedEnglishLearner(Context* context) {
+  if (!context || !context->get_property(kTypedEnglishLearnerProperty).empty()) return;
+  context->set_property(kTypedEnglishLearnerProperty, "1");
+  context->commit_notifier().connect([](Context* ctx) {
+    if (!ctx || ctx->get_option("_cyime_incognito")) return;
+    const std::string input = ctx->input();
+    const std::string committed = ctx->GetCommitText();
+    if (!typed_english::CountableCommit(input, committed)) return;
+    RecordTypedPick(typed_english::CountKey(committed));
+  });
+}
+
+bool IsSyntheticEnglish(const an<Candidate>& candidate) {
+  if (!candidate) return false;
+  bool synthetic = false;
+  for (const auto& item : Candidate::GetGenuineCandidates(candidate)) {
+    if (!item) continue;
+    if (item->type() != "cyime_en") return false;
+    synthetic = true;
+  }
+  return synthetic;
+}
+
+// Unified final placement for a typed English word that has enough select evidence. The menu stream is already
+// past the schema filters (candidate policy, mixed order, Lua memory, simplifier, uniquifier); this wrapper moves
+// the one matching candidate to the front and passes everything else in order. It reads at most kScanLimit
+// candidates ahead and then continues lazily, so the rest of the menu is never drained for one word.
+class TypedEnglishTranslation : public Translation {
+ public:
+  TypedEnglishTranslation(an<Translation> source, const std::string& code, std::size_t start, std::size_t end)
+      : source_(std::move(source)), code_(code), start_(start), end_(end) {
+    std::vector<an<Candidate>> scanned;
+    std::vector<typed_english::Variant> matches;
+    while (scanned.size() < typed_english::kScanLimit && !source_->exhausted()) {
+      auto candidate = source_->Peek();
+      if (!candidate) {
+        source_->Next();
+        continue;
+      }
+      const std::size_t index = scanned.size();
+      scanned.push_back(candidate);
+      if (candidate->start() == start_ && candidate->end() == end_ &&
+          typed_english::Matches(code_, candidate->text(), true)) {
+        matches.push_back({candidate->text(), IsSyntheticEnglish(candidate), index});
+      }
+      if (scanned.size() < typed_english::kScanLimit) {
+        source_->Next();
+      } else {
+        // Leave source_ positioned on the last scanned candidate until the buffered head has been yielded, so the
+        // inner UniquifiedTranslation sees the menu's earlier candidates before it dedups the first tail one.
+        pending_advance_ = true;
+      }
+    }
+    const auto lead = typed_english::ChooseLead(code_, matches);
+    const auto order = typed_english::OrderWithLead(scanned.size(), lead);
+    std::vector<std::string> texts;
+    texts.reserve(order.size());
+    for (const auto index : order) texts.push_back(scanned[index]->text());
+    // Draining the head ahead of Menu::Prepare keeps the inner uniquifier from seeing earlier candidates, so equal
+    // texts in this window are merged here exactly as it would have done; duplicate text is never shown twice.
+    for (const auto& group : typed_english::GroupByText(texts)) {
+      auto candidate = scanned[order[group.first]];
+      if (!group.extra.empty()) {
+        auto merged = New<UniquifiedCandidate>(candidate, "uniquified");
+        for (const auto position : group.extra) merged->Append(scanned[order[position]]);
+        candidate = merged;
+      }
+      buffered_.push_back(candidate);
+    }
+    Advance();
+  }
+
+  bool Next() override {
+    if (exhausted()) return false;
+    if (source_at_current_) {
+      source_at_current_ = false;
+      source_->Next();
+    }
+    Advance();
+    return !exhausted();
+  }
+  an<Candidate> Peek() override { return current_; }
+
+ private:
+  void Advance() {
+    current_.reset();
+    if (position_ < buffered_.size()) {
+      current_ = buffered_[position_++];
+      return;
+    }
+    if (pending_advance_) {
+      pending_advance_ = false;
+      if (!source_->exhausted()) source_->Next();
+    }
+    while (!source_->exhausted()) {
+      auto candidate = source_->Peek();
+      if (!candidate) {
+        source_->Next();
+        continue;
+      }
+      current_ = candidate;
+      source_at_current_ = true;
+      return;
+    }
+    set_exhausted(true);
+  }
+
+  an<Translation> source_;
+  std::string code_;
+  std::size_t start_ = 0;
+  std::size_t end_ = 0;
+  CandidateList buffered_;
+  std::size_t position_ = 0;
+  bool pending_advance_ = false;
+  an<Candidate> current_;
+  bool source_at_current_ = false;
+};
+
 // Appended by the engine after every schema's own filters (engine.cc): the emoji limit for every menu, blocked
-// sentences moved down, then the pins of the code when it has any (a pin still wins over a block).
+// sentences moved down, the typed-English promotion when its evidence is enough, then the pins of the code when it
+// has any (a pin still wins over an automatic promotion).
 class PinFilter : public Filter {
  public:
   explicit PinFilter(const Ticket& ticket) : Filter(ticket) {}
@@ -419,9 +747,16 @@ class PinFilter : public Filter {
     blocked_.clear();
     input_.clear();
     code_.clear();
+    span_code_.clear();
+    span_start_ = 0;
+    span_end_ = 0;
     if (!engine_ || !segment || !engine_->context()) return false;
+    EnsureTypedEnglishLearner(engine_->context());
     const auto& input = engine_->context()->composition().input();
     if (segment->end > segment->start && segment->end <= input.size()) {
+      span_start_ = segment->start;
+      span_end_ = segment->end;
+      typed_english::TypedCode(input, span_start_, span_end_, &span_code_);
       const auto code = NormalizeCode(input.substr(segment->start, segment->end - segment->start));
       pinned_ = PinsOf(code);
       blocked_ = block_file.For(code);
@@ -439,6 +774,20 @@ class PinFilter : public Filter {
     }
     translation = New<ExtraLimitTranslation>(translation, std::move(texts), pinned_emoji);
     if (!blocked_.empty()) translation = New<SentenceBlockTranslation>(translation, input_, code_, blocked_);
+    if (engine_ && engine_->context() && !span_code_.empty()) {
+      auto* context = engine_->context();
+      int configured = typed_english::kLeadPicks;
+      if (auto* schema = engine_->schema(); schema && schema->config())
+        schema->config()->GetInt(typed_english::kLeadPicksConfig, &configured);
+      const int threshold = typed_english::LeadThreshold(configured);
+      const std::string lower_code = typed_english::Lower(span_code_);
+      const int picks = TypedPickCount(lower_code);
+      const bool blocked = !context->get_property("cyime_aux").empty() ||
+          ::cyime::pinyin_selection::HasActiveSelection(*context, engine_->schema());
+      const bool demoted = picks >= threshold && IsTypedDemoted(lower_code);
+      if (typed_english::AllowedToLead(picks, threshold, demoted, blocked))
+        translation = New<TypedEnglishTranslation>(translation, span_code_, span_start_, span_end_);
+    }
     if (pinned_.empty()) return translation;
     return New<PinTranslation>(translation, pinned_);
   }
@@ -448,6 +797,9 @@ class PinFilter : public Filter {
   std::set<std::string> blocked_;
   std::string input_;
   std::string code_;
+  std::string span_code_;
+  std::size_t span_start_ = 0;
+  std::size_t span_end_ = 0;
 };
 
 // Adds, moves (place changed) or removes the pin of `text` for `code` and saves. `place` -1 removes.
@@ -501,6 +853,7 @@ void Initialize(const std::string& user_dir) {
     Load();
   }
   block_file.Open(user_dir);
+  OpenTypedEnglish(user_dir);
   Registry::instance().Register("cyime_pins", new Component<PinFilter>());
 }
 

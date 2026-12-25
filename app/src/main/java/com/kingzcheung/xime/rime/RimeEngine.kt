@@ -2370,6 +2370,7 @@ class RimeEngine {
 
     /**
      * 同 [forgetCandidateAtRevision]，核对通过后、动手之前先把会改到的东西存进 [snapshotFile]。
+     * 快照里带英文记忆文件、选词计数文件（cyime_typed_english.txt）和整句屏蔽文件。
      * 快照存不下来时照样忘掉（和以前一样），只是不能撤销。
      */
     @androidx.annotation.WorkerThread
@@ -2388,7 +2389,7 @@ class RimeEngine {
             if (!nativeExportUserDictForUndo(snapshotFile.path)) return@runCatching null
             val dir = File(userDataDir)
             val english = listOf(EnglishWordMemory.FILE_NAME, EnglishWordMemory.DEMOTED_FILE_NAME,
-                SentenceBlockList.FILE_NAME).associateWith { name ->
+                EnglishWordMemory.TYPED_FILE_NAME, SentenceBlockList.FILE_NAME).associateWith { name ->
                 File(dir, name).takeIf { it.isFile }?.readBytes()
             }
             val pin = nativeCandidatePinInfo(expectedText)?.takeIf { it.getOrNull(0) == 1 }?.getOrElse(1) { 0 }
@@ -2420,7 +2421,8 @@ class RimeEngine {
     }
 
     /**
-     * 同一个输入重新出候选：候选来源的文件改了（长按删掉的英文词记进 cyime_en_demoted.txt、忘掉回车记住的英文词）。
+     * 同一个输入重新出候选：候选来源的文件改了（长按删掉的英文词记进 cyime_en_demoted.txt、忘掉回车记住的英文词、
+     * 清掉 cyime_typed_english.txt 的选词次数）。
      * 以前用 setInput(getInput())，同一串编码引擎不重翻，候选栏要再按一个键才变（11-26 平板：忘记 appoint）。
      */
     internal fun refreshComposition(): Boolean = locked {

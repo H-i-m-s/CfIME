@@ -1777,7 +1777,7 @@ public:
         return stillOffered(context, text) ? 1 : 3;
     }
 
-    // 候选来源的文件改了（cyime_en_memory.txt、cyime_en_demoted.txt）：同一个输入重新出候选。
+    // 候选来源的文件改了（cyime_en_memory.txt、cyime_en_demoted.txt、cyime_typed_english.txt）：同一个输入重新出候选。
     // set_input 同一串编码不会重翻（Segmentation::Reset 只丢变了的段，没变的段带着旧候选留着），要先清掉没确认的段。
     bool refreshComposition() {
         if (!rime || !session_id_) return false;

@@ -83,27 +83,39 @@ object CandidateGlossary {
 
     fun isInstalled(context: Context): Boolean = file(context).let { it.isFile && it.length() > 0 }
 
+    /** 当前设置是否要释义：注释内容选了释义，且注释未隐藏。 */
+    internal fun glossWanted(context: Context): Boolean =
+        SettingsPreferences.candidateCommentContent(context) == CandidateCommentContent.GLOSS &&
+            SettingsPreferences.candidateCommentMode(context) != CandidateCommentMode.HIDE
+
+    /** 词典文件的版本标记：换了文件（大小或修改时间变了）就不再装旧线程读到的那份。 */
+    internal fun signatureOf(source: File): String = "${source.absolutePath}:${source.length()}:${source.lastModified()}"
+
     /** 按当前设置在后台加载或释放词典；只读偏好和文件信息，可在主线程调用。 */
     fun prepare(context: Context) {
         val source = file(context)
-        val wanted = SettingsPreferences.candidateCommentContent(context) == CandidateCommentContent.GLOSS &&
-            SettingsPreferences.candidateCommentMode(context) != CandidateCommentMode.HIDE
+        val wanted = glossWanted(context)
         if (wanted && !source.isFile) upgradeFromLegacy(context)
         if (!wanted || !source.isFile) {
             release()
             return
         }
-        val current = "${source.absolutePath}:${source.length()}:${source.lastModified()}"
+        val current = signatureOf(source)
         if (current == signature || !loading.compareAndSet(false, true)) return
+        val app = context.applicationContext
         thread(name = "candidate-gloss", isDaemon = true) {
             try {
-                val corrections = context.resources.openRawResource(R.raw.candidate_gloss_corrections)
+                val corrections = app.resources.openRawResource(R.raw.candidate_gloss_corrections)
                 val opened = GlossTable.open(source, readCorrections(corrections))
-                opened.overlay = openPrivateAsset(context)
-                synchronized(composed) { composed.clear() }
-                table = opened
-                signature = current
-                revisionState.intValue++
+                opened.overlay = openPrivateAsset(app)
+                // 读盘期间设置可能已切走、词典可能已释放、文件可能被换掉：只有仍然要释义且文件没变才装进内存。
+                // 过期就不碰 table、signature 与 composed，避免把用户刚关掉的释义又显示出来或清掉别处已放好的状态。
+                if (glossWanted(app) && signatureOf(source) == current) {
+                    synchronized(composed) { composed.clear() }
+                    table = opened
+                    signature = current
+                    revisionState.intValue++
+                }
             } catch (error: Exception) {
                 FileLogger.w(TAG, "释义词典加载失败：${error.message}")
             } finally {

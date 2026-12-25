@@ -88,16 +88,30 @@ internal fun CandidateState.spaceCandidateIndex(profile: InputProfile): Int {
     return if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex else 0
 }
 
-/** 候选栏首位是表情（含 FE0F 变体选择符或 BMP 彩色 emoji）时，空格上屏它而不是九键高亮项。 */
+/** 候选栏首位是严格意义上的一整个表情（全部码位都属于表情序列，且至少有一个彩色表情码位）时，
+ * 空格上屏它而不是九键高亮项；与 C++ emoji_limit.h 的 IsEmoji 判定一致，混排文字（如「好😄」）不算。 */
 internal fun isPromotableBarEmojiText(text: String): Boolean {
+    if (text.isEmpty()) return false
     var i = 0
+    var pictographic = false
     while (i < text.length) {
         val cp = text.codePointAt(i)
-        if (cp in 0x1F000..0x1FAFF || cp == 0xFE0F || isBmpEmojiPresentation(cp)) return true
+        if (isPictographic(cp)) pictographic = true
+        if (!isEmojiPart(cp)) return false
         i += Character.charCount(cp)
     }
-    return false
+    return pictographic
 }
+
+/** 与 C++ emoji_limit.h 的 Pictographic 一致。 */
+private fun isPictographic(cp: Int): Boolean =
+    cp in 0x1F000..0x1FAFF || cp == 0xFE0F || cp == 0x20E3 || isBmpEmojiPresentation(cp)
+
+/** 与 C++ emoji_limit.h 的 EmojiPart 一致：表情序列允许的连接符、变体选择符、标签与构成符号。 */
+private fun isEmojiPart(cp: Int): Boolean =
+    isPictographic(cp) || cp == 0x200D || cp == 0xFE0E || cp in 0xE0020..0xE007F ||
+        cp in 0x2000..0x2BFF || cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299 ||
+        cp == 0x00A9 || cp == 0x00AE || cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code
 
 /** 与 C++ emoji_limit.h 的 BmpEmojiPresentation 同一组 BMP 彩色 emoji 码位；不含 ★、句号、顿号等文字符号。 */
 private fun isBmpEmojiPresentation(cp: Int): Boolean = when (cp) {

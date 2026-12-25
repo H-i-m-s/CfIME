@@ -1,4 +1,5 @@
 #include "candidate_pins.h"
+#include "emoji_expanded.h"
 #include "emoji_limit.h"
 #include "emoji_pref.h"
 #include "sentence_block.h"
@@ -19,12 +20,14 @@
 #include <rime/candidate.h>
 #include <rime/component.h>
 #include <rime/composition.h>
+#include <rime/config.h>
 #include <rime/context.h>
 #include <rime/engine.h>
 #include <rime/filter.h>
 #include <rime/gear/translator_commons.h>
 #include <rime/menu.h>
 #include <rime/registry.h>
+#include <rime/schema.h>
 #include <rime/segmentation.h>
 #include <rime/translation.h>
 
@@ -51,6 +54,23 @@ std::mutex emoji_mutex;
 emoji_pref::Data emoji_prefs;
 std::filesystem::path emoji_file;
 bool emoji_writable = false;
+
+// 扩充候选表情映射表（emoji_expanded.h）：Initialize 时从 <user_dir>/opencc/cyime_emoji_expanded.txt 整表读入，
+// 读写用同一把锁，重新 Initialize 时整体替换。文件不存在时表为空。
+std::mutex emoji_expanded_mutex;
+std::unordered_map<std::string, std::vector<std::string>> emoji_expanded_table;
+
+// 偏好记录闸门（与运行时选项同步）：子开关 _cyime_emoji_expanded_off 或主开关 emoji 任一关闭时，
+// 停止记录新的偏好统计与写盘（含普通词分母），已存数据不动；两者相互独立，避免一个 setOption 覆盖另一个。
+std::atomic<bool> g_emoji_expanded_pref{true};
+std::atomic<bool> g_emoji_master_on{true};
+
+std::vector<std::string> ExpandedEmojisFor(const std::string& word) {
+  std::lock_guard<std::mutex> lock(emoji_expanded_mutex);
+  const auto found = emoji_expanded_table.find(word);
+  if (found == emoji_expanded_table.end()) return {};
+  return found->second;
+}
 
 // 候选指针 → 产出它的原始普通词（表情候选标记 is_emoji）。独立锁，与 emoji_mutex 不嵌套。
 struct EmojiOwnerEntry {
@@ -289,18 +309,29 @@ std::vector<detail::Placed> PinsOf(const std::string& code) {
   return placed;
 }
 
+// 候选表情接管方式：由 PinFilter 按当前方案的 emoji/opencc_config 与运行时开关决定。
+enum class EmojiHandling {
+  kLegacy,    // 非中文方案，或中文 emoji.json 但扩充关闭（或主开关关）：原生表情按原版 legacy_emoji 规则摆放
+  kExpanded,  // 中文 emoji.json 方案且主开关与扩充子开关均开：丢弃中文原生表情，按扩充映射表合成
+};
+
 // 候选里的附加条目（时间日期、希腊字母、表情）同类首栏最多一个、最早排第三（emoji_limit.h）：
 // - 普通词保前两位；同类首项在前面不够两个普通词时先压着，够了按时间日期→希腊字母→表情依次放出；
 // - 多余的时间日期与希腊字母包成 cyime_*_extra 延后到前 4 个普通词之后并仅在展开页显示；
-// - 每个普通词的表情组先按本地偏好（这个词总选哪个表情）重排，再交给 ExtraPlacement：
-//   第 1 个照旧争顶条主位置，第 2–4 个与进不了顶条的第 1 个包成 cyime_emoji_extra 延后；
-//   只有前 2 个有表情的词组能给展开页补项，更后的词组若顶条已占就整组丢弃；第 5 个起丢弃；
-//   不够两个普通词而进不了候选栏的主表情在流尽头也按仅展开项发出；
+// - 中文 simplifier 的表情分两种模式：
+//   扩充开启（默认）：OpenCC simplifier 仍读上游 cyime_emoji.txt，但它吐出的原生表情全部丢弃；
+//     每当发出一个未被固定的普通词且命中扩充表时，按表内顺序合成表情组，先按本地偏好重排，
+//     再交给扩充版 ExtraPlacement：第 1 个凑顶条主位置，第 2–4 个和进不了顶条的放展开页，
+//     只有前 2 个有表情的词组能给展开页补项，更后的词组若顶条已占就整组丢弃；第 5 个起丢弃；
+//   扩充关闭及非中文 simplifier（英文、日文等）：原生表情不重排、不登记归属，直接按 legacy_emoji 的原版
+//     规则逐条放行（同词只留首个、落选的首表情都能进展开页，不限组数）；
 // - 用户固定的候选（`pinned`）按普通词原样放过，固定的表情也算那一个。
 class ExtraLimitTranslation : public Translation {
  public:
-  ExtraLimitTranslation(an<Translation> source, std::set<std::string> pinned, bool pinned_emoji)
-      : source_(std::move(source)), pinned_(std::move(pinned)), placement_(pinned_emoji) {
+  ExtraLimitTranslation(an<Translation> source, std::set<std::string> pinned, bool pinned_emoji,
+                        EmojiHandling emoji_handling = EmojiHandling::kExpanded)
+      : source_(std::move(source)), pinned_(std::move(pinned)), emoji_handling_(emoji_handling),
+        placement_(pinned_emoji, emoji_handling == EmojiHandling::kLegacy) {
     Advance();
   }
   bool Next() override {
@@ -357,44 +388,19 @@ class ExtraLimitTranslation : public Translation {
     std::string emoji_owner;  // 空表示非表情溢出项
   };
 
-  // 把 source_ 上一段连续的简化器表情先消费进本地队列，按它前面最近的普通词偏好重排。
-  // 消费过的表情已调过 source_->Next()，以后从队列吐出时 source_at_current_ 保持 false，
-  // Next() 不会对 source_ 多推进一步。
-  void BufferEmojiGroup() {
-    const std::string owner = last_normal_word_;
-    std::vector<an<Candidate>> group;
-    std::set<std::string> seen;
-    while (!source_->exhausted()) {
-      auto candidate = source_->Peek();
-      if (!candidate) {
-        source_->Next();
-        continue;
-      }
-      if (Classify(candidate) != emoji_limit::ExtraKind::kEmoji) break;
-      // 同一组里重复文字只留第一个（与上游 uniquifier 对已在菜单里的候选一样，不重复上屏）。
-      if (seen.insert(candidate->text()).second) group.push_back(candidate);
-      source_->Next();
-    }
-    if (group.empty()) return;
-    // 该组表情对应的普通词候选（也记入同一张指针表，普通词上屏时用于准确计入分母）。
-    RememberEmojiOwner(last_normal_candidate_, owner, false);
-    std::vector<std::string> original;
-    original.reserve(group.size());
-    for (const auto& candidate : group) original.push_back(candidate->text());
-    std::vector<std::string> reordered = original;
-    ReorderEmojiCandidates(last_normal_word_, reordered);
-    if (reordered != original) {
-      const auto found = std::find(original.begin(), original.end(), reordered.front());
-      if (found != original.end()) {
-        const auto index = static_cast<std::size_t>(found - original.begin());
-        if (index > 0) {
-          const auto offset = static_cast<std::ptrdiff_t>(index);
-          std::rotate(group.begin(), group.begin() + offset, group.begin() + offset + 1);
-        }
-      }
-    }
-    for (auto& candidate : group) {
-      emoji_buffer_.push_back(PendingCandidate{std::move(candidate), owner});
+  // 扩充模式：普通词命中扩充映射表时，按表内顺序合成该词的表情组（先按本地偏好重排），
+  // 入本地队列等 Advance 按原有流水线放置。表情候选与所属普通词都登记指针归属，供上屏统计使用。
+  void QueueEmojiGroup(const an<Candidate>& word_candidate) {
+    const std::string word = word_candidate->text();
+    auto emojis = ExpandedEmojisFor(word);
+    if (emojis.empty()) return;
+    RememberEmojiOwner(word_candidate, word, false);
+    ReorderEmojiCandidates(word, emojis);
+    for (const auto& emoji : emojis) {
+      // 与 simplifier.cc 一致用 ShadowCandidate 包住原词：type 为 simplified、text 为表情，
+      // 区间与质量分继承原词，preedit() 回退原词预编辑，上屏正文取 text() 即表情本身。
+      emoji_buffer_.push_back(PendingCandidate{
+          New<ShadowCandidate>(word_candidate, "simplified", emoji, std::string(), false), word});
     }
   }
 
@@ -491,15 +497,16 @@ class ExtraLimitTranslation : public Translation {
         source_->Next();
         continue;
       }
-      if (kind == emoji_limit::ExtraKind::kEmoji) {
-        BufferEmojiGroup();
+      if (kind == emoji_limit::ExtraKind::kEmoji && emoji_handling_ == EmojiHandling::kExpanded) {
+        // 扩充模式：中文 simplifier 现在读上游 cyime_emoji.txt，这些原生产出的表情全部丢弃，
+        // 改由普通词发射时按扩充映射表合成。已从 source_ 取出，推进 source_->Next() 且保持 source_at_current_ 为 false。
+        source_->Next();
         continue;
       }
       switch (placement_.Offer(kind)) {
         case emoji_limit::ExtraPlacement::Action::kShow:
           if (kind == emoji_limit::ExtraKind::kNormal && !emoji_limit::IsEmoji(candidate->text())) {
-            last_normal_word_ = candidate->text();
-            last_normal_candidate_ = candidate;
+            if (emoji_handling_ == EmojiHandling::kExpanded) QueueEmojiGroup(candidate);
           }
           current_ = candidate;
           source_at_current_ = true;
@@ -525,6 +532,7 @@ class ExtraLimitTranslation : public Translation {
   an<Translation> source_;
   std::set<std::string> pinned_;
   std::set<std::string> seen_extras_;
+  EmojiHandling emoji_handling_;
   emoji_limit::ExtraPlacement placement_;
   an<Candidate> held_datetime_;
   an<Candidate> held_greek_;
@@ -532,8 +540,6 @@ class ExtraLimitTranslation : public Translation {
   std::string held_emoji_owner_;
   std::deque<PendingCandidate> deferred_overflow_;
   std::deque<PendingCandidate> emoji_buffer_;
-  std::string last_normal_word_;
-  an<Candidate> last_normal_candidate_;
   std::set<std::string> claimed_emoji_texts_;
   an<Candidate> current_;
   bool source_at_current_ = false;
@@ -708,6 +714,24 @@ class SentenceBlockTranslation : public Translation {
   bool source_at_current_ = false;
 };
 
+// 当前方案对候选表情的接管方式：只有 emoji/opencc_config 为中文专属的 emoji.json 且扩充开启才走扩充合成。
+// 非中文方案（如英文 cyime_emoji_en.json）原生表情仍走原版位置规则；主开关 emoji 关时 simplifier 不出表情，
+// 子开关 _cyime_emoji_expanded_off 开时走上游 cyime_emoji.txt，二者都走 kLegacy 原版逐条透传路径。
+// 没有 engine（回放/单测）时保持默认的扩充行为。
+EmojiHandling ResolveEmojiHandling(Engine* engine) {
+  if (!engine) return EmojiHandling::kExpanded;
+  Context* context = engine->context();
+  if (!context) return EmojiHandling::kExpanded;
+  Schema* schema = engine->schema();
+  std::string opencc;
+  const bool chinese = schema && schema->config() &&
+      schema->config()->GetString("emoji/opencc_config", &opencc) && opencc == "emoji.json";
+  if (!chinese) return EmojiHandling::kLegacy;
+  if (!context->get_option("emoji") || context->get_option("_cyime_emoji_expanded_off"))
+    return EmojiHandling::kLegacy;
+  return EmojiHandling::kExpanded;
+}
+
 // Appended by the engine after every schema's own filters (engine.cc): the emoji limit for every menu, blocked
 // sentences moved down, then the pins of the code when it has any (a pin still wins over a block).
 class PinFilter : public Filter {
@@ -730,16 +754,24 @@ class PinFilter : public Filter {
     return true;
   }
   an<Translation> Apply(an<Translation> translation, CandidateList*) override {
+    if (Context* context = engine_ ? engine_->context() : nullptr) {
+      // 与 JNI setOption 同步的兜底：方案选项可能先于 setOption 存在或经其它途径变更。
+      g_emoji_expanded_pref.store(!context->get_option("_cyime_emoji_expanded_off"));
+      g_emoji_master_on.store(context->get_option("emoji"));
+    }
     if (!translation) return translation;
+    const EmojiHandling emoji_handling = ResolveEmojiHandling(engine_);
     std::set<std::string> texts;
     bool pinned_emoji = false;
     for (const auto& pin : pinned_) {
       texts.insert(pin.text);
       pinned_emoji = pinned_emoji || emoji_limit::IsEmoji(pin.text);
     }
-    translation = New<ExtraLimitTranslation>(translation, texts, pinned_emoji);
-    // 强偏好表情升到第 1 位；有手动固定时由外层 PinTranslation 的 Arrange 把固定的候选项排在前面。
-    translation = New<PromotedEmojiTranslation>(translation, texts);
+    translation = New<ExtraLimitTranslation>(translation, texts, pinned_emoji, emoji_handling);
+    // 强偏好表情升到第 1 位只在中文 simplifier 扩充开启时启用；有手动固定时由外层 PinTranslation 的 Arrange
+    // 把固定的候选项排在前面。
+    if (emoji_handling == EmojiHandling::kExpanded)
+      translation = New<PromotedEmojiTranslation>(translation, texts);
     if (!blocked_.empty()) translation = New<SentenceBlockTranslation>(translation, input_, code_, blocked_);
     if (pinned_.empty()) return translation;
     return New<PinTranslation>(translation, pinned_);
@@ -808,6 +840,20 @@ void Initialize(const std::string& user_dir) {
     LoadEmojiPrefs();
     emoji_dirty = false;
     emoji_last_write_set = false;
+  }
+  {
+    // 扩充映射表由构建产物随 opencc 资源装到用户目录，文件不存在时表为空（扩充模式不新增表情）。
+    const auto expanded_file =
+        std::filesystem::u8path(user_dir) / "opencc" / "cyime_emoji_expanded.txt";
+    std::ifstream in(expanded_file, std::ios::binary);
+    std::unordered_map<std::string, std::vector<std::string>> loaded;
+    if (in) {
+      const std::string content((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+      loaded = emoji_expanded::Parse(content);
+    }
+    std::lock_guard<std::mutex> lock(emoji_expanded_mutex);
+    emoji_expanded_table = std::move(loaded);
   }
   block_file.Open(user_dir);
   Registry::instance().Register("cyime_pins", new Component<PinFilter>());
@@ -921,6 +967,8 @@ bool ResolveOutcomeForText(Context* context, const std::string& text, CommitOutc
 }
 
 bool RecordWordCommit(const std::string& word, const std::string& emoji_or_empty) {
+  if (!g_emoji_expanded_pref.load(std::memory_order_relaxed) ||
+      !g_emoji_master_on.load(std::memory_order_relaxed)) return false;
   const long long now = static_cast<long long>(std::time(nullptr));
   std::lock_guard<std::mutex> lock(emoji_mutex);
   if (!emoji_pref::ObserveCommit(emoji_prefs, word, emoji_or_empty, now)) return false;
@@ -961,6 +1009,14 @@ bool IsPromotedForWord(const std::string& word, const std::string& emoji) {
   if (word.empty() || emoji.empty()) return false;
   std::lock_guard<std::mutex> lock(emoji_mutex);
   return emoji_pref::IsPromotedEmoji(emoji_prefs, word, emoji);
+}
+
+void SetEmojiPrefsEnabled(bool enabled) {
+  g_emoji_expanded_pref.store(enabled, std::memory_order_relaxed);
+}
+
+void SetEmojiMasterOn(bool enabled) {
+  g_emoji_master_on.store(enabled, std::memory_order_relaxed);
 }
 
 std::vector<std::string> Pinned(const std::string& code) {

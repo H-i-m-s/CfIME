@@ -205,6 +205,7 @@ class T9CandidateNavigationTest {
         assertFalse(isPromotableBarEmojiText("。"))
         assertFalse(isPromotableBarEmojiText("、"))
         assertFalse(isPromotableBarEmojiText("★"))
+        assertFalse(isPromotableBarEmojiText("好😄"))
     }
 
     @Test fun ordinaryFirstCandidateKeepsT9SpaceHighlight() {

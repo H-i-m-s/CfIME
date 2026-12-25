@@ -4115,6 +4115,13 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetOption(
 ) {
     const char* option_ptr = env->GetStringUTFChars(option, nullptr);
     if (!option_ptr) return;
+    if (option_ptr[0] != '\0' && std::strcmp(option_ptr, "_cyime_emoji_expanded_off") == 0) {
+        // 扩充子开关：关闭时不记录新的表情偏好（已存盘数据保留），开回后继续。
+        cyime::pins::SetEmojiPrefsEnabled(value != JNI_TRUE);
+    } else if (option_ptr[0] != '\0' && std::strcmp(option_ptr, "emoji") == 0) {
+        // 表情主开关：关掉期间同样不累计普通词分母或表情次数。
+        cyime::pins::SetEmojiMasterOn(value != JNI_TRUE);
+    }
     Rime::Instance().setOption(option_ptr, value == JNI_TRUE);
     env->ReleaseStringUTFChars(option, option_ptr);
 }

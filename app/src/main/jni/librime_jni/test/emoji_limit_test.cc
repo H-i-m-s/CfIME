@@ -1,7 +1,9 @@
-// 候选栏里的表情最多一个、最早排第三；每个普通词的表情组按本地偏好重排（emoji_limit.h、emoji_pref.h）。
+// 候选栏里的表情最多一个、最早排第三；每个普通词的表情组按本地偏好重排（emoji_limit.h、emoji_pref.h、emoji_expanded.h）。
 // No librime: g++ -std=c++17 -I.. emoji_limit_test.cc && ./a.out
 // The menu loop below is the one ExtraLimitTranslation (candidate_pins.cc) runs over Rime's candidates,
-// including buffering each contiguous emoji group and reordering it by the preceding word's preference.
+// including buffering each contiguous emoji group and reordering it by the preceding word's preference,
+// or the legacy per-candidate path when expansion is off.
+#include "../emoji_expanded.h"
 #include "../emoji_limit.h"
 #include "../emoji_pref.h"
 #include <algorithm>
@@ -32,8 +34,8 @@ static ExtraKind ClassifyItem(const TypedItem& item) {
 }
 
 static std::vector<OutItem> ExtraMenu(const std::vector<TypedItem>& source, bool pinned_emoji = false,
-                                      const cyime::emoji_pref::Data& prefs = {}) {
-  ExtraPlacement placement(pinned_emoji);
+                                      const cyime::emoji_pref::Data& prefs = {}, bool legacy = false) {
+  ExtraPlacement placement(pinned_emoji, legacy);
   std::vector<OutItem> shown;
   std::set<std::string> seen_extras;
   std::set<std::string> claimed_emojis;
@@ -104,7 +106,7 @@ static std::vector<OutItem> ExtraMenu(const std::vector<TypedItem>& source, bool
         !seen_extras.insert(item.text).second) {
       continue;
     }
-    if (kind == ExtraKind::kEmoji) {
+    if (kind == ExtraKind::kEmoji && !legacy) {
       std::vector<TypedItem> group;
       std::set<std::string> seen;
       if (seen.insert(item.text).second) group.push_back(item);
@@ -406,6 +408,73 @@ int main() {
     const auto got = JoinOut(out);
     Expect(got == "赞 👍[E] 🙌[E]", ("single word two emojis expanded: " + got).c_str());
   }
+  // 扩充映射表解析（emoji_expanded.h）：注释与空行跳过，值按空格拆分、去重、剔除空串，每词最多 4 个。
+  {
+    using cyime::emoji_expanded::Parse;
+    const auto table = Parse(
+        "# comment\n"
+        "开心\t😄  😊 😄\n"
+        "空行后\t\n"
+        "五个\t😄 😁 😂 😃 😎 😎\n"
+        "\t无词\n"
+        "无值\t   \n"
+        "无制表符\n"
+        "旧词\t🎉\r\n");
+    Expect(table.size() == 3, "expanded table keeps only rows with a word and values");
+    Expect(table.count("开心") && table.at("开心") == std::vector<std::string>({"😄", "😊"}),
+           "expanded table dedups and drops empty tokens");
+    Expect(table.count("五个") && table.at("五个") == std::vector<std::string>({"😄", "😁", "😂", "😃"}),
+           "expanded table caps at 4 per word");
+    Expect(table.count("旧词") && table.at("旧词") == std::vector<std::string>({"🎉"}),
+           "expanded table handles CRLF");
+    Expect(!table.count("空行后") && !table.count("无值") && !table.count(""),
+           "expanded table skips rows with empty values");
+    Expect(Parse("").empty(), "empty expanded table parses empty");
+  }
+
+  // 扩充关闭（legacy_emoji）：同词第 2 个表情丢弃，同词只留首个；落选的首表情包成展开页。
+  {
+    auto out = ExtraMenu({{ "开心", "phrase" }, { "😄", "simplified" }, { "😊", "simplified" },
+                          { "凯欣", "phrase" }, { "开", "phrase" }}, false, {}, true);
+    const auto got = JoinOut(out);
+    Expect(got == "开心 凯欣 😄 开", ("legacy drops same-word second emoji: " + got).c_str());
+  }
+  // 扩充关闭（legacy_emoji）：其它词落选的首表情在第 4 个普通词后进展开页，不受前 2 组上限限制；
+  // 顶条最多一个表情且最早第 3。
+  {
+    auto out = ExtraMenu({
+        {"甲", "phrase"}, {"😄", "simplified"}, {"😁", "simplified"},
+        {"乙", "phrase"},
+        {"丙", "phrase"}, {"😊", "simplified"},
+        {"丁", "phrase"},
+        {"戊", "phrase"}, {"😎", "simplified"}, {"😲", "simplified"},
+        {"己", "phrase"},
+    }, false, {}, true);
+    const auto got = JoinOut(out);
+    Expect(got == "甲 乙 😄 丙 丁 😊[E] 戊 😎[E] 己",
+           ("legacy overflow has no group cap: " + got).c_str());
+    int bar_emoji = 0;
+    size_t first_bar_emoji = out.size();
+    for (size_t i = 0; i < out.size(); ++i) {
+      if (IsEmoji(out[i].text) && !out[i].expanded_only) {
+        ++bar_emoji;
+        if (first_bar_emoji == out.size()) first_bar_emoji = i;
+      }
+    }
+    Expect(bar_emoji == 1 && first_bar_emoji == 2, "legacy: one bar emoji, earliest third");
+  }
+  // 扩充关闭（legacy_emoji）与扩充开启默认行为对照：同样输入，扩充模式保留同词第 2 个表情到展开页。
+  {
+    const std::vector<TypedItem> same = {
+        {"开心", "phrase"}, {"😄", "simplified"}, {"😊", "simplified"},
+        {"凯欣", "phrase"}, {"开", "phrase"},
+    };
+    Expect(JoinOut(ExtraMenu(same)) == "开心 凯欣 😄 开 😊[E]",
+           "expanded keeps same-word second emoji for overflow");
+    Expect(JoinOut(ExtraMenu(same, false, {}, true)) == "开心 凯欣 😄 开",
+           "legacy drops same-word second emoji (contrast)");
+  }
+
   // 本地偏好：已存在于词的表情组里就提前到第 1 个并争顶条；不在组里不插入。
   {
     using namespace cyime::emoji_pref;

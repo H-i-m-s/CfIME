@@ -221,6 +221,7 @@ internal val SettingsSearchIndex: List<SettingsSearchEntry> = run {
         SettingsSearchEntry("标点后自动加空格", englishPath, english, "英文 英语 空格 自动空格 自动加空格 标点 逗号 句号 问号 英文标点 标点空格 西班牙语"),
         SettingsSearchEntry("打 @ 时给邮箱后缀", englishPath, english, "邮箱 邮件 电子邮件 email 后缀 @ 艾特 qq.com 163 gmail 补全 联想 域名"),
         SettingsSearchEntry("候选里显示表情", chinesePath, chinese, "表情 emoji 联想表情 候选表情 开心 爱心 笑脸 肤色 表情太多 表情靠前"),
+        SettingsSearchEntry("扩充候选表情", chinesePath, chinese, "扩充表情 扩充候选表情 新表情 国旗 更多表情 常用表情 表情偏好 表情词库 上游表情 原版表情 表情扩充", section = "中文输出"),
         SettingsSearchEntry("打符号名出符号", chinesePath, chinese, "符号 符号名 加号 减号 等号 问号 括号 引号 百分号 标点 打字出符号 数学符号 带圈数字 圆圈数字 ① ②"),
         SettingsSearchEntry("化学式", chinesePath, chinese, "化学式 化学 分子式 硫酸亚铁 硫酸铁 硫酸铜 高锰酸钾 氢氧化钙 碱式碳酸铜 二氧化碳 FeSO4 H2O CO2"),
         SettingsSearchEntry("希腊字母", chinesePath, chinese, "希腊 希腊字母 西塔 派 圆周率 阿尔法 贝塔 伽马 德尔塔 兰姆达 西格玛 欧米伽 xita pi alpha theta 数学符号 物理符号"),

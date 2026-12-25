@@ -188,4 +188,48 @@ class T9CandidateNavigationTest {
         assertEquals("pen", pen.copy(candidateFocus = CandidateFocus.at(1, pen)).shownPreedit(full))
         assertNull(pen.copy(candidateFocus = CandidateFocus.at(1, pen)).highlightedT9Syllable(full))
     }
+
+    @Test fun firstPromotedEmojiTakesSpaceAndYieldsModeChangeInT9() {
+        val emojiFirst = CandidateState(candidates = listOf("😄", "你好"),
+            candidateComments = listOf("", "ni hao"), inputText = "64", preeditText = "mi",
+            isComposing = true, engineRevision = 11)
+        val focused = emojiFirst.advanceT9Candidate(profile)
+        assertEquals(1, focused.highlightedCandidateIndex)
+        assertEquals(0, focused.spaceCandidateIndex(profile))
+        assertEquals("😄", focused.candidates[focused.spaceCandidateIndex(profile)])
+        assertNull(focused.modeChangeCandidateIndex(profile))
+        // 与 C++ 严格表情判定一致：句号、顿号、星号不是表情。
+        assertTrue(isPromotableBarEmojiText("😄"))
+        assertTrue(isPromotableBarEmojiText("☀️"))
+        assertTrue(isPromotableBarEmojiText("⭐"))
+        assertFalse(isPromotableBarEmojiText("。"))
+        assertFalse(isPromotableBarEmojiText("、"))
+        assertFalse(isPromotableBarEmojiText("★"))
+        assertFalse(isPromotableBarEmojiText("好😄"))
+    }
+
+    @Test fun ordinaryFirstCandidateKeepsT9SpaceHighlight() {
+        listOf("。", "、", "★", "你好").forEachIndexed { i, first ->
+            val state = CandidateState(candidates = listOf(first, "第二项"),
+                candidateComments = listOf("", "di er xiang"), inputText = "64", preeditText = "mi",
+                isComposing = true, engineRevision = 20L + i).advanceT9Candidate(profile)
+            assertEquals(1, state.highlightedCandidateIndex)
+            assertEquals("首位 $first 仍按九键高亮", 1, state.spaceCandidateIndex(profile))
+            assertEquals(1, state.modeChangeCandidateIndex(profile))
+        }
+    }
+
+    @Test fun strokePickOutranksPromotedEmojiAtFirst() {
+        val state = CandidateState(candidates = listOf("😄", "你好", "拟好"),
+            candidateComments = listOf("", "ni hao", "ni hao"), inputText = "64", preeditText = "mi",
+            isComposing = true, engineRevision = 30).advanceT9Candidate(profile)
+        assertEquals(1, state.highlightedCandidateIndex)
+        assertEquals(0, state.spaceCandidateIndex(profile))
+        CandidateStrokePick.publish(candidateIndex = 2, associationIndex = null, revision = state.engineRevision)
+        try {
+            assertEquals(2, state.spaceCandidateIndex(profile))
+        } finally {
+            CandidateStrokePick.clear()
+        }
+    }
 }

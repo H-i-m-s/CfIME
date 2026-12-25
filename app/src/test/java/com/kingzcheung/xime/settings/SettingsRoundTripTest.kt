@@ -109,7 +109,7 @@ class SettingsRoundTripTest {
                     keyboardHandwritingQuickCorner = false,
                     formulaDelimiter = FormulaDelimiter.entries.last { it != FormulaDelimiter.DOLLAR }),
                 glide = next.glide.copy(glideTyping = true),
-                language = next.language.copy(neighborCorrection = false),
+                language = next.language.copy(neighborCorrection = false, candidateEmojiExpanded = false),
             )
         }.withLegacyFromSlides()
         changed.save(context)

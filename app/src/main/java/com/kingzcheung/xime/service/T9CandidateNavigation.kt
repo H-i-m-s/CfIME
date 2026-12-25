@@ -79,13 +79,53 @@ private fun CandidateState.strokeFiltering(): Boolean =
 /**
  * 空格提交哪一项：九键默认是「下一项」高亮的那一项，其余是引擎第 0 个。
  * 收起态候选栏按笔画筛过时，两项规矩都先让给笔画：九键也提交栏里显示的第一个，而不是高亮那一位。
+ * 强偏好晋升的表情已在第 1 位时，空格直接提交索引 0，九键的「下一项」高亮让位给它。
  * 结论由键盘层写进 [CandidateStrokePick]；它带着候选版本，候选换过就退回原来的规矩，不拿旧索引去提交错字。
  */
-internal fun CandidateState.spaceCandidateIndex(profile: InputProfile): Int =
-    CandidateStrokePick.engineIndexOfFirst(this)
-        ?: if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex else 0
+internal fun CandidateState.spaceCandidateIndex(profile: InputProfile): Int {
+    CandidateStrokePick.engineIndexOfFirst(this)?.let { return it }
+    if (isComposing && candidates.firstOrNull()?.let(::isPromotableBarEmojiText) == true) return 0
+    return if (usesT9CandidateNavigation(profile)) highlightedCandidateIndex else 0
+}
 
-/** 开语音、手写前要先上屏的高亮候选：只有「下一项」把高亮移开首选时才有，和空格上屏同一个；否则 null（照旧按首选）。 */
+/** 候选栏首位是严格意义上的一整个表情（全部码位都属于表情序列，且至少有一个彩色表情码位）时，
+ * 空格上屏它而不是九键高亮项；与 C++ emoji_limit.h 的 IsEmoji 判定一致，混排文字（如「好😄」）不算。 */
+internal fun isPromotableBarEmojiText(text: String): Boolean {
+    if (text.isEmpty()) return false
+    var i = 0
+    var pictographic = false
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        if (isPictographic(cp)) pictographic = true
+        if (!isEmojiPart(cp)) return false
+        i += Character.charCount(cp)
+    }
+    return pictographic
+}
+
+/** 与 C++ emoji_limit.h 的 Pictographic 一致。 */
+private fun isPictographic(cp: Int): Boolean =
+    cp in 0x1F000..0x1FAFF || cp == 0xFE0F || cp == 0x20E3 || isBmpEmojiPresentation(cp)
+
+/** 与 C++ emoji_limit.h 的 EmojiPart 一致：表情序列允许的连接符、变体选择符、标签与构成符号。 */
+private fun isEmojiPart(cp: Int): Boolean =
+    isPictographic(cp) || cp == 0x200D || cp == 0xFE0E || cp in 0xE0020..0xE007F ||
+        cp in 0x2000..0x2BFF || cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299 ||
+        cp == 0x00A9 || cp == 0x00AE || cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code
+
+/** 与 C++ emoji_limit.h 的 BmpEmojiPresentation 同一组 BMP 彩色 emoji 码位；不含 ★、句号、顿号等文字符号。 */
+private fun isBmpEmojiPresentation(cp: Int): Boolean = when (cp) {
+    0x231A, 0x231B, 0x23F0, 0x23F3, 0x25FD, 0x25FE, 0x2614, 0x2615,
+    0x267F, 0x2693, 0x26A1, 0x26AA, 0x26AB, 0x26BD, 0x26BE, 0x26C4,
+    0x26C5, 0x26CE, 0x26D4, 0x26EA, 0x26F2, 0x26F3, 0x26F5, 0x26FA,
+    0x26FD, 0x2705, 0x270A, 0x270B, 0x2728, 0x274C, 0x274E, 0x2753,
+    0x2754, 0x2755, 0x2757, 0x2795, 0x2796, 0x2797, 0x27B0, 0x27BF,
+    0x2B1B, 0x2B1C, 0x2B50, 0x2B55 -> true
+    else -> cp in 0x23E9..0x23EC || cp in 0x2648..0x2653
+}
+
+/** 开语音、手写前要先上屏的高亮候选：只有「下一项」把高亮移开首选时才有，和空格上屏同一个；否则 null（照旧按首选）。
+ * 首位是晋升表情时空格提交的就是索引 0，这里自然返回 null。 */
 internal fun CandidateState.modeChangeCandidateIndex(profile: InputProfile): Int? =
     if (isComposing) spaceCandidateIndex(profile).takeIf { it > 0 } else null
 

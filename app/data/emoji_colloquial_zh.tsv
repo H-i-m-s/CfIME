@@ -1,6 +1,8 @@
 # 表情的常用叫法（CLDR 中文注释里没有的），每行「词<TAB>表情」。只收确定的。
-# 两处用：表情面板搜索（tools/emoji/build_emoji_words.py → emoji_words_zh.tsv）和候选里跟在词后面的表情
-# （app/build-logic/tasks-chinese.gradle.kts → opencc/cyime_emoji.txt，这里的表情排在这个词的最前面，仍要过使用频率门槛）。
+# 三处用：表情面板搜索（tools/emoji/build_emoji_words.py → emoji_words_zh.tsv）、中文上游常用表
+# （app/build-logic/tasks-chinese.gradle.kts → opencc/cyime_emoji.txt，这里的表情排在这个词的最前面，仍要过使用频率门槛）
+# 和扩充映射表（tools/emoji/build_candidate_emoji_table.py → app/data/emoji_candidate_words.tsv，人工精选词不受宽标签上限限制，
+# 使用频率只在同档内排先后）。
 # Windows 同一份：CyIME-Windows scripts/emoji-colloquial-zh.tsv。
 黑脸	🌚
 滑稽	🌚

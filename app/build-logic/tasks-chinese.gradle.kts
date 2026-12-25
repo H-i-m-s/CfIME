@@ -2,6 +2,7 @@ import cyime.build.ChineseDictionaryText
 import cyime.build.CyimeDigest
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 // Pinned upstream dictionaries; local schema/filter adaptations are recorded below.
@@ -16,6 +17,77 @@ val radicalSourceRoot = layout.buildDirectory.dir("generated/radical-source")
 val chineseTopFiles = setOf("LICENSE", "README.md", "rime_ice.schema.yaml", "rime_ice.dict.yaml",
     "double_pinyin_flypy.schema.yaml", "melt_eng.schema.yaml", "melt_eng.dict.yaml",
     "radical_pinyin.dict.yaml", "symbols_v.yaml", "symbols_caps_v.yaml")
+// 候选词表 data/emoji_candidate_words.tsv 由 tools/emoji/build_candidate_emoji_table.py 生成。
+// 来源或脚本变化时在 prepareChineseDictionaries 之前自动重跑；脚本只用标准库、只读仓库内本地文件，
+// 离线构建也能跑。找不到 Python 或脚本失败只警告并退回仓库里已有的成品表，不让打包失败。
+val buildCandidateEmojiWords by tasks.registering {
+    group = "build setup"
+    description = "由人工别名、雾凇别名与 CLDR 中文标注重新生成 data/emoji_candidate_words.tsv"
+    val python = providers.gradleProperty("pythonExecutable").orNull ?: "python"
+    val script = rootProject.file("tools/emoji/build_candidate_emoji_table.py")
+    val sources = listOf(
+        script,
+        rootProject.file("tools/expression_labels/build_emoji_labels.py"),
+        rootProject.file("tools/expression_labels/sources/cldr-zh-annotations.xml"),
+        rootProject.file("tools/expression_labels/sources/rime-ice-emoji.txt"),
+        rootProject.file("tools/expression_labels/sources/cyime-extra-aliases.tsv"),
+        file("data/emoji_colloquial_zh.tsv"),
+        file("data/emoji_frequency_unicode.tsv"),
+        file("src/main/java/com/kingzcheung/xime/data/EmojiData.kt"),
+    )
+    inputs.files(sources)
+    val output = file("data/emoji_candidate_words.tsv")
+    outputs.file(output)
+    val stampFile = layout.buildDirectory.file("candidate-emoji/buildCandidateEmojiWords.ok").get().asFile
+    outputs.file(stampFile)
+    // 光有上面的输出声明不够：上次失败时产物没变，Gradle 仍会认为它是最新。印记不在就强制重试。
+    outputs.upToDateWhen { stampFile.isFile }
+    doLast {
+        // 先留一份已提交的成品：脚本若中途写坏或失败退出，用原字节恢复，离线/无 Python 环境仍有表可用。
+        val previous = if (output.isFile) output.readBytes() else null
+        var failure: String? = null
+        var process: Process? = null
+        try {
+            val started = ProcessBuilder(python, script.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            process = started
+            val finished = started.waitFor(10, TimeUnit.MINUTES)
+            if (!finished) {
+                started.destroyForcibly()
+                started.waitFor(10, TimeUnit.SECONDS)
+                failure = "脚本运行超过 10 分钟"
+            } else {
+                // 脚本摘要只有十几行，远小于管道缓冲，等退出后再读全输出不会卡住。
+                val transcript = started.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (started.exitValue() != 0) {
+                    failure = transcript.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }
+                        ?: "脚本退出码 ${started.exitValue()}"
+                } else if (!output.isFile) {
+                    failure = "脚本已结束但没有产出 ${output.name}"
+                }
+            }
+        } catch (e: Exception) {
+            process?.let { if (it.isAlive) it.destroyForcibly() }
+            failure = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        } finally {
+            runCatching { process?.inputStream?.close() }
+        }
+        if (failure != null) {
+            stampFile.delete()
+            if (previous != null && (!output.isFile || !output.readBytes().contentEquals(previous))) {
+                output.parentFile?.mkdirs()
+                output.writeBytes(previous)
+            }
+            logger.warn("[候选表情] 没重生成候选词表：$failure，本次用仓库里已有的产物")
+        } else {
+            stampFile.parentFile?.mkdirs()
+            stampFile.writeText("ok\n")
+            logger.lifecycle("[候选表情] 已重新生成 emoji_candidate_words.tsv")
+        }
+    }
+}
+
 val prepareChineseDictionaries by tasks.registering {
     group = "build setup"
     val revision = chineseRevision
@@ -138,6 +210,12 @@ val prepareChineseDictionaries by tasks.registering {
     // 表情的常用叫法（黑脸 🌚、滑稽 🌚），和表情面板搜索共用。
     val emojiColloquial = file("data/emoji_colloquial_zh.tsv")
     inputs.file(emojiColloquial)
+    // 扩充候选表情映射表（tools/emoji/build_candidate_emoji_table.py 从人工别名、雾凇别名与 CLDR 生成；
+    // 来源或脚本变化时由上面的 buildCandidateEmojiWords 自动重算，也可手动运行该脚本重新生成）。
+    val emojiCandidateWords = file("data/emoji_candidate_words.tsv")
+    inputs.file(emojiCandidateWords)
+    // 先生成任务更新词表，Gradle 再对更新后的文件快照输入哈希；内容没变时本任务仍可命中缓存跳过。
+    dependsOn(buildCandidateEmojiWords)
     outputs.dir(chineseRoot)
     outputs.dir(radicalSourceRoot)
     doLast {
@@ -179,7 +257,9 @@ val prepareChineseDictionaries by tasks.registering {
         // 只开表情也出符号，开着「打符号名出符号」时加号、平方这些出两遍。只留 emoji.txt，再去掉里面的货币符号和 © ® ™
         // （符号表里有人民币符号、版权符号这些）。others.txt 里的偏旁部首名（提手旁 扌、三点水 氵）搬进了「打符号名出符号」的
         // opencc/cyime_symbols.txt（11-30 群友：打提手旁不出扌了），四种键盘都在词后面跟出部首。
-        // 候选里的表情读 cyime_emoji.txt（下面从 emoji.txt 筛出常用的）；emoji.txt 留全，表情面板的搜索还读它（EmojiSearch）。
+        // 候选侧有两张表：opencc/cyime_emoji.txt 是 OpenCC simplifier@emoji 的上游常用门槛表（扩充关闭时直接用它），
+        // opencc/cyime_emoji_expanded.txt 是扩充映射表（扩充开启时由 C++ 过滤器按词合成表情）。
+        // emoji.txt 留全，表情面板的搜索还读它（EmojiSearch）。
         File(root, "opencc/emoji.json").writeText("""
             {
               "name": "Chinese to Emoji (CyIME: common emoji only)",
@@ -202,8 +282,9 @@ val prepareChineseDictionaries by tasks.registering {
             if (kept.size < 2) null else line.substring(0, tab + 1) + kept.joinToString(" ")
         }.joinToString("\n", postfix = "\n"))
         check(droppedSymbols in 1..100) { "Upstream emoji table changed: $droppedSymbols non-emoji values" }
-        // 人工补充的口语词也喂给候选侧（tools/expression_labels/sources/cyime-extra-aliases.tsv）：它以前只进面板
-        // 搜索，打「破防」「躺平」出不来对应的表情。表里是「词<TAB>表情 表情」，转成 emoji.txt 的
+        // 人工补充的口语词也并进搜索用的 emoji.txt（tools/expression_labels/sources/cyime-extra-aliases.tsv）：
+        // 它以前只进面板搜索，打「破防」「躺平」出不来对应的表情（候选侧同源，由 build_candidate_emoji_table.py
+        // 直接读这份表生成 data/emoji_candidate_words.tsv）。表里是「词<TAB>表情 表情」，转成 emoji.txt 的
         // 「词<TAB>词 表情」——第二列写词本身，OpenCC 靠它留住原词，表情接在后面，与上游同格式。
         // 上游已有的词并进那一行（上游的排前面、补充的排后面、重复的去掉），没有的词新增一行；值同样过
         // isEmoji，符号和文字丢掉，一个表情都不剩的不加。文件不在时整段跳过，不改上游表。
@@ -284,6 +365,28 @@ val prepareChineseDictionaries by tasks.registering {
             "$word\t$word ${emoji.joinToString(" ")}"
         })
         check(commonRows in 1500..4000) { "Common emoji table changed: $commonRows rows" }
+
+        // 扩充映射表 opencc/cyime_emoji_expanded.txt 给 C++ 过滤器（candidate_pins.cc）直读：
+        // data/emoji_candidate_words.tsv 由 build_candidate_emoji_table.py 把人工精选、常用口语指定、雾凇别名、
+        // CLDR 主名与关键词合并，按词的完整标签筛掉泛滥的宽标签（「脸」「手」「箭头」），每词最多 4 个、国旗优先；
+        // Unicode 频率只在同档内排先后，查不到频率的新表情（2017 年后）按中性档保留，不再硬删。
+        // 格式是「词<TAB>表情 表情 ...」，不再重复词本身；扩充开启时由过滤器按词合成表情。
+        val expandedEmoji = LinkedHashMap<String, List<String>>()
+        emojiCandidateWords.readLines().forEach { line ->
+            if (line.isBlank() || line.startsWith("#")) return@forEach
+            val tab = line.indexOf('\t')
+            if (tab <= 0) return@forEach
+            val word = line.substring(0, tab)
+            val emojis = line.substring(tab + 1).split(' ').filter { it.isNotEmpty() }.distinct()
+            if (emojis.isNotEmpty()) expandedEmoji[word] = emojis.take(4)
+        }
+        val candidateRows = expandedEmoji.size
+        File(root, "opencc/cyime_emoji_expanded.txt").writeText(
+            expandedEmoji.entries.joinToString("\n", postfix = "\n") { (word, emoji) ->
+                "$word\t${emoji.joinToString(" ")}"
+            }
+        )
+        check(candidateRows in 6000..9500) { "Candidate emoji table changed: $candidateRows rows" }
         fun reweight(name: String, table: File) {
             val estimated = java.util.zip.GZIPInputStream(table.inputStream()).bufferedReader().useLines { lines ->
                 lines.associate { line -> line.substringBeforeLast('\t') to line.substringAfterLast('\t') }

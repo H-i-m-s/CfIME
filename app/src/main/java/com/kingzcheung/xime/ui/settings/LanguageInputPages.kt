@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -226,6 +228,13 @@ private fun ChineseOutputSection() {
             checked = input.candidateEmoji, onCheckedChange = { input.copy(language = input.language.copy(candidateEmoji = it)).save(context) },
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.EMOJI)
         CandidateExtraLegend("candidate-emoji-legend", "kaixin", listOf("开心", "凯欣"), "😄", input.candidateEmoji)
+        Box(modifier = Modifier.fillMaxWidth().padding(start = 24.dp)) {
+            SettingsToggleItem(Icons.TwoTone.EmojiEmotions, "扩充候选表情",
+                "收录新表情、国旗和更多口语叫法，并记住你常选的表情；关闭则回到上游精简词表与原版位置规则",
+                checked = input.candidateEmojiExpanded,
+                onCheckedChange = { input.copy(language = input.language.copy(candidateEmojiExpanded = it)).save(context) },
+                enabled = input.candidateEmoji)
+        }
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Functions, "打符号名出符号",
             "打符号名时给出符号，如 加号 +、平方 ²",

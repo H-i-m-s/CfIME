@@ -10,4 +10,9 @@ class CandidateEmojiDefaultTest {
         assertTrue(KeyboardInputPreferences().candidateEmoji)
         assertEquals("candidate_emoji_v2", KeyboardInputPreferences.CANDIDATE_EMOJI_KEY)
     }
+
+    @Test fun `expanded emoji defaults on under its own key`() {
+        assertTrue(KeyboardInputPreferences().candidateEmojiExpanded)
+        assertEquals("candidate_emoji_expanded", KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY)
+    }
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.magnifier
 import androidx.compose.ui.input.pointer.pointerInput
 
-import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.drawUnderTopFeather
@@ -178,6 +177,8 @@ data class CandidateBarVisuals(
     val opaqueComments: Boolean = false,
     val textShadow: androidx.compose.ui.graphics.Shadow? = null,
     val glassControlBackground: Color? = null,
+    /** 皮肤调色板显式设的首选词字色；null 表示皮肤没配，自动模式下按算法配色（见 [candidateTextColorFor]）。 */
+    val skinSelectedTextColor: Color? = null,
 )
 
 private val NoSentenceSelection: androidx.compose.runtime.State<com.kingzcheung.xime.service.SentenceEditSession?> =
@@ -367,11 +368,24 @@ fun CandidateBar(
     val stripBoost = if (glassEnabled && !glass.lightPanelCustom) glassStripBoostAlpha(panelOpacity, glassNormalized.keyOpacity) else 0f
     val stripOpacity = frostedCandidateStripOpacity(glass, panelOpacity)
     val stripGlass = if (stripBoost > 0f) glass.copy(backgroundOpacity = stripOpacity) else glass
-    val textSurface = remember(stripGlass, themeSurface, themeKey, shadowRadius, visuals.textColor, visuals.selectedTextColor, visuals.accentColor) {
+    // 选中词的字色在绘制端统一解析：用户自定义 > 自动模式下的皮肤首选词色 > 自动配色（见 [candidateTextColorFor]）。
+    // 毛玻璃托底（withTextSurface）会改写普通字色与选中字色，所以先算出它眼里普通字的有效色再解析，
+    // 并把解析结果喂回托底计算，免得托底把用户自定义色与皮肤色盖掉。
+    val stripSurface = candidateStripSurface(visuals.backgroundColor, themeSurface)
+    val stripNormalText = remember(glassEnabled, visuals.textColor, themeSurface) {
+        if (glassEnabled) readableThemeText(visuals.textColor, themeSurface.copy(alpha = 1f)) else visuals.textColor
+    }
+    val selectedCandidateText = rememberSelectedCandidateTextColor(
+        stripNormalText, stripSurface, visuals.accentColor, visuals.skinSelectedTextColor, visuals.isDarkTheme,
+    )
+    val textSurface = remember(stripGlass, themeSurface, themeKey, shadowRadius, visuals.textColor, selectedCandidateText, visuals.accentColor) {
         if (glassEnabled) resolveFrostedTextSurface(themeSurface, visuals.textColor,
-            visuals.selectedTextColor, visuals.accentColor, stripGlass, themeKey, shadowRadius) else null
+            selectedCandidateText, visuals.accentColor, stripGlass, themeKey, shadowRadius) else null
     }
     val protectedVisuals = visuals.withTextSurface(textSurface)
+    // 候选行专用配色：选中字色已按「突出显示选中词」与首选词字色设置解析好；
+    // 工具栏、拼音等其余部分继续用 protectedVisuals，不受影响。
+    val stripVisuals = if (textSurface != null) protectedVisuals else protectedVisuals.copy(selectedTextColor = selectedCandidateText)
     val configuration = LocalConfiguration.current
     val isLandscape = !isFloatingMode && configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val horizontalPadding = 8.dp
@@ -989,7 +1003,7 @@ fun CandidateBar(
                     candidates = if (previewAssociations) displayAssociation else displayCandidates,
                     associations = if (previewAssociations) emptyList() else displayAssociation,
                     comments = displayComments,
-                    visuals = protectedVisuals, callbacks = stripCallbacks,
+                    visuals = stripVisuals, callbacks = stripCallbacks,
                     fontSize = candidateTextSize.sp,
                     // 铺满栏高：候选上下的留白、候选之间的空隙点下去也算点最近的候选（#274）。
                     modifier = Modifier.fillMaxSize().candidateGapTaps(),
@@ -1060,7 +1074,7 @@ fun CandidateBar(
                             } else "",
                             isSelected = index == 0,
                             accentColor = protectedVisuals.accentColor,
-                            selectedTextColor = protectedVisuals.selectedTextColor,
+                            selectedTextColor = stripVisuals.selectedTextColor,
                             opaqueComment = protectedVisuals.opaqueComments,
                             textShadow = protectedVisuals.textShadow,
                             fontSize = candidateTextSize.sp,
@@ -1103,7 +1117,7 @@ fun CandidateBar(
                             comment = if (showComments) displayComments.getOrElse(index) { "" } else "",
                             isSelected = assocState?.highlightIndex == index,
                             accentColor = protectedVisuals.accentColor,
-                            selectedTextColor = protectedVisuals.selectedTextColor,
+                            selectedTextColor = stripVisuals.selectedTextColor,
                             opaqueComment = protectedVisuals.opaqueComments,
                             textShadow = protectedVisuals.textShadow,
                             fontSize = candidateTextSize.sp,
@@ -2113,22 +2127,14 @@ fun CandidateItem(
     ) {
         val textSize = fit?.fontSize ?: fontSize
         val twoLineWidth = fit?.takeIf { it.twoLines }?.textWidth
-        // 「突出显示选中词」开着选中才是中黑，关着只用底色：字色也得回到普通字色，
-        // 不然同一套字体的 400 和 500 落到同一个中文字形时只剩一块底色、看不出选的是哪个（见 [CandidateWeightSetting]）。
+        // 「突出显示选中词」开着选中才加粗、换用首选词字色；关着只用底色：主字与跟随的注释回到普通候选字重与字色。
+        // 字重走 [candidateWeightFor]，与量宽用的是同一个函数（见 FixedCandidateStrip 的 weightAt）。
         // 皮肤的候选字重覆盖（Cj CandidateBar 1665、1773–1780）。
         val itemTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
-        val weight = itemTypo.candidateWeightOr(if (isSelected) LocalSelectedCandidateWeight.current else FontWeight.Normal, isSelected)
-        val foreground = when {
-            !isSelected -> textColor
-            weight != FontWeight.Normal -> selectedTextColor
-            else -> {
-                val surface = com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface
-                remember(surface, accentColor, textColor) {
-                    if (surface == null || surface == Color.Unspecified) textColor
-                    else readableThemeText(textColor, accentColor.copy(alpha = 0.2f).compositeOver(surface))
-                }
-            }
-        }
+        val emphasis = LocalCandidateEmphasis.current
+        val emphasized = isSelected && emphasis.emphasizeSelected
+        val weight = candidateWeightFor(itemTypo, isSelected, emphasis.emphasizeSelected)
+        val foreground = if (emphasized) selectedTextColor else textColor
         val primaryStyle = candidatePrimaryTextStyle(textSize, candidateFontFamily, weight).let {
             if (twoLineWidth != null) candidateTwoLineTextStyle(it, textSize) else it
         }.copy(shadow = textShadow).withInputTextLocale()
@@ -2270,7 +2276,7 @@ fun CandidateItem(
         }
         if (followed) {
             Spacer(modifier = Modifier.width(3.dp))
-            val commentColor = if (isSelected) selectedTextColor.copy(alpha = if (opaqueComment) 1f else 0.6f) else textColor.copy(alpha = if (opaqueComment) 1f else 0.5f)
+            val commentColor = if (emphasized) selectedTextColor.copy(alpha = if (opaqueComment) 1f else 0.6f) else textColor.copy(alpha = if (opaqueComment) 1f else 0.5f)
             Text(
                 text = if (correction.isNotEmpty()) correctionAnnotatedString(correction, commentColor, LocalCorrectionFullScheme.current)
                     else androidx.compose.ui.text.AnnotatedString(comment),
@@ -3409,13 +3415,13 @@ internal fun FixedCandidateStrip(
         val correctedCandidates = shownCorrections(LocalCorrectedCandidates.current, commentsShown)
         val fullCorrectionScheme = LocalCorrectionFullScheme.current
         val twoLineHeight = LocalCandidateRowHeight.current - 4.dp
-        // 选中的候选按「突出显示选中词」的字重画，量宽度也得拿同一个字重量：两边不一致就会把候选栏最后一个算成放得下。
+        // 选中的候选按「突出显示选中词」的字重画，量宽度也得拿同一个字重：两边不一致就会把候选栏最后一个算成放得下。
         // 皮肤的候选字重/注释字号倍率同样要进宽度计算（Cj CandidateBar 3049–3053）。
-        val selectedWeight = LocalSelectedCandidateWeight.current
+        val emphasizeSelected = LocalCandidateEmphasis.current.emphasizeSelected
         val stripTypo = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current.activeTypography()
         val commentScale = stripTypo.commentTextScale ?: 1f
-        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, selectedWeight, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly, stripTypo.candidateTextWeight, commentScale) {
-            fun weightAt(index: Int) = stripTypo.candidateWeightOr(if (index == selectedIndex) selectedWeight else FontWeight.Normal, index == selectedIndex)
+        val window = remember(twoLineHeight, viewport, all, candidates.size, shownComments, commentsAreGlosses, scrollable, focused, selectedIndex, emphasizeSelected, fontSize, density, measurer, textWidths, inheritedTextStyle, showNumberLabels, itemSpacing, itemPadding, constraints.maxWidth, AppFonts.candidateFontFamily, AppFonts.commentFontFamily, localGap, learnedCandidates, learnedPen, correctedCandidates, fullCorrectionScheme, firstScreenOnly, stripTypo.candidateTextWeight, commentScale) {
+            fun weightAt(index: Int) = candidateWeightFor(stripTypo, index == selectedIndex, emphasizeSelected)
             val bodyWidths = HashMap<Int, Int>()
             fun bodyWidth(index: Int): Int = bodyWidths.getOrPut(index) {
                 val numbered = index < candidates.size

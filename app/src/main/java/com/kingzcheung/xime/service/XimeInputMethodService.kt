@@ -93,6 +93,8 @@ import com.kingzcheung.xime.ui.keyboard.keyboardPhysicalMetrics
 import com.kingzcheung.xime.ui.keyboard.protectKeyboardSize
 import com.kingzcheung.xime.ui.keyboard.floatingFooterHeightDp
 import com.kingzcheung.xime.ui.keyboard.HardwareKeyboardCandidateBar
+import com.kingzcheung.xime.ui.keyboard.candidateStripSurface
+import com.kingzcheung.xime.ui.keyboard.withResolvedSelectedText
 import com.kingzcheung.xime.ui.keyboard.HardwareKeyboardToolbar
 import com.kingzcheung.xime.ui.keyboard.HardwareToolbarPosition
 import androidx.core.content.FileProvider
@@ -3850,6 +3852,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 上边沿超界贴纸（Cj XimeInputMethodService 3157–3160）：为顶部探出的贴纸在卡片上方预留一段透明高度。
                 // 悬浮、调节、实体键盘条、语音收起、全屏手写、设置页预览都不预留；悬浮模式不计进固定窗口高度。
                 val liveCustomStyle = com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig()
+                // 皮肤调色板里显式设的首选词色（未设是 null）：实体键盘的候选条与屏幕候选栏用同一套优先级。
+                val hardwareSkinSelectedTextColor = liveCustomStyle.paletteFor(isDark).candidateSelectedTextArgb?.let(::Color)
                 val stickerOverhangDp = if (state.showKeyboardResize || state.isCompact || state.voiceCollapsed ||
                     handwritingExpanded || settingsPreviewEditor) 0
                     else liveCustomStyle.requiredStickerTopOverhangDp()
@@ -4178,6 +4182,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     // 网格已放到本页最后一个，后面只剩引擎的下一页。
                                     gridHasNextPage = !hardwareCandidates.association && cand.hasNextPage,
                                     onGridPage = wheelPageHardwareCandidates.takeUnless { hardwareCandidates.association || hardwareExample },
+                                    // 选中词字色：按当前深浅取自定义色；自动模式下尊重皮肤调色板里显式设的首选词色。
+                                    isDarkTheme = isDark,
+                                    skinSelectedTextColor = hardwareSkinSelectedTextColor,
                                 )
                             }
                             HardwareKeyboardToolbar(
@@ -4241,7 +4248,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                         hardwareHighlight,
                                         hardwareCandidates.hasPreviousPage, hardwareCandidates.hasNextPage,
                                         CandidateBarVisuals(cardBg, hardwarePalette.candidateText, Color.Transparent,
-                                            hardwarePalette.accent, hardwarePalette.selectedText),
+                                            hardwarePalette.accent, hardwarePalette.selectedText, isDarkTheme = isDark,
+                                            skinSelectedTextColor = hardwareSkinSelectedTextColor)
+                                            .withResolvedSelectedText(candidateStripSurface(cardBg, cardBg)),
                                         selectHardwareCandidate,
                                         null,
                                         null,

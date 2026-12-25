@@ -1,6 +1,8 @@
 package com.kingzcheung.xime.ui.settings
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.twotone.VerticalAlignBottom
 import androidx.compose.material.icons.twotone.Keyboard
 import androidx.compose.material.icons.twotone.Lightbulb
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +77,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -95,14 +99,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.SelectedCandidateColorMode
+import com.kingzcheung.xime.settings.SelectedCandidateColorSettings
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.StudioPaletteOverride
+import com.kingzcheung.xime.settings.rememberKeyCustomStyleConfig
 import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MAX
 import com.kingzcheung.xime.ui.keyboard.BOTTOM_LIFT_SIDE_PADDING_MIN
+import com.kingzcheung.xime.ui.keyboard.candidateStripSurface
+import com.kingzcheung.xime.ui.keyboard.candidateTextColorFor
 import com.kingzcheung.xime.ui.keyboard.BottomLiftAction
 import com.kingzcheung.xime.ui.keyboard.DEFAULT_BOTTOM_LIFT_SIDE_PADDING
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.bottomLiftIcon
 import com.kingzcheung.xime.ui.keyboard.normalizeBottomLiftSidePadding
+import com.kingzcheung.xime.ui.theme.resolveKeyboardPalette
+import com.kingzcheung.xime.ui.theme.resolveNeutralCandidateInputPalette
 import kotlin.math.roundToInt
 
 /** 「键盘布局」里各布局一行的图标：26 键用键盘，九键与 14 键用拨号盘，滑行输入用手势。 */
@@ -683,6 +696,7 @@ private fun LayoutDisplayPage(
                     )
 
                     CandidateWeightSetting()
+                    SelectedCandidateColorSetting()
                     HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -2013,4 +2027,191 @@ internal fun CandidateWeightSetting() {
         "关闭后只用底色标出选中词",
         checked = com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight.current == FontWeight.Medium,
         onCheckedChange = { SettingsPreferences.setEmphasizeSelectedCandidate(context, it) })
+}
+
+/** 「首选词字色」弹层编辑的目标色槽：深浅通用，或浅色 / 深色各自一个。 */
+private enum class SelectedColorSlot(val label: String, val tag: String) {
+    UNIVERSAL("深浅通用首选词色", "universal"),
+    LIGHT("浅色首选词色", "light"),
+    DARK("深色首选词色", "dark"),
+}
+
+/**
+ * 「首选词字色」在某一深浅下没设自定义色时当作初始色的那一个自动色。
+ * 与候选栏自动配色同一个纯函数，取料按当前皮肤配色 [skin]：皮肤显式设了首选词色就显式用皮肤色，
+ * 普通字色、强调色、承托底色优先取皮肤调色板，未设的槽才回退主题 / 中性色。
+ */
+private fun autoSelectedCandidateColorPreview(themeId: String, dark: Boolean, skin: StudioPaletteOverride): Color {
+    val palette = resolveKeyboardPalette(themeId, dark)
+    val neutral = resolveNeutralCandidateInputPalette(dark)
+    return candidateTextColorFor(
+        isSelected = true,
+        emphasizeSelected = true,
+        normalText = skin.candidateTextArgb?.let(::Color) ?: neutral.candidateText,
+        // 真实候选栏的承托底色是键盘底色（皮肤设了就是皮肤色，否则主题底色），候选栏自有背景再叠上去。
+        stripSurface = candidateStripSurface(
+            skin.candidateBarBgArgb?.let(::Color) ?: Color.Transparent,
+            skin.keyboardBgArgb?.let(::Color) ?: palette.background,
+        ),
+        accent = skin.accentArgb?.let(::Color) ?: palette.accent,
+        skinSelectedTextColor = skin.candidateSelectedTextArgb?.let(::Color),
+        settings = SelectedCandidateColorSettings(),
+        isDarkTheme = dark,
+    )
+}
+
+/**
+ * 「首选词字色」：开启「突出显示选中词」时，选中的首选词用哪个字色。
+ * 自动（跟随皮肤/主题配色）/ 自定义（深浅通用）/ 自定义（深浅分别），可随时「恢复自动」；
+ * 色值保留在存储里，切回自定义模式时沿用上次的颜色。开关关着时只用底色，这一项仍可预先设好。
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun SelectedCandidateColorSetting() {
+    val context = LocalContext.current
+    var settings by remember(context) { mutableStateOf(SettingsPreferences.selectedCandidateColorSettings(context)) }
+    DisposableEffect(context) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key in SettingsPreferences.SELECTED_CANDIDATE_COLOR_KEYS) {
+                settings = SettingsPreferences.selectedCandidateColorSettings(context)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val darkMode = SettingsPreferences.getDarkMode(context)
+    val darkNow = when (darkMode) {
+        0 -> false
+        1 -> true
+        else -> isSystemInDarkTheme()
+    }
+    val themeId = SettingsPreferences.getKeyboardTheme(context)
+    // 当前生效的皮肤配色（未开视觉工坊皮肤时全空，按主题 / 中性色取料）：色块与取色器初始色都和真实候选栏同源。
+    val customStyle = rememberKeyCustomStyleConfig()
+    val lightSkin = customStyle.paletteFor(false)
+    val darkSkin = customStyle.paletteFor(true)
+    // 深色主题与 XimeTheme 里的 effectiveThemeId 同口径：深色优先取配置中深色那一档主题。
+    val darkThemeId = remember(themeId) { KeysConfigHelper.loadThemeIdForMode(context, true).ifEmpty { themeId } }
+    val lightAuto = remember(themeId, lightSkin) { autoSelectedCandidateColorPreview(themeId, dark = false, skin = lightSkin) }
+    val darkAuto = remember(darkThemeId, darkSkin) { autoSelectedCandidateColorPreview(darkThemeId, dark = true, skin = darkSkin) }
+    val universalColor = settings.universalArgb?.let(::Color) ?: if (darkNow) darkAuto else lightAuto
+    val lightColor = settings.lightArgb?.let(::Color) ?: lightAuto
+    val darkColor = settings.darkArgb?.let(::Color) ?: darkAuto
+    // 两个色块各自一个取色弹层，同一刻只开一个。
+    var editing by remember { mutableStateOf<SelectedColorSlot?>(null) }
+
+    Column(
+        Modifier.settingsSearchAnchor("首选词字色").fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("首选词字色", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(
+            "开启“突出显示选中词”后生效，关闭时只用底色标出",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SettingsChoiceChip(
+                selected = settings.mode == SelectedCandidateColorMode.AUTO,
+                onClick = { SettingsPreferences.setSelectedCandidateColorMode(context, SelectedCandidateColorMode.AUTO) },
+                label = "自动",
+            )
+            SettingsChoiceChip(
+                selected = settings.mode == SelectedCandidateColorMode.CUSTOM_UNIVERSAL,
+                onClick = { SettingsPreferences.setSelectedCandidateColorMode(context, SelectedCandidateColorMode.CUSTOM_UNIVERSAL) },
+                label = "自定义（深浅通用）",
+            )
+            SettingsChoiceChip(
+                selected = settings.mode == SelectedCandidateColorMode.CUSTOM_SEPARATE,
+                onClick = { SettingsPreferences.setSelectedCandidateColorMode(context, SelectedCandidateColorMode.CUSTOM_SEPARATE) },
+                label = "自定义（深浅分别）",
+            )
+        }
+        when (settings.mode) {
+            SelectedCandidateColorMode.AUTO -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ColorSwatchPreview(color = if (darkNow) darkAuto else lightAuto, modifier = Modifier.size(18.dp))
+                Text("按当前主题自动配色", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SelectedCandidateColorMode.CUSTOM_UNIVERSAL -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectedCandidateColorSwatch(SelectedColorSlot.UNIVERSAL, universalColor) { editing = SelectedColorSlot.UNIVERSAL }
+            }
+            SelectedCandidateColorMode.CUSTOM_SEPARATE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectedCandidateColorSwatch(SelectedColorSlot.LIGHT, lightColor) { editing = SelectedColorSlot.LIGHT }
+                SelectedCandidateColorSwatch(SelectedColorSlot.DARK, darkColor) { editing = SelectedColorSlot.DARK }
+            }
+        }
+        TextButton(
+            onClick = { SettingsPreferences.setSelectedCandidateColorMode(context, SelectedCandidateColorMode.AUTO) },
+            enabled = settings.mode != SelectedCandidateColorMode.AUTO,
+        ) { Text("恢复自动") }
+    }
+
+    val slot = editing
+    if (slot != null) {
+        val saved = when (slot) {
+            SelectedColorSlot.UNIVERSAL -> settings.universalArgb
+            SelectedColorSlot.LIGHT -> settings.lightArgb
+            SelectedColorSlot.DARK -> settings.darkArgb
+        }
+        val fallback = when (slot) {
+            SelectedColorSlot.UNIVERSAL -> if (darkNow) darkAuto else lightAuto
+            SelectedColorSlot.LIGHT -> lightAuto
+            SelectedColorSlot.DARK -> darkAuto
+        }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            text = {
+                StudioHsvaColorPicker(
+                    title = slot.label,
+                    currentArgb = saved,
+                    fallbackArgb = fallback.toArgb(),
+                    includeAlpha = false,
+                    fallbackLabel = "当前自动配色",
+                    onColorChange = { argb ->
+                        when (slot) {
+                            SelectedColorSlot.UNIVERSAL -> SettingsPreferences.setSelectedCandidateColorUniversal(context, argb)
+                            SelectedColorSlot.LIGHT -> SettingsPreferences.setSelectedCandidateColorLight(context, argb)
+                            SelectedColorSlot.DARK -> SettingsPreferences.setSelectedCandidateColorDark(context, argb)
+                        }
+                    },
+                    onReset = {
+                        when (slot) {
+                            SelectedColorSlot.UNIVERSAL -> SettingsPreferences.setSelectedCandidateColorUniversal(context, null)
+                            SelectedColorSlot.LIGHT -> SettingsPreferences.setSelectedCandidateColorLight(context, null)
+                            SelectedColorSlot.DARK -> SettingsPreferences.setSelectedCandidateColorDark(context, null)
+                        }
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = { editing = null }) { Text("完成") } },
+        )
+    }
+}
+
+/** 首选词字色的一枚可点色块：预览当前生效色，点开取色弹层。 */
+@Composable
+private fun SelectedCandidateColorSwatch(slot: SelectedColorSlot, color: Color, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick).testTag("selected-candidate-color-${slot.tag}"),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ColorSwatchPreview(color = color, modifier = Modifier.size(18.dp))
+            Text(slot.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
 }

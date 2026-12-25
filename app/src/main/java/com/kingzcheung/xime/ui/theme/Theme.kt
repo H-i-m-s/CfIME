@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.CandidateEmphasis
+import com.kingzcheung.xime.ui.keyboard.LocalCandidateEmphasis
 
 internal val LocalSelectedCandidateWeight = androidx.compose.runtime.compositionLocalOf { FontWeight.Medium }
 
@@ -137,6 +139,7 @@ fun XimeTheme(
 ) {
     val context = LocalContext.current
     var emphasizeCandidate by remember(context) { mutableStateOf(SettingsPreferences.emphasizeSelectedCandidate(context)) }
+    var candidateColorSettings by remember(context) { mutableStateOf(SettingsPreferences.selectedCandidateColorSettings(context)) }
     var currentThemeId by remember { mutableStateOf(themeId ?: SettingsPreferences.getKeyboardTheme(context)) }
     var configDarkThemeId by remember { mutableStateOf(KeysConfigHelper.loadThemeIdForMode(context, true)) }
 
@@ -145,6 +148,10 @@ fun XimeTheme(
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == SettingsPreferences.KEY_EMPHASIZE_SELECTED_CANDIDATE) {
                 emphasizeCandidate = SettingsPreferences.emphasizeSelectedCandidate(context)
+            }
+            // 「首选词字色」改了就刷新：正在显示的候选栏不用重启输入法就换色。
+            if (key == null || key in SettingsPreferences.SELECTED_CANDIDATE_COLOR_KEYS) {
+                candidateColorSettings = SettingsPreferences.selectedCandidateColorSettings(context)
             }
             if (key == "keyboard_theme" && themeId == null) {
                 currentThemeId = SettingsPreferences.getKeyboardTheme(context)
@@ -181,6 +188,7 @@ fun XimeTheme(
 
     CompositionLocalProvider(
         LocalSelectedCandidateWeight provides (if (emphasizeCandidate) FontWeight.Medium else FontWeight.Normal),
+        LocalCandidateEmphasis provides CandidateEmphasis(emphasizeCandidate, candidateColorSettings),
         LocalKeyboardPalette provides resolveKeyboardPalette(effectiveThemeId, darkTheme),
         LocalDensity provides Density(
             density = LocalDensity.current.density,

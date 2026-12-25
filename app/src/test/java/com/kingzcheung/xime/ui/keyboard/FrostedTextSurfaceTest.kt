@@ -58,4 +58,27 @@ class FrostedTextSurfaceTest {
         assertEquals(original.preeditBackgroundColor, result.preeditBackgroundColor)
         assertEquals(surface.shadow, result.textShadow)
     }
+
+    @Test fun outerFrostedSurfaceNeverOverwritesResolvedSelectedCandidateColor() {
+        // 硬件候选网格 / 单行二次套外层工具栏的毛玻璃托底：只换普通字色、阴影、注释不透明与控件底色，
+        // 绘制端已按「突出显示选中词」与首选词字色解析好的选中字色必须原样保留。
+        val resolvedSelected = Color(0xFF2C4D85)
+        val visuals = CandidateBarVisuals(
+            backgroundColor = Color(0xFF121212), textColor = Color(0xFFE0E0E0), dividerColor = Color.Transparent,
+            accentColor = Color(0xFF8AB4F8), selectedTextColor = resolvedSelected, isDarkTheme = true,
+        )
+        val outerSurface = FrostedTextSurface(
+            text = Color.White,
+            selectedText = Color.Yellow,
+            shadow = null,
+            controlBackground = Color(0xFF333333),
+        )
+        val protectedVisuals = visuals.withFrostedSurfaceKeepingSelectedText(outerSurface)
+        assertEquals(resolvedSelected, protectedVisuals.selectedTextColor)
+        assertEquals(Color.White, protectedVisuals.textColor)
+        assertEquals(Color(0xFF333333), protectedVisuals.glassControlBackground)
+        assertTrue(protectedVisuals.opaqueComments)
+        // 没有外层托底时原样不改。
+        assertEquals(visuals, visuals.withFrostedSurfaceKeepingSelectedText(null))
+    }
 }

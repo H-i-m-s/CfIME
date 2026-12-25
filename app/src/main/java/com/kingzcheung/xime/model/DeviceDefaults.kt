@@ -5,6 +5,7 @@ import com.kingzcheung.xime.keyboard.ToolbarButton
 import com.kingzcheung.xime.runtime.adaptation.DeviceCapabilities
 import com.kingzcheung.xime.runtime.adaptation.DeviceCapabilityProbe
 import com.kingzcheung.xime.runtime.adaptation.DeviceKeyEffectDefaults
+import com.kingzcheung.xime.settings.DeviceRecommendations
 import com.kingzcheung.xime.settings.KeyEffectPreferences
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.speech.SpeechModelCatalog
@@ -37,10 +38,12 @@ object DeviceDefaults {
             editor.putString(TIER, profile.tier.name)
                 .putString(VOICE, profile.voiceModel)
                 // 新装默认连续联想（用户 11-08）；老用户没存过这项时仍按单次读，不跟着变。
-                .putBoolean(SettingsPreferences.KEY_ASSOCIATION_SINGLE_MODE, false)
-                .putBoolean(KeyEffectPreferences.HIGHLIGHT, effects.highlight)
-                .putBoolean(KeyEffectPreferences.GLOW, effects.glow)
-                .putBoolean(KeyEffectPreferences.ANIMATION, effects.animation)
+                // 推荐默认写到 device_recommended_ 前缀键，与用户显式设置分开：用户改过的是同名用户键，
+                // 读取时优先于推荐值；前缀是 device_，备份恢复会被 BackupManager.stripDeviceState 剔除。
+                .putBoolean(DeviceRecommendations.key(SettingsPreferences.KEY_ASSOCIATION_SINGLE_MODE), false)
+                .putBoolean(DeviceRecommendations.key(KeyEffectPreferences.HIGHLIGHT), effects.highlight)
+                .putBoolean(DeviceRecommendations.key(KeyEffectPreferences.GLOW), effects.glow)
+                .putBoolean(DeviceRecommendations.key(KeyEffectPreferences.ANIMATION), effects.animation)
                 .also { com.kingzcheung.xime.settings.PerformanceProfile.writeFirstRunAuto(it,
                     com.kingzcheung.xime.runtime.adaptation.PerformanceTiers.classify(hardware)) }
                 .putLong("device_initial_memory_bytes", hardware.totalMemoryBytes ?: -1)

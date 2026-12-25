@@ -163,12 +163,19 @@ class DeviceModelDefaultsTest {
             val profile = DeviceModelProfiles.choose(hardware)
             DeviceDefaults.initialize(context) { hardware }
             val effects = DeviceKeyEffectDefaults.choose(hardware)
-            assertEquals(effects.highlight, stores.values()[KeyEffectPreferences.HIGHLIGHT])
-            assertEquals(effects.glow, stores.values()[KeyEffectPreferences.GLOW])
-            assertEquals(effects.animation, stores.values()[KeyEffectPreferences.ANIMATION])
+            // 设备推荐默认值只写 device_recommended_ 前缀键，三个光效用户键本身不落盘。
+            assertFalse(stores.values().containsKey(KeyEffectPreferences.HIGHLIGHT))
+            assertFalse(stores.values().containsKey(KeyEffectPreferences.GLOW))
+            assertFalse(stores.values().containsKey(KeyEffectPreferences.ANIMATION))
+            val prefs = SettingsPreferences.getPrefsPublic(context)
+            assertEquals(effects.highlight, KeyEffectPreferences.highlightEnabled(prefs))
+            assertEquals(effects.glow, KeyEffectPreferences.glowEnabled(prefs))
+            assertEquals(effects.animation, KeyEffectPreferences.animationEnabled(prefs))
             assertEquals(profile.voiceModel, AsrModelManager(context).getSelectedModelId())
             assertEquals(profile.tier.name, stores.values()[DeviceDefaults.TIER])
             assertFalse(SettingsPreferences.isSingleAssociationMode(context))
+            // 新装推荐连续联想，但用户键本身没写：推荐存在 device_recommended_association_single_mode。
+            assertFalse(stores.values().containsKey(SettingsPreferences.KEY_ASSOCIATION_SINGLE_MODE))
             // A fresh install starts on 性能与省电 → 自动, so that page does not show 自定义 nobody chose.
             val tier = com.kingzcheung.xime.runtime.adaptation.PerformanceTiers.classify(hardware)
             // 按键浮标默认开（11-09），只有这档要关它（低配）时才关。
@@ -218,8 +225,9 @@ class DeviceModelDefaultsTest {
             stores.values(existingStore)["legacy_marker"] = true
             DeviceDefaults.initialize(stores.context) { error("existing installation must not re-probe") }
             assertEquals("PRESERVED", stores.values()[DeviceDefaults.TIER])
-            // 老用户没碰过联想方式：仍是单次，不被新装默认改成连续。
+            // 老用户没碰过联想方式：仍是单次，不被新装默认改成连续；也不写用户键。
             assertTrue(SettingsPreferences.isSingleAssociationMode(stores.context))
+            assertFalse(stores.values().containsKey(SettingsPreferences.KEY_ASSOCIATION_SINGLE_MODE))
             assertEquals(SpeechModelCatalog.PARAFORMER, AsrModelManager(stores.context).getSelectedModelId())
         }
         val stores = Stores()

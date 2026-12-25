@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.kingzcheung.xime.handwriting.StrokeStyle
+import com.kingzcheung.xime.settings.DeviceRecommendations
 import com.kingzcheung.xime.settings.FrostedGlassConfig
 import com.kingzcheung.xime.settings.FrostedGlassPreferences
 import com.kingzcheung.xime.settings.SchemaInfo
@@ -1100,6 +1101,8 @@ data class KeyboardInputPreferences(
         const val DEFAULT_LONG_PRESS_SCALES_ALL = false
         const val DEFAULT_FOURTEEN_LETTER_SWIPE = true
         const val DEFAULT_REVERSE_SYMBOL_SWIPE = false
+        /** 角标滑动方向（上滑出上角标还是下角标）；用户键，与设备推荐键 device_recommended_reverse_symbol_swipe 分开。 */
+        const val REVERSE_SYMBOL_SWIPE_KEY = "reverse_symbol_swipe"
         const val DEFAULT_KANA_DIRECTION_HINTS = false
         const val DEFAULT_FLICK_DIRECTION_DISC = true
         const val DEFAULT_T9_FLICK_LETTERS = false
@@ -1197,7 +1200,7 @@ data class KeyboardInputPreferences(
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 SettingsPreferences.KEY_JAPANESE_DIRECT_KANA, SettingsPreferences.KEY_JAPANESE_DIRECT_KANA_KATAKANA,
                 SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK,
-                "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, JAPANESE_LONG_VOWEL_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
+                "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, REVERSE_SYMBOL_SWIPE_KEY, CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, JAPANESE_LONG_VOWEL_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
                 "glide_typing", "glide_typing_v2", "letter_long_press_menu", "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, "symbol_key_hold_seconds", "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY, T9_SPACE_UP_ZERO_KEY, SPACE_STROKE_FILTER_KEY,
                 SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, "qwerty_stagger_mode", "qwerty_stagger_custom", QWERTY_SEMICOLON_KEY, com.kingzcheung.xime.settings.EnglishLongPress.PREF_KEY, "qwerty_comma_key", "qwerty_period_key", "qwerty_period_key_v2", "bottom_punctuation_swipe_up_v3", SWAP_MODE_KEYS_KEY, com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS,
                 DOUBLE_PINYIN_KEY_HINTS_KEY, DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY,
@@ -1284,18 +1287,26 @@ data class KeyboardInputPreferences(
         }
 
         /**
-         * 角标滑动方向：存过就照存的；没存过时新装的默认同向（上滑出上角标，他 12-18），升级上来的照原来的默认反向。
-         * 读取本身不写盘；旧默认由启动迁移在后续流程里统一固定。
+         * 角标滑动方向：用户存过就照存的；没存过时读启动迁移固定的设备推荐值（device_recommended_reverse_symbol_swipe），
+         * 推荐值也没有时按当前安装状态现算默认。整个读取纯读、不写盘，不把临时默认冻结进存储。
          */
         private fun readReverseSymbolSwipe(context: Context, prefs: android.content.SharedPreferences): Boolean {
-            if (prefs.contains("reverse_symbol_swipe")) return prefs.getBoolean("reverse_symbol_swipe", DEFAULT_REVERSE_SYMBOL_SWIPE)
-            // 未存过时按当前安装状态返回默认（新装与升级各取原有习惯），读取本身不落盘，
-            // 不把当前默认写进存储，以后改默认值才能生效。
-            return runCatching {
+            if (prefs.contains(REVERSE_SYMBOL_SWIPE_KEY)) return prefs.getBoolean(REVERSE_SYMBOL_SWIPE_KEY, DEFAULT_REVERSE_SYMBOL_SWIPE)
+            return DeviceRecommendations.booleanDefault(prefs, REVERSE_SYMBOL_SWIPE_KEY,
+                freshInstallReverseSymbolSwipeDefault(context, prefs))
+        }
+
+        /**
+         * 既没存过用户选择也没固定过推荐值时，按安装状态算的默认：新装（安装后从未更新）且没动过角标相关开关时
+         * 默认同向（上滑出上角标，他 12-18），升级上来的照原来的默认反向。
+         * 纯读、不落盘；启动迁移 v3 把它算出的值固定进 device_recommended_reverse_symbol_swipe，
+         * 从此包更新后 lastUpdateTime 变化不再影响结果。
+         */
+        internal fun freshInstallReverseSymbolSwipeDefault(context: Context, prefs: android.content.SharedPreferences): Boolean =
+            runCatching {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 info.firstInstallTime == info.lastUpdateTime
             }.getOrDefault(false) && !prefs.contains(KeySlides.SETS_KEY) && !prefs.contains(CORNER_SYMBOL_INPUT_KEY)
-        }
 
         /** 旧开关（只删不写的那几个）。 */
         internal val LEGACY_SLIDE_KEYS = listOf("glide_typing_v2", "glide_typing", CHINESE_GLIDE_KEY, "t9_glide_typing",
@@ -1359,7 +1370,7 @@ data class KeyboardInputPreferences(
                     symbolLongPressSeconds = // 旧默认 0.3 秒迁移为 0.5 秒（用户 11-15）；自己调过的时长保留。
                         normalizeSymbolLongPressSeconds(prefs.getFloat("symbol_long_press_seconds_v2",
                             prefs.getFloat("symbol_long_press_seconds", 0.3f).let { if (it == 0.3f) 0.5f else it })),
-                    reverseSymbolSwipe = prefs.getBoolean("reverse_symbol_swipe", DEFAULT_REVERSE_SYMBOL_SWIPE),
+                    reverseSymbolSwipe = prefs.getBoolean(REVERSE_SYMBOL_SWIPE_KEY, DEFAULT_REVERSE_SYMBOL_SWIPE),
                     symbolReturnAfterPick = prefs.getBoolean(SettingsPreferences.KEY_SYMBOL_RETURN_AFTER_PICK, SettingsPreferences.DEFAULT_SYMBOL_RETURN_AFTER_PICK),
                     kanaDirectionHints = prefs.getBoolean("kana_direction_hints", DEFAULT_KANA_DIRECTION_HINTS),
                     // 10.11 的默认关已写进旧键；v2 一次性恢复为开，之后用户手动关闭的保留。
@@ -1716,7 +1727,7 @@ data class KeyboardInputPreferences(
         c.putString("symbol_input_mode", symbolInputMode.name)
         c.putFloat("symbol_long_press_seconds_v2", normalizeSymbolLongPressSeconds(symbolLongPressSeconds))
         c.putBoolean(LONG_PRESS_SCALES_ALL_KEY, longPressScalesAll)
-        c.putBoolean("reverse_symbol_swipe", reverseSymbolSwipe)
+        c.putBoolean(REVERSE_SYMBOL_SWIPE_KEY, reverseSymbolSwipe)
         c.putBoolean(CLEAR_ALL_WHILE_COMPOSING_KEY, clearAllWhileComposing)
         c.putBoolean(CLEAR_BEFORE_CURSOR_ONLY_KEY, clearBeforeCursorOnly)
         c.putBoolean(SWIPE_DISTANCE_DELETE_KEY, swipeDistanceDelete)

@@ -13,6 +13,7 @@ import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 import com.kingzcheung.xime.rime.RimeConfigHelper
 import com.kingzcheung.xime.model.ModelRuntime
 import com.kingzcheung.xime.rime.RimeEngine
+import com.kingzcheung.xime.settings.AppSettingsMigrations
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -215,8 +216,8 @@ class XimeApplication : Application(), ImageLoaderFactory {
         // 低版本 getThemeById 自动回退到内置配色）
         SettingsPreferences.defaultKeyboardTheme = KeysConfigHelper.loadDefaultThemeId(this)
         SettingsPreferences.defaultDarkMode = KeysConfigHelper.loadDefaultDarkMode(this)
-        SettingsPreferences.applyForkThemeDefaults(this)
-        SettingsPreferences.migrateSttUseLocalOnce(this)
+        // 一次性设置迁移统一走版本化迁移器（旧 applyForkThemeDefaults / migrateSttUseLocalOnce 已收进 v5 / v4）。
+        AppSettingsMigrations.run(this)
         com.kingzcheung.xime.perf.StartupProbe.mark("配色方案")
 
         // 初始化模型运行时（内存管理 + 生命周期）

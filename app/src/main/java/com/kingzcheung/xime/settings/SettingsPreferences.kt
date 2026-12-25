@@ -160,8 +160,8 @@ object SettingsPreferences {
     internal const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     const val DEFAULT_SPACE_COMMIT_ASSOCIATION = false
     internal const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
-    /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 迁移旧值。 */
-    private const val KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION = "clear_swipe_skips_association"
+    /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 纯读取回退与启动迁移 v1 搬运旧值。 */
+    internal const val KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION = "clear_swipe_skips_association"
     internal const val KEY_DELETE_SKIPS_ASSOCIATION = "delete_skips_association"
     const val DEFAULT_DELETE_SKIPS_ASSOCIATION = false
     internal const val KEY_DELETE_RECOVERY = "delete_recovery_candidates"
@@ -1356,7 +1356,10 @@ object SettingsPreferences {
         getPrefs(context).edit().putInt(KEY_VIBRATION_LONG_PRESS_LEVEL, level).apply()
     }
 
-    /** 新安装使用配置中的默认配色；保留已有主题选择及原迁移标记。 */
+    /**
+     * 新安装使用配置中的默认配色；保留已有主题选择及原迁移标记。
+     * 由版本化迁移 [AppSettingsMigrations] 的 v5 调用：做过的人旧标记为真，直接跳过。
+     */
     fun applyForkThemeDefaults(context: Context) {
         val prefs = getPrefs(context)
         if (prefs.getBoolean("cyime_soft_blue_v1", false)) return
@@ -1368,18 +1371,20 @@ object SettingsPreferences {
         }.apply()
     }
 
+    /**
+     * 读取当前主题。莫奈动态主题在不支持的系统上、或遇到已移除的 "858AdvanceColor" 时返回柔和蓝兜底，
+     * 但只返回兜底色，不改写存储里的用户原选择（备份恢复到临时环境后原选择仍保留）。
+     */
     fun getKeyboardTheme(context: Context): String {
         val prefs = getPrefs(context)
         val stored = prefs.getString(KEY_KEYBOARD_THEME, defaultKeyboardTheme) ?: defaultKeyboardTheme
-        // 莫奈取色只在 Android 12+ 有；更早的系统上（如备份恢复过来的选择）改用柔和蓝。
+        // 莫奈取色只在 Android 12+ 有；更早的系统上（如备份恢复过来的选择）本次按柔和蓝显示。
         if (stored == com.kingzcheung.xime.ui.theme.DynamicThemes.THEME_ID &&
             !com.kingzcheung.xime.ui.theme.DynamicThemes.isSupported()) {
-            prefs.edit().putString(KEY_KEYBOARD_THEME, com.kingzcheung.xime.ui.theme.SoftBlueTheme.ID).apply()
             return com.kingzcheung.xime.ui.theme.SoftBlueTheme.ID
         }
         if (stored == "858AdvanceColor") {
             // 已移除主题仍沿用原兼容映射，不随新安装默认配色改变。
-            prefs.edit().putString(KEY_KEYBOARD_THEME, com.kingzcheung.xime.ui.theme.SoftBlueTheme.ID).apply()
             return com.kingzcheung.xime.ui.theme.SoftBlueTheme.ID
         }
         return stored
@@ -1511,10 +1516,13 @@ object SettingsPreferences {
 
     /**
      * 联想模式：false = 连续联想（联想上屏后继续推理，可连续上屏），true = 单次联想（只推理一次）。
-     * 没存过值时算单次（老用户照旧）；2026-11-08 起新装由 [com.kingzcheung.xime.model.DeviceDefaults] 写入连续。
+     * 用户没存过时先看设备首启推荐（[DeviceRecommendations]，2026-11-08 起新装推荐连续联想），
+     * 推荐也没有时回退单次（老用户照旧）。
      */
     fun isSingleAssociationMode(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_ASSOCIATION_SINGLE_MODE, true)
+        val prefs = getPrefs(context)
+        return prefs.getBoolean(KEY_ASSOCIATION_SINGLE_MODE,
+            DeviceRecommendations.booleanDefault(prefs, KEY_ASSOCIATION_SINGLE_MODE, true))
     }
 
     fun setAssociationSingleMode(context: Context, single: Boolean) {
@@ -1525,19 +1533,19 @@ object SettingsPreferences {
      * 退格直接删字（B站反馈 10-31，别人的需求，默认关）：联想词出现时退格直接删掉刚上屏的字、顺手去掉联想词，
      * 滑动清空也直接按已选范围清正文。关着时照旧：第一下只去掉联想词，第二下才删字或清空。
      *
-     * 原「滑动清空时跳过联想」（默认关）11-08 被用户删掉，并进这一项：旧值是开的，第一次读时把这一项打开，
-     * 并删掉旧键，之后只看这一项。没开过旧项的人不受影响，默认值不变。
+     * 原「滑动清空时跳过联想」（默认关）11-08 被用户删掉，并进这一项：旧值是开的按开读。
+     * 纯读取不改写存储；旧键到新键的合并落盘由启动迁移 v1（[AppSettingsMigrations]）做，
+     * 迁移没跑或失败时老用户的值也照样生效、不丢。
      */
     fun isDeleteSkipsAssociation(context: Context): Boolean {
         val prefs = getPrefs(context)
-        if (prefs.contains(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION)) {
-            val oldOn = prefs.getBoolean(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION, false)
-            val edit = prefs.edit().remove(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION)
-            if (oldOn) edit.putBoolean(KEY_DELETE_SKIPS_ASSOCIATION, true)
-            edit.apply()
-            if (oldOn) return true
+        if (prefs.contains(KEY_DELETE_SKIPS_ASSOCIATION)) {
+            return prefs.getBoolean(KEY_DELETE_SKIPS_ASSOCIATION, DEFAULT_DELETE_SKIPS_ASSOCIATION)
         }
-        return prefs.getBoolean(KEY_DELETE_SKIPS_ASSOCIATION, DEFAULT_DELETE_SKIPS_ASSOCIATION)
+        if (prefs.contains(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION)) {
+            return prefs.getBoolean(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION, false)
+        }
+        return DEFAULT_DELETE_SKIPS_ASSOCIATION
     }
 
     fun setDeleteSkipsAssociation(context: Context, enabled: Boolean) {
@@ -1590,7 +1598,10 @@ object SettingsPreferences {
         return stored || getSttOnlinePluginId(context).isBlank()
     }
 
-    /** 1.15.7 及以前的「使用本地模型」开关已删掉：关过它的老用户升级后改回本地（只做一次）。 */
+    /**
+     * 1.15.7 及以前的「使用本地模型」开关已删掉：关过它的老用户升级后改回本地（只做一次）。
+     * 由版本化迁移 [AppSettingsMigrations] 的 v4 调用：以前做过的人旧标记为真，跳过，不再次强推。
+     */
     fun migrateSttUseLocalOnce(context: Context) {
         val prefs = getPrefs(context)
         if (prefs.getBoolean("stt_use_local_reset_v1", false)) return
@@ -2236,14 +2247,21 @@ object SettingsPreferences {
     /**
      * 键盘透明度：固定、悬浮各记各的，切换模式只换成那种模式自己存的值，谁都不改写（12-14：设成多少就一直是多少）。
      * 以前两种模式共用一份，切回固定时把它写回 100%（连悬浮的设定也丢了）；老数据只有一份时，
-     * 它属于当时存着的模式，另一种按以前切过去的效果算 100%，第一次读写时分开存，之后互不影响。
+     * 它属于当时存着的模式，另一种按以前切过去的效果算 100%。读取按拆分后的等价结果直接算、不写盘；
+     * 真正落盘拆分在 [setKeyboardOpacity] 或启动迁移 v2（[AppSettingsMigrations]）里做。
      */
     fun getKeyboardOpacity(context: Context, floating: Boolean, isLandscape: Boolean): Float {
         // 横屏新装和竖屏一样固定、不透明（用户 10-31）。早先版本第一次横屏时写入了半透明悬浮（landscape_layout_v2），
         // 写过的人保留原值；没写过的按这里的默认。
         val prefs = getPrefs(context)
-        splitLegacyKeyboardOpacity(prefs, isLandscape)
-        return prefs.getFloat(keyboardOpacityKey(floating, isLandscape), 1f).coerceIn(0.3f, 1f)
+        // 拆分过的（悬浮键存在）直接读目标键；否则按 [splitLegacyKeyboardOpacity] 的归属公式算，不落盘。
+        if (prefs.contains(keyboardOpacityKey(true, isLandscape))) {
+            return prefs.getFloat(keyboardOpacityKey(floating, isLandscape), 1f).coerceIn(0.3f, 1f)
+        }
+        val legacy = prefs.getFloat(keyboardOpacityKey(false, isLandscape), 1f)
+        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, false)
+        val effective = if (floating == floatingStored) legacy else 1f
+        return effective.coerceIn(0.3f, 1f)
     }
 
     fun setKeyboardOpacity(context: Context, floating: Boolean, isLandscape: Boolean, opacity: Float) {
@@ -2263,8 +2281,11 @@ object SettingsPreferences {
         setKeyboardOpacity(context, isFloatingMode(context, landscape), landscape, opacity)
     }
 
-    /** 老版本只有一份透明度：归给当时存着的模式，另一种模式 100%（和以前切过去看到的一样）。只做一次。 */
-    private fun splitLegacyKeyboardOpacity(prefs: SharedPreferences, isLandscape: Boolean) {
+    /**
+     * 老版本只有一份透明度：归给当时存着的模式，另一种模式 100%（和以前切过去看到的一样）。
+     * 幂等（悬浮键已存在就跳过）；由 [setKeyboardOpacity] 与启动迁移 v2（[AppSettingsMigrations]）调用。
+     */
+    internal fun splitLegacyKeyboardOpacity(prefs: SharedPreferences, isLandscape: Boolean) {
         val floatingKey = keyboardOpacityKey(true, isLandscape)
         if (prefs.contains(floatingKey)) return
         val fixedKey = keyboardOpacityKey(false, isLandscape)

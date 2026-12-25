@@ -583,9 +583,9 @@ data class CornerSettings(
      * 「仅长按」的长按也带字母气泡（他 12-18 选「保留气泡」）：原来全局选「滑动＋字母气泡」、某个键盘又是「关」的老用户，
      * 那个键盘长按一直是气泡＋角标，迁成「仅长按」后照旧。迁移时照原来的气泡开关定，新用户为假；设置页的卡和试一下照实画。
      */
-    val longOnlyBubble: Boolean = false,
+    val longOnlyBubble: Boolean = KeyboardInputPreferences.DEFAULT_LONG_ONLY_BUBBLE,
     /** 数字、符号、注音、笔画键盘这些没有「键上手势」的页出不出角标：照原来的「上下滑输入符号」总开关，换算后不再改（12-18）。 */
-    val otherPagesCorners: Boolean = true,
+    val otherPagesCorners: Boolean = KeyboardInputPreferences.DEFAULT_OTHER_PAGES_CORNERS,
     /** 只在键盘上用的换算结果里为真：这个键盘角标「仅长按」，长按弹出两格（不存盘）。 */
     val cornersOnLongPress: Boolean = false,
     /** 只在键盘上用的那份里为真（四类键盘）：上下滑没有动作的方向滑出键松手按手指下的键（KeyButton 的 slideTaps）。 */

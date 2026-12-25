@@ -437,7 +437,8 @@ internal object KeySettingsBackup {
             LetterSwipeBindings.load(context, false)
         }
         // 旧版本升上来、还没改过设置的：存盘里没有「角标输入方式」，先按现在键盘上用的换算存好，不然导出的文件里没有这一项。
-        if (!prefs.getBoolean(CornerModes.MIGRATED_KEY, false)) KeyboardInputPreferences.read(context).save(context)
+        // 这里是结构迁移落盘点，需要连同两套迁移标记全量写一次（普通 save 差值不会补写未改动的结构块）。
+        if (!prefs.getBoolean(CornerModes.MIGRATED_KEY, false)) KeyboardInputPreferences.read(context).saveAllForMigration(context)
         val refs = layouts(context)
         val keys = prefs.all.keys.filter { inScope(it, refs) }.toSet()
         val settings = sanitizeOwnedSettingsForExport(BackupManager.keepKeys(BackupManager.prefsToJson(prefs), keys))

@@ -95,7 +95,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             state.inputText.length !in 4..80 || !pauseInputLetters(state.inputText, merged14)) return
         // 停顿后只补漏键和打反两种读法（双拼、14 键还有多键）：都关了就不再算一遍（引擎也不查，这里省掉这次调用）。
         // 14 键全拼停一下后引擎还要拿词组模型拼的整句和首选比一次（方案里的 t9/model_sentences_on_pause），纠错都关了也要算。
-        if (!merged14 && !pauseLookupWanted(doublePinyin || merged14, SettingsPreferences.getPrefsPublic(service).getBoolean("neighbor_correction", true)) {
+        if (!merged14 && !pauseLookupWanted(doublePinyin || merged14, SettingsPreferences.getPrefsPublic(service).getBoolean("neighbor_correction", KeyboardInputPreferences.DEFAULT_NEIGHBOR_CORRECTION)) {
                 com.kingzcheung.xime.settings.SpellingPatches.typo(service, it)
             }) return
         val length = state.inputText.length
@@ -711,7 +711,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     ): Boolean {
         if (!RimeEngine.isInitialized()) return false
         val prefs = SettingsPreferences.getPrefsPublic(service)
-        val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+        val traditional = prefs.getBoolean(KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, KeyboardInputPreferences.DEFAULT_TRADITIONAL_OUTPUT)
         // 繁体输出时学词、减学习按简体对词条（#698）。只对词库是简体、靠 traditionalization 显示繁体的中文方案：
         // 仓颉、注音码表本身是繁体，日语等其他语言和自定义编码的词库不一定是简体，都不转。
         service.rimeEngine.learnAsSimplified = traditional &&
@@ -722,37 +722,37 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             prefs.getString(KeyboardInputPreferences.JAPANESE_LONG_VOWEL_KEY, null)).lIsLongVowel
         com.kingzcheung.xime.rime.japaneseLIsLongVowel = !lLetter
         val options = buildList {
-            add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, false))
+            add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, KeyboardInputPreferences.DEFAULT_MIXED_INPUT))
             add("traditionalization" to traditional)
             if (scheme == InputScheme.CANGJIE) add("simplification" to !traditional)
             if (scheme == InputScheme.ZHUYIN) {
                 add("zh_tw" to true) // 声调表使用台湾字形，简体输出在声调筛选后转换。
                 add("zhuyin_simplified" to !traditional) // 注音也跟「繁体输出」：关时转简体。
             }
-            add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, false))
+            add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, KeyboardInputPreferences.DEFAULT_DATETIME_CANDIDATES))
             // 「候选按前文排序」（默认开）：关时让重排不用左侧上下文。这是运行时选项，不写 user.yaml，不换方案，
             // 也不动正在进行的组合；下一段翻译就按新值算（见 T9ScriptOptions::LoadT9Options）。
             add("_cyime_left_context_off" to !SettingsPreferences.isCandidateLeftContextEnabled(service))
             // 「候选随选择调整」（默认开）：关时引擎不再读选择证据；已有的行留在文件里，重新打开就继续生效。
             add("_cyime_selection_bias_off" to !SettingsPreferences.isCandidateSelectionBiasEnabled(service))
             // 表情候选默认开（用户 12-04「表情联想问的人太多了」）：换新键 candidate_emoji_v2，老用户顺手存下的关不再算数。
-            add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, true))
+            add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI))
             // 「扩充候选表情」子开关默认开；关掉时走运行时选项 `_cyime_emoji_expanded_off`，让底层切回上游常用表与旧位置规则。
             // 运行时选项，不写 user.yaml、不换方案、不动正在进行的组合。
-            add("_cyime_emoji_expanded_off" to !prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY, true))
-            add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, true))
-            add("cyime_chemical_formulas" to prefs.getBoolean(KeyboardInputPreferences.CHEMICAL_FORMULAS_KEY, false))
-            add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, false))
-            val cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, false)
+            add("_cyime_emoji_expanded_off" to !prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI_EXPANDED))
+            add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, KeyboardInputPreferences.DEFAULT_SYMBOL_NAMES))
+            add("cyime_chemical_formulas" to prefs.getBoolean(KeyboardInputPreferences.CHEMICAL_FORMULAS_KEY, KeyboardInputPreferences.DEFAULT_CHEMICAL_FORMULAS))
+            add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, KeyboardInputPreferences.DEFAULT_GREEK_LETTERS))
+            val cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, KeyboardInputPreferences.DEFAULT_CYLM_LONG_ALTERNATIVE)
             if (persist || cylmAlternative) add("cyime_cylm_alternative" to cylmAlternative)
-            add("cyime_rare_chars" to prefs.getBoolean(KeyboardInputPreferences.RARE_CHARACTERS_KEY, false))
+            add("cyime_rare_chars" to prefs.getBoolean(KeyboardInputPreferences.RARE_CHARACTERS_KEY, KeyboardInputPreferences.DEFAULT_RARE_CHARACTERS))
             // 日文汉字、韩文汉字、粤语字（11-20 从生僻字分出来），同一个 lua 按各自的选项查各自的表。
             add("cyime_japanese_kanji" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.JAPANESE_KANJI_KEY))
             add("cyime_korean_hanja" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.KOREAN_HANJA_KEY))
             add("cyime_cantonese_chars" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY))
             // 九键停一下后的数字纠错跟「拼音纠错」的开关走：按到上下左右的键跟邻键纠错，两个数字按反跟顺序纠错
             // （设置页里它要先开邻键纠错），少按一个跟漏键纠错。选项为真 = 关，没写过时都开。
-            val neighbor = prefs.getBoolean("neighbor_correction", true)
+            val neighbor = prefs.getBoolean("neighbor_correction", KeyboardInputPreferences.DEFAULT_NEIGHBOR_CORRECTION)
             add("_cyime_digit_tap_off" to !neighbor)
             add("_cyime_digit_swap_off" to
                 !(neighbor && com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION)))
@@ -761,7 +761,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // 九键打字时纠错（11-30，单独开关，默认关）：t9_pinyin 的 translator/cyime_merged_neighbor_option 读这个选项，
             // 选项为真 = 开（和上面几个反过来，没写过时是关）。关着时引擎不查纠错，和没有这个功能一样快。
             add("cyime_t9_typing_correction" to
-                prefs.getBoolean(KeyboardInputPreferences.T9_TYPING_CORRECTION_KEY, false))
+                prefs.getBoolean(KeyboardInputPreferences.T9_TYPING_CORRECTION_KEY, KeyboardInputPreferences.DEFAULT_T9_TYPING_CORRECTION))
             // 双拼停一下后的纠错跟同样三个开关走：少打一个键跟漏键纠错，同一个键多按一下跟多键纠错，两个键打反跟顺序纠错
             // （后两个在设置页里要先开邻键纠错）。
             add("_cyime_pause_omission_off" to

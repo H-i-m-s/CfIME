@@ -57,6 +57,8 @@ object SettingsPreferences {
         getPrefs(context).edit().putString(KEY_GLASS_LIQUID_STRENGTH, id).apply()
     }
     const val KEY_PUNCTUATION_FULL_WIDTH = "punctuation_full_width"
+    /** 未显式选择时中文默认全角（调用方传默认 true 与之一致）。 */
+    const val DEFAULT_PUNCTUATION_FULL_WIDTH = true
     fun punctuationFullWidth(context: Context, default: Boolean): Boolean =
         getPrefs(context).getBoolean(KEY_PUNCTUATION_FULL_WIDTH, default)
     fun setPunctuationFullWidth(context: Context, full: Boolean) {
@@ -65,15 +67,17 @@ object SettingsPreferences {
 
     /** 输入成对符号：点开头的引号、括号、书名号时连结尾一起上屏，光标停在中间；默认关（用户 10-30：不成对是有意的设计）。 */
     const val KEY_PAIRED_SYMBOLS = "paired_symbols"
-    fun isPairedSymbolsEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_PAIRED_SYMBOLS, false)
+    const val DEFAULT_PAIRED_SYMBOLS = false
+    fun isPairedSymbolsEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_PAIRED_SYMBOLS, DEFAULT_PAIRED_SYMBOLS)
     fun setPairedSymbolsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_PAIRED_SYMBOLS, enabled).apply()
     }
 
     /** 数字后输入「。」「，」「：」（日语含「、」）先上半角 . , :，逗号、冒号后续非数字再改回全角，句号保持半角、紧接着再点一次才变「。」；默认开，关掉时原样上屏且按一次退格仍可转半角。 */
     const val KEY_DIGIT_SMART_PUNCTUATION = "digit_smart_punctuation"
+    const val DEFAULT_DIGIT_SMART_PUNCTUATION = true
     fun isDigitSmartPunctuationEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_DIGIT_SMART_PUNCTUATION, true)
+        getPrefs(context).getBoolean(KEY_DIGIT_SMART_PUNCTUATION, DEFAULT_DIGIT_SMART_PUNCTUATION)
     fun setDigitSmartPunctuationEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_DIGIT_SMART_PUNCTUATION, enabled).apply()
     }
@@ -83,8 +87,9 @@ object SettingsPreferences {
      * 只管符号页的符号格子；删除、分类、数字键照旧（群友 11-24：选完要点「中文」才回去）。
      */
     const val KEY_SYMBOL_RETURN_AFTER_PICK = "symbol_return_after_pick"
+    const val DEFAULT_SYMBOL_RETURN_AFTER_PICK = false
     fun isSymbolReturnAfterPickEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_SYMBOL_RETURN_AFTER_PICK, false)
+        getPrefs(context).getBoolean(KEY_SYMBOL_RETURN_AFTER_PICK, DEFAULT_SYMBOL_RETURN_AFTER_PICK)
     fun setSymbolReturnAfterPickEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SYMBOL_RETURN_AFTER_PICK, enabled).apply()
     }
@@ -101,7 +106,8 @@ object SettingsPreferences {
      * 默认关 = 回车换行、Ctrl+回车发送（用户 11-05）。见 EnterKeyAction。
      */
     const val KEY_ENTER_SENDS = "enter_sends"
-    fun isEnterSendsEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_ENTER_SENDS, false)
+    const val DEFAULT_ENTER_SENDS = false
+    fun isEnterSendsEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_ENTER_SENDS, DEFAULT_ENTER_SENDS)
     fun setEnterSendsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ENTER_SENDS, enabled).apply()
     }
@@ -137,7 +143,8 @@ object SettingsPreferences {
     private const val KEY_VERBOSE_LOGGING = "verbose_logging"
     private const val KEY_LAUNCH_AD_EGG = "launch_ad_easter_egg"
     
-    private const val KEY_SOUND_ENABLED = "sound_enabled"
+    internal const val KEY_SOUND_ENABLED = "sound_enabled"
+    const val DEFAULT_SOUND_ENABLED = true
     private const val KEY_SOUND_VOLUME = "sound_volume"
     private const val KEY_KEYBOARD_THEME = "keyboard_theme"
     
@@ -150,13 +157,17 @@ object SettingsPreferences {
     const val KEY_CANDIDATE_SELECTION_BIAS = "cyime_candidate_selection_bias"
     const val KEY_CHINESE_PREDICTION = "chinese_prediction_enabled"
     const val KEY_DIRECT_COMPLETION = "direct_word_completion_enabled"
-    private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
+    internal const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
+    const val DEFAULT_SPACE_COMMIT_ASSOCIATION = false
     internal const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
     /** 已删的「滑动清空时跳过联想」，只留着给 isDeleteSkipsAssociation 迁移旧值。 */
     private const val KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION = "clear_swipe_skips_association"
-    private const val KEY_DELETE_SKIPS_ASSOCIATION = "delete_skips_association"
+    internal const val KEY_DELETE_SKIPS_ASSOCIATION = "delete_skips_association"
+    const val DEFAULT_DELETE_SKIPS_ASSOCIATION = false
     internal const val KEY_DELETE_RECOVERY = "delete_recovery_candidates"
-    private const val KEY_UNLEARN_REJECTED_COMMIT = "unlearn_rejected_commit"
+    const val DEFAULT_DELETE_RECOVERY = false
+    internal const val KEY_UNLEARN_REJECTED_COMMIT = "unlearn_rejected_commit"
+    const val DEFAULT_UNLEARN_REJECTED_COMMIT = true
     
     const val KEY_STT_ENABLED = "stt_enabled"
     const val KEY_STT_ONLINE_PLUGIN_ID = "stt_online_plugin_id"
@@ -226,9 +237,10 @@ object SettingsPreferences {
     }
     
     const val KEY_SPLIT_KEYBOARD = "split_keyboard_enabled"
+    const val DEFAULT_SPLIT_KEYBOARD_ENABLED = false
 
     /** 完整键盘为默认；仅用户在调节界面选择后启用26键分体。 */
-    fun isSplitKeyboardEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_KEYBOARD, false)
+    fun isSplitKeyboardEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_KEYBOARD, DEFAULT_SPLIT_KEYBOARD_ENABLED)
 
     fun setSplitKeyboardEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_KEYBOARD, enabled).apply()
@@ -247,9 +259,10 @@ object SettingsPreferences {
         screenWidthDp, screenHeightDp, smallestWidthDp, com.kingzcheung.xime.ui.keyboard.KeyboardFoldState.fold)
 
     const val KEY_SPLIT_RIGHT_G = "split_keyboard_right_g"
+    const val DEFAULT_SPLIT_RIGHT_G_ENABLED = false
 
     /** 分体 26 键右半中排开头再放一个 G（别人提的需求，默认关）；只影响分体键盘。 */
-    fun isSplitRightGEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_RIGHT_G, false)
+    fun isSplitRightGEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SPLIT_RIGHT_G, DEFAULT_SPLIT_RIGHT_G_ENABLED)
 
     fun setSplitRightGEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SPLIT_RIGHT_G, enabled).apply()
@@ -268,49 +281,53 @@ object SettingsPreferences {
     }
 
     const val KEY_FILL_KEYBOARD_BLANK = "fill_keyboard_blank"
+    const val DEFAULT_KEYBOARD_BLANK_FILLED = false
 
     /**
      * 分体中缝、固定键盘两侧的留空默认镂空，透出后面的应用（用户的设计）；
      * 打开后用键盘底色填满，遮住后面的内容，也不再把点按让给后面的应用。
      */
-    fun isKeyboardBlankFilled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_FILL_KEYBOARD_BLANK, false)
+    fun isKeyboardBlankFilled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_FILL_KEYBOARD_BLANK, DEFAULT_KEYBOARD_BLANK_FILLED)
 
     fun setKeyboardBlankFilled(context: Context, filled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_FILL_KEYBOARD_BLANK, filled).apply()
     }
 
     const val KEY_WIDE_KEYS = "wide_keys"
+    const val DEFAULT_WIDE_KEYS_ENABLED = false
 
     /**
      * 「加宽按键」默认关：打开后键盘两侧留白从 8dp 收到 3dp、横向键缝减三分之一，
      * 手机上每个键更宽，触摸键距也更大（10-31 用户反馈手机上按键窄、容易误触）。
      */
-    fun isWideKeysEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_WIDE_KEYS, false)
+    fun isWideKeysEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_WIDE_KEYS, DEFAULT_WIDE_KEYS_ENABLED)
 
     fun setWideKeysEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_WIDE_KEYS, enabled).apply()
     }
 
     const val KEY_EVEN_MERGED_KEYS = "even_merged_keys"
+    const val DEFAULT_EVEN_MERGED_KEYS_ENABLED = false
 
     /**
      * 「合并键均匀排布」默认关：打开后 14 键和自建的合并键布局（17、18、20 键等）里合并键只比单字母键宽三分之一，
      * 单字母键相应变宽，每行排得更匀，小屏上好按（10-31 别人的需求）。关闭时严格对齐 26 键键缝。
      */
-    fun isEvenMergedKeysEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_EVEN_MERGED_KEYS, false)
+    fun isEvenMergedKeysEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_EVEN_MERGED_KEYS, DEFAULT_EVEN_MERGED_KEYS_ENABLED)
 
     fun setEvenMergedKeysEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_EVEN_MERGED_KEYS, enabled).apply()
     }
 
     const val KEY_NUMBER_ROW = "number_row"
+    const val DEFAULT_NUMBER_ROW_ENABLED = false
 
     /**
      * 「数字行」默认关：打开后 26 键、14 键（含自建字母布局）字母上方加一排数字，点按直接上屏，
      * 键和顺序在「按键符号 → 数字行」里改（10-31 用户反馈：平板想要一排数字、数字键位置能自己排）。
      * 键盘总高度不变，五排分高度；注音（大千）首排本身就是数字位，不加。
      */
-    fun isNumberRowEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_ROW, false)
+    fun isNumberRowEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_ROW, DEFAULT_NUMBER_ROW_ENABLED)
 
     fun setNumberRowEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_NUMBER_ROW, enabled).apply()
@@ -318,20 +335,22 @@ object SettingsPreferences {
 
     /** 「数字行和字母一样高」（#444，默认关）：数字行和字母行一样高，键盘总高不变，每排一样分。 */
     const val KEY_NUMBER_ROW_FULL_HEIGHT = "number_row_full_height"
+    const val DEFAULT_NUMBER_ROW_FULL_HEIGHT = false
 
-    fun isNumberRowFullHeight(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_ROW_FULL_HEIGHT, false)
+    fun isNumberRowFullHeight(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_ROW_FULL_HEIGHT, DEFAULT_NUMBER_ROW_FULL_HEIGHT)
 
     fun setNumberRowFullHeight(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_NUMBER_ROW_FULL_HEIGHT, enabled).apply()
     }
 
     const val KEY_NUMBER_PAD_TOP_789 = "number_pad_top_789"
+    const val DEFAULT_NUMBER_PAD_TOP_789 = false
 
     /**
      * 「数字位置」：数字键盘最上面一排是 1 2 3（默认，和以前一样）还是 7 8 9（同电脑键盘右边的小键盘）。
      * 新键（11-22，群里有人要），读不到就是 1 2 3 在上。管 123 页数字键盘和假名九键的数字页，见 numberPadRows。
      */
-    fun isNumberPadTop789(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_PAD_TOP_789, false)
+    fun isNumberPadTop789(context: Context): Boolean = getPrefs(context).getBoolean(KEY_NUMBER_PAD_TOP_789, DEFAULT_NUMBER_PAD_TOP_789)
 
     fun setNumberPadTop789(context: Context, top789: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_NUMBER_PAD_TOP_789, top789).apply()
@@ -666,6 +685,7 @@ object SettingsPreferences {
     const val KEY_SHOW_CANDIDATE_CANCEL_BUTTON = "show_candidate_cancel_button"
     const val KEY_ASSOCIATION_CANCEL_CROSS = "association_cancel_cross"
     const val KEY_HANDWRITING_WUBI_HINTS = "handwriting_wubi_hints"
+    const val DEFAULT_HANDWRITING_WUBI_HINTS = false
     const val KEY_CANDIDATE_PRESS_HIGHLIGHT = "candidate_press_highlight"
     /** 候选滑到头回弹展开（11-21 他：默认关，关着时候选栏和 1.15.101 完全一样）。 */
     const val KEY_CANDIDATE_SWIPE_EXPAND = "candidate_swipe_expand"
@@ -690,7 +710,8 @@ object SettingsPreferences {
     const val KEY_PREEDIT_BUBBLE_OPACITY = "preedit_bubble_opacity"
     /** 「拼音显示声调」（用户 11-20）：气泡／小签里的拼音按首选的读音标调，只改显示。新键，默认关（拼音显示默认照原样）。 */
     const val KEY_PREEDIT_TONES = "preedit_tones"
-    fun preeditTones(context: Context) = getPrefs(context).getBoolean(KEY_PREEDIT_TONES, false)
+    const val DEFAULT_PREEDIT_TONES = false
+    fun preeditTones(context: Context) = getPrefs(context).getBoolean(KEY_PREEDIT_TONES, DEFAULT_PREEDIT_TONES)
     fun setPreeditTones(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_PREEDIT_TONES, enabled).apply()
     /**
@@ -698,11 +719,13 @@ object SettingsPreferences {
      * 关掉时照打的字母显示，和气泡一样。不管候选旁边的纠错标记（那个是「显示纠错标记」）。
      */
     const val KEY_PREEDIT_LINE_CORRECTED = "preedit_line_corrected"
-    fun preeditLineCorrected(context: Context) = getPrefs(context).getBoolean(KEY_PREEDIT_LINE_CORRECTED, true)
+    const val DEFAULT_PREEDIT_LINE_CORRECTED = true
+    fun preeditLineCorrected(context: Context) = getPrefs(context).getBoolean(KEY_PREEDIT_LINE_CORRECTED, DEFAULT_PREEDIT_LINE_CORRECTED)
     fun setPreeditLineCorrected(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_PREEDIT_LINE_CORRECTED, enabled).apply()
 
-    fun showPreeditPreview(context: Context) = getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_PREVIEW, true)
+    const val DEFAULT_SHOW_PREEDIT_PREVIEW = true
+    fun showPreeditPreview(context: Context) = getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_PREVIEW, DEFAULT_SHOW_PREEDIT_PREVIEW)
     fun setShowPreeditPreview(context: Context, show: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_SHOW_PREEDIT_PREVIEW, show).apply()
     /**
@@ -765,6 +788,7 @@ object SettingsPreferences {
     private const val KEY_CANDIDATE_TEXT_SIZE = "candidate_text_size"
     const val KEY_EMPHASIZE_SELECTED_CANDIDATE = "emphasize_selected_candidate"
     const val KEY_WIDE_CANDIDATE_SPACING = "wide_candidate_spacing"
+    const val DEFAULT_WIDE_CANDIDATE_SPACING = false
     const val INPUT_TEXT_INPUT_BOX = "input_box"
     const val INPUT_TEXT_CANDIDATE_BAR = "candidate_bar"
     const val DEFAULT_PAGE_SIZE = 20 // 手机候选栏每页候选词数；schema 里的 page_size 来自 PC 版（5），太短，默认用 20
@@ -780,7 +804,8 @@ object SettingsPreferences {
     }
 
     /** 学到的词在候选右上角画小圆点（原来是小铅笔），默认显示（用户 11-19 要一个开关）；关掉只是不画，照常学习。 */
-    fun showLearnedMark(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SHOW_LEARNED_MARK, true)
+    const val DEFAULT_SHOW_LEARNED_MARK = true
+    fun showLearnedMark(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SHOW_LEARNED_MARK, DEFAULT_SHOW_LEARNED_MARK)
 
     fun setShowLearnedMark(context: Context, show: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SHOW_LEARNED_MARK, show).apply()
@@ -872,15 +897,17 @@ object SettingsPreferences {
      * 候选滑到头回弹展开（11-21 他：「谁让你直接生效了」，默认关）：打开后候选行滑到最后再往左拉、松手展开，
      * 展开后往右拉收回，展开页里左右划也收回；右边 ▾/▴ 照常。关着时候选栏和 1.15.101 一样，只有 ▾/▴。
      */
+    const val DEFAULT_CANDIDATE_SWIPE_EXPAND = false
     fun isCandidateSwipeExpand(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, false)
+        getPrefs(context).getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, DEFAULT_CANDIDATE_SWIPE_EXPAND)
 
     /**
      * 首选上按住拖选一段改局部。默认开（11-24 他先说默认关，当晚改成「局部修改开开默认打开 你只能在6个字以上生效」），
      * 只在首选满 5 个字时接拖选（11-26 从超过 6 个字放宽），按住不拖照旧出调词频、固定、删除的卡片；关着时长按首选和别的候选一样。
      */
+    const val DEFAULT_SENTENCE_DRAG_EDIT = true
     fun isSentenceDragEdit(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_SENTENCE_DRAG_EDIT, true)
+        getPrefs(context).getBoolean(KEY_SENTENCE_DRAG_EDIT, DEFAULT_SENTENCE_DRAG_EDIT)
 
     fun setSentenceDragEdit(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SENTENCE_DRAG_EDIT, enabled).apply()
@@ -993,7 +1020,7 @@ object SettingsPreferences {
      * 单字候选不挤在一起。关着时间距不变。
      */
     fun isWideCandidateSpacing(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_WIDE_CANDIDATE_SPACING, false)
+        getPrefs(context).getBoolean(KEY_WIDE_CANDIDATE_SPACING, DEFAULT_WIDE_CANDIDATE_SPACING)
 
     fun emphasizeSelectedCandidate(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, true)
@@ -1194,7 +1221,7 @@ object SettingsPreferences {
         getDarkMode(context)
     
     fun isSoundEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SOUND_ENABLED, true)
+        return getPrefs(context).getBoolean(KEY_SOUND_ENABLED, DEFAULT_SOUND_ENABLED)
     }
     
     fun setSoundEnabled(context: Context, enabled: Boolean) {
@@ -1475,7 +1502,7 @@ object SettingsPreferences {
     
     /** 空格上屏联想候选：有联想候选时按空格键直接上屏第一个联想词（而非空格字符） */
     fun isSpaceCommitAssociationEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SPACE_COMMIT_ASSOCIATION, false)
+        return getPrefs(context).getBoolean(KEY_SPACE_COMMIT_ASSOCIATION, DEFAULT_SPACE_COMMIT_ASSOCIATION)
     }
 
     fun setSpaceCommitAssociationEnabled(context: Context, enabled: Boolean) {
@@ -1510,7 +1537,7 @@ object SettingsPreferences {
             edit.apply()
             if (oldOn) return true
         }
-        return prefs.getBoolean(KEY_DELETE_SKIPS_ASSOCIATION, false)
+        return prefs.getBoolean(KEY_DELETE_SKIPS_ASSOCIATION, DEFAULT_DELETE_SKIPS_ASSOCIATION)
     }
 
     fun setDeleteSkipsAssociation(context: Context, enabled: Boolean) {
@@ -1519,7 +1546,7 @@ object SettingsPreferences {
 
     /** 默认关。只为单次删字短暂提供其它同音字，不拦截退格。 */
     fun isDeleteRecovery(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_DELETE_RECOVERY, false)
+        getPrefs(context).getBoolean(KEY_DELETE_RECOVERY, DEFAULT_DELETE_RECOVERY)
 
     fun setDeleteRecovery(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_DELETE_RECOVERY, enabled).apply()
@@ -1531,7 +1558,7 @@ object SettingsPreferences {
      * 手动设过这一项的留着自己选的值，没动过的人升级后是开的。
      */
     fun isUnlearnRejectedCommit(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_UNLEARN_REJECTED_COMMIT, true)
+        getPrefs(context).getBoolean(KEY_UNLEARN_REJECTED_COMMIT, DEFAULT_UNLEARN_REJECTED_COMMIT)
 
     fun setUnlearnRejectedCommit(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_UNLEARN_REJECTED_COMMIT, enabled).apply()
@@ -1890,24 +1917,27 @@ object SettingsPreferences {
         isSwipeUpHintsEnabled(context) || isSwipeDownHintsEnabled(context) ||
             getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, false)
 
+    const val DEFAULT_SWIPE_UP_HINTS_ENABLED = true
     fun isSwipeUpHintsEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SWIPE_UP_HINTS_ENABLED, true)
+        return getPrefs(context).getBoolean(KEY_SWIPE_UP_HINTS_ENABLED, DEFAULT_SWIPE_UP_HINTS_ENABLED)
     }
     
     fun setSwipeUpHintsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SWIPE_UP_HINTS_ENABLED, enabled).apply()
     }
     
+    const val DEFAULT_SWIPE_DOWN_HINTS_ENABLED = true
     fun isSwipeDownHintsEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SWIPE_DOWN_HINTS_ENABLED, true)
+        return getPrefs(context).getBoolean(KEY_SWIPE_DOWN_HINTS_ENABLED, DEFAULT_SWIPE_DOWN_HINTS_ENABLED)
     }
 
     fun setSwipeDownHintsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SWIPE_DOWN_HINTS_ENABLED, enabled).apply()
     }
 
+    const val DEFAULT_SHOW_PRESS_BUBBLE = true
     fun shouldShowPressBubble(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SHOW_PRESS_BUBBLE, true)
+        return getPrefs(context).getBoolean(KEY_SHOW_PRESS_BUBBLE, DEFAULT_SHOW_PRESS_BUBBLE)
     }
 
     fun setShowPressBubble(context: Context, show: Boolean) {
@@ -2518,15 +2548,17 @@ object SettingsPreferences {
     /** 日语打字候选旁显示读音与简明词典注释（默认开，遵循候选注释的显示/隐藏模式）。 */
     const val KEY_JAPANESE_CANDIDATE_READINGS = "japanese_candidate_readings"
 
+    const val DEFAULT_JAPANESE_DIRECT_KANA = false
     fun isJapaneseDirectKanaEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA, false)
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA, DEFAULT_JAPANESE_DIRECT_KANA)
 
     fun setJapaneseDirectKanaEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA, enabled).apply()
     }
 
+    const val DEFAULT_JAPANESE_DIRECT_KANA_KATAKANA = false
     fun isJapaneseDirectKanaKatakana(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, false)
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, DEFAULT_JAPANESE_DIRECT_KANA_KATAKANA)
 
     fun setJapaneseDirectKanaKatakana(context: Context, katakana: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, katakana).apply()

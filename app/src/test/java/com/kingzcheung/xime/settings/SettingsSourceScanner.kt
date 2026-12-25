@@ -45,9 +45,15 @@ internal class SettingsSourceScanner(root: File) {
     private fun keysOf(token: String): Set<String> =
         if (token.startsWith("\"")) setOf(token.trim('"')) else constants[token].orEmpty()
 
+    private fun isCoreSettingsFile(file: String): Boolean = file.startsWith("settings/core/")
+
     private fun sites(rx: Regex): Map<String, List<Site>> = buildMap<String, MutableList<Site>> {
-        for ((file, text) in sources) for (m in rx.findAll(text)) for (key in keysOf(m.groupValues[1]))
-            getOrPut(key) { mutableListOf() } += Site(file, enclosing(file, m.range.first), lineOf(file, m.range.first))
+        for ((file, text) in sources) {
+            // 核心设置基础设施（元数据键、迁移标记等）不是业务设置键，不计入扫描。
+            if (isCoreSettingsFile(file)) continue
+            for (m in rx.findAll(text)) for (key in keysOf(m.groupValues[1]))
+                getOrPut(key) { mutableListOf() } += Site(file, enclosing(file, m.range.first), lineOf(file, m.range.first))
+        }
     }
 
     val writes: Map<String, List<Site>> = sites(Regex("""\b(?:put(?:Boolean|String|Int|Float|Long|StringSet)|remove)$KEY_ARG"""))
@@ -57,11 +63,14 @@ internal class SettingsSourceScanner(root: File) {
             .mapValues { it.value.toMutableList() }.toMutableMap()
         val listener = Regex("""when\s*\(\s*key\s*\)|OnSharedPreferenceChangeListener""")
         val ref = Regex("""(?<![\w"])(?:\w+\.)*([A-Z][A-Z0-9_]+)\b""")
-        for ((file, list) in functions) for (fn in list) {
-            val body = sources.getValue(file).substring(fn.start, fn.end)
-            if (!listener.containsMatchIn(body)) continue
-            for (m in ref.findAll(body)) for (key in constants[m.groupValues[1]].orEmpty())
-                direct.getOrPut(key) { mutableListOf() } += Site(file, fn, lineOf(file, fn.start + m.range.first))
+        for ((file, list) in functions) {
+            if (isCoreSettingsFile(file)) continue
+            for (fn in list) {
+                val body = sources.getValue(file).substring(fn.start, fn.end)
+                if (!listener.containsMatchIn(body)) continue
+                for (m in ref.findAll(body)) for (key in constants[m.groupValues[1]].orEmpty())
+                    direct.getOrPut(key) { mutableListOf() } += Site(file, fn, lineOf(file, fn.start + m.range.first))
+            }
         }
         direct
     }

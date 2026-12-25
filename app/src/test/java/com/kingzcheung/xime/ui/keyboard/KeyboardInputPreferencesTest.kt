@@ -176,7 +176,8 @@ class KeyboardInputPreferencesTest {
         assertEquals(false, KeyboardInputPreferences().datetimeCandidates)
         assertEquals(false, KeyboardInputPreferences.read(context).datetimeCandidates)
         KeyboardInputPreferences.read(context).let { next -> next.copy(language = next.language.copy(datetimeCandidates = false)) }.save(context)
-        assertEquals(false, values[KeyboardInputPreferences.DATETIME_CANDIDATES_KEY])
+        // 没有差值就不落盘：未触碰的默认值不能被冻结成存储值。
+        assertFalse(values.containsKey(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY))
         assertEquals(false, KeyboardInputPreferences.read(context).datetimeCandidates)
         KeyboardInputPreferences.read(context).let { next -> next.copy(language = next.language.copy(datetimeCandidates = true)) }.save(context)
         assertEquals(true, KeyboardInputPreferences.read(context).datetimeCandidates)

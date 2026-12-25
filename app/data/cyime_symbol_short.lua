@@ -1,6 +1,9 @@
 --[[
-  CyIME：符号名短叫法出符号（开关同「打符号名出符号」cyime_symbol_names；关着时 tags_match 返回 false，Rime 整个跳过）。
-  整段输入正好是一个触发键（app/data/cyime_symbol_short_triggers.lua，由 tools/symbols/build_symbol_short_triggers.py 生成）时：
+  CyIME：符号名短叫法与口语别名出符号（开关同「打符号名出符号」cyime_symbol_names；关着时 tags_match 返回 false，Rime 整个跳过）。
+  触发键表 app/data/cyime_symbol_short_triggers.lua 由 tools/symbols/build_symbol_short_triggers.py 生成，
+  既有正式符号名的短叫法拼音，也有 app/data/cyime_symbol_aliases.tsv 的人工口语别名
+  （单字全拼也收，如 男 → nan 出 ♂、女 → nv / nu 出 ♀；别名只走这一层，不占 OpenCC 符号名滤镜的第 2 位）。
+  整段输入正好是一个触发键时：
   - 排名最前的两个符号名各取第一个写法，插到第 3、4 个候选（前两个普通候选保留不动，候选不够就按顺序接在后面）：
     jia → +（加号），jiajian / zhengfu → ±，jian → - †（减号 剑号），jh → 。 +（句号 加号）；
   - 同一个符号名的其余写法、排名靠后的命中项，全部放到流末尾，类型 cyime_symbol_extra（emoji_limit.h 登记为仅展开页）；
@@ -10,17 +13,22 @@
   怎么认触发键（只查整键，没命中就原样放行所有候选）：
   - 输入就是拼音字母的方案按输入查（去掉空格、分号、撇号）：26 键全拼 rime_ice、14 键全拼侧滑的精确字母（小写就是精确读音）、
     五笔拼音的拼音那半边（同 cyime_greek_letters.lua）；
+  - 没直接命中时缓冲流开头最多 LOOKUP_BUFFER（8）个候选，在其中找正好覆盖整段输入（cand._end == seg._end）
+    且 candidate_lookup 能匹配触发键的普通候选来取触发项，找到即停，缓冲过的候选照常放行（与后续候选走同一份处理）；
+    找不到则整流原样透传；
   - 双拼（方案标了 cyime_rare_double_pinyin，或 schema/input_scheme 是 double_pinyin，或九键双拼的 t9/double_pinyin）
-    的字母是键码（jj 是 jian），不按输入查，改用第一个候选的读法：26 键双拼看 preedit（preedit_format 换成全拼；
+    的字母是键码（jj 是 jian），不按输入查，改用候选的读法：26 键双拼看 preedit（preedit_format 换成全拼；
     编码显示双拼键时按抄出的 cyime_double_pinyin_reading 投影换回），14 键双拼、九键双拼、自建合并键布局看 comment；
-  - 九键全拼（数字）、14 键合并键（大写）、双拼：输入不是小写全拼，按第一个候选的 comment（词库读音，各方案 spelling_hints
-    给出，如 jia jian）；comment 带括号、数字、英文词或为空时不是全拼，放过；
+    九键全拼（数字）也靠 comment；
+  - 九键全拼（数字）、14 键合并键（大写）、双拼：输入不是小写全拼，按候选的 comment（词库读音，各方案 spelling_hints
+    给出，如 jia jian，九键 nan 的 comment 就是 nan）；comment 带括号、数字、英文词或为空时不是全拼，放过；
   - 14 键全拼、九键的 preedit 是键码（大写合并键或数字），不当全拼读。
 --]]
 local OPTION = "cyime_symbol_names"
 local POSITION = 3
 local SYMBOL_TYPE = "cyime_symbol"
 local EXTRA_TYPE = "cyime_symbol_extra"
+local LOOKUP_BUFFER = 8
 
 local TRIGGERS = require("cyime_symbol_short_triggers")
 
@@ -97,11 +105,11 @@ local function filter(input, env)
   end
   local typed = context.input:sub(seg.start + 1, seg._end)
   -- 26 键全拼、14 键侧滑的精确字母、五笔拼音按输入查；双拼的字母是键码（jj 是 jian），九键是数字，14 键合并键是大写，
-  -- 不按输入查，等第一个候选的读法。
+  -- 不按输入查，改在流开头缓冲几个候选，找正好覆盖整段输入、读法能对上触发键的那个（九键 nan 的 comment 是 nan）。
   local entries = not env.symbol_short_double_pinyin and lookup(typed) or nil
-  local visible, extras, glyphs
+  local visible, extras, glyphs = {}, {}, {}
   if entries then visible, extras, glyphs = split(entries) end
-  local index, kept = 0, 0
+  local kept = 0
   local visible_pending, present = true, {}
   local function emit_visible()
     if not visible_pending then return end
@@ -110,21 +118,48 @@ local function filter(input, env)
       yield(Candidate(SYMBOL_TYPE, seg.start, seg._end, glyph, ""))
     end
   end
-  for cand in input:iter() do
-    index = index + 1
-    if not entries and index == 1 and cand._end == seg._end then
-      entries = candidate_lookup(env, cand)
-      if entries then visible, extras, glyphs = split(entries) end
-    end
+  -- 缓冲出来的候选和后续流里的候选都走这一份处理：同字形的 OpenCC 符号候选跳过（首屏或末尾只出一份），
+  -- 其余候选照原样、原顺序放行；数到第 POSITION - 1 个普通候选时把首屏符号插在它后面。
+  local function process(cand)
     if not entries then
       yield(cand)
-    elseif not (cand.type == "simplified" and glyphs[cand.text]) then
-      -- 同字形的 OpenCC 符号候选由这里接手（首屏或末尾只出一份），其余候选照原样、原顺序放行。
-      if kept == POSITION - 1 then emit_visible() end
-      present[cand.text] = true
-      yield(cand)
-      kept = kept + 1
+      return
     end
+    if cand.type == "simplified" and glyphs[cand.text] then return end
+    if kept == POSITION - 1 then emit_visible() end
+    present[cand.text] = true
+    yield(cand)
+    kept = kept + 1
+  end
+  local buffering = entries == nil
+  local head = {}
+  local function flush_head()
+    local items = head
+    head = {}
+    for _, cand in ipairs(items) do process(cand) end
+  end
+  for cand in input:iter() do
+    if not buffering then
+      process(cand)
+    else
+      head[#head + 1] = cand
+      if cand._end == seg._end then
+        entries = candidate_lookup(env, cand)
+        if entries then
+          visible, extras, glyphs = split(entries)
+          buffering = false
+          flush_head()
+        end
+      end
+      if buffering and #head >= LOOKUP_BUFFER then
+        buffering = false
+        flush_head()
+      end
+    end
+  end
+  if buffering then
+    buffering = false
+    flush_head()
   end
   if not entries then return end
   emit_visible()

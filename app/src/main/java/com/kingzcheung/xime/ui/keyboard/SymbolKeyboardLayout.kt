@@ -147,6 +147,14 @@ internal fun hideSymbolTab(
     return hidden + targetId
 }
 
+/**
+ * 符号页上走按键动作、而不是把代号当符号上屏的键：删除、清空、撤回、空格、回车。
+ * 其余点击值都是印在符号格上的符号本身。
+ */
+internal fun isSymbolPanelKeyAction(symbol: String): Boolean =
+    symbol == "delete" || symbol == "clear_all" || symbol == "undo_clear" ||
+        symbol == "space" || symbol == "enter"
+
 @Composable
 fun SymbolKeyboardLayout(
     onSelect: (String) -> Unit,

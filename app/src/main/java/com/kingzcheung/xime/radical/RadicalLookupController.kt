@@ -176,6 +176,11 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         radicalLayoutSchemaId = scheme?.id ?: FULL_PINYIN_LAYOUT_SCHEMA
         isActive = true
         currentCode = ""
+        // 进拆字前，输入框里可能还挂着上一段普通拼音的组合区（编码显示在输入框时）：主线程马上收掉它，
+        // 不然拆字自己的编码会接在旧拼音旁边。与 Cj 进拼字时主线程直接调 endComposingInputBox 同一步：
+        // 标过组合区就 setComposingText("") 清组合段，没标过只结束组合，两种情况都不删已上屏正文。
+        // 命令线程（uU 入口）进模式时由 clearInputBoxComposition 排到主线程做。
+        clearInputBoxComposition()
         // 面板、浮层先收掉：挡着的时候下面这次换键盘的派发会被 KeyboardViewModel 当成「面板中」跳过，
         // 键盘留在原来那套布局上，关掉面板后用户看到的还是 14 键/九键。
         dismissTransientSurfaces()
@@ -184,7 +189,37 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         // 方案名跟着换成「拆字」：这一步要在换键盘之后写，否则会被上面那次 copy 覆盖掉。
         service.uiState.value = service.uiState.value.copy(schemaName = RADICAL_SCHEMA_NAME)
         refresh()
+        scheduleEngineClearAfterEnter()
         return true
+    }
+
+    /**
+     * 进模式首帧发布之后，把引擎里进来之前残留的未上屏组合（以及九键的数字缓冲和分段）清掉。
+     *
+     * 清引擎要等引擎锁，不能卡主线程，所以排进共享输入队列在后台做：排在它前面的旧按键先跑完（它们已是旧的组合），
+     * 排在它后面的新按键因为 [isActive] 已经立起来，会在按键分流处被拆字接走、根本不进引擎。
+     * 清完回主线程按当前编码重发一帧拆字画面（[refresh] 幂等）：在途旧按键的引擎结果如果曾把引擎候选
+     * 写进 candidateState，这一下盖回拆字自己的画面；这期间已经退出（isActive=false）就不重发。
+     *
+     * 两步引擎清理都是纯清、不提交正文：
+     * [com.kingzcheung.xime.rime.RimeEngine.clearQueuedComposition] 只清 RIME 的未上屏组合和左上文；
+     * [com.kingzcheung.xime.rime.RimeEngine.clearQueuedT9Composition] 走 T9Processor.ClearComposition(CLEAR_ALL)，
+     * 复位数字缓冲、分段撤销模型和状态机后清空 context，没有提交上屏的动作。
+     * 只清 RIME 不清九键的话，旧数字缓冲会在下一键被带回（见 RimeEngine.endQueuedComposition 的注释），所以两样一起清。
+     * App 侧那份九键分段文字 [XimeInputMethodService.t9PartialSegments] 同样只是未上屏状态（没写进正文，
+     * 见 ImeKeyboardCallbacks 里 onT9RightCommitUndone 的注释），一并丢掉，免得退出拆字后被打标点带上屏。
+     */
+    private fun scheduleEngineClearAfterEnter() {
+        service.keyRouter.postRimeJob("radical_enter_clear") {
+            service.rimeEngine.clearQueuedComposition()
+            service.rimeEngine.clearQueuedT9Composition()
+            service.t9PartialSegments.clear()
+            service.mainHandler.post {
+                // 这期间已经退出，或者又进出过一轮：清场只对还开着的这一次模式负责，退出了就不重发。
+                if (!isActive) return@post
+                refresh()
+            }
+        }
     }
 
     /**
@@ -560,9 +595,9 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     }
 
     /**
-     * 撤掉拆字写进输入框的未上屏编码（退出模式时用）。
-     * 主线程上直接做；命令线程（标点、切中英这些退出拆字的键在命令线程上跑）上排到主线程做。
-     * 之前排队的写入会在执行时看到 isActive=false 自己丢掉，所以清空不会抢在写入前面。
+     * 收掉输入框里挂着的组合区：退出模式时撤掉拆字写进输入框的未上屏编码，进模式时收掉进来之前的普通拼音组合区。
+     * 主线程上直接做；命令线程（标点、切中英这些退出拆字的键，和 uU 进拆字那条路）上排到主线程做。
+     * 退出时之前排队的写入会在执行时看到 isActive=false 自己丢掉，所以清空不会抢在写入前面。
      */
     private fun clearInputBoxComposition() {
         if (Looper.myLooper() == Looper.getMainLooper()) {

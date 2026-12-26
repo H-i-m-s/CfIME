@@ -143,6 +143,34 @@ internal fun frameAnchorCommitText(text: String, isAsciiMode: Boolean, fullWidth
     }
 }
 
+/** 外框锚点键 `!` 长按气泡在长按作用域里的保留键名。 */
+internal const val FRAME_BANG_BUBBLE_KEY = "anchor.bang"
+
+/** 外框锚点键 `?` 长按气泡在长按作用域里的保留键名。 */
+internal const val FRAME_QUESTION_BUBBLE_KEY = "anchor.question"
+
+/**
+ * 外框四角锚点键长按气泡的保留键名：`,` `.` 与底排逗号、句号键共用同一份保留键，
+ * 从而与底排共享用户保存的候选覆盖（未保存覆盖时各自仍用自己算出的默认条）；
+ * `!` `?` 各有独立保留键，其余文本退回按文本命名的稳定键。
+ */
+internal fun frameAnchorBubbleKey(text: String): String = when (text) {
+    "," -> BOTTOM_COMMA_BUBBLE_KEY
+    "." -> BOTTOM_PERIOD_BUBBLE_KEY
+    "!" -> FRAME_BANG_BUBBLE_KEY
+    "?" -> FRAME_QUESTION_BUBBLE_KEY
+    else -> "anchor.$text"
+}
+
+/** 外框锚点键长按气泡编辑浮窗右上角显示的键名（与 [frameAnchorBubbleKey] 的保留键一一对应）。 */
+internal fun frameAnchorBubbleTitle(text: String): String = when (text) {
+    "," -> bottomPunctuationTitle("comma")
+    "." -> bottomPunctuationTitle("period")
+    "!" -> "感叹号键"
+    "?" -> "问号键"
+    else -> "锚点键"
+}
+
 /**
  * 带侧栏外框的实盘字母区（ClearFlow 五排）：左栏、中央字母区（含四角锚点）、右栏。
  *
@@ -287,6 +315,8 @@ private fun RowScope.RailSideColumn(
  * 长按弹出底排同款标点菜单（[KeyLongPressCatalog.bottomPunctuationMenu]）；`,` `.` 还复用底排标点覆盖
  * （[KeysConfigHelper.bottomPunctuationValues]），菜单项经与底排相同的 [commitPunctuation] 上屏。
  * 锚点不承担分词（没有音节分隔副标），下滑仅在配置了显式覆盖或菜单约定下有内容。
+ * 长按气泡候选与底排标点一致支持用户覆盖与上推编辑（[resolveBottomPunctuationLongPress]、
+ * [rememberBottomPunctuationEditAction]）：`,` `.` 与底排逗号、句号键共享保留键与覆盖，`!` `?` 各自独立。
  */
 @Composable
 private fun FrameAnchorKey(
@@ -345,6 +375,26 @@ private fun FrameAnchorKey(
             asciiMode = directEnglishPunct,
         )
     }
+    // 长按气泡保留键与编辑作用域：作用域口径与字母键盘底排标点键一致（当前布局的中/英文槽位）。
+    val editScope = KeysConfigHelper.currentLongPressScope(directEnglishPunct)
+    val bubbleKey = frameAnchorBubbleKey(anchor.text)
+    val bubbleTitle = frameAnchorBubbleTitle(anchor.text)
+    val resolvedLongPress = remember(punctCfgVer, bubbleKey, editScope, longPressMenu) {
+        resolveBottomPunctuationLongPress(
+            defaultItems = longPressMenu.items,
+            defaultCenterItems = longPressMenu.centerItems,
+            defaultFixedOrder = true,
+            savedOverride = KeysConfigHelper.longPressBubbleOverride(editScope, bubbleKey),
+        )
+    }
+    val editAction = rememberBottomPunctuationEditAction(
+        key = bubbleKey,
+        english = directEnglishPunct,
+        defaultTexts = longPressMenu.items,
+        titleKeyLabel = bubbleTitle,
+        enabled = !resolvedLongPress.items.isNullOrEmpty(),
+        scope = editScope,
+    )
     val keyUpHints = customKeyStyle.resolveUpCornerVisible(punctId, swipeUpHintsEnabled)
     val keyDownHints = customKeyStyle.resolveDownCornerVisible(punctId, swipeDownHintsEnabled)
     // 主副字符已按全角/半角写定并原样上屏；键面不能再转一次（同底排标点键）。
@@ -370,9 +420,10 @@ private fun FrameAnchorKey(
             onPress = { onKeyPressDown?.invoke(primaryText) },
             onRelease = { onKeyRelease?.invoke(primaryText) },
             onLongPressSelect = { label -> commitPunctuation(label) },
-            longPressItems = longPressMenu.items,
-            longPressCenterItems = longPressMenu.centerItems,
-            longPressFixedOrder = true,
+            onLongPressEdit = editAction,
+            longPressItems = resolvedLongPress.items,
+            longPressCenterItems = resolvedLongPress.centerItems,
+            longPressFixedOrder = resolvedLongPress.fixedOrder,
             longPressMenuFirst = true,
             longPressTimeoutMillis = keyPrefs.symbolLongPressMs,
             shadowEnabled = config.shadowEnabled,

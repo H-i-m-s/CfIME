@@ -2096,15 +2096,26 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             }
         }
-        // Enter edits this draft; saving is exclusively an explicit button action.
+        // Enter edits this draft; saving is an explicit button action, except the kaomoji draft where
+        // Enter saves (its editor is single-line and never takes a newline).
         if (service.uiState.value.showQuickSendForm) {
             when (key) {
                 "enter" -> {
                     val editor = QuickSendFormEditTextHolder.editText ?: return
-                    val wasCode = service.uiState.value.quickSendCodeFocused
+                    val state = service.uiState.value
+                    val wasCode = state.quickSendCodeFocused
                     editor.requestFocus()
                     // The single-line shortcut code uses Enter to return to the text editor.
                     if (wasCode) return
+                    if (state.kaomojiDraft) {
+                        val message = saveKaomojiDraft(service, editor.text?.toString().orEmpty())
+                        if (message == null) service.keyboardCallbacks?.onHideQuickSendForm?.invoke()
+                        else editor.apply {
+                            error = message
+                            requestFocus()
+                        }
+                        return
+                    }
                 }
                 "delete" -> {
                     val candState = service.candidateState.value

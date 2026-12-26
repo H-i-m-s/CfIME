@@ -16,6 +16,7 @@ class QuickSendTransitionsTest {
             assertTrue(state.showQuickSendForm)
             assertEquals(InputTarget.QuickSend(code = false), state.inputTarget)
             assertEquals("换行", state.enterKeyText)
+            assertFalse(state.kaomojiDraft)
         }
         val edit = QuickSendTransitions.open(InputUIState(), itemId = 7, text = "地址", code = "dz")
         assertEquals(7L, edit.quickSendEditingItemId)
@@ -28,7 +29,10 @@ class QuickSendTransitionsTest {
         val fromOcr = QuickSendTransitions.close(
             QuickSendTransitions.codeFocus(QuickSendTransitions.open(InputUIState(), text = "x", ocr = true), true), "搜索")
         val fromEdit = QuickSendTransitions.close(QuickSendTransitions.open(InputUIState(), 3, "a", "b"), "搜索")
+        val fromKaomoji = QuickSendTransitions.close(
+            QuickSendTransitions.textFocus(QuickSendTransitions.open(InputUIState(), kaomoji = true), true), "搜索")
         assertEquals(fromOcr, fromEdit)
+        assertEquals(fromOcr, fromKaomoji)
         assertEquals(InputTarget.Host, fromOcr.inputTarget)
         assertFalse(fromOcr.showQuickSendForm || fromOcr.ocrDraft)
         assertNull(fromOcr.quickSendEditingItemId)
@@ -47,5 +51,32 @@ class QuickSendTransitionsTest {
         val away = QuickSendTransitions.textFocus(back, false)
         assertTrue(away.showQuickSendForm)
         assertEquals(InputTarget.Host, away.inputTarget)
+    }
+
+    /** A kaomoji draft has no code or edit id, uses the return key, and keeps its flag as focus moves. */
+    @Test fun kaomojiDraftIsItsOwnForm() {
+        val open = QuickSendTransitions.open(InputUIState(), kaomoji = true)
+        assertTrue(open.showQuickSendForm)
+        assertTrue(open.kaomojiDraft)
+        assertEquals("", open.quickSendEditingItemCode)
+        assertEquals("", open.quickSendEditingItemText)
+        assertNull(open.quickSendEditingItemId)
+        assertFalse(open.ocrDraft)
+        assertEquals("回车", open.enterKeyText)
+        assertEquals(InputTarget.QuickSend(code = false), open.inputTarget)
+
+        val away = QuickSendTransitions.textFocus(open, false)
+        assertTrue(away.kaomojiDraft)
+        assertEquals(InputTarget.Host, away.inputTarget)
+        val back = QuickSendTransitions.textFocus(away, true)
+        assertTrue(back.kaomojiDraft)
+        assertEquals("回车", back.enterKeyText)
+        assertEquals(InputTarget.QuickSend(code = false), back.inputTarget)
+
+        val closed = QuickSendTransitions.close(back, "换行")
+        assertFalse(closed.showQuickSendForm)
+        assertFalse(closed.kaomojiDraft)
+        assertFalse(closed.quickSendKaomojiDraft)
+        assertEquals("", closed.quickSendEditingItemCode)
     }
 }

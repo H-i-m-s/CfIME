@@ -96,6 +96,8 @@ data class InputUIState(
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    /** 这次快捷发送表单开的是个人颜文字的添加草稿（不是剪贴板/常用语草稿）。 */
+    val quickSendKaomojiDraft: Boolean = false,
     /** 通用工具面板是否显示（候选栏上方，与快捷发送同位置）。 */
     val toolPanelVisible: Boolean = false,
     /** 面板输入框是否聚焦（聚焦时按键路由注入面板 EditText）。 */
@@ -138,7 +140,7 @@ data class InputUIState(
     }
 
     val kaomojiDraft: Boolean
-        get() = showQuickSendForm && quickSendEditingItemCode == KAOMOJI_DRAFT_SENTINEL
+        get() = showQuickSendForm && quickSendKaomojiDraft
 
     /** 直接英文仍挂在母语方案上，单词模式则需沿用切换前的布局。 */
     internal fun nativeKeyboardLayout(): LayoutKind? {

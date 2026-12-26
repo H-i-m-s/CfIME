@@ -181,7 +181,7 @@ def app_manifest(release: dict, apks: list[dict], earlier: list[dict] | None = N
         "published_at": release.get("published_at"), "html_url": MODELSCOPE_PAGE,
         "github_url": release.get("html_url"), "body": release.get("body") or "",
         "assets": [{"name": a["name"], "size": a["size"], "digest": "sha256:" + a["sha256"],
-                    "browser_download_url": f"{RESOLVE}app/{tag}/{a['name']}"} for a in apks],
+                    "browser_download_url": f"{APP_RESOLVE}app/{tag}/{a['name']}"} for a in apks],
     }]
     for r in earlier or []:
         entries.append({

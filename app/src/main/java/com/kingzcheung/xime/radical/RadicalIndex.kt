@@ -181,6 +181,20 @@ object RadicalIndex {
     }
 
     /**
+     * 把整张表的条目按 EntryTable 的顺序读成一份列表（同键内保持权重排好的顺序）。
+     * 只有双拼拆字要另建一份内存里的双拼索引时才用（一次性读全表）；平时按键查询仍走按字节二分，
+     * 不经过这里。没加载或映射丢了返回空列表。
+     */
+    fun snapshotEntries(): List<Entry> {
+        synchronized(lock) {
+            val loaded = acquire() ?: return emptyList()
+            val result = ArrayList<Entry>(loaded.entryCount)
+            readEntries(loaded, 0, loaded.entryCount, result, Int.MAX_VALUE)
+            return result
+        }
+    }
+
+    /**
      * 距最后访问满 [IDLE_RELEASE_MS] 就把映射撤掉。查询和加载都会自己调它，外部也可以主动排一次。
      * 延迟任务跑在主线程的 Handler 上，真正撤映射只是一次反射调用，不占多少时间。
      */

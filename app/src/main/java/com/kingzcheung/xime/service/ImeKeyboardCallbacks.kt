@@ -90,8 +90,12 @@ private fun rememberCoreCallbacks(
                 if (service.keyboardCallbacks?.onPreeditKeyInput?.invoke(key) != true) {
                     val numberPanel = service.keyboardViewModel.keyboardState.value is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number
                     val separator = key == "'" && service.candidateState.value.isComposing && !service.uiState.value.isAsciiMode
+                    // 拆字模式里的分号：先不在这里按标点上屏，交给按键队列——拆字那一块按当前双拼方案决定是收作编码键
+                    // （微软、搜狗双拼的 ing 在分号上）还是退出拆字后按原来的标点处理。
+                    val radicalSemicolon = key == ";" && service.keyRouter.radicalLookup.isActive
                     // 微软双拼的 ing 在分号上，或开启了「分号键引导辅助码」：分号键交给按键队列按实时组合态判断；空闲时照旧按全角/半角标点上屏。
-                    val semicolonCode = key == ";" && (service.keyRouter.semicolonIsCode() || service.keyRouter.auxCode.semicolonTriggerArmed())
+                    val semicolonCode = key == ";" && (service.keyRouter.semicolonIsCode() ||
+                        service.keyRouter.auxCode.semicolonTriggerArmed() || radicalSemicolon)
                     val semicolonIdlePunctuation = key == ";" && !numberPanel && !service.uiState.value.isAsciiMode &&
                         service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
                         !semicolonCode && service.keyRouter.schemeCodeKey(key) == null

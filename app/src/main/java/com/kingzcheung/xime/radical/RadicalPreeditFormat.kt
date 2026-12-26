@@ -53,23 +53,27 @@ internal fun formatRadicalPreedit(rawInput: String, topDottedCode: String?): Str
 }
 
 /**
- * 用户显式打了撇号时，把带点部件码与用户分段边界吻合的条目稳定地排到前面，其余条目保持原相对顺序。
+ * 用户显式打了撇号时，把带点码与用户分段边界吻合的条目稳定地排到前面，其余条目保持原相对顺序。
  * 判定口径：[dottedCode] 以 [rawCode] 为前缀（含整串相等）——用户按词典里的真实边界打到了某个部件中间，
  * 例如 rawCode = bai's、dottedCode = bai'shao。没有撇号时顺序完全不动。
  *
  * 只排序、不过滤：同连写键下的其它条目都留着，调用方照旧去重、过字形过滤。
+ * 双拼拆字的双拼带点码走同一条规则（见 RadicalDoublePinyinIndex.kt），所以按 [dottedCode] 取码抽成通用的一份。
  */
-internal fun rankRadicalEntries(hits: List<RadicalCodedText>, rawCode: String): List<RadicalCodedText> {
+internal fun <T> rankByDottedPrefix(hits: List<T>, rawCode: String, dottedCode: (T) -> String): List<T> {
     if (!rawCode.contains('\'')) return hits
-    val matched = ArrayList<RadicalCodedText>(hits.size)
-    val rest = ArrayList<RadicalCodedText>(hits.size)
+    val matched = ArrayList<T>(hits.size)
+    val rest = ArrayList<T>(hits.size)
     for (hit in hits) {
-        if (boundaryMatches(rawCode, hit.dottedCode)) matched += hit else rest += hit
+        if (boundaryMatches(rawCode, dottedCode(hit))) matched += hit else rest += hit
     }
     if (matched.isEmpty()) return hits
     matched += rest
     return matched
 }
+
+internal fun rankRadicalEntries(hits: List<RadicalCodedText>, rawCode: String): List<RadicalCodedText> =
+    rankByDottedPrefix(hits, rawCode) { it.dottedCode }
 
 private fun boundaryMatches(rawCode: String, dottedCode: String): Boolean =
     dottedCode.isNotEmpty() && dottedCode.startsWith(rawCode, ignoreCase = true)

@@ -1,15 +1,22 @@
 package com.kingzcheung.xime.radical
 
 import android.content.Context
+import android.os.Looper
 import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.service.CandidateState
+import com.kingzcheung.xime.service.TerminalEditor
 import com.kingzcheung.xime.service.XimeInputMethodService
+import com.kingzcheung.xime.settings.DoublePinyinScheme
+import com.kingzcheung.xime.settings.DoublePinyinSchemes
 import com.kingzcheung.xime.settings.RadicalReadingPlace
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.SpellingPatches
 import com.kingzcheung.xime.ui.keyboard.KeyboardDispatchAction
 import com.kingzcheung.xime.util.FileLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 前缀查询一次取多少条：一两个字母的前缀底下能挂大半张表，查的时候就得给上限，
@@ -18,20 +25,28 @@ import com.kingzcheung.xime.util.FileLogger
 private const val PREFIX_QUERY_LIMIT = 30
 
 /**
- * 编码最长这么多个字母。部件码再长也长不过十几个字母，超出的按键按误触处理：
+ * 双拼拆字一次查多少条。双拼把两个字的音节挤到同一串键上，同键下挂的条目比全拼多（还有同码多音节），
+ * 前缀查询放宽到 60 条再交给去重、排序、字形过滤。
+ */
+private const val DOUBLE_PINYIN_QUERY_LIMIT = 60
+
+/**
+ * 编码最长这么多键（字母，双拼还有分号）。部件码再长也长不过十几个字母，超出的按键按误触处理：
  * 吞掉（不进 Rime），但不往编码上接。滑行换码的上限也用它（见 [RadicalGlidePath]）。
  */
 internal const val MAX_CODE_LENGTH = 24
 
 /**
- * 拆字模式借用的方案标识：键盘的布局由方案标识推导（InputProfiles → isT9Schema → initialKeyboardLayoutState），
+ * 全拼拆字借用的方案标识：键盘的布局由方案标识推导（InputProfiles → isT9Schema → initialKeyboardLayoutState），
  * 借用全拼的 id，14 键、九键用户进来也换成 26 键，才打得出精确的部件字母。
+ * 双拼用户改借用自己那套双拼的 26 键 id（见 [RadicalLookupController.radicalLayoutSchemaId]），
+ * 键盘才出双拼键位和键上的韵母提示；自带合并键盘、换不出单字母 26 键的双拼（乱序十七）和导入的无键位表方案退回这个全拼 id。
  * 只改界面认的那一份状态，引擎和设置都不动（见 [RadicalLookupController.switchKeyboard]）。
  */
-private const val RADICAL_LAYOUT_SCHEMA = "rime_ice"
+private const val FULL_PINYIN_LAYOUT_SCHEMA = "rime_ice"
 
 /**
- * 拆字模式期间界面上显示的方案名。键盘已经按全拼出了 26 键，名字还挂着用户原来那个方案（14 键、九键）
+ * 拆字模式期间界面上显示的方案名。键盘已经换成 26 键（双拼用户换的是自己那套双拼的 26 键），名字还挂着用户原来那个方案（14 键、九键）
  * 会显得突兀；退出时按进模式前记下的名字还原。
  */
 private const val RADICAL_SCHEMA_NAME = "拆字"
@@ -50,6 +65,12 @@ private const val READING_RETRY_LIMIT = 3
  * 也可以按撇号自己分词，如 bai'shao），每变一位就查一次 [RadicalIndex]（查时去掉撇号），
  * 结果写进 [XimeInputMethodService.candidateState]，候选栏、展开页、点选都照常渲染和响应，
  * 与引擎给的候选共用一个口子。编码栏显示串在用户没打撇号时按首选条目的真实部件边界自动补撇号。
+ * 编码显示位置设置在输入框时，同一串显示编码也同步写进输入框的组合区（见 [syncInputBoxComposition]），
+ * 退出或上屏前先把这段组合区收掉，不往用户正文里留字母。
+ *
+ * 双拼用户：进模式时界面上的方案换成用户那套双拼的 26 键 id，键盘出自己的双拼键位和键上韵母提示，
+ * 部件码按双拼键位打（小鹤 bai'shao 是 bd'uc），查的是按该方案键位另建的 [RadicalDoublePinyinIndex]；
+ * 编码显示跟着「双拼编码显示全拼」设置；ing 在分号键上的方案（微软等）分号也是编码键。
  *
  * 为什么按键不进 Rime：拆字的码表是构建期生成的独立索引，Rime 里没有对应方案。
  * 切方案（setSchema）会牵动部署、用户词库、方案标识等一整套状态，为了一个临时查询去切不划算，
@@ -77,7 +98,8 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         private set
 
     /**
-     * 当前编码（用户实际按下的原始串）：小写字母，可能夹着用户自己打的撇号（如 bai'sh），进去是空串。
+     * 当前编码（用户实际按下的原始串）：小写字母，可能夹着用户自己打的撇号（如 bai'sh）
+     * 和双拼分号（如 j;），进去是空串。
      * 查索引时去掉撇号（见 [query]），显示编码按首选条目的部件边界补（见 [publish]）。
      */
     var currentCode: String = ""
@@ -91,11 +113,30 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     private var topDottedCode: String? = null
 
     /**
-     * 进模式前的中文方案标识。进来时界面上的方案被临时换成 [RADICAL_LAYOUT_SCHEMA] 让键盘出 26 键，
+     * 进模式前的中文方案标识。进来时界面上的方案被临时换成 [radicalLayoutSchemaId]，
      * 退出时靠它把界面上的方案还原回去（引擎本来就没切，不用还原）。
      */
     var schemaBeforeEnter: String = ""
         private set
+
+    /**
+     * 双拼拆字用的键位表；null 是全拼拆字（含自带合并键盘、没有键位表的双拼）。
+     * 进模式时按 [schemaBeforeEnter] 定，退出清空；决定按键收不收分号、编码怎么显示。
+     */
+    private var activeDpScheme: DoublePinyinScheme? = null
+
+    /**
+     * 模式期间界面上的方案标识（currentSchemaId）：双拼拆字用那套双拼的 26 键 id（键盘据此出双拼键位和键上提示），
+     * 否则用全拼的 [FULL_PINYIN_LAYOUT_SCHEMA]。退出重置回全拼值。
+     */
+    private var radicalLayoutSchemaId: String = FULL_PINYIN_LAYOUT_SCHEMA
+
+    /**
+     * 双拼拆字索引缓存：只留最近一套方案（用户一次只用一套，重进模式不用重建）。
+     * 键位表换过（数据类不相等）或换了一整套双拼才重建；不进 [exit] 清，留着下一次直接进。
+     */
+    private var cachedDpIndex: RadicalDoublePinyinIndex? = null
+    private var cachedDpIndexScheme: DoublePinyinScheme? = null
 
     /** 进模式前是不是英文状态，退出时一并还原（拆字按键不进引擎，引擎的 ascii 状态一直没动）。 */
     var asciiModeBeforeEnter: Boolean = false
@@ -128,17 +169,34 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         schemaBeforeEnter = ui.currentSchemaId
         asciiModeBeforeEnter = ui.isAsciiMode
         schemaNameBeforeEnter = ui.schemaName
+        // 双拼用户：键盘换用他那套双拼的 26 键方案，出的键位就是自己的双拼键位（带键上韵母提示），
+        // 才能用自己的键拼部件码。自带合并键盘的方案（乱序十七）不是 26 键单字母，退回全拼布局、也不按双拼解析。
+        val scheme = findDoublePinyin(schemaBeforeEnter)?.takeIf { it.ownLayout == null }
+        activeDpScheme = scheme
+        radicalLayoutSchemaId = scheme?.id ?: FULL_PINYIN_LAYOUT_SCHEMA
         isActive = true
         currentCode = ""
         // 面板、浮层先收掉：挡着的时候下面这次换键盘的派发会被 KeyboardViewModel 当成「面板中」跳过，
         // 键盘留在原来那套布局上，关掉面板后用户看到的还是 14 键/九键。
         dismissTransientSurfaces()
         // 先换键盘再发候选：换键盘要等主线程真正派发下去才生效，候选那一帧不必等它。
-        switchKeyboard(RADICAL_LAYOUT_SCHEMA, ascii = false)
+        switchKeyboard(radicalLayoutSchemaId, ascii = false)
         // 方案名跟着换成「拆字」：这一步要在换键盘之后写，否则会被上面那次 copy 覆盖掉。
         service.uiState.value = service.uiState.value.copy(schemaName = RADICAL_SCHEMA_NAME)
         refresh()
         return true
+    }
+
+    /**
+     * 找进拆字前那套双拼的键位表；全拼、导入的 Rime 方案这类键位表里没有的方案返回 null。
+     * 自定义双拼存在文件里，进拆字时进程里可能还没读过（或没读过这一份），补读一次再找；
+     * 九键、14 键、布局版本由 [DoublePinyinSchemes.find] 自己换成它的 26 键方案 id。
+     */
+    private fun findDoublePinyin(schemaId: String): DoublePinyinScheme? {
+        DoublePinyinSchemes.find(schemaId)?.let { return it }
+        if (!DoublePinyinSchemes.baseId(schemaId).startsWith(DoublePinyinScheme.CUSTOM_PREFIX)) return null
+        DoublePinyinSchemes.load(service)
+        return DoublePinyinSchemes.find(schemaId)
     }
 
     /**
@@ -150,9 +208,15 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     fun exit() {
         if (!isActive) return
         isActive = false
+        // 拆字的未上屏编码可能写在输入框组合区里（见 [syncInputBoxComposition]）：先撤掉它，
+        // 再把这一键交回原逻辑（标点、切中英等）。没在输入框写过时 endComposingInputBox 只结束组合、不删正文。
+        clearInputBoxComposition()
         currentCode = ""
         currentCandidates = emptyList()
         topDottedCode = null
+        // 双拼拆字的键位表、布局方案收回默认：退出后还回来的按键按原方案走。
+        activeDpScheme = null
+        radicalLayoutSchemaId = FULL_PINYIN_LAYOUT_SCHEMA
         // 读音补填不用再排了：候选都没了，补上去也没地方显示。
         resetReadingRetry()
         // 键盘还原：界面上那份方案标识换回去，再派发一次让键盘按旧方案重算布局（同 ImeSchemaController 切完方案的写法）。
@@ -221,17 +285,25 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     }
 
     /**
-     * 追加一个字符并刷新候选：字母接进编码，撇号作为显式分词记号接进编码。
-     * 非字母且不是撇号返回 false（交给调用方按别的键处理）；
-     * 字母已经长到 [MAX_CODE_LENGTH] 时返回 true 但不接：多出来的按键算误触，吞掉就行。
+     * 追加一个键并刷新候选：字母接进编码，撇号作为显式分词记号接进编码；
+     * 分号只在「ing 在分号键」的双拼拆字里是编码键（微软、搜狗等，jing → j;），其余情况不接。
+     * 不接的字符返回 false（交给调用方退出模式、按别的键处理）；
+     * 编码已经长到 [MAX_CODE_LENGTH] 时返回 true 但不接：多出来的按键算误触，吞掉就行。
      */
     fun handleCodeChar(ch: Char): Boolean {
         if (!isActive) return false
         if (ch == '\'') return appendSeparator()
         val lower = ch.lowercaseChar()
+        if (lower == ';') {
+            if (activeDpScheme?.usesSemicolon != true) return false
+            if (keyCount() >= MAX_CODE_LENGTH) return true
+            currentCode += ';'
+            refresh()
+            return true
+        }
         if (lower !in 'a'..'z') return false
         // 屏幕键盘和实体键盘都可能送大写进来（按住 Shift），编码统一成小写。
-        if (letterCount() >= MAX_CODE_LENGTH) return true
+        if (keyCount() >= MAX_CODE_LENGTH) return true
         currentCode += lower
         refresh()
         return true
@@ -246,14 +318,14 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
      */
     private fun appendSeparator(): Boolean {
         if (currentCode.isEmpty() || currentCode.endsWith("'")) return true
-        if (letterCount() >= MAX_CODE_LENGTH) return true
+        if (keyCount() >= MAX_CODE_LENGTH) return true
         currentCode += "'"
         refresh()
         return true
     }
 
-    /** 编码里已经打了多少个字母（不含撇号）；长度上限按字母数算。 */
-    private fun letterCount(): Int = currentCode.count { it != '\'' }
+    /** 编码里已经按了多少个键（不含撇号）；长度上限按键数算，双拼的分号也算一键。 */
+    private fun keyCount(): Int = currentCode.count { it != '\'' }
 
     /**
      * 删掉编码最后一个字符（末尾是撇号时先删撇号）并刷新。编码本来就空时返回 false：调用方据此退出模式
@@ -286,6 +358,10 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     suspend fun handleSelect(index: Int, commit: suspend (String) -> Unit): Boolean {
         if (!isActive) return false
         val text = currentCandidates.getOrNull(index) ?: return false
+        // 编码显示在输入框时，框里挂的是拆字的编码组合区：上屏前先在主线程把它收掉，
+        // 免得旧编码和刚上屏的字挨在一起（也保证上屏的 commitText 面对的不是一段残留的组合区）。
+        // 输入框只能主线程碰（同 commitSelectedText 委派的编辑框工作），这里切主线程做、做完才上屏。
+        withContext(Dispatchers.Main.immediate) { service.endComposingInputBox() }
         commit(text)
         currentCode = ""
         refresh()
@@ -313,10 +389,16 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     private class LookupResult(val candidates: List<String>, val topDottedCode: String?)
 
     /**
-     * 按用户原始编码 [rawCode] 查候选：查索引用去掉撇号的连写串（baishao），
+     * 按用户原始编码 [rawCode] 查候选。双拼拆字走双拼索引（按用户那套双拼的键位查），
+     * 全拼拆字走 [RadicalIndex]：查索引用去掉撇号的连写串（baishao），
      * 用户显式打了撇号（bai's）时把分段边界吻合的条目排前面，其余照旧去重、过字形过滤。
      */
     private fun query(rawCode: String): LookupResult {
+        val scheme = activeDpScheme
+        return if (scheme == null) queryFullPinyin(rawCode) else queryDoublePinyin(scheme, rawCode)
+    }
+
+    private fun queryFullPinyin(rawCode: String): LookupResult {
         val code = rawCode.replace("'", "")
         if (code.isEmpty()) return LookupResult(emptyList(), null)
         val exact = RadicalIndex.lookup(code)
@@ -326,6 +408,37 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             found.map { RadicalCodedText(it.text, it.dottedCode) },
             rawCode,
         )
+        return pickCandidates(ranked)
+    }
+
+    /** 双拼拆字：去掉撇号的连写键串查双拼索引；去掉撇号后与全拼同形，别的规则走向 [pickCandidates]。 */
+    private fun queryDoublePinyin(scheme: DoublePinyinScheme, rawCode: String): LookupResult {
+        // 刚进模式、清空后的空编码不去碰索引：第一次建双拼索引不便宜，留到真按下第一个键时再建
+        // （按键在命令线程跑，不在主线程上建）。
+        if (rawCode.all { it == '\'' }) return LookupResult(emptyList(), null)
+        val hits = queryDoublePinyinIndex(doublePinyinIndexFor(scheme), rawCode, DOUBLE_PINYIN_QUERY_LIMIT)
+        if (hits.isEmpty()) return LookupResult(emptyList(), null)
+        // 带点码一律取原表里的全拼部件码（不是双拼带点码）：显示编码要按它把首选字读成全拼。
+        return pickCandidates(hits.map { RadicalCodedText(it.text, it.fullDottedCode) })
+    }
+
+    /** 某套双拼方案的拆字索引；只缓存最近一套（见 [cachedDpIndex]）。 */
+    private fun doublePinyinIndexFor(scheme: DoublePinyinScheme): RadicalDoublePinyinIndex {
+        cachedDpIndex?.takeIf { cachedDpIndexScheme == scheme }?.let { return it }
+        // 快照整张表是把 mmap 的条目一次性读出来（十几万条，只在首次为某套双拼建索引时做一次）；
+        // 之后每个键都是纯内存查。建索引在发起查询的线程上同步做，不另开线程去改界面状态。
+        val entries = RadicalIndex.snapshotEntries().map { RadicalCodedText(it.text, it.dottedCode) }
+        return buildDoublePinyinIndex(entries, scheme).also {
+            cachedDpIndex = it
+            cachedDpIndexScheme = scheme
+        }
+    }
+
+    /**
+     * 排序后的命中条目 → 屏上候选：先按字去重（同一条文字保留先到那条的带点部件码），
+     * 再过一道字形过滤；全被滤掉时退回未过滤的原表。
+     */
+    private fun pickCandidates(ranked: List<RadicalCodedText>): LookupResult {
         // 前缀会把更长的码一起带进来，同一个字可能既在精确段又在后面：按先到的位置去重，顺序不变。
         // 同一条文字保留先到那一条的带点部件码，显示编码按它补。
         val seen = HashSet<String>(ranked.size * 2)
@@ -376,9 +489,17 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         val readingsReady = readings.size == texts.size
         // 读音表还没读完就别急：排一次延后补填（只补注释，不动编码和候选）。没要读音时什么都不排。
         if (wantReadings && !readingsReady) scheduleReadingRetry() else resetReadingRetry()
-        // 输入串是用户实际按下的原始编码（含自己打的撇号）；编码栏显示串在用户没打撇号时
-        // 按首选条目的真实部件边界自动补撇号（baishao → bai'shao），只用于显示、不参与查询。
-        val displayPreedit = formatRadicalPreedit(currentCode, topDottedCode)
+        // 输入串是用户实际按下的原始编码（含自己打的撇号）；编码栏显示串只是显示的写法：
+        // 全拼没打撇号时按首选条目的真实部件边界自动补撇号（baishao → bai'shao）；
+        // 双拼按「双拼编码显示全拼」设置，显示两键一组的双拼键或换回全拼（见 [formatDoublePinyinPreedit]）。
+        val dpScheme = activeDpScheme
+        val displayPreedit = if (dpScheme == null) {
+            formatRadicalPreedit(currentCode, topDottedCode)
+        } else {
+            formatDoublePinyinPreedit(
+                currentCode, dpScheme, SpellingPatches.doublePinyinRawPreedit(service), topDottedCode,
+            )
+        }
         val next: CandidateState = service.candidateState.value.copy(
             candidates = texts,
             candidateComments = if (wantCommentsSlot && readingsReady) readings else emptyList(),
@@ -410,16 +531,55 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             isRadicalLookup = true,
         )
         service.candidateState.value = next
+        // 编码显示位置设在输入框时，把同一串显示编码写进输入框的组合区（或清掉），与编码栏保持一致。
+        syncInputBoxComposition(displayPreedit)
     }
 
     /**
-     * 拆字模式期间把界面上的方案标识保持在 [RADICAL_LAYOUT_SCHEMA]（只在被别处改掉时重写一次）。
+     * 把【显示编码】同步到输入框的组合区（编码显示位置在输入框时）。
+     *
+     * 非空：走 [com.kingzcheung.xime.service.ImeSessionController.showInputBoxComposition] 写到输入框并把「输入框里挂着我们的组合区」标上，
+     * 不能绕开它裸调 setComposingText——不标记的话退出时 endComposingInputBox 不会清掉编码，字母会残留在输入框里。
+     * 空：调 [XimeInputMethodService.endComposingInputBox] 清掉本会话写过的组合区（没写过时只结束组合，不删正文）。
+     *
+     * 输入框只能在主线程碰（InputConnection 跟界面的 Looper，上屏那条路也强制在主线程），
+     * 所以统一排到主线程做（主线程上的按键也排，保证先后按调用顺序）。真正执行时再核一次：
+     * 这中间已经退出了模式（isActive=false）就把这次写入丢掉，不把编码写回刚退掉的输入框。
+     */
+    private fun syncInputBoxComposition(displayPreedit: String) {
+        if (TerminalEditor.inputTextLocation(service) != SettingsPreferences.INPUT_TEXT_INPUT_BOX) return
+        service.mainHandler.post {
+            if (!isActive) return@post
+            if (service.uiState.value.inputTarget.isInternal) return@post
+            if (displayPreedit.isNotEmpty()) {
+                service.sessionController.showInputBoxComposition(service.currentInputConnection, displayPreedit)
+            } else {
+                service.endComposingInputBox()
+            }
+        }
+    }
+
+    /**
+     * 撤掉拆字写进输入框的未上屏编码（退出模式时用）。
+     * 主线程上直接做；命令线程（标点、切中英这些退出拆字的键在命令线程上跑）上排到主线程做。
+     * 之前排队的写入会在执行时看到 isActive=false 自己丢掉，所以清空不会抢在写入前面。
+     */
+    private fun clearInputBoxComposition() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.endComposingInputBox()
+        } else {
+            service.mainHandler.post { service.endComposingInputBox() }
+        }
+    }
+
+    /**
+     * 拆字模式期间把界面上的方案标识保持在 [radicalLayoutSchemaId]（只在被别处改掉时重写一次）。
      * 中英状态不抢：那是引擎侧的权威状态，拆字模式下没人去动它（也不该为了拆字去改引擎）。
      */
     private fun ensureRadicalKeyboard() {
         val ui = service.uiState.value
-        if (ui.currentSchemaId == RADICAL_LAYOUT_SCHEMA) return
-        switchKeyboard(RADICAL_LAYOUT_SCHEMA, ui.isAsciiMode)
+        if (ui.currentSchemaId == radicalLayoutSchemaId) return
+        switchKeyboard(radicalLayoutSchemaId, ui.isAsciiMode)
     }
 
     /** 注释位（候选旁边）这一帧要不要放读音。 */

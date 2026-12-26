@@ -2175,15 +2175,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     // 撇号：部件码的显式分词记号，接进编码（不退出模式、不进 Rime）。
                     // 编码为空或末尾已经是撇号时控制器直接吞掉不重复接。
                     key == "'" -> radicalLookup.handleCodeChar('\'')
+                    // 分号：只有把 ing 放在分号键上的双拼（微软、搜狗等）在双拼拆字里把它当编码键（jing → j;）。
+                    // 其他方案（含全拼拆字）不接，下面统一退出模式再交回原逻辑（空闲分号按标点上屏）。
+                    key == ";" -> radicalLookup.handleCodeChar(';')
                     // 清空编码：留在模式里，候选栏回到只有 uU 前缀的样子。
                     key == "clear_composition" -> {
                         radicalLookup.handleClear()
                         true
                     }
                     // 空格、回车：上屏第一个候选，上完留在模式里（连着拆几个字不用每次重新点按钮）。
-                    // 编码已经空了（刚上屏完一个字）再按：退出模式，这个键交回原来的逻辑，不吞。
+                    // 编码已经空了（刚上屏完一个字）再按：不接，下面退出模式、这个键交回原来的逻辑。
                     key == "space" || key == "enter" -> if (radicalLookup.currentCandidates.isEmpty()) {
-                        radicalLookup.exit()
                         false
                     } else {
                         radicalLookup.handleSelect(0) { text -> commitSelectedText(text) }
@@ -2194,13 +2196,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         radicalLookup.handleSelect(key[0] - '1') { text -> commitSelectedText(text) }
                         true
                     }
-                    // 标点、切换中英、切换键盘等：退出模式，把这些键交回原来的逻辑处理，不吞。
-                    else -> {
-                        radicalLookup.exit()
-                        false
-                    }
+                    // 标点、切换中英、切换键盘等：不接，下面退出模式，把这些键交回原来的逻辑处理。
+                    else -> false
                 }
                 if (handled) return@command
+                // 没接住的键（空格时没候选、标点、非 a-z 字母、不是编码键的分号…）都在这一处退出拆字：
+                // 任何分支返回 false 都不能带着 isActive 往下走，否则这一键会直接漏给 Rime。
+                radicalLookup.exit()
             }
             // uU 入口：引擎里正挂着一个 u 时再打一个大写 U，改成转进 App 侧的拆字（同一个功能只留这一套候选来源）。
             // 位置在拆字块之后、所有按方案和键盘状态的判断之前：晚了会被下面「大写字母进 Rime」那条路接走，

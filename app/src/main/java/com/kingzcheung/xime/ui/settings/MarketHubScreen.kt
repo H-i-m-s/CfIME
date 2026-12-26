@@ -1646,7 +1646,7 @@ private fun ModelDetailBody(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            NgramVersionCardState.DOWNLOADED && item.ngramDeleteBlocked -> Text(
+                            NgramVersionCardState.DOWNLOADED if item.ngramDeleteBlocked -> Text(
                                 "须留一档",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,

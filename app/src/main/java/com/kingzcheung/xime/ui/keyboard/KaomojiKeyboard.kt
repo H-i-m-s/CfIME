@@ -1,9 +1,9 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.widget.Toast
 import com.kingzcheung.xime.ui.common.wheelPages
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -26,7 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.data.KaomojiData
+import com.kingzcheung.xime.data.PersonalKaomoji
 import com.kingzcheung.xime.data.RecentUsageStore
 import kotlinx.coroutines.launch
 
@@ -66,7 +70,11 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
     onAddPersonalKaomoji: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val clipboardManager = remember { ClipboardManager.getInstance(context) }
     var recent by remember { mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_KAOMOJI)) }
+    // 「最近」页长按颜文字格弹出的操作卡片。
+    var actionCard by remember { mutableStateOf<RecentItemActionTarget?>(null) }
+    val panelCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     // 三页一组：0 是「我的」（自己从剪贴板收进来的）、1 是最近、2 起是分类（和表情面板同一种排法）。
     // 左右滑就是换页，下面那排页签跟着跟。
     val categories = KaomojiData.categories
@@ -92,6 +100,7 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         }
     }
     LaunchedEffect(pager.currentPage) {
+        actionCard = null
         if (tabs.layoutInfo.visibleItemsInfo.isNotEmpty() &&
             tabs.layoutInfo.visibleItemsInfo.none { it.index == pager.currentPage })
             tabs.animateScrollToItem(pager.currentPage)
@@ -108,7 +117,8 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
         picked.addLast(face)
         onSelect(face)
     }
-    Column(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().onPlaced { panelCoords[0] = it }) {
+    Column(Modifier.fillMaxSize()) {
         // 分类栏在上面，同表情（他 12-13：从上面打开的面板，操作在上面）。
         val chooseCategory: (Int) -> Unit = { page ->
             onCategoryFeedback?.invoke()
@@ -195,8 +205,18 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
                 end = KAOMOJI_GRID_EDGE_DP.dp, bottom = 2.dp + floatingBand),
             gapDp = gap,
             key = { it }) { cellModifier, _, face, _ ->
+                val cell = remember { arrayOfNulls<LayoutCoordinates>(1) }
                 Box(cellModifier.clip(RoundedCornerShape(KeyShapes.current.radius(8.dp)))
-                    .background(textColor.copy(alpha = .08f)).testTag("kaomoji:$face").clickable {
+                    .background(textColor.copy(alpha = .08f)).testTag("kaomoji:$face")
+                    .onPlaced { cell[0] = it }
+                    .tolerantClick(onLongClick = if (page == recentPage) { {
+                        val panel = panelCoords[0]
+                        val coords = cell[0]
+                        if (panel != null && panel.isAttached && coords != null && coords.isAttached) {
+                            onCategoryFeedback?.invoke()
+                            actionCard = RecentItemActionTarget(face, panel.localBoundingBoxOf(coords, false))
+                        }
+                    } } else null) {
                         pick(face)
                     }.padding(horizontal = 6.dp, vertical = KAOMOJI_CELL_VERTICAL_PADDING_DP.dp), contentAlignment = Alignment.Center) {
                     Text(face, color = textColor, fontSize = 16.sp, lineHeight = KAOMOJI_LABEL_LINE_HEIGHT_SP.sp, textAlign = TextAlign.Center)
@@ -204,5 +224,33 @@ internal fun KaomojiKeyboard(onSelect: (String) -> Unit, modifier: Modifier = Mo
             }
         }
         }
+    }
+    val target = actionCard
+    if (target != null) {
+        val canAddToPersonal = target.text !in PersonalKaomoji.get(context) &&
+            PersonalKaomoji.validate(context, target.text) is PersonalKaomoji.ValidationResult.Valid
+        RecentItemActionCardOverlay(
+            target = target,
+            onDismiss = { actionCard = null },
+            actions = buildList {
+                if (canAddToPersonal) {
+                    add(RecentItemAction("收进我的") {
+                        PersonalKaomoji.add(context, target.text)
+                        actionCard = null
+                        Toast.makeText(context, "已收进我的", Toast.LENGTH_SHORT).show()
+                    })
+                }
+                add(RecentItemAction("复制到剪贴板") {
+                    clipboardManager.copyToSystemClipboard(target.text)
+                    actionCard = null
+                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                })
+                add(RecentItemAction("从最近使用删除", destructive = true) {
+                    recent = RecentUsageStore.remove(context, RecentUsageStore.KEY_RECENT_KAOMOJI, target.text)
+                    actionCard = null
+                })
+            },
+        )
+    }
     }
 }

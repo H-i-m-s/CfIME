@@ -23,6 +23,9 @@ object RecentUsageStore {
     fun record(list: List<String>, value: String, maxCount: Int = MAX_COUNT): List<String> =
         (listOf(value) + list.filter { it != value }).take(maxCount)
 
+    /** 从列表里删掉一项（纯函数，便于单测）：其余项顺序不变。 */
+    fun remove(list: List<String>, value: String): List<String> = list.filter { it != value }
+
     fun get(context: Context, key: String): List<String> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(key, null) ?: return emptyList()
@@ -36,6 +39,19 @@ object RecentUsageStore {
     fun record(context: Context, key: String, value: String): List<String> {
         if (IncognitoState.active) return get(context, key)
         val updated = record(get(context, key), value)
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(key, arr.toString()).apply()
+        return updated
+    }
+
+    /**
+     * 从「最近使用」里删掉一项并持久化，返回更新后的列表。
+     * 删除是清理已有记录，无痕模式（含密码框）照常生效：无痕只拦新增。
+     */
+    fun remove(context: Context, key: String, value: String): List<String> {
+        val updated = remove(get(context, key), value)
         val arr = JSONArray()
         updated.forEach { arr.put(it) }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

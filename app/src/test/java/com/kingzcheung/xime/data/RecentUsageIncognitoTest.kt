@@ -39,4 +39,15 @@ class RecentUsageIncognitoTest {
         assertEquals(listOf("😀"), RecentUsageStore.get(context, key))
         assertEquals(listOf("👍", "😀"), RecentUsageStore.record(context, key, "👍"))
     }
+
+    @Test fun removeStillWorksInIncognito() {
+        IncognitoState.manual = false; IncognitoState.sensitiveEditor = false; IncognitoState.clipboardSearch = false
+        val key = "recent_remove_test"
+        assertEquals(listOf("😀"), RecentUsageStore.record(context, key, "😀"))
+        assertEquals(listOf("👍", "😀"), RecentUsageStore.record(context, key, "👍"))
+
+        IncognitoState.manual = true
+        assertEquals(listOf("👍"), RecentUsageStore.remove(context, key, "😀"))
+        assertEquals(listOf("👍"), RecentUsageStore.get(context, key))
+    }
 }

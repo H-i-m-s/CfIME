@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.keyboard
 
+import android.widget.Toast
 import com.kingzcheung.xime.ui.common.wheelPages
 import com.kingzcheung.xime.ui.theme.KeyShapes
 import androidx.compose.foundation.background
@@ -70,10 +71,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.data.RecentUsageStore
 import com.kingzcheung.xime.data.SymbolCategory
 import com.kingzcheung.xime.data.SymbolData
@@ -182,6 +186,7 @@ fun SymbolKeyboardLayout(
     enterKeyText: String = "回车",
 ) {
     val context = LocalContext.current
+    val clipboardManager = remember { ClipboardManager.getInstance(context) }
     // 锁定键（他 12-04）：锁上 = 点完符号留在符号页（默认，和以前一样）；打开 = 点一个符号就回打字键盘。
     // 就是设置里「选完符号自动返回」那一个开关，这里只是把它放到面板上，不另存一份。
     // 读键盘正在用的偏好快照：设置页改了立刻跟上；点锁定先改本地值、再写盘，偏好回流时 remember 键变回同一个值，不打断操作。
@@ -191,6 +196,9 @@ fun SymbolKeyboardLayout(
     var recentSymbols by remember {
         mutableStateOf(RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_SYMBOLS))
     }
+    // 最近使用页长按符号格弹出的操作卡片。
+    var symbolActionCard by remember { mutableStateOf<RecentItemActionTarget?>(null) }
+    val panelCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val textLabel = LocalTextModeLabel.current
     val japanese = LocalKeyboardPunctuation.current?.japanese == true
     // 英文键盘（英文直接输入、中文键盘的英文状态、西德法意俄等字母键盘）：符号页印什么上屏什么，「中」页的 ，。“” 不再被换成 ,."
@@ -260,6 +268,7 @@ fun SymbolKeyboardLayout(
     LaunchedEffect(onRecentPage) {
         if (!onRecentPage) recentSymbols = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_SYMBOLS)
     }
+    LaunchedEffect(pagerState.currentPage) { symbolActionCard = null }
 
     val keySpacing = KeysConfigHelper.getKeyboardKeyConfig().spacingFor("qwerty")
     // The spacing scope hands back a fresh modifier; keep the host's glass inheritance marker,
@@ -286,6 +295,7 @@ fun SymbolKeyboardLayout(
             .inheritKeyboardBackground(inheritBackground)
             .keyboardPanelBackground(backgroundColor)
             .padding(bottom = KeyboardGridBottomMargin)
+            .onPlaced { panelCoords[0] = it }
     ) {
     // 最先画 = 在所有键帽底下，只从键缝里露出来。
     KeyGapLightLayer(gapLight, Modifier.matchParentSize())
@@ -378,6 +388,16 @@ fun SymbolKeyboardLayout(
                                         textColor = textColor,
                                         backgroundColor = keyBgColor,
                                         scriptBase = category.id == "superscriptSubscript",
+                                        onLongClick = if (category.id == "recentSymbols") { cell: LayoutCoordinates ->
+                                            val panel = panelCoords[0]
+                                            if (panel != null && panel.isAttached && cell.isAttached) {
+                                                onHapticFeedback?.invoke()
+                                                editingTabId = null
+                                                showingHiddenTabs = false
+                                                symbolActionCard = RecentItemActionTarget(
+                                                    symbol, panel.localBoundingBoxOf(cell, false))
+                                            }
+                                        } else null,
                                     )
                                 }
                                 repeat(pageColumns - rowSymbols.size) {
@@ -547,6 +567,7 @@ fun SymbolKeyboardLayout(
                             // 长按进编辑卡（前移、后移、隐藏、恢复默认）。横向滚动时用宽容点击的位移容差跳过长按，与候选栏同一套判定。
                             onLongClick = {
                                 onHapticFeedback?.invoke()
+                                symbolActionCard = null
                                 editingTabId = category.id
                             },
                             // The rail already paints the fill; tabs only add the selection tint.
@@ -702,6 +723,25 @@ fun SymbolKeyboardLayout(
             }
         }
     }
+    val target = symbolActionCard
+    if (target != null) {
+        RecentItemActionCardOverlay(
+            target = target,
+            onDismiss = { symbolActionCard = null },
+            actions = listOf(
+                RecentItemAction("复制到剪贴板") {
+                    clipboardManager.copyToSystemClipboard(target.text)
+                    symbolActionCard = null
+                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                },
+                RecentItemAction("从最近使用删除", destructive = true) {
+                    recentSymbols = RecentUsageStore.remove(
+                        context, RecentUsageStore.KEY_RECENT_SYMBOLS, target.text)
+                    symbolActionCard = null
+                },
+            ),
+        )
+    }
     }
     }
     }
@@ -766,7 +806,10 @@ private fun SymbolButton(
     fontSize: androidx.compose.ui.unit.TextUnit = KeyboardKeyMetrics.LabelSize,
     /** 上下标页：键上在符号前画一个淡的 x，看得出是上标还是下标（只画在键上，上屏的还是符号本身）。 */
     scriptBase: Boolean = false,
+    /** 非空时长按回调，带上格子坐标（最近页长按卡片据此定位）。 */
+    onLongClick: ((LayoutCoordinates) -> Unit)? = null,
 ) {
+    val cell = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val interactionSource = remember { MutableInteractionSource() }
     val keyDown by interactionSource.collectIsPressedAsState()
     val isPressed = LocalKeyboardInputPreferences.current.keyHighlightEnabled && keyDown
@@ -798,9 +841,11 @@ private fun SymbolButton(
     val studioTypo = customStyle.activeTypography()
     Box(
         modifier = modifier
+            .then(if (onLongClick != null) Modifier.onPlaced { cell[0] = it } else Modifier)
             .tolerantClick(
                 showRipple = false,
                 interactionSource = interactionSource,
+                onLongClick = onLongClick?.let { callback -> { cell[0]?.let(callback) } },
                 onClick = onClick
             )
             .padding(cellPadding)

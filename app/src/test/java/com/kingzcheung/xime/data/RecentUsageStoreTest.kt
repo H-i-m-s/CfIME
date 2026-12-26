@@ -39,4 +39,23 @@ class RecentUsageStoreTest {
     fun `空列表首次记录`() {
         assertEquals(listOf("a"), RecentUsageStore.record(emptyList(), "a"))
     }
+
+    @Test
+    fun `删除存在的项并保留其余顺序`() {
+        val result = RecentUsageStore.remove(listOf("a", "b", "c"), "b")
+        assertEquals(listOf("a", "c"), result)
+    }
+
+    @Test
+    fun `删除不存在的项返回原列表`() {
+        val list = listOf("a", "b")
+        assertEquals(list, RecentUsageStore.remove(list, "x"))
+    }
+
+    @Test
+    fun `删除首尾项不影响其他项顺序`() {
+        val list = listOf("a", "b", "c", "d")
+        assertEquals(listOf("b", "c", "d"), RecentUsageStore.remove(list, "a"))
+        assertEquals(listOf("a", "b", "c"), RecentUsageStore.remove(list, "d"))
+    }
 }

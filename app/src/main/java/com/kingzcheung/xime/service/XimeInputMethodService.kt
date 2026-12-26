@@ -4538,6 +4538,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                                     quickSendEditingItemId = state.quickSendEditingItemId,
                                     quickSendEditingItemText = state.quickSendEditingItemText,
                                     quickSendEditingItemCode = state.quickSendEditingItemCode,
+                                    quickSendKaomojiDraft = state.quickSendKaomojiDraft,
                                     toolPanelVisible = state.toolPanelVisible,
                                     toolPanelInputFocused = state.toolPanelInputFocused,
                                     clipboardSearchVisible = state.clipboardSearchVisible,

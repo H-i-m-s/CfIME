@@ -1,12 +1,13 @@
 package com.kingzcheung.xime.service
 
+import android.content.Context
+import com.kingzcheung.xime.data.PersonalKaomoji
+
 /**
  * Quick-send form transitions. The form's fields in [InputUIState] change only here, so every way
  * of opening it (new, edit, OCR review) and every way of closing it (its button, the tool panel,
  * the window hiding, the compact toolbar) leaves the same state behind.
  */
-internal const val KAOMOJI_DRAFT_SENTINEL = "__kaomoji_draft__"
-
 internal object QuickSendTransitions {
     fun open(
         state: InputUIState,
@@ -21,7 +22,8 @@ internal object QuickSendTransitions {
             quickSendFormFocused = true, quickSendCodeFocused = false,
             quickSendEditingItemId = itemId,
             quickSendEditingItemText = text,
-            quickSendEditingItemCode = if (kaomoji) KAOMOJI_DRAFT_SENTINEL else code,
+            quickSendEditingItemCode = if (kaomoji) "" else code,
+            quickSendKaomojiDraft = kaomoji,
             enterKeyText = if (kaomoji) "回车" else "换行",
         )
 
@@ -29,6 +31,7 @@ internal object QuickSendTransitions {
         showQuickSendForm = false, ocrDraft = false,
         quickSendFormFocused = false, quickSendCodeFocused = false,
         quickSendEditingItemId = null, quickSendEditingItemText = "", quickSendEditingItemCode = "",
+        quickSendKaomojiDraft = false,
         enterKeyText = enterKeyText,
     )
 
@@ -64,6 +67,19 @@ internal fun XimeInputMethodService.openQuickSend(
     keyboardViewModel.closeOverlay()
     uiState.value = QuickSendTransitions.open(uiState.value, itemId, text, code, ocr, kaomoji)
 }
+
+/**
+ * Saves a kaomoji draft into the personal list. Returns null once stored, or the reason it was
+ * rejected; nothing is written to the clipboard or favorite phrases either way.
+ */
+internal fun saveKaomojiDraft(context: Context, text: String): String? =
+    when (val result = PersonalKaomoji.validate(context, text)) {
+        is PersonalKaomoji.ValidationResult.Valid -> {
+            PersonalKaomoji.add(context, result.face)
+            null
+        }
+        is PersonalKaomoji.ValidationResult.Invalid -> result.message
+    }
 
 /** Closes the quick-send form if it is open; its editors no longer take input. */
 internal fun XimeInputMethodService.closeQuickSend() {

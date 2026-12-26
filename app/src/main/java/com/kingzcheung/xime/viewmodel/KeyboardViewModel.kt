@@ -139,6 +139,8 @@ data class KeyboardUiState(
     val quickSendEditingItemId: Long? = null,
     val quickSendEditingItemText: String = "",
     val quickSendEditingItemCode: String = "",
+    /** 这次快捷发送表单开的是个人颜文字的添加草稿（不是剪贴板/常用语草稿）。 */
+    val quickSendKaomojiDraft: Boolean = false,
     val toolPanelVisible: Boolean = false,
     val toolPanelInputFocused: Boolean = false,
     val clipboardSearchVisible: Boolean = false,
@@ -178,7 +180,7 @@ data class KeyboardUiState(
     }
 
     val kaomojiDraft: Boolean
-        get() = showQuickSendForm && quickSendEditingItemCode == com.kingzcheung.xime.service.KAOMOJI_DRAFT_SENTINEL
+        get() = showQuickSendForm && quickSendKaomojiDraft
 }
 
 class KeyboardViewModel(application: Application) : AndroidViewModel(application) {

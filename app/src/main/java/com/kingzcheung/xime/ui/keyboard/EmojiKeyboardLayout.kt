@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
@@ -33,7 +32,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,7 +50,6 @@ import com.kingzcheung.xime.ui.common.wheelPages
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.roundToInt
 
 @Composable
 fun EmojiKeyboardLayout(
@@ -239,8 +236,13 @@ private fun EmojiContent(
     }
     // 长按可加肤色的表情：在格子上方弹出原色 + 5 种肤色；点按仍是原表情。
     var tonePicker by remember { mutableStateOf<SkinTonePicker?>(null) }
+    // 最近使用页长按弹出的操作卡片（删除、复制、肤色变体）。
+    var recentActionCard by remember { mutableStateOf<RecentItemActionTarget?>(null) }
     val panelCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    LaunchedEffect(pager.currentPage) { tonePicker = null }
+    LaunchedEffect(pager.currentPage) {
+        tonePicker = null
+        recentActionCard = null
+    }
     // 正在「最近使用」页上点时只记下来，不立刻重排，免得表情在手指下面换位置；离开这一页再刷新。
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != 0) recentEmojis = RecentUsageStore.get(context, RecentUsageStore.KEY_RECENT_EMOJIS)
@@ -412,13 +414,26 @@ private fun EmojiContent(
                             onEmojiSelect(emoji)
                         }, cellModifier, grid.rowHeightDp,
                             sizeScale = emojiSizeScale,
-                            onLongClick = tones.takeIf { it.isNotEmpty() }?.let { { cell: LayoutCoordinates ->
-                                val panel = panelCoords[0]
-                                if (panel != null && panel.isAttached && cell.isAttached) {
-                                    onHapticFeedback?.invoke()
-                                    tonePicker = SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false))
+                            onLongClick = when {
+                                page == 0 -> { cell: LayoutCoordinates ->
+                                    val panel = panelCoords[0]
+                                    if (panel != null && panel.isAttached && cell.isAttached) {
+                                        onHapticFeedback?.invoke()
+                                        tonePicker = null
+                                        recentActionCard = RecentItemActionTarget(
+                                            emoji, panel.localBoundingBoxOf(cell, false))
+                                    }
                                 }
-                            } })
+                                tones.isNotEmpty() -> { cell: LayoutCoordinates ->
+                                    val panel = panelCoords[0]
+                                    if (panel != null && panel.isAttached && cell.isAttached) {
+                                        onHapticFeedback?.invoke()
+                                        recentActionCard = null
+                                        tonePicker = SkinTonePicker(tones, panel.localBoundingBoxOf(cell, false))
+                                    }
+                                }
+                                else -> null
+                            })
                     }
                 }
             }
@@ -431,6 +446,32 @@ private fun EmojiContent(
             onEmojiSelect(emoji)
         }, onDismiss = { tonePicker = null })
     }
+    val actionTarget = recentActionCard
+    if (actionTarget != null) {
+        val tones = remember(actionTarget.text) { EmojiSkinTone.variants(actionTarget.text) }
+        RecentItemActionCardOverlay(
+            target = actionTarget,
+            onDismiss = { recentActionCard = null },
+            skinTones = tones,
+            onSkinTonePick = { emoji ->
+                recentActionCard = null
+                recordRecent(emoji)
+                onEmojiSelect(emoji)
+            },
+            actions = listOf(
+                RecentItemAction("复制到剪贴板") {
+                    clipboardManager.copyToSystemClipboard(actionTarget.text)
+                    recentActionCard = null
+                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                },
+                RecentItemAction("从最近使用删除", destructive = true) {
+                    recentEmojis = RecentUsageStore.remove(
+                        context, RecentUsageStore.KEY_RECENT_EMOJIS, actionTarget.text)
+                    recentActionCard = null
+                },
+            ),
+        )
+    }
 }
 
 private data class SkinTonePicker(val variants: List<String>, val anchor: Rect)
@@ -440,41 +481,21 @@ private data class SkinTonePicker(val variants: List<String>, val anchor: Rect)
 private fun SkinTonePickerOverlay(picker: SkinTonePicker, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val colors = keyboardCardColors()
     val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    AnchoredCardOverlay(anchor = picker.anchor, onDismiss = onDismiss, scrimTag = "emoji-skin-tone-dismiss") { panelWidth ->
         val cardPadding = 4.dp
-        val fitWidth = (maxWidth - cardPadding * 2) / picker.variants.size
+        val fitWidth = (panelWidth - cardPadding * 2) / picker.variants.size
         val itemSize = with(density) { picker.anchor.height.toDp() }.coerceIn(40.dp, 56.dp).coerceAtMost(fitWidth)
-        val anchor = picker.anchor
-        Layout(content = {
-            Box(Modifier.fillMaxSize().testTag("emoji-skin-tone-dismiss")
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } })
-            Row(Modifier.shadow(CompactMenuStyle.Elevation, CompactMenuStyle.Shape)
-                .clip(CompactMenuStyle.Shape).background(colors.card)
-                .pointerInput(Unit) { detectTapGestures { } }
-                .testTag("emoji-skin-tones").padding(cardPadding)) {
-                picker.variants.forEachIndexed { index, variant ->
-                    Box(Modifier.size(itemSize).clip(RoundedCornerShape(8.dp))
-                        .clickable { onPick(variant) }.testTag("emoji-skin-tone:$index"),
-                        contentAlignment = Alignment.Center) {
-                        Text(variant, fontSize = (itemSize.value * 0.55f).coerceIn(20f, 32f).sp,
-                            textAlign = TextAlign.Center)
-                    }
+        Row(Modifier.shadow(CompactMenuStyle.Elevation, CompactMenuStyle.Shape)
+            .clip(CompactMenuStyle.Shape).background(colors.card)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .testTag("emoji-skin-tones").padding(cardPadding)) {
+            picker.variants.forEachIndexed { index, variant ->
+                Box(Modifier.size(itemSize).clip(RoundedCornerShape(8.dp))
+                    .clickable { onPick(variant) }.testTag("emoji-skin-tone:$index"),
+                    contentAlignment = Alignment.Center) {
+                    Text(variant, fontSize = (itemSize.value * 0.55f).coerceIn(20f, 32f).sp,
+                        textAlign = TextAlign.Center)
                 }
-            }
-        }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
-            val scrim = measurables[0].measure(Constraints.fixed(width, height))
-            val card = measurables[1].measure(constraints.copy(minWidth = 0, minHeight = 0))
-            val gap = 4.dp.roundToPx()
-            val x = (anchor.center.x - card.width / 2f).roundToInt()
-                .coerceIn(0, (width - card.width).coerceAtLeast(0))
-            val above = anchor.top - gap - card.height
-            val y = (if (above >= 0f) above else anchor.bottom + gap).roundToInt()
-                .coerceIn(0, (height - card.height).coerceAtLeast(0))
-            layout(width, height) {
-                scrim.place(0, 0)
-                card.place(x, y)
             }
         }
     }

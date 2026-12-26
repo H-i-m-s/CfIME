@@ -16,7 +16,9 @@ import android.content.res.Configuration
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
 import com.kingzcheung.xime.clipboard.ClipboardFavoriteStore
 import com.kingzcheung.xime.clipboard.submitClipboardDraft
+import com.kingzcheung.xime.data.PersonalKaomoji
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
+import com.kingzcheung.xime.service.saveKaomojiDraft
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
@@ -5908,8 +5910,8 @@ private fun KeyboardQuickSendFormArea(
             if (state.quickSendEditingItemId != null) "编辑剪贴板"
             else clipboardGroups.addTargetGroup()?.let { "新增到「${it.name}」" } ?: "新增固定"
         }
-        // 常用语来源由待处理表单决定；没有标记时这次就是历史表单。
-        val formTitle = when (favoriteStore.peekPendingForm()) {
+        // 颜文字草稿只存个人颜文字列表，标题与剪贴板/常用语表单分开；其余来源由待处理表单决定。
+        val formTitle = if (state.kaomojiDraft) "添加颜文字" else when (favoriteStore.peekPendingForm()) {
             is ClipboardFavoriteStore.PendingForm.Add -> "新增常用语"
             is ClipboardFavoriteStore.PendingForm.EditText -> "编辑常用语"
             null -> historyTitle
@@ -5924,39 +5926,55 @@ private fun KeyboardQuickSendFormArea(
             initialCode = state.quickSendEditingItemCode,
             cardBgColor = keyBgColor,
             editingItemId = state.quickSendEditingItemId,
+            singleLineEditor = state.kaomojiDraft,
+            hintText = if (state.kaomojiDraft) "输入颜文字" else "输入剪贴板内容",
+            emptyErrorText = if (state.kaomojiDraft) PersonalKaomoji.RejectReason.EMPTY.message
+                else ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage,
             onClose = { text: String, code: String ->
-                android.util.Log.d("QuickSendForm", "onClose: textLen=${text.length}, editingId=${state.quickSendEditingItemId}, showForm=${state.showQuickSendForm}")
-                val pendingFavoriteForm = favoriteStore.peekPendingForm()
-                val result = when (pendingFavoriteForm) {
-                    // 常用语表单只写常用语存储：新增走加入接口，编辑按它自己的负编号改，不碰历史的更新。
-                    is ClipboardFavoriteStore.PendingForm.Add -> {
-                        if (favoriteStore.addText(text, code)) ClipboardDraftSaveResult.ACCEPTED
-                        else ClipboardDraftSaveResult.EMPTY_TEXT
-                    }
-                    is ClipboardFavoriteStore.PendingForm.EditText -> {
-                        if (favoriteStore.updateText(pendingFavoriteForm.id, text, code)) ClipboardDraftSaveResult.ACCEPTED
-                        else ClipboardDraftSaveResult.MISSING_ITEM
-                    }
-                    null -> submitClipboardDraft(
-                        text, code, state.quickSendEditingItemId,
-                        // Added from a group's tab: the new record goes into that group (not fixed).
-                        add = { newText, newCode -> viewModel.addPinnedText(newText, newCode, clipboardGroups.takeAddTarget()) },
-                        update = viewModel::updateClipboardItem,
-                    )
-                }
-                if (result == ClipboardDraftSaveResult.ACCEPTED) {
-                    favoriteStore.clearPendingForm()
-                    callbacks.onHideQuickSendForm?.invoke()
-                } else {
-                    QuickSendFormEditTextHolder.editText?.apply {
-                        error = result.errorMessage
+                if (state.kaomojiDraft) {
+                    // 颜文字草稿只写个人颜文字列表；不碰剪贴板分组、常用语与待处理标记。
+                    val message = saveKaomojiDraft(clipboardContext, text)
+                    if (message == null) callbacks.onHideQuickSendForm?.invoke()
+                    else QuickSendFormEditTextHolder.editText?.apply {
+                        error = message
                         requestFocus()
+                    }
+                } else {
+                    android.util.Log.d("QuickSendForm", "onClose: textLen=${text.length}, editingId=${state.quickSendEditingItemId}, showForm=${state.showQuickSendForm}")
+                    val pendingFavoriteForm = favoriteStore.peekPendingForm()
+                    val result = when (pendingFavoriteForm) {
+                        // 常用语表单只写常用语存储：新增走加入接口，编辑按它自己的负编号改，不碰历史的更新。
+                        is ClipboardFavoriteStore.PendingForm.Add -> {
+                            if (favoriteStore.addText(text, code)) ClipboardDraftSaveResult.ACCEPTED
+                            else ClipboardDraftSaveResult.EMPTY_TEXT
+                        }
+                        is ClipboardFavoriteStore.PendingForm.EditText -> {
+                            if (favoriteStore.updateText(pendingFavoriteForm.id, text, code)) ClipboardDraftSaveResult.ACCEPTED
+                            else ClipboardDraftSaveResult.MISSING_ITEM
+                        }
+                        null -> submitClipboardDraft(
+                            text, code, state.quickSendEditingItemId,
+                            // Added from a group's tab: the new record goes into that group (not fixed).
+                            add = { newText, newCode -> viewModel.addPinnedText(newText, newCode, clipboardGroups.takeAddTarget()) },
+                            update = viewModel::updateClipboardItem,
+                        )
+                    }
+                    if (result == ClipboardDraftSaveResult.ACCEPTED) {
+                        favoriteStore.clearPendingForm()
+                        callbacks.onHideQuickSendForm?.invoke()
+                    } else {
+                        QuickSendFormEditTextHolder.editText?.apply {
+                            error = result.errorMessage
+                            requestFocus()
+                        }
                     }
                 }
             },
             onCancel = {
-                clipboardGroups.takeAddTarget()
-                favoriteStore.clearPendingForm()
+                if (!state.kaomojiDraft) {
+                    clipboardGroups.takeAddTarget()
+                    favoriteStore.clearPendingForm()
+                }
                 callbacks.onHideQuickSendForm?.invoke()
             },
             onFocusChange = { focused: Boolean ->

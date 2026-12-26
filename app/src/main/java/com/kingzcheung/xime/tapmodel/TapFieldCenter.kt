@@ -38,10 +38,16 @@ const val TAP_FIELD_CENTER_SPACING = 2f
  * 纯函数：不依赖 Android / Compose，不读盘、不加锁、不起线程，电脑上能直接测。一次调用要把整块
  * 键盘区按 [spacing] 铺满点，每个点再走一遍判定，只在面板的后台协程里跑，不在组合期或按键路径上跑。
  *
- * 结果里每个位置号都有一条（与 `geometry.rects` 的键一致）；一个采样点都没分到的键给 (0, 0)：
- * 面板上它仍要画一个点，给零就是留在正中；返回表里漏掉它，等于让面板那边再补一次同样的默认值。
- * 没有几何时返回空表。位移不夹取到 ±0.5：区域中心可能落到格子外（贴边的键一头被键盘区外框切掉，
- * 中心会偏向有邻键的那一侧），超出格子的部分由面板现有的裁剪切掉。
+ * 结果里只有字母位置（位置号 < [TAP_FIELD_BOUNDARY_POSITION_BASE]）有，与 `geometry.rects` 里的字母键一致；
+ * 只划界的非字母键不进返回表。一个采样点都没分到的键给 (0, 0)：面板上它仍要画一个点，给零就是留在正中；
+ * 返回表里漏掉它，等于让面板那边再补一次同样的默认值。没有几何时返回空表。位移不夹取到 ±0.5：
+ * 区域中心可能落到格子外（贴边的键一头被键盘区外框切掉，中心会偏向有邻键的那一侧），超出格子的部分
+ * 由面板现有的裁剪切掉。
+ *
+ * 几何含只划界的非字母键（位置号 >= [TAP_FIELD_BOUNDARY_POSITION_BASE]）时，逐点先在含划界键的几何里找
+ * 最近的键：划界键最近的点直接跳过（不计入任何字母的票仓，也不调 [correctTapByField]——真实打字按在功能键上
+ * 根本不会进字母校准改判）；剩下的点按原逻辑累加。这样边缘字母外侧属于 Shift / 删除 / 空格 / 标点的区域
+ * 不再被算进字母的判定区域，圆点不再被外拉。
  */
 fun tapFieldCenterOffsets(
     snapshot: TapFieldSnapshot,
@@ -76,6 +82,8 @@ fun tapFieldCenterOffsets(
                 }
             }
             val rect = rects[nearest]
+            // 最近的是只划界的非字母键：这个点不属于任何字母的判定区域，也不调改判，直接跳过。
+            if (positions[nearest] >= TAP_FIELD_BOUNDARY_POSITION_BASE) continue
             // 落点比例允许超出 0..1：相邻键那边伸过来的点就落在外面，判定本来就是按比例接的。
             val x = (px - rect.x) / rect.width
             val y = (py - rect.y) / rect.height
@@ -91,7 +99,9 @@ fun tapFieldCenterOffsets(
                 margin = snapshot.offsets.margin,
                 enabled = true,
             )
-            val assigned = if (corrected == null) nearest else indexOfPosition.getValue(corrected)
+            // 改判结果只会是字母位置（划界键在上面已拦成 null）：防守一手，划界号不计。
+            if (corrected != null && corrected >= TAP_FIELD_BOUNDARY_POSITION_BASE) continue
+            val assigned = if (corrected == null) nearest else indexOfPosition[corrected] ?: continue
             sumX[assigned] += px.toDouble()
             sumY[assigned] += py.toDouble()
             hits[assigned]++
@@ -100,6 +110,7 @@ fun tapFieldCenterOffsets(
 
     val centers = LinkedHashMap<Int, TapFieldCenterOffset>(rects.size)
     for (i in rects.indices) {
+        if (positions[i] >= TAP_FIELD_BOUNDARY_POSITION_BASE) continue
         val rect = rects[i]
         val center = if (hits[i] == 0) {
             TapFieldCenterOffset.Zero

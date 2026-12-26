@@ -1758,6 +1758,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             keys = row0,
                             longPressKeyMap = longPressKeyMap,
                             keySpans = renderSpans?.getOrNull(0),
+                            rowId = "r0",
                             edgeInset = if (honeycomb) (splitCellDp / 2f).dp else 0.dp,
                             onKeyPress = onKeyPress,
                             config = KeyboardRowConfig(
@@ -1848,6 +1849,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             keys = row1Raw,
                             longPressKeyMap = longPressKeyMap,
                             keySpans = renderSpans?.getOrNull(1),
+                            rowId = "r1",
                             onKeyPress = onKeyPress,
                             config = KeyboardRowConfig(
                                 keyBackgroundColor = keyBackgroundColor,
@@ -1904,6 +1906,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             keys = renderRows.getOrNull(2).orEmpty(),
                             longPressKeyMap = longPressKeyMap,
                             onKeyPress = onKeyPress,
+                            rowId = "zhuyin2",
                             config = KeyboardRowConfig(
                                 keyBackgroundColor = keyBackgroundColor,
                                 keyTextColor = keyTextColor,
@@ -1932,7 +1935,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             .weight(1f)
                             .fillMaxHeight(),
                     ) {
-                        shiftKeySlot(Modifier.weight(letterSideKeyWeight * customKeyStyle.widthScaleFor("shift")))
+                        shiftKeySlot(Modifier.weight(letterSideKeyWeight * customKeyStyle.widthScaleFor("shift"))
+                            .reportTapBoundary("bottom:shift", "上档"))
 
                             val bottomKeys = renderRows.getOrElse(2) { listOf("z", "x", "c", "v", "b", "n", "m") }
                             val bottomLayout = LocalCustomLayout.current
@@ -1956,7 +1960,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                         .sumOf { bottomWeight(it).toDouble() }.toFloat().coerceAtLeast(0.001f))
                                     .fillMaxHeight(),
                             ) {
-                            segmentKeys.forEach { key ->
+                            segmentKeys.forEachIndexed { bottomKeyIndex, key ->
                                 // 只有长按这条线按原合并键；点按、上下滑、角标、键宽仍用渲染后的显示键。
                                 val longPressKey = longPressKeyMap[key] ?: key
                                 val keyUpHints = customKeyStyle.resolveUpCornerVisible(key, swipeUpHintsEnabled)
@@ -2020,6 +2024,16 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 val onClick = remember(key, commitValue, onKeyPress) { { onKeyPress(commitValue) } }
                                 val onPress: (() -> Unit)? = remember(key, onKeyPressDown) { { onKeyPressDown?.invoke(key); Unit } }
                                 val onRelease: (() -> Unit)? = remember(key, onKeyRelease) { { onKeyRelease?.invoke(key); Unit } }
+                                // 第三排这段不走 KeyboardRowWithConfig：自建布局在这一排混排的标点等非字母键也在这里补划界，空位 `_` 不报。
+                                val normalizedRowKey = key.lowercase()
+                                val isLetterRowKey = normalizedRowKey.isNotEmpty() && normalizedRowKey.all { it in 'a'..'z' }
+                                val baseRowCellModifier = Modifier.weight((if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeys.indexOf(key))
+                                    ?: bottomWeight(key)) +
+                                    (if (key === bottomKeys.last()) fourteenMExtra else 0f) else 1f)
+                                    * customKeyStyle.widthScaleFor(key.lowercase()))
+                                    .testTag("qwerty-key:$key")
+                                val rowCellModifier = if (isLetterRowKey || key == com.kingzcheung.xime.settings.CustomKeyboardLayout.EMPTY_SLOT) baseRowCellModifier
+                                    else baseRowCellModifier.reportTapBoundary("row3:$segment:$bottomKeyIndex", key)
                                 val onSwipeDown = if (!disableHiddenDownCorner && swipeDownAction != null && swipeDownAction != GestureAction.NONE && swipeDownLabel != null) {
                                     remember(key, onKeyPress, onGestureAction, onCommitText, swipeDownAction, swipeDownValue, swipeDownLabel) {
                                         val label = swipeDownLabel
@@ -2072,11 +2086,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                     onClick = onClick,
                                     backgroundColor = keyBackgroundColor,
                                     textColor = keyTextColor,
-                                    modifier = Modifier.weight((if (bottomWeighted) (renderSpans?.getOrNull(2)?.getOrNull(bottomKeys.indexOf(key))
-                                        ?: bottomWeight(key)) +
-                                        (if (key === bottomKeys.last()) fourteenMExtra else 0f) else 1f)
-                                        * customKeyStyle.widthScaleFor(key.lowercase()))
-                                        .testTag("qwerty-key:$key"),
+                                    modifier = rowCellModifier,
                                     swipeText = swipeUpText,
                                     accentLongPressPriority = longPressLabels != null && KeysConfigHelper.longPressLetters(isAsciiMode).isNotEmpty(),
                                     symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(swipeUpCommitValue, swipeUpAction),
@@ -2103,7 +2113,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         }
 
                         CompositionLocalProvider(LocalHoneycombEdge provides if (honeycomb) HoneycombEdge.END else null) {
-                        deleteKey(Modifier.weight((letterDeleteKeyWeight - fourteenMExtra) * customKeyStyle.widthScaleFor("delete")))
+                        deleteKey(Modifier.weight((letterDeleteKeyWeight - fourteenMExtra) * customKeyStyle.widthScaleFor("delete"))
+                            .reportTapBoundary("bottom:delete", "删除"))
                         }
                     }
                 }
@@ -2119,6 +2130,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             modifier = Modifier.weight(row3.size.toFloat()),
                             keys = row3,
                             longPressKeyMap = longPressKeyMap,
+                            rowId = "r3",
                             onKeyPress = onKeyPress,
                             config = KeyboardRowConfig(
                                 keyBackgroundColor = keyBackgroundColor,
@@ -2141,7 +2153,9 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                         // 删除键原来只有一个注音键宽，挨着 ㄥ 容易按错（#375）：加宽到一键半，这一行十个键各窄一点。
                         // 对齐排列时删除键在底排（下面「注音对齐排列的 ㄦ 和删除键」）。
-                        if (zhuyin && !zhuyinAligned && !(isVoiceMode && !isVoiceSticky)) deleteKey(Modifier.weight(ZHUYIN_DELETE_KEY_WEIGHT))
+                        if (zhuyin && !zhuyinAligned && !(isVoiceMode && !isVoiceSticky)) deleteKey(
+                            Modifier.weight(ZHUYIN_DELETE_KEY_WEIGHT).reportTapBoundary("zhuyin:delete", "删除")
+                        )
                     }
                     Spacer(Modifier.height(honeycombOverhang))
                 }
@@ -2319,7 +2333,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         backgroundColor = keyBackgroundColor,
                         textColor = keyTextColor,
                         modifier = Modifier.weight(weight ?: bottom.punctuation).testTag(tag)
-                            .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it },
+                            .onGloballyPositioned { handwritingAreas.writableKeys["punct-$tag"] = it }
+                            .reportTapBoundary("bottom:punct:$tag", primaryText),
                         swipeText = upText?.takeIf { keyUpHints },
                         symbolInputText = upText,
                         onSwipe = upText?.let { text -> { _ -> commitPunctuation(text) } },
@@ -2376,7 +2391,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         for (slot in modeSlots) {
                             if (modeSlotHidden(slot)) continue
                             modeKeySlot(slot, Modifier.weight(if (slot == 1) symbolKeyWeight else numberKeyWeight)
-                                .onGloballyPositioned { handwritingAreas.functionKeys["mode$slot"] = it })
+                                .onGloballyPositioned { handwritingAreas.functionKeys["mode$slot"] = it }
+                                .reportTapBoundary("bottom:mode:$slot", if (slot == 1) "符号" else "数字"))
                         }
 
                         if (leftPunctuation != null) {
@@ -2477,7 +2493,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k2OnClick,
                                 backgroundColor = specialKeyBackgroundColor,
                                 iconColor = specialKeyTextColor,
-                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
+                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key")
+                                    .reportTapBoundary("bottom:k2-punct", k2TapLabel),
                                 onPress = { onKeyPressDown?.invoke(k2TapValue) },
                                 onRelease = { onKeyRelease?.invoke(k2TapValue) },
                                 swipeText = if (disableHiddenUpCorner) null else k2SwipeUpLabel,
@@ -2498,7 +2515,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onClick = k2OnClick,
                                 backgroundColor = keyBackgroundColor,
                                 textColor = keyTextColor,
-                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key"),
+                                modifier = Modifier.weight(commaKeyWeight).testTag("qwerty-punctuation-key")
+                                    .reportTapBoundary("bottom:k2-punct", k2TapLabel),
                                 swipeText = if (disableHiddenUpCorner) null else k2SwipeUpLabel,
                                 symbolInputText = if (disableHiddenUpCorner) null else symbolInputValue(k2SwipeUpCommitValue, k2SwipeUpRaw?.action),
                                 swipeDownText = if (disableHiddenDownCorner) null else k2SwipeDownBubbleText,
@@ -2537,7 +2555,8 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                             shadowElevation = shadowElevation,
                             shadowShapeRadius = shadowShapeRadius,
                             modifier = Modifier.weight(spaceWeight)
-                                .onGloballyPositioned { handwritingAreas.writableKeys["space$part"] = it },
+                                .onGloballyPositioned { handwritingAreas.writableKeys["space$part"] = it }
+                                .reportTapBoundary("bottom:space:$part", "空格"),
                             onKeyPress = onKeyPress,
                             onKeyPressDown = onKeyPressDown,
                             onKeyRelease = onKeyRelease,
@@ -2585,6 +2604,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 modifier = Modifier.weight(zhuyinBottomKeyWeight).fillMaxHeight(),
                                 keys = listOf(com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_BOTTOM_KEY),
                                 longPressKeyMap = longPressKeyMap,
+                                rowId = "zhuyin-bottom",
                                 onKeyPress = onKeyPress,
                                 config = KeyboardRowConfig(
                                     keyBackgroundColor = keyBackgroundColor,
@@ -2605,7 +2625,7 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                                 onGestureAction = onGestureAction,
                                 configVersion = cfgVer,
                             )
-                            deleteKey(Modifier.weight(zhuyinBottomKeyWeight))
+                            deleteKey(Modifier.weight(zhuyinBottomKeyWeight).reportTapBoundary("bottom:zhuyin-delete", "删除"))
                         }
                     }
 
@@ -2622,12 +2642,14 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         )
                     } else {
                         // earth — 从配置读取（紧凑一行或皮肤隐藏语言键时不画）；侧栏模板不受底排的隐藏开关影响。
-                        if (!compactBottomRow && !languageHidden) languageKeySlot(Modifier.weight(languageKeyWeight))
+                        if (!compactBottomRow && !languageHidden) languageKeySlot(
+                            Modifier.weight(languageKeyWeight).reportTapBoundary("bottom:language", "语言")
+                        )
 
                         // 回车 — 硬编码。按住 !@# 时另一根手指点回车、或从 !@# 拖到回车上松手：Ctrl+回车，发送（用户 11-03）。
                         // 按住 Shift 点回车、或从 Shift 拖到回车上松手：Shift+回车，换行（用户 11-04）。
                         // 只认手指按着的 Shift：自动大写、单次大写、大写锁定时的回车照常（不把句首回车变成换行）。
-                        enterKeySlot(Modifier.weight(enterKeyWeight))
+                        enterKeySlot(Modifier.weight(enterKeyWeight).reportTapBoundary("bottom:enter", "回车"))
                     }
                 }
                 }
@@ -2807,6 +2829,8 @@ fun KeyboardRowWithConfig(
     splitRightG: Boolean = false,
     /** 显示键 → 原始未拆分布局键（[longPressOriginalKeyMap]）；只长按这条线用，其余路径仍按显示键。 */
     longPressKeyMap: Map<String, String> = emptyMap(),
+    /** 这行在键盘上的稳定标识：非字母键划界测量的 slotKey 要带它，才能同屏每颗键各自唯一。 */
+    rowId: String = "",
 ) {
     val customLayout = LocalCustomLayout.current
     // 14 键合并键与自定义布局一样按字母数占位，和 26 键同一网格对齐。
@@ -2842,13 +2866,20 @@ fun KeyboardRowWithConfig(
         rowKeys.forEachIndexed { index, key ->
             if (index == splitAt) SplitGapSpacer(splitRow, rowGap)
             val longPressKey = longPressKeyMap[key] ?: key
+            // 行内混排的非字母键（自定义布局的标点等）也要参与落点校准划界；空位 `_` 不算键，不报。
+            // 字母键（含合并键）走已有的字母几何登记，不在这里重复测量。
+            val normalizedKey = key.lowercase()
+            val isLetterKey = normalizedKey.isNotEmpty() && normalizedKey.all { it in 'a'..'z' }
+            val cellModifier = Modifier.weight((unitWidth * (spans.getOrNull(index) ?: letterKeySpan(key, weighted, evenMerged)) +
+                (if (index == 0) startInset else 0.dp) + (if (index == rowKeys.lastIndex) rowEndInset else 0.dp)).value.coerceAtLeast(1f))
+                .testTag(if (index == homeRow.mirrorIndex) "qwerty-key-right:$key" else "qwerty-key:$key")
+            val keyModifier = if (isLetterKey || key == com.kingzcheung.xime.settings.CustomKeyboardLayout.EMPTY_SLOT) cellModifier
+                else cellModifier.reportTapBoundary("keyrow:$rowId:$index", key)
             // 补上的 G 不登记字母位置：滑行与邻键纠错仍只认左半那个 G。
             CompositionLocalProvider(LocalLetterGeometry provides if (index == homeRow.mirrorIndex) null else letterGeometry) {
                 LetterKeyCap(
                     key = key,
-                    modifier = Modifier.weight((unitWidth * (spans.getOrNull(index) ?: letterKeySpan(key, weighted, evenMerged)) +
-                        (if (index == 0) startInset else 0.dp) + (if (index == rowKeys.lastIndex) rowEndInset else 0.dp)).value.coerceAtLeast(1f))
-                        .testTag(if (index == homeRow.mirrorIndex) "qwerty-key-right:$key" else "qwerty-key:$key"),
+                    modifier = keyModifier,
                     longPressKey = longPressKey,
                     isShifted = isShifted,
                     isAsciiMode = isAsciiMode,

@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.kingzcheung.xime.keyboard.LetterKeyRect
+import com.kingzcheung.xime.tapmodel.TAP_FIELD_BOUNDARY_POSITION_BASE
 import com.kingzcheung.xime.tapmodel.TapFieldGeometry
 import com.kingzcheung.xime.tapmodel.TapOffsetLearning
 import com.kingzcheung.xime.tapmodel.measurable
@@ -45,6 +46,13 @@ internal class TapKey(
     val rect: LetterKeyRect,
     /** 点按这颗键送出的字串：单字母键是它自己，十四键的合并键是整组两个字母（见 [com.kingzcheung.xime.rime.MergedLetterInput.tapValue]）。 */
     val send: String,
+    /**
+     * 这颗键只划界：非字母键（回车、删除、上档、切符号、空格、标点、侧栏键等）只进几何与最近键竞争，
+     * 不接改判、不记样本、不作为 [LetterTapCalibration] 的目标。位置号在 [TAP_FIELD_BOUNDARY_POSITION_BASE] 及以上。
+     */
+    val boundary: Boolean = false,
+    /** 划界键的短标签（设置页示意图里的占位文字）；字母键为空串。 */
+    val label: String = "",
 )
 
 /**
@@ -96,7 +104,14 @@ internal fun tapFieldGeometryOf(
         right = maxOf(right, rect.x + rect.width)
         bottom = maxOf(bottom, rect.y + rect.height)
     }
-    return TapFieldGeometry(layoutVersion, rects, left, top, right, bottom)
+    // 划界键的短标签按位置号带进几何，只给设置页示意图在占位格上写字用。
+    val labels = LinkedHashMap<Int, String>()
+    for (key in keys) {
+        if (key.position >= TAP_FIELD_BOUNDARY_POSITION_BASE && key.label.isNotEmpty()) {
+            labels[key.position] = key.label
+        }
+    }
+    return TapFieldGeometry(layoutVersion, rects, left, top, right, bottom, labels)
 }
 
 /**
@@ -154,7 +169,8 @@ internal class LetterTapCalibration(
         // 量崩的那一版也凑不齐，分体拆开的合并键第二颗也不在表里）。这颗键的位置不知道，落点无从归一化，
         // 记进去只会把另一个位置的样本混进同一颗键的均值里，两边都不对。按代表字母找就够了：一颗键一项、
         // 代表字母不重复，找得到就是它自己；不会因为另一颗键的代表字母恰好对上而放行。
-        val key = keys.firstOrNull { it.letter == letter } ?: return null
+        // 划界键只有哨兵字母，这里再排一遍边界，保证任何情况下都不会把字母改判到只划界的非字母键上。
+        val key = keys.firstOrNull { it.letter == letter && !it.boundary } ?: return null
         // 按住符号键当 Ctrl 时点字母是发快捷键，不是打字：不判也不记，交回普通点按。
         if (ctrlHeld()) return null
         val sent = TapOffsetLearning.fix(key.position, x, y, tapFieldRectsOf(keys, pixelsPerDp))

@@ -129,6 +129,34 @@ class TypingStatsDataTest {
     }
 
     @Test
+    fun firstPickRateByDayNeedsTwentyPicksThatDay() {
+        val data = TypingStatsData()
+        // 当天 20 次点选里 15 次选第一个：0.75
+        data.add(5, Day.PICKS, 20); data.add(5, Day.FIRST_PICKS, 15)
+        assertEquals(0.75, data.firstPickRate(5)!!, 1e-9)
+        // 没有记录的日期返回 null
+        assertNull(data.firstPickRate(9))
+        // 当天只有 19 次点选：样本不够，返回 null
+        data.add(6, Day.PICKS, 19); data.add(6, Day.FIRST_PICKS, 19)
+        assertNull(data.firstPickRate(6))
+        // 再来一次点选且选的是第一个，恰好 20 次：有值
+        data.add(6, Day.PICKS, 1); data.add(6, Day.FIRST_PICKS, 1)
+        assertEquals(1.0, data.firstPickRate(6)!!, 1e-9)
+    }
+
+    @Test
+    fun firstPickRateByDayIsolatedFromOtherDaysAndTotals() {
+        val data = TypingStatsData()
+        data.add(5, Day.PICKS, 20); data.add(5, Day.FIRST_PICKS, 15)
+        data.add(7, Day.PICKS, 20); data.add(7, Day.FIRST_PICKS, 2)
+        // 各天各算各的
+        assertEquals(0.75, data.firstPickRate(5)!!, 1e-9)
+        assertEquals(0.1, data.firstPickRate(7)!!, 1e-9)
+        // 无参累计口径不变：两天合起来 17 / 40
+        assertEquals(17.0 / 40.0, data.firstPickRate()!!, 1e-9)
+    }
+
+    @Test
     fun monthBucketsEncodeDecodeAndPruneAcrossYears() {
         val data = TypingStatsData()
         val nov5 = LocalDate.of(2026, 11, 5).toEpochDay().toInt()

@@ -523,6 +523,12 @@ class TypingStatsData {
 
     fun firstPickRate(): Double? = ratio(total[Day.FIRST_PICKS], total[Day.PICKS], 20)
 
+    /** 某天的首选率；当天点选不到 20 次或没有记录时返回 null。 */
+    fun firstPickRate(dayIndex: Int): Double? {
+        val d = days[dayIndex] ?: return null
+        return ratio(d[Day.FIRST_PICKS], d[Day.PICKS], 20)
+    }
+
     fun deleteRate(): Double? = ratio(total[Day.DELETES], total[Day.KEYS], 100)
 
     /** 每个字母被按错（打错或多打）的次数。 */

@@ -1124,14 +1124,13 @@ object SettingsPreferences {
     /** 读出「首选词字色」设置；没存过或认不得的模式按自动。 */
     fun selectedCandidateColorSettings(context: Context): SelectedCandidateColorSettings {
         val prefs = getPrefs(context)
-        fun argb(key: String): Int? = if (prefs.contains(key)) prefs.getInt(key, 0) else null
         return SelectedCandidateColorSettings(
             mode = SelectedCandidateColorMode.entries.firstOrNull {
                 it.name == prefs.getString(KEY_SELECTED_CANDIDATE_COLOR_MODE, null)
             } ?: SelectedCandidateColorMode.AUTO,
-            universalArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL),
-            lightArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_LIGHT),
-            darkArgb = argb(KEY_SELECTED_CANDIDATE_COLOR_DARK),
+            universalArgb = if (prefs.contains(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL)) prefs.getInt(KEY_SELECTED_CANDIDATE_COLOR_UNIVERSAL, 0) else null,
+            lightArgb = if (prefs.contains(KEY_SELECTED_CANDIDATE_COLOR_LIGHT)) prefs.getInt(KEY_SELECTED_CANDIDATE_COLOR_LIGHT, 0) else null,
+            darkArgb = if (prefs.contains(KEY_SELECTED_CANDIDATE_COLOR_DARK)) prefs.getInt(KEY_SELECTED_CANDIDATE_COLOR_DARK, 0) else null,
         )
     }
 

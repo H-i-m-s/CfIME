@@ -96,6 +96,16 @@ class VoiceRecognitionHandlerFinishTest {
         // 自动加标点默认关（1.15.0 以前的习惯）；保留模型标点的用例单独设 autoPunctuation = true。
         whenever(mockPrefs.getBoolean(eq(SettingsPreferences.KEY_STT_AUTO_PUNCTUATION), any<Boolean>()))
             .thenAnswer { autoPunctuation }
+        // 声明表解析先查 contains 再读 getBoolean：只为上面专门打桩过的键报告已存值；
+        // 其余键保持未存（回退声明表默认常量），避免通用桩把编解码器内部兜底 false 误当用户存值。
+        val explicitlyStubbedBoolKeys = setOf(
+            SettingsPreferences.KEY_STT_USE_LOCAL,
+            SettingsPreferences.KEY_STT_WHOLE_SENTENCE,
+            SettingsPreferences.KEY_STT_AUTO_PUNCTUATION,
+            SettingsPreferences.KEY_STT_ARABIC_NUMBERS,
+            SettingsPreferences.KEY_STT_CORRECTIONS,
+        )
+        whenever(mockPrefs.contains(any())).thenAnswer { it.getArgument<String>(0) in explicitlyStubbedBoolKeys }
         whenever(mockManager.finishTimeoutMs).thenReturn(8000L)
         whenever(mockMainHandler.post(any<Runnable>())).thenAnswer {
             it.getArgument<Runnable>(0).run()

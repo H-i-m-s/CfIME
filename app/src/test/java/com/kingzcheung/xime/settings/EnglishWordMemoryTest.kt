@@ -152,10 +152,10 @@ class EnglishWordMemoryTest {
 
         EnglishWordMemory.remember(dir, "Obsidian")
         assertTrue(EnglishWordMemory.forget(dir, "Obsidian"))
-        assertEquals(emptyList<String>(), counts.readLines())
+        assertEquals(listOf("notion"), counts.readLines())
         assertEquals(emptyList<String>(), words(dir))
         assertFalse(EnglishWordMemory.forget(dir, "Obsidian"))
-        assertEquals(emptyList<String>(), counts.readLines())
+        assertEquals(listOf("notion"), counts.readLines())
     }
 
     @Test

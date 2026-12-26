@@ -26,7 +26,10 @@ class LaunchAdEggTest {
     @Test fun offByDefaultAndNeverOnTheKeyboard() {
         val root = File("src/main/java/com/kingzcheung/xime")
         assertTrue("彩蛋默认不是关的",
-            File(root, "settings/SettingsPreferences.kt").readText().contains("getBoolean(KEY_LAUNCH_AD_EGG, false)"))
+            File(root, "settings/SettingsPreferences.kt").readText().let {
+                it.contains("const val DEFAULT_LAUNCH_AD_EGG = false") &&
+                    it.contains("getBoolean(KEY_LAUNCH_AD_EGG, DEFAULT_LAUNCH_AD_EGG)")
+            })
         // 键盘和输入法服务里不能出现这页广告。
         val leaked = listOf("ui/keyboard", "ui/menubar", "service").flatMap { File(root, it).walkTopDown().filter { f -> f.extension == "kt" }.toList() }
             .filter { it.readText().contains("LaunchAd") }.map { it.name }

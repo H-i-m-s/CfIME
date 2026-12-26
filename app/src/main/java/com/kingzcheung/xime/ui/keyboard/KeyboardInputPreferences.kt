@@ -1603,6 +1603,9 @@ data class KeyboardInputPreferences(
                 val value = targetEntries[key] as? String ?: continue
                 editor.putString(key, value)
             }
+            // 旧全量保存写 SETS_KEY 时必同时写方向键；新装默认公式会因 SETS_KEY 存在而翻转，
+            // 所以块组落盘时必须一并固定方向值，保证保存前后方向不变。
+            editor.putBoolean(REVERSE_SYMBOL_SWIPE_KEY, settled.reverseSymbolSwipe)
             editor.putBoolean(KeySlides.SETS_KEY, true)
             LEGACY_SLIDE_KEYS.forEach { editor.remove(it) }
         }

@@ -15,7 +15,7 @@ class SettingsDefaultGovernanceTest {
         ?.sortedBy { it.name } ?: emptyList()
 
     /** getBoolean 的第二个参数仍是 true/false 字面量（跨行、带尾逗号也算；含花括号的跨函数片段不算）。 */
-    private val literalBooleanDefault = Regex("""\bgetBoolean\s*\([^;{}]{0,160}?,\s*(true|false)\s*,?\s*\)""")
+    private val literalBooleanDefault = Regex("""\bgetBoolean\s*\((?:[^(){};]|\([^(){};]*\)){0,120}?,\s*(true|false)\s*,?\s*\)""")
 
     /** 界面直接调 edit().put*( 写偏好。 */
     private val directWrite = Regex("""\.\s*put(?:Boolean|String|Int|Float)\s*\(""")
@@ -38,6 +38,8 @@ class SettingsDefaultGovernanceTest {
             ).count(),
         )
 
+        assertEquals(0, literalBooleanDefault.findAll("if (prefs.getBoolean(KEY, DEFAULT_KEY)) return\n        val editor = prefs.edit().putBoolean(KEY, true)").count())
+        assertEquals(1, literalBooleanDefault.findAll("prefs.getBoolean(if (landscape) KEY_A else KEY_B, false)").count())
         assertTrue("找不到设置界面目录：${settingsUiDir.absolutePath}", uiFiles.isNotEmpty())
         val hits = uiFiles.flatMap { file ->
             val text = file.readText()
@@ -48,6 +50,21 @@ class SettingsDefaultGovernanceTest {
         }
         assertEquals(
             "设置界面层不写 getBoolean 的布尔默认值，改用统一默认常量：\n" + hits.joinToString("\n"),
+            emptyList<String>(),
+            hits,
+        )
+    }
+
+    @Test fun settingsPreferencesHasNoLiteralBooleanDefaults() {
+        val file = File("src/main/java/com/kingzcheung/xime/settings/SettingsPreferences.kt")
+        assertTrue("找不到主设置封装：$file", file.isFile)
+        val text = file.readText()
+        val hits = literalBooleanDefault.findAll(text).map { m ->
+            val line = text.substring(0, m.range.first).count { it == '\n' } + 1
+            "SettingsPreferences.kt:$line  ${m.value.replace('\n', ' ')}"
+        }.toList()
+        assertEquals(
+            "主设置封装的 getBoolean 默认值必须引用 DEFAULT_ 常量或 SettingCatalog，不写 true/false 字面量：\n" + hits.joinToString("\n"),
             emptyList<String>(),
             hits,
         )

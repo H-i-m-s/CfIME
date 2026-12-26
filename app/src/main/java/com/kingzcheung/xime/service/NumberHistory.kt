@@ -17,11 +17,12 @@ import java.util.concurrent.Executors
 internal object NumberHistory {
     /** 设置键，默认开（用户自己的要求）。 */
     const val PREF_KEY = "number_history_candidates"
+    DEFAULT_ENABLED = true
 
     const val FILE_NAME = "number_history.txt"
 
     fun isEnabled(context: Context): Boolean =
-        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, true)
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, DEFAULT_ENABLED)
 
     /** 关掉时清空已经记下的数字。 */
     fun setEnabled(context: Context, on: Boolean) {

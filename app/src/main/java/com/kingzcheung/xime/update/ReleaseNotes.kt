@@ -17,6 +17,7 @@ object ReleaseNotes {
     /** 最近一次已经看过（或关掉提示）的版本名。 */
     private const val KEY_SEEN = "seen_version"
     private const val KEY_PROMPT = "prompt_after_update"
+    private const val DEFAULT_PROMPT = true
 
     private val fileName = Regex("""^(\d+\.\d+\.\d+(?:\.\d+)?)\.md$""")
 
@@ -61,7 +62,7 @@ object ReleaseNotes {
     }
 
     /** 「更新后提示更新内容」：默认开，自用版也一样（作者的设备和公开版一样，11-24）。 */
-    fun isPromptEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_PROMPT, true)
+    fun isPromptEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_PROMPT, DEFAULT_PROMPT)
 
     fun setPromptEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_PROMPT, enabled).apply()

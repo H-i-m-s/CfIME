@@ -5,16 +5,86 @@ import android.content.SharedPreferences
 import com.kingzcheung.xime.plugin.core.runtime.PluginManager
 
 object SettingsPreferences {
-    fun isSmsCodeEnabled(context: Context): Boolean = getPrefs(context).getBoolean("sms_code_enabled", false)
+    fun isSmsCodeEnabled(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_SMS_CODE_ENABLED, context)
     fun setSmsCodeEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean("sms_code_enabled", enabled).apply()
+        getPrefs(context).edit().putBoolean(KEY_SMS_CODE_ENABLED, enabled).apply()
     }
     /** 验证码发到已配对的电脑、手机、平板（默认关）。 */
-    fun isSmsCodeSyncEnabled(context: Context): Boolean = getPrefs(context).getBoolean("sms_code_sync_enabled", false)
+    fun isSmsCodeSyncEnabled(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_SMS_CODE_SYNC_ENABLED, context)
     fun setSmsCodeSyncEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean("sms_code_sync_enabled", enabled).apply()
+        getPrefs(context).edit().putBoolean(KEY_SMS_CODE_SYNC_ENABLED, enabled).apply()
     }
     private const val PREFS_NAME = "kime_settings"
+
+    // ── 布尔默认值集中声明（由 SettingCatalog 与各处读取共用；不在读取处写死 true/false） ──
+    const val KEY_SMS_CODE_ENABLED = "sms_code_enabled"
+    const val KEY_SMS_CODE_SYNC_ENABLED = "sms_code_sync_enabled"
+    const val DEFAULT_SMS_CODE_ENABLED = false
+    const val DEFAULT_SMS_CODE_SYNC_ENABLED = false
+    const val DEFAULT_AUTO_NUMBER_KEYBOARD = true
+    const val DEFAULT_T9_SPLIT_NUMBERS_RIGHT = false
+    const val DEFAULT_INCOGNITO_SKIP_CONFIRM = false
+    const val DEFAULT_LOCK_WORD_ORDER = false
+    const val DEFAULT_CLIPBOARD_SENSITIVE_CAPTURE = false
+    const val DEFAULT_SHOW_CORRECTION_MARKS = false
+    const val DEFAULT_RADICAL_READING = true
+    const val DEFAULT_SHOW_CANDIDATE_CANCEL_BUTTON = true
+    const val DEFAULT_CANDIDATE_CLOSE_CLEARS_CANDIDATES = false
+    const val DEFAULT_ASSOCIATION_CANCEL_CROSS = false
+    const val DEFAULT_EMPHASIZE_SELECTED_CANDIDATE = true
+    const val DEFAULT_HAPTIC_ON_KEYUP = false
+    const val DEFAULT_PERSONAL_ASSOCIATION_LEARNING = true
+    const val DEFAULT_CANDIDATE_LEFT_CONTEXT = true
+    const val DEFAULT_CANDIDATE_SELECTION_BIAS = true
+    const val DEFAULT_STT_ENABLED = true
+    const val DEFAULT_TRANSCRIBE_CLOUD_REFINE = false
+    const val DEFAULT_STT_ONLINE_CORRECTION = false
+    const val DEFAULT_STT_AUTO_PUNCTUATION = false
+    const val DEFAULT_STT_PUNCTUATION_COMMA = true
+    const val DEFAULT_STT_PUNCTUATION_PERIOD = true
+    const val DEFAULT_STT_PUNCTUATION_QUESTION = true
+    const val DEFAULT_STT_PUNCTUATION_TRAILING = true
+    const val DEFAULT_STT_PAUSE_SPACE = true
+    const val DEFAULT_STT_ARABIC_NUMBERS = false
+    const val DEFAULT_STT_CORRECTIONS = false
+    const val DEFAULT_STT_BLUETOOTH_MIC = false
+    const val DEFAULT_STT_PILL_RESUME = false
+    const val DEFAULT_STT_PILL_RESUME_UNLIMITED = false
+    const val DEFAULT_STT_REMOTE_TYPING = false
+    const val DEFAULT_EDGE_TO_EDGE_KEYBOARD = true
+    const val DEFAULT_INLINE_QUICK_ACTION_EDITING = true
+    const val DEFAULT_FLOATING_GEOMETRY_LOCKED = false
+    const val DEFAULT_CLIPBOARD_SYNC_ENABLED = false
+    const val DEFAULT_CLIPBOARD_SYNC_KEEP_PULLING = false
+    const val DEFAULT_JAPANESE_HW_VISUAL_ASSIST = true
+    const val DEFAULT_JAPANESE_HW_KEEP_INK = false
+    const val DEFAULT_JAPANESE_HW_READINGS = true
+    const val DEFAULT_JAPANESE_CANDIDATE_READINGS = true
+    const val DEFAULT_CANDIDATE_CLOSE_ON_RIGHT = false
+    const val DEFAULT_CANDIDATE_RIGHT_HIDES = false
+    const val DEFAULT_SMART_PREDICTION_ENABLED = true
+    const val DEFAULT_STT_USE_LOCAL = true
+    private const val DEFAULT_INCOGNITO = false
+    private const val DEFAULT_INLINE_PREEDIT_PREVIEW = false
+    private const val DEFAULT_SHOW_CANDIDATE_COMMENTS = true
+    private const val DEFAULT_CURRENT_SCHEMA_DUAL = false
+    private const val DEFAULT_VERBOSE_LOGGING = false
+    private const val DEFAULT_LAUNCH_AD_EGG = false
+    private const val DEFAULT_TRANSCRIBE_ACTIVE = false
+    private const val DEFAULT_DIRECT_COMPLETION = true
+    private const val LEGACY_KEY_ENGLISH_COMPLETION = "english_completion_enabled"
+    private const val DEFAULT_ENGLISH_COMPLETION_LEGACY = true
+    private const val DEFAULT_CLEAR_SWIPE_SKIPS_ASSOCIATION = false
+    private const val DEFAULT_STT_KEEP_ENGINE_ALIVE = false
+    private const val DEFAULT_STT_DEBUG_RECORD = false
+    private const val DEFAULT_STT_WHOLE_SENTENCE = true
+    private const val DEFAULT_STT_PILL_RESUME_PERSISTED_ARMED = false
+    private const val DEFAULT_STT_MUSIC_MUTED_BY_VOICE = false
+    /** 内部一次性迁移/流程标记的默认未触发值（不是用户设置项默认值）。 */
+    private const val DEFAULT_INTERNAL_FLAG_UNSET = false
+    private const val DEFAULT_SCHEMA_IMPORT_WARNING_DISMISSED = false
+    private const val DEFAULT_FLOATING_MODE = false
+    private const val DEFAULT_ONE_HANDED_SAVED_FLAG = false
     const val KEY_ROUNDED_KEYBOARD_BOTTOM = "rounded_keyboard_bottom"
     const val DEFAULT_ROUNDED_KEYBOARD_BOTTOM = false
     fun roundedKeyboardBottom(context: Context): Boolean =
@@ -61,10 +131,10 @@ object SettingsPreferences {
         getPrefs(context).edit().putString(KEY_GLASS_LIQUID_STRENGTH, id).apply()
     }
     const val KEY_PUNCTUATION_FULL_WIDTH = "punctuation_full_width"
-    /** 未显式选择时中文默认全角（调用方传默认 true 与之一致）。 */
+    /** 未显式选择时中文默认全角，默认值统一在 SettingCatalog 声明。 */
     const val DEFAULT_PUNCTUATION_FULL_WIDTH = true
-    fun punctuationFullWidth(context: Context, default: Boolean): Boolean =
-        getPrefs(context).getBoolean(KEY_PUNCTUATION_FULL_WIDTH, default)
+    fun punctuationFullWidth(context: Context): Boolean =
+        SettingCatalog.resolveBoolean(KEY_PUNCTUATION_FULL_WIDTH, context)
     fun setPunctuationFullWidth(context: Context, full: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_PUNCTUATION_FULL_WIDTH, full).apply()
     }
@@ -219,11 +289,11 @@ object SettingsPreferences {
     /** 按键浮标默认开（用户 11-09，别家和 Xime 都有）；换键名让 09-24 默认关时存下的值作废一次。 */
     const val KEY_SHOW_PRESS_BUBBLE = "show_press_bubble_v2"
 
-    private const val KEY_AUTO_NUMBER_KEYBOARD = "auto_number_keyboard_for_number_fields"
+    internal const val KEY_AUTO_NUMBER_KEYBOARD = "auto_number_keyboard_for_number_fields"
 
     /** 进入纯数字输入框（号码/验证码等）时自动弹出数字键盘，默认开启。 */
     fun isAutoNumberKeyboardEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_AUTO_NUMBER_KEYBOARD, true)
+        return SettingCatalog.resolveBoolean(KEY_AUTO_NUMBER_KEYBOARD, context)
     }
 
     fun setAutoNumberKeyboardEnabled(context: Context, enabled: Boolean) {
@@ -282,7 +352,7 @@ object SettingsPreferences {
      * 开分体时九键拆成两半：默认左半数字、右半九宫格字母（他 12-04 选）；中缝的对调按钮点一下换边并记住。
      * true = 数字在右边。只影响分体九键，不进设置页。
      */
-    fun isT9SplitNumbersRight(context: Context): Boolean = getPrefs(context).getBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, false)
+    fun isT9SplitNumbersRight(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, context)
 
     fun setT9SplitNumbersRight(context: Context, right: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_T9_SPLIT_NUMBERS_RIGHT, right).apply()
@@ -422,7 +492,7 @@ object SettingsPreferences {
      */
     private fun placeRadicalLookupOnce(context: Context, toolbar: List<String>): List<String>? {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean(KEY_RADICAL_LOOKUP_PLACED, false)) return null
+        if (prefs.getBoolean(KEY_RADICAL_LOOKUP_PLACED, DEFAULT_INTERNAL_FLAG_UNSET)) return null
         val id = com.kingzcheung.xime.keyboard.ToolbarButton.RADICAL_LOOKUP.id
         val editor = prefs.edit().putBoolean(KEY_RADICAL_LOOKUP_PLACED, true)
         if (id in toolbar) {
@@ -490,11 +560,11 @@ object SettingsPreferences {
      */
     private fun restoreBottomRowButtonsIntoMenuOnce(context: Context, toolbar: List<String>) {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean(KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED, false)) return
+        if (prefs.getBoolean(KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED, DEFAULT_INTERNAL_FLAG_UNSET)) return
         val editor = prefs.edit().putBoolean(KEY_QUICK_ACTIONS_BOTTOM_ROW_REMOVED, true)
         val bottom = prefs.getString(KEY_LEGACY_BOTTOM_ROW_BUTTONS, null).orEmpty().split(",")
             .filter { it.isNotEmpty() && !com.kingzcheung.xime.keyboard.ToolbarBlanks.isBlank(it) }
-        if (prefs.getBoolean(KEY_LEGACY_BOTTOM_ROW_ENABLED, false) || bottom.isNotEmpty()) {
+        if (prefs.getBoolean(KEY_LEGACY_BOTTOM_ROW_ENABLED, DEFAULT_INTERNAL_FLAG_UNSET) || bottom.isNotEmpty()) {
             val raw = prefs.getString(KEY_MENU_BUTTONS, null)
             val menu = raw?.split(",")?.filter { it.isNotEmpty() }
                 ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)
@@ -515,7 +585,7 @@ object SettingsPreferences {
      */
     private fun restoreFullShapeMenuItemOnce(context: Context, toolbar: List<String>) {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean(KEY_FULL_SHAPE_MENU_RESTORED, false)) return
+        if (prefs.getBoolean(KEY_FULL_SHAPE_MENU_RESTORED, DEFAULT_INTERNAL_FLAG_UNSET)) return
         val id = com.kingzcheung.xime.keyboard.ToolbarButton.FULL_SHAPE.id
         val raw = prefs.getString(KEY_MENU_BUTTONS, null)
         val editor = prefs.edit().putBoolean(KEY_FULL_SHAPE_MENU_RESTORED, true)
@@ -537,7 +607,7 @@ object SettingsPreferences {
      */
     private fun insertMenuItemOnce(context: Context, toolbar: List<String>, id: String, flagKey: String, after: String? = null) {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean(flagKey, false)) return
+        if (prefs.getBoolean(flagKey, DEFAULT_INTERNAL_FLAG_UNSET)) return
         val raw = prefs.getString(KEY_MENU_BUTTONS, null)
         val editor = prefs.edit().putBoolean(flagKey, true)
         if (raw != null && id !in toolbar) {
@@ -615,7 +685,7 @@ object SettingsPreferences {
 
     /** 开无痕的确认卡上勾过「下次不再提示」：点无痕直接开，不再弹卡。 */
     fun shouldSkipIncognitoConfirm(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_INCOGNITO_SKIP_CONFIRM, false)
+        SettingCatalog.resolveBoolean(KEY_INCOGNITO_SKIP_CONFIRM, context)
 
     fun setSkipIncognitoConfirm(context: Context, skip: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_INCOGNITO_SKIP_CONFIRM, skip).apply()
@@ -632,7 +702,7 @@ object SettingsPreferences {
     }
 
     /** 用户手动开启的无痕：不学新词、不调词频、不记剪贴板与联想；敏感输入框另行自动生效。 */
-    fun isIncognito(context: Context): Boolean = getPrefs(context).getBoolean(KEY_INCOGNITO, false)
+    fun isIncognito(context: Context): Boolean = getPrefs(context).getBoolean(KEY_INCOGNITO, DEFAULT_INCOGNITO)
 
     fun setIncognito(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_INCOGNITO, enabled).apply()
@@ -644,7 +714,7 @@ object SettingsPreferences {
      */
     const val KEY_LOCK_WORD_ORDER = "lock_word_order"
 
-    fun isLockWordOrder(context: Context): Boolean = getPrefs(context).getBoolean(KEY_LOCK_WORD_ORDER, false)
+    fun isLockWordOrder(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_LOCK_WORD_ORDER, context)
 
     fun setLockWordOrder(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_LOCK_WORD_ORDER, enabled).apply()
@@ -654,10 +724,10 @@ object SettingsPreferences {
      * 「记录密码等敏感内容」(#95)，默认关：密码管理器复制的、在密码框里复制的内容记进剪贴板历史，
      * 显示成圆点、1 小时后删除、不同步不导出。无痕开着时照样不记。
      */
-    private const val KEY_CLIPBOARD_SENSITIVE_CAPTURE = "clipboard_sensitive_capture"
+    internal const val KEY_CLIPBOARD_SENSITIVE_CAPTURE = "clipboard_sensitive_capture"
 
     fun isClipboardSensitiveCaptureEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CLIPBOARD_SENSITIVE_CAPTURE, false)
+        SettingCatalog.resolveBoolean(KEY_CLIPBOARD_SENSITIVE_CAPTURE, context)
 
     fun setClipboardSensitiveCaptureEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CLIPBOARD_SENSITIVE_CAPTURE, enabled).apply()
@@ -761,7 +831,7 @@ object SettingsPreferences {
     fun preeditStyle(context: Context): String {
         val prefs = getPrefs(context)
         return resolvePreeditStyle(prefs.getString(KEY_PREEDIT_STYLE, null),
-            if (prefs.contains(KEY_INLINE_PREEDIT_PREVIEW)) prefs.getBoolean(KEY_INLINE_PREEDIT_PREVIEW, false) else null)
+            if (prefs.contains(KEY_INLINE_PREEDIT_PREVIEW)) prefs.getBoolean(KEY_INLINE_PREEDIT_PREVIEW, DEFAULT_INLINE_PREEDIT_PREVIEW) else null)
     }
     fun setPreeditStyle(context: Context, style: String) {
         if (style in PREEDIT_STYLES) getPrefs(context).edit().putString(KEY_PREEDIT_STYLE, style).apply()
@@ -805,7 +875,7 @@ object SettingsPreferences {
      * 候选旁的纠错读音默认不显示（用户 11-19：「纠错也别显示了他屏幕就这么窄」）；纠错照常，拼音在候选上方一行时读音照样在那一行。
      * 只改没存过时的默认，亲手开过或关过的照旧。11-19 拼音默认改回气泡时（e8e3dc48）把它一起改回了显示，那句只说拼音。
      */
-    fun showCorrectionMarks(context: Context): Boolean = getPrefs(context).getBoolean(KEY_SHOW_CORRECTION_MARKS, false)
+    fun showCorrectionMarks(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_SHOW_CORRECTION_MARKS, context)
 
     fun setShowCorrectionMarks(context: Context, show: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_SHOW_CORRECTION_MARKS, show).apply()
@@ -841,7 +911,7 @@ object SettingsPreferences {
         CandidateCommentMode.entries.firstOrNull { it.name == stored }?.let { return it }
         // Existing explicit ON means ON, never silently reinterpret it as AUTO.
         return if (prefs.contains(KEY_SHOW_CANDIDATE_COMMENTS)) {
-            if (prefs.getBoolean(KEY_SHOW_CANDIDATE_COMMENTS, true)) CandidateCommentMode.SHOW else CandidateCommentMode.HIDE
+            if (prefs.getBoolean(KEY_SHOW_CANDIDATE_COMMENTS, DEFAULT_SHOW_CANDIDATE_COMMENTS)) CandidateCommentMode.SHOW else CandidateCommentMode.HIDE
         } else CandidateCommentMode.AUTO
     }
 
@@ -876,7 +946,7 @@ object SettingsPreferences {
     const val KEY_RADICAL_READING_PLACE = "radical_reading_place"
 
     /** 拆字时显示读音；没存过默认开。 */
-    fun radicalReading(context: Context): Boolean = getPrefs(context).getBoolean(KEY_RADICAL_READING, true)
+    fun radicalReading(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_RADICAL_READING, context)
 
     fun setRadicalReading(context: Context, value: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_RADICAL_READING, value).apply()
@@ -894,7 +964,7 @@ object SettingsPreferences {
 
     /** 默认打开（用户 10-31）：打字时候选栏最左边有「<」一键取消编码。手动关过的仍按存下的值。 */
     fun shouldShowCandidateCancelButton(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SHOW_CANDIDATE_CANCEL_BUTTON, true)
+        return SettingCatalog.resolveBoolean(KEY_SHOW_CANDIDATE_CANCEL_BUTTON, context)
     }
 
     fun setShowCandidateCancelButton(context: Context, show: Boolean) {
@@ -942,7 +1012,7 @@ object SettingsPreferences {
      * 上屏后同一个位置点两下就收起；左边不放按钮。默认关（左边「<」，右边永远收起键盘，同 1.15.104）。
      */
     fun isCandidateCloseOnRight(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false)
+        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, DEFAULT_CANDIDATE_CLOSE_ON_RIGHT)
 
     fun setCandidateCloseOnRight(context: Context, right: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, right).apply()
@@ -955,7 +1025,7 @@ object SettingsPreferences {
      * 与左右滑展开（[isCandidateSwipeExpand]）彻底独立，默认关 = 默认布局。
      */
     fun isCandidateClassicLayout(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false)
+        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, DEFAULT_CANDIDATE_CLOSE_ON_RIGHT)
 
     fun setCandidateClassicLayout(context: Context, classic: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, classic).apply()
@@ -967,7 +1037,7 @@ object SettingsPreferences {
      * 和上游「关闭键放右边」一致。只对「经典」有用。默认关 = 升级过来的人行为不变。
      */
     fun isClassicCloseClearsCandidates(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES, false)
+        SettingCatalog.resolveBoolean(KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES, context)
 
     fun setClassicCloseClearsCandidates(context: Context, clears: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CANDIDATE_CLOSE_CLEARS_CANDIDATES, clears).apply()
@@ -983,10 +1053,10 @@ object SettingsPreferences {
     /** 候选栏三种用法，见 [CandidateRightKey]。 */
     fun candidateRightKey(context: Context): CandidateRightKey {
         val prefs = getPrefs(context)
-        if (!prefs.getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, false)) return CandidateRightKey.EXPAND
+        if (!prefs.getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, DEFAULT_CANDIDATE_SWIPE_EXPAND)) return CandidateRightKey.EXPAND
         return when {
-            prefs.getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, false) -> CandidateRightKey.CLOSE
-            prefs.getBoolean(KEY_CANDIDATE_RIGHT_HIDES, false) -> CandidateRightKey.HIDE
+            prefs.getBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, DEFAULT_CANDIDATE_CLOSE_ON_RIGHT) -> CandidateRightKey.CLOSE
+            prefs.getBoolean(KEY_CANDIDATE_RIGHT_HIDES, DEFAULT_CANDIDATE_RIGHT_HIDES) -> CandidateRightKey.HIDE
             else -> CandidateRightKey.EXPAND
         }
     }
@@ -997,7 +1067,7 @@ object SettingsPreferences {
      */
     fun setCandidateRightKey(context: Context, mode: CandidateRightKey) {
         val prefs = getPrefs(context)
-        val swipe = prefs.getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, false)
+        val swipe = prefs.getBoolean(KEY_CANDIDATE_SWIPE_EXPAND, DEFAULT_CANDIDATE_SWIPE_EXPAND)
         val leavingDefault = candidateRightKey(context) == CandidateRightKey.EXPAND
         val edit = prefs.edit()
             .putBoolean(KEY_CANDIDATE_CLOSE_ON_RIGHT, mode == CandidateRightKey.CLOSE)
@@ -1017,7 +1087,7 @@ object SettingsPreferences {
      * 打开后联想时换成 ⊗。只在取消按钮开着时有用，动作不变。
      */
     fun isAssociationCancelCross(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_ASSOCIATION_CANCEL_CROSS, false)
+        SettingCatalog.resolveBoolean(KEY_ASSOCIATION_CANCEL_CROSS, context)
 
     fun setAssociationCancelCross(context: Context, cross: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ASSOCIATION_CANCEL_CROSS, cross).apply()
@@ -1031,7 +1101,7 @@ object SettingsPreferences {
         SettingCatalog.resolveBoolean(KEY_WIDE_CANDIDATE_SPACING, context)
 
     fun emphasizeSelectedCandidate(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, true)
+        SettingCatalog.resolveBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, context)
 
     fun setEmphasizeSelectedCandidate(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_EMPHASIZE_SELECTED_CANDIDATE, enabled).apply()
@@ -1116,7 +1186,7 @@ object SettingsPreferences {
     fun getCurrentSchema(context: Context): String {
         val prefs = getPrefs(context)
         // 双写标记已置：本地值是新版本写入的最新方案，进程重建后 rime 未初始化也能恢复
-        if (prefs.getBoolean(KEY_CURRENT_SCHEMA_DUAL, false)) {
+        if (prefs.getBoolean(KEY_CURRENT_SCHEMA_DUAL, DEFAULT_CURRENT_SCHEMA_DUAL)) {
             val local = prefs.getString(KEY_CURRENT_SCHEMA, null)
             if (!local.isNullOrBlank()) return local
         }
@@ -1160,7 +1230,7 @@ object SettingsPreferences {
     }
     
     fun isDeploymentDone(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_DEPLOYMENT_DONE, false)
+        return getPrefs(context).getBoolean(KEY_DEPLOYMENT_DONE, DEFAULT_INTERNAL_FLAG_UNSET)
     }
 
     fun setDeploymentDone(context: Context, done: Boolean) {
@@ -1173,7 +1243,7 @@ object SettingsPreferences {
      * 移除内置方案是有效选择，getEnabledSchemas 不得再强行补回。
      */
     fun isBuiltinSchemasMerged(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_BUILTIN_SCHEMAS_MERGED, false)
+        return getPrefs(context).getBoolean(KEY_BUILTIN_SCHEMAS_MERGED, DEFAULT_INTERNAL_FLAG_UNSET)
     }
 
     fun setBuiltinSchemasMerged(context: Context, merged: Boolean) {
@@ -1192,7 +1262,7 @@ object SettingsPreferences {
 
     /** 调试 verbose 日志总开关（仅 Debug 构建生效，Release 恒关闭）。 */
     fun isVerboseLoggingEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_VERBOSE_LOGGING, false)
+        return getPrefs(context).getBoolean(KEY_VERBOSE_LOGGING, DEFAULT_VERBOSE_LOGGING)
     }
 
     fun setVerboseLoggingEnabled(context: Context, enabled: Boolean) {
@@ -1201,7 +1271,7 @@ object SettingsPreferences {
 
     /** 启动广告彩蛋（「关于 CyIME」）：开着时每次打开设置先放一页假广告。默认关。 */
     fun isLaunchAdEggEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_LAUNCH_AD_EGG, false)
+        return getPrefs(context).getBoolean(KEY_LAUNCH_AD_EGG, DEFAULT_LAUNCH_AD_EGG)
     }
 
     fun setLaunchAdEggEnabled(context: Context, enabled: Boolean) {
@@ -1209,7 +1279,7 @@ object SettingsPreferences {
     }
 
     fun isSetupCompleted(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SETUP_COMPLETED, false)
+        return getPrefs(context).getBoolean(KEY_SETUP_COMPLETED, DEFAULT_INTERNAL_FLAG_UNSET)
     }
 
     fun setSetupCompleted(context: Context, completed: Boolean) {
@@ -1276,7 +1346,7 @@ object SettingsPreferences {
             return
         }
         val soundRecorded = prefs.contains(KEY_SOUND_BEFORE_MUTE)
-        val soundBefore = prefs.getBoolean(KEY_SOUND_BEFORE_MUTE, true)
+        val soundBefore = prefs.getBoolean(KEY_SOUND_BEFORE_MUTE, DEFAULT_SOUND_ENABLED)
         val vibrationBefore = prefs.contains(KEY_HAPTIC_MODE_BEFORE_MUTE)
         prefs.edit().remove(KEY_SOUND_BEFORE_MUTE).apply()
         // 没有记录，或者记录里两样都关着：同以前，两样都打开。
@@ -1288,7 +1358,7 @@ object SettingsPreferences {
     
 
     private const val KEY_HAPTIC_MODE = "haptic_mode"
-    private const val KEY_HAPTIC_ON_KEYUP = "haptic_on_keyup"
+    internal const val KEY_HAPTIC_ON_KEYUP = "haptic_on_keyup"
     private const val KEY_VIBRATION_PRESS_DURATION = "vibration_press_duration"
     private const val KEY_VIBRATION_LONG_PRESS_DURATION = "vibration_long_press_duration"
     private const val KEY_VIBRATION_PRESS_AMPLITUDE = "vibration_press_amplitude"
@@ -1305,7 +1375,7 @@ object SettingsPreferences {
     }
 
     fun isHapticOnKeyUp(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_HAPTIC_ON_KEYUP, false)
+        return SettingCatalog.resolveBoolean(KEY_HAPTIC_ON_KEYUP, context)
     }
 
     fun setHapticOnKeyUp(context: Context, enabled: Boolean) {
@@ -1370,7 +1440,7 @@ object SettingsPreferences {
      */
     fun applyForkThemeDefaults(context: Context) {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean("cyime_soft_blue_v1", false)) return
+        if (prefs.getBoolean("cyime_soft_blue_v1", DEFAULT_INTERNAL_FLAG_UNSET)) return
         val theme = prefs.getString(KEY_KEYBOARD_THEME, null)
         prefs.edit().apply {
             if (theme.isNullOrBlank()) putString(KEY_KEYBOARD_THEME, defaultKeyboardTheme)
@@ -1432,7 +1502,7 @@ object SettingsPreferences {
     }
 
     fun isTranscribeActive(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_TRANSCRIBE_ACTIVE, false)
+        getPrefs(context).getBoolean(KEY_TRANSCRIBE_ACTIVE, DEFAULT_TRANSCRIBE_ACTIVE)
 
     fun setTranscribeActive(context: Context, active: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_TRANSCRIBE_ACTIVE, active).apply()
@@ -1453,8 +1523,8 @@ object SettingsPreferences {
     
     fun isSmartPredictionEnabled(context: Context): Boolean {
         val prefs = getPrefs(context)
-        return if (prefs.contains(KEY_CHINESE_PREDICTION)) prefs.getBoolean(KEY_CHINESE_PREDICTION, true)
-        else prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, true)
+        return if (prefs.contains(KEY_CHINESE_PREDICTION)) prefs.getBoolean(KEY_CHINESE_PREDICTION, DEFAULT_SMART_PREDICTION_ENABLED)
+        else prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, DEFAULT_SMART_PREDICTION_ENABLED)
     }
     
     fun setSmartPredictionEnabled(context: Context, enabled: Boolean) {
@@ -1467,7 +1537,7 @@ object SettingsPreferences {
      * 联想照出，只是不再学。
      */
     fun isPersonalAssociationLearningEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, true)
+        return SettingCatalog.resolveBoolean(KEY_PERSONAL_ASSOCIATION_LEARNING, context)
     }
 
     fun setPersonalAssociationLearningEnabled(context: Context, enabled: Boolean) {
@@ -1476,10 +1546,10 @@ object SettingsPreferences {
 
     fun isDirectWordCompletionEnabled(context: Context): Boolean {
         val prefs = getPrefs(context)
-        if (prefs.contains(KEY_DIRECT_COMPLETION)) return prefs.getBoolean(KEY_DIRECT_COMPLETION, true)
+        if (prefs.contains(KEY_DIRECT_COMPLETION)) return prefs.getBoolean(KEY_DIRECT_COMPLETION, DEFAULT_DIRECT_COMPLETION)
         // The old master switch, and the optional #712 preference in builds which had it.
-        return prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, true) &&
-            prefs.getBoolean("english_completion_enabled", true)
+        return prefs.getBoolean(KEY_SMART_PREDICTION_ENABLED, DEFAULT_SMART_PREDICTION_ENABLED) &&
+            prefs.getBoolean(LEGACY_KEY_ENGLISH_COMPLETION, DEFAULT_ENGLISH_COMPLETION_LEGACY)
     }
 
     fun setDirectWordCompletionEnabled(context: Context, enabled: Boolean) {
@@ -1492,7 +1562,7 @@ object SettingsPreferences {
      * 关掉后引擎只管当前这段输入（选项 `_cyime_left_context_off` 一路传到打分）。
      */
     fun isCandidateLeftContextEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_CANDIDATE_LEFT_CONTEXT, true)
+        return SettingCatalog.resolveBoolean(KEY_CANDIDATE_LEFT_CONTEXT, context)
     }
 
     fun setCandidateLeftContextEnabled(context: Context, enabled: Boolean) {
@@ -1504,7 +1574,7 @@ object SettingsPreferences {
      * 关掉只是停用：写入端不再记新的，引擎也不再读；已经学到的搭配留在文件里，重新打开继续生效。
      */
     fun isCandidateSelectionBiasEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_CANDIDATE_SELECTION_BIAS, true)
+        return SettingCatalog.resolveBoolean(KEY_CANDIDATE_SELECTION_BIAS, context)
     }
 
     fun setCandidateSelectionBiasEnabled(context: Context, enabled: Boolean) {
@@ -1548,7 +1618,7 @@ object SettingsPreferences {
             return prefs.getBoolean(KEY_DELETE_SKIPS_ASSOCIATION, DEFAULT_DELETE_SKIPS_ASSOCIATION)
         }
         if (prefs.contains(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION)) {
-            return prefs.getBoolean(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION, false)
+            return prefs.getBoolean(KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION, DEFAULT_CLEAR_SWIPE_SKIPS_ASSOCIATION)
         }
         return DEFAULT_DELETE_SKIPS_ASSOCIATION
     }
@@ -1578,7 +1648,7 @@ object SettingsPreferences {
     }
     
     fun isSttEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_ENABLED, true)
+        return SettingCatalog.resolveBoolean(KEY_STT_ENABLED, context)
     }
     
     fun setSttEnabled(context: Context, enabled: Boolean) {
@@ -1609,7 +1679,7 @@ object SettingsPreferences {
      */
     fun migrateSttUseLocalOnce(context: Context) {
         val prefs = getPrefs(context)
-        if (prefs.getBoolean("stt_use_local_reset_v1", false)) return
+        if (prefs.getBoolean("stt_use_local_reset_v1", DEFAULT_INTERNAL_FLAG_UNSET)) return
         prefs.edit().putBoolean(KEY_STT_USE_LOCAL, true).putBoolean("stt_use_local_reset_v1", true).apply()
     }
 
@@ -1637,7 +1707,7 @@ object SettingsPreferences {
 
     /** 云端初稿再用本机精修：云端识别完再调用本机 Qwen3-ASR 0.6B 精修一遍。默认关闭。 */
     fun isTranscribeCloudRefine(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_TRANSCRIBE_CLOUD_REFINE, false)
+        SettingCatalog.resolveBoolean(KEY_TRANSCRIBE_CLOUD_REFINE, context)
 
     fun setTranscribeCloudRefine(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_TRANSCRIBE_CLOUD_REFINE, enabled).apply()
@@ -1645,7 +1715,7 @@ object SettingsPreferences {
 
     /** 混合语音（#919）：本地识别定稿后是否调用在线模型做受限文本校正。默认关闭。 */
     fun isSttOnlineCorrection(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_STT_ONLINE_CORRECTION, false)
+        SettingCatalog.resolveBoolean(KEY_STT_ONLINE_CORRECTION, context)
 
     fun setSttOnlineCorrection(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_ONLINE_CORRECTION, enabled).apply()
@@ -1689,13 +1759,13 @@ object SettingsPreferences {
      */
     fun getSttRefinerIdleMinutes(context: Context): Int {
         val prefs = getPrefs(context)
-        return prefs.getInt(KEY_STT_REFINER_IDLE_MINUTES, if (prefs.getBoolean(KEY_STT_KEEP_ENGINE_ALIVE, false)) 0 else 1)
+        return prefs.getInt(KEY_STT_REFINER_IDLE_MINUTES, if (prefs.getBoolean(KEY_STT_KEEP_ENGINE_ALIVE, DEFAULT_STT_KEEP_ENGINE_ALIVE)) 0 else 1)
     }
 
     /** 空闲这么多分钟后释放全部语音模型（0 = 常驻）。 */
     fun getSttEngineIdleMinutes(context: Context): Int {
         val prefs = getPrefs(context)
-        return prefs.getInt(KEY_STT_ENGINE_IDLE_MINUTES, if (prefs.getBoolean(KEY_STT_KEEP_ENGINE_ALIVE, false)) 0 else 1)
+        return prefs.getInt(KEY_STT_ENGINE_IDLE_MINUTES, if (prefs.getBoolean(KEY_STT_KEEP_ENGINE_ALIVE, DEFAULT_STT_KEEP_ENGINE_ALIVE)) 0 else 1)
     }
 
     fun setSttIdleLadder(context: Context, refinerMinutes: Int, engineMinutes: Int) {
@@ -1708,7 +1778,7 @@ object SettingsPreferences {
     fun isSttDebugRecord(context: Context): Boolean {
         // 开发者工具：公开包即使以前打开过也不再录。
         if (!com.kingzcheung.xime.BuildConfig.DEV_TOOLS && !com.kingzcheung.xime.BuildConfig.DEBUG) return false
-        return getPrefs(context).getBoolean(KEY_STT_DEBUG_RECORD, false)
+        return getPrefs(context).getBoolean(KEY_STT_DEBUG_RECORD, DEFAULT_STT_DEBUG_RECORD)
     }
 
     fun setSttDebugRecord(context: Context, enabled: Boolean) {
@@ -1722,13 +1792,13 @@ object SettingsPreferences {
     /** 整句定稿：调度器把 X-ASR 排为最后一步时必须开（X-ASR 只在这条路上用）；否则照旧（默认开，带模型标点）。 */
     fun isSttWholeSentence(context: Context): Boolean {
         // 先看开关：说话中每出一次预览都会问到这里，查调度表要逐个看模型文件在不在，只在关掉时才查。
-        if (getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, true)) return true
+        if (getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, DEFAULT_STT_WHOLE_SENTENCE)) return true
         return getSttWholeFinalizer(context) == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
     }
 
     /** 同上，定稿模型已经查过时用它（[getSttWholeFinalizer] 要查调度表、看模型文件，一次开始说话只查一遍）。 */
     fun isSttWholeSentence(context: Context, finalizer: String): Boolean =
-        getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, true) || finalizer == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
+        getPrefs(context).getBoolean(KEY_STT_WHOLE_SENTENCE, DEFAULT_STT_WHOLE_SENTENCE) || finalizer == com.kingzcheung.xime.speech.SpeechModelCatalog.XASR
 
     fun setSttWholeSentence(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_WHOLE_SENTENCE, enabled).apply()
@@ -1746,7 +1816,7 @@ object SettingsPreferences {
      * 1.15.0–1.15.21 把标点绑在整句定稿上、又默认开，用户没法只去掉标点（2026-10-31 用户：「不要改我的习惯」）。
      */
     fun isSttAutoPunctuation(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_AUTO_PUNCTUATION, false)
+        return SettingCatalog.resolveBoolean(KEY_STT_AUTO_PUNCTUATION, context)
     }
 
     fun setSttAutoPunctuation(context: Context, enabled: Boolean) {
@@ -1754,17 +1824,17 @@ object SettingsPreferences {
     }
 
     /** 自动加标点开着时逐项选留哪些模型标点；默认全留（打开自动加标点就和原来一样带全部标点）。 */
-    fun isSttPunctuationComma(context: Context) = getPrefs(context).getBoolean(KEY_STT_PUNCTUATION_COMMA, true)
+    fun isSttPunctuationComma(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_PUNCTUATION_COMMA, context)
     fun setSttPunctuationComma(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_PUNCTUATION_COMMA, enabled).apply()
-    fun isSttPunctuationPeriod(context: Context) = getPrefs(context).getBoolean(KEY_STT_PUNCTUATION_PERIOD, true)
+    fun isSttPunctuationPeriod(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_PUNCTUATION_PERIOD, context)
     fun setSttPunctuationPeriod(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_PUNCTUATION_PERIOD, enabled).apply()
-    fun isSttPunctuationQuestion(context: Context) = getPrefs(context).getBoolean(KEY_STT_PUNCTUATION_QUESTION, true)
+    fun isSttPunctuationQuestion(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_PUNCTUATION_QUESTION, context)
     fun setSttPunctuationQuestion(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_PUNCTUATION_QUESTION, enabled).apply()
     /** 整段话最后的标点；默认留（2026-10-31 用户反馈：想要中间有标点、末尾不带）。 */
-    fun isSttPunctuationTrailing(context: Context) = getPrefs(context).getBoolean(KEY_STT_PUNCTUATION_TRAILING, true)
+    fun isSttPunctuationTrailing(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_PUNCTUATION_TRAILING, context)
     fun setSttPunctuationTrailing(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_PUNCTUATION_TRAILING, enabled).apply()
 
@@ -1772,7 +1842,7 @@ object SettingsPreferences {
      * 停顿处加空格：说话停顿、或去掉的标点处留一个空格。默认开，和以前一样；关掉后中文里不加空格，英文单词之间照常空格
      * （2026-11-18 用户：不想要任何空格，现在没法设置）。
      */
-    fun isSttPauseSpace(context: Context) = getPrefs(context).getBoolean(KEY_STT_PAUSE_SPACE, true)
+    fun isSttPauseSpace(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_PAUSE_SPACE, context)
     fun setSttPauseSpace(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_PAUSE_SPACE, enabled).apply()
 
@@ -1780,7 +1850,7 @@ object SettingsPreferences {
      * 数字转阿拉伯数字：中文语音结果里读出来的数字写成 325、3.5、50%(VoiceNumbers)。
      * 别人提的需求(2026-11-04)，默认关；只是一次文字扫描，没有可测的性能开销，不登记。
      */
-    fun isSttArabicNumbers(context: Context) = getPrefs(context).getBoolean(KEY_STT_ARABIC_NUMBERS, false)
+    fun isSttArabicNumbers(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_ARABIC_NUMBERS, context)
     fun setSttArabicNumbers(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_ARABIC_NUMBERS, enabled).apply()
 
@@ -1788,7 +1858,7 @@ object SettingsPreferences {
      * 语音纠错：语音结果上屏前把用户列的错词换成正词(VoiceCorrections)。
      * 别人提的需求(2026-11-04)，默认关；只是一次文字扫描，没有可测的性能开销，不登记。词表随设置一起备份。
      */
-    fun isSttCorrections(context: Context) = getPrefs(context).getBoolean(KEY_STT_CORRECTIONS, false)
+    fun isSttCorrections(context: Context) = SettingCatalog.resolveBoolean(KEY_STT_CORRECTIONS, context)
     fun setSttCorrections(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_STT_CORRECTIONS, enabled).apply()
     fun getSttCorrectionsText(context: Context): String = getPrefs(context).getString(KEY_STT_CORRECTIONS_TEXT, "").orEmpty()
@@ -1801,13 +1871,13 @@ object SettingsPreferences {
      */
     /** 「用蓝牙耳机的麦克风」（#309）：默认关，用手机麦克风。 */
     const val KEY_STT_BLUETOOTH_MIC = "stt_bluetooth_mic"
-    fun isSttBluetoothMic(context: Context): Boolean = getPrefs(context).getBoolean(KEY_STT_BLUETOOTH_MIC, false)
+    fun isSttBluetoothMic(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_STT_BLUETOOTH_MIC, context)
     fun setSttBluetoothMic(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_BLUETOOTH_MIC, enabled).apply()
     }
 
     fun isSttPillResume(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME, false)
+        return SettingCatalog.resolveBoolean(KEY_STT_PILL_RESUME, context)
     }
 
     fun setSttPillResume(context: Context, enabled: Boolean) {
@@ -1818,7 +1888,7 @@ object SettingsPreferences {
 
     /** 连续语音不限时长/锁屏/跨应用持续保持（直到手动点停麦）。默认关。 */
     fun isSttPillResumeUnlimited(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_UNLIMITED, false)
+        return SettingCatalog.resolveBoolean(KEY_STT_PILL_RESUME_UNLIMITED, context)
     }
 
     fun setSttPillResumeUnlimited(context: Context, enabled: Boolean) {
@@ -1829,7 +1899,7 @@ object SettingsPreferences {
 
     /** 持久化记录连续语音是否处于待续听状态，防止长时间息屏后系统杀后台重启输入法导致状态丢失。 */
     fun isSttPillResumePersistedArmed(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, false)
+        return getPrefs(context).getBoolean(KEY_STT_PILL_RESUME_PERSISTED_ARMED, DEFAULT_STT_PILL_RESUME_PERSISTED_ARMED)
     }
 
     fun setSttPillResumePersistedArmed(context: Context, armed: Boolean) {
@@ -1841,7 +1911,7 @@ object SettingsPreferences {
      * 手机输入框只做预览不上屏。默认关；见 RemoteTyping。
      */
     fun isSttRemoteTyping(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_STT_REMOTE_TYPING, false)
+        return SettingCatalog.resolveBoolean(KEY_STT_REMOTE_TYPING, context)
     }
 
     fun setSttRemoteTyping(context: Context, enabled: Boolean) {
@@ -1861,7 +1931,7 @@ object SettingsPreferences {
 
     /** VoiceAudioFocus 退回静音媒体音量时记下，进程中途结束也能在下次补回声音。 */
     internal fun isSttMusicMutedByVoice(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_STT_MUSIC_MUTED_BY_VOICE, false)
+        getPrefs(context).getBoolean(KEY_STT_MUSIC_MUTED_BY_VOICE, DEFAULT_STT_MUSIC_MUTED_BY_VOICE)
 
     internal fun setSttMusicMutedByVoice(context: Context, muted: Boolean) {
         // 记“静了”要立刻落盘，进程随后被杀也能补回；清除可以慢一点，残留只会多解一次静音。
@@ -1931,7 +2001,7 @@ object SettingsPreferences {
      */
     fun keyHintsShown(context: Context): Boolean =
         isSwipeUpHintsEnabled(context) || isSwipeDownHintsEnabled(context) ||
-            getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, false)
+            getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_DOUBLE_PINYIN_KEY_HINTS
 
     const val DEFAULT_SWIPE_UP_HINTS_ENABLED = true
     fun isSwipeUpHintsEnabled(context: Context): Boolean {
@@ -2029,7 +2099,7 @@ object SettingsPreferences {
      * 关过的算「留出导航按钮」，见 [keyboardBottomPosition]。贴底算法和调低都不再看它（11-19 盘点）。
      */
     fun edgeToEdgeKeyboard(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, true)
+        SettingCatalog.resolveBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, context)
 
     fun setEdgeToEdgeKeyboard(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, enabled).apply()
@@ -2054,7 +2124,7 @@ object SettingsPreferences {
         prefs.getString(KEY_KEYBOARD_BOTTOM_POSITION, null)?.let { stored ->
             KeyboardBottomPosition.entries.firstOrNull { it.name == stored }?.let { return it }
         }
-        return if (!prefs.getBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, true)) KeyboardBottomPosition.KEEP_BUTTONS
+        return if (!prefs.getBoolean(KEY_EDGE_TO_EDGE_KEYBOARD, DEFAULT_EDGE_TO_EDGE_KEYBOARD)) KeyboardBottomPosition.KEEP_BUTTONS
             else KeyboardBottomPosition.AUTO
     }
 
@@ -2208,7 +2278,7 @@ object SettingsPreferences {
     }
 
     fun isSchemaImportWarningDismissed(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SCHEMA_IMPORT_WARNING_DISMISSED, false)
+        return getPrefs(context).getBoolean(KEY_SCHEMA_IMPORT_WARNING_DISMISSED, DEFAULT_SCHEMA_IMPORT_WARNING_DISMISSED)
     }
 
     fun setSchemaImportWarningDismissed(context: Context, dismissed: Boolean) {
@@ -2223,13 +2293,13 @@ object SettingsPreferences {
      * 开着时菜单面板不显示「排列」卡片，关着时菜单里照旧显示它，排列在「排列」面板里改。
      */
     internal const val KEY_INLINE_QUICK_ACTION_EDITING = "inline_quick_action_editing"
-    fun inlineQuickActionEditing(context: Context): Boolean = getPrefs(context).getBoolean(KEY_INLINE_QUICK_ACTION_EDITING, true)
+    fun inlineQuickActionEditing(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_INLINE_QUICK_ACTION_EDITING, context)
     fun setInlineQuickActionEditing(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_INLINE_QUICK_ACTION_EDITING, enabled).apply()
     }
 
     internal const val KEY_FLOATING_GEOMETRY_LOCKED = "floating_geometry_locked"
-    fun floatingGeometryLocked(context: Context): Boolean = getPrefs(context).getBoolean(KEY_FLOATING_GEOMETRY_LOCKED, false)
+    fun floatingGeometryLocked(context: Context): Boolean = SettingCatalog.resolveBoolean(KEY_FLOATING_GEOMETRY_LOCKED, context)
     fun setFloatingGeometryLocked(context: Context, locked: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_FLOATING_GEOMETRY_LOCKED, locked).apply()
     }
@@ -2264,7 +2334,7 @@ object SettingsPreferences {
             return prefs.getFloat(keyboardOpacityKey(floating, isLandscape), 1f).coerceIn(0.3f, 1f)
         }
         val legacy = prefs.getFloat(keyboardOpacityKey(false, isLandscape), 1f)
-        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, false)
+        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, DEFAULT_FLOATING_MODE)
         val effective = if (floating == floatingStored) legacy else 1f
         return effective.coerceIn(0.3f, 1f)
     }
@@ -2295,7 +2365,7 @@ object SettingsPreferences {
         if (prefs.contains(floatingKey)) return
         val fixedKey = keyboardOpacityKey(false, isLandscape)
         val legacy = prefs.getFloat(fixedKey, 1f)
-        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, false)
+        val floatingStored = prefs.getBoolean(if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE, DEFAULT_FLOATING_MODE)
         prefs.edit()
             .putFloat(floatingKey, if (floatingStored) legacy else 1f)
             .putFloat(fixedKey, if (floatingStored) 1f else legacy)
@@ -2304,7 +2374,7 @@ object SettingsPreferences {
 
     fun isFloatingMode(context: Context, isLandscape: Boolean = false): Boolean {
         val key = if (isLandscape) KEY_FLOATING_MODE_LANDSCAPE else KEY_FLOATING_MODE
-        return getPrefs(context).getBoolean(key, false)
+        return getPrefs(context).getBoolean(key, DEFAULT_FLOATING_MODE)
     }
 
     fun setFloatingMode(context: Context, enabled: Boolean, isLandscape: Boolean = false) {
@@ -2442,14 +2512,14 @@ object SettingsPreferences {
     internal fun getOneHandedReturn(context: Context, landscape: Boolean): com.kingzcheung.xime.ui.keyboard.OneHandedReturn? {
         val prefs = getPrefs(context)
         val key = oneHandedReturnKey(context, landscape)
-        if (prefs.getBoolean("${key}_saved", false)) {
+        if (prefs.getBoolean("${key}_saved", DEFAULT_ONE_HANDED_SAVED_FLAG)) {
             return com.kingzcheung.xime.ui.keyboard.OneHandedReturn(
                 prefs.getInt("${key}_width_dp", 0), prefs.getInt("${key}_offset_x", 0),
-                split = prefs.getBoolean("${key}_split", false), floating = prefs.getBoolean("${key}_floating", false),
+                split = prefs.getBoolean("${key}_split", DEFAULT_ONE_HANDED_SAVED_FLAG), floating = prefs.getBoolean("${key}_floating", false),
             )
         }
         val suffix = if (landscape) "_landscape" else ""
-        if (!prefs.getBoolean("pre_one_handed_saved$suffix", false)) return null
+        if (!prefs.getBoolean("pre_one_handed_saved$suffix", DEFAULT_ONE_HANDED_SAVED_FLAG)) return null
         return com.kingzcheung.xime.ui.keyboard.OneHandedReturn(
             prefs.getInt("pre_one_handed_width_dp$suffix", 0), prefs.getInt("pre_one_handed_offset_x$suffix", 0))
     }
@@ -2527,7 +2597,7 @@ object SettingsPreferences {
     const val KEY_CLIPBOARD_SYNC_PLUGIN_ID = "clipboard_sync_plugin_id"
 
     fun isClipboardSyncEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_CLIPBOARD_SYNC_ENABLED, false)
+        return SettingCatalog.resolveBoolean(KEY_CLIPBOARD_SYNC_ENABLED, context)
     }
 
     fun setClipboardSyncEnabled(context: Context, enabled: Boolean) {
@@ -2555,7 +2625,7 @@ object SettingsPreferences {
     }
 
     fun isClipboardSyncKeepPulling(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_CLIPBOARD_SYNC_KEEP_PULLING, false)
+        SettingCatalog.resolveBoolean(KEY_CLIPBOARD_SYNC_KEEP_PULLING, context)
 
     fun setClipboardSyncKeepPulling(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CLIPBOARD_SYNC_KEEP_PULLING, enabled).apply()
@@ -2591,28 +2661,28 @@ object SettingsPreferences {
     }
 
     fun isJapaneseHandwritingVisualAssistEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, true)
+        SettingCatalog.resolveBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, context)
 
     fun setJapaneseHandwritingVisualAssistEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, enabled).apply()
     }
 
     fun isJapaneseHandwritingKeepInkEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_HW_KEEP_INK, false)
+        SettingCatalog.resolveBoolean(KEY_JAPANESE_HW_KEEP_INK, context)
 
     fun setJapaneseHandwritingKeepInkEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_KEEP_INK, enabled).apply()
     }
 
     fun isJapaneseHandwritingReadingsEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_HW_READINGS, true)
+        SettingCatalog.resolveBoolean(KEY_JAPANESE_HW_READINGS, context)
 
     fun setJapaneseHandwritingReadingsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_READINGS, enabled).apply()
     }
 
     fun isJapaneseCandidateReadingsEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_JAPANESE_CANDIDATE_READINGS, true)
+        SettingCatalog.resolveBoolean(KEY_JAPANESE_CANDIDATE_READINGS, context)
 
     fun setJapaneseCandidateReadingsEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_JAPANESE_CANDIDATE_READINGS, enabled).apply()

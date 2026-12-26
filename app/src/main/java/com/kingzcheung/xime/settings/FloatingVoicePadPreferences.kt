@@ -117,13 +117,23 @@ data class VoicePadSlotSkin(
         get() = bgArgb == null && fgArgb == null && imageFile.isNullOrBlank()
 }
 
+private const val DEFAULT_FV_RELEASE_AUTO_SEND = false
+private const val DEFAULT_FV_HOLD_SWIPE_SEND_CANCEL = false
+private const val DEFAULT_FV_HOLD_SWIPE_REVERSE = false
+private const val DEFAULT_FV_ORB_HIDE_OUTLINE = false
+private const val DEFAULT_FV_ORB_IDLE_DIM = false
+private const val DEFAULT_FV_SWIPE_LEFT_ENABLED = true
+private const val DEFAULT_FV_SWIPE_UP_ENABLED = true
+private const val DEFAULT_FV_SWIPE_DOWN_ENABLED = true
+private const val DEFAULT_FV_SWIPE_RIGHT_ENABLED = true
+
 data class FloatingVoicePadConfig(
     val style: FloatingVoicePadStyle = FloatingVoicePadStyle.BAR,
-    val releaseAutoSend: Boolean = false,
+    val releaseAutoSend: Boolean = DEFAULT_FV_RELEASE_AUTO_SEND,
     /** 按住说话时上滑发送、下滑取消（与 [releaseAutoSend] 互斥）。 */
-    val holdSwipeSendCancel: Boolean = false,
+    val holdSwipeSendCancel: Boolean = DEFAULT_FV_HOLD_SWIPE_SEND_CANCEL,
     /** 反转长按上下滑方向：关闭为上滑发送/下滑取消，开启为下滑发送/上滑取消。 */
-    val holdSwipeReverse: Boolean = false,
+    val holdSwipeReverse: Boolean = DEFAULT_FV_HOLD_SWIPE_REVERSE,
     /** 语音悬浮窗透明度（语音条与单钮球统一继承，0.35..1.0）。 */
     val opacity: Float = DEFAULT_OPACITY,
     /** 语音条卡片宽度（dp）。 */
@@ -154,19 +164,19 @@ data class FloatingVoicePadConfig(
     val orbSkinBgArgb: Int? = null,
     val orbSkinFgArgb: Int? = null,
     /** 单钮语音球不显示外圈轮廓描边。 */
-    val orbHideOutline: Boolean = false,
+    val orbHideOutline: Boolean = DEFAULT_FV_ORB_HIDE_OUTLINE,
     /** 单钮语音球闲置隐藏把手时同步自动半透明（降至 20%），触碰立即恢复。 */
-    val orbIdleDim: Boolean = false,
-    val swipeLeftEnabled: Boolean = true,
+    val orbIdleDim: Boolean = DEFAULT_FV_ORB_IDLE_DIM,
+    val swipeLeftEnabled: Boolean = DEFAULT_FV_SWIPE_LEFT_ENABLED,
     val swipeLeftAction: FloatingVoiceOrbAction = FloatingVoiceOrbAction.DELETE,
     val swipeLeftCustomText: String = "",
-    val swipeUpEnabled: Boolean = true,
+    val swipeUpEnabled: Boolean = DEFAULT_FV_SWIPE_UP_ENABLED,
     val swipeUpAction: FloatingVoiceOrbAction = FloatingVoiceOrbAction.CLEAR_ALL,
     val swipeUpCustomText: String = "",
-    val swipeDownEnabled: Boolean = true,
+    val swipeDownEnabled: Boolean = DEFAULT_FV_SWIPE_DOWN_ENABLED,
     val swipeDownAction: FloatingVoiceOrbAction = FloatingVoiceOrbAction.LOCK_TOUCH,
     val swipeDownCustomText: String = "",
-    val swipeRightEnabled: Boolean = true,
+    val swipeRightEnabled: Boolean = DEFAULT_FV_SWIPE_RIGHT_ENABLED,
     val swipeRightAction: FloatingVoiceOrbAction = FloatingVoiceOrbAction.EXPAND_BAR,
     val swipeRightCustomText: String = "",
     /** 语音条右侧发送/换行键的点按与上下滑自定义动作与文本。 */
@@ -483,13 +493,13 @@ object FloatingVoicePadPreferences {
 
     fun read(context: Context): FloatingVoicePadConfig {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        val rawHoldSwipe = prefs.getBoolean(KEY_HOLD_SWIPE_SEND_CANCEL, false)
-        val rawAutoSend = if (rawHoldSwipe) false else prefs.getBoolean(KEY_RELEASE_AUTO_SEND, false)
+        val rawHoldSwipe = prefs.getBoolean(KEY_HOLD_SWIPE_SEND_CANCEL, DEFAULT_FV_HOLD_SWIPE_SEND_CANCEL)
+        val rawAutoSend = if (rawHoldSwipe) false else prefs.getBoolean(KEY_RELEASE_AUTO_SEND, DEFAULT_FV_RELEASE_AUTO_SEND)
         return FloatingVoicePadConfig(
             style = FloatingVoicePadStyle.fromId(prefs.getString(KEY_STYLE, null)),
             releaseAutoSend = rawAutoSend,
             holdSwipeSendCancel = rawHoldSwipe,
-            holdSwipeReverse = prefs.getBoolean(KEY_HOLD_SWIPE_REVERSE, false),
+            holdSwipeReverse = prefs.getBoolean(KEY_HOLD_SWIPE_REVERSE, DEFAULT_FV_HOLD_SWIPE_REVERSE),
             opacity = prefs.getFloat(KEY_OPACITY, FloatingVoicePadConfig.DEFAULT_OPACITY)
                 .coerceIn(FloatingVoicePadConfig.MIN_OPACITY, FloatingVoicePadConfig.MAX_OPACITY),
             barWidthDp = prefs.getFloat(KEY_BAR_WIDTH_DP, FloatingVoicePadConfig.DEFAULT_BAR_WIDTH_DP)
@@ -514,27 +524,27 @@ object FloatingVoicePadPreferences {
             orbSkinImageAlpha = prefs.getFloat(KEY_ORB_SKIN_IMAGE_ALPHA, 1f).coerceIn(0.1f, 1f),
             orbSkinBgArgb = if (prefs.contains(KEY_ORB_SKIN_BG_ARGB)) prefs.getInt(KEY_ORB_SKIN_BG_ARGB, 0) else null,
             orbSkinFgArgb = if (prefs.contains(KEY_ORB_SKIN_FG_ARGB)) prefs.getInt(KEY_ORB_SKIN_FG_ARGB, 0) else null,
-            orbHideOutline = prefs.getBoolean(KEY_ORB_HIDE_OUTLINE, false),
-            orbIdleDim = prefs.getBoolean(KEY_ORB_IDLE_DIM, false),
-            swipeLeftEnabled = prefs.getBoolean(KEY_SWIPE_LEFT_ENABLED, true),
+            orbHideOutline = prefs.getBoolean(KEY_ORB_HIDE_OUTLINE, DEFAULT_FV_ORB_HIDE_OUTLINE),
+            orbIdleDim = prefs.getBoolean(KEY_ORB_IDLE_DIM, DEFAULT_FV_ORB_IDLE_DIM),
+            swipeLeftEnabled = prefs.getBoolean(KEY_SWIPE_LEFT_ENABLED, DEFAULT_FV_SWIPE_LEFT_ENABLED),
             swipeLeftAction = FloatingVoiceOrbAction.fromId(
                 prefs.getString(KEY_SWIPE_LEFT_ACTION, null),
                 FloatingVoiceOrbAction.DELETE,
             ),
             swipeLeftCustomText = prefs.getString(KEY_SWIPE_LEFT_CUSTOM_TEXT, "").orEmpty(),
-            swipeUpEnabled = prefs.getBoolean(KEY_SWIPE_UP_ENABLED, true),
+            swipeUpEnabled = prefs.getBoolean(KEY_SWIPE_UP_ENABLED, DEFAULT_FV_SWIPE_UP_ENABLED),
             swipeUpAction = FloatingVoiceOrbAction.fromId(
                 prefs.getString(KEY_SWIPE_UP_ACTION, null),
                 FloatingVoiceOrbAction.CLEAR_ALL,
             ),
             swipeUpCustomText = prefs.getString(KEY_SWIPE_UP_CUSTOM_TEXT, "").orEmpty(),
-            swipeDownEnabled = prefs.getBoolean(KEY_SWIPE_DOWN_ENABLED, true),
+            swipeDownEnabled = prefs.getBoolean(KEY_SWIPE_DOWN_ENABLED, DEFAULT_FV_SWIPE_DOWN_ENABLED),
             swipeDownAction = FloatingVoiceOrbAction.fromId(
                 prefs.getString(KEY_SWIPE_DOWN_ACTION, null),
                 FloatingVoiceOrbAction.LOCK_TOUCH,
             ),
             swipeDownCustomText = prefs.getString(KEY_SWIPE_DOWN_CUSTOM_TEXT, "").orEmpty(),
-            swipeRightEnabled = prefs.getBoolean(KEY_SWIPE_RIGHT_ENABLED, true),
+            swipeRightEnabled = prefs.getBoolean(KEY_SWIPE_RIGHT_ENABLED, DEFAULT_FV_SWIPE_RIGHT_ENABLED),
             swipeRightAction = FloatingVoiceOrbAction.fromId(
                 prefs.getString(KEY_SWIPE_RIGHT_ACTION, null),
                 FloatingVoiceOrbAction.EXPAND_BAR,

@@ -22,6 +22,7 @@ internal object DigitPhrases {
      * 没有数字编码的短语时什么都不给，和关着一样。
      */
     const val PREF_KEY = "digit_phrase_candidates"
+    DEFAULT_ENABLED = true
 
     /** 读光标前多少个字：够放下一串号码，也不少于联想上下文（25）。 */
     const val CONTEXT_LENGTH = 32
@@ -30,7 +31,7 @@ internal object DigitPhrases {
     const val LIMIT = 20
 
     fun isEnabled(context: Context): Boolean =
-        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, true)
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, on: Boolean) {
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, on).apply()

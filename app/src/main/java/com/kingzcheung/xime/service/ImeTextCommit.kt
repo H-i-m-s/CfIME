@@ -179,7 +179,7 @@ internal class ImeTextCommit(private val service: XimeInputMethodService) {
      * 就一直是半角，菜单也显示半角（#460，三个人报）。
      */
     internal fun punctuationWidthChoice(): Boolean =
-        com.kingzcheung.xime.settings.SettingsPreferences.punctuationFullWidth(service, true)
+        com.kingzcheung.xime.settings.SettingsPreferences.punctuationFullWidth(service)
 
     internal fun isJapaneseProfile(): Boolean =
         service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.JAPANESE

@@ -52,6 +52,8 @@ data class KeyGapLightConfig(
 
 object KeyGapLightPreferences {
     const val ENABLED = "key_gap_light_enabled"
+    const val DEFAULT_KG_ENABLED = false
+    const val DEFAULT_KG_EVENT = true
     const val STYLE = "key_gap_light_style"
     const val SPEED = "key_gap_light_speed"
     const val REACH = "key_gap_light_reach"
@@ -84,10 +86,10 @@ object KeyGapLightPreferences {
      */
     val eventKeys: Set<String> = setOf(TYPING, DELETE, COMMIT, SWITCH, HOLD, SPACE, VOICE)
 
-    fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(ENABLED, false)
+    fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(ENABLED, DEFAULT_KG_ENABLED)
 
     /** 这一种现在画不画：总开关开着，并且它自己开着（分项默认开）。 */
-    fun eventEnabled(prefs: SharedPreferences, key: String): Boolean = enabled(prefs) && prefs.getBoolean(key, true)
+    fun eventEnabled(prefs: SharedPreferences, key: String): Boolean = enabled(prefs) && prefs.getBoolean(key, DEFAULT_KG_EVENT)
 
     /** 性能页拨分项用：开一种时总开关没开就一起开；关只关这一种。 */
     fun setEvent(prefs: SharedPreferences, key: String, on: Boolean) {
@@ -112,13 +114,13 @@ object KeyGapLightPreferences {
             brightness = prefs.getFloat(BRIGHTNESS, defaults.brightness).coerceIn(BRIGHTNESS_RANGE),
             tail = prefs.getFloat(TAIL, defaults.tail).coerceIn(TAIL_RANGE),
             layers = prefs.getInt(LAYERS, defaults.layers).coerceIn(LAYERS_RANGE),
-            typing = prefs.getBoolean(TYPING, true),
-            delete = prefs.getBoolean(DELETE, true),
-            commit = prefs.getBoolean(COMMIT, true),
-            switch = prefs.getBoolean(SWITCH, true),
-            hold = prefs.getBoolean(HOLD, true),
-            space = prefs.getBoolean(SPACE, true),
-            voice = prefs.getBoolean(VOICE, true),
+            typing = prefs.getBoolean(TYPING, DEFAULT_KG_EVENT),
+            delete = prefs.getBoolean(DELETE, DEFAULT_KG_EVENT),
+            commit = prefs.getBoolean(COMMIT, DEFAULT_KG_EVENT),
+            switch = prefs.getBoolean(SWITCH, DEFAULT_KG_EVENT),
+            hold = prefs.getBoolean(HOLD, DEFAULT_KG_EVENT),
+            space = prefs.getBoolean(SPACE, DEFAULT_KG_EVENT),
+            voice = prefs.getBoolean(VOICE, DEFAULT_KG_EVENT),
         )
     }
 

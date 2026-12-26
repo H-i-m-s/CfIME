@@ -426,7 +426,7 @@ fun CandidateBar(
         mutableStateOf(SettingsPreferences.isClassicCloseClearsCandidates(context))
     }
     var hidesOnRight by remember(preferences) {
-        mutableStateOf(preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false))
+        mutableStateOf(preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, SettingsPreferences.DEFAULT_CANDIDATE_RIGHT_HIDES))
     }
     // 两端按钮按下时的底色。原来「候选栏按钮按压高亮」开着时更深一档；那个开关 11-24 去掉了（关着也亮，他说有没有都一样），
     // 存着的旧值不再读，大家都是原来的默认样子。
@@ -449,7 +449,7 @@ fun CandidateBar(
                 closeClearsCandidates = SettingsPreferences.isClassicCloseClearsCandidates(context)
             }
             if (key == SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES || key == null) {
-                hidesOnRight = preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, false)
+                hidesOnRight = preferences.getBoolean(SettingsPreferences.KEY_CANDIDATE_RIGHT_HIDES, SettingsPreferences.DEFAULT_CANDIDATE_RIGHT_HIDES)
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)

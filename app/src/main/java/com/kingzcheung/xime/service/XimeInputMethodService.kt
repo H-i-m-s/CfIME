@@ -1608,7 +1608,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 用笔（12-13）：拔出 S Pen、用笔点输入框进手写板，插回、用手指点回原来的键盘（StylusInput.kt）。 */
     private val penAutoHandwriting = PenAutoHandwriting(object : PenAutoHandwriting.Host {
         override val enabled: Boolean get() = SettingsPreferences.getPrefsPublic(this@XimeInputMethodService)
-            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PEN_AUTO_HANDWRITING_KEY, true)
+            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PEN_AUTO_HANDWRITING_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_PEN_AUTO_HANDWRITING)
         override fun keyboardShown() = penInputViewActive
         override fun fieldAcceptsHandwriting() = penTextField(currentInputEditorInfo)
         override fun inHandwriting() = schemaController.handwritingShowing()
@@ -1622,7 +1622,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         if (!com.kingzcheung.xime.platform.AndroidPlatform.stylusHandwriting) null
         else StylusFieldInk(this, serviceScope, object : StylusFieldInk.Host {
             override val enabled: Boolean get() = SettingsPreferences.getPrefsPublic(this@XimeInputMethodService)
-                .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.STYLUS_FIELD_HANDWRITING_KEY, true)
+                .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.STYLUS_FIELD_HANDWRITING_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_STYLUS_FIELD_HANDWRITING)
             override fun fieldAllowsInk() = penTextField(currentInputEditorInfo)
             override fun inputTypeAllowsInk(inputType: Int) = penInputTypeAllowsInk(inputType) && !editorInputPolicy.locksNativeInput
             override fun activeLanguage(): com.kingzcheung.xime.settings.InputLanguage =
@@ -2379,7 +2379,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     /** 中文输出字形：拼音、双拼、仓颉、注音都跟「繁体输出」这一个开关。 */
     internal fun traditionalChineseOutput(): Boolean =
         SettingsPreferences.getPrefsPublic(this)
-            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_TRADITIONAL_OUTPUT)
     
     private var rimeInitializationJob: kotlinx.coroutines.Job? = null
 
@@ -7652,7 +7652,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         TerminalEditor.active = EditorInfoClassifier.isTerminalEditor(attribute)
         return editorInputPolicy.begin(attribute, restarting, uiState.value.isAsciiMode, uiState.value.currentSchemaId,
             addressEnglish = SettingsPreferences.getPrefsPublic(this).getBoolean(
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.ADDRESS_FIELDS_ENGLISH_KEY, true))
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.ADDRESS_FIELDS_ENGLISH_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_ADDRESS_FIELDS_ENGLISH))
     }
 
     private fun clearInputState(preserveRecentClipboard: Boolean = false) {
@@ -9453,7 +9453,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     private fun withTextLocale(text: String): CharSequence {
         val profile = uiState.value.inputProfile
         val traditional = SettingsPreferences.getPrefsPublic(this)
-            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, false)
+            .getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.TRADITIONAL_OUTPUT_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_TRADITIONAL_OUTPUT)
         return com.kingzcheung.xime.ui.keyboard.withTextLocale(text,
             com.kingzcheung.xime.ui.keyboard.inputTextLocaleTag(profile.language, profile.scheme, traditional))
     }

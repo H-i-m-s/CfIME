@@ -611,7 +611,7 @@ class PredictionManager(
     
     private fun candidateEmojiOn(): Boolean = runCatching {
         SettingsPreferences.getPrefsPublic(context).getBoolean(
-            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, true)
+            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI)
     }.getOrDefault(false)
 
     suspend fun getChineseAssociations(text: String, limit: Int = MAX_ASSOCIATION_COUNT): List<String> {

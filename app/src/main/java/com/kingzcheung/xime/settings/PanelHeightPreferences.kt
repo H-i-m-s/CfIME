@@ -19,6 +19,7 @@ object PanelHeightPreferences {
 
     /** 「所有面板统一高度」的开关与它的百分比。名字跟单项的键一样带前缀，方便一起认。 */
     const val KEY_UNIFIED = "panel_height_unified"
+    const val DEFAULT_UNIFIED = false
     const val KEY_UNIFIED_PERCENT = "panel_height_unified_percent"
 
     /** 总控滑条打开时停的值：没调过就是和键盘一样高。 */
@@ -73,7 +74,7 @@ object PanelHeightPreferences {
 
     /** 「所有面板统一高度」开着没有。 */
     fun unifiedAll(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_UNIFIED, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_UNIFIED, DEFAULT_UNIFIED)
 
     fun setUnifiedAll(context: Context, unified: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(KEY_UNIFIED, unified).apply()

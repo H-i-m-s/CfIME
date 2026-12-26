@@ -28,8 +28,10 @@ enum class BackgroundMotionSpeed(val id: String, val label: String, val shotMs: 
     }
 }
 
+private const val DEFAULT_BG_MOTION_ENABLED = false
+
 data class BackgroundMotionSettings(
-    val enabled: Boolean = false,
+    val enabled: Boolean = DEFAULT_BG_MOTION_ENABLED,
     val effect: BackgroundMotionEffect = BackgroundMotionEffect.CYCLE,
     val speed: BackgroundMotionSpeed = BackgroundMotionSpeed.NORMAL,
     /** 「我的图片」之外再加的轮播图片（themes/… 路径，按加入顺序）；文件由 CustomImageTheme 管。 */
@@ -56,7 +58,7 @@ object BackgroundMotionPreferences {
     fun read(context: Context): BackgroundMotionSettings {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         return BackgroundMotionSettings(
-            enabled = prefs.getBoolean(KEY_ENABLED, false),
+            enabled = prefs.getBoolean(KEY_ENABLED, DEFAULT_BG_MOTION_ENABLED),
             effect = BackgroundMotionEffect.of(prefs.getString(KEY_EFFECT, null)),
             speed = BackgroundMotionSpeed.of(prefs.getString(KEY_SPEED, null)),
             slides = decodeSlides(prefs.getString(KEY_SLIDES, null)),

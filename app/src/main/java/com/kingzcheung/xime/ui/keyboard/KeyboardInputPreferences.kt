@@ -984,7 +984,7 @@ data class KeyboardInputPreferences(
          */
         fun englishTypoCorrectionOn(prefs: SharedPreferences): Boolean =
             if (prefs.contains(ENGLISH_TYPO_CORRECTION_KEY)) prefs.getBoolean(ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_TYPO_CORRECTION_DEFAULT)
-            else ENGLISH_TYPO_CORRECTION_DEFAULT && prefs.getBoolean(com.kingzcheung.xime.settings.SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, true)
+            else ENGLISH_TYPO_CORRECTION_DEFAULT && prefs.getBoolean(com.kingzcheung.xime.settings.SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, SettingsPreferences.DEFAULT_SMART_PREDICTION_ENABLED)
         /** 英文单独的 i 改成 I；补全和按空格时读它。新键，读不到就是关。 */
         const val ENGLISH_CAPITAL_I_KEY = "english_capital_i"
         /**
@@ -999,9 +999,10 @@ data class KeyboardInputPreferences(
         /** 预输入开关（[isSpeculationEnabled]）。不参与键盘重绘，读写都在按下那一刻现取，因此不进数据类：
          * 这个数据类每多一个字段，批量复制方法的寄存器就多一个，已到 239，没有余量。 */
         const val SPECULATION_ENABLED_KEY = "key_speculation_enabled"
+        const val DEFAULT_SPECULATION_ENABLED = true
         /** 预输入是否启用：设置页与输入法共用这一个取值，默认值只写在这里。 */
         fun isSpeculationEnabled(context: Context): Boolean =
-            SettingsPreferences.getPrefsPublic(context).getBoolean(SPECULATION_ENABLED_KEY, true)
+            SettingsPreferences.getPrefsPublic(context).getBoolean(SPECULATION_ENABLED_KEY, DEFAULT_SPECULATION_ENABLED)
         /** 改预输入开关；输入法每次按下时现读，所以按完下一键就生效。 */
         fun setSpeculationEnabled(context: Context, enabled: Boolean) {
             SettingsPreferences.getPrefsPublic(context).edit().putBoolean(SPECULATION_ENABLED_KEY, enabled).apply()
@@ -1173,6 +1174,7 @@ data class KeyboardInputPreferences(
         const val DEFAULT_ENGLISH_CAPITAL_I = false
         const val DEFAULT_T9_TYPING_CORRECTION = false
         const val DEFAULT_NEIGHBOR_CORRECTION = true
+        const val NEIGHBOR_CORRECTION_KEY = "neighbor_correction"
         const val DEFAULT_DOUBLE_PINYIN_CORRECTION = false
         const val DEFAULT_DOUBLE_PINYIN_KEY_HINTS = false
         const val DEFAULT_DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS = false
@@ -1508,7 +1510,7 @@ data class KeyboardInputPreferences(
                 ),
                 language = LanguageOutputPrefs(
                     englishSentenceCaps = prefs.getBoolean(com.kingzcheung.xime.service.ENGLISH_SENTENCE_CAPS, DEFAULT_ENGLISH_SENTENCE_CAPS),
-                    neighborCorrection = prefs.getBoolean("neighbor_correction", DEFAULT_NEIGHBOR_CORRECTION),
+                    neighborCorrection = prefs.getBoolean(NEIGHBOR_CORRECTION_KEY, DEFAULT_NEIGHBOR_CORRECTION),
                     doublePinyinCorrection = prefs.getBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, DEFAULT_DOUBLE_PINYIN_CORRECTION),
                     doublePinyinKeyHints = prefs.getBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, DEFAULT_DOUBLE_PINYIN_KEY_HINTS),
                     doublePinyinKeyHintsWithCorners = prefs.getBoolean(DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS_KEY, DEFAULT_DOUBLE_PINYIN_KEY_HINTS_WITH_CORNERS),
@@ -1695,7 +1697,7 @@ data class KeyboardInputPreferences(
         c.putBoolean(LANGUAGE_KEY_IME_PICKER_KEY, languageKeyImePicker)
         c.putFloat("symbol_key_hold_seconds", normalizeSymbolKeyHoldSeconds(symbolKeyHoldSeconds))
         c.putFloat("t9_candidate_drag_percent", normalizeCandidateDragPercent(candidateDragPercent))
-        c.putBoolean("neighbor_correction", neighborCorrection)
+        c.putBoolean(NEIGHBOR_CORRECTION_KEY, neighborCorrection)
         c.putBoolean(com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, zhuyinAligned)
         c.putBoolean(com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, doublePinyinCorrection)
         c.putBoolean(DOUBLE_PINYIN_KEY_HINTS_KEY, doublePinyinKeyHints)

@@ -35,8 +35,8 @@ internal object PortableBackupIO {
         val typing = PortableBackup.Typing(
             SettingsPreferences.isSmartPredictionEnabled(context),
             !SettingsPreferences.isSingleAssociationMode(context),
-            preferences.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, false),
-            preferences.getBoolean("neighbor_correction", true),
+            preferences.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, KeyboardInputPreferences.DEFAULT_MIXED_INPUT),
+            preferences.getBoolean(KeyboardInputPreferences.NEIGHBOR_CORRECTION_KEY, KeyboardInputPreferences.DEFAULT_NEIGHBOR_CORRECTION),
         )
         val cells = mutableListOf<PortableBackup.Cell>()
         val phrases = mutableListOf<PortableBackup.Phrase>()

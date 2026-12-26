@@ -51,6 +51,7 @@ object AppUpdater {
     private const val TAG = "AppUpdater"
     private const val PREFS = "app_update"
     private const val KEY_AUTO = "auto_check"
+    private const val DEFAULT_AUTO_CHECK = true
     private const val KEY_LAST_CHECK = "last_check_ms"
     /** 用户点了「跳过此版本」的版本；不比它新的版本不在设置首页提示，关于页手动检查照常显示。 */
     private const val KEY_SKIPPED = "skipped_version"
@@ -128,7 +129,7 @@ object AppUpdater {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isAutoCheckEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO, true)
+    fun isAutoCheckEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO, DEFAULT_AUTO_CHECK)
 
     fun setAutoCheckEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO, enabled).apply()

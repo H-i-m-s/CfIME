@@ -62,7 +62,7 @@ object SpellingPatches {
         OMISSION("typo_omission_correction", "漏键纠错"),
     }
 
-    fun typo(context: Context, item: Typo): Boolean = SettingsPreferences.getPrefsPublic(context).getBoolean(item.key, true)
+    fun typo(context: Context, item: Typo): Boolean = SettingsPreferences.getPrefsPublic(context).getBoolean(item.key, DEFAULT_TYPO_ENABLED)
 
     fun setTypo(context: Context, item: Typo, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(item.key, enabled).apply()
@@ -71,6 +71,15 @@ object SpellingPatches {
     private fun enabledTypos(context: Context): Set<Typo> = Typo.entries.filterTo(linkedSetOf()) { typo(context, it) }
 
     /** 设置页写好补丁后递增；输入法服务据此重新部署并切回当前方案。 */
+    const val DEFAULT_TYPO_ENABLED = true
+    private const val DEFAULT_FUZZY_DOUBLE_PINYIN = true
+    private const val DEFAULT_FUZZY_T9_DIGITS = false
+    private const val DEFAULT_FUZZY_EQUAL_WEIGHT = false
+    private const val DEFAULT_DOUBLE_PINYIN_ABBREVIATION = false
+    private const val DEFAULT_DOUBLE_PINYIN_RAW_PREEDIT = true
+    private const val DEFAULT_STROKE_GLYPH_PREEDIT = true
+    private const val DEFAULT_DOUBLE_PINYIN_CORRECTION = false
+
     const val REVISION = "spelling_patches_revision"
     private const val START = "# BEGIN CYIME SPELLING"
     private const val END = "# END CYIME SPELLING"
@@ -122,35 +131,35 @@ object SpellingPatches {
     }
 
     fun fuzzyDoublePinyin(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_DOUBLE_PINYIN_KEY, true)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_DOUBLE_PINYIN_KEY, DEFAULT_FUZZY_DOUBLE_PINYIN)
 
     fun setFuzzyDoublePinyin(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_DOUBLE_PINYIN_KEY, enabled).apply()
     }
 
     fun fuzzyT9Digits(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_T9_DIGITS_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_T9_DIGITS_KEY, DEFAULT_FUZZY_T9_DIGITS)
 
     fun setFuzzyT9Digits(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_T9_DIGITS_KEY, enabled).apply()
     }
 
     fun fuzzyEqualWeight(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_EQUAL_WEIGHT_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(FUZZY_EQUAL_WEIGHT_KEY, DEFAULT_FUZZY_EQUAL_WEIGHT)
 
     fun setFuzzyEqualWeight(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FUZZY_EQUAL_WEIGHT_KEY, enabled).apply()
     }
 
     fun doublePinyinAbbreviation(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_ABBREVIATION_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_ABBREVIATION_KEY, DEFAULT_DOUBLE_PINYIN_ABBREVIATION)
 
     fun setDoublePinyinAbbreviation(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(DOUBLE_PINYIN_ABBREVIATION_KEY, enabled).apply()
     }
 
     fun doublePinyinRawPreedit(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_RAW_PREEDIT_KEY, true)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_RAW_PREEDIT_KEY, DEFAULT_DOUBLE_PINYIN_RAW_PREEDIT)
 
     fun setDoublePinyinRawPreedit(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(DOUBLE_PINYIN_RAW_PREEDIT_KEY, enabled).apply()
@@ -158,13 +167,13 @@ object SpellingPatches {
 
     /** 默认开（11-27 他：「用笔画显示的不是笔画 是拼音」）；以前手动关掉的存着 false，照旧显示字母。 */
     fun strokeGlyphPreedit(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, true)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(STROKE_GLYPH_PREEDIT_KEY, DEFAULT_STROKE_GLYPH_PREEDIT)
     fun setStrokeGlyphPreedit(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(STROKE_GLYPH_PREEDIT_KEY, enabled).apply()
     }
 
     fun doublePinyinCorrection(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_CORRECTION_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(DOUBLE_PINYIN_CORRECTION_KEY, DEFAULT_DOUBLE_PINYIN_CORRECTION)
 
     /**
      * 双拼辅助码（用户 11-15：很多人要辅助码，「先做出来个能用的」）：双拼 26 键打完拼音，点「辅」（打字时左下角的 Shift 键，

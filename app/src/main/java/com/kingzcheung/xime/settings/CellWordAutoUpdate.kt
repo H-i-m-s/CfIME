@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 object CellWordAutoUpdate {
     private const val TAG = "CellWordAutoUpdate"
     const val KEY_ENABLED = "cell_word_auto_update"
+    const val DEFAULT_ENABLED = true
     private const val KEY_CHECKED_AT = "cell_word_auto_update_checked_at"
     internal const val INTERVAL_MS = 24L * 60 * 60 * 1000
     internal const val RETRY_MS = 6L * 60 * 60 * 1000
@@ -29,7 +30,7 @@ object CellWordAutoUpdate {
 
     fun isEnabled(context: Context): Boolean =
         CellDictionaryManager.canDownload(context) &&
-            SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_ENABLED, true)
+            SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(KEY_ENABLED, enabled).apply()

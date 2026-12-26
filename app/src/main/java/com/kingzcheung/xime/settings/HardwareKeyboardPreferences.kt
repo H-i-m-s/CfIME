@@ -2,25 +2,46 @@ package com.kingzcheung.xime.settings
 
 import android.content.Context
 
+private const val DEFAULT_HK_CTRL_SPACE = true
+private const val DEFAULT_HK_SHIFT_TAP = true
+private const val DEFAULT_HK_FOLLOW_CURSOR = true
+private const val DEFAULT_HK_AVOID_EDITOR = true
+private const val DEFAULT_HK_DOCK_AT_EDGE = true
+private const val DEFAULT_HK_PAGE_MINUS_EQUALS = true
+private const val DEFAULT_HK_PAGE_BRACKETS = true
+private const val DEFAULT_HK_PAGE_COMMA_PERIOD = true
+private const val DEFAULT_HK_BOTTOM_BAR = false
+private const val DEFAULT_HK_ASSOCIATION_IN_WINDOW = true
+private const val DEFAULT_HK_GAME_PASSTHROUGH = false
+private const val DEFAULT_HK_TOOL_SHORTCUTS = true
+private const val DEFAULT_HK_LOCK_POSITION = false
+private const val DEFAULT_HK_TOOLBAR_PUNCTUATION = true
+private const val DEFAULT_HK_TOOLBAR_SYMBOLS_COLLAPSED = false
+private const val DEFAULT_HK_TOOLBAR_EXPANDED = false
+private const val DEFAULT_HK_MOUSE_SIDE_BUTTONS = false
+private const val DEFAULT_HK_GAMEPAD = true
+private const val DEFAULT_HK_SHOW_TOOLBAR = true
+private const val DEFAULT_HK_SHOW_SCREEN_KEYBOARD = false
+
 data class HardwareKeyboardOptions(
-    val ctrlSpace: Boolean = true,
-    val shiftTap: Boolean = true,
-    val followCursor: Boolean = true,
-    val avoidEditor: Boolean = true,
-    val dockAtEdge: Boolean = true,
-    val pageMinusEquals: Boolean = true,
-    val pageBrackets: Boolean = true,
-    val pageCommaPeriod: Boolean = true,
+    val ctrlSpace: Boolean = DEFAULT_HK_CTRL_SPACE,
+    val shiftTap: Boolean = DEFAULT_HK_SHIFT_TAP,
+    val followCursor: Boolean = DEFAULT_HK_FOLLOW_CURSOR,
+    val avoidEditor: Boolean = DEFAULT_HK_AVOID_EDITOR,
+    val dockAtEdge: Boolean = DEFAULT_HK_DOCK_AT_EDGE,
+    val pageMinusEquals: Boolean = DEFAULT_HK_PAGE_MINUS_EQUALS,
+    val pageBrackets: Boolean = DEFAULT_HK_PAGE_BRACKETS,
+    val pageCommaPeriod: Boolean = DEFAULT_HK_PAGE_COMMA_PERIOD,
     /** 吸附到底边时使用三星式贴底通栏（整宽、九个带编号的候选）；关闭时保持原来的底部长条。 */
-    val bottomBar: Boolean = false,
+    val bottomBar: Boolean = DEFAULT_HK_BOTTOM_BAR,
     /** 组词候选、联想词、英文补全默认统一在同一候选窗显示；关闭后联想词改在悬浮工具条上显示。默认开。 */
-    val associationInWindow: Boolean = true,
+    val associationInWindow: Boolean = DEFAULT_HK_ASSOCIATION_IN_WINDOW,
     /** 游戏直通：游戏类应用里不显示工具条，实体按键直接交给游戏。默认关。 */
-    val gamePassthrough: Boolean = false,
+    val gamePassthrough: Boolean = DEFAULT_HK_GAME_PASSTHROUGH,
     /** 工具快捷键（Ctrl+. / Ctrl+回车 / Alt+V / Alt+H）。关掉后这些组合键交给应用。默认开。 */
-    val toolShortcuts: Boolean = true,
+    val toolShortcuts: Boolean = DEFAULT_HK_TOOL_SHORTCUTS,
     /** 锁定浮窗位置：工具条不能拖动，停在现在的位置（按钮照常能点）。默认关。 */
-    val lockPosition: Boolean = false,
+    val lockPosition: Boolean = DEFAULT_HK_LOCK_POSITION,
     /**
      * 浮窗固定在屏幕哪一边；null = 自由拖动（默认，和原来一样）。固定时工具条贴那一边、不能拖，
      * 不再跟着光标或避开输入区域挪动（用户 11-20 转来的反馈：接实体键盘打注音，浮窗乱飘、挡输入框）。
@@ -38,37 +59,37 @@ data class HardwareKeyboardOptions(
     val toolbarVoice: Boolean = com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.VOICE.defaultOn,
     val toolbarHandwriting: Boolean = com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.HANDWRITING.defaultOn,
     /** 工具栏中英文标点切换按钮（Windows 同款 °，/ .,）：点按切换全半角标点。默认开（收起时折叠在 ⋯ 内）。 */
-    val toolbarPunctuation: Boolean = true,
+    val toolbarPunctuation: Boolean = DEFAULT_HK_TOOLBAR_PUNCTUATION,
     /** 工具栏设置齿轮按钮（Windows 同款）：点按打开 CyIME 设置。默认关。 */
     val toolbarSettings: Boolean = com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.SETTINGS.defaultOn,
     /** 工具栏自定义快捷符号列表：展开时每个符号作为一个按钮，点按直接上屏（成对括号自动居中光标）。 */
     val toolbarSymbols: List<String> = emptyList(),
     /** 工具栏收起时仍保留显示自定义快捷符号。默认关（收起保持最短胶囊）。 */
-    val toolbarSymbolsCollapsed: Boolean = false,
+    val toolbarSymbolsCollapsed: Boolean = DEFAULT_HK_TOOLBAR_SYMBOLS_COLLAPSED,
     /** 工具栏是否处于展开态（对齐 Windows ToolbarExpanded，默认 false = 收起短胶囊，点 ⋯ 展开、点 ‹ 收起，跨重启保留）。 */
-    val toolbarExpanded: Boolean = false,
+    val toolbarExpanded: Boolean = DEFAULT_HK_TOOLBAR_EXPANDED,
     /** 组字有候选时实体键盘方向键的作用，与 Windows 版对齐，默认「换候选」。 */
     val arrowKeys: HardwareArrowKeys = HardwareArrowKeys.CANDIDATE,
     /**
      * 鼠标侧键（外接鼠标的用户，11-26）：打字时「后退」删一个字母，「前进」等于按空格；没在打字时照旧交给系统。
      * 默认关（和原来一样，后退 = 返回）。不管接没接实体键盘都起作用。
      */
-    val mouseSideButtons: Boolean = false,
+    val mouseSideButtons: Boolean = DEFAULT_HK_MOUSE_SIDE_BUTTONS,
     /**
      * 手柄操作（1.16，用户 11-29）：键盘显示着时用手柄打字（十字键挪焦点、A 按下、X 删除、Y 空格、B 返回）。
      * 默认开：只在接了手柄、键盘显示着、按了手柄的键时才起作用；键盘收起时手柄照旧交给游戏。
      */
-    val gamepad: Boolean = true,
+    val gamepad: Boolean = DEFAULT_HK_GAMEPAD,
     /**
      * 显示工具条（注音用户 11-29：竖着的工具条放哪都挡内容，想关掉）。关掉后不画工具条，
      * 只在打字时出拼音和候选窗；联想也放进候选窗。快捷键照旧。默认开（和原来一样）。
      */
-    val showToolbar: Boolean = true,
+    val showToolbar: Boolean = DEFAULT_HK_SHOW_TOOLBAR,
     /**
      * 连接物理键盘时仍显示完整屏幕键盘，不收起为悬浮工具栏（用户 12-10：连接物理键盘后总要有一个正常使用原来虚拟键盘的方法）。
      * 开启后保持完整虚拟键盘常驻，按物理键盘按键也不自动收起。默认关。
      */
-    val showScreenKeyboard: Boolean = false,
+    val showScreenKeyboard: Boolean = DEFAULT_HK_SHOW_SCREEN_KEYBOARD,
     /**
      * 独立候选窗口位置模式（与工具栏位置彻底解耦）：
      * 默认跟随 [followCursor]（true → 跟随光标，false → 自由浮窗），也可显式固定底部或固定顶部。
@@ -126,23 +147,23 @@ object HardwareKeyboardPreferences {
 
     fun read(context: Context): HardwareKeyboardOptions {
         val p = SettingsPreferences.getPrefsPublic(context)
-        val followCursor = p.getBoolean(PREFIX + "follow_cursor", true)
+        val followCursor = p.getBoolean(PREFIX + "follow_cursor", DEFAULT_HK_FOLLOW_CURSOR)
         val storedMode = HardwareCandidateMode.fromKey(p.getString(PREFIX + CANDIDATE_MODE, null))
         val candidateMode = storedMode ?: if (followCursor) HardwareCandidateMode.FOLLOW_CURSOR else HardwareCandidateMode.FREE_FLOAT
         return HardwareKeyboardOptions(
-            ctrlSpace = p.getBoolean(PREFIX + "ctrl_space", true),
-            shiftTap = p.getBoolean(PREFIX + "shift_tap", true),
+            ctrlSpace = p.getBoolean(PREFIX + "ctrl_space", DEFAULT_HK_CTRL_SPACE),
+            shiftTap = p.getBoolean(PREFIX + "shift_tap", DEFAULT_HK_SHIFT_TAP),
             followCursor = candidateMode == HardwareCandidateMode.FOLLOW_CURSOR,
-            avoidEditor = p.getBoolean(PREFIX + "avoid_editor", true),
-            dockAtEdge = p.getBoolean(PREFIX + "dock_edge", true),
-            pageMinusEquals = p.getBoolean(PREFIX + "page_minus_equals", true),
-            pageBrackets = p.getBoolean(PREFIX + "page_brackets", true),
-            pageCommaPeriod = p.getBoolean(PREFIX + "page_comma_period", true),
-            bottomBar = p.getBoolean(PREFIX + "bottom_bar", false),
-            associationInWindow = p.getBoolean(PREFIX + "association_in_window", true),
-            gamePassthrough = p.getBoolean(PREFIX + "game_passthrough", false),
-            toolShortcuts = p.getBoolean(PREFIX + "tool_shortcuts", true),
-            lockPosition = p.getBoolean(PREFIX + "lock_position", false),
+            avoidEditor = p.getBoolean(PREFIX + "avoid_editor", DEFAULT_HK_AVOID_EDITOR),
+            dockAtEdge = p.getBoolean(PREFIX + "dock_edge", DEFAULT_HK_DOCK_AT_EDGE),
+            pageMinusEquals = p.getBoolean(PREFIX + "page_minus_equals", DEFAULT_HK_PAGE_MINUS_EQUALS),
+            pageBrackets = p.getBoolean(PREFIX + "page_brackets", DEFAULT_HK_PAGE_BRACKETS),
+            pageCommaPeriod = p.getBoolean(PREFIX + "page_comma_period", DEFAULT_HK_PAGE_COMMA_PERIOD),
+            bottomBar = p.getBoolean(PREFIX + "bottom_bar", DEFAULT_HK_BOTTOM_BAR),
+            associationInWindow = p.getBoolean(PREFIX + "association_in_window", DEFAULT_HK_ASSOCIATION_IN_WINDOW),
+            gamePassthrough = p.getBoolean(PREFIX + "game_passthrough", DEFAULT_HK_GAME_PASSTHROUGH),
+            toolShortcuts = p.getBoolean(PREFIX + "tool_shortcuts", DEFAULT_HK_TOOL_SHORTCUTS),
+            lockPosition = p.getBoolean(PREFIX + "lock_position", DEFAULT_HK_LOCK_POSITION),
             fixedEdge = HardwareToolbarEdge.fromKey(p.getString(PREFIX + FIXED_EDGE, null)),
             passthroughApps = p.getStringSet(PREFIX + PASSTHROUGH_APPS, null)?.toSet().orEmpty(),
             // 浮条上放哪些工具按钮：键名、默认开关都在按钮表里（HardwareToolbarButtons.kt），和浮条同一张
@@ -150,16 +171,16 @@ object HardwareKeyboardPreferences {
             toolbarClipboard = toolbarButtonOn(p, com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.CLIPBOARD),
             toolbarVoice = toolbarButtonOn(p, com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.VOICE),
             toolbarHandwriting = toolbarButtonOn(p, com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.HANDWRITING),
-            toolbarPunctuation = p.getBoolean(PREFIX + "toolbar_punctuation", true),
+            toolbarPunctuation = p.getBoolean(PREFIX + "toolbar_punctuation", DEFAULT_HK_TOOLBAR_PUNCTUATION),
             toolbarSettings = toolbarButtonOn(p, com.kingzcheung.xime.ui.keyboard.HardwareToolbarButton.SETTINGS),
             toolbarSymbols = parseToolbarSymbols(p.getString(PREFIX + TOOLBAR_SYMBOLS, null)),
-            toolbarSymbolsCollapsed = p.getBoolean(PREFIX + "toolbar_symbols_collapsed", false),
-            toolbarExpanded = p.getBoolean(PREFIX + "toolbar_expanded", false),
+            toolbarSymbolsCollapsed = p.getBoolean(PREFIX + "toolbar_symbols_collapsed", DEFAULT_HK_TOOLBAR_SYMBOLS_COLLAPSED),
+            toolbarExpanded = p.getBoolean(PREFIX + "toolbar_expanded", DEFAULT_HK_TOOLBAR_EXPANDED),
             arrowKeys = HardwareArrowKeys.fromKey(p.getString(PREFIX + ARROW_KEYS, null)),
-            mouseSideButtons = p.getBoolean(PREFIX + "mouse_side_buttons", false),
-            gamepad = p.getBoolean(PREFIX + "gamepad", true),
-            showToolbar = p.getBoolean(PREFIX + "show_toolbar", true),
-            showScreenKeyboard = p.getBoolean(PREFIX + "show_screen_keyboard", false),
+            mouseSideButtons = p.getBoolean(PREFIX + "mouse_side_buttons", DEFAULT_HK_MOUSE_SIDE_BUTTONS),
+            gamepad = p.getBoolean(PREFIX + "gamepad", DEFAULT_HK_GAMEPAD),
+            showToolbar = p.getBoolean(PREFIX + "show_toolbar", DEFAULT_HK_SHOW_TOOLBAR),
+            showScreenKeyboard = p.getBoolean(PREFIX + "show_screen_keyboard", DEFAULT_HK_SHOW_SCREEN_KEYBOARD),
             candidateMode = candidateMode,
         )
     }
@@ -276,11 +297,11 @@ object HardwareKeyboardPreferences {
 
     /** 浮窗展开/收起状态（对齐 Windows ToolbarExpanded，默认收起 = false，跨重启保留；不带 PREFIX 免重读整套设置）。 */
     fun toolbarExpanded(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(TOOLBAR_EXPANDED, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(TOOLBAR_EXPANDED, DEFAULT_HK_TOOLBAR_EXPANDED)
 
     fun setToolbarExpanded(context: Context, expanded: Boolean) {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        if (prefs.getBoolean(TOOLBAR_EXPANDED, false) != expanded) {
+        if (prefs.getBoolean(TOOLBAR_EXPANDED, DEFAULT_HK_TOOLBAR_EXPANDED) != expanded) {
             prefs.edit().putBoolean(TOOLBAR_EXPANDED, expanded).apply()
         }
     }

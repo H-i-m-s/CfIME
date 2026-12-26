@@ -20,6 +20,7 @@ object PhraseMatchPreferences {
 
     /** 「三类共用一个长度」的开关与它的长度。名字带同一个前缀，方便一起认。 */
     const val KEY_UNIFIED = "phrase_match_length_unified"
+    const val DEFAULT_UNIFIED = true
     const val KEY_ALL = "phrase_match_length_all"
 
     const val MIN_LENGTH = 1
@@ -53,7 +54,7 @@ object PhraseMatchPreferences {
 
     /** 「三类共用一个长度」开着没有。 */
     fun isUnified(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_UNIFIED, true)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_UNIFIED, DEFAULT_UNIFIED)
 
     /**
      * 切到分别设定时，没有存过的那一类先写入当时的统一值：第一次切开看到的就是原来那个长度，之后再切换各自保留自己的值。

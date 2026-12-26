@@ -338,7 +338,9 @@ class FeedbackManager(private val context: Context) {
             SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, DEFAULT_SOUND_CAPTURABLE)
 
         const val KEY_CURSOR_STEP_HAPTIC = "cursor_step_haptic"
+        const val DEFAULT_CURSOR_STEP_HAPTIC = true
         const val KEY_CURSOR_STEP_SOUND = "cursor_step_sound"
+        const val DEFAULT_CURSOR_STEP_SOUND = false
 
         /** 系统只允许录屏抓取媒体/游戏类声音；默认仍按系统提示音播放（录不到、跟系统音量）。 */
         fun soundUsage(capturable: Boolean): Int =
@@ -527,8 +529,8 @@ class FeedbackManager(private val context: Context) {
     /** 「移动光标时振动 / 播放按键音」两个开关，键名与 KeyboardInputPreferences 一致。 */
     private fun readCursorStepSettings() {
         val prefs = SettingsPreferences.getPrefsPublic(context)
-        cursorStepHaptic = prefs.getBoolean(KEY_CURSOR_STEP_HAPTIC, true)
-        cursorStepSound = prefs.getBoolean(KEY_CURSOR_STEP_SOUND, false)
+        cursorStepHaptic = prefs.getBoolean(KEY_CURSOR_STEP_HAPTIC, DEFAULT_CURSOR_STEP_HAPTIC)
+        cursorStepSound = prefs.getBoolean(KEY_CURSOR_STEP_SOUND, DEFAULT_CURSOR_STEP_SOUND)
     }
 
     private fun registerPrefsListener() {

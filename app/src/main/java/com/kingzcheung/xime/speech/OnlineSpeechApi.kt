@@ -54,6 +54,9 @@ object OnlineSpeechApi {
     private const val KEY_ANON_UID = "anon_uid"
     /** 把个人词表当热词发给在线识别（火山、OpenAI 兼容转录的 prompt，默认开）。 */
     private const val KEY_USE_HOTWORDS = "use_hotwords"
+    private const val DEFAULT_USE_HOTWORDS = true
+    private const val DEFAULT_USE_DIALOG_CONTEXT = true
+    private const val DEFAULT_ENABLE_DDC = true
     /** 把输入框前文当对话上下文发给在线识别（默认开）。 */
     private const val KEY_USE_DIALOG_CONTEXT = "use_dialog_context"
     /** 口语顺滑：让火山清掉口水词、顺滑口误（默认开）。 */
@@ -125,9 +128,9 @@ object OnlineSpeechApi {
                 ?: if (isDeepSeekAsr(it?.getString(KEY_BASE_URL, null).orEmpty())) "" else DEFAULT_MODEL,
             cleanToken(it?.getString(KEY_APP_ID, "").orEmpty()),
             it?.getString("body_template", "").orEmpty(), it?.getString("text_path", "").orEmpty(),
-            it?.getBoolean(KEY_USE_HOTWORDS, true) ?: true,
-            it?.getBoolean(KEY_USE_DIALOG_CONTEXT, true) ?: true,
-            it?.getBoolean(KEY_ENABLE_DDC, true) ?: true)
+            it?.getBoolean(KEY_USE_HOTWORDS, DEFAULT_USE_HOTWORDS) ?: DEFAULT_USE_HOTWORDS,
+            it?.getBoolean(KEY_USE_DIALOG_CONTEXT, DEFAULT_USE_DIALOG_CONTEXT) ?: DEFAULT_USE_DIALOG_CONTEXT,
+            it?.getBoolean(KEY_ENABLE_DDC, DEFAULT_ENABLE_DDC) ?: DEFAULT_ENABLE_DDC)
     }
 
     private val URL_IN_TEXT = Regex("(?i)(?:https?|wss?)://[^\\s•·，。、；;,\"'<>()（）]+")
@@ -193,7 +196,7 @@ object OnlineSpeechApi {
             }
             val selected = SettingsPreferences.getSttOnlinePluginId(context)
             // 选的是这个插件，或 1.15.33～1.15.39 用内置接口时打开过「优先使用在线接口」：改选内置。
-            val preferredOnline = !SettingsPreferences.getPrefsPublic(context).getBoolean(SettingsPreferences.KEY_STT_USE_LOCAL, true)
+            val preferredOnline = !SettingsPreferences.getPrefsPublic(context).getBoolean(SettingsPreferences.KEY_STT_USE_LOCAL, SettingsPreferences.DEFAULT_STT_USE_LOCAL)
             if (isConfigured(context) && (selected == OLD_PLUGIN_ID || selected.isBlank() && preferredOnline)) {
                 SettingsPreferences.setSttOnlinePluginId(context, BUILTIN_ID)
             }

@@ -90,7 +90,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal val auxCode = AuxCodeController(service)
 
     private fun chineseGlideDeleteEnabled(): Boolean = SettingsPreferences.getPrefsPublic(service).getBoolean(
-        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DELETE_CHINESE_GLIDE_CHARACTER_KEY, false)
+        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_DELETE_CHINESE_GLIDE_CHARACTER)
 
     private fun chineseGlideState(): ChineseGlideDeleteHistory.State? {
         val snapshot = service.rimeEngine.readPinyinEditSnapshot()
@@ -265,7 +265,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 service.lastSwipeDelete = null
                 service.currentInputConnection?.let { connection ->
                     if (com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service).getBoolean(
-                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, false)) {
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_CLEAR_BEFORE_CURSOR_ONLY)) {
                         // 「只清空光标前的内容」：不读密码，删掉选中的和光标前的，光标后的留着。
                         connection.beginBatchEdit()
                         try {
@@ -423,7 +423,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
      * 接着打的字母归打字，这一组跟着收起来。开关关着时不读输入框；密码框、键盘里的面板输入框、打着拼音时不给。主线程调用。
      */
     private fun offerEmailSuffixes() {
-        if (!SettingsPreferences.getPrefsPublic(service).getBoolean(EmailSuffixes.PREF_KEY, true)) return
+        if (!SettingsPreferences.getPrefsPublic(service).getBoolean(EmailSuffixes.PREF_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_EMAIL_SUFFIXES)) return
         if (service.uiState.value.inputTarget.isInternal || service.isSecretEditor()) return
         // 接着实体键盘时数字键、空格会选候选栏上的词：打 126.com 的 1 会选走 qq.com，不给。
         if (service.hasHardwareKeyboard) return
@@ -902,7 +902,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val prefs = SettingsPreferences.getPrefsPublic(service)
         val pending = next.pendingEnglishText
         val capitalI = pending == "i" && english && prefs.getBoolean(
-            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.ENGLISH_CAPITAL_I_KEY, false)
+            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.ENGLISH_CAPITAL_I_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_ENGLISH_CAPITAL_I)
         val spelling = next.englishCompletionOff && english &&
             pending.length >= com.kingzcheung.xime.association.TypoCorrection.MIN_LENGTH &&
             com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.englishTypoCorrectionOn(prefs)
@@ -1210,7 +1210,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     private fun englishPunctuationSpaceEnabled(): Boolean =
-        SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PUNCTUATION_PREF_KEY, false)
+        SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PUNCTUATION_PREF_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_ENGLISH_PUNCTUATION_SPACE)
 
     /**
      * 英文标点后自动加空格（默认关）：英文、西班牙语屏幕键盘在字母后面打 , . ? ! : ; 时上屏“标点+空格”，
@@ -1251,7 +1251,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun wordsAutoSpaceAfter(text: String): Boolean {
         val ui = service.uiState.value
         return typesEnglishWords(ui.inputProfile, ui.isAsciiMode) && !ui.inputTarget.isInternal && takesWordsAutoSpace(text) &&
-            SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
+            SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_ENGLISH_AUTO_SPACE)
     }
 
     /** 「首字母大写」：英文和西、德、法、意、俄语键盘都按这一个开关（日语英数、密码、终端等除外）。 */
@@ -2490,10 +2490,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     // 「打字中清空整个输入框」（默认关）：打字中也直接清整个输入框，没上屏的拼音丢掉，撤回只放回输入框原来的字。
                     val clearPrefs = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(service)
                     val wholeField = clearPrefs.getBoolean(
-                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_ALL_WHILE_COMPOSING_KEY, false)
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_ALL_WHILE_COMPOSING_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_CLEAR_ALL_WHILE_COMPOSING)
                     // 「只清空光标前的内容」（默认关）：清输入框时光标后的字留着。
                     val beforeOnly = clearPrefs.getBoolean(
-                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, false)
+                        com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CLEAR_BEFORE_CURSOR_ONLY_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_CLEAR_BEFORE_CURSOR_ONLY)
                     // 「退格直接删字」同时管滑动清空（原「滑动清空时跳过联想」11-08 并入）。
                     val skipAssociation = SettingsPreferences.isDeleteSkipsAssociation(service)
                     // 打开「退格不删建议条」后建议条不算输入内容：上滑清空该清框里的字，不能只收起条（#929）。
@@ -3055,7 +3055,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.rimeEngine.readQueuedInput().isNullOrEmpty()
                             val wordsSentenceCap = wordsFirstLetter && hardwareEvent == null && !isShifted &&
                                 !ExplicitLowercase.consume(key) &&
-                                SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, false) &&
+                                SettingsPreferences.getPrefsPublic(service).getBoolean(ENGLISH_SENTENCE_CAPS, DEFAULT_ENGLISH_SENTENCE_CAPS) &&
                                 withEditor { capitalizeEnglishHere() }
                             if (wordsFirstLetter) {
                                 // 告诉 cyime_english_words.lua 这次首字母是自动大写的：首选后给小写的，选过小写的记住（#465）。
@@ -3714,7 +3714,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val autoSpace = (state.pendingEnglishText.isNotEmpty() || nextWordPick) && !emailSuffix &&
             service.uiState.value.let { (it.isAsciiMode || it.inputProfile.typesLettersDirectly ||
                 typesEnglishWords(it.inputProfile, it.isAsciiMode)) && !it.inputTarget.isInternal } &&
-            SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
+            SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_ENGLISH_AUTO_SPACE)
         val leftCtxBeforeAssoc = service.predictionManager.lastCommittedText
         val shownAssocSnapshot = state.associationCandidates
         val pickedAssocWord = associationWordAt(state, index)

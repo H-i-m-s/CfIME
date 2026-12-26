@@ -93,6 +93,7 @@ internal fun takesWordsAutoSpace(text: String): Boolean = text.isNotEmpty() && t
 
 /** 「首字母大写」：英文和西、德、法、意、俄语键盘共用这一个开关（键名沿用英文时的旧名，已有的开关状态不变）。 */
 internal const val ENGLISH_SENTENCE_CAPS = "english_sentence_caps"
+internal const val DEFAULT_ENGLISH_SENTENCE_CAPS = false
 
 /**
  * Ask the editor about the real insertion point, including text the user moved into or selected.
@@ -113,7 +114,7 @@ internal fun englishSentenceStart(context: Context, connection: InputConnection?
     // 只跟设置走（12-04 他）：微信、QQ 这类输入框不声明 CAP_SENTENCES，开关开着也照样大写；
     // 只有不是文字框，或网址、邮箱、密码框才不大写。
     if (!sentenceCapsField(inputType)) return false
-    if (!SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_SENTENCE_CAPS, false)) return false
+    if (!SettingsPreferences.getPrefsPublic(context).getBoolean(ENGLISH_SENTENCE_CAPS, DEFAULT_ENGLISH_SENTENCE_CAPS)) return false
     val sentences = TextUtils.CAP_MODE_SENTENCES
     return try {
         // TextUtils returns CAP_MODE_WORDS at the start of a paragraph even when only

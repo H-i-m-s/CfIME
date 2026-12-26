@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 object TypingStats {
     private const val FILE_NAME = "typing_stats.txt"
     const val PREF_ENABLED = "typing_stats_enabled"
+    const val DEFAULT_ENABLED = true
 
     private val lock = Any()
     private val io = Executors.newSingleThreadExecutor { Thread(it, "typing-stats").apply { isDaemon = true } }
@@ -42,7 +43,7 @@ object TypingStats {
         if (appContext != null) return
         val app = context.applicationContext
         appContext = app
-        enabled = prefs(app).getBoolean(PREF_ENABLED, true)
+        enabled = prefs(app).getBoolean(PREF_ENABLED, DEFAULT_ENABLED)
         TouchStatsStore.init(app)
         io.execute { ensureLoaded() }
     }
@@ -225,7 +226,7 @@ object TypingStats {
         dirty = true
     }
 
-    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(PREF_ENABLED, true)
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(PREF_ENABLED, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, value: Boolean) {
         init(context)

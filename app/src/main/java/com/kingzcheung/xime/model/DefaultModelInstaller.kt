@@ -28,6 +28,7 @@ object DefaultModelInstaller {
 
     private fun preferences(context: Context) = context.getSharedPreferences("default_models", Context.MODE_PRIVATE)
     private const val KEY_ALLOW_METERED = "allow_metered"
+    private const val DEFAULT_ALLOW_METERED = false
     private const val KEY_GUIDE = "guide_ids"
     private const val KEY_AWAIT_GUIDE = "await_guide"
     private val waiting = MutableStateFlow(0L)
@@ -146,7 +147,7 @@ object DefaultModelInstaller {
             val pending = requestedModelIds(app).filterNot { isHandled(app, it) }
             if (pending.isEmpty()) { waiting.value = 0L; started.set(false); return@launch }
             // 移动数据不自动下几百 MB：等 Wi-Fi（换网时网络回调会再进来），或用户在设置首页确认用流量下载。
-            if (!prefs.getBoolean(KEY_ALLOW_METERED, false) && isMetered(app)) {
+            if (!prefs.getBoolean(KEY_ALLOW_METERED, DEFAULT_ALLOW_METERED) && isMetered(app)) {
                 waiting.value = missingBytes(app, pending)
                 if (waiting.value > 0) { started.set(false); return@launch }
             }

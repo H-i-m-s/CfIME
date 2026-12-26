@@ -15,13 +15,14 @@ import com.kingzcheung.xime.settings.SettingsPreferences
  */
 internal object SmartPunctuation {
     const val PREF_KEY = "smart_punctuation"
+    DEFAULT_ENABLED = false
 
     /** 刚转成半角的一个符号与它原来的样子；下一次上屏以汉字开头时就改回去。 */
     data class PendingRevert(val half: String, val full: String)
 
     /** 默认关：这项功能本仓库新加，默认开等于所有人一装上标点形态就变了，由用户自己打开。 */
     fun isEnabled(context: Context): Boolean =
-        SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, false)
+        SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, enabled).apply()

@@ -48,6 +48,7 @@ data class FrostedGlassProfiles(val light: FrostedGlassConfig, val dark: Frosted
 /** One material switch; blur and both opacities are stored per appearance (light and dark never overwrite each other). */
 object FrostedGlassPreferences {
     const val KEY_ENABLED = "frosted_glass_enabled"
+    const val DEFAULT_ENABLED = false
     const val KEY_BLUR_RADIUS = "frosted_glass_blur_radius_dp"
     const val KEY_BACKGROUND_OPACITY = "frosted_glass_background_opacity"
     const val KEY_KEY_OPACITY = "frosted_glass_key_opacity"
@@ -79,7 +80,7 @@ object FrostedGlassPreferences {
         migrateLegacy(context, prefs)
         migrateOpacityPair(context, prefs)
         migrateOpacitySplit(prefs)
-        val enabled = prefs.getBoolean(KEY_ENABLED, false)
+        val enabled = prefs.getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
         fun readAppearance(dark: Boolean): FrostedGlassConfig {
             val defaults = FrostedGlassConfig.defaults(dark, enabled)
             return FrostedGlassConfig(

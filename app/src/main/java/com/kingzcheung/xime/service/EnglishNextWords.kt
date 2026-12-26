@@ -20,7 +20,7 @@ internal object EnglishNextWords {
     fun isEnabled(context: Context): Boolean {
         val prefs = SettingsPreferences.getPrefsPublic(context)
         return if (prefs.contains(PREF_KEY)) prefs.getBoolean(PREF_KEY, DEFAULT)
-            else DEFAULT && prefs.getBoolean(SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, true)
+            else DEFAULT && prefs.getBoolean(SettingsPreferences.KEY_SMART_PREDICTION_ENABLED, SettingsPreferences.DEFAULT_SMART_PREDICTION_ENABLED)
     }
 
     /**

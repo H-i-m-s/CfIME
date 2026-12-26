@@ -15,12 +15,13 @@ import java.io.File
 internal object EnglishPhrases {
     /** 设置键，默认开（与上游 1.16.8 一致：只认完整编码、排在原词后面，不打编码时不多给）。 */
     const val PREF_KEY = "english_phrase_candidates"
+    DEFAULT_ENABLED = true
 
     /** 候选栏最多给几条。 */
     const val LIMIT = 5
 
     fun isEnabled(context: Context): Boolean =
-        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, true)
+        com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, on: Boolean) {
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, on).apply()

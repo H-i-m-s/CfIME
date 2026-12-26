@@ -26,6 +26,7 @@ object ModelAutoUpdater {
     private const val TAG = "ModelAutoUpdate"
     private const val PREFS = "model_auto_update"
     private const val KEY_ENABLED = "enabled"
+    private const val DEFAULT_ENABLED = true
     private const val PIN_PREFIX = "pinned_"
     private const val ATTEMPT_PREFIX = "attempt_"
 
@@ -53,7 +54,7 @@ object ModelAutoUpdater {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
 
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()

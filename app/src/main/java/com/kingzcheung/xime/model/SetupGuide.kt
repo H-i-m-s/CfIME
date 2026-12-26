@@ -40,6 +40,7 @@ object SetupGuide {
     private const val KEY_SHOWN = "setup_guide_shown"
     /** 引导里「有内存焦虑吗？」上次的回答，下次打开照它预选。 */
     private const val KEY_MEMORY_SAVER = "setup_guide_memory_saver"
+    private const val DEFAULT_MEMORY_SAVER = false
 
     /** 首次设置向导之后是否已经出现过（看过、设置过或点了“以后再说”）。 */
     fun isShown(context: Context): Boolean = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SHOWN, false)
@@ -139,7 +140,7 @@ object SetupGuide {
             availMemoryBytes = runCatching {
                 android.app.ActivityManager.MemoryInfo().also { context.getSystemService(android.app.ActivityManager::class.java)!!.getMemoryInfo(it) }.availMem
             }.getOrNull()?.takeIf { it > 0 },
-            memorySaver = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_MEMORY_SAVER, false),
+            memorySaver = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_MEMORY_SAVER, DEFAULT_MEMORY_SAVER),
             memoryExtras = memoryExtras(context),
             candidateRightKey = SettingsPreferences.candidateRightKey(context),
             gestureNav = gestureNavigation(context),

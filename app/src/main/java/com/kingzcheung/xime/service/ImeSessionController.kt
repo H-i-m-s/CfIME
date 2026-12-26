@@ -690,7 +690,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             service.rimeEngine.setOption("ascii_punct", false)
             return
         }
-        val full = SettingsPreferences.punctuationFullWidth(service, true)
+        val full = SettingsPreferences.punctuationFullWidth(service)
         service.rimeEngine.setOption("ascii_punct", !full)
         service.rimeEngine.setOption("full_shape", full)
     }

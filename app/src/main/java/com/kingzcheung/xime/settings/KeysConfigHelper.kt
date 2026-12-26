@@ -1229,9 +1229,9 @@ object KeysConfigHelper {
             LetterLayouts.load(context)
             val currentPrefs = SettingsPreferences.getPrefsPublic(context)
             semicolonOnShift = currentPrefs.getBoolean(
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_DOUBLE_PINYIN_SEMICOLON_ON_SHIFT)
             qwertySemicolonKey = currentPrefs.getBoolean(
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.QWERTY_SEMICOLON_KEY, false)
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.QWERTY_SEMICOLON_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_QWERTY_SEMICOLON_KEY)
             englishLongPressGroups = EnglishLongPress.decode(currentPrefs.getString(EnglishLongPress.PREF_KEY, null))
             englishLongPressCache.clear()
             invalidateGestureCache()

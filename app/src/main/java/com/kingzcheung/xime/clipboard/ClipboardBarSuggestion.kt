@@ -18,9 +18,10 @@ internal fun clipboardBarKeepsOnDelete(context: Context): Boolean =
  * 默认开 = 以前的样子。关掉后打开键盘不再在候选栏冒出刚复制的文字和图片；新短信验证码有自己的开关，照旧显示。
  */
 internal const val CLIPBOARD_SHOW_IN_BAR_KEY = "show_in_candidate_bar"
+private const val DEFAULT_CLIPBOARD_SHOW_IN_BAR = true
 
 internal fun clipboardShowsInCandidateBar(context: Context): Boolean =
-    context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(CLIPBOARD_SHOW_IN_BAR_KEY, true)
+    context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(CLIPBOARD_SHOW_IN_BAR_KEY, DEFAULT_CLIPBOARD_SHOW_IN_BAR)
 
 /** 候选栏要显示的剪贴板条目：验证码在前；[includeCopied] 关掉时只剩验证码。 */
 internal fun recentBarItems(sms: ClipboardItem?, copied: List<ClipboardItem>, cutoff: Long,

@@ -77,7 +77,12 @@ sealed interface DefaultRule<T> {
     }
 }
 
-/** 一个设置项的描述：存储键、编解码器、默认值规则、作用域与兜底方式。 */
+/**
+ * 一个设置项的描述：存储键、编解码器、默认值规则、作用域与兜底方式。
+ *
+ * 求值顺序：候选作用域存储键 → [legacyValue]（旧键只读回退）→ [recommendationValue]（设备推荐回退层，
+ * 与用户显式值分开存）→ [defaultRule]（固定默认或普通规则）。
+ */
 class SettingSpec<T>(
     val key: String,
     val codec: SettingCodec<T>,
@@ -85,6 +90,8 @@ class SettingSpec<T>(
     val defaultScope: SettingScope = SettingScope.Global,
     val fallbackScopes: List<SettingScope> = emptyList(),
     val legacyValue: ((SharedPreferences) -> T?)? = null,
+    /** 设备推荐值：返回 null 表示没有推荐，继续走 [defaultRule]；纯读取，绝不写盘。 */
+    val recommendationValue: ((SharedPreferences, DefaultContext) -> T?)? = null,
     val normalize: (T) -> T = { it },
 ) {
     init {

@@ -2,7 +2,8 @@ package com.kingzcheung.xime.settings.core
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
+import com.kingzcheung.xime.platform.DirectBoot
+import java.util.WeakHashMap
 
 /**
  * 统一设置存储与解析入口。
@@ -14,15 +15,18 @@ class SettingStore(
     context: Context,
     private val valuePrefs: SharedPreferences,
     private val metaPrefs: SharedPreferences,
-    private val currentVersionCodeProvider: () -> Long = { readPackageVersionCode(context) },
+    private val currentVersionCodeProvider: () -> Long = { packageVersionCode(context) },
 ) {
     private val appContext: Context = context.applicationContext ?: context
-    private val lock = Any()
 
-    /** 纯读取解析：当前作用域 → 回退作用域 → 旧键只读兜底 → 默认值规则。 */
+    /** 同一元数据文件的多个实例共用一把锁：读-改-写显式集合时才不会互相覆盖。 */
+    private val lock: Any = lockFor(metaPrefs)
+
+    /** 纯读取解析：当前作用域 → 回退作用域 → 旧键只读兜底 → 设备推荐 → 默认值规则。 */
     fun <T> resolve(spec: SettingSpec<T>, scope: SettingScope = spec.defaultScope): ResolvedSetting<T> =
         synchronized(lock) {
-            val explicitKeys = explicitKeysSnapshot()
+            // 已在锁内，NONE 无需再同步；只有命中已存值时才会拷贝显式集合。
+            val explicitKeys by lazy(LazyThreadSafetyMode.NONE) { explicitKeysSnapshot() }
             val candidates = ArrayList<SettingScope>(1 + spec.fallbackScopes.size)
             candidates += scope
             for (fallback in spec.fallbackScopes) {
@@ -42,12 +46,29 @@ class SettingStore(
                 return ResolvedSetting(spec.normalize(legacy), SettingOrigin.LEGACY_STORED, scope)
             }
 
-            val defaultContext = DefaultContext(
-                context = appContext,
-                scope = scope,
-                firstInstallVersionCode = firstInstallVersionCodeInternal(),
-                currentVersionCode = currentVersionCodeProvider(),
-            )
+            // 纯固定默认（无推荐、无规则）快路径：不构造 DefaultContext、不读首装版本、不问包版本号。
+            val defaultRule = spec.defaultRule
+            if (defaultRule is DefaultRule.Fixed && spec.recommendationValue == null) {
+                return ResolvedSetting(spec.normalize(defaultRule.value), SettingOrigin.FACTORY_DEFAULT, scope)
+            }
+
+            val defaultContext by lazy(LazyThreadSafetyMode.NONE) {
+                DefaultContext(
+                    context = appContext,
+                    scope = scope,
+                    firstInstallVersionCode = firstInstallVersionCodeInternal(),
+                    currentVersionCode = currentVersionCodeProvider(),
+                )
+            }
+            val recommended = spec.recommendationValue?.invoke(valuePrefs, defaultContext)
+            if (recommended != null) {
+                return ResolvedSetting(
+                    value = spec.normalize(recommended),
+                    origin = SettingOrigin.RECOMMENDATION,
+                    sourceScope = scope,
+                )
+            }
+
             val defaultValue = spec.defaultRule.evaluateDefault(defaultContext)
             return ResolvedSetting(
                 value = spec.normalize(defaultValue),
@@ -122,21 +143,51 @@ class SettingStore(
         private const val KEY_EXPLICIT_USER_KEYS = "explicit_user_keys"
         private const val KEY_FIRST_INSTALL_VERSION_CODE = "first_install_version_code"
 
-        /** 从项目现有主设置文件与独立元数据文件创建存储。 */
+        private val lockGuard = Any()
+        private val locks = WeakHashMap<SharedPreferences, Any>()
+
+        /** 包版本号在进程生命周期内不变（升级会重启进程），默认 provider 只算一次。 */
+        @Volatile
+        private var cachedPackageVersionCode: Long? = null
+
+        private fun packageVersionCode(context: Context): Long {
+            cachedPackageVersionCode?.let { return it }
+            val computed = runCatching {
+                val appContext = context.applicationContext ?: context
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCode
+            }.getOrDefault(0L)
+            cachedPackageVersionCode = computed
+            return computed
+        }
+
+        private fun lockFor(metaPrefs: SharedPreferences): Any =
+            synchronized(lockGuard) { locks.getOrPut(metaPrefs) { Any() } }
+
+        /**
+         * 按 DirectBoot 规则打开设置文件：用户未解锁且不在设备保护存储时返回纯内存空偏好，
+         * 不触碰凭据加密区（否则直接启动阶段会抛存储异常）。
+         */
+        private fun openPrefs(context: Context, name: String): SharedPreferences =
+            if (!DirectBoot.isUserUnlocked(context) && !context.isDeviceProtectedStorage) {
+                DirectBoot.lockedEmptyPreferences
+            } else {
+                context.getSharedPreferences(name, Context.MODE_PRIVATE)
+            }
+
+        /** 核心元数据文件（[META_PREFS_NAME]），同样走 DirectBoot 保护。 */
+        fun metaPrefsFor(context: Context): SharedPreferences {
+            val appContext = context.applicationContext ?: context
+            return openPrefs(appContext, META_PREFS_NAME)
+        }
+
+        /** 从项目现有主设置文件与独立元数据文件创建存储，两者都走 DirectBoot 保护。 */
         fun create(context: Context): SettingStore {
             val appContext = context.applicationContext ?: context
             return SettingStore(
                 context = appContext,
-                valuePrefs = appContext.getSharedPreferences(VALUE_PREFS_NAME, Context.MODE_PRIVATE),
-                metaPrefs = appContext.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE),
+                valuePrefs = openPrefs(appContext, VALUE_PREFS_NAME),
+                metaPrefs = openPrefs(appContext, META_PREFS_NAME),
             )
         }
     }
 }
-
-private fun readPackageVersionCode(context: Context): Long =
-    try {
-        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-    } catch (_: PackageManager.NameNotFoundException) {
-        0L
-    }

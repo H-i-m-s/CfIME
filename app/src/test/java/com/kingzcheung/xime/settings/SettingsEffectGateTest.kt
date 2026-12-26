@@ -86,8 +86,9 @@ class SettingsEffectGateTest {
         }.toMap()
         val unknown = schemas.keys - chineseKeyboards - notKeyboards.keys
         assertEquals("新的中文方案：写进 chineseKeyboards（中文输出要接上）或 notKeyboards（写理由）", emptySet<String>(), unknown)
-        // 输入法按键前写给引擎的中文输出选项都要在 [chineseOutput] 里登记（新加一个选项就得说清哪些方案接）。
-        val session = File("src/main/java/com/kingzcheung/xime/service/ImeSessionController.kt").readText()
+        // 输入法按键前写给引擎的中文输出选项（组装在 CandidateEngineOptions，由 ImeSessionController 推给引擎）都要在 [chineseOutput] 里登记（新加一个选项就得说清哪些方案接）。
+        val session = listOf("ImeSessionController.kt", "CandidateEngineOptions.kt")
+            .joinToString("\n") { File("src/main/java/com/kingzcheung/xime/service/$it").readText() }
         val sent = Regex("""add\("(\w+)" to""").findAll(session).map { it.groupValues[1] }.toSet()
         val unregistered = sent - chineseOutput.values.flatMap { it.options }.toSet() - engineOnlyOptions.keys
         assertEquals("applyCandidateOptions 新写的引擎选项：登记进 chineseOutput 或 engineOnlyOptions（写理由）",

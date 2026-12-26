@@ -44,9 +44,6 @@ internal fun pauseLookupWanted(
 internal fun pauseInputLetters(input: String, merged14: Boolean): Boolean =
     if (merged14) input.all { it in "QETUOADGJZCBlm" } else input.all { it in 'a'..'z' }
 
-/** 方案里也有、但由设置页开关决定的 Rime 开关：不从 user.yaml 恢复，见 [ImeSessionController.applyCandidateOptions]。 */
-private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
-
 /** 词库是简体、「繁体输出」靠 traditionalization 显示繁体的方案；学词要按简体对词条（#698）。 */
 internal val SIMPLIFIED_DICTIONARY_SCHEMES = setOf(
     InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI, InputScheme.WUBI_PINYIN, InputScheme.STROKE,
@@ -721,66 +718,48 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val lLetter = !com.kingzcheung.xime.ui.keyboard.JapaneseLongVowelKey.fromName(
             prefs.getString(KeyboardInputPreferences.JAPANESE_LONG_VOWEL_KEY, null)).lIsLongVowel
         com.kingzcheung.xime.rime.japaneseLIsLongVowel = !lLetter
-        val options = buildList {
-            add("cyime_mixed_input" to prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, KeyboardInputPreferences.DEFAULT_MIXED_INPUT))
-            add("traditionalization" to traditional)
-            if (scheme == InputScheme.CANGJIE) add("simplification" to !traditional)
-            if (scheme == InputScheme.ZHUYIN) {
-                add("zh_tw" to true) // 声调表使用台湾字形，简体输出在声调筛选后转换。
-                add("zhuyin_simplified" to !traditional) // 注音也跟「繁体输出」：关时转简体。
-            }
-            add("_cyime_datetime_off" to !prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, KeyboardInputPreferences.DEFAULT_DATETIME_CANDIDATES))
-            // 「候选按前文排序」（默认开）：关时让重排不用左侧上下文。这是运行时选项，不写 user.yaml，不换方案，
-            // 也不动正在进行的组合；下一段翻译就按新值算（见 T9ScriptOptions::LoadT9Options）。
-            add("_cyime_left_context_off" to !SettingsPreferences.isCandidateLeftContextEnabled(service))
-            // 「候选随选择调整」（默认开）：关时引擎不再读选择证据；已有的行留在文件里，重新打开就继续生效。
-            add("_cyime_selection_bias_off" to !SettingsPreferences.isCandidateSelectionBiasEnabled(service))
-            // 表情候选默认开（用户 12-04「表情联想问的人太多了」）：换新键 candidate_emoji_v2，老用户顺手存下的关不再算数。
-            add("emoji" to prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI))
-            // 「扩充候选表情」子开关默认开；关掉时走运行时选项 `_cyime_emoji_expanded_off`，让底层切回上游常用表与旧位置规则。
-            // 运行时选项，不写 user.yaml、不换方案、不动正在进行的组合。
-            add("_cyime_emoji_expanded_off" to !prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI_EXPANDED))
-            add("cyime_symbol_names" to prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, KeyboardInputPreferences.DEFAULT_SYMBOL_NAMES))
-            add("cyime_chemical_formulas" to prefs.getBoolean(KeyboardInputPreferences.CHEMICAL_FORMULAS_KEY, KeyboardInputPreferences.DEFAULT_CHEMICAL_FORMULAS))
-            add("cyime_greek_letters" to prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, KeyboardInputPreferences.DEFAULT_GREEK_LETTERS))
-            val cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, KeyboardInputPreferences.DEFAULT_CYLM_LONG_ALTERNATIVE)
-            if (persist || cylmAlternative) add("cyime_cylm_alternative" to cylmAlternative)
-            add("cyime_rare_chars" to prefs.getBoolean(KeyboardInputPreferences.RARE_CHARACTERS_KEY, KeyboardInputPreferences.DEFAULT_RARE_CHARACTERS))
-            // 日文汉字、韩文汉字、粤语字（11-20 从生僻字分出来），同一个 lua 按各自的选项查各自的表。
-            add("cyime_japanese_kanji" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.JAPANESE_KANJI_KEY))
-            add("cyime_korean_hanja" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.KOREAN_HANJA_KEY))
-            add("cyime_cantonese_chars" to KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY))
-            // 九键停一下后的数字纠错跟「拼音纠错」的开关走：按到上下左右的键跟邻键纠错，两个数字按反跟顺序纠错
-            // （设置页里它要先开邻键纠错），少按一个跟漏键纠错。选项为真 = 关，没写过时都开。
-            val neighbor = prefs.getBoolean("neighbor_correction", KeyboardInputPreferences.DEFAULT_NEIGHBOR_CORRECTION)
-            add("_cyime_digit_tap_off" to !neighbor)
-            add("_cyime_digit_swap_off" to
-                !(neighbor && com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION)))
-            add("_cyime_digit_omission_off" to
-                !com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.OMISSION))
-            // 九键打字时纠错（11-30，单独开关，默认关）：t9_pinyin 的 translator/cyime_merged_neighbor_option 读这个选项，
-            // 选项为真 = 开（和上面几个反过来，没写过时是关）。关着时引擎不查纠错，和没有这个功能一样快。
-            add("cyime_t9_typing_correction" to
-                prefs.getBoolean(KeyboardInputPreferences.T9_TYPING_CORRECTION_KEY, KeyboardInputPreferences.DEFAULT_T9_TYPING_CORRECTION))
-            // 双拼停一下后的纠错跟同样三个开关走：少打一个键跟漏键纠错，同一个键多按一下跟多键纠错，两个键打反跟顺序纠错
-            // （后两个在设置页里要先开邻键纠错）。
-            add("_cyime_pause_omission_off" to
-                !com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.OMISSION))
-            add("_cyime_pause_extra_off" to
-                !(neighbor && com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.EXTRA)))
-            add("_cyime_pause_swap_off" to
-                !(neighbor && com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION)))
-            // 14 键打字时的邻键纠错（固定键位表，见 pinyin_14jian 的 cyime_merged_key_neighbors）跟「邻键纠错」走。
-            add("_cyime_merged_neighbor_off" to !neighbor)
-            add("_cyime_l_letter" to lLetter)
-        }
+        // 三个纠错开关各读一次（纯配置读取，同一开关原来在多个选项里各读一遍）。
+        val typoOmission = com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.OMISSION)
+        val typoExtra = com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.EXTRA)
+        val typoSwap = com.kingzcheung.xime.settings.SpellingPatches.typo(service, com.kingzcheung.xime.settings.SpellingPatches.Typo.TRANSPOSITION)
+        // 九键停一下后的数字纠错跟「拼音纠错」的开关走，受这个总开关约束；没写过时按键盘输入偏好的默认。
+        val neighbor = prefs.getBoolean("neighbor_correction", KeyboardInputPreferences.DEFAULT_NEIGHBOR_CORRECTION)
+        val options = CandidateEngineOptions.build(
+            CandidateEngineOptions.Input(
+                mixedInput = prefs.getBoolean(KeyboardInputPreferences.MIXED_INPUT_KEY, KeyboardInputPreferences.DEFAULT_MIXED_INPUT),
+                traditional = traditional,
+                isCangjie = scheme == InputScheme.CANGJIE,
+                isZhuyin = scheme == InputScheme.ZHUYIN,
+                datetime = prefs.getBoolean(KeyboardInputPreferences.DATETIME_CANDIDATES_KEY, KeyboardInputPreferences.DEFAULT_DATETIME_CANDIDATES),
+                leftContextEnabled = SettingsPreferences.isCandidateLeftContextEnabled(service),
+                selectionBiasEnabled = SettingsPreferences.isCandidateSelectionBiasEnabled(service),
+                // 表情候选默认开（用户 12-04「表情联想问的人太多了」）：换新键 candidate_emoji_v2，老用户顺手存下的关不再算数。
+                emoji = prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI),
+                emojiExpanded = prefs.getBoolean(KeyboardInputPreferences.CANDIDATE_EMOJI_EXPANDED_KEY, KeyboardInputPreferences.DEFAULT_CANDIDATE_EMOJI_EXPANDED),
+                symbolNames = prefs.getBoolean(KeyboardInputPreferences.SYMBOL_NAMES_KEY, KeyboardInputPreferences.DEFAULT_SYMBOL_NAMES),
+                chemicalFormulas = prefs.getBoolean(KeyboardInputPreferences.CHEMICAL_FORMULAS_KEY, KeyboardInputPreferences.DEFAULT_CHEMICAL_FORMULAS),
+                greekLetters = prefs.getBoolean(KeyboardInputPreferences.GREEK_LETTERS_KEY, KeyboardInputPreferences.DEFAULT_GREEK_LETTERS),
+                cylmAlternative = prefs.getBoolean(KeyboardInputPreferences.CYLM_LONG_ALTERNATIVE_KEY, KeyboardInputPreferences.DEFAULT_CYLM_LONG_ALTERNATIVE),
+                persist = persist,
+                rareChars = prefs.getBoolean(KeyboardInputPreferences.RARE_CHARACTERS_KEY, KeyboardInputPreferences.DEFAULT_RARE_CHARACTERS),
+                japaneseKanji = KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.JAPANESE_KANJI_KEY),
+                koreanHanja = KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.KOREAN_HANJA_KEY),
+                cantoneseChars = KeyboardInputPreferences.splitFromRare(prefs, KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY),
+                neighbor = neighbor,
+                typoOmission = typoOmission,
+                typoExtra = typoExtra,
+                typoSwap = typoSwap,
+                t9TypingCorrection = prefs.getBoolean(KeyboardInputPreferences.T9_TYPING_CORRECTION_KEY, KeyboardInputPreferences.DEFAULT_T9_TYPING_CORRECTION),
+                lLetter = lLetter,
+            ),
+        )
         var changed = false
         for ((name, value) in options) {
             if (service.rimeEngine.getOption(name) != value) {
                 service.rimeEngine.setOption(name, value)
                 changed = true
             }
-            if (persist && name in SETTING_SWITCHES && service.rimeEngine.getUserConfigBool("var/option/$name") != value) {
+            if (persist && name in CandidateEngineOptions.PERSISTED_IN_USER_CONFIG && service.rimeEngine.getUserConfigBool("var/option/$name") != value) {
                 service.rimeEngine.setUserConfigBool("var/option/$name", value)
             }
         }
@@ -810,7 +789,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // 由 applyPunctuationWidth 统一回写（否则这里会把用户选择覆盖成旧值）。
             if (isPunctuationWidthSwitch(def)) continue
             // 简繁、表情也不从 user.yaml 恢复：权威来源是设置页的开关，由下面的 applyCandidateOptions 写回。
-            if (def.name in SETTING_SWITCHES || def.name == "simplification" && scheme == InputScheme.CANGJIE) continue
+            if (def.name in CandidateEngineOptions.PERSISTED_IN_USER_CONFIG || def.name == "simplification" && scheme == InputScheme.CANGJIE) continue
             if (def.name == "zh_tw" && scheme == InputScheme.ZHUYIN) continue
             if (def.name.isNotEmpty()) {
                 // 导入的方案用户没切过（user.yaml 里没有这一项）就按方案写的默认值（reset），不能一律当成关：

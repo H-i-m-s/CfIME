@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -14,6 +15,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -278,6 +282,143 @@ class SettingStoreTest {
         store.setByUser(spec, 500)
         assertEquals(100, valuePrefs.getInt("normalized_volume", -1))
         assertEquals(100, store.resolve(spec).value)
+    }
+
+    @Test fun recommendationAppliesAfterLegacyButBeforeDefaultWithoutWriting() {
+        var versionCalls = 0
+        val versioned = SettingStore(app, valuePrefs, metaPrefs) { versionCalls++; 300L }
+        var seenPrefs: SharedPreferences? = null
+        var seenContext: DefaultContext? = null
+        val spec = SettingSpec(
+            key = "recommended_flag",
+            codec = SettingCodecs.boolean,
+            defaultRule = DefaultRule.Fixed(true),
+            legacyValue = { prefs ->
+                if (prefs.contains("recommended_flag_old")) prefs.getBoolean("recommended_flag_old", false) else null
+            },
+            recommendationValue = { prefs, context ->
+                seenPrefs = prefs
+                seenContext = context
+                if (prefs.contains("device_recommended_recommended_flag")) {
+                    prefs.getBoolean("device_recommended_recommended_flag", true)
+                } else {
+                    null
+                }
+            },
+        )
+        val beforeMeta = HashMap(metaPrefs.all)
+
+        // 推荐键不存在：不误标 RECOMMENDATION，走固定默认
+        val factory = versioned.resolve(spec)
+        assertEquals(true, factory.value)
+        assertEquals(SettingOrigin.FACTORY_DEFAULT, factory.origin)
+        assertEquals(1, versionCalls)
+        assertSame(valuePrefs, seenPrefs)
+        assertEquals(300L, seenContext?.currentVersionCode)
+        assertEquals(SettingScope.Global, seenContext?.scope)
+        assertFalse(valuePrefs.contains("recommended_flag"))
+
+        // 推荐键存在：推荐值在固定默认之前生效，标记 RECOMMENDATION
+        valuePrefs.edit().putBoolean("device_recommended_recommended_flag", false).commit()
+        val recommended = versioned.resolve(spec)
+        assertEquals(false, recommended.value)
+        assertEquals(SettingOrigin.RECOMMENDATION, recommended.origin)
+        assertEquals(SettingScope.Global, recommended.sourceScope)
+
+        // 旧键回退比推荐更优先，且到旧键为止不构造 DefaultContext
+        valuePrefs.edit().putBoolean("recommended_flag_old", true).commit()
+        versionCalls = 0
+        val legacy = versioned.resolve(spec)
+        assertEquals(true, legacy.value)
+        assertEquals(SettingOrigin.LEGACY_STORED, legacy.origin)
+        assertEquals(0, versionCalls)
+
+        // 用户值存储键最优先；命中存储时不构造 DefaultContext（纯读，开销不变）
+        valuePrefs.edit().putBoolean("recommended_flag", false).commit()
+        versionCalls = 0
+        val stored = versioned.resolve(spec)
+        assertEquals(false, stored.value)
+        assertEquals(SettingOrigin.LEGACY_STORED, stored.origin)
+        assertEquals(0, versionCalls)
+
+        // 整个推荐/旧键/默认过程不写盘：值文件只有测试自己写的三个键，元数据文件没动
+        assertEquals(
+            setOf("device_recommended_recommended_flag", "recommended_flag_old", "recommended_flag"),
+            valuePrefs.all.keys,
+        )
+        assertEquals(beforeMeta, metaPrefs.all)
+    }
+
+    @Test fun recommendationValueIsNormalized() {
+        val store = SettingStore(app, valuePrefs, metaPrefs) { 300L }
+        val spec = SettingSpec(
+            key = "normalized_recommendation",
+            codec = SettingCodecs.int,
+            defaultRule = DefaultRule.Fixed(0),
+            recommendationValue = { _, _ -> 500 },
+            normalize = { it.coerceIn(0, 100) },
+        )
+        val resolved = store.resolve(spec)
+        assertEquals(100, resolved.value)
+        assertEquals(SettingOrigin.RECOMMENDATION, resolved.origin)
+        assertTrue(valuePrefs.all.isEmpty())
+    }
+
+    @Test fun fixedDefaultWithoutRecommendationSkipsDefaultContext() {
+        var versionCalls = 0
+        val counting = SettingStore(app, valuePrefs, metaPrefs) { versionCalls++; 300L }
+        val spec = SettingSpec("pure_fixed", SettingCodecs.boolean, DefaultRule.Fixed(true))
+
+        // 纯固定默认快路径：固定默认 + 无推荐，干净存储下不构造 DefaultContext
+        val resolved = counting.resolve(spec)
+        assertEquals(true, resolved.value)
+        assertEquals(SettingOrigin.FACTORY_DEFAULT, resolved.origin)
+        assertEquals(0, versionCalls)
+        assertTrue(valuePrefs.all.isEmpty())
+        assertTrue(metaPrefs.all.isEmpty())
+
+        // 对比：带安装版本规则的默认仍需要 DefaultContext，会问一次版本提供方
+        val versionedSpec = SettingSpec(
+            "versioned_without_recommendation",
+            SettingCodecs.boolean,
+            DefaultRule.byFirstInstallVersion(cutoffVersionCode = 100, freshValue = true, existingValue = false),
+        )
+        counting.resolve(versionedSpec)
+        assertEquals(1, versionCalls)
+    }
+
+    @Test fun storesSharingTheSameMetaPrefsKeepExplicitKeysUnderAlternatingAndConcurrentWrites() {
+        // 两个独立实例共享同一对偏好文件：锁按元数据文件实例共享，读-改-写显式集合不互相覆盖
+        val storeA = SettingStore(app, valuePrefs, metaPrefs) { 300L }
+        val storeB = SettingStore(app, valuePrefs, metaPrefs) { 300L }
+        val first = SettingSpec("shared_first", SettingCodecs.boolean, DefaultRule.Fixed(false))
+        val second = SettingSpec("shared_second", SettingCodecs.boolean, DefaultRule.Fixed(false))
+
+        // 连续交替 setByUser/reset：每一步都从上一次的结果接着来
+        storeA.setByUser(first, true)
+        storeB.setByUser(second, true)
+        assertEquals(setOf("shared_first", "shared_second"), metaPrefs.getStringSet("explicit_user_keys", emptySet()))
+        storeA.setByUser(first, false)
+        assertEquals(setOf("shared_first", "shared_second"), metaPrefs.getStringSet("explicit_user_keys", emptySet()))
+        storeB.reset(second)
+        assertEquals(setOf("shared_first"), metaPrefs.getStringSet("explicit_user_keys", emptySet()))
+        storeA.reset(first)
+        assertEquals(emptySet<String>(), metaPrefs.getStringSet("explicit_user_keys", emptySet()))
+
+        // 两个线程各写自己的键：共用锁保证谁也不会把对方刚写进去的显式键盖掉
+        val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+        val start = CountDownLatch(1)
+        val rounds = 100
+        val workers = listOf(
+            thread { try { start.await(); repeat(rounds) { storeA.setByUser(first, true) } } catch (t: Throwable) { errors += t } },
+            thread { try { start.await(); repeat(rounds) { storeB.setByUser(second, false) } } catch (t: Throwable) { errors += t } },
+        )
+        start.countDown()
+        workers.forEach { it.join(5_000) }
+        assertEquals(emptyList<Throwable>(), errors)
+        assertEquals(setOf("shared_first", "shared_second"), metaPrefs.getStringSet("explicit_user_keys", emptySet()))
+        assertTrue(storeA.isExplicit(first))
+        assertTrue(storeB.isExplicit(second))
     }
 
     @Test fun namedScopeRejectsSeparatorsAndMapsSeparately() {

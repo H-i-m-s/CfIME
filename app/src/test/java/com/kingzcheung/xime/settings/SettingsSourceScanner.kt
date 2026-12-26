@@ -7,7 +7,8 @@ import java.io.File
  * 「排查所有设置项和实际功能不符的都改了」）。只看源码文字，不编译、不跑界面，新加的设置、新写的页面不用登记就会被扫到。
  *
  * - 键：put*／remove 的第一个参数，写成字面量或字符串常量（const val X = "…"）的都认；拼出来的键（"x_$id"）认不出，不管。
- * - 读：get*／contains 的第一个参数；偏好监听里（`when (key)`、OnSharedPreferenceChangeListener）提到的键常量也算读。
+ * - 读：get*／contains 的第一个参数；统一默认值表 [SettingCatalog] 的封装读取（`resolveBoolean(键, …)`）的第一个参数
+ *   也算读（各 getter 只管转发给它）；偏好监听里（`when (key)`、OnSharedPreferenceChangeListener）提到的键常量也算读。
  * - 调用：`Owner.fn(`（Owner 是 fn 所在的 object/class），同一个文件里的 `fn(`，以及全项目只有一个叫 fn 的函数时的
  *   `x.fn(`、`fn(`、`::fn`。重名的函数（read、load……）只认前两种，免得随便一个同名调用就算接上了。
  */
@@ -61,6 +62,10 @@ internal class SettingsSourceScanner(root: File) {
     val reads: Map<String, List<Site>> = run {
         val direct = sites(Regex("""\b(?:get(?:Boolean|String|Int|Float|Long|StringSet)|contains)$KEY_ARG"""))
             .mapValues { it.value.toMutableList() }.toMutableMap()
+        // 经统一默认值表读取的键：`SettingCatalog.resolveBoolean(KEY_XXX, context)` 的键是第一个参数。
+        for ((key, list) in sites(Regex("""\bresolveBoolean$KEY_ARG"""))) {
+            direct.getOrPut(key) { mutableListOf() } += list
+        }
         val listener = Regex("""when\s*\(\s*key\s*\)|OnSharedPreferenceChangeListener""")
         val ref = Regex("""(?<![\w"])(?:\w+\.)*([A-Z][A-Z0-9_]+)\b""")
         for ((file, list) in functions) {

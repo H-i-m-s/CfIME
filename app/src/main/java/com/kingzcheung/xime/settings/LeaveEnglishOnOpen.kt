@@ -8,8 +8,13 @@ import android.content.Context
  */
 object LeaveEnglishOnOpen {
     const val PREF_KEY = "leave_english_on_open"
+    const val DEFAULT_ENABLED = false
 
-    fun enabled(context: Context): Boolean = SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, false)
+    fun enabled(context: Context): Boolean = SettingsPreferences.getPrefsPublic(context).getBoolean(PREF_KEY, DEFAULT_ENABLED)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREF_KEY, enabled).apply()
+    }
 
     /**
      * 只在进新输入框时（同一输入框重启不算）、正在英文、方案的语言开着时退出。

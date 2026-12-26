@@ -46,22 +46,22 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
         mutableStateOf(AuxCodeController.toneEnabled(prefs))
     }
     var toneDigits by remember(keyboardPrefs.auxCodeToneDigits) {
-        mutableStateOf(prefs.getBoolean(AuxCodeController.TONE_DIGITS_KEY, false))
+        mutableStateOf(keyboardPrefs.auxCodeToneDigits)
     }
     var direct by remember(keyboardPrefs.auxCodeDirect, keyboardPrefs.doublePinyinAuxCode) {
         mutableStateOf(AuxCodeController.directEnabled(prefs))
     }
     var fullPinyinDirect by remember(keyboardPrefs.auxCodeFullPinyinDirect, keyboardPrefs.doublePinyinAuxCode) {
-        mutableStateOf(prefs.getBoolean(AuxCodeController.FULL_PINYIN_AUTO_KEY, false))
+        mutableStateOf(keyboardPrefs.auxCodeFullPinyinDirect)
     }
     var uppercaseAux by remember(keyboardPrefs.auxCodeUppercase) {
-        mutableStateOf(prefs.getBoolean(AuxCodeController.UPPERCASE_KEY, false))
+        mutableStateOf(keyboardPrefs.auxCodeUppercase)
     }
     var semicolonAux by remember(keyboardPrefs.auxCodeSemicolon, keyboardPrefs.doublePinyinAuxCode) {
         mutableStateOf(AuxCodeController.semicolonEnabled(prefs))
     }
     var showChip by remember(keyboardPrefs.auxCodeShowChip) {
-        mutableStateOf(prefs.getBoolean(AuxCodeController.CHIP_KEY, false))
+        mutableStateOf(keyboardPrefs.auxCodeShowChip)
     }
     val currentSchemaId = remember(context) { SettingsPreferences.getCurrentSchema(context) }
     val currentSchemaUsesSemicolon = remember(currentSchemaId) {
@@ -90,7 +90,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                         checked = direct && hasDirectSource,
                         lockMessage = if (!hasDirectSource) "请先选择形码表或开启候选页笔画按钮" else null,
                         onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.AUTO_KEY, on).apply()
+                            AuxCodeController.setAutoEnabled(context, on)
                             direct = on
                         })
                     HorizontalDivider()
@@ -102,7 +102,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                         checked = fullPinyinDirect && hasShapeTable,
                         lockMessage = if (!hasShapeTable) "请先选择形码表" else null,
                         onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.FULL_PINYIN_AUTO_KEY, on).apply()
+                            AuxCodeController.setFullPinyinAutoEnabled(context, on)
                             fullPinyinDirect = on
                         })
                     HorizontalDivider()
@@ -111,7 +111,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                         checked = uppercaseAux && hasShapeTable,
                         lockMessage = if (!hasShapeTable) "请先选择形码表" else null,
                         onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.UPPERCASE_KEY, on).apply()
+                            AuxCodeController.setUppercaseEnabled(context, on)
                             uppercaseAux = on
                         })
                 }
@@ -123,7 +123,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     SettingsToggleItem(Icons.TwoTone.FilterAlt, "候选页笔画按钮",
                         "展开候选页底部显示一丨丿丶乛五个按钮筛字，引导键后输入 hspnz 也能筛",
                         checked = stroke, onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.STROKE_KEY, on).apply()
+                            AuxCodeController.setStrokeEnabled(context, on)
                             stroke = on
                         })
                 }
@@ -143,7 +143,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     SettingsToggleItem(Icons.TwoTone.GraphicEq, "声调筛选",
                         "配合分号键、「辅」键或实体键盘 ` 引导输入 1–5（或右手对称 6–9、0）按声调筛字",
                         checked = tone, onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.TONE_KEY, on).apply()
+                            AuxCodeController.setToneEnabled(context, on)
                             tone = on
                         })
                 }
@@ -152,7 +152,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     SettingsToggleItem(Icons.TwoTone.Dialpad, "数字键直接打声调",
                         "触屏布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字与数字行）；物理键盘保持数字选词，用 ; 或 ` 引导声调",
                         checked = toneDigits, onCheckedChange = { on ->
-                            prefs.edit().putBoolean(AuxCodeController.TONE_DIGITS_KEY, on).apply()
+                            AuxCodeController.setToneDigitsEnabled(context, on)
                             toneDigits = on
                         })
                 }
@@ -167,7 +167,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     checked = semicolonAux && hasGuidedSource,
                     lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启候选页笔画按钮、声调筛选" else null,
                     onCheckedChange = { on ->
-                        prefs.edit().putBoolean(AuxCodeController.SEMICOLON_KEY, on).apply()
+                        AuxCodeController.setSemicolonEnabled(context, on)
                         semicolonAux = on
                     })
                 SettingsNote(
@@ -183,7 +183,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     checked = showChip && hasGuidedSource,
                     lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启候选页笔画按钮、声调筛选" else null,
                     onCheckedChange = { on ->
-                        prefs.edit().putBoolean(AuxCodeController.CHIP_KEY, on).apply()
+                        AuxCodeController.setChipEnabled(context, on)
                         showChip = on
                     })
             }

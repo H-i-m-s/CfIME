@@ -166,13 +166,15 @@ class SettingStore(
         /**
          * 按 DirectBoot 规则打开设置文件：用户未解锁且不在设备保护存储时返回纯内存空偏好，
          * 不触碰凭据加密区（否则直接启动阶段会抛存储异常）。
+         * 窄打桩的测试上下文只给一个文件名回答、其余返回 null 或抛异常，同样回退空偏好。
          */
-        private fun openPrefs(context: Context, name: String): SharedPreferences =
+        private fun openPrefs(context: Context, name: String): SharedPreferences {
             if (!DirectBoot.isUserUnlocked(context) && !context.isDeviceProtectedStorage) {
-                DirectBoot.lockedEmptyPreferences
-            } else {
-                context.getSharedPreferences(name, Context.MODE_PRIVATE)
+                return DirectBoot.lockedEmptyPreferences
             }
+            return runCatching { context.getSharedPreferences(name, Context.MODE_PRIVATE) }.getOrNull()
+                ?: DirectBoot.lockedEmptyPreferences
+        }
 
         /** 核心元数据文件（[META_PREFS_NAME]），同样走 DirectBoot 保护。 */
         fun metaPrefsFor(context: Context): SharedPreferences {

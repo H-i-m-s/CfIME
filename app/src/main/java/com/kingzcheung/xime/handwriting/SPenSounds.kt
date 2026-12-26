@@ -39,7 +39,7 @@ class SPenSounds(private val context: Context) {
     /** 与按键音同一设置：「录屏时包含按键音」打开时按媒体声音播放（录屏录得到），静音 / 振动模式和勿扰时自己不出声。 */
     private val capturable: Boolean by lazy {
         com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
-            .getBoolean(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_CAPTURABLE, false)
+            .getBoolean(com.kingzcheung.xime.service.FeedbackManager.KEY_SOUND_CAPTURABLE, com.kingzcheung.xime.service.FeedbackManager.DEFAULT_SOUND_CAPTURABLE)
     }
 
     private fun muted(): Boolean = runCatching {

@@ -929,7 +929,7 @@ private fun LayoutDisplayPage(
                     // 注释隐藏时内容选项无意义：整段不显示，也不会触发释义词典下载。
                     if (commentMode != com.kingzcheung.xime.settings.CandidateCommentMode.HIDE) {
                         val prefs = SettingsPreferences.getPrefsPublic(context)
-                        var wubiHints by remember { mutableStateOf(prefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false)) }
+                        var wubiHints by remember { mutableStateOf(prefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, SettingsPreferences.DEFAULT_HANDWRITING_WUBI_HINTS)) }
                         SettingsToggleItem(Icons.TwoTone.FormatColorFill, "手写候选显示五笔编码",
                             "用五笔方案时，手写候选显示五笔编码", wubiHints, {
                                 wubiHints = it
@@ -1088,11 +1088,13 @@ internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
     var diagnostic by remember(context) { mutableStateOf(SettingsPreferences.getKeyboardBottomDiagnostic(context)) }
     var bottomLiftActions by remember(context) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
-            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true))
+            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY,
+                KeyboardInputPreferences.DEFAULT_BOTTOM_LIFT_ACTIONS))
     }
     var bottomLiftCompactBottomRow by remember(context) {
         mutableStateOf(SettingsPreferences.getPrefsPublic(context)
-            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false))
+            .getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY,
+                KeyboardInputPreferences.DEFAULT_BOTTOM_LIFT_COMPACT_BOTTOM_ROW))
     }
     var bottomLiftLeftAction by remember(context) {
         mutableStateOf(BottomLiftAction.fromId(
@@ -1127,10 +1129,12 @@ internal fun FixedBottomCalibrationSettings(bubble: BottomLiftBubbleState) {
             }
             // 留白按钮的开关与左右功能可能在别处改（恢复备份、性能项），这一页跟着刷新。
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY) {
-                bottomLiftActions = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY, true)
+                bottomLiftActions = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_ACTIONS_KEY,
+                    KeyboardInputPreferences.DEFAULT_BOTTOM_LIFT_ACTIONS)
             }
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY) {
-                bottomLiftCompactBottomRow = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY, false)
+                bottomLiftCompactBottomRow = prefs.getBoolean(KeyboardInputPreferences.BOTTOM_LIFT_COMPACT_BOTTOM_ROW_KEY,
+                    KeyboardInputPreferences.DEFAULT_BOTTOM_LIFT_COMPACT_BOTTOM_ROW)
             }
             if (key == KeyboardInputPreferences.BOTTOM_LIFT_LEFT_ACTION_KEY) {
                 bottomLiftLeftAction = BottomLiftAction.fromId(

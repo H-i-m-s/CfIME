@@ -332,6 +332,10 @@ class FeedbackManager(private val context: Context) {
 
         /** 设置页「录屏时包含按键音」写入的偏好键，默认关。 */
         const val KEY_SOUND_CAPTURABLE = "key_sound_capturable"
+        const val DEFAULT_SOUND_CAPTURABLE = false
+
+        fun soundCapturable(context: android.content.Context): Boolean =
+            SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, DEFAULT_SOUND_CAPTURABLE)
 
         const val KEY_CURSOR_STEP_HAPTIC = "cursor_step_haptic"
         const val KEY_CURSOR_STEP_SOUND = "cursor_step_sound"
@@ -412,7 +416,7 @@ class FeedbackManager(private val context: Context) {
             "haptics channel=${hapticProfile.channel} tune=${tuneLabel(hapticProfile.tune)} " +
                 "level=$pressLevel/$longPressLevel"
         )
-        soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
+        soundCapturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, DEFAULT_SOUND_CAPTURABLE)
         initSoundPool(loadCustomAsync = true)
         loadSettings()
         com.kingzcheung.xime.util.FileLogger.i("FeedbackManager") {
@@ -540,7 +544,7 @@ class FeedbackManager(private val context: Context) {
                     }
                 }
                 KEY_SOUND_CAPTURABLE -> {
-                    val capturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
+                    val capturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, DEFAULT_SOUND_CAPTURABLE)
                     if (capturable != soundCapturable) {
                         // 音频用途在 SoundPool 建立时固定，切换时重建（十几个小文件，重新加载很快）。
                         // 在声音线程上换，免得正在放的那一下用到已释放的 SoundPool。

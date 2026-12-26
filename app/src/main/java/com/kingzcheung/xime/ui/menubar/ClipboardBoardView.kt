@@ -453,9 +453,10 @@ internal fun clipboardShowsSnippets(prefs: android.content.SharedPreferences): B
 
 /** 「粘贴后移到最前」（#299）：点一条历史记录上屏后，这条排回最前面。默认关，顺序照复制时间。 */
 internal const val CLIPBOARD_PASTE_TO_TOP_KEY = "paste_to_top"
+internal const val DEFAULT_PASTE_TO_TOP = false
 
 internal fun clipboardMovesPastedToTop(context: Context): Boolean =
-    context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, false)
+    context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE).getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, DEFAULT_PASTE_TO_TOP)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable

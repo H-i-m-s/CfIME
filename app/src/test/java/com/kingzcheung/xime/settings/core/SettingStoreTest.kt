@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
+import com.kingzcheung.xime.platform.DirectBoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +14,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Collections
@@ -113,6 +117,24 @@ class SettingStoreTest {
         assertEquals(false, explicit.value)
         assertEquals(SettingOrigin.EXPLICIT_USER, explicit.origin)
         assertTrue(store.isExplicit(newDefaultSpec))
+    }
+
+    @Test fun narrowMockContextMissingMetaPrefsFallsBackToEmptyPreferences() {
+        // 只给主设置文件打桩的旧式测试上下文：元数据文件返回 null，不应抛异常。
+        valuePrefs.edit().putBoolean("mock_flag", true).commit()
+        val context = mock<Context>()
+        whenever(context.applicationContext).thenReturn(context)
+        whenever(context.getSharedPreferences(any(), any())).thenAnswer { invocation ->
+            if (invocation.getArgument<String>(0) == SettingStore.VALUE_PREFS_NAME) valuePrefs else null
+        }
+
+        val store = SettingStore.create(context)
+        val spec = SettingSpec("mock_flag", SettingCodecs.boolean, DefaultRule.Fixed(false))
+        val resolved = store.resolve(spec)
+        assertTrue(resolved.value)
+        assertEquals(SettingOrigin.LEGACY_STORED, resolved.origin)
+        assertFalse(store.isExplicit(spec))
+        assertSame(DirectBoot.lockedEmptyPreferences, SettingStore.metaPrefsFor(context))
     }
 
     @Test fun readOnlyQueriesHaveNoSideEffectsAndNormalizeDoesNotRewriteStorage() {

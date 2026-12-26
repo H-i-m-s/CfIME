@@ -307,7 +307,7 @@ fun SmartPredictionSettingsContent(
                     mutableStateOf(
                         SettingsPreferences.getPrefsPublic(context).getBoolean(
                             com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY,
-                            true,
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_PERSONAL_CHINESE_GLIDE_LEARNING,
                         )
                     )
                 }
@@ -316,7 +316,7 @@ fun SmartPredictionSettingsContent(
                     mutableStateOf(
                         SettingsPreferences.getPrefsPublic(context).getBoolean(
                             com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.CHINESE_GLIDE_SENTENCE_RERANK_KEY,
-                            true,
+                            com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_CHINESE_GLIDE_SENTENCE_RERANK,
                         )
                     )
                 }

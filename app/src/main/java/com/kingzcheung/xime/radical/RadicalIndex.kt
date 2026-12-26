@@ -20,8 +20,8 @@ import java.nio.channels.FileChannel
  * 所以拿 AssetManager.openFd 给出的那段区间直接映射进内存：不复制、不解压、不把整张表解析成对象，
  * 每次查询都在字节上二分，只把命中的那几条字解成字符串。
  *
- * 表的结构：40 字节头 + StringPool（键和字共用的 UTF-8 拼接串，无分隔）+ KeyTable（每条 12 字节，
- * 按 UTF-8 字节序升序）+ EntryTable（每条 12 字节，同一个键的条目连续成段，段内已按权重、字频排好）。
+ * 表的结构：40 字节头 + StringPool（键、字和带点部件码共用的 UTF-8 拼接串，无分隔）+ KeyTable（每条 12 字节，
+ * 按 UTF-8 字节序升序）+ EntryTable（每条 16 字节，同一个键的条目连续成段，段内已按权重、字频排好）。
  * 键的比较按 UTF-8 无符号逐字节做，和构建端的排序规则一致，不先把键解码成 String 再比。
  *
  * 这一单只负责查询：加载、释放、完整码查询、前缀查询、空闲释放。候选展示、按键接管、读音都不在这里，
@@ -34,9 +34,9 @@ object RadicalIndex {
     private const val ASSET = "radical_index.bin"
 
     private const val HEADER_BYTES = 40
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val KEY_RECORD_BYTES = 12
-    private const val ENTRY_RECORD_BYTES = 12
+    private const val ENTRY_RECORD_BYTES = 16
 
     /** 前缀查询最多看这么多个键：一两个字母的前缀（比如 a）底下挂着大半张表，不设上限会扫穿。 */
     private const val PREFIX_MAX_KEYS = 400
@@ -46,8 +46,11 @@ object RadicalIndex {
 
     private val MAGIC = byteArrayOf('R'.code.toByte(), 'D'.code.toByte(), 'L'.code.toByte(), 'K'.code.toByte())
 
-    /** 一条候选：字，以及码表里的权重（越大越靠前；段内顺序已经按它排好，这里原样带着）。 */
-    data class Entry(val text: String, val weight: Int)
+    /**
+     * 一条候选：字、码表里的权重（越大越靠前；段内顺序已经按它排好，这里原样带着），
+     * 以及原表里的带点部件码（如 bai'shao，显示编码按它补分隔符；旧构造处可以不带）。
+     */
+    data class Entry(val text: String, val weight: Int, val dottedCode: String = "")
 
     /** 映射进来的一份索引。头字段在建立时读好，之后只读，不再从字节里重复解析。 */
     private class Index(
@@ -173,6 +176,20 @@ object RadicalIndex {
                 scanned++
                 position++
             }
+            return result
+        }
+    }
+
+    /**
+     * 把整张表的条目按 EntryTable 的顺序读成一份列表（同键内保持权重排好的顺序）。
+     * 只有双拼拆字要另建一份内存里的双拼索引时才用（一次性读全表）；平时按键查询仍走按字节二分，
+     * 不经过这里。没加载或映射丢了返回空列表。
+     */
+    fun snapshotEntries(): List<Entry> {
+        synchronized(lock) {
+            val loaded = acquire() ?: return emptyList()
+            val result = ArrayList<Entry>(loaded.entryCount)
+            readEntries(loaded, 0, loaded.entryCount, result, Int.MAX_VALUE)
             return result
         }
     }
@@ -369,13 +386,22 @@ object RadicalIndex {
             }
             val offset = u32(buffer, record)
             val length = u16(buffer, record + 4)
+            val codeLength = u16(buffer, record + 6)
             val weight = buffer.getInt(record + 8)
+            val codeOffset = u32(buffer, record + 12)
             val text = textAt(loaded, offset, length)
             if (text == null) {
                 FileLogger.w(TAG, "条目表第 ${start + i} 条的字指向池外：$offset + $length")
                 return
             }
-            into += Entry(text, weight)
+            val dottedCode = if (codeLength == 0) "" else textAt(loaded, codeOffset, codeLength)
+            if (dottedCode == null) {
+                // 单条的部件码坏了只跳过这一条，不让整批候选消失也不崩。
+                FileLogger.w(TAG, "条目表第 ${start + i} 条的部件码指向池外：$codeOffset + $codeLength")
+                i++
+                continue
+            }
+            into += Entry(text, weight, dottedCode)
             i++
         }
     }

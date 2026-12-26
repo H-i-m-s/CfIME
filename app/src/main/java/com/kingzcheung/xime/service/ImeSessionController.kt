@@ -355,8 +355,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (state.isComposing && text.isNotEmpty()) showInputBoxComposition(service.currentInputConnection, text)
     }
 
-    /** 在输入框模式向编辑器写入编码文本。 */
-    private fun showInputBoxComposition(ic: android.view.inputmethod.InputConnection?, displayText: String) {
+    /**
+     * 在输入框模式向编辑器写入编码文本。
+     * 拆字模式（[com.kingzcheung.xime.radical.RadicalLookupController]）也走这里：
+     * 内部的空连接、键盘自己的输入框、光标位置这些检查和 [markInputBoxComposing] 标记必须在同一条路上，
+     * 绕过它裸写 setComposingText 会漏掉标记，退出拆字时 endComposingInputBox 就不会清掉编码，字母残留在输入框里。
+     */
+    internal fun showInputBoxComposition(ic: android.view.inputmethod.InputConnection?, displayText: String) {
         // Android may detach the editor while a queued candidate snapshot is being delivered.
         if (ic == null) return
         // Typing into the keyboard's own field (clipboard search, tool panel, quick send): the pinyin

@@ -2,6 +2,7 @@ package com.kingzcheung.xime.keyboard
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CtrlShortcutsTest {
@@ -131,5 +132,28 @@ class CtrlShortcutsTest {
         assertEquals("你好", CtrlShortcuts.faceLabel("text:你好世界"))
         assertNull(CtrlShortcuts.faceLabel("text:   "))
         assertEquals("不触发", CtrlShortcuts.bindingLabel(CtrlShortcuts.ACTION_NONE))
+    }
+
+    // 拆字开关可配成 Ctrl 触发动作（如 Ctrl+U 进/退拆字）：排在选择器末尾，键面和设置页都写「拆字」。
+    @Test
+    fun radicalLookupIsTheLastQuickAction() {
+        assertEquals("radical_lookup", ToolbarButton.RADICAL_LOOKUP.id)
+        assertTrue(CtrlShortcuts.quickActions.contains("radical_lookup" to "拆字"))
+        assertEquals("radical_lookup" to "拆字", CtrlShortcuts.quickActions.last())
+        assertEquals(1, CtrlShortcuts.quickActions.count { it.first == "radical_lookup" })
+    }
+
+    @Test
+    fun radicalLookupHasFaceAndBindingLabels() {
+        assertEquals("拆字", CtrlShortcuts.faceLabel("radical_lookup"))
+        assertEquals("拆字", CtrlShortcuts.bindingLabel("radical_lookup"))
+    }
+
+    @Test
+    fun radicalLookupBindingStaysCanonicalAndLeavesDefaultUntouched() {
+        assertEquals("radical_lookup", CtrlShortcuts.canonicalBinding("radical_lookup"))
+        // 显式绑到 U 就按绑定值走；没有显式项时 U 仍是原来的 Ctrl+U。
+        assertEquals("radical_lookup", CtrlShortcuts.resolveBinding("u", mapOf("u" to "radical_lookup")))
+        assertEquals("ctrl:u", CtrlShortcuts.resolveBinding("u", emptyMap()))
     }
 }

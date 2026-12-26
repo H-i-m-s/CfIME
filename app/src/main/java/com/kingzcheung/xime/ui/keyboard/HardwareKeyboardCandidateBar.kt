@@ -75,6 +75,7 @@ import com.kingzcheung.xime.service.HardwareCursorAnchor
 import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.rime.isRadicalSession
+import com.kingzcheung.xime.rime.radicalReadingAbove
 import com.kingzcheung.xime.rime.shouldShowAbove
 
 private const val MAX_VISIBLE_CANDIDATES = com.kingzcheung.xime.service.HARDWARE_PAGE_SIZE
@@ -166,15 +167,14 @@ internal fun HardwareKeyboardCandidateBar(
     val reportCovers by rememberUpdatedState(onCoversTyping)
     // 贴底时拼音画在浮条里候选左边（见 HardwareBarSteady.kt）：浮在浮条上方正好压在 App 的输入框上，
     // 还随每个字母变宽、躲光标行上下跳（用户 11-20）。
-    // 拆字读音（位置二：候选行上方）：这块小卡片本来画编码，拆字注音按这个位置打开时改画当前高亮那个字的读音；
-    // 查不到（生僻字、表还没读进来）照原样画编码。拼音显示关着时读音也照出，只放读音；卡片多大、跟光标走都不变。
+    // 拆字读音（位置二：候选行上方）：这块小卡片一直画编码，按这个位置打开时把当前高亮那个字的读音接在编码后面，
+    // 两者同时显示、谁也不顶掉谁；查不到（生僻字、表还没读进来）照原样只画编码。卡片多大、跟光标走都不变。
     val radicalContext = LocalContext.current
     val radicalAboveShown = shouldShowAbove(radicalContext, isRadicalSession(inputText, radicalLookup))
     val radicalAboveCandidate = candidates.getOrNull(highlightIndex).orEmpty()
     // 读音表是后台读完的：[HanziPinyin.revision] 一变这一帧就重算；高亮换字时候选字本身就是键（同 CandidateBar）。
     val radicalAboveReading = remember(radicalAboveShown, radicalAboveCandidate, HanziPinyin.revision) {
-        if (!radicalAboveShown || radicalAboveCandidate.isEmpty()) ""
-        else commentsFor(radicalContext, listOf(radicalAboveCandidate)).firstOrNull().orEmpty()
+        radicalReadingAbove(radicalAboveShown, radicalAboveCandidate) { commentsFor(radicalContext, it) }
     }
     // 任何生效的声调/形码条件（auxCodeLabel）即使在「编码显示在输入框」模式下也必须展示。
     val combinedPreedit = com.kingzcheung.xime.service.composePreeditWithAuxLabel(
@@ -182,8 +182,9 @@ internal fun HardwareKeyboardCandidateBar(
         auxLabel = auxCodeLabel,
         showCodeInBar = showPreedit,
     )
-    // 拆字读音查得到时这块卡片改画读音（拼音显示关着也照出，只放读音，同屏幕候选栏）；其余照编码与辅助码标签。
-    val displayText = if (bottomDocked) "" else radicalAboveReading.ifEmpty { combinedPreedit }
+    // 拆字读音和编码同时保留：两者都非空时并排（编码在前、读音在后），只有一边就只放那一边；
+    // 拼接规则和屏幕候选栏共用 [composeRadicalAboveText]。拼音显示关着时读音也照出。
+    val displayText = if (bottomDocked) "" else composeRadicalAboveText(combinedPreedit, radicalAboveReading)
     val hasNotice = !bottomDocked && !forgetNotice.isNullOrEmpty()
     if (displayText.isEmpty() && !hasNotice && (candidates.isEmpty() || bottomDocked)) {
         LaunchedEffect(Unit) { reportBounds(null); reportPreeditBounds(null); reportCovers(false) }

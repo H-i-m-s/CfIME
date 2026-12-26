@@ -2172,15 +2172,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val handled = when {
                     // 单个字母：追加一位编码。屏幕键盘和实体键盘都可能送大写进来，统一成小写后接到码上。
                     key.length == 1 && key[0].isLetter() -> radicalLookup.handleLetter(key[0])
+                    // 撇号：部件码的显式分词记号，接进编码（不退出模式、不进 Rime）。
+                    // 编码为空或末尾已经是撇号时控制器直接吞掉不重复接。
+                    key == "'" -> radicalLookup.handleCodeChar('\'')
+                    // 分号：只有把 ing 放在分号键上的双拼（微软、搜狗等）在双拼拆字里把它当编码键（jing → j;）。
+                    // 其他方案（含全拼拆字）不接，下面统一退出模式再交回原逻辑（空闲分号按标点上屏）。
+                    key == ";" -> radicalLookup.handleCodeChar(';')
                     // 清空编码：留在模式里，候选栏回到只有 uU 前缀的样子。
                     key == "clear_composition" -> {
                         radicalLookup.handleClear()
                         true
                     }
                     // 空格、回车：上屏第一个候选，上完留在模式里（连着拆几个字不用每次重新点按钮）。
-                    // 编码已经空了（刚上屏完一个字）再按：退出模式，这个键交回原来的逻辑，不吞。
+                    // 编码已经空了（刚上屏完一个字）再按：不接，下面退出模式、这个键交回原来的逻辑。
                     key == "space" || key == "enter" -> if (radicalLookup.currentCandidates.isEmpty()) {
-                        radicalLookup.exit()
                         false
                     } else {
                         radicalLookup.handleSelect(0) { text -> commitSelectedText(text) }
@@ -2191,13 +2196,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         radicalLookup.handleSelect(key[0] - '1') { text -> commitSelectedText(text) }
                         true
                     }
-                    // 标点、切换中英、切换键盘等：退出模式，把这些键交回原来的逻辑处理，不吞。
-                    else -> {
-                        radicalLookup.exit()
-                        false
-                    }
+                    // 标点、切换中英、切换键盘等：不接，下面退出模式，把这些键交回原来的逻辑处理。
+                    else -> false
                 }
                 if (handled) return@command
+                // 没接住的键（空格时没候选、标点、非 a-z 字母、不是编码键的分号…）都在这一处退出拆字：
+                // 任何分支返回 false 都不能带着 isActive 往下走，否则这一键会直接漏给 Rime。
+                radicalLookup.exit()
             }
             // uU 入口：引擎里正挂着一个 u 时再打一个大写 U，改成转进 App 侧的拆字（同一个功能只留这一套候选来源）。
             // 位置在拆字块之后、所有按方案和键盘状态的判断之前：晚了会被下面「大写字母进 Rime」那条路接走，
@@ -4923,9 +4928,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
         // 拆字模式的点选：候选不是引擎给的，不能调 rimeEngine.selectCandidate*（引擎里没有这一条），
         // 直接取屏上这一个字上屏，上完清编码、刷新候选，留在模式里。写法与下面剪贴板那条分支同一处、同一种形状。
-        val radicalState = service.candidateState.value
-        if (radicalState.isRadicalLookup) {
-            val text = radicalState.candidates.getOrNull(index) ?: return
+        // 认控制器自己的 isActive，不认候选数据里的 isRadicalLookup：那个字段存在 candidateState 里，
+        // 会被引擎刷新的 copy 连带改写或残留，模式已经退出时不能凭它拦住普通候选的点选；
+        // 模式开着时必定走拆字上屏，取字也直接读控制器的当前候选（屏上那一帧就是它发布的）。
+        if (radicalLookup.isActive) {
+            val text = radicalLookup.currentCandidates.getOrNull(index) ?: return
             postRimeJob("select") {
                 // 排队期间编码可能被别的键改过：屏上那一条已经不是候选里的同一个字就不上屏。
                 if (radicalLookup.currentCandidates.getOrNull(index) != text) return@postRimeJob
@@ -5225,11 +5232,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // UI 渲染的同一份列表；入队后再取可能被编码刷新清空/重建而扑空
         val snapshot = service.candidateState.value
         // 拆字模式的点选：展开页那份就是屏上的全部候选（RadicalLookupController.publish 直接写进去的），
-        // 所以传进来的全局索引与屏上索引是同一个数，取到哪个字就上哪个字。
+        // 所以传进来的全局索引与控制器候选列表的索引是同一个数，取到哪个字就上哪个字。
         // 引擎里没有这些候选，selectCandidateAtRevision 会扑空（以前就是点了没反应），
         // 必须走控制器自己的上屏：先上屏、再清编码刷新，与候选栏点选同一条路（见 selectCandidate）。
-        if (snapshot.isRadicalLookup) {
-            val text = snapshot.expandedCandidates.getOrNull(globalIndex)?.text ?: return
+        // 条件同样认控制器的 isActive（理由见 selectCandidate），取字直接读控制器列表。
+        if (radicalLookup.isActive) {
+            val text = radicalLookup.currentCandidates.getOrNull(globalIndex) ?: return
             postRimeJob("select") {
                 // 排队期间编码可能被别的键改过：这一位已经不是同一个字了就不上屏。
                 if (radicalLookup.currentCandidates.getOrNull(globalIndex) != text) return@postRimeJob
@@ -5373,7 +5381,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal fun deleteCandidateGlobal(globalIndex: Int) {
         // 拆字模式的候选没有「删词」这回事：它们来自构建期生成的静态索引，不在用户词库里，引擎里也没有这几条，
         // 忘词接口打过去只会落到别的词上。长按删除整个吞掉，不上屏也不删。
-        if (service.candidateState.value.isRadicalLookup) return
+        // 认控制器自己的 isActive 而不认候选数据里的 isRadicalLookup：模式开着时无论候选状态里那个标记
+        // 有没有被引擎刷新连带改掉，都不能把遗忘请求打给引擎；模式退出后旧标记即使残留也不该误挡普通删词。
+        if (radicalLookup.isActive) return
         val snapshot = service.candidateState.value
         postRimeJob {
             if (!snapshot.hasSameSelectionSource(service.candidateState.value)) return@postRimeJob

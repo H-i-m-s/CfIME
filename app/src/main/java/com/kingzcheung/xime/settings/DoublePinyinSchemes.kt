@@ -81,6 +81,136 @@ object DoublePinyinSchemes {
         else if (isOnLayout(id)) find(baseId(id))
         else DoublePinyinScheme.ALL_BUILTINS.firstOrNull { it.id == id } ?: cached.firstOrNull { it.id == id }
 
+    /**
+     * 解析当前方案对应的双拼键位表：
+     * - 内置 / 自建双拼（含它们的九键、14 键、自建合并键布局版本）直接命中 [find]；
+     * - 外部导入的双拼方案（Rime 的微软、搜狗等，没有内置键位表，[find] 找不到）读它部署目录里的
+     *   schema / custom YAML 拼写规则与方案名，匹配到对应的内置或自建键位表（见 [inferExternalDoublePinyin]），
+     *   使双拼用户（含导入双拼）进拆字等功能时按双拼键位输入，而不是退回全拼。
+     * 返回的是匹配到的键位表本身，其 id 是内置或自建双拼的 26 键方案 id，不是外部方案 id：
+     * 键盘按这个 id 出那套双拼的键位和键上提示。
+     */
+    fun resolveForSchema(context: Context, schemaId: String, schemaName: String = ""): DoublePinyinScheme? {
+        if (schemaId.isBlank()) return null
+        find(schemaId)?.let { return it }
+        // 自建双拼存在文件里，进程里可能还没读过（或没读过这一份），补读一次再找。
+        val customSchemes = runCatching { load(context) }.getOrDefault(cached)
+        find(schemaId)?.let { return it }
+        // 外部导入方案在自建合并键布局上的版本（如 ext_custom_pinyin_xxx）要还原成原外部方案 id，才读得到它的 YAML：
+        // importedOnLayout 还没登记（发现方案之前）时 isOnLayout 为假，baseId 会原样返回变体 id，
+        // 所以先用 splitLayoutVariant 拆出前半段，拆不出（九键、14 键后缀）再退回 baseId。
+        val base = DoublePinyinScheme.splitLayoutVariant(schemaId)?.first ?: baseId(schemaId)
+        val rimeDir = SchemaManager.getRimeDir(context)
+        val yamlText = listOf("$base.schema.yaml", "$base.custom.yaml")
+            .map { File(rimeDir, it) }
+            .filter { it.isFile && it.length() in 1..512_000L }
+            .joinToString("\n") { runCatching { it.readText() }.getOrDefault("") }
+        return inferExternalDoublePinyin(
+            schemaId = base,
+            schemaName = schemaName,
+            yamlText = yamlText,
+            // 全部内置（乱序十七自带键盘，会被 ownLayout 过滤掉）在前，自建双拼在后。
+            candidates = DoublePinyinScheme.ALL_BUILTINS + customSchemes,
+        )
+    }
+
+    /** 外部方案 speller/algebra 里的声母映射，如 xform/^zh/V/、derive/^sh/u/。 */
+    private val externalInitialRule = Regex("(?i)(?:xform|derive)/\\^?(zh|ch|sh)(?:\\([^/]*\\))?/([a-z;])(?:/|\\$)")
+    /** 外部方案 speller/algebra 里的韵母映射，如 xform/ing$/;/、derive/^([a-z]).*$/$1iang$/。 */
+    private val externalFinalRule = Regex("(?i)(?:xform|derive)/(?:[^/]*[^a-z/])?(iang|iong|ing|ang|eng|ong|uan|iao)(?:\\$|[^a-z/][^/]*)?/(?:\\$\\d)?([a-z;])/")
+
+    /**
+     * 从外部导入的双拼方案文本推断它用的是哪套键位表（纯函数，可单测）：
+     * 1. 先按 YAML 里 speller/algebra 的声母、韵母映射给每个候选打分（匹配得分、不符扣分），
+     *    得分够高（≥6）且唯一最高时返回最佳候选；
+     * 2. 得分不够（algebra 没写出来、或用了 __include 引到别处）时，按 schemaId、方案显示名
+     *    与 YAML 头部引用行里的关键词（各双拼名称、自建方案 id/name）匹配。
+     * 只在内置与自建里找（自带键盘、ownLayout 不为空的乱序十七不算，它换不出 26 键单字母键盘）。
+     * 返回的实例保持它自己的 id（内置/自建的 26 键方案 id），推断出的微软键位表 usesSemicolon 为真，
+     * 分号键会自动作为 ing 键位参与编码。推断不出返回 null。
+     */
+    internal fun inferExternalDoublePinyin(
+        schemaId: String,
+        schemaName: String,
+        yamlText: String,
+        candidates: List<DoublePinyinScheme> = DoublePinyinScheme.ALL_BUILTINS,
+    ): DoublePinyinScheme? {
+        val eligible = candidates.filter { it.ownLayout == null }
+        if (eligible.isEmpty()) return null
+
+        // 1. 优先按 YAML 里的 speller/algebra 声韵映射特征打分（最准确，零误判）
+        if (yamlText.isNotBlank()) {
+            val foundInitials = HashMap<String, Char>()
+            externalInitialRule.findAll(yamlText).forEach { m ->
+                val ini = m.groupValues[1].lowercase()
+                val key = m.groupValues[2].lowercase().singleOrNull() ?: return@forEach
+                foundInitials.putIfAbsent(ini, key)
+            }
+            val foundFinals = HashMap<String, Char>()
+            externalFinalRule.findAll(yamlText).forEach { m ->
+                val fin = m.groupValues[1].lowercase()
+                val key = m.groupValues[2].lowercase().singleOrNull() ?: return@forEach
+                foundFinals.putIfAbsent(fin, key)
+            }
+            if (foundInitials.size >= 2 || foundFinals.size >= 3) {
+                var best: DoublePinyinScheme? = null
+                var bestScore = 0
+                var secondScore = 0
+                for (scheme in eligible) {
+                    var score = 0
+                    for ((ini, key) in foundInitials) {
+                        if (scheme.initials[ini] == key) score += 3 else score -= 2
+                    }
+                    for ((fin, key) in foundFinals) {
+                        if (scheme.finals[fin] == key) score += 2 else score -= 1
+                    }
+                    if (score > bestScore) {
+                        secondScore = bestScore
+                        bestScore = score
+                        best = scheme
+                    } else if (score > secondScore) {
+                        secondScore = score
+                    }
+                }
+                if (best != null && bestScore >= 6 && bestScore > secondScore) {
+                    return best
+                }
+            }
+        }
+
+        // 2. 其次按 schemaId / 方案显示名 / YAML 显式引用关键词匹配
+        val probe = buildString {
+            append(schemaId.lowercase())
+            append(' ')
+            append(schemaName.lowercase())
+            if (yamlText.isNotBlank()) {
+                // 只扫头部/引用行，避免描述里的无关举例干扰
+                yamlText.lineSequence()
+                    .filter { line ->
+                        val t = line.trimStart()
+                        t.startsWith("schema_id:") || t.startsWith("name:") || t.startsWith("prism:") ||
+                            t.startsWith("__include:") || t.startsWith("double_pinyin")
+                    }
+                    .take(24)
+                    .forEach { append(' '); append(it.lowercase()) }
+            }
+        }
+        eligible.firstOrNull { custom ->
+            isCustom(custom.id) && (custom.id.lowercase() in probe || (custom.name.length >= 2 && custom.name.lowercase() in probe))
+        }?.let { return it }
+
+        val byId = eligible.associateBy { it.id }
+        return when {
+            "shoudao" in probe || "首道" in probe -> byId[DoublePinyinScheme.SHOUDAO_ID]
+            "flypy" in probe || "xiaohe" in probe || "小鹤" in probe -> byId["double_pinyin_flypy"]
+            "ziranma" in probe || "zrm" in probe || "自然码" in probe -> byId[DoublePinyinScheme.ZIRANMA_ID]
+            "mspy" in probe || "microsoft" in probe || "微软" in probe -> byId[DoublePinyinScheme.MICROSOFT_ID]
+            "znabc" in probe || "double_pinyin_abc" in probe || "智能abc" in probe -> byId[DoublePinyinScheme.ZNABC_ID]
+            "jiajia" in probe || "pyjj" in probe || "加加" in probe -> byId[DoublePinyinScheme.JIAJIA_ID]
+            else -> null
+        }
+    }
+
     /** 该双拼方案编码本身使用分号键（内置微软双拼、将韵母绑到 ; 的自建双拼，以及导入的 Rime 微软/搜狗/紫光双拼）。 */
     fun usesSemicolon(schemaId: String): Boolean =
         find(schemaId)?.usesSemicolon == true ||

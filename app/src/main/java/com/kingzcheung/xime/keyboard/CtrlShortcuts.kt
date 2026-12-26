@@ -41,6 +41,7 @@ object CtrlShortcuts {
         BACKSPACE_COMMAND to "按词删除",
         "hide_keyboard" to "收起键盘",
         "expand_candidates" to "展开候选",
+        "radical_lookup" to "拆字",
     )
 
     /** 除常用 6 键（A/C/X/V/Z/Y）外的其余 20 个标准 Ctrl+字母，按常用优先排列。 */
@@ -259,6 +260,7 @@ object CtrlShortcuts {
         binding == "end" -> "段尾"
         binding == "hide_keyboard" -> "收起"
         binding == "expand_candidates" -> "展开"
+        binding == "radical_lookup" -> "拆字"
         binding.startsWith("text:") -> binding.removePrefix("text:").trim().take(2).takeIf { it.isNotEmpty() }
         else -> letterOf(binding)?.let(::label)
     }
@@ -279,6 +281,7 @@ object CtrlShortcuts {
         binding == "end" -> "段尾"
         binding == "hide_keyboard" -> "收起键盘"
         binding == "expand_candidates" -> "展开候选"
+        binding == "radical_lookup" -> "拆字"
         binding.startsWith("text:") -> "文字「${binding.removePrefix("text:")}」"
         else -> letterOf(binding)?.let { ch ->
             val desc = label(ch)

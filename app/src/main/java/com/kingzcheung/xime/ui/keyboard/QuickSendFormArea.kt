@@ -23,6 +23,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.widget.doAfterTextChanged
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
 import com.kingzcheung.xime.service.QuickSendFormCodeEditTextHolder
 import com.kingzcheung.xime.service.QuickSendFormEditTextHolder
@@ -51,6 +52,8 @@ fun QuickSendFormArea(
     saveText: String = "保存",
     singleLineEditor: Boolean = false,
     emptyErrorText: String? = ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage,
+    errorText: String? = null,
+    onErrorChange: (String?) -> Unit = {},
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass.enabled
     // Drafts overlay other content, so they need their own opaque theme surface and matching text.
@@ -59,6 +62,8 @@ fun QuickSendFormArea(
     val popupText = if (glass) MaterialTheme.colorScheme.onSurface.copy(alpha = 1f) else textColor
     val currentOnFocusChange by rememberUpdatedState(onFocusChange)
     val currentOnCodeFocusChange by rememberUpdatedState(onCodeFocusChange)
+    val currentErrorText by rememberUpdatedState(errorText)
+    val currentOnErrorChange by rememberUpdatedState(onErrorChange)
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
     val safeTop = WindowInsets.statusBars.getTop(density)
@@ -80,7 +85,8 @@ fun QuickSendFormArea(
     val maxHeight = if (availableHeight > 0) with(density) { availableHeight.toDp() }
         else (LocalConfiguration.current.screenHeightDp * .45f).dp
     // Short drafts wrap tightly; long drafts scroll only after using the free space above the IME.
-    val editorMaxHeight = (maxHeight - (if (title == null) 60.dp else 92.dp) - if (showCode) 44.dp else 0.dp).coerceAtLeast(24.dp)
+    val editorMaxHeight = (maxHeight - (if (title == null) 60.dp else 92.dp) - if (showCode) 44.dp else 0.dp
+        - if (errorText.isNullOrEmpty()) 0.dp else 24.dp).coerceAtLeast(24.dp)
     // The popup is a sub-window where Android offers no text menu; the editor reports when the
     // footer should show selection actions instead.
     var selectionActions by remember(editingItemId) { mutableStateOf(false) }
@@ -90,9 +96,12 @@ fun QuickSendFormArea(
         val text = editor?.text?.toString().orEmpty()
         val code = if (showCode) QuickSendFormCodeEditTextHolder.editText?.text?.toString().orEmpty() else ""
         if (text.isBlank()) {
-            editor?.error = emptyErrorText
+            onErrorChange(emptyErrorText ?: "请输入内容")
             editor?.requestFocus()
-        } else onClose(text, code)
+        } else {
+            onErrorChange(null)
+            onClose(text, code)
+        }
     }
     BoxWithConstraints(modifier.fillMaxWidth().height(0.dp).testTag("clipboard-editor-anchor")) {
         val width = (maxWidth - 16.dp).coerceAtLeast(1.dp).coerceAtMost(640.dp)
@@ -140,6 +149,10 @@ fun QuickSendFormArea(
                                     setPadding(12, 8, 12, 8)
                                     setText(initialText)
                                     setSelection(initialText.length)
+                                    // 改动内容即视为重新输入，清掉上一次保存失败的红字。
+                                    doAfterTextChanged {
+                                        if (!currentErrorText.isNullOrEmpty()) currentOnErrorChange(null)
+                                    }
 
                                     imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION or
                                         EditorInfo.IME_ACTION_NONE
@@ -213,6 +226,14 @@ fun QuickSendFormArea(
                             modifier = Modifier.fillMaxWidth().height(44.dp),
                         )
                     }
+                }
+                if (!errorText.isNullOrBlank()) {
+                    Text(
+                        text = errorText,
+                        color = Color(0xFFE57373),
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
                 }
                 Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically) {

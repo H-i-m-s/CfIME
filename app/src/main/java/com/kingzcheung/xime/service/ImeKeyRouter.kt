@@ -2109,11 +2109,53 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     // The single-line shortcut code uses Enter to return to the text editor.
                     if (wasCode) return
                     if (state.kaomojiDraft) {
+                        val candState = service.candidateState.value
+                        val engineInput = service.rimeEngine.getInput()
+                        val isT9 = isT9Schema(state.currentSchemaId)
+                        val composing = engineInput.isNotEmpty() || candState.isComposing ||
+                            candState.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty()
+                        if (composing) {
+                            // 颜文字草稿在拼拼音时，回车先把当前编码原样落入表单，不保存也不关表单。
+                            val input = rawCompositionCommitText(
+                                if (engineInput.isNotEmpty()) engineInput else candState.inputText,
+                                candState.shownPreedit(state.inputProfile), isT9,
+                                usesMergedLetterKeys(state.inputProfile.layout),
+                            ).ifEmpty { candState.inputText }
+                            if (input.isNotEmpty()) {
+                                val length = editor.text?.length ?: 0
+                                val start = editor.selectionStart.coerceIn(0, length)
+                                val end = editor.selectionEnd.coerceIn(start, length)
+                                editor.text?.replace(start, end, input)
+                                try {
+                                    editor.setSelection((start + input.length).coerceIn(0, editor.text?.length ?: 0))
+                                } catch (_: Exception) {}
+                            }
+                            service.rimeEngine.endComposition(isT9)
+                            if (isT9) service.t9PartialSegments.clear()
+                            service.candidateState.value = service.candidateState.value.copy(
+                                inputText = "",
+                                preeditText = "",
+                                pendingEnglishText = "",
+                                candidates = emptyList(),
+                                candidateComments = emptyList(),
+                                associationCandidates = emptyList(),
+                                isComposing = false,
+                            )
+                            if (isT9) {
+                                service.keyboardCallbacks?.onT9CompositionCleared?.invoke()
+                                service.uiState.value = service.uiState.value.copy(
+                                    t9RightCandidateSelectedCount = 0,
+                                    t9SelectedCandidatePinyin = "",
+                                )
+                            }
+                            service.uiState.value = QuickSendTransitions.withFormError(service.uiState.value, null)
+                            return
+                        }
                         val message = saveKaomojiDraft(service, editor.text?.toString().orEmpty())
                         if (message == null) service.keyboardCallbacks?.onHideQuickSendForm?.invoke()
-                        else editor.apply {
-                            error = message
-                            requestFocus()
+                        else {
+                            service.uiState.value = QuickSendTransitions.withFormError(service.uiState.value, message)
+                            editor.requestFocus()
                         }
                         return
                     }

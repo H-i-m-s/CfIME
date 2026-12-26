@@ -227,6 +227,7 @@ class KeyboardCallbacks(
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? = toolPanel.onQuickSendEditItem
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? = toolPanel.onQuickSendFormFocusChange
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? = toolPanel.onQuickSendCodeFocusChange
+    val onQuickSendFormErrorChange: ((String?) -> Unit)? = toolPanel.onQuickSendFormErrorChange
     val onCommitCandidateBeforeModeChange: (() -> Unit)? = core.onCommitCandidateBeforeModeChange
     val onCommitTypedBeforeModeChange: (() -> Unit)? = core.onCommitTypedBeforeModeChange
     val onJapaneseKanaAction: ((JapaneseKanaAction) -> Unit)? = inputMode.onJapaneseKanaAction
@@ -541,7 +542,7 @@ data class ClipboardCallbacks(
     val onClipboardPullRemote: (() -> Unit)? = null
 )
 
-/** 工具面板、工具栏、快捷发送、表情搜索（22 个）。 */
+/** 工具面板、工具栏、快捷发送、表情搜索（23 个）。 */
 data class ToolPanelCallbacks(
     /**
      * 插件工具栏按钮点击（manifest 声明的 action，如 open_panel）触发。
@@ -581,6 +582,8 @@ data class ToolPanelCallbacks(
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? = null,
     /** 快捷发送表单"触发编码"输入框焦点变化（决定按键输入路由到编码框）。 */
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? = null,
+    /** 快捷发送表单保存失败原因变化（null 为清除），弹窗内联红字据此显示。 */
+    val onQuickSendFormErrorChange: ((String?) -> Unit)? = null,
     /**
      * 表情搜索里点了一条结果：字进应用输入框。搜索开着时键盘自己的输入框占着输入目标（打的字都进去），
      * 所以这一条不能走 [onCommitExactText]（那会落进搜索框），由服务层直接交给 InputConnection。

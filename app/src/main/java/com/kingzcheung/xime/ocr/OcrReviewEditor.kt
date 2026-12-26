@@ -2,6 +2,10 @@ package com.kingzcheung.xime.ocr
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.kingzcheung.xime.clipboard.ClipboardDraftSaveResult
 import com.kingzcheung.xime.clipboard.ClipboardManager
@@ -19,8 +23,10 @@ internal fun saveOcrDraft(context: Context, text: String): ClipboardDraftSaveRes
 @Composable
 internal fun OcrReviewEditor(text: String, textColor: Color, background: Color, accent: Color,
     onFocus: (Boolean) -> Unit, onSave: (String) -> Unit, onCancel: () -> Unit, onRetake: () -> Unit) {
+    var errorText by remember { mutableStateOf<String?>(null) }
     QuickSendFormArea(backgroundColor = Color.Transparent, textColor = textColor, accentColor = accent,
         isFocused = true, initialText = text, cardBgColor = background,
+        errorText = errorText, onErrorChange = { errorText = it },
         onClose = { edited, _ -> onSave(edited) }, onCancel = onCancel,
         onFocusChange = onFocus, onCodeFocusChange = {}, title = null,
         showCode = false, onRetake = onRetake)

@@ -17,6 +17,7 @@ class QuickSendTransitionsTest {
             assertEquals(InputTarget.QuickSend(code = false), state.inputTarget)
             assertEquals("换行", state.enterKeyText)
             assertFalse(state.kaomojiDraft)
+            assertNull(state.quickSendFormError)
         }
         val edit = QuickSendTransitions.open(InputUIState(), itemId = 7, text = "地址", code = "dz")
         assertEquals(7L, edit.quickSendEditingItemId)
@@ -78,5 +79,19 @@ class QuickSendTransitionsTest {
         assertFalse(closed.kaomojiDraft)
         assertFalse(closed.quickSendKaomojiDraft)
         assertEquals("", closed.quickSendEditingItemCode)
+    }
+
+    /** 保存失败的红字随表单存在：焦点切换保留，关闭或重新打开就清掉。 */
+    @Test fun formErrorSurvivesFocusChangeAndClearsOnClose() {
+        val open = QuickSendTransitions.open(InputUIState(), kaomoji = true)
+        assertNull(open.quickSendFormError)
+        val failed = QuickSendTransitions.withFormError(open, "请输入颜文字")
+        assertEquals("请输入颜文字", failed.quickSendFormError)
+        assertEquals("请输入颜文字", QuickSendTransitions.textFocus(failed, true).quickSendFormError)
+        assertEquals("请输入颜文字", QuickSendTransitions.codeFocus(failed, true).quickSendFormError)
+        val cleared = QuickSendTransitions.withFormError(failed, null)
+        assertNull(cleared.quickSendFormError)
+        assertNull(QuickSendTransitions.close(failed, "换行").quickSendFormError)
+        assertNull(QuickSendTransitions.open(failed, kaomoji = true).quickSendFormError)
     }
 }

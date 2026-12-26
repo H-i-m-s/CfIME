@@ -1798,6 +1798,7 @@ fun KeyboardView(
                             if (cs.candidates.isNotEmpty()) callbacks.onRequestExpandedCandidates?.invoke()
                         }
                     }
+                    action == ToolbarButton.RADICAL_LOOKUP.id -> callbacks.onRadicalLookupToggle?.invoke()
                     else -> callbacks.onToolbarEditingAction?.invoke(action)
                 }
             },

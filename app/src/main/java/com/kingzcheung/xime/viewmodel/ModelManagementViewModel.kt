@@ -201,7 +201,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                 ngramDeleteBlocked = status.ngramDeleteBlocked,
                 storedVersions = status.storedVersions,
                 activeVersion = status.activeVersion,
-            }
+            )
         }
         _uiState.update { it.copy(models = items, isLoading = false) }
     }

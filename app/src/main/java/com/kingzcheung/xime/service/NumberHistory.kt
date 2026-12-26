@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 internal object NumberHistory {
     /** 设置键，默认开（用户自己的要求）。 */
     const val PREF_KEY = "number_history_candidates"
-    DEFAULT_ENABLED = true
+    const val DEFAULT_ENABLED = true
 
     const val FILE_NAME = "number_history.txt"
 

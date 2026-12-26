@@ -15,7 +15,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
  */
 internal object SmartPunctuation {
     const val PREF_KEY = "smart_punctuation"
-    DEFAULT_ENABLED = false
+    const val DEFAULT_ENABLED = false
 
     /** 刚转成半角的一个符号与它原来的样子；下一次上屏以汉字开头时就改回去。 */
     data class PendingRevert(val half: String, val full: String)

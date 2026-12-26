@@ -2001,7 +2001,7 @@ object SettingsPreferences {
      */
     fun keyHintsShown(context: Context): Boolean =
         isSwipeUpHintsEnabled(context) || isSwipeDownHintsEnabled(context) ||
-            getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_DOUBLE_PINYIN_KEY_HINTS
+            getPrefs(context).getBoolean(com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_KEY_HINTS_KEY, com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_DOUBLE_PINYIN_KEY_HINTS)
 
     const val DEFAULT_SWIPE_UP_HINTS_ENABLED = true
     fun isSwipeUpHintsEnabled(context: Context): Boolean {

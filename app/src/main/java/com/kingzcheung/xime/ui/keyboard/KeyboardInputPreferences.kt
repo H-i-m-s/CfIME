@@ -1854,7 +1854,7 @@ private fun putSaveEntry(editor: SharedPreferences.Editor, key: String, value: A
 }
 
 /** 存储里已存在该键时，原值（不做读时规范化）是否已与目标值相同。 */
-private fun SharedPreferences.storedValueMatches(key: String, expected: Any): Boolean = runCatching {
+private fun SharedPreferences.storedValueMatches(key: String, expected: Any?): Boolean = runCatching {
     when (expected) {
         is Boolean -> getBoolean(key, !expected) == expected
         is String -> getString(key, null) == expected

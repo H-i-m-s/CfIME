@@ -125,9 +125,6 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     val rowDrawnPositions = remember(rows, positions) {
         rows.flatMap { row -> row.mapNotNull(::panelKeyLetter) }.mapNotNull { positions[it] }
     }
-    val drawnPositions = snapshot.geometry?.let { geometry ->
-        geometry.rects.keys.filter { it < TAP_FIELD_BOUNDARY_POSITION_BASE }.sorted()
-    } ?: rowDrawnPositions
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
     // 柔和度是偏好，模型只认幂次：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份（换算成
@@ -144,6 +141,9 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
         onDispose { TapOffsetLearning.exitPanel() }
     }
     val snapshot by TapOffsetLearning.panel
+    val drawnPositions = snapshot.geometry?.let { geometry ->
+        geometry.rects.keys.filter { it < TAP_FIELD_BOUNDARY_POSITION_BASE }.sorted()
+    } ?: rowDrawnPositions
     // 每颗键的判定区域中心（见 tapFieldCenterOffsets）：放到后台协程里算，算好之前先按 (0, 0) 画。
     // remember 与 LaunchedEffect 都绑在快照上：新快照一发布（包括拖柔和度滑条时每动一下就换一份）
     // 上一次计算立刻取消、圆点先回到正中再换上新值；放组合期同步算的话每铺一遍点都要在下一帧之前算完，

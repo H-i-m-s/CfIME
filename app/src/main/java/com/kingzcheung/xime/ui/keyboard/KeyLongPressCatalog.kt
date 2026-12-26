@@ -18,6 +18,37 @@ internal data class ResolvedLongPressMenu(
     val centerItems: List<String> get() = listOf(anchor)
 }
 
+/** 底排标点键长按气泡解析后的候选与默认选中项；[items] 为 null 表示没有可展示的候选（沿用键本身的空状态）。 */
+internal data class BottomPunctuationLongPress(
+    val items: List<String>?,
+    val centerItems: List<String>,
+    val fixedOrder: Boolean,
+)
+
+/**
+ * 底排逗号、句号键的长按候选解析：
+ * - [savedOverride] 为 null（这一键从未保存过）：原样沿用传入的默认列表、默认选中项与固定顺序设置，默认外观与行为不变。
+ * - [savedOverride] 为空列表（用户明确清空）：不再弹候选气泡。
+ * - [savedOverride] 非空：按用户保存的顺序展示（固定顺序），默认选中项优先原锚点（仍在列表里时），否则列表第一项。
+ */
+internal fun resolveBottomPunctuationLongPress(
+    defaultItems: List<String>?,
+    defaultCenterItems: List<String>,
+    defaultFixedOrder: Boolean,
+    savedOverride: List<String>?,
+): BottomPunctuationLongPress {
+    if (savedOverride == null) {
+        return BottomPunctuationLongPress(defaultItems, defaultCenterItems, defaultFixedOrder)
+    }
+    if (savedOverride.isEmpty()) {
+        return BottomPunctuationLongPress(emptyList(), emptyList(), fixedOrder = true)
+    }
+    val originalAnchor = defaultCenterItems.firstOrNull() ?: defaultItems?.firstOrNull()
+    val center = if (originalAnchor != null && originalAnchor in savedOverride) originalAnchor
+        else savedOverride.first()
+    return BottomPunctuationLongPress(savedOverride, listOf(center), fixedOrder = true)
+}
+
 internal object KeyLongPressCatalog {
 
     private data class Spec(val anchor: String, val extras: List<String> = emptyList())

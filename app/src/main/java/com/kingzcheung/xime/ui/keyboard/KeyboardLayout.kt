@@ -2267,6 +2267,28 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                     ) {
                         KeysConfigHelper.bottomPunctuationValues(punctId, directEnglishPunct, japaneseBottomPunct)
                     }
+                    // 底排标点键长按气泡的保留键与编辑作用域；
+                    // 原始覆盖为 null 时用传进来的默认快捷标点条，保持默认外观与行为不变。
+                    val editScope = KeysConfigHelper.currentLongPressScope(directEnglishPunct)
+                    val bubbleKey = bottomPunctuationBubbleKey(punctId)
+                    val resolvedLongPress = remember(
+                        punctCfgVer, punctId, directEnglishPunct, editScope,
+                        longPress, longPressCenter, longPressFixed,
+                    ) {
+                        resolveBottomPunctuationLongPress(
+                            defaultItems = longPress,
+                            defaultCenterItems = longPressCenter,
+                            defaultFixedOrder = longPressFixed,
+                            savedOverride = KeysConfigHelper.longPressBubbleOverride(editScope, bubbleKey),
+                        )
+                    }
+                    val punctuationEditAction = rememberBottomPunctuationEditAction(
+                        key = bubbleKey,
+                        english = directEnglishPunct,
+                        defaultTexts = longPress.orEmpty(),
+                        titleKeyLabel = bottomPunctuationTitle(punctId),
+                        enabled = !resolvedLongPress.items.isNullOrEmpty(),
+                    )
                     // 点按空串按未覆盖处理，避免键上没主字；非空覆盖替换点按字符和上屏值。
                     val primaryText = tapOverride?.takeIf { it.isNotEmpty() } ?: key.primary
                     // 上方覆盖优先，空串显式关闭；没存覆盖时沿用默认副字符（旧行为）。
@@ -2309,14 +2331,15 @@ private fun KeyboardLayoutScene.KeyboardLayoutSceneContent(
                         onSwipeStateChange = onSwipeStateChange,
                         onPress = { onKeyPressDown?.invoke(primaryText) },
                         onRelease = { onKeyRelease?.invoke(primaryText) },
-                        onLongPressSelect = if (longPress == null) null else { label ->
+                        onLongPressSelect = if (resolvedLongPress.items.isNullOrEmpty()) null else { label ->
                             if (zhuyin) (callbacks.onCommitExactText ?: onCommitText ?: onKeyPress)(label)
                             else commitPunctuation(label)
                         },
-                        longPressItems = longPress,
-                        longPressCenterItems = longPressCenter,
-                        longPressFixedOrder = longPressFixed,
-                        longPressMenuFirst = longPress != null,
+                        onLongPressEdit = punctuationEditAction,
+                        longPressItems = resolvedLongPress.items,
+                        longPressCenterItems = resolvedLongPress.centerItems,
+                        longPressFixedOrder = resolvedLongPress.fixedOrder,
+                        longPressMenuFirst = resolvedLongPress.items != null,
                         longPressTimeoutMillis = bottomPrefs.symbolLongPressMs,
                         shadowEnabled = shadowEnabled,
                         shadowElevation = shadowElevation,

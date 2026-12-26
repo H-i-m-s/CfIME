@@ -953,6 +953,13 @@ object KeysConfigHelper {
             .map { it.label.ifEmpty { it.value } }
             .filter { it.isNotEmpty() }
 
+    /**
+     * 这一键在 [scope] 里的原始覆盖记录：null = 没覆盖过，空列表 = 用户显式清空（这一键不再出气泡）。
+     * 底排逗号、句号这类默认候选不来自 YAML 手势表的键，靠它区分「没覆盖」和「清空」。
+     */
+    internal fun longPressBubbleOverride(scope: LongPressBubbleScope.Layout, key: String): List<String>? =
+        longPressOverrides(scope)[key]
+
     /** 这一键长按里的动作项（复制、光标这类，action 不是 commit）：气泡里不显示文本，编辑面板只列出来、可删。 */
     internal fun longPressBubbleActionItems(scope: LongPressBubbleScope.Layout, key: String): List<GestureDef> =
         gesturesForScope(scope)[key]?.longPress?.values.orEmpty().filter { it.action != GestureAction.COMMIT }

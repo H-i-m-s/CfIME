@@ -80,6 +80,13 @@ internal fun LetterKeyCap(
     val longPressCenterItems = remember(longPressKey, longPressLabels, isShifted, longPressAccentLetters) {
         letterMenuCenterItems(longPressKey, longPressLabels, isShifted, longPressAccentLetters)
     }
+    // 非字母键（中排分号、撇号、注音等）接上长按气泡覆盖与上推编辑；纯字母键原样返回。
+    val rowLongPress = resolveRowLongPressWithEdit(
+        key = longPressKey,
+        english = isAsciiMode,
+        currentLabels = longPressLabels,
+        currentCenterItems = longPressCenterItems,
+    )
     val longPressGestureMap = if (longPressDisplay == "bubble") {
         longPressConfig?.values?.associateBy { longPressShownLabel(it.label, isShifted, KeysConfigHelper.longPressLetters(isAsciiMode)) }
     } else null
@@ -154,9 +161,9 @@ internal fun LetterKeyCap(
         onPress = onPress,
         onRelease = onRelease,
         onLongPressSelect = onLongPressSelect,
-        longPressItems = longPressLabels,
-        longPressCenterItems = longPressCenterItems,
-        onLongPressEdit = rememberLongPressEditAction(longPressKey, isAsciiMode),
+        longPressItems = rowLongPress.items,
+        longPressCenterItems = rowLongPress.centerItems,
+        onLongPressEdit = rowLongPress.editAction,
         fontSize = config.fontSize,
         swipeFontSize = config.swipeFontSize,
         shadowEnabled = config.shadowEnabled,

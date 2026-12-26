@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -283,6 +284,77 @@ internal fun rememberDigitLongPressEditAction(
     enabled = enabled,
     scope = DIGIT_BUBBLE_SCOPE,
     scopeTagLabel = SHARED_DIGIT_SCOPE_TAG,
+)
+
+/** 字母行一键的长按气泡最终内容：见 [resolveRowLongPressWithEdit]。 */
+internal data class RowLongPressWithEdit(
+    /** 气泡里的候选；null 或空列表都不出气泡。 */
+    val items: List<String>?,
+    /** 排在手指下的项。 */
+    val centerItems: List<String>,
+    /** 气泡出来后往上推打开的编辑；null = 这一键没有编辑。 */
+    val editAction: (() -> Unit)?,
+)
+
+/**
+ * 字母行（标准、紧凑、带侧栏外框）一键的长按气泡解析：
+ * - 纯字母键（[key] 全是小写 a–z，允许 14 键这类两字母合并键）照旧：原样用调用方算好的列表与原有的 YAML 编辑入口。
+ * - 其余键（中排 `;`、`'`、注音 `ㄅ` 这类配了 YAML 长按气泡的非字母键）接入 [LongPressBubbleScope.Layout] 覆盖：
+ *   未覆盖沿用当前手势表的列表与手下项；保存过的非空列表按保存顺序出气泡（手下项优先用原锚点，不在其中就取首项）；
+ *   清空的列表不出气泡。上推编辑与键盘读的是同一份覆盖，默认文本取未叠加覆盖的基础手势表。
+ */
+@Composable
+internal fun resolveRowLongPressWithEdit(
+    key: String,
+    english: Boolean,
+    currentLabels: List<String>?,
+    currentCenterItems: List<String>,
+): RowLongPressWithEdit {
+    // 覆盖保存/恢复后 configVersion 递增，下面按它重算；在分支外无条件观察，保证调用顺序稳定。
+    val cfgVer by KeysConfigHelper.configVersion.collectAsState()
+    val editScope = KeysConfigHelper.currentLongPressScope(english)
+    if (key.isNotEmpty() && key.all { it in 'a'..'z' }) {
+        return RowLongPressWithEdit(
+            items = currentLabels,
+            centerItems = currentCenterItems,
+            editAction = rememberLongPressEditAction(key, english),
+        )
+    }
+    val resolved = remember(cfgVer, editScope, key, english, currentLabels, currentCenterItems) {
+        val override = KeysConfigHelper.longPressBubbleOverride(editScope, key)
+        val items = override ?: currentLabels
+        val centerItems = when {
+            override == null -> currentCenterItems
+            override.isEmpty() -> emptyList()
+            else -> {
+                val anchor = currentCenterItems.firstOrNull()
+                listOf(if (anchor != null && anchor in override) anchor else override.first())
+            }
+        }
+        // 浮窗的默认文本取 YAML 基础表（不含覆盖）；基础表没有时退回当前列表，保证首次打开不空白。
+        val baseDefaults = KeysConfigHelper.baseLongPressBubbleTexts(key, english).ifEmpty { currentLabels.orEmpty() }
+        RowLongPressBase(items, centerItems, baseDefaults)
+    }
+    return RowLongPressWithEdit(
+        items = resolved.items,
+        centerItems = resolved.centerItems,
+        editAction = rememberBottomPunctuationEditAction(
+            key = key,
+            english = english,
+            defaultTexts = resolved.defaultTexts,
+            // 换行这类控制字符进不了气泡的存储键（正常布局不会有），顺手不给编辑入口。
+            enabled = !resolved.items.isNullOrEmpty() && key.none { it == '\n' || it == '\r' },
+            titleKeyLabel = "键 $key",
+            scope = editScope,
+        ),
+    )
+}
+
+/** [resolveRowLongPressWithEdit] 非字母分支的缓存结果。 */
+private data class RowLongPressBase(
+    val items: List<String>?,
+    val centerItems: List<String>,
+    val defaultTexts: List<String>,
 )
 
 /** 一次待确认的操作（同一个浮层里的确认条，不用第二个窗口）。 */

@@ -10,6 +10,7 @@ import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.service.CandidateState
 import com.kingzcheung.xime.service.TerminalEditor
+import com.kingzcheung.xime.service.inputTarget
 import com.kingzcheung.xime.service.XimeInputMethodService
 import com.kingzcheung.xime.settings.DoublePinyinScheme
 import com.kingzcheung.xime.settings.DoublePinyinSchemes

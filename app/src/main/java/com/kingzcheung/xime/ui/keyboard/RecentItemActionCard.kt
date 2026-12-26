@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -99,7 +98,10 @@ internal fun RecentItemActionCardOverlay(
     val colors = keyboardCardColors()
     AnchoredCardOverlay(anchor = target.anchor, onDismiss = onDismiss, scrimTag = "recent-item-dismiss") { panelWidth ->
         val cardPadding = 12.dp
-        val maxCardWidth = (panelWidth - 16.dp).coerceAtLeast(1.dp).coerceAtMost(280.dp)
+        // 有肤色排时按钮跟肤色排同宽对齐；无肤色排时按钮收窄到贴合文字的最小宽，卡片按内容收缩。
+        val buttonMinWidth: Dp = if (skinTones.isNotEmpty())
+            40.dp * skinTones.size + 4.dp * (skinTones.size - 1).coerceAtLeast(0) else 148.dp
+        val maxCardWidth = (panelWidth - 16.dp).coerceAtLeast(1.dp)
         Column(
             Modifier.shadow(CompactMenuStyle.Elevation, CompactMenuStyle.Shape)
                 .clip(CompactMenuStyle.Shape)
@@ -136,13 +138,15 @@ internal fun RecentItemActionCardOverlay(
                 }
             }
             if (actions.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     actions.forEachIndexed { index, action ->
                         val tint = if (action.destructive) RecentActionDestructiveColor else colors.text
-                        Box(Modifier.fillMaxWidth().height(36.dp)
+                        Box(Modifier.widthIn(min = buttonMinWidth, max = (maxCardWidth - cardPadding * 2).coerceAtLeast(buttonMinWidth))
+                            .height(36.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(tint.copy(alpha = 0.08f))
                             .clickable { action.onClick() }
+                            .padding(horizontal = 12.dp)
                             .testTag("recent-item-action:$index"),
                             contentAlignment = Alignment.Center) {
                             Text(action.label, color = tint, fontSize = 13.sp, maxLines = 1)

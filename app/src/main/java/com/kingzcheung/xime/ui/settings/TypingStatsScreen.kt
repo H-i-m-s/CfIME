@@ -101,7 +101,7 @@ fun TypingStatsScreen(
             TodayCard(stats, today, mode) { mode = mode.next() }
             DailyCard(stats, today, mode)
             HoursCard(stats, mode)
-            EfficiencyCard(stats, mode)
+            EfficiencyCard(stats, today, mode)
             ComboSpeedCard(stats, mode)
             if (mode != TypingStatsMode.VOICE) CorrectionCard(stats)
             FunCard(stats, mode)
@@ -296,7 +296,7 @@ private data class Slice(val label: String, val chars: Long, val colorIndex: Int
 
 /** 效率卡：全部看得全部指标，打字只看键盘指标，语音只看语音指标；下面一条比例条跟着变。 */
 @Composable
-private fun EfficiencyCard(stats: TypingStatsData, mode: TypingStatsMode) {
+private fun EfficiencyCard(stats: TypingStatsData, today: Int, mode: TypingStatsMode) {
     val colors = sourceColors()
     val slices = when (mode) {
         TypingStatsMode.ALL -> TypingStatsData.Source.entries.mapIndexed { i, s -> Slice(s.label, stats.sources[i], i) }
@@ -311,6 +311,7 @@ private fun EfficiencyCard(stats: TypingStatsData, mode: TypingStatsMode) {
             when (mode) {
                 TypingStatsMode.ALL, TypingStatsMode.TYPING -> {
                     StatRow("平均码长", stats.keysPerChar()?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—")
+                    StatRow("今日首选率", stats.firstPickRate(today)?.let(TypingStatsText::percent) ?: "—")
                     StatRow("首选率", stats.firstPickRate()?.let(TypingStatsText::percent) ?: "—")
                     StatRow("联想上屏", "${TypingStatsText.count(stats.total[Day.ASSOC_CHARS])} 字")
                     StatRow("粘贴", "${TypingStatsText.count(stats.total[Day.PASTED])} 字")

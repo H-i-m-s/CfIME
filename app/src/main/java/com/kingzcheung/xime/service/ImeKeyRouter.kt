@@ -2172,6 +2172,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val handled = when {
                     // 单个字母：追加一位编码。屏幕键盘和实体键盘都可能送大写进来，统一成小写后接到码上。
                     key.length == 1 && key[0].isLetter() -> radicalLookup.handleLetter(key[0])
+                    // 撇号：部件码的显式分词记号，接进编码（不退出模式、不进 Rime）。
+                    // 编码为空或末尾已经是撇号时控制器直接吞掉不重复接。
+                    key == "'" -> radicalLookup.handleCodeChar('\'')
                     // 清空编码：留在模式里，候选栏回到只有 uU 前缀的样子。
                     key == "clear_composition" -> {
                         radicalLookup.handleClear()

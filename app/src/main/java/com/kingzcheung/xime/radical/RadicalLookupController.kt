@@ -46,9 +46,10 @@ private const val READING_RETRY_LIMIT = 3
 /**
  * 拆字输入模式的控制器（App 侧，不经 Rime）。
  *
- * 进入方式：工具栏的「拆字」。进入后键盘上打的字母累积成部件码（纯小写，如 baishao），
- * 每变一位就查一次 [RadicalIndex]，结果写进 [XimeInputMethodService.candidateState]，
- * 候选栏、展开页、点选都照常渲染和响应，与引擎给的候选共用一个口子。
+ * 进入方式：工具栏的「拆字」。进入后键盘上打的字母累积成部件码（小写，如 baishao；
+ * 也可以按撇号自己分词，如 bai'shao），每变一位就查一次 [RadicalIndex]（查时去掉撇号），
+ * 结果写进 [XimeInputMethodService.candidateState]，候选栏、展开页、点选都照常渲染和响应，
+ * 与引擎给的候选共用一个口子。编码栏显示串在用户没打撇号时按首选条目的真实部件边界自动补撇号。
  *
  * 为什么按键不进 Rime：拆字的码表是构建期生成的独立索引，Rime 里没有对应方案。
  * 切方案（setSchema）会牵动部署、用户词库、方案标识等一整套状态，为了一个临时查询去切不划算，
@@ -75,13 +76,19 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     var isActive: Boolean = false
         private set
 
-    /** 当前编码：纯小写字母串，进去是空串。 */
+    /**
+     * 当前编码（用户实际按下的原始串）：小写字母，可能夹着用户自己打的撇号（如 bai'sh），进去是空串。
+     * 查索引时去掉撇号（见 [query]），显示编码按首选条目的部件边界补（见 [publish]）。
+     */
     var currentCode: String = ""
         private set
 
     /** 当前候选（已经去重，顺序就是屏上的顺序）。 */
     var currentCandidates: List<String> = emptyList()
         private set
+
+    /** 当前首选候选（屏上第一项）在词典里的带点部件码；没有候选时为空。 */
+    private var topDottedCode: String? = null
 
     /**
      * 进模式前的中文方案标识。进来时界面上的方案被临时换成 [RADICAL_LAYOUT_SCHEMA] 让键盘出 26 键，
@@ -145,6 +152,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         isActive = false
         currentCode = ""
         currentCandidates = emptyList()
+        topDottedCode = null
         // 读音补填不用再排了：候选都没了，补上去也没地方显示。
         resetReadingRetry()
         // 键盘还原：界面上那份方案标识换回去，再派发一次让键盘按旧方案重算布局（同 ImeSchemaController 切完方案的写法）。
@@ -213,22 +221,42 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     }
 
     /**
-     * 追加一个字母并刷新候选。非字母返回 false（交给调用方按别的键处理），
-     * 编码已经长到 [MAX_CODE_LENGTH] 时返回 true 但不接：多出来的按键算误触，吞掉就行。
+     * 追加一个字符并刷新候选：字母接进编码，撇号作为显式分词记号接进编码。
+     * 非字母且不是撇号返回 false（交给调用方按别的键处理）；
+     * 字母已经长到 [MAX_CODE_LENGTH] 时返回 true 但不接：多出来的按键算误触，吞掉就行。
      */
-    fun handleLetter(letter: Char): Boolean {
+    fun handleCodeChar(ch: Char): Boolean {
         if (!isActive) return false
-        val lower = letter.lowercaseChar()
+        if (ch == '\'') return appendSeparator()
+        val lower = ch.lowercaseChar()
         if (lower !in 'a'..'z') return false
         // 屏幕键盘和实体键盘都可能送大写进来（按住 Shift），编码统一成小写。
-        if (currentCode.length >= MAX_CODE_LENGTH) return true
+        if (letterCount() >= MAX_CODE_LENGTH) return true
         currentCode += lower
         refresh()
         return true
     }
 
+    /** 追加一个字母并刷新候选（滑行结算与按键路由共用的入口，语义同 [handleCodeChar]）。 */
+    fun handleLetter(letter: Char): Boolean = handleCodeChar(letter)
+
     /**
-     * 删掉编码最后一个字母并刷新。编码本来就空时返回 false：调用方据此退出模式
+     * 撇号作为显式分词接进编码。防呆：编码为空、或末尾已经是撇号时不重复接（开头的 ' 和连着的 '' 都没有分词意义），
+     * 这一键照样吞掉（不进 Rime）返回 true。
+     */
+    private fun appendSeparator(): Boolean {
+        if (currentCode.isEmpty() || currentCode.endsWith("'")) return true
+        if (letterCount() >= MAX_CODE_LENGTH) return true
+        currentCode += "'"
+        refresh()
+        return true
+    }
+
+    /** 编码里已经打了多少个字母（不含撇号）；长度上限按字母数算。 */
+    private fun letterCount(): Int = currentCode.count { it != '\'' }
+
+    /**
+     * 删掉编码最后一个字符（末尾是撇号时先删撇号）并刷新。编码本来就空时返回 false：调用方据此退出模式
      * （空编码再按退格，用户要的是普通的删除，不是继续留在拆字里）。
      */
     fun handleBackspace(): Boolean {
@@ -275,25 +303,46 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
      * 扩展区的生僻字系统字体没有字形，画出来是空白格。过滤放在去重后面，同一批字只问系统一次。
      */
     private fun refresh() {
-        currentCandidates = if (currentCode.isEmpty()) emptyList() else query(currentCode)
+        val result = query(currentCode)
+        currentCandidates = result.candidates
+        topDottedCode = result.topDottedCode
         publish()
     }
 
-    private fun query(code: String): List<String> {
+    /** 一次查询的结果：屏上的候选列表，以及首选候选的带点部件码（供显示编码补分隔符）。 */
+    private class LookupResult(val candidates: List<String>, val topDottedCode: String?)
+
+    /**
+     * 按用户原始编码 [rawCode] 查候选：查索引用去掉撇号的连写串（baishao），
+     * 用户显式打了撇号（bai's）时把分段边界吻合的条目排前面，其余照旧去重、过字形过滤。
+     */
+    private fun query(rawCode: String): LookupResult {
+        val code = rawCode.replace("'", "")
+        if (code.isEmpty()) return LookupResult(emptyList(), null)
         val exact = RadicalIndex.lookup(code)
         val found = if (exact.isNotEmpty()) exact else RadicalIndex.lookupPrefix(code, PREFIX_QUERY_LIMIT)
-        if (found.isEmpty()) return emptyList()
+        if (found.isEmpty()) return LookupResult(emptyList(), null)
+        val ranked = rankRadicalEntries(
+            found.map { RadicalCodedText(it.text, it.dottedCode) },
+            rawCode,
+        )
         // 前缀会把更长的码一起带进来，同一个字可能既在精确段又在后面：按先到的位置去重，顺序不变。
-        val seen = HashSet<String>(found.size * 2)
-        val texts = ArrayList<String>(found.size)
-        for (entry in found) {
-            if (seen.add(entry.text)) texts += entry.text
+        // 同一条文字保留先到那一条的带点部件码，显示编码按它补。
+        val seen = HashSet<String>(ranked.size * 2)
+        val texts = ArrayList<String>(ranked.size)
+        val dottedByText = HashMap<String, String>(ranked.size * 2)
+        for (entry in ranked) {
+            if (seen.add(entry.text)) {
+                texts += entry.text
+                dottedByText[entry.text] = entry.dottedCode
+            }
         }
         val displayable = RadicalGlyphFilter.filter(texts)
         // 全被滤掉时退回未过滤的原表：这个码底下确实有字，只是当前字体画不出来。
         // 交空列表给界面的话，用户打了一串字母候选栏毫无变化，看不出是码打错了还是根本没收录；
         // 留一排空白格至少说明“这个码有结果，只是这张表里有字显示不了”，比看起来没反应更接近真实。
-        return if (displayable.isEmpty()) texts else displayable
+        val chosen = if (displayable.isEmpty()) texts else displayable
+        return LookupResult(chosen, chosen.firstOrNull()?.let { dottedByText[it] })
     }
 
     /**
@@ -327,13 +376,16 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         val readingsReady = readings.size == texts.size
         // 读音表还没读完就别急：排一次延后补填（只补注释，不动编码和候选）。没要读音时什么都不排。
         if (wantReadings && !readingsReady) scheduleReadingRetry() else resetReadingRetry()
+        // 输入串是用户实际按下的原始编码（含自己打的撇号）；编码栏显示串在用户没打撇号时
+        // 按首选条目的真实部件边界自动补撇号（baishao → bai'shao），只用于显示、不参与查询。
+        val displayPreedit = formatRadicalPreedit(currentCode, topDottedCode)
         val next: CandidateState = service.candidateState.value.copy(
             candidates = texts,
             candidateComments = if (wantCommentsSlot && readingsReady) readings else emptyList(),
             // 候选不来自引擎，没有可映射的引擎索引，插件候选那一套也就没有位置。
             candidateActions = emptyList(),
             inputText = currentCode,
-            preeditText = currentCode,
+            preeditText = displayPreedit,
             // 必须为 true：候选栏只在「正在组字」时显示候选区（CandidateBarState.from 的分支条件），
             // 写成 false 会掉到 Idle，拆字候选和编码都不显示。
             isComposing = true,

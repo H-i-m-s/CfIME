@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 //
 //   Header 40 字节
 //     0     magic             4 字节 ASCII "RDLK"
-//     4     version           u16 = 1
+//     4     version           u16 = 2
 //     6     flags             u16 = 0
 //     8     entryCount        u32 条目总数（等于码表里解析出的有效数据行数）
 //     12    keyCount          u32 键总数（部件码去掉单引号后去重的数量）
@@ -22,8 +22,8 @@ import java.nio.ByteOrder
 //     32    reserved          u32 = 0
 //     36    padding           4 字节对齐填充，写 0（40 字节头的第 36–39 字节没有字段）
 //
-//   StringPool：UTF-8 连续存放，无分隔、无结尾符。所有键和所有字都放在这里，各自只存一份，
-//               同一字符串出现多次（同一个字拆出多条部件码、多个键共用一个字）共享同一段偏移。
+//   StringPool：UTF-8 连续存放，无分隔、无结尾符。所有键、所有字和所有带点部件码都放在这里，各自只存一份，
+//               同一字符串出现多次（同一个字拆出多条部件码、多个键共用一个字、带点部件码与键相同）共享同一段偏移。
 //               Header 的 poolOffset/poolSize 圈出它的范围，池内偏移只在生成时用，写进表里的是绝对偏移。
 //
 //   KeyTable：keyCount 条，每条 12 字节，按键的 UTF-8 字节序升序排列（前缀查询依赖这个顺序）
@@ -32,12 +32,16 @@ import java.nio.ByteOrder
 //     entryStart  u32  该键第一条在 EntryTable 中的下标
 //     entryCount  u16  该键的条目数，一定大于 0
 //
-//   EntryTable：entryCount 条，每条 12 字节，按 KeyTable 里 entryStart 的顺序连续存放，
-//               即同一个键的条目在表里是紧挨着的一段；每条记录的起始偏移是 entryTableOffset + 12 * 下标：
+//   EntryTable：entryCount 条，每条 16 字节，按 KeyTable 里 entryStart 的顺序连续存放，
+//               即同一个键的条目在表里是紧挨着的一段；每条记录的起始偏移是 entryTableOffset + 16 * 下标：
 //     textOffset  u32  绝对文件偏移（= poolOffset + 池内偏移），记录 +0
 //     textLength  u16  字的 UTF-8 字节数，记录 +4
-//     reserved    u16  记录 +6，写 0（把 weight 对齐到 4 字节边界）
+//     codeLength  u16  带点部件码（如 bai'shao）的 UTF-8 字节数，记录 +6
 //     weight      u32  原表权重，记录 +8
+//     codeOffset  u32  带点部件码的绝对文件偏移（= poolOffset + 池内偏移），记录 +12
+//
+//   v2 相对 v1 只加了带点部件码：显示编码要按首选条目在词典里的真实部件边界补分隔符，
+//   需要条目自己带着原表的 bai'shao；v1 的 reserved 位省掉了，所以每条从 12 字节涨到 16 字节。
 //
 // 排序规则：键按 UTF-8 字节序升序；同一个键下先按权重降序，权重相同按字频降序（字频表里没有的按 0），
 // 仍然相同则保持原文件里的出现顺序。
@@ -54,7 +58,7 @@ val prepareRadicalIndex by tasks.registering {
     inputs.file(radicalDictionaryFile)
     inputs.file(radicalFrequencyFile)
     // 生成规则改了就加一，让缓存失效。
-    inputs.property("radicalIndexSchema", 1)
+    inputs.property("radicalIndexSchema", 2)
     outputs.file(radicalIndexBin)
     val dictionaryFile = radicalDictionaryFile.get().asFile
     val frequencyFile = radicalFrequencyFile
@@ -72,8 +76,11 @@ val prepareRadicalIndex by tasks.registering {
             return x.size - y.size
         }
 
-        /** 码表里的一行：字、去掉单引号的部件码、权重，以及它在原文件里的行序（用于稳定排序的最后一个依据）。 */
-        class RadicalRow(val text: String, val key: String, val weight: Int, val order: Int)
+        /**
+         * 码表里的一行：字、去掉单引号的查询键、原样的带点部件码（bai'shao）、权重，
+         * 以及它在原文件里的行序（用于稳定排序的最后一个依据）。
+         */
+        class RadicalRow(val text: String, val key: String, val dottedCode: String, val weight: Int, val order: Int)
 
         val dictionary = dictionaryFile
         check(dictionary.isFile) {
@@ -101,11 +108,13 @@ val prepareRadicalIndex by tasks.registering {
             val fields = line.split('\t')
             if (fields.size < 3) return@forEachLine
             val text = fields[0].trim()
-            // 键是部件码去掉所有单引号：bai'shao -> baishao。
-            val key = fields[1].replace("'", "").trim()
+            // 带点部件码是原表第二列原样（bai'shao），运行时按它补显示编码的分隔符。
+            val dottedCode = fields[1].trim()
+            // 键是部件码去掉所有单引号：bai'shao -> baishao，查询仍按连写串索引。
+            val key = dottedCode.replace("'", "")
             val weight = fields[2].trim().toIntOrNull() ?: return@forEachLine
             if (text.isEmpty() || key.isEmpty()) return@forEachLine
-            rows += RadicalRow(text, key, weight, order++)
+            rows += RadicalRow(text, key, dottedCode, weight, order++)
         }
         // 码表换版或格式变化会先在这里炸掉，而不是静默生成一份空索引。
         check(rows.size > 100_000) { "拆字码表解析结果太少：${rows.size} 行，格式可能变了" }
@@ -137,7 +146,7 @@ val prepareRadicalIndex by tasks.registering {
             entries += sorted
         }
 
-        // 字符串池：键和字共用一份，同一个字符串只写一次，偏移相对池起点记下来，写表时再加上 poolOffset。
+        // 字符串池：键、字和带点部件码共用一份，同一个字符串只写一次，偏移相对池起点记下来，写表时再加上 poolOffset。
         val pool = ByteArrayOutputStream(1 shl 21)
         val poolOffsets = HashMap<String, Int>()
         fun poolOffsetOf(text: String): Int = poolOffsets.getOrPut(text) {
@@ -147,19 +156,21 @@ val prepareRadicalIndex by tasks.registering {
         }
         for (key in keys) poolOffsetOf(key)
         for (entry in entries) poolOffsetOf(entry.text)
+        // 带点部件码也进池：同一个键下通常只有一个写法，但跨条目复用和键本身重合的情况都有，照样去重。
+        for (entry in entries) poolOffsetOf(entry.dottedCode)
 
         val poolBytes = pool.toByteArray()
         val poolOffset = 40
         val keyTableOffset = poolOffset + poolBytes.size
         val entryTableOffset = keyTableOffset + 12 * keys.size
-        val fileSize = entryTableOffset + 12 * entries.size
+        val fileSize = entryTableOffset + 16 * entries.size
         val buffer = ByteBuffer.allocate(fileSize).order(ByteOrder.LITTLE_ENDIAN)
 
         buffer.put(0, 'R'.code.toByte())
         buffer.put(1, 'D'.code.toByte())
         buffer.put(2, 'L'.code.toByte())
         buffer.put(3, 'K'.code.toByte())
-        buffer.putShort(4, 1.toShort())                          // version
+        buffer.putShort(4, 2.toShort())                          // version
         buffer.putShort(6, 0.toShort())                          // flags
         buffer.putInt(8, entries.size)                           // entryCount
         buffer.putInt(12, keys.size)                             // keyCount
@@ -182,17 +193,19 @@ val prepareRadicalIndex by tasks.registering {
             buffer.putShort(entryCounts[index].toShort())
         }
 
-        // 条目表每条 12 字节：textOffset、textLength、保留 u16、weight（对齐到 +8）。
+        // 条目表每条 16 字节：textOffset、textLength、codeLength、weight（对齐到 +8）、codeOffset。
         entries.forEachIndexed { index, entry ->
-            val at = entryTableOffset + 12 * index
+            val at = entryTableOffset + 16 * index
             buffer.putInt(at, poolOffset + poolOffsets.getValue(entry.text))
             buffer.putShort(at + 4, bytesOf(entry.text).size.toShort())
+            buffer.putShort(at + 6, bytesOf(entry.dottedCode).size.toShort())
             buffer.putInt(at + 8, entry.weight)
+            buffer.putInt(at + 12, poolOffset + poolOffsets.getValue(entry.dottedCode))
         }
 
         // 自检。
         // 1) 条目总数就是解析出的有效数据行数（合并键不丢行、不去重），条目表刚好写到文件末尾。
-        check(entries.size == rows.size && entryTableOffset + 12 * entries.size == fileSize) {
+        check(entries.size == rows.size && entryTableOffset + 16 * entries.size == fileSize) {
             "条目数对不上：写入了 ${entries.size} 条，解析出 ${rows.size} 行"
         }
         // 2) 每个键都有条目；entryStart 首尾相接，整张条目表被键覆盖满。
@@ -219,7 +232,10 @@ val prepareRadicalIndex by tasks.registering {
             check(at >= 0 && at + length <= poolBytes.size) { "$name 的偏移越界：$at + $length" }
         }
         for (key in keys) checkInPool("键 $key", key)
-        for (entry in entries) checkInPool("字 ${entry.text}", entry.text)
+        for (entry in entries) {
+            checkInPool("字 ${entry.text}", entry.text)
+            checkInPool("字 ${entry.text} 的部件码 ${entry.dottedCode}", entry.dottedCode)
+        }
 
         outputFile.parentFile.mkdirs()
         outputFile.writeBytes(buffer.array())

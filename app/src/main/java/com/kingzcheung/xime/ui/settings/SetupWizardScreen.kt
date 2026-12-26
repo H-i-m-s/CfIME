@@ -625,7 +625,8 @@ internal fun CyimeMigrationCard() {
 private object CyimeMigrationMark {
     private const val PREFS_NAME = "setup_wizard"
     private const val KEY_MIGRATED = "cyime_migrated"
+    private const val DEFAULT_MIGRATED = false
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    fun isMigrated(context: Context): Boolean = prefs(context).getBoolean(KEY_MIGRATED, false)
     fun setMigrated(context: Context) { prefs(context).edit().putBoolean(KEY_MIGRATED, true).apply() }
+    fun isMigrated(context: Context): Boolean = prefs(context).getBoolean(KEY_MIGRATED, DEFAULT_MIGRATED)
 }

@@ -1379,7 +1379,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal fun personalChineseGlideLearningActive(): Boolean =
         !com.kingzcheung.xime.settings.IncognitoState.active && !service.isSecretEditor() &&
             SettingsPreferences.getPrefsPublic(service).getBoolean(
-                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY, true)
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.PERSONAL_CHINESE_GLIDE_LEARNING_KEY,
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DEFAULT_PERSONAL_CHINESE_GLIDE_LEARNING)
 
     /**
      * 中文连续滑行入口：先用 Rime 隔离预演 + WordNgram 对候选路径做语义重排，

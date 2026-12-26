@@ -139,7 +139,7 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
     var photosWanted by remember { mutableStateOf(images.recentPhotosWanted()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         images.refresh()
-        list = prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
+        list = migrateClipboardDisplayPrefs(prefs)
         listPreviewLines = clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
         textPercent = clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))
         photosWanted = images.recentPhotosWanted()
@@ -235,9 +235,9 @@ private fun ClipboardPasteSettings() {
     val prefs = remember(context) { context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE) }
     // Same switch as the clipboard's own ⋯ menu (same preference).
     var closeAfterPaste by remember { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
-    var keepBarOnDelete by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, false)) }
+    var keepBarOnDelete by remember(context) { mutableStateOf(com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(context)) }
     var showInBar by remember { mutableStateOf(clipboardShowsInCandidateBar(context)) }
-    var pasteToTop by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, false)) }
+    var pasteToTop by remember(context) { mutableStateOf(com.kingzcheung.xime.ui.menubar.clipboardMovesPastedToTop(context)) }
     var snippets by remember { mutableStateOf(clipboardShowsSnippets(prefs)) }
     SettingsSection(title = "粘贴", content = {
         // #929：默认关＝和以前一样（退格先收起建议条）；打开后才是「只删字、同音字优先、框空才收、验证码 10 秒」。

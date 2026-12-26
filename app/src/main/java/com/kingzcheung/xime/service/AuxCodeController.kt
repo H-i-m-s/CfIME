@@ -102,16 +102,20 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         const val STROKE_DIRECT_SCHEMA = "stroke"
         /** 「数字键直接打声调」，默认关：打拼音时输入 1–5 或对称 6–9、0 直接给当前音节加声调（触屏角标/长按/数字行与实体键盘通用）。 */
         const val TONE_DIGITS_KEY = "aux_code_tone_digits"
+        const val DEFAULT_TONE_DIGITS = false
         /** 双拼直接辅助（两键双拼后直接敲 1–2 键形码，无需引导键，不显示「辅」键）。 */
         const val AUTO_KEY = "aux_code_auto"
         /** 分号键 ; 引导辅助码（打拼音时按 ; 引导形码、五笔画或声调，空闲按 ; 正常上屏分号，不显示「辅」键）。 */
         const val SEMICOLON_KEY = "aux_code_semicolon"
         /** 大写字母输入形码（打拼音时用 Shift 或长按输入大写字母追加 1–2 码形码，如 xiaoLD / xnLD，不显示「辅」键）。 */
         const val UPPERCASE_KEY = "aux_code_uppercase"
+        const val DEFAULT_UPPERCASE = false
         /** 全拼直接辅助（12-13，默认关）：全拼打完拼音直接接两码形码（xiaold → 小），只认拼音里不会出现的两码，完整拼音不受影响。 */
         const val FULL_PINYIN_AUTO_KEY = "aux_code_auto_full_pinyin"
+        const val DEFAULT_FULL_PINYIN_AUTO = false
         /** 候选栏右侧显式显示独立「辅」按钮，默认关（仅在需要点「辅」键引导时打开）。 */
         const val CHIP_KEY = "aux_code_show_chip"
+        const val DEFAULT_CHIP = false
 
         /** 左手 1–5 与右手对称 6–9、0 均映射为 1–5 声调（6→1 阴平、7→2 阳平、8→3 上声、9→4 去声、0→5 轻声）。 */
         fun toneOfDigit(c: Char): Char? = when (c) {
@@ -143,8 +147,53 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         fun enabled(prefs: android.content.SharedPreferences): Boolean =
             strokeEnabled(prefs) ||
                 toneEnabled(prefs) ||
-                prefs.getBoolean(TONE_DIGITS_KEY, false) ||
+                toneDigitsEnabled(prefs) ||
                 hasShapeTable(prefs)
+
+        fun toneDigitsEnabled(prefs: android.content.SharedPreferences): Boolean =
+            prefs.getBoolean(TONE_DIGITS_KEY, DEFAULT_TONE_DIGITS)
+
+        fun fullPinyinAutoEnabled(prefs: android.content.SharedPreferences): Boolean =
+            prefs.getBoolean(FULL_PINYIN_AUTO_KEY, DEFAULT_FULL_PINYIN_AUTO)
+
+        fun uppercaseEnabled(prefs: android.content.SharedPreferences): Boolean =
+            prefs.getBoolean(UPPERCASE_KEY, DEFAULT_UPPERCASE)
+
+        fun chipEnabled(prefs: android.content.SharedPreferences): Boolean =
+            prefs.getBoolean(CHIP_KEY, DEFAULT_CHIP)
+
+        /** 设置页写这些开关的统一入口：键与默认值只在本类（[STROKE_KEY] 等）维护。 */
+        fun setStrokeEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(STROKE_KEY, on).apply()
+        }
+
+        fun setToneEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(TONE_KEY, on).apply()
+        }
+
+        fun setAutoEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(AUTO_KEY, on).apply()
+        }
+
+        fun setFullPinyinAutoEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(FULL_PINYIN_AUTO_KEY, on).apply()
+        }
+
+        fun setUppercaseEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(UPPERCASE_KEY, on).apply()
+        }
+
+        fun setToneDigitsEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(TONE_DIGITS_KEY, on).apply()
+        }
+
+        fun setSemicolonEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(SEMICOLON_KEY, on).apply()
+        }
+
+        fun setChipEnabled(context: android.content.Context, on: Boolean) {
+            SettingsPreferences.getPrefsPublic(context).edit().putBoolean(CHIP_KEY, on).apply()
+        }
 
         /** 这个键盘、这个方案能用辅助码：中文全拼 / 双拼，键上是字母或九键数字的布局（内置、自建、合并键都算），见 [LayoutFeatures]。 */
         fun layoutSupports(profile: InputProfile): Boolean =
@@ -208,7 +257,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
 
     private fun semicolonTriggerOn(): Boolean = semicolonEnabled(prefs())
 
-    private fun uppercaseAuxOn(): Boolean = prefs().getBoolean(UPPERCASE_KEY, false)
+    private fun uppercaseAuxOn(): Boolean = uppercaseEnabled(prefs())
 
     private fun shapeSchema(): String? = SpellingPatches.auxCode(service)?.schemaId
 
@@ -314,7 +363,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         )
     }
 
-    private fun toneDigitsOn(): Boolean = prefs().getBoolean(TONE_DIGITS_KEY, false)
+    private fun toneDigitsOn(): Boolean = toneDigitsEnabled(prefs())
 
     /**
      * 实体键盘的 1–5 与对称 6–9、0 要不要交给辅助码（主线程，按键还没排队时问）：

@@ -1616,7 +1616,7 @@ private fun CandidateDisplayTab(context: Context, tick: Int) {
             // 让「手写候选显示五笔编码」在分区页也有自己的锚点（此前只在旧页，分区页只能靠「注释」分组兜底定位）。
             val wubiPrefs = SettingsPreferences.getPrefsPublic(context)
             var wubiHints by remember(tick) {
-                mutableStateOf(wubiPrefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, false))
+                mutableStateOf(wubiPrefs.getBoolean(SettingsPreferences.KEY_HANDWRITING_WUBI_HINTS, SettingsPreferences.DEFAULT_HANDWRITING_WUBI_HINTS))
             }
             StudioSwitchRow(
                 title = "手写候选显示五笔编码",

@@ -289,13 +289,12 @@ private fun EnglishNextWordToggle() {
 @Composable
 private fun LeaveEnglishOnOpenToggle() {
     val context = LocalContext.current
-    val prefs = remember { com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context) }
-    var on by remember { mutableStateOf(prefs.getBoolean(com.kingzcheung.xime.settings.LeaveEnglishOnOpen.PREF_KEY, false)) }
+    var on by remember { mutableStateOf(com.kingzcheung.xime.settings.LeaveEnglishOnOpen.enabled(context)) }
     SettingsToggleItem(Icons.TwoTone.Translate, "打开键盘时退出英文",
         "换输入框或回到应用时，从英文切回中文等原来的语言",
         checked = on, onCheckedChange = {
             on = it
-            prefs.edit().putBoolean(com.kingzcheung.xime.settings.LeaveEnglishOnOpen.PREF_KEY, it).apply()
+            com.kingzcheung.xime.settings.LeaveEnglishOnOpen.setEnabled(context, it)
         })
 }
 

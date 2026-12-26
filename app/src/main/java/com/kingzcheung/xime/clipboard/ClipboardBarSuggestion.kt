@@ -7,10 +7,11 @@ import android.content.Context
  * 打开后才是 #929 那套：框里有字只删字、同音字优先、框空了才收条，验证码建议条改成常驻 10 秒。
  */
 internal const val CLIPBOARD_BAR_KEEP_ON_DELETE_KEY = "keep_bar_on_delete"
+internal const val DEFAULT_BAR_KEEP_ON_DELETE = false
 
 internal fun clipboardBarKeepsOnDelete(context: Context): Boolean =
     context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE)
-        .getBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, false)
+        .getBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, DEFAULT_BAR_KEEP_ON_DELETE)
 
 /**
  * 「候选栏显示刚复制的内容」(用户 11-20 转来的反馈：最新复制的内容要能选不显示)。存在 clipboard_board 里，

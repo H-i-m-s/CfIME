@@ -46,6 +46,8 @@ class SplitRareSwitchesTest {
         val saved = KeyboardInputPreferences.read(context)
         assertFalse(saved.japaneseKanji)
         assertTrue(saved.rareCharacters)
-        assertEquals(true, prefs.getBoolean(KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY, false))
+        // 只改了日文汉字：没碰过的粤语字不落盘，仍跟随旧的生僻字开关。
+        assertFalse(prefs.contains(KeyboardInputPreferences.CANTONESE_CHARACTERS_KEY))
+        assertTrue(saved.cantoneseCharacters)
     }
 }

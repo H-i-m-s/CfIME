@@ -15,19 +15,28 @@ enum class KeyFaceLight(val highlight: Boolean, val glow: Boolean) {
     }
 }
 
-/** Independent effects, with a read-only fallback for the former combined switch. */
+/**
+ * Independent effects, with a read-only fallback for the former combined switch.
+ * 用户键优先于设备首启推荐键（[DeviceRecommendations]）；什么都没存过时才用代码默认。
+ */
 object KeyEffectPreferences {
     // 旧版本总是画按压底色。老用户未选新档位时保持原来的显示。
     const val HIGHLIGHT = "key_press_highlight"
-    fun highlightEnabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(HIGHLIGHT, true)
+    const val DEFAULT_HIGHLIGHT = true
+    fun highlightEnabled(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(HIGHLIGHT, DeviceRecommendations.booleanDefault(prefs, HIGHLIGHT, DEFAULT_HIGHLIGHT))
 
     const val GLOW = "key_glow_enabled"
+    const val DEFAULT_GLOW = false
     const val ANIMATION = "key_animation_enabled"
+    /** 独立回弹开关未存过时的默认；旧版本仍按 [glowEnabled] 跟随，见 [animationEnabled]。 */
+    const val DEFAULT_ANIMATION = false
 
-    fun glowEnabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(GLOW, false)
+    fun glowEnabled(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(GLOW, DeviceRecommendations.booleanDefault(prefs, GLOW, DEFAULT_GLOW))
 
     fun animationEnabled(prefs: SharedPreferences): Boolean =
-        prefs.getBoolean(ANIMATION, glowEnabled(prefs))
+        prefs.getBoolean(ANIMATION, DeviceRecommendations.booleanDefault(prefs, ANIMATION, glowEnabled(prefs)))
 
     fun setFaceLight(prefs: SharedPreferences, light: KeyFaceLight) {
         // 老版回弹跟随炫光，先记住当前回弹值，切换光效才不会改变键帽动作。
@@ -51,7 +60,8 @@ object KeyEffectPreferences {
      * 新内容从下方 8dp 滑上来并淡入（1.16.10 起 cySwapFadeIn 加了位移），连续打字看着像在晃。关着时直接换，不动。
      */
     const val CANDIDATE_MOTION = "candidate_motion_enabled"
-    fun candidateMotionEnabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(CANDIDATE_MOTION, false)
+    const val DEFAULT_CANDIDATE_MOTION = false
+    fun candidateMotionEnabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(CANDIDATE_MOTION, DEFAULT_CANDIDATE_MOTION)
     fun setCandidateMotionEnabled(prefs: SharedPreferences, enabled: Boolean) {
         prefs.edit().putBoolean(CANDIDATE_MOTION, enabled).apply()
     }

@@ -39,12 +39,22 @@ internal fun shouldShow(context: Context, radicalInput: Boolean): Boolean =
 
 /**
  * 候选行上方这一帧要不要显示读音：开关开着、位置是候选行上方、而且真的是拆字输入。
- * 这里只管开关和位置；显示哪一条、查不到怎么办由候选栏定（只给当前高亮那个候选，查不到就不画这一条）。
+ * 这里只管开关和位置；显示哪一条、查不到怎么办由候选栏定（只给当前高亮那个候选，查不到就不画读音、编码照常显示）。
  */
 internal fun shouldShowAbove(context: Context, radicalInput: Boolean): Boolean =
     SettingsPreferences.radicalReading(context) &&
         SettingsPreferences.radicalReadingPlace(context) == RadicalReadingPlace.ABOVE &&
         radicalInput
+
+/**
+ * 候选行上方（位置二）当前高亮候选的读音：开关/位置没生效、高亮候选为空、读音表还没读进来时都是空串。
+ * 高亮换字时 [candidate] 变了读音自然跟着换；屏幕候选栏和实体键盘候选卡共用这一支。
+ */
+internal fun radicalReadingAbove(
+    shown: Boolean,
+    candidate: String,
+    lookup: (List<String>) -> List<String>,
+): String = if (!shown || candidate.isEmpty()) "" else lookup(listOf(candidate)).firstOrNull().orEmpty()
 
 /**
  * 展开页那一帧要不要把候选注释换成读音：开关开着、位置是候选旁边或只在展开页、而且真的是拆字输入。

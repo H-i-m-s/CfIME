@@ -1646,20 +1646,22 @@ private fun ModelDetailBody(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            NgramVersionCardState.DOWNLOADED if item.ngramDeleteBlocked -> Text(
+                            NgramVersionCardState.DOWNLOADED if ngramVersionDeleteBlocked(item, v.version) -> Text(
                                 "须留一档",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                             )
-                            NgramVersionCardState.DOWNLOADED -> TextButton(
+                            NgramVersionCardState.DOWNLOADED -> OutlinedButton(
                                 onClick = { pendingDeleteVersion = v.version },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                             ) {
-                                Text("删除", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                Text("删除", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                             }
                             NgramVersionCardState.NOT_DOWNLOADED -> ModelVersionDownloadButton(
                                 item = item,
                                 version = v,
+                                textStyle = MaterialTheme.typography.labelLarge,
                                 onDownload = { viewModel.downloadModel(model.id, v) },
                             )
                         }
@@ -1695,6 +1697,7 @@ private fun ModelVersionDownloadButton(
     item: ModelItemState,
     version: ModelVersion,
     onDownload: () -> Unit,
+    textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelSmall,
 ) {
     val downloadState = item.downloadState.forVersion(version.version)
     // 同一模型的另一个版本在下载：本行保持正常状态，但不能重复发起下载。
@@ -1734,7 +1737,7 @@ private fun ModelVersionDownloadButton(
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
-            Text("下载", style = MaterialTheme.typography.labelSmall)
+            Text("下载", style = textStyle)
         }
     }
 }
@@ -2057,6 +2060,10 @@ internal fun retiredPluginNote(id: String): String = when (id.substringAfterLast
 
 /** 整句档详情页版本卡三态：只有正在生效的那一版高亮带勾，已下载未生效的不高亮不带勾。 */
 internal enum class NgramVersionCardState { ACTIVE, DOWNLOADED, NOT_DOWNLOADED }
+
+/** 删掉指定未生效子版本是否被保底拦截：删后本档仓库还有别的版本就绝不拦截；只剩这一版时才按整档保底规则。 */
+internal fun ngramVersionDeleteBlocked(item: ModelItemState, version: String): Boolean =
+    item.ngramDeleteBlocked && item.storedVersions.count { it != version } == 0
 
 internal fun ngramVersionCardState(item: ModelItemState, version: String): NgramVersionCardState = when {
     item.ngramActive && (item.activeVersion ?: item.storedVersion) == version -> NgramVersionCardState.ACTIVE

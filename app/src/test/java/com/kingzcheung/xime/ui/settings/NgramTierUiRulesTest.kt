@@ -44,6 +44,24 @@ class NgramTierUiRulesTest {
         assertEquals(NgramVersionCardState.DOWNLOADED, ngramVersionCardState(inactive, "b"))
     }
 
+    /** 并存两版时删掉未生效的那版不受整档轻量保底误伤；只剩一版且被整档保底拦时才不给删。 */
+    @Test fun deletingOneOfTwoStoredVersionsIsNotBlockedByTierGuarantee() {
+        val model = modelWithVersions("r7pro", "r6pro")
+        // 轻量版下整档 blocksDelete 为 true（只看其他档位），但本档还有生效版 r7pro 留在仓库
+        val both = ModelItemState(model = model, isDownloaded = true, ngramActive = true,
+            ngramDeleteBlocked = true, storedVersion = "r7pro", storedVersions = listOf("r7pro", "r6pro"),
+            activeVersion = "r7pro")
+        assertTrue(!ngramVersionDeleteBlocked(both, "r6pro"))
+        // 切到 r6pro 后删 r7pro 同理可删
+        val flipped = both.copy(storedVersion = "r6pro", activeVersion = "r6pro")
+        assertTrue(!ngramVersionDeleteBlocked(flipped, "r7pro"))
+
+        // 本档未生效且只剩一版：整档保底拦截时才显示须留一档；完整版（不拦截）仍可删
+        val lastOnly = both.copy(ngramActive = false, activeVersion = null, storedVersions = listOf("r6pro"))
+        assertTrue(ngramVersionDeleteBlocked(lastOnly, "r6pro"))
+        assertTrue(!ngramVersionDeleteBlocked(lastOnly.copy(ngramDeleteBlocked = false), "r6pro"))
+    }
+
     /** 识别不出具体生效版本时回退到仓库默认版本；只在 rime/ 生效的内置档（仓库为空）也判为使用中。 */
     @Test fun activeVersionFallsBackToStoredVersionWhenUnidentified() {
         val model = modelWithVersions("a", "b")

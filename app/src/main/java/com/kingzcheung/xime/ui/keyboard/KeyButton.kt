@@ -132,6 +132,24 @@ private fun upCornerPadding(alignment: Alignment, top: Dp, side: Dp): PaddingVal
     else -> PaddingValues(end = side, top = top)
 }
 
+/** 上标数字字形只有普通数字一半左右高，角标沿用基准字号会过小，按此倍率单独补偿。 */
+private const val SUPERSCRIPT_BADGE_SIZE_FACTOR = 1.9f
+
+/** Unicode 上标数字 ⁰¹²³⁴⁵⁶⁷⁸⁹。 */
+private const val SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+/**
+ * 角标文字的实际绘制字号（sp）：单个上标数字按补偿倍率放大，其余角标原样使用基准字号。
+ * 放大后字号已与普通数字角标的可见高度相当，行高与上右内边距沿用原值，
+ * 可见笔画仍落在右上角安全区。
+ */
+internal fun badgeFontSizeSp(baseSizeSp: Float, badgeText: String): Float =
+    if (badgeText.length == 1 && badgeText[0] in SUPERSCRIPT_DIGITS) {
+        baseSizeSp * SUPERSCRIPT_BADGE_SIZE_FACTOR
+    } else {
+        baseSizeSp
+    }
+
 private fun downCornerPadding(alignment: Alignment, bottom: Dp, side: Dp): PaddingValues = when (alignment) {
     Alignment.BottomEnd -> PaddingValues(end = side, bottom = bottom)
     Alignment.BottomCenter -> PaddingValues(bottom = bottom)
@@ -430,10 +448,11 @@ fun KeyButton(
             // 「上方角标提示」关闭时不绘制九键 1～9 的数字角标，上滑输入数字照常保留（#830）。
             if (badgeText != null && LocalKeyboardInputPreferences.current.swipeUpHints &&
                 !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+                val badgeSize = badgeFontSizeSp(hintSize, badgeText)
                 Text(
                     text = badgeText,
                     color = studioSubColor ?: keyHintColor(textColor, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
-                    fontSize = hintSize.sp,
+                    fontSize = badgeSize.sp,
                     lineHeight = (hintSize * 1.2f).sp,
                     fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
                     textAlign = cornerTextAlign(upAlign),
@@ -441,7 +460,7 @@ fun KeyButton(
                     modifier = Modifier
                         .align(upAlign)
                         .padding(upCornerPadding(upAlign, top = 6.dp, side = 6.dp))
-                        .opticalCornerShift(badgeText, hintSize.sp, keyLabelFontFamily, upAlign, customStyle.upCornerAlign != null),
+                        .opticalCornerShift(badgeText, badgeSize.sp, keyLabelFontFamily, upAlign, customStyle.upCornerAlign != null),
                     fontFamily = keyLabelFontFamily
                 )
             }
@@ -1793,10 +1812,11 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
             // 「上方角标提示」关闭时不绘制九键 1～9 的数字角标，上滑输入数字照常保留（#830）。
             if (badgeText != null && LocalKeyboardInputPreferences.current.swipeUpHints &&
                 !(flickPreview?.fromTop == true && flickPreview?.text == badgeText)) {
+                val badgeSize = badgeFontSizeSp(10f * hintScale * (studioTypo.keySubTextScale ?: 1f), badgeText)
                 Text(
                     text = badgeText,
                     color = keyHintColor(resolvedText, frostedGlass, 0.5f, LocalKeyboardInputPreferences.current.cornerHintOpacity),
-                    fontSize = (10f * hintScale * (studioTypo.keySubTextScale ?: 1f)).sp,
+                    fontSize = badgeSize.sp,
                     fontWeight = studioTypo.keySubWeightOr(FontWeight.Normal),
                     textAlign = cornerTextAlign(upCornerAlign),
                     maxLines = 1,
@@ -1804,7 +1824,7 @@ private fun BoxWithConstraintsScope.SwipeableKeyFace(
                     modifier = Modifier.keyFace(inputPreferences.blindTyping && badgeText.singleOrNull()?.isDigit() == true)
                         .align(upCornerAlign)
                         .padding(upCornerPadding(upCornerAlign, top = 6.dp, side = 6.dp))
-                        .opticalCornerShift(badgeText, (10f * hintScale * (studioTypo.keySubTextScale ?: 1f)).sp, keyLabelFontFamily, upCornerAlign, customStyle.upCornerAlign != null)
+                        .opticalCornerShift(badgeText, badgeSize.sp, keyLabelFontFamily, upCornerAlign, customStyle.upCornerAlign != null)
                 )
             }
         }

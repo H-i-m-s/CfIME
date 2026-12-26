@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.tapmodel
 
+import com.kingzcheung.xime.keyboard.LetterKeyRect
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
@@ -417,24 +418,33 @@ class TapOffsetModel(
     }
 
     /**
-     * 满色对应的横向修正量（dp）：偏移上限是「占键宽的比例」，换成 dp 得乘键宽——取各键的平均值。
+     * 只取字母键矩形（位置号 < 划界键起点且不超出槽位数）：划界键的偏移恒为 0，
+     * 混进逆距离加权会把边缘字母的场修正量往 0 稀释；标尺也只按字母键算。
+     */
+    private fun letterRectsOf(geometry: TapFieldGeometry): Map<Int, LetterKeyRect> =
+        geometry.rects.filterKeys { it < TAP_FIELD_BOUNDARY_POSITION_BASE && it < slots }
+
+    /**
+     * 满色对应的横向修正量（dp）：偏移上限是「占键宽的比例」，换成 dp 得乘键宽——取各字母键的平均值。
      *
      * 光栅化时每一格限幅到这个上限乘它最近那颗键的宽，键宽不同的键盘上同一个比例换出来的长度也不同，
      * 所以看场的时候不能拿「最大的那一格」当满色（一换幂次，最大处就变了，深浅就没得比）。
+     * 划界键不参与平均，宽空格、宽回车不会把标尺拉漂；过滤后一个字母键都不剩时退回全部矩形，防除零。
      */
     private fun fullScaleX(geometry: TapFieldGeometry?): Float {
         if (geometry == null) return 0f
+        val letterRects = letterRectsOf(geometry).values.ifEmpty { geometry.rects.values }
         var widthSum = 0f
-        for (rect in geometry.rects.values) widthSum += rect.width
-        return config.limit * widthSum / geometry.rects.size
+        for (rect in letterRects) widthSum += rect.width
+        return config.limit * widthSum / letterRects.size
     }
 
-    /** 把每颗键的比例偏移与几何交给光栅化：场里的数是长度（dp），偏移要以键宽、键高换算，见 [rasterizeTapField]。 */
+    /** 把每颗字母键的比例偏移与几何交给光栅化：场里的数是长度（dp），偏移要以键宽、键高换算，见 [rasterizeTapField]。划界键不参与。 */
     private fun rasterizeField(offsets: TapOffsetSnapshot, geometry: TapFieldGeometry): TapField =
         rasterizeTapField(
             layoutVersion = geometry.layoutVersion,
             geometrySignature = geometry.geometrySignature,
-            keys = geometry.rects.map { (position, rect) ->
+            keys = letterRectsOf(geometry).map { (position, rect) ->
                 TapFieldKey(
                     position = position,
                     centerX = rect.centerX,

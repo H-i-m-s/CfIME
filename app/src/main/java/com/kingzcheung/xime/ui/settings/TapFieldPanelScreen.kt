@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.settings.CustomKeyboardLayouts
 import com.kingzcheung.xime.settings.InputProfiles
 import com.kingzcheung.xime.settings.KeysConfigHelper
@@ -60,8 +63,10 @@ import com.kingzcheung.xime.settings.TapFieldCalibrationPreferences
 import com.kingzcheung.xime.settings.tapFieldFingerprint
 import com.kingzcheung.xime.settings.tapFieldSourcePositions
 import com.kingzcheung.xime.settings.tapFieldSupported
+import com.kingzcheung.xime.tapmodel.TAP_FIELD_BOUNDARY_POSITION_BASE
 import com.kingzcheung.xime.tapmodel.TapField
 import com.kingzcheung.xime.tapmodel.TapFieldCenterOffset
+import com.kingzcheung.xime.tapmodel.TapFieldGeometry
 import com.kingzcheung.xime.tapmodel.TapFieldSnapshot
 import com.kingzcheung.xime.tapmodel.TapOffsetLearning
 import com.kingzcheung.xime.tapmodel.tapFieldCenterOffsets
@@ -115,11 +120,14 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
     // （见 tapFieldSourcePositions：当前布局合并了键、换了排列，号也不跟着动），键盘那边用的是同一个函数，
     // 两边差一位，图上的格子就对不上真正学到的那颗键。
     val positions = remember(rows, profile) { tapFieldSourcePositions(profile) }
-    // 图上真画出来的那些键的位置号（按行序）：分母与「有数据的键」只看这些——一套合并过的布局键数比来源
-    // 那套少，拿来源的位置数当分母会凭空多出几颗不存在的键。
-    val drawnPositions = remember(rows, positions) {
+    // 图上真画出来的那些字母键的位置号（按行序）：分母与「有数据的键」只看这些——一套合并过的布局键数比来源
+    // 那套少，拿来源的位置数当分母会凭空多出几颗不存在的键。已量到几何时按几何里的字母键算（与实际画的格子一致）。
+    val rowDrawnPositions = remember(rows, positions) {
         rows.flatMap { row -> row.mapNotNull(::panelKeyLetter) }.mapNotNull { positions[it] }
     }
+    val drawnPositions = snapshot.geometry?.let { geometry ->
+        geometry.rects.keys.filter { it < TAP_FIELD_BOUNDARY_POSITION_BASE }.sorted()
+    } ?: rowDrawnPositions
     // 进页面就把要展示的那一套读回内存并发布一份：键盘收起久了内存里已经被放掉，开关关着时键盘那边更是
     // 压根没参与过，得按这套键盘的指纹自己把它那一节读出来（见 TapOffsetLearning.showPanel）。
     // 柔和度是偏好，模型只认幂次：模型活在进程内存里，重启之后模型上是默认值，先把上次调好的那份（换算成
@@ -166,7 +174,7 @@ fun TapFieldPanelScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             PanelSummary(snapshot, drawnPositions)
-            if (rows.isNotEmpty()) {
+            if (rows.isNotEmpty() || snapshot.geometry != null) {
                 PanelKeys(snapshot, rows, positions, keyCenters.value, panelRowSpanFor(frame))
             }
             PanelRange(editable = supported)
@@ -237,7 +245,11 @@ private fun PanelStat(value: String, label: String, modifier: Modifier = Modifie
 }
 
 /**
- * 这套键盘的键盘图：行从键盘配置里取（[rows]），不在这一页硬写那三排二十六键。
+ * 这套键盘的键盘图。
+ *
+ * 已经量到这套键盘的几何（[TapFieldSnapshot.geometry]）时，直接按实测矩形比例画整张键盘图（字母键和各种
+ * 只划界的非字母占位格都画），容器宽高比取外层框的宽高比，场底色与格子严丝合缝同一坐标系。
+ * 还没量到几何时退回按行合成的示意网格：行从键盘配置里取（[rows]），不在这一页硬写那三排二十六键，
  * [rowSpan] 是一行占几份宽（见 [panelRowSpanFor]）：标准三排系为十份，ClearFlow 的中央字母区为六列。
  *
  * 整块区域铺一层场的底色（见 [PanelFieldLayer]），字键画在它上面。
@@ -251,20 +263,124 @@ private fun PanelKeys(
     rowSpan: Float,
 ) {
     val field = snapshot.field
+    val geometry = snapshot.geometry
     SettingsSection(title = "各键落点") {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth()) {
-                PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rows.forEach { row -> PanelKeyRow(row, snapshot, positions, centers, rowSpan) }
+            if (geometry != null) {
+                PanelGeometryMap(snapshot, geometry, positions, centers)
+            } else {
+                Box(Modifier.fillMaxWidth()) {
+                    PanelFieldLayer(field, snapshot.fieldScaleX, Modifier.matchParentSize())
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rows.forEach { row -> PanelKeyRow(row, snapshot, positions, centers, rowSpan) }
+                    }
                 }
             }
             Text(
-                if (field == null) "还没量到这套键盘的尺寸：用它打几个字再回来看这一层。"
-                else "底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。",
+                when {
+                    field == null && geometry == null -> "还没量到这套键盘的尺寸：用它打几个字再回来看这一层。"
+                    field == null -> "还没有可画的底色：用它打几个字再回来看这一层。"
+                    geometry == null -> "底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。"
+                    else -> "底色只画横向修正：偏冷往左、偏暖往右，越深改得越多。淡色块是不参与改判的功能键与标点，只用来圈定边缘字母的判定范围。"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * 按实测几何画的键盘图：外层框宽高比取键盘外框宽高比，每颗键按自己相对外框的位置与宽高比例摆放，
+ * 所以格子不变形、位置与真键盘一致。场底色铺满同一个容器（场的光栅边界就是 [TapFieldGeometry] 的四条边）。
+ *
+ * 字母键画字母、样本数与判定区域中心圆点；只划界的非字母键画成低存在感淡色底格与短标签，不画圆点与样本数。
+ */
+@Composable
+private fun PanelGeometryMap(
+    snapshot: TapFieldSnapshot,
+    geometry: TapFieldGeometry,
+    positions: Map<Char, Int>,
+    centers: Map<Int, TapFieldCenterOffset>,
+) {
+    val totalW = geometry.right - geometry.left
+    val totalH = geometry.bottom - geometry.top
+    if (!(totalW > 0f) || !(totalH > 0f)) return
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().aspectRatio(totalW / totalH),
+    ) {
+        PanelFieldLayer(snapshot.field, snapshot.fieldScaleX, Modifier.matchParentSize())
+        val mapWidth = maxWidth
+        val mapHeight = maxHeight
+        for ((position, rect) in geometry.rects) {
+            val cellModifier = Modifier
+                .offset(
+                    x = mapWidth * ((rect.x - geometry.left) / totalW),
+                    y = mapHeight * ((rect.y - geometry.top) / totalH),
+                )
+                .width(mapWidth * (rect.width / totalW))
+                .height(mapHeight * (rect.height / totalH))
+            if (position < TAP_FIELD_BOUNDARY_POSITION_BASE) {
+                val letter = positions.entries.firstOrNull { it.value == position }?.key
+                    ?: ('a' + position.coerceIn(0, 25))
+                PanelMappedLetterCell(letter, position, snapshot, centers, cellModifier)
+            } else {
+                PanelMappedBoundaryCell(geometry.labels[position].orEmpty(), cellModifier)
+            }
+        }
+    }
+}
+
+/** 实测比例图里的一颗字母键：左上字母、右下样本数、中间按区域中心偏移的圆点（无数据时空心淡圈）。 */
+@Composable
+private fun PanelMappedLetterCell(
+    letter: Char,
+    position: Int,
+    snapshot: TapFieldSnapshot,
+    centers: Map<Int, TapFieldCenterOffset>,
+    modifier: Modifier = Modifier,
+) {
+    val samples = snapshot.samples(position)
+    val empty = samples <= 0f
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    val center = centers[position] ?: TapFieldCenterOffset.Zero
+    BoxWithConstraints(
+        modifier = modifier
+            .padding(1.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (empty) 0.18f else 0.45f))
+            .testTag("tap-field-key:$letter"),
+    ) {
+        Text(letter.toString(), style = MaterialTheme.typography.labelSmall, fontSize = 10.sp,
+            color = if (empty) faint else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp, top = 1.dp))
+        Text(samples.roundToInt().toString(), style = MaterialTheme.typography.labelSmall, fontSize = 8.sp,
+            color = faint,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 1.dp))
+        val dot = Modifier.align(Alignment.Center)
+            .offset(x = maxWidth * center.dx, y = maxHeight * center.dy)
+            .size(5.dp)
+        if (empty) {
+            Box(dot.border(1.dp, faint, CircleShape))
+        } else {
+            Box(dot.background(MaterialTheme.colorScheme.primary, CircleShape))
+        }
+    }
+}
+
+/** 实测比例图里的一颗只划界的非字母键：低存在感淡色底格与短标签，不画圆点、不画样本数。 */
+@Composable
+private fun PanelMappedBoundaryCell(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .padding(1.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (label.isNotEmpty()) {
+            Text(label, style = MaterialTheme.typography.labelSmall, fontSize = 8.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), maxLines = 1)
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Rect
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.keyboard.SpellingKeyGeometry
 import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
+import com.kingzcheung.xime.tapmodel.TAP_FIELD_BOUNDARY_POSITION_BASE
 
 /**
  * Main-thread layout collector. Only immutable encoded maps cross into the input queue.
@@ -46,6 +47,15 @@ class LetterGeometry(
 
     /** 落点校准的键表：位置号 → 这颗键。合并键只占一项，第二个字母从不进来。 */
     private val tapKeys = LinkedHashMap<Int, TapKey>()
+
+    /**
+     * 只划界的非字母键：稳定槽位标识 → 实测矩形（像素）。与 [keys]、[tapKeys] 分开放，
+     * 不污染邻键表、滑行键位与字母位置号。
+     */
+    private val boundaryRects = LinkedHashMap<String, LetterKeyRect>()
+
+    /** 划界键的短标签（稳定槽位标识 → 占位文字），设置页示意图用。 */
+    private val boundaryLabels = HashMap<String, String>()
 
     /** [tapFieldRevision] 的可观察底层：某颗 tap key 的实测矩形真的变了才加一（见 [putTapKey]）。 */
     private val tapFieldRevisionState = mutableIntStateOf(0)
@@ -104,6 +114,24 @@ class LetterGeometry(
         if (previous?.rect != key.rect) tapFieldRevisionState.intValue++
     }
 
+    /**
+     * 登记一颗只划界的非字母键（回车、删除、上档、切符号、空格、标点、侧栏键等）：只进几何与最近键竞争，
+     * 不接改判、不记样本、不占字母位置号。
+     *
+     * [slotKey] 必须是「同屏每个物理槽位各自唯一」的稳定标识（同一句话内重排不变，不能用会随 Shift /
+     * 中英变的键帽文字）：几何重建后同一个物理键仍映到同一个划界位置，也靠它排序定位置号。
+     * 宽高非正或坐标、宽高非有限数的矩形直接忽略；同一槽位重复上报同一矩形不动 [tapFieldRevision]。
+     */
+    fun placeBoundary(slotKey: String, rect: Rect, label: String = "") {
+        if (slotKey.isEmpty()) return
+        if (!rect.left.isFinite() || !rect.top.isFinite() || !rect.width.isFinite() || !rect.height.isFinite()) return
+        if (rect.width <= 0f || rect.height <= 0f) return
+        val measured = LetterKeyRect(rect.left, rect.top, rect.width, rect.height)
+        val previous = boundaryRects.put(slotKey, measured)
+        if (label.isNotEmpty()) boundaryLabels[slotKey] = label
+        if (previous != measured) tapFieldRevisionState.intValue++
+    }
+
     private fun publishNeighbors() = publish(encodeLetterNeighbors(if (mergedKeys.isEmpty()) keys else mergedKeys + keys))
 
     /** 当前各字母键的根坐标矩形（滑行识别用）。 */
@@ -113,17 +141,37 @@ class LetterGeometry(
     /**
      * 落点校准的键表：一颗键一项（位置号、代表字母、矩形、它送出的是什么）。合并键只算一颗，第二个字母不在这里。
      *
-     * 与 [snapshot] 分开：滑行认的是单字母键的位置，把合并键加进去会改变它认到的键位；邻键表也是。
+     * 非字母划界键也在这一张表里（[TapKey.boundary] = true，位置号从 [TAP_FIELD_BOUNDARY_POSITION_BASE] 起）：
+     * 它们只参与几何与最近键竞争，不是字母目标。划界项按槽位标识字典序编号，与量测回调先后无关；
+     * 字母项仍按来源那套的位置号排，位置号不变。
+     *
+     * 与 [snapshot] 分开：滑行认的是单字母键的位置，把合并键或划界键加进去会改变它认到的键位；邻键表也是。
      */
-    internal fun tapFieldKeys(): List<TapKey> = tapKeys.values.toList()
+    internal fun tapFieldKeys(): List<TapKey> {
+        if (boundaryRects.isEmpty()) return tapKeys.values.toList()
+        val out = ArrayList<TapKey>(tapKeys.size + boundaryRects.size)
+        out.addAll(tapKeys.values)
+        for ((index, slotKey) in boundaryRects.keys.sorted().withIndex()) {
+            out += TapKey(
+                position = TAP_FIELD_BOUNDARY_POSITION_BASE + index,
+                letter = '\u0000',
+                rect = boundaryRects.getValue(slotKey),
+                send = "",
+                boundary = true,
+                label = boundaryLabels[slotKey] ?: "",
+            )
+        }
+        return out
+    }
 
     /**
      * 键表上的「代表字母 → 位置号」：删除键报上来的是字母，而短历史只认位置号，中间靠这张表换算。
      *
      * 与 [tapPositions] 不同：那张是布局给的（包含几何里还没量出来的键），这张只包含真的量到了、
-     * 进了落点校准键表的键——没量到的键本来就不参与，删掉它也不该算。
+     * 进了落点校准键表的字母键——没量到的键本来就不参与，删掉它也不该算。只划界的非字母键不在里面。
      */
-    fun letterPositions(): Map<Char, Int> = tapKeys.values.associate { it.letter to it.position }
+    fun letterPositions(): Map<Char, Int> =
+        tapKeys.values.filter { !it.boundary }.associate { it.letter to it.position }
 }
 
 val LocalLetterGeometry = staticCompositionLocalOf<LetterGeometry?> { null }

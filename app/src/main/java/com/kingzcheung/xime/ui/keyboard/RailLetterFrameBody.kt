@@ -21,6 +21,7 @@ import com.kingzcheung.xime.settings.FrameAnchor
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LetterFrameTemplate
 import com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig
+import com.kingzcheung.xime.settings.RailKeyRole
 import com.kingzcheung.xime.settings.RailSide
 import com.kingzcheung.xime.settings.RailSlot
 import kotlin.math.abs
@@ -208,21 +209,25 @@ internal fun RailLetterFrameBody(
                     val slots = remember(layout, rowIndex, cells, splitMerged) {
                         planRailFrameRow(layout, rowIndex, cells)
                     }
-                    slots.forEach { cell ->
+                    slots.forEachIndexed { cellIndex, cell ->
                         val slotWeight = when (cell) {
                             is LetterSlot -> cell.weight * customKeyStyle.widthScaleFor(cell.key.lowercase())
                             is AnchorSlot -> cell.weight
                         }
                         val slotModifier = Modifier.weight(slotWeight.coerceAtLeast(0.001f))
+                        // 外框四角锚点（标点）也是只划界的非字母键：语音占位时同样当占位格划界。
+                        val cellModifier = if (cell is AnchorSlot) slotModifier.reportTapBoundary(
+                            "railframe:r$rowIndex:c$cellIndex", cell.anchor.text,
+                        ) else slotModifier
                         if (isVoicePlaceholder) {
                             DummyKeyButton(
                                 backgroundColor = config.keyBackgroundColor.copy(alpha = 0.5f),
-                                modifier = slotModifier,
+                                modifier = cellModifier,
                             )
                         } else when (cell) {
                             is LetterSlot -> LetterKeyCap(
                                 key = cell.key,
-                                modifier = slotModifier.testTag("qwerty-key:${cell.key}"),
+                                modifier = cellModifier.testTag("qwerty-key:${cell.key}"),
                                 longPressKey = longPressKeyMap[cell.key] ?: cell.key,
                                 isShifted = isShifted,
                                 isAsciiMode = isAsciiMode,
@@ -239,7 +244,7 @@ internal fun RailLetterFrameBody(
                             is AnchorSlot -> FrameAnchorKey(
                                 anchor = cell.anchor,
                                 gridColumns = frame.centralColumns,
-                                modifier = slotModifier.testTag("frame-anchor:${cell.anchor.text}"),
+                                modifier = cellModifier.testTag("frame-anchor:${cell.anchor.text}"),
                                 isAsciiMode = isAsciiMode,
                                 swipeUpHintsEnabled = swipeUpHintsEnabled,
                                 swipeDownHintsEnabled = swipeDownHintsEnabled,
@@ -274,12 +279,26 @@ private fun RowScope.RailSideColumn(
     val weights = railWeights[side].orEmpty()
     Column(Modifier.weight(widthUnits).fillMaxHeight()) {
         slots.forEachIndexed { index, slot ->
+            // 同一组角色键 lambda 会左右栏、多个槽位复用：划界标识在外面按侧与槽位序号拼，
+            // 不在 lambda 里写固定串，否则左右/多槽会共享一个 slotKey 互相覆盖。
+            val roleModifier = Modifier.fillMaxSize()
+                .reportTapBoundary("rail:${side.name.lowercase()}:$index", railRoleLabel(slot.role))
             Box(Modifier.weight(weights.getOrElse(index) { slot.rowSpan.toFloat() }).fillMaxWidth()
                 .testTag("rail-slot:${side.name.lowercase()}:$index")) {
-                roleSlot(side, slot, Modifier.fillMaxSize())
+                roleSlot(side, slot, roleModifier)
             }
         }
     }
+}
+
+/** 侧栏角色键在设置页示意图里的短标签。 */
+private fun railRoleLabel(role: RailKeyRole): String = when (role) {
+    RailKeyRole.SHIFT -> "上档"
+    RailKeyRole.LANGUAGE -> "语言"
+    RailKeyRole.SPACE -> "空格"
+    RailKeyRole.SYMBOL_PANEL -> "符号"
+    RailKeyRole.BACKSPACE -> "删除"
+    RailKeyRole.ENTER -> "回车"
 }
 
 /**

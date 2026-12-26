@@ -30,9 +30,17 @@ class TapFieldGeometry(
     val right: Float,
     /** 键盘区下边界。 */
     val bottom: Float,
+    /**
+     * 划界键（位置号 >= [TAP_FIELD_BOUNDARY_POSITION_BASE]）的短标签：位置号 → 占位文字。
+     * 只给设置页示意图的占位格画字用，判定与场都不读它；字母键不在里面。
+     */
+    labels: Map<Int, String> = emptyMap(),
 ) {
     /** 拷一份：量布局的一方之后复用或清空自己那张表，不该把已经存下来的几何改掉。 */
     val rects: Map<Int, LetterKeyRect> = LinkedHashMap(keys)
+
+    /** 拷一份划界键的短标签，见构造参数 [labels]。 */
+    val labels: Map<Int, String> = LinkedHashMap(labels)
 
     /**
      * 这套几何是哪一套键位的签名：由它自己的 [rects] 用 [tapFieldGeometrySignature] 算出来，

@@ -12,7 +12,8 @@ import kotlin.math.hypot
  * 结果只取决于「挪完以后离谁近」。
  *
  * [key] 是按下的那颗键的位置号（见 [TapOffsetData]），[x]、[y] 是落点在这颗键里的比例（0..1，左上角为 0），
- * [rects] 是各键的矩形，按位置号排（键盘根坐标），[field] 是当前这张位移场（可以直接为空），
+ * [rects] 是各键的矩形，按位置号排（键盘根坐标），含只划界的非字母键（位置号 >= [TAP_FIELD_BOUNDARY_POSITION_BASE]），
+ * [field] 是当前这张位移场（可以直接为空），
  * [layoutVersion] 是当前布局的版本号，[geometrySignature] 是当前几何本身的签名（与 [layoutVersion]
  * 同源，见 [TapOffsetLearning]），[band]、[margin] 是腹地半径与领先量（都以键宽为 1），
  * [enabled] 是开关。
@@ -31,7 +32,8 @@ import kotlin.math.hypot
  * 5. 在这一点上插出修正量；
  * 6. 落点减去修正量，得到「手指本来想按的位置」；
  * 7. 在这个位置上找最近的一颗键，距离按键自己的宽、高归一化；
- * 8. 最近的还是按下的那颗，不改；
+ * 8. 最近的还是按下的那颗，不改；最近的是只划界的非字母键（位置号 >= [TAP_FIELD_BOUNDARY_POSITION_BASE]）
+ *    也不改——划界键只参与竞争，永不作为改判目标；
  * 9. 最近键要近出 [margin] 才改判；
  * 10. 两者距离完全相等时算分不出胜负，不改。
  */
@@ -121,6 +123,9 @@ fun correctTapByField(
     if (tied) return null
     // 挪过之后还是按下的这颗，没什么可改的。
     if (nearest == key) return null
+    // 最近的是只划界的非字母键（位置号 >= [TAP_FIELD_BOUNDARY_POSITION_BASE]）：它只参与几何竞争，
+    // 让边缘字母不再往非字母区扩张，但永不被当作改判目标——交回原按键字母，与真实打字一致。
+    if (nearest >= TAP_FIELD_BOUNDARY_POSITION_BASE) return null
     // 领先量用的是同一把尺子（归一化距离）：只近一点点不算数，统计噪声不至于把正常的按键
     // 翻成别的键。
     return if (normalizedDistance(movedX, movedY, cur) - nearestDistance > margin) nearest else null

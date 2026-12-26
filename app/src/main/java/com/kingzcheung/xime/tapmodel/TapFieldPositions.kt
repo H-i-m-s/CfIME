@@ -1,6 +1,16 @@
 package com.kingzcheung.xime.tapmodel
 
 /**
+ * 非字母「划界键」的位置号起点：位置号 >= 这个数的键只进几何与最近键竞争，不进统计数组、
+ * 不落盘、也不作为 [correctTapByField] 的返回值。
+ *
+ * 字母位置号仍是从 0 起的槽位号（14 / 17 / 26，最多 26 个，远不到这里），所以划界键另起高位段，
+ * 绝不挤占或移位字母号——旧存档仍按原来的位置号认键，原样兼容。划界键按自己稳定的槽位标识
+ * 排序后从 [TAP_FIELD_BOUNDARY_POSITION_BASE] 起依次编号（见 [com.kingzcheung.xime.ui.keyboard.LetterGeometry.tapFieldKeys]）。
+ */
+const val TAP_FIELD_BOUNDARY_POSITION_BASE: Int = 1000
+
+/**
  * 把**来源那套布局**的标准排布（从上到下的行，每行是一颗颗键，合并键写成整组如 `"as"`）编成位置号：
  * 代表字母 → 位置号。
  *

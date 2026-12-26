@@ -2,6 +2,7 @@ package com.kingzcheung.xime.radical
 
 import android.content.Context
 import android.os.Looper
+import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.keyboard.KeyboardPage
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
@@ -19,16 +20,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 前缀查询一次取多少条：一两个字母的前缀底下能挂大半张表，查的时候就得给上限，
- * 精确码（lookup）没有上限问题，只在前缀这条路上用得上。
+ * 前缀查询先拉多少条再排序：一两个字母的前缀底下能挂大半张表，查的时候得给上限；
+ * 「有注音优先」会把带读音的字从后面提上来，池子太小会漏掉它们，所以放宽到 180 条。
  */
-private const val PREFIX_QUERY_LIMIT = 30
+private const val PREFIX_POOL_LIMIT = 180
 
 /**
- * 双拼拆字一次查多少条。双拼把两个字的音节挤到同一串键上，同键下挂的条目比全拼多（还有同码多音节），
- * 前缀查询放宽到 60 条再交给去重、排序、字形过滤。
+ * 排序、去重、字形过滤后最终留给界面多少条。全拼与双拼统一 60 条（双拼原上限 60；
+ * 全拼前缀原 30，放大到 60 与双拼一致，仍是一屏加展开页的规模）。
  */
-private const val DOUBLE_PINYIN_QUERY_LIMIT = 60
+private const val FINAL_QUERY_LIMIT = 60
 
 /**
  * 编码最长这么多键（字母，双拼还有分号）。部件码再长也长不过十几个字母，超出的按键按误触处理：
@@ -53,10 +54,11 @@ private const val RADICAL_SCHEMA_NAME = "拆字"
 
 /**
  * 读音表由后台线程读进来，第一次 publish 时大概率还没读完（[commentsFor] 给空列表）。
- * 那一帧先不带读音，过这么久再补一次，最多补 [READING_RETRY_LIMIT] 次。
+ * 那一帧先不带读音，过这么久再看一次：表读进来就重排并补注释，最多等 [READING_RETRY_LIMIT] 次
+ * （共 3 秒），只等读音表首载，表加载完一次重排即停。
  */
 private const val READING_RETRY_DELAY_MS = 300L
-private const val READING_RETRY_LIMIT = 3
+private const val READING_RETRY_LIMIT = 10
 
 /**
  * 拆字输入模式的控制器（App 侧，不经 Rime）。
@@ -145,8 +147,14 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     /** 进模式前的方案名，退出时还原：模式期间界面上挂的是 [RADICAL_SCHEMA_NAME]。 */
     private var schemaNameBeforeEnter: String = ""
 
-    /** 读音补填已经排了几次。一次 publish 发现读音没就绪算一次，最多 [READING_RETRY_LIMIT] 次。 */
+    /** 读音补填/重排已经排了几次，最多 [READING_RETRY_LIMIT] 次。 */
     private var readingRetryAttempts: Int = 0
+
+    /** 是否已经有一个读音补填/重排任务挂在主线程 Handler 上；挂着时不重复计数、不重置计时。 */
+    private var readingRetryScheduled: Boolean = false
+
+    /** 当前这一帧是在读音表还没读进来时发的，表读进来后要先按「有注音优先」重排一次。 */
+    private var pendingReadingTableSort: Boolean = false
 
     /**
      * 读音补填的回调。挂在服务的主线程 Handler 上（见 [scheduleReadingRetry]），
@@ -164,6 +172,8 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
             FileLogger.w(TAG, "拆字索引没装上，不进入拆字模式")
             return false
         }
+        // 读音表与注音开关/位置无关：候选要按「有注音优先」排，进模式就先在后台读进来。
+        HanziPinyin.load(context)
         // 记下进来时的方案、方案名和中英状态，退出时按它还原界面（见 [exit]）。
         val ui = service.uiState.value
         schemaBeforeEnter = ui.currentSchemaId
@@ -254,6 +264,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         radicalLayoutSchemaId = FULL_PINYIN_LAYOUT_SCHEMA
         // 读音补填不用再排了：候选都没了，补上去也没地方显示。
         resetReadingRetry()
+        pendingReadingTableSort = false
         // 键盘还原：界面上那份方案标识换回去，再派发一次让键盘按旧方案重算布局（同 ImeSchemaController 切完方案的写法）。
         // 进来的方案是空串（引擎没就绪）就不动：宁可留着当前布局，也不要写一个空方案进去。
         if (schemaBeforeEnter.isNotEmpty()) {
@@ -437,11 +448,15 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         val code = rawCode.replace("'", "")
         if (code.isEmpty()) return LookupResult(emptyList(), null)
         val exact = RadicalIndex.lookup(code)
-        val found = if (exact.isNotEmpty()) exact else RadicalIndex.lookupPrefix(code, PREFIX_QUERY_LIMIT)
+        val isExact = exact.isNotEmpty()
+        val found = if (isExact) exact else RadicalIndex.lookupPrefix(code, PREFIX_POOL_LIMIT)
         if (found.isEmpty()) return LookupResult(emptyList(), null)
-        val ranked = rankRadicalEntries(
-            found.map { RadicalCodedText(it.text, it.dottedCode) },
+        val ranked = sortRadicalHitsByReading(
+            found.map { RadicalCodedText(it.text, it.dottedCode, it.weight) },
             rawCode,
+            isExact,
+            boundaryMatched = { boundaryMatches(rawCode, it.dottedCode) },
+            hasReading = { HanziPinyin.readingOfFirstChar(it) != null },
         )
         return pickCandidates(ranked)
     }
@@ -451,10 +466,19 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         // 刚进模式、清空后的空编码不去碰索引：第一次建双拼索引不便宜，留到真按下第一个键时再建
         // （按键在命令线程跑，不在主线程上建）。
         if (rawCode.all { it == '\'' }) return LookupResult(emptyList(), null)
-        val hits = queryDoublePinyinIndex(doublePinyinIndexFor(scheme), rawCode, DOUBLE_PINYIN_QUERY_LIMIT)
+        val index = doublePinyinIndexFor(scheme)
+        val hits = queryDoublePinyinIndex(index, rawCode, PREFIX_POOL_LIMIT)
         if (hits.isEmpty()) return LookupResult(emptyList(), null)
-        // 带点码一律取原表里的全拼部件码（不是双拼带点码）：显示编码要按它把首选字读成全拼。
-        return pickCandidates(hits.map { RadicalCodedText(it.text, it.fullDottedCode) })
+        // 带点码一律取原表里的全拼部件码（不是双拼带点码）：显示编码要按它把首选字读成全拼；
+        // 显式撇号边界按双拼带点码 dpDotted 判断，放在 boundaryCode 里参与排序。
+        val ranked = sortRadicalHitsByReading(
+            hits.map { RadicalCodedText(it.text, it.fullDottedCode, it.weight, it.dpDotted) },
+            rawCode,
+            isExactDoublePinyinQuery(index, rawCode),
+            boundaryMatched = { boundaryMatches(rawCode, it.boundaryCode) },
+            hasReading = { HanziPinyin.readingOfFirstChar(it) != null },
+        )
+        return pickCandidates(ranked)
     }
 
     /** 某套双拼方案的拆字索引；只缓存最近一套（见 [cachedDpIndex]）。 */
@@ -462,7 +486,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         cachedDpIndex?.takeIf { cachedDpIndexScheme == scheme }?.let { return it }
         // 快照整张表是把 mmap 的条目一次性读出来（十几万条，只在首次为某套双拼建索引时做一次）；
         // 之后每个键都是纯内存查。建索引在发起查询的线程上同步做，不另开线程去改界面状态。
-        val entries = RadicalIndex.snapshotEntries().map { RadicalCodedText(it.text, it.dottedCode) }
+        val entries = RadicalIndex.snapshotEntries().map { RadicalCodedText(it.text, it.dottedCode, it.weight) }
         return buildDoublePinyinIndex(entries, scheme).also {
             cachedDpIndex = it
             cachedDpIndexScheme = scheme
@@ -471,7 +495,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
 
     /**
      * 排序后的命中条目 → 屏上候选：先按字去重（同一条文字保留先到那条的带点部件码），
-     * 再过一道字形过滤；全被滤掉时退回未过滤的原表。
+     * 再过一道字形过滤；全被滤掉时退回未过滤的原表；最后截到 [FINAL_QUERY_LIMIT] 条。
      */
     private fun pickCandidates(ranked: List<RadicalCodedText>): LookupResult {
         // 前缀会把更长的码一起带进来，同一个字可能既在精确段又在后面：按先到的位置去重，顺序不变。
@@ -489,7 +513,7 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         // 全被滤掉时退回未过滤的原表：这个码底下确实有字，只是当前字体画不出来。
         // 交空列表给界面的话，用户打了一串字母候选栏毫无变化，看不出是码打错了还是根本没收录；
         // 留一排空白格至少说明“这个码有结果，只是这张表里有字显示不了”，比看起来没反应更接近真实。
-        val chosen = if (displayable.isEmpty()) texts else displayable
+        val chosen = (if (displayable.isEmpty()) texts else displayable).take(FINAL_QUERY_LIMIT)
         return LookupResult(chosen, chosen.firstOrNull()?.let { dottedByText[it] })
     }
 
@@ -522,8 +546,11 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         val wantReadings = (wantCommentsSlot || wantExpanded) && texts.isNotEmpty()
         val readings = readingsFor(texts, wantReadings)
         val readingsReady = readings.size == texts.size
-        // 读音表还没读完就别急：排一次延后补填（只补注释，不动编码和候选）。没要读音时什么都不排。
-        if (wantReadings && !readingsReady) scheduleReadingRetry() else resetReadingRetry()
+        // 读音表还没读完：无论注音开关和位置如何都排一次延后重排（表读进来后候选要按「有注音优先」重排），
+        // 同时兼容原「给当前屏补读音注释」的补填。
+        val waitingReadingTable = texts.isNotEmpty() && HanziPinyin.loadedTable() == null
+        pendingReadingTableSort = waitingReadingTable
+        if (waitingReadingTable || (wantReadings && !readingsReady)) scheduleReadingRetry() else resetReadingRetry()
         // 输入串是用户实际按下的原始编码（含自己打的撇号）；编码栏显示串只是显示的写法：
         // 全拼没打撇号时按首选条目的真实部件边界自动补撇号（baishao → bai'shao）；
         // 双拼按「双拼编码显示全拼」设置，显示两键一组的双拼键或换回全拼（见 [formatDoublePinyinPreedit]）。
@@ -646,34 +673,52 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     }
 
     /**
-     * 排一次读音补填。与 [RadicalIndex] 的空闲释放计时器分开：这是主线程 Handler 上的一个补注释任务，
-     * 不碰索引映射，也不和那张表的加载/释放共享计数。
+     * 排一次读音补填/重排。与 [RadicalIndex] 的空闲释放计时器分开：这是主线程 Handler 上的一个任务，
+     * 不碰索引映射，也不和那张表的加载/释放共享计数。已经挂着一个任务时不重复排、不重新计时，
+     * 保证 [READING_RETRY_LIMIT] 次能盖住完整的等待窗口（只在前 3 秒等读音表首载）。
      */
     private fun scheduleReadingRetry() {
+        if (readingRetryScheduled) return
         if (readingRetryAttempts >= READING_RETRY_LIMIT) return
         readingRetryAttempts++
-        service.mainHandler.removeCallbacks(readingRetryRunnable)
+        readingRetryScheduled = true
         service.mainHandler.postDelayed(readingRetryRunnable, READING_RETRY_DELAY_MS)
     }
 
     private fun resetReadingRetry() {
         readingRetryAttempts = 0
+        readingRetryScheduled = false
         service.mainHandler.removeCallbacks(readingRetryRunnable)
     }
 
     /**
-     * 读音表读完了，把那一帧缺的读音补上。
+     * 读音表读完了，把那一帧缺的读音补上；若这一帧是表未就绪时发的，先按当前编码重查一次重排候选。
      *
-     * 只改注释和展开页的注释：编码、候选、编码栏都是当时那一帧的，不重算也不回写。
+     * 重排分支走 [refresh]：候选、编码栏、注释、展开页一起刷对，publish 会清掉重试任务。
+     * 补注释分支只改注释和展开页的注释：编码、候选、编码栏都是当时那一帧的，不重算也不回写。
      * 补填期间编码可能已经变过（用户接着按了键，新的一帧已经 publish 过）：那时候选对不上，
      * 直接放弃——新的那一帧自己会排补填。
      */
     private fun refillReadings() {
+        readingRetryScheduled = false
         if (!isActive) return
         val texts = currentCandidates
         if (texts.isEmpty()) return
         val current = service.candidateState.value
         if (!current.isRadicalLookup || current.candidates != texts) return
+        // 读音表已经读进来了：这一帧是表未就绪时发的，先按当前编码重查一次，让候选按「有注音优先」重排，
+        // 注释和展开页也一起刷对（refresh → publish 会清掉重试任务，不会死循环）。
+        if (pendingReadingTableSort && HanziPinyin.loadedTable() != null) {
+            pendingReadingTableSort = false
+            resetReadingRetry()
+            refresh()
+            return
+        }
+        // 表还没读完：不管注音开关和位置，接着排，等表就绪后重排一次。
+        if (HanziPinyin.loadedTable() == null) {
+            scheduleReadingRetry()
+            return
+        }
         val wantCommentsSlot = commentsSlotUsesReading()
         val wantExpanded = expandedUsesReading()
         // 这个开关/位置下本来就不放读音：没什么可补的。

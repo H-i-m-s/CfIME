@@ -49,6 +49,13 @@ object HanziPinyin {
     /** 已经在内存里的读音表；还没读进来是 null。无编码短语和手写共用一个实例，不重复读。 */
     internal fun loadedTable(): Table? = table
 
+    /** 取文本第一个码点的读音；表还没读进来或查不到时返回 null。拆字候选是单字，查首码点即可。 */
+    internal fun readingOfFirstChar(text: String): String? {
+        if (text.isEmpty()) return null
+        val loaded = loadedTable() ?: return null
+        return loaded.lookup(text.codePointAt(0))?.takeIf { it.isNotBlank() }
+    }
+
     internal fun parse(lines: Sequence<String>): Table {
         val shared = HashMap<String, String>()
         val rows = lines.mapNotNull { line ->

@@ -15,11 +15,12 @@ import java.util.Arrays
  * - 某个部件音节换不出双拼码（不是标准音节）的条目直接不进双拼索引，不拿半截码硬拼：拼出来的码指向的不是这个字。
  */
 
-/** 双拼拆字的一条：字、原全拼带点部件码（首选条目要按它显示全拼读音），以及双拼带点码（排序和双拼原码显示用）。 */
+/** 双拼拆字的一条：字、原全拼带点部件码（首选条目要按它显示全拼读音）、双拼带点码（排序和双拼原码显示用），以及词典权重。 */
 internal data class RadicalDoublePinyinEntry(
     val text: String,
     val fullDottedCode: String,
     val dpDotted: String,
+    val weight: Int = 0,
 )
 
 /**
@@ -87,7 +88,7 @@ internal fun buildDoublePinyinIndex(entries: List<RadicalCodedText>, scheme: Dou
         if (!complete) continue
         val dpDotted = dpCodes.joinToString("'")
         exact.getOrPut(dpCodes.joinToString("")) { ArrayList() } +=
-            RadicalDoublePinyinEntry(entry.text, entry.dottedCode, dpDotted)
+            RadicalDoublePinyinEntry(entry.text, entry.dottedCode, dpDotted, entry.weight)
     }
     val keys = exact.keys.toTypedArray()
     // 排序与下面的二分查找都用 String 的自然顺序（码里只有小写字母和分号），两处必须同一个比较规则。
@@ -118,6 +119,10 @@ internal fun queryDoublePinyinIndex(
     if (hits.isEmpty()) return emptyList()
     return rankByDottedPrefix(hits, rawCode) { it.dpDotted }
 }
+
+/** 用户打的双拼键串是不是某个精确键（去掉撇号后直接命中索引）；控制器据此区分精确/前缀排序规则。 */
+internal fun isExactDoublePinyinQuery(index: RadicalDoublePinyinIndex, rawCode: String): Boolean =
+    index.exact.containsKey(rawCode.replace("'", ""))
 
 /** 前缀查：[sortedKeys] 二分找第一个不小于 [flat] 的键，从那儿往后扫到键不再以它开头，收集到 [limit] 条为止。 */
 private fun prefixDoublePinyinHits(

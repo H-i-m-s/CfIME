@@ -9,10 +9,16 @@ package com.kingzcheung.xime.radical
  */
 
 /**
- * 排序用的一条最小条目：候选字 + 它在拆字词典里的带点部件码（如 bai'shao）。
+ * 排序用的一条最小条目：候选字 + 它在拆字词典里的带点部件码（如 bai'shao）+ 词典权重。
  * 不直接用 [RadicalIndex.Entry]，保持这个文件完全不依赖 Android。
+ * [boundaryCode] 只用于判断显式撇号边界吻合：全拼同 [dottedCode]，双拼拆字传双拼带点码，显示仍用全拼 [dottedCode]。
  */
-internal data class RadicalCodedText(val text: String, val dottedCode: String)
+internal data class RadicalCodedText(
+    val text: String,
+    val dottedCode: String,
+    val weight: Int = 0,
+    val boundaryCode: String = dottedCode,
+)
 
 /**
  * 显示用编码：用户没自己打撇号时，按首选条目的带点部件码补上部件之间的撇号。
@@ -75,5 +81,36 @@ internal fun <T> rankByDottedPrefix(hits: List<T>, rawCode: String, dottedCode: 
 internal fun rankRadicalEntries(hits: List<RadicalCodedText>, rawCode: String): List<RadicalCodedText> =
     rankByDottedPrefix(hits, rawCode) { it.dottedCode }
 
-private fun boundaryMatches(rawCode: String, dottedCode: String): Boolean =
+/**
+ * 拆字候选按读音重排：显式撇号边界吻合的条目永远最前（只有 [rawCode] 含撇号时才生效），其后分两种：
+ * - 精确命中（[isExact]）：权重第一，同权重有读音的靠前；
+ * - 前缀命中：有读音的最前，其次单字，再按权重。
+ * 读音表还没读进来（[hasReading] 对所有条目都是 false）时不动权重与字长顺序，只按边界稳定重排，
+ * 其余保持原表顺序（索引里本来就按权重排好），表读进来后由控制器触发一次重排。
+ * 稳定排序：比较键相同的条目保持输入相对顺序。
+ */
+internal fun sortRadicalHitsByReading(
+    hits: List<RadicalCodedText>,
+    rawCode: String,
+    isExact: Boolean,
+    boundaryMatched: (RadicalCodedText) -> Boolean,
+    hasReading: (String) -> Boolean,
+): List<RadicalCodedText> {
+    if (hits.size <= 1) return hits
+    val boundaryActive = rawCode.contains('\'')
+    val anyReading = hits.any { hasReading(it.text) }
+    val comparator = when {
+        !anyReading -> compareByDescending<RadicalCodedText> { boundaryActive && boundaryMatched(it) }
+        isExact -> compareByDescending<RadicalCodedText> { boundaryActive && boundaryMatched(it) }
+            .thenByDescending { it.weight }
+            .thenByDescending { hasReading(it.text) }
+        else -> compareByDescending<RadicalCodedText> { boundaryActive && boundaryMatched(it) }
+            .thenByDescending { hasReading(it.text) }
+            .thenByDescending { it.text.codePointCount(0, it.text.length) == 1 }
+            .thenByDescending { it.weight }
+    }
+    return hits.sortedWith(comparator)
+}
+
+internal fun boundaryMatches(rawCode: String, dottedCode: String): Boolean =
     dottedCode.isNotEmpty() && dottedCode.startsWith(rawCode, ignoreCase = true)

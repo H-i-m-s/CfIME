@@ -3,8 +3,9 @@
     python tools/handwriting_training/build_hanzi_pinyin.py
 
 读 mozillazg/pinyin-data（MIT，固定在下面的版本）的 pinyin.txt 和 kHanyuPinlu.txt，
-写 app/src/main/assets/handwriting/hanzi_pinyin.tsv：每行“字<TAB>读音1/读音2”；基本平面以外只收
-hanzi_frequency.tsv 里有的字。
+写 app/src/main/assets/handwriting/hanzi_pinyin.tsv：每行“字<TAB>读音1/读音2”。
+收录 pinyin.txt 里的全部字：基本平面以外的扩展区生僻字也全收，不再按手写常用度表过滤，
+拆字候选里的辅助平面生僻字也能查到读音。
 读音顺序：《现代汉语频率词典》（kHanyuPinlu）里有的字按它的使用频率排，只用它收的读音；其余按 pinyin.txt。
 多音字最多留三个读音；儿化的 r（儿）和不在首位的弱读轻声（女 nü、和 he）不列。
 """
@@ -13,7 +14,6 @@ import unicodedata
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-FREQUENCY = ROOT / "app/src/main/assets/handwriting/hanzi_frequency.tsv"
 OUT = ROOT / "app/src/main/assets/handwriting/hanzi_pinyin.tsv"
 REVISION = "9d05c9e29cb6a7e5c79f2f5279f5c1014246a19a"
 SOURCE = f"https://raw.githubusercontent.com/mozillazg/pinyin-data/{REVISION}/"
@@ -48,12 +48,9 @@ def base(reading: str) -> str:
 def main() -> None:
     full = parse(fetch("pinyin.txt"))
     common = parse(fetch("kHanyuPinlu.txt"))
-    # 基本平面以外只收手写常用度表里有的字（𫖯 这类规范字），其余扩展区字手写也写不出来。
-    extra = {line.split("\t", 1)[0] for line in FREQUENCY.read_text(encoding="utf-8").splitlines()}
+    # pinyin.txt 里的字全收（含辅助平面生僻字），不再按基本平面/手写常用度表过滤。
     rows = []
     for char in sorted(full):
-        if ord(char) > 0xFFFF and char not in extra:
-            continue
         readings = common.get(char) or full[char]
         # 儿化的 r 不是独立读音。轻声在首位照列（吗 ma、们 men、得 de 主要就读轻声）；不在首位、
         # 同音节另有带调读音的轻声是词里的弱读（女 nü、和 he、和 huo），不列。

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import com.kingzcheung.xime.keyboard.KeyboardDimensions
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -99,6 +101,17 @@ private fun CommonSymbolKey(
         )
         return
     }
+    // 数字键：共享覆盖保存/恢复后刷新，长按候选立即拿到新列表。
+    val cfgVer by KeysConfigHelper.configVersion.collectAsState()
+    val bubbleKey = digitBubbleKey(text)
+    val resolvedDigit = remember(cfgVer, bubbleKey, colIndex, colCount, menu) {
+        resolveDigitLongPress(menu, KeysConfigHelper.longPressBubbleOverride(DIGIT_BUBBLE_SCOPE, bubbleKey))
+    }
+    val digitEditAction = rememberDigitLongPressEditAction(
+        digit = text,
+        defaultTexts = menu.items,
+        enabled = !resolvedDigit.items.isNullOrEmpty(),
+    )
     SwipeableKeyButton(
         text = text,
         isTypingKey = text.singleOrNull()?.isDigit() == true,
@@ -109,12 +122,13 @@ private fun CommonSymbolKey(
         onPress = { onKeyPressDown?.invoke(text) },
         // 数字键右上角标长按默认出的上标（和数字行、123 页同一条，他 12-14）；别的符号键不标。
         badgeText = KeyLongPressCatalog.digitDefaultSuperscript(text),
-        longPressItems = menu?.items,
-        longPressCenterItems = menu?.centerItems.orEmpty(),
-        longPressFixedOrder = true,
-        longPressMenuFirst = menu != null,
+        longPressItems = resolvedDigit.items,
+        longPressCenterItems = resolvedDigit.centerItems,
+        longPressFixedOrder = resolvedDigit.fixedOrder,
+        longPressMenuFirst = resolvedDigit.items != null,
         longPressTimeoutMillis = LocalKeyboardInputPreferences.current.symbolLongPressMs,
         onLongPressSelect = onCommitVariant,
+        onLongPressEdit = digitEditAction,
         onSwipeStateChange = onSwipeStateChange,
         shadowEnabled = shadowEnabled,
         shadowElevation = shadowElevation,

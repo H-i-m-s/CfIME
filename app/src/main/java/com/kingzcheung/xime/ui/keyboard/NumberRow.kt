@@ -3,6 +3,9 @@ package com.kingzcheung.xime.ui.keyboard
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -10,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.NumberRowAction
 import com.kingzcheung.xime.settings.NumberRowBindings
 
@@ -102,6 +106,8 @@ internal fun NumberKeyRow(
     val prefs = LocalKeyboardInputPreferences.current
     val inputActions = LocalKeyboardInputActions.current
     val longPressMs = prefs.symbolLongPressMs
+    // 数字键共享覆盖保存/恢复后刷新，数字行的长按候选立即拿到新列表。
+    val cfgVer by KeysConfigHelper.configVersion.collectAsState()
     val slotConfigs = NumberRowBindings.alignConfigs(keys.size, prefs.numberRowSlotConfigs)
     val spans = numberRowSpans(keys.size, splitAt)
     val customStyle = com.kingzcheung.xime.settings.LocalKeyCustomStyleConfig.current
@@ -145,6 +151,19 @@ internal fun NumberKeyRow(
                 else -> null
             }
             val menu = if (hasLongPress) null else KeyLongPressCatalog.digitMenu(key, index, keys.size)
+            val resolvedDigit = remember(cfgVer, key, index, keys.size, menu, hasLongPress) {
+                resolveDigitLongPress(
+                    menu = menu,
+                    savedOverride = if (hasLongPress) null
+                    else KeysConfigHelper.longPressBubbleOverride(DIGIT_BUBBLE_SCOPE, digitBubbleKey(key)),
+                )
+            }
+            val digitItems = if (hasLongPress) emptyList() else resolvedDigit.items
+            val digitEditAction = rememberDigitLongPressEditAction(
+                digit = key,
+                defaultTexts = menu?.items.orEmpty(),
+                enabled = !hasLongPress && !digitItems.isNullOrEmpty(),
+            )
             SwipeableKeyButton(
                 text = displayLabel,
                 isTypingKey = key.singleOrNull()?.isDigit() == true,
@@ -156,16 +175,17 @@ internal fun NumberKeyRow(
                 onSwipeDown = activeDownSymbol?.let { symbol -> { _: String -> onInput(symbol) } },
                 followSymbolSwipeDirection = true,
                 badgeText = menu?.anchor,
-                longPressItems = if (hasLongPress) emptyList() else menu?.items,
-                longPressCenterItems = if (hasLongPress) emptyList() else menu?.centerItems.orEmpty(),
-                longPressFixedOrder = true,
-                longPressMenuFirst = menu != null,
-                onLongPressSelect = if (hasLongPress) null else onInput,
+                longPressItems = digitItems,
+                longPressCenterItems = if (hasLongPress) emptyList() else resolvedDigit.centerItems,
+                longPressFixedOrder = resolvedDigit.fixedOrder,
+                longPressMenuFirst = !hasLongPress && resolvedDigit.items != null,
+                onLongPressSelect = if (hasLongPress || digitItems.isNullOrEmpty()) null else onInput,
                 onDirectLongPress = if (hasLongPress) {
                     { dispatchNumberRowAction(longPressAction, onInput, inputActions) }
                 } else null,
                 directLongPressLabel = longPressBubble,
                 longPressTimeoutMillis = longPressMs,
+                onLongPressEdit = digitEditAction,
                 onSwipeStateChange = onSwipeStateChange,
                 backgroundColor = keyBackgroundColor,
                 textColor = keyTextColor,

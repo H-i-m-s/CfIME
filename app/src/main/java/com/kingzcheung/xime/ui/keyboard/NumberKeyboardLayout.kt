@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.keyboard.KeyboardInputPage
 import com.kingzcheung.xime.util.SubcharHelper
 import com.kingzcheung.xime.settings.InputProfile
+import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LayoutKind
 
 /** A keypad's number page inherits the text page's geometry settings. */
@@ -225,6 +227,8 @@ private fun NumberRows(
     val keyFontSize = if (compactMode) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     val ctrlFontSize = if (compactMode) 12.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     val longPressMs = LocalKeyboardInputPreferences.current.symbolLongPressMs
+    // 数字键共享覆盖保存/恢复后刷新（1–9 与 0 两处都读这份版本号）。
+    val cfgVer by KeysConfigHelper.configVersion.collectAsState()
     // 左栏符号可在「按键符号 → 数字侧栏」改（用户 11-09）；没改过仍是 + - * /。四格一屏，多出的上下滑，末尾一格「编辑」。
     val symbols = SideSymbolTarget.NUMBER.resolve(LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.NUMBER))
     val digitRows = numberPadRows(LocalKeyboardInputPreferences.current.numberPadTop789)
@@ -243,16 +247,27 @@ private fun NumberRows(
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         row.forEachIndexed { colIndex, key ->
                             val menu = KeyLongPressCatalog.digitMenu(key, colIndex = colIndex + 1, colCount = 5)
+                            val bubbleKey = digitBubbleKey(key)
+                            val resolvedDigit = remember(cfgVer, bubbleKey, colIndex, menu) {
+                                resolveDigitLongPress(menu,
+                                    KeysConfigHelper.longPressBubbleOverride(DIGIT_BUBBLE_SCOPE, bubbleKey))
+                            }
+                            val digitEditAction = rememberDigitLongPressEditAction(
+                                digit = key,
+                                defaultTexts = menu?.items.orEmpty(),
+                                enabled = !resolvedDigit.items.isNullOrEmpty(),
+                            )
                             SwipeableKeyButton(text = key, isTypingKey = true, onClick = { onKeyPress(key) },
                                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
                                 onPress = { onKeyPressDown?.invoke(key) }, modifier = Modifier.weight(1f * customKeyStyle.widthScaleFor(key)).testTag("number-digit:$key"),
                                 badgeText = menu?.anchor,
-                                longPressItems = menu?.items,
-                                longPressCenterItems = menu?.centerItems.orEmpty(),
-                                longPressFixedOrder = true,
-                                longPressMenuFirst = menu != null,
+                                longPressItems = resolvedDigit.items,
+                                longPressCenterItems = resolvedDigit.centerItems,
+                                longPressFixedOrder = resolvedDigit.fixedOrder,
+                                longPressMenuFirst = resolvedDigit.items != null,
                                 longPressTimeoutMillis = longPressMs,
                                 onLongPressSelect = onKeyPress,
+                                onLongPressEdit = digitEditAction,
                                 onSwipeStateChange = onSwipeStateChange,
                                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)
@@ -299,16 +314,27 @@ private fun NumberRows(
                 onKeyPressDown = onKeyPressDown, shadowEnabled = shadowEnabled,
                 shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius)
             val zeroMenu = KeyLongPressCatalog.digitMenu("0", colIndex = 2, colCount = 5)
+            val zeroBubbleKey = digitBubbleKey("0")
+            val zeroResolved = remember(cfgVer, zeroBubbleKey, zeroMenu) {
+                resolveDigitLongPress(zeroMenu,
+                    KeysConfigHelper.longPressBubbleOverride(DIGIT_BUBBLE_SCOPE, zeroBubbleKey))
+            }
+            val zeroEditAction = rememberDigitLongPressEditAction(
+                digit = "0",
+                defaultTexts = zeroMenu?.items.orEmpty(),
+                enabled = !zeroResolved.items.isNullOrEmpty(),
+            )
             SwipeableKeyButton(text = "0", isTypingKey = true, onClick = { onKeyPress("0") },
                 backgroundColor = keyBackgroundColor, textColor = keyTextColor,
                 modifier = Modifier.weight(NineGridFrame.MAIN - modeSlots.size * modeWeight).testTag("number-zero"), onPress = { onKeyPressDown?.invoke("0") },
                 badgeText = zeroMenu?.anchor,
-                longPressItems = zeroMenu?.items,
-                longPressCenterItems = zeroMenu?.centerItems.orEmpty(),
-                longPressFixedOrder = true,
-                longPressMenuFirst = zeroMenu != null,
+                longPressItems = zeroResolved.items,
+                longPressCenterItems = zeroResolved.centerItems,
+                longPressFixedOrder = zeroResolved.fixedOrder,
+                longPressMenuFirst = zeroResolved.items != null,
                 longPressTimeoutMillis = longPressMs,
                 onLongPressSelect = onKeyPress,
+                onLongPressEdit = zeroEditAction,
                 onSwipeStateChange = onSwipeStateChange,
                 shadowEnabled = shadowEnabled, shadowElevation = shadowElevation,
                 shadowShapeRadius = shadowShapeRadius, fontSize = keyFontSize)

@@ -112,6 +112,29 @@ internal const val BOTTOM_PERIOD_BUBBLE_KEY = "bottom.period"
 internal fun bottomPunctuationBubbleKey(punctId: String): String =
     if (punctId == "period") BOTTOM_PERIOD_BUBBLE_KEY else BOTTOM_COMMA_BUBBLE_KEY
 
+/**
+ * 数字键 0–9 长按候选的共享作用域：主键盘数字行、`123` 数字键盘页、`!@#` 常用符号页三处任意语言状态共用这一份覆盖。
+ * 固定中文槽位只是占着 [LongPressBubbleScope.Layout] 的形式，读取与保存都只认这一个作用域，不随键盘语言切换。
+ */
+internal val DIGIT_BUBBLE_SCOPE = LongPressBubbleScope.Layout("shared_digits", false)
+
+/** 数字键 0–9 在 [DIGIT_BUBBLE_SCOPE] 里的保留键名。 */
+internal fun digitBubbleKey(digit: String): String = "digit.$digit"
+
+/** 数字键编辑浮窗右上角的作用域后缀（替代中英文槽位后缀）。 */
+internal const val SHARED_DIGIT_SCOPE_TAG = " · 通用"
+
+/** 数字键 0–9 的长按候选解析：未覆盖沿用 [menu] 的默认顺序与上标锚点，非空覆盖按保存顺序，空列表不再弹气泡。 */
+internal fun resolveDigitLongPress(
+    menu: ResolvedLongPressMenu?,
+    savedOverride: List<String>?,
+): BottomPunctuationLongPress = resolveBottomPunctuationLongPress(
+    defaultItems = menu?.items,
+    defaultCenterItems = menu?.centerItems.orEmpty(),
+    defaultFixedOrder = true,
+    savedOverride = savedOverride,
+)
+
 /** 底排标点键（按底排标点的 [punctId]）在编辑面板右上角的友好称呼。 */
 internal fun bottomPunctuationTitle(punctId: String): String =
     if (punctId == "period") "句号键" else "逗号键"
@@ -132,6 +155,8 @@ internal data class LongPressBubbleEditRequest(
     val defaultTexts: List<String>? = null,
     /** 面板右上角显示的键名（如「逗号键」）；null 时照旧显示内部键名。 */
     val titleKeyLabel: String? = null,
+    /** 面板右上角的作用域后缀（数字键的「 · 通用」）；null 时按作用域的语言槽位显示「 · 中文」/「 · 英文」。 */
+    val scopeTagLabel: String? = null,
 )
 
 /**
@@ -150,12 +175,14 @@ internal object LongPressBubbleEditorHost {
         scope: LongPressBubbleScope.Layout,
         defaultTexts: List<String>? = null,
         titleKeyLabel: String? = null,
+        scopeTagLabel: String? = null,
     ) {
         request = LongPressBubbleEditRequest(
             key = key,
             scope = scope,
             defaultTexts = defaultTexts,
             titleKeyLabel = titleKeyLabel,
+            scopeTagLabel = scopeTagLabel,
         )
     }
 
@@ -210,8 +237,9 @@ internal fun rememberLongPressEditAction(key: String, english: Boolean, t9: Bool
 }
 
 /**
- * 底排逗号、句号键的长按气泡编辑动作：默认候选是键盘现算的快捷标点条（[defaultTexts]），不是 YAML 手势表。
- * 这两个键的保留键名不在字母键白名单里，单独走这个入口；[enabled] 为假（例如用户把候选清空）时返回 null。
+ * 默认候选来自键盘现算列表（底排逗号、句号键的快捷标点条，或数字键的上标+分数表，见 [rememberDigitLongPressEditAction]）
+ * 的键的长按气泡编辑动作，不是 YAML 手势表。默认 [scope] 是当前键盘的中/英文作用域，数字键等可显式传共享作用域；
+ * 保留键名不在字母键白名单里，单独走这个入口；[enabled] 为假（例如用户把候选清空）时返回 null。
  */
 @Composable
 internal fun rememberBottomPunctuationEditAction(
@@ -220,10 +248,11 @@ internal fun rememberBottomPunctuationEditAction(
     defaultTexts: List<String>,
     titleKeyLabel: String,
     enabled: Boolean,
+    scope: LongPressBubbleScope.Layout = KeysConfigHelper.currentLongPressScope(english),
+    scopeTagLabel: String? = null,
 ): (() -> Unit)? {
     val actions = LocalKeyboardInputActions.current
-    val scope = KeysConfigHelper.currentLongPressScope(english)
-    return remember(key, english, scope, defaultTexts, titleKeyLabel, actions, enabled) {
+    return remember(key, english, scope, defaultTexts, titleKeyLabel, actions, enabled, scopeTagLabel) {
         if (!enabled) null else {
             val open: () -> Unit = {
                 actions.onKeyFeedbackEffect?.invoke(key)
@@ -232,12 +261,29 @@ internal fun rememberBottomPunctuationEditAction(
                     scope = scope,
                     defaultTexts = defaultTexts,
                     titleKeyLabel = titleKeyLabel,
+                    scopeTagLabel = scopeTagLabel,
                 )
             }
             open
         }
     }
 }
+
+/** 数字键 0–9 长按气泡的编辑动作：三处数字键共用 [DIGIT_BUBBLE_SCOPE]，浮窗标题显示「数字 N 键 · 通用」。 */
+@Composable
+internal fun rememberDigitLongPressEditAction(
+    digit: String,
+    defaultTexts: List<String>,
+    enabled: Boolean,
+): (() -> Unit)? = rememberBottomPunctuationEditAction(
+    key = digitBubbleKey(digit),
+    english = false,
+    defaultTexts = defaultTexts,
+    titleKeyLabel = "数字 $digit 键",
+    enabled = enabled,
+    scope = DIGIT_BUBBLE_SCOPE,
+    scopeTagLabel = SHARED_DIGIT_SCOPE_TAG,
+)
 
 /** 一次待确认的操作（同一个浮层里的确认条，不用第二个窗口）。 */
 private class PendingConfirm(val prompt: String, val run: () -> Unit)
@@ -510,7 +556,7 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                     Text("长按气泡符号", color = card.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text("每行一个候选，可添加、删除或修改", color = card.text.copy(alpha = .6f), fontSize = 12.sp)
                 }
-                Text("${request.titleKeyLabel ?: "键 $key"}${if (english) " · 英文" else " · 中文"}",
+                Text("${request.titleKeyLabel ?: "键 $key"}${request.scopeTagLabel ?: if (english) " · 英文" else " · 中文"}",
                     color = card.text.copy(alpha = .6f),
                     fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                 // 不写盘、不确认，直接关掉（没保存的改动本来就不生效，和「还原修改」同一个结果）。
@@ -624,15 +670,18 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 EditorButton("默认", "default", card, filled = false, modifier = Modifier.weight(1f),
                     onClick = { confirm = PendingConfirm("恢复这一键的默认候选？") { defaults(everyKey = false) } },
                     onLongClick = { confirm = PendingConfirm("恢复所有键的默认候选？") { defaults(everyKey = true) } })
-                EditorButton("同步", "sync", card, filled = false, modifier = Modifier.weight(1f),
-                    onClick = {
-                        confirm = PendingConfirm("把这一键的候选同步到${if (english) "中文" else "英文"}？") {
-                            sync(everyKey = false)
-                        }
-                    },
-                    onLongClick = {
-                        confirm = PendingConfirm("把所有键同步到${if (english) "中文" else "英文"}？") { sync(everyKey = true) }
-                    })
+                // 数字共享作用域不分中英文（同九键面板）：藏掉同步按钮，免得写进没人读的反向槽位。
+                if (bubbleScope != DIGIT_BUBBLE_SCOPE) {
+                    EditorButton("同步", "sync", card, filled = false, modifier = Modifier.weight(1f),
+                        onClick = {
+                            confirm = PendingConfirm("把这一键的候选同步到${if (english) "中文" else "英文"}？") {
+                                sync(everyKey = false)
+                            }
+                        },
+                        onLongClick = {
+                            confirm = PendingConfirm("把所有键同步到${if (english) "中文" else "英文"}？") { sync(everyKey = true) }
+                        })
+                }
                 EditorButton("还原修改", "revert", card, filled = false, modifier = Modifier.weight(1f), onClick = {
                     actions = initialActions
                     confirm = null
@@ -641,7 +690,8 @@ private fun EditorCard(request: LongPressBubbleEditRequest, card: KeyboardCardCo
                 })
                 EditorButton("保存", "save", card, filled = true, modifier = Modifier.weight(1f), onClick = { save() })
             }
-            Text("长按「默认」恢复所有键；长按「同步」把所有键同步过去",
+            Text(if (bubbleScope != DIGIT_BUBBLE_SCOPE) "长按「默认」恢复所有键；长按「同步」把所有键同步过去"
+                else "长按「默认」恢复所有数字键的默认候选",
                 color = card.text.copy(alpha = .45f), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }

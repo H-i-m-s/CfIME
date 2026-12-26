@@ -28,6 +28,10 @@ object TypingStatsText {
 
     fun percent(rate: Double): String = "${(rate * 100).toInt().coerceIn(0, 100)}%"
 
+    /** 四舍五入保留一位小数的百分比，如 0.856 → "85.6%"；超出 0~1 时按边界截断。 */
+    fun percentOneDecimal(rate: Double): String =
+        String.format(java.util.Locale.US, "%.1f%%", (rate * 100).coerceIn(0.0, 100.0))
+
     data class Title(val min: Long, val badge: String, val name: String)
 
     /** 按累计字数给的称号，从低到高。 */
@@ -56,7 +60,7 @@ object TypingStatsText {
     /** 速度下面的一行小字：码长、首选率、天数、字数（字母语言写字母数）。没有的项不写。 */
     fun comboDetail(c: TypingStatsData.ComboStats): String = listOfNotNull(
         c.keysPerChar()?.let { "码长 " + String.format(java.util.Locale.US, "%.1f", it) },
-        c.firstPickRate()?.let { "首选 " + percent(it) },
+        c.firstPickRate()?.let { "首选 " + percentOneDecimal(it) },
         "使用 ${c.days} 天",
         "${count(c.chars)} ${TypingStatsCombo.countUnit(c.id)}",
     ).joinToString(" · ")

@@ -245,4 +245,24 @@ class TypingStatsDataTest {
         assertEquals(1, left)
         assertTrue(TypingStatsText.titles.zipWithNext().all { (a, b) -> a.min < b.min })
     }
+
+    @Test
+    fun percentOneDecimalKeepsOneDecimalPlace() {
+        assertEquals("85.6%", TypingStatsText.percentOneDecimal(0.856))
+        assertEquals("75.0%", TypingStatsText.percentOneDecimal(0.75))
+        assertEquals("100.0%", TypingStatsText.percentOneDecimal(1.0))
+        assertEquals("75.1%", TypingStatsText.percentOneDecimal(0.751))
+        // 超出 0~1 的值按边界截断
+        assertEquals("100.0%", TypingStatsText.percentOneDecimal(1.5))
+        assertEquals("0.0%", TypingStatsText.percentOneDecimal(-0.2))
+    }
+
+    @Test
+    fun comboDetailShowsFirstPickRateWithOneDecimal() {
+        val counts = LongArray(TypingStatsData.Combo.SIZE)
+        counts[TypingStatsData.Combo.PICKS] = 20
+        counts[TypingStatsData.Combo.FIRST_PICKS] = 15
+        val combo = TypingStatsData.ComboStats("kb/zh/t9", "九键", counts)
+        assertTrue(TypingStatsText.comboDetail(combo).contains("首选 75.0%"))
+    }
 }

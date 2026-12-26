@@ -311,13 +311,13 @@ private fun EfficiencyCard(stats: TypingStatsData, today: Int, mode: TypingStats
             when (mode) {
                 TypingStatsMode.ALL, TypingStatsMode.TYPING -> {
                     StatRow("平均码长", stats.keysPerChar()?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—")
-                    StatRow("今日首选率", stats.firstPickRate(today)?.let(TypingStatsText::percent) ?: "—")
-                    StatRow("首选率", stats.firstPickRate()?.let(TypingStatsText::percent) ?: "—")
+                    StatRow("今日首选率", stats.firstPickRate(today)?.let(TypingStatsText::percentOneDecimal) ?: "—")
+                    StatRow("首选率", stats.firstPickRate()?.let(TypingStatsText::percentOneDecimal) ?: "—")
                     StatRow("联想上屏", "${TypingStatsText.count(stats.total[Day.ASSOC_CHARS])} 字")
                     StatRow("粘贴", "${TypingStatsText.count(stats.total[Day.PASTED])} 字")
                     if (stats.total[Day.BULK] > 0) StatRow("整段上屏（不算字数）", "${TypingStatsText.count(stats.total[Day.BULK])} 字")
                     if (mode == TypingStatsMode.ALL) {
-                        StatRow("语音占比", stats.voiceShare()?.let(TypingStatsText::percent) ?: "—")
+                        StatRow("语音占比", stats.voiceShare()?.let(TypingStatsText::percentOneDecimal) ?: "—")
                     }
                 }
                 TypingStatsMode.VOICE -> {
@@ -455,7 +455,7 @@ private fun CorrectionCard(stats: TypingStatsData) {
             StatRow("自动纠错", "${TypingStatsText.count(stats.total[Day.CORRECTIONS])} 次")
             StatRow(TypingStatsData.Fix.entries.joinToString(" · ") { it.label },
                 fixes.joinToString(" · ") { TypingStatsText.count(it) })
-            StatRow("删除键占比", stats.deleteRate()?.let(TypingStatsText::percent) ?: "—")
+            StatRow("删除键占比", stats.deleteRate()?.let(TypingStatsText::percentOneDecimal) ?: "—")
             val wrong = stats.wrongKeyCounts()
             if (wrong.any { it > 0 }) {
                 Spacer(Modifier.height(10.dp))

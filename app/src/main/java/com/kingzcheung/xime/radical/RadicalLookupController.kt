@@ -2,8 +2,10 @@ package com.kingzcheung.xime.radical
 
 import android.content.Context
 import android.os.Looper
+import com.kingzcheung.xime.handwriting.HandwritingEngine
 import com.kingzcheung.xime.handwriting.HanziPinyin
 import com.kingzcheung.xime.keyboard.KeyboardPage
+import com.kingzcheung.xime.keyboard.MainType
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.commentsFor
 import com.kingzcheung.xime.service.CandidateState
@@ -176,12 +178,18 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         HanziPinyin.load(context)
         // 记下进来时的方案、方案名和中英状态，退出时按它还原界面（见 [exit]）。
         val ui = service.uiState.value
+        // 界面那份方案标识可能还没写上（引擎未就绪）：依次回退引擎当前方案（非阻塞试锁，拿不到就跳过）
+        // 和设置里存的方案，与 Cj 进拼字时的 prevSchema 取法一致，不拿空串去推键位表。
         schemaBeforeEnter = ui.currentSchemaId
+            .ifEmpty { service.rimeEngine.getCurrentSchema() }
+            .ifEmpty { SettingsPreferences.getCurrentSchema(service) }
         asciiModeBeforeEnter = ui.isAsciiMode
         schemaNameBeforeEnter = ui.schemaName
         // 双拼用户：键盘换用他那套双拼的 26 键方案，出的键位就是自己的双拼键位（带键上韵母提示），
-        // 才能用自己的键拼部件码。自带合并键盘的方案（乱序十七）不是 26 键单字母，退回全拼布局、也不按双拼解析。
-        val scheme = findDoublePinyin(schemaBeforeEnter)?.takeIf { it.ownLayout == null }
+        // 才能用自己的键拼部件码。外部导入的双拼没有内置键位表，由 resolveForSchema 读它的 YAML 特征
+        // 推断成对应的内置/自建键位表（见 [findDoublePinyin]）。自带合并键盘的方案（乱序十七）
+        // 不是 26 键单字母，退回全拼布局、也不按双拼解析。
+        val scheme = findDoublePinyin(schemaBeforeEnter, schemaNameBeforeEnter)?.takeIf { it.ownLayout == null }
         activeDpScheme = scheme
         radicalLayoutSchemaId = scheme?.id ?: FULL_PINYIN_LAYOUT_SCHEMA
         isActive = true
@@ -194,6 +202,8 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
         // 面板、浮层先收掉：挡着的时候下面这次换键盘的派发会被 KeyboardViewModel 当成「面板中」跳过，
         // 键盘留在原来那套布局上，关掉面板后用户看到的还是 14 键/九键。
         dismissTransientSurfaces()
+        // 键盘归位到字母主键盘页（手写、笔画、语音页进来时），再换到拆字的布局。
+        resetKeyboardToLetterPage()
         // 先换键盘再发候选：换键盘要等主线程真正派发下去才生效，候选那一帧不必等它。
         switchKeyboard(radicalLayoutSchemaId, ascii = false)
         // 方案名跟着换成「拆字」：这一步要在换键盘之后写，否则会被上面那次 copy 覆盖掉。
@@ -233,15 +243,37 @@ internal class RadicalLookupController(private val service: XimeInputMethodServi
     }
 
     /**
-     * 找进拆字前那套双拼的键位表；全拼、导入的 Rime 方案这类键位表里没有的方案返回 null。
-     * 自定义双拼存在文件里，进拆字时进程里可能还没读过（或没读过这一份），补读一次再找；
-     * 九键、14 键、布局版本由 [DoublePinyinSchemes.find] 自己换成它的 26 键方案 id。
+     * 找进拆字前那套双拼的键位表：
+     * 内置 / 自建双拼（含九键、14 键、布局版本）直接命中；外部导入的双拼（Rime 的微软、搜狗等，
+     * 包括它们的自建布局版本）没有键位表，由 [DoublePinyinSchemes.resolveForSchema] 读它的 YAML 特征
+     * 与方案名推断出对应的内置/自建键位表；全拼、推断不出键位的方案返回 null。
      */
-    private fun findDoublePinyin(schemaId: String): DoublePinyinScheme? {
-        DoublePinyinSchemes.find(schemaId)?.let { return it }
-        if (!DoublePinyinSchemes.baseId(schemaId).startsWith(DoublePinyinScheme.CUSTOM_PREFIX)) return null
-        DoublePinyinSchemes.load(service)
-        return DoublePinyinSchemes.find(schemaId)
+    private fun findDoublePinyin(schemaId: String, schemaName: String): DoublePinyinScheme? =
+        DoublePinyinSchemes.resolveForSchema(service, schemaId, schemaName)
+
+    /**
+     * 进拆字前把键盘归位到字母主键盘页（与 Cj 进拼字时 discardTemporaryHandwriting + asciiStateMachine.reset +
+     * switchMain(FULL) 同一顺序）：
+     * - 临时手写（笔自动进的手写页）还挂着时先丢掉，否则下面 switchKeyboard 派发的 AsciiModeChanged
+     *   会被 KeyboardViewModel 当成「临时手写中」跳过，键盘留在手写页；手写模型也一并释放（同其它离开手写的路径）。
+     * - 字母状态机复位，免得上一个上下文的大写/标点状态带到拆字里。
+     * - 当前不在字母主键盘页（手写、笔画、语音页，或面板退出后落回的非字母页）时 switchMain(FULL)。
+     * 界面状态只能在主线程改：主线程上直接做，命令线程（uU 入口）上排进主线程；与随后 switchKeyboard
+     * 排的那次 AsciiModeChanged 在同一个 Handler 上按序执行，先归位再按拆字方案定布局。
+     */
+    private fun resetKeyboardToLetterPage() {
+        val viewModel = service.keyboardViewModel
+        val reset = Runnable {
+            if (viewModel.hasTemporaryHandwriting) {
+                viewModel.discardTemporaryHandwriting()
+                HandwritingEngine.release()
+            }
+            viewModel.asciiStateMachine.reset()
+            if (viewModel.page.value != KeyboardPage.Main(MainType.FULL)) {
+                viewModel.switchMain(MainType.FULL)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) reset.run() else service.mainHandler.post(reset)
     }
 
     /**

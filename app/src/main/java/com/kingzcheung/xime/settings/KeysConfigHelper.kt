@@ -823,17 +823,21 @@ object KeysConfigHelper {
 
     /** [schemaId] 的键盘上每个键的手势表（[section] 是它的键盘段，没有时按标准 26 键）。 */
     private fun gesturesForSchema(schemaId: String, section: String? = mergedSectionForSchema(schemaId)): Map<String, KeyGestureConfig> {
+        val gestures = baseGesturesForSchema(schemaId, section)
+        // 用户在气泡里改过的长按候选取盖在算好的手势上（包括合并键合成的长按）；只取这个方案自己布局的中文槽位。
+        val scope = longPressScopeForSchema(schemaId, false)
+        return withLongPressBubbles(gestures, longPressOverrides(scope), longPressDropped(scope))
+    }
+
+    /** [schemaId] 的基础手势表：还没叠加用户的长按气泡覆盖（[gesturesForSchema] 的前半步）。 */
+    private fun baseGesturesForSchema(schemaId: String, section: String? = mergedSectionForSchema(schemaId)): Map<String, KeyGestureConfig> =
         // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
-        val gestures = CustomKeyboardLayouts.forSchema(schemaId)?.gestures(_keyGestureConfigZhBase) ?: run {
+        CustomKeyboardLayouts.forSchema(schemaId)?.gestures(_keyGestureConfigZhBase) ?: run {
             // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
             // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
             val base = if (section != null) _mergedGestureConfigs[section] ?: emptyMap() else _keyGestureConfigZhBase
             letterLayout(schemaId, false)?.gestures(base) ?: base
         }
-        // 用户在气泡里改过的长按候选取盖在算好的手势上（包括合并键合成的长按）；只取这个方案自己布局的中文槽位。
-        val scope = longPressScopeForSchema(schemaId, false)
-        return withLongPressBubbles(gestures, longPressOverrides(scope), longPressDropped(scope))
-    }
 
     /**
      * 统一算「这个方案/键盘对应的长按气泡作用域」：普通布局按实际布局 id + 中文/英文槽位，
@@ -948,10 +952,24 @@ object KeysConfigHelper {
 
     /** 这一键长按气泡里现在能选的上屏文本（按先后）；没有长按配置时是空的。 */
     internal fun longPressBubbleTexts(scope: LongPressBubbleScope.Layout, key: String): List<String> =
-        gesturesForScope(scope)[key]?.longPress?.values.orEmpty()
+        bubbleCommitTexts(gesturesForScope(scope)[key]?.longPress)
+
+    /** 长按配置里能选的上屏文本（按先后，去掉空串）：气泡读取与基础默认共用这一份口径。 */
+    private fun bubbleCommitTexts(longPress: LongPressConfig?): List<String> =
+        longPress?.values.orEmpty()
             .filter { it.action == GestureAction.COMMIT }
             .map { it.label.ifEmpty { it.value } }
             .filter { it.isNotEmpty() }
+
+    /**
+     * 当前活跃键盘上 [key] 还没叠加用户长按气泡覆盖之前的上屏文本（YAML 手势表的原值；
+     * 英文用当前选用的字母排列叠在英文基线上，与 [applyEnglishLetterLayout] 同一份基础表）。
+     * 非字母键的编辑浮窗拿它当默认：恢复默认后回到真默认，而不是回到已经含覆盖的配置。
+     */
+    internal fun baseLongPressBubbleTexts(key: String, english: Boolean): List<String> {
+        val gestures = if (english) englishBaseGestures() else baseGesturesForSchema(_activeSchemaId)
+        return bubbleCommitTexts(gestures[key]?.longPress)
+    }
 
     /**
      * 这一键在 [scope] 里的原始覆盖记录：null = 没覆盖过，空列表 = 用户显式清空（这一键不再出气泡）。
@@ -1086,9 +1104,12 @@ object KeysConfigHelper {
         val scope = LongPressBubbleScope.Layout(englishLetterLayoutId(), true)
         currentEnScope = scope
         _keyGestureConfigEn.value = withLongPressBubbles(
-            english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase,
-            longPressOverrides(scope), longPressDropped(scope))
+            englishBaseGestures(), longPressOverrides(scope), longPressDropped(scope))
     }
+
+    /** 英文键盘的基础手势表（当前选用的字母排列叠在英文 YAML 基线上），未叠加长按气泡覆盖。 */
+    private fun englishBaseGestures(): Map<String, KeyGestureConfig> =
+        LetterLayouts.chosen(InputLanguage.ENGLISH)?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase
 
     /** 获取键盘行布局，每个子 List 为一行的按键 ID 列表，索引 0=第一行。
      *  合并键布局中合并键的 ID 为组内字母拼接（如 "qw"），渲染层按 ID 长度分配键宽。 */

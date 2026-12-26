@@ -5931,14 +5931,16 @@ private fun KeyboardQuickSendFormArea(
             hintText = if (state.kaomojiDraft) "输入颜文字" else "输入剪贴板内容",
             emptyErrorText = if (state.kaomojiDraft) PersonalKaomoji.RejectReason.EMPTY.message
                 else ClipboardDraftSaveResult.EMPTY_TEXT.errorMessage,
+            errorText = state.quickSendFormError,
+            onErrorChange = { message -> callbacks.onQuickSendFormErrorChange?.invoke(message) },
             onClose = { text: String, code: String ->
                 if (state.kaomojiDraft) {
                     // 颜文字草稿只写个人颜文字列表；不碰剪贴板分组、常用语与待处理标记。
                     val message = saveKaomojiDraft(clipboardContext, text)
                     if (message == null) callbacks.onHideQuickSendForm?.invoke()
-                    else QuickSendFormEditTextHolder.editText?.apply {
-                        error = message
-                        requestFocus()
+                    else {
+                        callbacks.onQuickSendFormErrorChange?.invoke(message)
+                        QuickSendFormEditTextHolder.editText?.requestFocus()
                     }
                 } else {
                     android.util.Log.d("QuickSendForm", "onClose: textLen=${text.length}, editingId=${state.quickSendEditingItemId}, showForm=${state.showQuickSendForm}")
@@ -5964,10 +5966,8 @@ private fun KeyboardQuickSendFormArea(
                         favoriteStore.clearPendingForm()
                         callbacks.onHideQuickSendForm?.invoke()
                     } else {
-                        QuickSendFormEditTextHolder.editText?.apply {
-                            error = result.errorMessage
-                            requestFocus()
-                        }
+                        callbacks.onQuickSendFormErrorChange?.invoke(result.errorMessage)
+                        QuickSendFormEditTextHolder.editText?.requestFocus()
                     }
                 }
             },

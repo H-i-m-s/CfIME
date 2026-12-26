@@ -141,6 +141,8 @@ data class KeyboardUiState(
     val quickSendEditingItemCode: String = "",
     /** 这次快捷发送表单开的是个人颜文字的添加草稿（不是剪贴板/常用语草稿）。 */
     val quickSendKaomojiDraft: Boolean = false,
+    /** 快捷发送表单的保存失败原因（弹窗内联红字），由 service 的 uiState 映射过来。 */
+    val quickSendFormError: String? = null,
     val toolPanelVisible: Boolean = false,
     val toolPanelInputFocused: Boolean = false,
     val clipboardSearchVisible: Boolean = false,

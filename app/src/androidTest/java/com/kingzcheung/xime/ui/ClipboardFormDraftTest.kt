@@ -166,6 +166,7 @@ class ClipboardFormDraftTest {
     @Test fun blankSaveStaysInTheEditorAndExplainsTheProblem() {
         var saveCount = 0
         var cancelCount = 0
+        val error = mutableStateOf<String?>(null)
         rule.setContent {
             MaterialTheme {
                 QuickSendFormArea(
@@ -176,6 +177,8 @@ class ClipboardFormDraftTest {
                     initialText = " ",
                     initialCode = "keep",
                     cardBgColor = Color.DarkGray,
+                    errorText = error.value,
+                    onErrorChange = { error.value = it },
                     onClose = { _, _ -> saveCount++ },
                     onCancel = { cancelCount++ },
                     onFocusChange = {},
@@ -186,10 +189,11 @@ class ClipboardFormDraftTest {
         }
         rule.onNodeWithText("保存").performClick()
         rule.onNodeWithText("新增固定").assertExists()
+        rule.onNodeWithText("内容不能为空").assertExists()
         rule.runOnIdle {
             assertEquals(0, saveCount)
             assertEquals(0, cancelCount)
-            assertEquals("内容不能为空", QuickSendFormEditTextHolder.editText!!.error.toString())
+            assertEquals("内容不能为空", error.value)
             assertEquals(" ", QuickSendFormEditTextHolder.editText!!.text.toString())
             assertEquals("keep", QuickSendFormCodeEditTextHolder.editText!!.text.toString())
         }

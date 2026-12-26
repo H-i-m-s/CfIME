@@ -588,7 +588,7 @@ private fun rememberClipboardCallbacks(
     }
 }
 
-/** 工具面板、工具栏、快捷发送、表情搜索，21 个。 */
+/** 工具面板、工具栏、快捷发送、表情搜索（23 个）。 */
 @Composable
 private fun rememberToolPanelCallbacks(
     service: XimeInputMethodService,
@@ -651,6 +651,9 @@ private fun rememberToolPanelCallbacks(
             },
             onQuickSendCodeFocusChange = { focused: Boolean ->
                 service.uiState.value = QuickSendTransitions.codeFocus(service.uiState.value, focused)
+            },
+            onQuickSendFormErrorChange = { message: String? ->
+                service.uiState.value = QuickSendTransitions.withFormError(service.uiState.value, message)
             },
             onExpressionSearchPick = service::commitExpressionSearchPick,
             onDeleteKaomoji = service::deleteKaomojiBeforeCursor,

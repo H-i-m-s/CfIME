@@ -24,6 +24,7 @@ internal object QuickSendTransitions {
             quickSendEditingItemText = text,
             quickSendEditingItemCode = if (kaomoji) "" else code,
             quickSendKaomojiDraft = kaomoji,
+            quickSendFormError = null,
             enterKeyText = if (kaomoji) "回车" else "换行",
         )
 
@@ -32,8 +33,12 @@ internal object QuickSendTransitions {
         quickSendFormFocused = false, quickSendCodeFocused = false,
         quickSendEditingItemId = null, quickSendEditingItemText = "", quickSendEditingItemCode = "",
         quickSendKaomojiDraft = false,
+        quickSendFormError = null,
         enterKeyText = enterKeyText,
     )
+
+    /** 保存失败原因只跟着这一次打开的表单走：写入后由弹窗内联显示，改动文本或重试成功时清掉。 */
+    fun withFormError(state: InputUIState, message: String?) = state.copy(quickSendFormError = message)
 
     /** Draft text always uses a newline key (or single-line return for kaomoji); focus changes never submit the form. */
     fun textFocus(state: InputUIState, focused: Boolean) =
